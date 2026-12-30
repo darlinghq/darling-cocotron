@@ -188,6 +188,9 @@ case("warps", "allow", ["warp", "1"],
      lambda calls: calls[:8] == asked and pointer(calls) == [warped, warped, left + "1", warped, left + "0", warped,
                                                              "WHEEL 0 -1", "MOVE 1 310 210", "MOVE 1 200 500",
                                                              "MOVE 1 600 300", "MOVE 1 210 510"])
+within, click = "MOVE 1 200 500", ["MOVE 1 600 300", left + "1", "MOVE 1 600 300", left + "0"]
+case("a click right after a warp", "allow", ["warpclick"],
+     lambda calls: pointer(calls) == [within] + click + [within] + click + [within, "MOVE 1 240 540", "WHEEL 0 -1"])
 case("thousands to another program", "allow", ["many"], lambda calls: len(pointer(calls)) == 9108)
 case("the user clicks there too", "user", ["user"], lambda calls: len(pointer(calls)) == 4)
 

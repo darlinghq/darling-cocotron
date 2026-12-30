@@ -196,6 +196,8 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     [self destroyPinch];
     [self destroyHold];
     [self endPlacedPress];
+    while (_warps != NULL)
+        [self forgetWarp];
     [self releasePointerLockObjects];
     id<CGSNativeConnectionObserver> observer = [self observer];
     BOOL had = _pointer != NULL;
@@ -235,7 +237,7 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     if (_lastClickSurface == surface)
         _lastClickSurface = NULL;
     // The lock objects of a surface that goes away go with it, with no position hint for it.
-    if (_lockSurface == surface || _warpSurface == surface)
+    if (_lockSurface == surface)
         [self releasePointerLockObjects];
     if (_pinchSurface == surface)
         [self endPinchWithPhase: CGSGesturePhaseCancelled];
@@ -505,6 +507,8 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     [_connection flushPendingKeyboardEvents];
     switch (opcode) {
     case WP_POINTER_EV_ENTER: {
+        while (_warps != NULL)
+            [self forgetWarp];
         _enterSerial = args[0].u;
         if (_grabGiven)
             _CGSEventStreamReleaseButtons();
@@ -547,6 +551,8 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     }
 
     case WP_POINTER_EV_LEAVE:
+        while (_warps != NULL)
+            [self warpAnswered];
         [self cancelFingerScroll];
         [self endPlacedPress];
         _pressed = 0;
@@ -569,7 +575,10 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     case WP_POINTER_EV_MOTION:
         _eventTime = args[0].u;
         [self noteLocationTime: CGSWaylandInputTimeOfEvent(_eventTime)];
-        [self wireMotionToX: wl_fixed_to_double(args[1].f) y: wl_fixed_to_double(args[2].f)];
+        if (_warps != NULL)
+            [self motionBeforeWarpToX: wl_fixed_to_double(args[1].f) y: wl_fixed_to_double(args[2].f)];
+        else
+            [self wireMotionToX: wl_fixed_to_double(args[1].f) y: wl_fixed_to_double(args[2].f)];
         break;
 
     case WP_POINTER_EV_BUTTON:
@@ -629,7 +638,7 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
         return;
     CGPoint local;
     struct wl_proxy *target = _focus;
-    if (_pressed == 0 && _lock == NULL && _warpLock == NULL)
+    if (_pressed == 0 && _lock == NULL)
         target = [_connection pointerTargetForSurface: _wireFocus point: _wirePoint local: &local];
     else if (_focus != NULL)
         local = [_connection convertPoint: _wirePoint fromSurface: _wireFocus toSurface: _focus];
@@ -880,10 +889,6 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
 
 static const double kNothing = 0;
 
-// How long the lock of a warp is kept after the last warp. A program that recentres the pointer every frame warps
-// again well within it; it is also the default time macOS suppresses local events for after a warp.
-static const NSTimeInterval kWarpLockHold = 0.25;
-
 // The surface the lock is to be made on: a display overlay, which covers the screen above every window, so it
 // is the one while there is one; else the one the framework above names (its window to lock), else the
 // surface that has the pointer, else the one with the keyboard focus. The compositor activates the lock
@@ -931,8 +936,6 @@ static const NSTimeInterval kWarpLockHold = 0.25;
     }
     if (_lock != NULL)
         return;
-    // A surface can have one lock: the short one of a warp gives way.
-    [self destroyWarpLock];
     union wl_argument lockArgs[5] = {{.o = NULL}, {.o = (struct wl_object *) target}, {.o = (struct wl_object *) _pointer},
                                      {.o = NULL}, {.u = WP_POINTER_CONSTRAINTS_LIFETIME_PERSISTENT}};
     // A lock that lives until it is destroyed: it activates whenever the surface has the pointer focus (a
@@ -973,7 +976,6 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 - (void) releasePointerLockObjects {
     union wl_argument none[1] = {{.o = NULL}};
 
-    [self destroyWarpLock];
     if (_lock != NULL)
         WaylandMarshal(_lock, WP_LOCKED_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
     if (_relative != NULL)
@@ -984,65 +986,94 @@ static const NSTimeInterval kWarpLockHold = 0.25;
     [_connection flush];
 }
 
-// Drops the lock of a warp without moving the pointer.
-- (void) destroyWarpLock {
-    if (_warpLock == NULL)
-        return;
-    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(releaseWarpLock) object: nil];
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_warpLock, WP_LOCKED_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
-    WaylandMarshal(_warpRelative, WP_RELATIVE_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
-    _warpLock = _warpRelative = _warpSurface = NULL;
-    _warpLockActive = NO;
-    [self noteWarpReach];
-}
+struct CGSWaylandWarp {
+    struct CGSWaylandWarp *next;
+    struct wl_proxy *lock, *sync; // the wl_display.sync ends the motion from before the warp
+    CGPoint target;
+    BOOL taken; // the lock was active
+};
 
-// The warps have stopped: unlocks, and the compositor may put the pointer where the warps and the motion since have
-// taken it. The position hint is double buffered state of the surface, so the commit comes before the destroy.
-- (void) releaseWarpLock {
-    if (_warpLock == NULL)
-        return;
-    CGPoint at = _focus != NULL ? [_connection convertPoint: _point fromSurface: _focus toSurface: _warpSurface] : _point;
-    union wl_argument hint[2] = {{.f = wl_fixed_from_double(at.x)}, {.f = wl_fixed_from_double(at.y)}};
-    WaylandMarshal(_warpLock, WP_LOCKED_POINTER_SET_CURSOR_POSITION_HINT, NULL, 0, hint);
+// For a compositor without pointer-warp: when a lock ends, it may put the pointer at the position hint. While there is a lock
+// the pointer moves for nobody, neither for events this process posts nor for the user. So the lock is made and ended in one
+// go, without waiting for the compositor to say that it is active. The hint is double buffered state of the surface, so the
+// commit comes before the destroy. The proxy stays until the sync is answered, to get that word (see -warpAnswered).
+- (void) warpWithLockToPoint: (CGPoint) target ofSurface: (struct wl_proxy *) surface {
     union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_warpSurface, WP_SURFACE_COMMIT, NULL, 0, none);
-    [self destroyWarpLock];
+    union wl_argument lockArgs[5] = {{.o = NULL}, {.o = (struct wl_object *) surface}, {.o = (struct wl_object *) _pointer},
+                                     {.o = NULL}, {.u = WP_POINTER_CONSTRAINTS_LIFETIME_ONESHOT}};
+    union wl_argument hint[2] = {{.f = wl_fixed_from_double(target.x)}, {.f = wl_fixed_from_double(target.y)}};
+
+    // Held until the warp is in the list: another thread may take the answer as soon as the requests are out.
+    @synchronized(self) {
+        struct CGSWaylandWarp *warp = calloc(1, sizeof(*warp)), **last = &_warps;
+        while (*last != NULL)
+            last = &(*last)->next;
+        *last = warp;
+        warp->target = target;
+        warp->lock = [_connection createObject: [_connection pointerConstraints]
+                                        opcode: WP_POINTER_CONSTRAINTS_LOCK_POINTER
+                                     interface: &zwp_locked_pointer_v1_interface
+                                     arguments: lockArgs
+                                          kind: CGSWaylandObjectLockedPointer
+                                        object: self];
+        WaylandMarshal(warp->lock, WP_LOCKED_POINTER_SET_CURSOR_POSITION_HINT, NULL, 0, hint);
+        WaylandMarshal(surface, WP_SURFACE_COMMIT, NULL, 0, none);
+        WaylandMarshal(warp->lock, WP_LOCKED_POINTER_DESTROY, NULL, 0, none);
+        warp->sync = [_connection createObject: (struct wl_proxy *) _connection->_wlDisplay
+                                        opcode: WP_DISPLAY_SYNC
+                                     interface: &wl_callback_interface
+                                     arguments: none
+                                          kind: CGSWaylandObjectWarpSync
+                                        object: self];
+    }
     [_connection flush];
 }
 
-// Takes the lock of a warp, or keeps the one there is for another kWarpLockHold.
-- (void) holdWarpLockOnSurface: (struct wl_proxy *) surface {
-    struct wl_proxy *constraints = [_connection pointerConstraints];
-    struct wl_proxy *manager = [_connection relativePointerManager];
-
-    if (_warpLock != NULL && _warpSurface != surface)
-        [self destroyWarpLock];
-    if (_warpLock == NULL) {
-        union wl_argument lockArgs[5] = {{.o = NULL}, {.o = (struct wl_object *) surface}, {.o = (struct wl_object *) _pointer},
-                                         {.o = NULL}, {.u = WP_POINTER_CONSTRAINTS_LIFETIME_PERSISTENT}};
-        _warpLock = [_connection createObject: constraints
-                                       opcode: WP_POINTER_CONSTRAINTS_LOCK_POINTER
-                                    interface: &zwp_locked_pointer_v1_interface
-                                    arguments: lockArgs
-                                         kind: CGSWaylandObjectWarpLock
-                                       object: self];
-        union wl_argument relativeArgs[2] = {{.o = NULL}, {.o = (struct wl_object *) _pointer}};
-        _warpRelative = [_connection createObject: manager
-                                           opcode: WP_RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER
-                                        interface: &zwp_relative_pointer_v1_interface
-                                        arguments: relativeArgs
-                                             kind: CGSWaylandObjectRelativePointer
-                                           object: self];
-        _warpSurface = surface;
-        [self noteWarpReach];
-        [_connection flush];
+- (void) forgetWarp {
+    @synchronized(self) {
+        struct CGSWaylandWarp *warp = _warps;
+        if (warp == NULL)
+            return;
+        _warps = warp->next;
+        WL.wl_proxy_destroy(warp->lock);
+        WL.wl_proxy_destroy(warp->sync);
+        free(warp);
     }
-    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(releaseWarpLock) object: nil];
-    [self performSelector: @selector(releaseWarpLock)
-               withObject: nil
-               afterDelay: kWarpLockHold
-                  inModes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+// The compositor makes no lock on a surface that has not the pointer, or is not of the active window. The pointer is then
+// still where it was.
+- (void) warpAnswered {
+    @synchronized(self) {
+        if (_warps == NULL)
+            return;
+        BOOL taken = _warps->taken;
+        if (taken)
+            _pointBeforeWarp = _warps->target;
+        [self forgetWarp];
+        if (_warps != NULL || taken || _wireFocus == NULL)
+            return;
+    }
+    _wirePoint = _pointBeforeWarp;
+    _point = _focus != NULL ? [_connection convertPoint: _wirePoint fromSurface: _wireFocus toSurface: _focus] : _wirePoint;
+    _lastPoint = _point;
+    [self noteGlobalLocation];
+    id<CGSNativeConnectionObserver> observer = [self observer];
+    if ([observer respondsToSelector: @selector(nativeConnectionPointerWarpedToX:y:)])
+        [observer nativeConnectionPointerWarpedToX: _point.x y: _point.y];
+}
+
+// A motion from before the last warp: the mouse has moved that far since the last motion or the last warp that the compositor
+// has answered, but the pointer is where the last warp has put it.
+- (void) motionBeforeWarpToX: (double) x y: (double) y {
+    double dx = x - _pointBeforeWarp.x, dy = y - _pointBeforeWarp.y;
+    _pointBeforeWarp = CGPointMake(x, y);
+    @synchronized(self) {
+        if (_warps != NULL && _warps->taken && hypot(x - _warps->target.x, y - _warps->target.y) < 0.5)
+            return; // the compositor tells of the warp
+    }
+    _lastPoint = CGPointMake(_point.x - dx, _point.y - dy);
+    [self motionToX: _point.x y: _point.y];
 }
 
 - (void) lockEvent: (uint32_t) opcode kind: (int) kind proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args {
@@ -1050,25 +1081,22 @@ static const NSTimeInterval kWarpLockHold = 0.25;
     case CGSWaylandObjectLockedPointer:
         if (proxy == _lock)
             _lockActive = opcode == WP_LOCKED_POINTER_EV_LOCKED;
+        else if (opcode == WP_LOCKED_POINTER_EV_LOCKED)
+            @synchronized(self) {
+                if (_warps != NULL && proxy == _warps->lock)
+                    _warps->taken = YES;
+            }
         break;
     case CGSWaylandObjectRelativePointer:
         if (opcode != WP_RELATIVE_POINTER_EV_RELATIVE_MOTION)
             break;
         if (proxy == _relative)
             [self relativeMotionByX: wl_fixed_to_double(args[2].f) y: wl_fixed_to_double(args[3].f)];
-        else if (proxy == _warpRelative && _warpLockActive) {
-            // The lock holds the compositor's pointer still: the pointer of the application moves by the motion.
-            [self noteLocationTime: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)];
-            [self motionToX: _point.x + wl_fixed_to_double(args[2].f) y: _point.y + wl_fixed_to_double(args[3].f)];
-        } else if (proxy == _pressRelative) {
+        else if (proxy == _pressRelative) {
             _pressMovedRelatively = YES;
             _pressGlobal = CGPointMake(_pressGlobal.x + wl_fixed_to_double(args[2].f),
                                        _pressGlobal.y + wl_fixed_to_double(args[3].f));
         }
-        break;
-    case CGSWaylandObjectWarpLock:
-        if (proxy == _warpLock)
-            _warpLockActive = opcode == WP_LOCKED_POINTER_EV_LOCKED;
         break;
     }
 }
@@ -1095,9 +1123,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 // On compositors that offer pointer-warp-v1 the pointer is moved with a warp request. Without it, while the
 // pointer is locked the cursor is the application's own and a warp moves where the application's cursor is:
 // the events carry that position and it is the hint the pointer comes back at when the lock ends. Otherwise
-// the surface is locked until the warps stop: meanwhile the relative motion moves the pointer from the target, and
-// at the end the compositor is given the position as the hint (it may honour it). A lock per warp would lose the
-// motion of a program that warps every frame, as a locked pointer sends no motion.
+// a lock that ends at once gives the compositor the position (it may honour it).
 - (CGError) warpToGlobalPoint: (CGPoint) global {
     struct wl_proxy *surface = _lock != NULL ? _lockSurface : _wireFocus != NULL ? _wireFocus : _focus;
     id<CGSNativeConnectionObserver> observer = [self observer];
@@ -1118,11 +1144,15 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 
     // The request is made of the surface the compositor gave the pointer; the position is kept in the one under it.
     _point = _focus != NULL ? [_connection convertPoint: target fromSurface: surface toSurface: _focus] : target;
-    if (surface == _wireFocus)
+    if (surface == _wireFocus) {
+        if (_warps == NULL)
+            _pointBeforeWarp = _wirePoint;
         _wirePoint = target;
+    }
     _lastPoint = _point;
     _remainderX = _remainderY = kNothing;
     [self noteLocationTime: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)];
+    [self noteGlobalLocation];
     if ([observer respondsToSelector: @selector(nativeConnectionPointerWarpedToX:y:)])
         [observer nativeConnectionPointerWarpedToX: _point.x y: _point.y];
     if (_lock != NULL)
@@ -1143,7 +1173,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
         return kCGErrorSuccess;
     }
 
-    [self holdWarpLockOnSurface: surface];
+    [self warpWithLockToPoint: target ofSurface: surface];
     return kCGErrorSuccess;
 }
 
@@ -1160,7 +1190,6 @@ static const NSTimeInterval kWarpLockHold = 0.25;
         reach = CGRectInfinite;
     @synchronized(self) {
         _warpReach = reach;
-        _warpHolds = _warpLock != NULL;
     }
 }
 
@@ -1169,22 +1198,12 @@ static const NSTimeInterval kWarpLockHold = 0.25;
         [self noteWarpReach];
 }
 
-- (BOOL) letGoForWarpOutOfReach: (CGPoint) global {
-    BOOL main = [NSThread isMainThread], holds;
-    if (main)
+- (BOOL) warpIsOutOfReach: (CGPoint) global {
+    if ([NSThread isMainThread])
         [self noteWarpReach];
     @synchronized(self) {
-        if (CGRectContainsPoint(_warpReach, global))
-            return NO;
-        holds = _warpHolds;
+        return !CGRectContainsPoint(_warpReach, global);
     }
-    if (holds) {
-        if (!main)
-            return NO;
-        [self destroyWarpLock];
-        [_connection flush];
-    }
-    return YES;
 }
 
 - (void) cursorHiddenChanged {

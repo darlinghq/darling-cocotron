@@ -80,7 +80,7 @@ typedef enum {
     CGSWaylandObjectTabletPad,
     CGSWaylandObjectLockedPointer,
     CGSWaylandObjectRelativePointer,
-    CGSWaylandObjectWarpLock,
+    CGSWaylandObjectWarpSync,        // the sync after a warp
     CGSWaylandObjectBuffer,
     CGSWaylandObjectLayerSurface,
     CGSWaylandObjectPopup,

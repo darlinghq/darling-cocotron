@@ -34,6 +34,7 @@
 #import "CGSWaylandPortalShortcuts.h"
 #import "CGSWaylandOutputManager.h"
 #import "CGSWindowWayland.h"
+#import "../CGEventObjC.h"
 #import "WaylandColor.h"
 #if __BLOCKS__
 #import <IOKit/pwr_mgt/IOPMLib.h>
@@ -153,6 +154,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectFrameCallback:
                 [(CGSWindowWayland *) object frameCallbackDone: (struct wl_proxy *) proxy];
                 break;
+            case CGSWaylandObjectWarpSync:
+                [(CGSWaylandPointer *) object warpAnswered];
+                break;
             case CGSWaylandObjectLayerPlaceSync:
                 [(CGSWindowWayland *) object layerPlaceTaken: (struct wl_proxy *) proxy];
                 break;
@@ -225,7 +229,6 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
                 break;
             case CGSWaylandObjectLockedPointer:
             case CGSWaylandObjectRelativePointer:
-            case CGSWaylandObjectWarpLock:
                 [(CGSWaylandPointer *) object lockEvent: opcode kind: objectKind proxy: (struct wl_proxy *) proxy arguments: args];
                 break;
             case CGSWaylandObjectDragSource:
@@ -2240,7 +2243,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         [self carryOutPendingWarp];
     // Where no window of the process has the pointer, only the desktop can move it, once the user has allowed that to
     // the process. A warp does not ask the user: many programs warp and never post an event.
-    if (CGSWaylandInputHasPointer() && [(CGSWaylandPointer *) _pointerDecoder letGoForWarpOutOfReach: point]) {
+    if (CGSWaylandInputHasPointer() && [(CGSWaylandPointer *) _pointerDecoder warpIsOutOfReach: point]) {
         free(__atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL));
         NSArray<CGSScreen *> *screens = [self createScreens];
         BOOL moved = CGSWaylandInputMovePointer(point, screens);
@@ -2678,6 +2681,14 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 - (BOOL) postEventToWindowSystem: (CGEventRef) event {
     // The thread that posts need not have an autorelease pool.
     NSArray<CGSScreen *> *screens = [self createScreens];
+    // A warp that the main thread has not carried out yet comes before the event. A mouse event moves the pointer to its
+    // own place, so that the warp is over.
+    if (__atomic_load_n(&_pendingWarp, __ATOMIC_RELAXED) != NULL && CGSWaylandInputHasPointer() && [self mouseAssociated]) {
+        CGPoint *target = __atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL);
+        if (target != NULL && _CGEventClassOfType(CGEventGetType(event)) != CGEventClassMouse)
+            CGSWaylandInputMovePointer(*target, screens);
+        free(target);
+    }
     BOOL taken = CGSWaylandInputPost(event, screens, [self keyboardFocus] != NULL);
     [screens release];
     return taken;
