@@ -577,9 +577,12 @@ private:
                                          g.height - (insets.top + insets.bottom)};
         double values[] = {size.width, size.height};
         for (int axis = 0; axis < 2; ++axis) {
-            if (values[axis] == noIntrinsicMetric) continue;
-            if (!std::isfinite(values[axis]) || values[axis] < 0)
-                [NSException raise:NSInvalidArgumentException format:@"Invalid intrinsic size for %@", view];
+            // QUIRK: an intrinsic size counts up to 25000000, also an infinite one: a view that takes all the room it gets
+            // answers CGFLOAT_MAX, and that would leave the solver no digits for the other views. NaN counts as no intrinsic
+            // size, a negative one as 0. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+            // Test: tests/appkit-layout-huge-intrinsic-size.m
+            if (values[axis] == noIntrinsicMetric || std::isnan(values[axis])) continue;
+            values[axis] = std::min(std::max(values[axis], 0.0), 25000000.0);
             double hugging = [view _layoutHuggingPriorityForAxis:axis];
             double compression = [view _layoutCompressionPriorityForAxis:axis];
             add((dimensions[axis] <= values[axis]) | hugging);
