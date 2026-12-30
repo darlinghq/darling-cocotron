@@ -139,6 +139,9 @@ static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
 // carry kCGWindowName and their sharing state: Darling keeps no screen recording
 // permission. The default implementation knows no windows.
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
+// Whether a window of that list is one whose pointer input goes to what is below it (-[CGSWindow ignoresMouse]). The list does
+// not say it: there is no public key for it. The default implementation knows it of the windows of this process.
+-(BOOL) windowIgnoresMouse:(CGSWindowID)winId;
 
 // Mouse location in CG coordinates, i.e. relative to the upper left corner
 -(CGPoint) mouseLocation;
@@ -343,6 +346,7 @@ static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
 -(NSDictionary*) descriptionOfWindow:(CGSWindowID)windowID listing:(const CGSWindowListing*)listing title:(NSString*)title
 	owner:(pid_t)pid name:(NSString*)ownerName;
 -(void) addSharedWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*)descriptions;
+-(BOOL) sharedWindowIgnoresMouse:(CGSWindowID)windowID;
 @end
 
 // The window system's input focus moved to a window of this process (ours), or to another client; the

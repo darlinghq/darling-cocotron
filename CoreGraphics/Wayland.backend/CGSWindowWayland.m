@@ -98,11 +98,16 @@ static uint64_t sOrderCounter;
                  : _role == CGSWaylandRolePopup ? kCGPopUpMenuWindowLevel : kCGNormalWindowLevel,
         // A window ordered in by an application that is not active waits for activation before it is mapped (the compositor
         // would give it the focus); it is on screen as far as the window list goes, as on macOS.
-        .onScreen = [self isOrderedIn],
+        .onScreen = [self isOrderedIn] && !_uiMinimized,
         .yUp = _ui,
         .sharing = _sharingType,
+        .ignoresMouse = [self ignoresMouse],
     };
     return listing;
+}
+
+- (BOOL) ignoresMouse {
+    return _ui ? _uiIgnoresMouse : [super ignoresMouse];
 }
 
 // The compositor tells other processes nothing of the window, so what they list of it is told here, at every change.
@@ -1386,7 +1391,7 @@ static const CGFloat kTitleStripHeight = 22;
 }
 
 - (BOOL) takesPointerAtPoint: (CGPoint) point {
-    if (!_shown || (_ui ? !_uiConfigured || _uiIgnoresMouse : (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0))
+    if (!_shown || (_ui && !_uiConfigured) || [self ignoresMouse])
         return NO;
     // A surface with no content is not shown, so it takes no input.
     if (_ui && ![self hasContentsOnSurface])
@@ -2240,6 +2245,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui)
         return kCGErrorNotImplemented;
     _uiIgnoresMouse = ignores;
+    [self listingChanged];
     struct wl_proxy *region = NULL;
     if (ignores) {
         union wl_argument regionArgs[1] = {{.o = NULL}};
@@ -3120,6 +3126,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (_waylandConnection->_activation == NULL || ![self compositorMinimizes])
         return kCGSErrorSuccess;
     _uiMinimized = YES;
+    [self listingChanged];
 #if __BLOCKS__
     [_waylandConnection performAfterDispatch: ^{
         [self postMiniaturizedState];
@@ -3194,6 +3201,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_uiMinimized)
         return;
     _uiMinimized = NO;
+    [self listingChanged];
 #if __BLOCKS__
     [_waylandConnection performAfterDispatch: ^{
         [self postDeminiaturizedState];
@@ -3793,6 +3801,7 @@ static void presentWindowContents(const void *bytes, size_t rowBytes, CGSize siz
     [super setStyle: styleFlags];
 
     if (changed & kCGSWindowStyleIgnoresMouse) {
+        [self listingChanged];
         // An empty input region lets pointer input reach the surfaces below; no region restores the default.
         struct wl_proxy *region = NULL;
         if (styleFlags & kCGSWindowStyleIgnoresMouse) {
