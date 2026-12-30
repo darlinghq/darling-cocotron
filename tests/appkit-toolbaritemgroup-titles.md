@@ -1,6 +1,7 @@
 Build `appkit-toolbaritemgroup-titles.m` against the matching AppKit headers and
-framework; run it inside a Darling prefix (`PASS` and exit 0 on success). It needs no
-window server.
+framework; run it inside a Darling prefix (`PASS` and exit 0 on success). Needs a
+display (X11 or Wayland), because `-[NSSegmentedControl setLabel:forSegment:]`
+initializes `NSColor`/`NSDisplay` in Cocotron.
 
 Checks `+[NSToolbarItemGroup groupWithItemIdentifier:titles:selectionMode:labels:target:action:]`
 (macOS 10.15 public AppKit API): subitem titles, nil images, optional labels/palette labels,
