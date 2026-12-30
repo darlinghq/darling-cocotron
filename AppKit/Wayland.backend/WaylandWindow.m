@@ -175,8 +175,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (_invalidated) return;
     _invalidated = YES;
     [_cgsWindow setToplevelHeldBack: NO];
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
 
@@ -1909,8 +1908,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     _bufferScale = scale;
     _renderScale120 = render;
     [self updateSubwindows];
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
     [_delegate platformWindowDidInvalidateCGContext: self];
@@ -1923,6 +1921,17 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     // Expose only posts a notification in Cocotron. A new backing surface
     // needs a full redraw, even when no view has invalidated its contents.
     [_delegate display];
+}
+
+// Another thread may be taking the context to draw into it (-cgContext).
+- (void) dropCGContext {
+    O2Context *old;
+
+    @synchronized(self) {
+        old = _context;
+        _context = nil;
+    }
+    [old release];
 }
 
 - (O2Context *) createCGContextIfNeeded {
@@ -1961,9 +1970,11 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (O2Context *) cgContext {
-    if (_context != nil)
-        _pendingDamageFull = YES;
-    return [self createCGContextIfNeeded];
+    @synchronized(self) {
+        if (_context != nil)
+            _pendingDamageFull = YES;
+        return [[[self createCGContextIfNeeded] retain] autorelease];
+    }
 }
 
 // A toplevel maps only once its surface has a buffer. A window whose content is an opaque OpenGL view is never flushed
@@ -1981,7 +1992,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         return;
     if (_context != nil && _presentedCurrentContext)
         return;
-    if (_context == nil && [self createCGContextIfNeeded] == nil)
+    if (_context == nil && [self cgContext] == nil)
         return;
     _presentingOwnBacking = YES;
     @try {
@@ -2009,8 +2020,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (!NSEqualSizes(_frame.size, size)) {
         _frame.size = size;
         [self updateClientDecorationLayout];
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
@@ -2029,13 +2039,14 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     }
     if (rect.size.width <= 0 || rect.size.height <= 0)
         return;
-    O2Surface *surface = [_context surface];
-    if (surface == nil) {
-        _pendingDamageFull = YES;
-        return;
+    size_t width = 0, height = 0;
+    @synchronized(self) {
+        O2Surface *surface = [_context surface];
+        if (surface != nil) {
+            width = O2SurfaceGetWidth(surface);
+            height = O2SurfaceGetHeight(surface);
+        }
     }
-    size_t width = O2SurfaceGetWidth(surface);
-    size_t height = O2SurfaceGetHeight(surface);
     NSSize logical = [self logicalSurfaceSize];
     if (width == 0 || height == 0 || logical.width <= 0 || logical.height <= 0) {
         _pendingDamageFull = YES;
@@ -2452,8 +2463,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (!_pendingTiled && !_pendingMaximized)
         _refusedSize = _refusedAgainst = NSZeroSize;
     if (decorationChanged) {
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];

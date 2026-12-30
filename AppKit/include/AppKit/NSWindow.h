@@ -378,6 +378,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 
 
         NSMutableDictionary *_threadToContext;
+        NSUInteger _contextGeneration; // goes up when the contexts in _threadToContext are given up
 
         NSUndoManager *_undoManager;
 
