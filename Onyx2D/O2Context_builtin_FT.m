@@ -444,7 +444,13 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             // is rounded to a whole pixel across.
             NSInteger originX;
             unsigned subpixelIndex = 0;
-            if (subpixel) {
+            if (!antialias) {
+                // QUIRK: a one-bit glyph is never drawn at a fraction of a pixel, whatever the text settings are, and
+                // the fraction is dropped, not rounded. Its outline is fitted to whole pixels; moved by a part of one,
+                // some of its stems get two pixels wide. Not documented. Evidence: black-box observation of bitmap
+                // contexts on macOS 26.7.3 (tier 2). Test: tests/coregraphics-one-bit-text-position.c.
+                originX = (NSInteger) floor(point.x + 1.0 / 512);
+            } else if (subpixel) {
                 O2Float quantized = floor(point.x * steps + 0.5);
                 O2Float whole = floor(quantized / steps);
                 originX = (NSInteger) whole;
