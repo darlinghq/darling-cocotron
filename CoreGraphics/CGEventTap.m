@@ -106,6 +106,7 @@ typedef struct {
 	CGEventType type;
 	int64_t detail;
 	uint64_t until;
+	int64_t steps; // that have not come back yet
 } SeenEvent;
 
 @interface CGEventTap : NSObject {
@@ -482,9 +483,25 @@ static int64_t detailOfEvent(CGEventRef event, CGEventType* type)
 	}
 }
 
+// A scroll event comes back as one event for each step of the wheel. On X11 ten points are a step.
+static int64_t stepsOfEvent(CGEventRef event)
+{
+	if (CGEventGetType(event) != kCGEventScrollWheel)
+		return 1;
+	int64_t steps;
+	if (CGEventGetIntegerValueField(event, kCGScrollWheelEventIsContinuous))
+		steps = (llabs(CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis1)) + 9) / 10 +
+			(llabs(CGEventGetIntegerValueField(event, kCGScrollWheelEventPointDeltaAxis2)) + 9) / 10;
+	else
+		steps = llabs(CGEventGetIntegerValueField(event, kCGScrollWheelEventDeltaAxis1)) +
+			llabs(CGEventGetIntegerValueField(event, kCGScrollWheelEventDeltaAxis2));
+	return MAX(steps, 1);
+}
+
 static void noteSeenLocked(CGEventTap* tap, CGEventRef event)
 {
 	SeenEvent* seen = &tap->_seen[tap->_seenCount++ % kSeenEvents];
+	seen->steps = stepsOfEvent(event);
 	seen->detail = detailOfEvent(event, &seen->type);
 	if (_CGSEventHasSetString(event))
 		seen->detail = kAnyDetail;
@@ -510,7 +527,9 @@ static BOOL takeSeenLocked(CGEventTap* tap, CGEventRef event)
 		SeenEvent* seen = &tap->_seen[(tap->_seenCount + i) % kSeenEvents];
 		if (seen->until > now && seen->type == type && (seen->detail == detail || seen->detail == kAnyDetail))
 		{
-			seen->until = 0;
+			seen->steps -= stepsOfEvent(event);
+			if (seen->steps <= 0)
+				seen->until = 0;
 			return YES;
 		}
 	}
