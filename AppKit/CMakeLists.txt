@@ -470,6 +470,7 @@ set(AppKit_sources
 	NSDiffableDataSourceSnapshot.m
 	NSAccessibility.m
 	NSAccessibilityProtocols.m
+	NSAccessibilityServer.m
 	NSAppearance.m
 	NSAdaptiveImageGlyph.m
 	NSAccessibilityCustomAction.m
