@@ -194,7 +194,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return NS_EXTRA(NSClipView, self)->_drawsBackground;
 }
 
-// Stored only: document view layout doesn't apply content insets yet.
+// Applied by the scroll view, -[NSScrollView _updateAutomaticContentInsets].
 - (BOOL) automaticallyAdjustsContentInsets {
     return NS_EXTRA(NSClipView, self)->_automaticallyAdjustsContentInsets;
 }

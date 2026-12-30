@@ -126,6 +126,7 @@ set(AppKit_sources
 	NSCellUndoManager.m
 	NSFontPanelCell.m
 	NSThemeFrame.m
+	NSWindowFullSizeContent.m
 	NSStringDrawer.m
 	NSAffineTransform.m
 	NSMeasurementUnit.m
