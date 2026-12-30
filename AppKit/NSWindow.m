@@ -3920,8 +3920,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_flushNeeded = NO;
     BOOL doFlush = YES;
 
+    // An OpenGL content view shows its own pixels. That leaves nothing to flush only when it covers the whole window: a
+    // menu in the window (and whatever else the frame view draws around the content) is in the backing.
     if ([self isOpaque] && [_contentView isKindOfClass: [NSOpenGLView class]] &&
-        [_contentView isOpaque]) {
+        [_contentView isOpaque] && NSContainsRect([_contentView frame], [_backgroundView bounds])) {
         doFlush = NO;
     }
     if (doFlush) {
