@@ -25,6 +25,7 @@
 #import <objc/runtime.h>
 
 static char groupNameKey;
+static char cornerRadiusKey;
 
 @implementation NSVisualEffectView
 
@@ -49,6 +50,18 @@ static char groupNameKey;
     NSString *name = objc_getAssociatedObject(self, &groupNameKey);
 
     return name != nil ? name : @"";
+}
+
+// GUESS: private; -_setCornerRadius: was inferred from runtime lookup, while the paired
+// -_cornerRadius getter, CGFloat type, default 0.0, and clamping are unmeasured on macOS (store-only).
+- (void) _setCornerRadius: (CGFloat) radius {
+    objc_setAssociatedObject(self, &cornerRadiusKey, [NSNumber numberWithDouble: (double) radius], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (CGFloat) _cornerRadius {
+    NSNumber *radius = objc_getAssociatedObject(self, &cornerRadiusKey);
+
+    return radius != nil ? (CGFloat) [radius doubleValue] : 0.0;
 }
 
 - (instancetype) initWithFrame: (NSRect) frame {
