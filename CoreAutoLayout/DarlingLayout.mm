@@ -83,6 +83,21 @@ struct ViewReads {
     bool keptX = false, keptY = false;
 };
 
+// QUIRK: a frame enters the layout with each of its numbers no further from zero than this; the view keeps the frame it was
+// given. Larger ones, such as a width of FLT_MAX for text on one line, would leave the solver no digits for the other views.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-layout-huge-sizes.m
+const double frameLimit = 2777777;
+
+double limited(double value, double limit) {
+    return std::min(std::max(value, -limit), limit);
+}
+
+NSRect frameForLayout(LayoutView view) {
+    NSRect frame = [view frame];
+    return NSMakeRect(limited(frame.origin.x, frameLimit), limited(frame.origin.y, frameLimit),
+                      limited(frame.size.width, frameLimit), limited(frame.size.height, frameLimit));
+}
+
 struct Geometry {
     kiwi::Variable x, y, width, height;
     ViewReads reads;
@@ -608,7 +623,7 @@ private:
     void autoresizing(LayoutView view, Geometry &g) {
         LayoutView parent = (LayoutView)[view superview];
         Geometry &p = geometry.at(parent);
-        NSRect frame = [view frame];
+        NSRect frame = frameForLayout(view);
         NSRect bounds = [parent bounds];
         NSUInteger mask = [view autoresizingMask];
         double lowX = frame.origin.x - bounds.origin.x;
@@ -847,7 +862,8 @@ private:
             int parentIdx = itemIndex.at(parent);
             // The inverse of applyResults: the frame less the parent's bounds origin, which a clip view does not add.
             NSPoint offset = [parent _layoutIgnoresBoundsOrigin] ? NSZeroPoint : [parent bounds].origin;
-            NSPoint origin = NSMakePoint([view frame].origin.x - offset.x, [view frame].origin.y - offset.y);
+            NSPoint origin = frameForLayout(view).origin;
+            origin = NSMakePoint(origin.x - offset.x, origin.y - offset.y);
             generatedOwner = view;
             generatedOrdinal = 500;
             if (keepX) {
@@ -862,9 +878,9 @@ private:
                 unite(ufY, viewIdx, parentIdx);
             }
             if (keepWidth)
-                add(g.width == std::max<double>(0, [view frame].size.width));
+                add(g.width == std::max<double>(0, frameForLayout(view).size.width));
             if (keepHeight)
-                add(g.height == std::max<double>(0, [view frame].size.height));
+                add(g.height == std::max<double>(0, frameForLayout(view).size.height));
             g.reads.keptX = keepX && selfContainedX; g.reads.keptY = keepY && selfContainedY;
         }
         generatedOwner = nil;
@@ -901,8 +917,8 @@ private:
                         if ([own firstAttribute] == NSLayoutAttributeWidth) widthYields = true;
                         if ([own firstAttribute] == NSLayoutAttributeHeight) heightYields = true;
                     }
-                    rootSize.push_back((g.width == bounds.size.width) | (widthYields ? kiwi::strength::strong : kiwi::strength::required));
-                    rootSize.push_back((g.height == bounds.size.height) | (heightYields ? kiwi::strength::strong : kiwi::strength::required));
+                    rootSize.push_back((g.width == limited(bounds.size.width, DarlingLayoutConstantLimit)) | (widthYields ? kiwi::strength::strong : kiwi::strength::required));
+                    rootSize.push_back((g.height == limited(bounds.size.height, DarlingLayoutConstantLimit)) | (heightYields ? kiwi::strength::strong : kiwi::strength::required));
                 }
             } else if ([view translatesAutoresizingMaskIntoConstraints] && [view superview] &&
                        seen.count([view superview])) {

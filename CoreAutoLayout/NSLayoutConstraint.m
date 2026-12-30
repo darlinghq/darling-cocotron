@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <math.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import "NSLayoutConstraintInternal.h"
@@ -66,6 +67,25 @@ static BOOL _NSLayoutItemIsWithin(id item, id container)
 static BOOL _NSLayoutItemIsLegal(id item)
 {
     return [item respondsToSelector:@selector(superview)] || [item respondsToSelector:@selector(owningView)];
+}
+
+// QUIRK: a constant further from zero than the limit becomes the limit, which is logged once, and one that is infinite or
+// not a number raises NSInternalInconsistencyException. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-layout-huge-sizes.m
+static CGFloat _NSLayoutLegalConstant(CGFloat constant)
+{
+    static BOOL logged;
+
+    if (isnan(constant) || isinf(constant))
+        [NSException raise:NSInternalInconsistencyException format:@"%g is no constant of a layout constraint", (double)constant];
+    if (constant >= -DarlingLayoutConstantLimit && constant <= DarlingLayoutConstantLimit)
+        return constant;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"The constant %g of a layout constraint is beyond the limit; %g is used in its place. This is logged once.",
+              (double)constant, constant < 0 ? -DarlingLayoutConstantLimit : DarlingLayoutConstantLimit);
+    }
+    return constant < 0 ? -DarlingLayoutConstantLimit : DarlingLayoutConstantLimit;
 }
 
 // A model of a layout constraint: it stores and archives the constraint's description.
@@ -131,7 +151,7 @@ static BOOL _NSLayoutItemIsLegal(id item)
         NS_EXTRA(NSLayoutConstraint, self)->_secondItem = secondItem;
         NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
-        NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+        NS_EXTRA(NSLayoutConstraint, self)->_constant = _NSLayoutLegalConstant(constant);
         // Retained, unlike the public items: the private item is often the constraint's only link to it. An
         // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
         // be a view that could own the constraint, or the view and the constraint retain each other.
@@ -321,6 +341,7 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
 - (CGFloat)constant { return NS_EXTRA(NSLayoutConstraint, self)->_constant; }
 - (void)setConstant:(CGFloat)constant
 {
+    constant = _NSLayoutLegalConstant(constant);
     if (NS_EXTRA(NSLayoutConstraint, self)->_constant == constant)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
