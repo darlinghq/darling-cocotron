@@ -2601,7 +2601,7 @@ static void scaleColorByTextureAlpha(void) {
     size_t pixelsWide = [layer _texturePixelSize].width;
     size_t pixelsHigh = [layer _texturePixelSize].height;
 #endif /* __ppc__ */
-    CGFloat scale = layer.contentsScale > 0 ? layer.contentsScale : 1;
+    CGFloat scale = [layer _pixelsPerPoint];
     CGSize partSize = CGSizeMake(fabs(part.size.width) * pixelsWide / scale,
                                  fabs(part.size.height) * pixelsHigh / scale);
     rect = CALayerContentsRectForGravity(layer.contentsGravity, rect, partSize);

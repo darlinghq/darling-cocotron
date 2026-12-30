@@ -93,6 +93,7 @@ typedef enum {
     CGSWaylandObjectDecoration,
     CGSWaylandObjectTextInput,
     CGSWaylandObjectActivationToken,
+    CGSWaylandObjectGivenActivationToken,
     CGSWaylandObjectDragSource,
     CGSWaylandObjectForeignToplevelManager,
     CGSWaylandObjectForeignToplevelHandle,
@@ -139,6 +140,8 @@ typedef enum {
     // The request for activation that waits for its token, and the window it is for (retained).
     struct wl_proxy *_activationToken;
     CGSWindowWayland *_activationWindow;
+    // The token for another process that -copyActivationToken waits for, once it is there.
+    NSString *_givenActivationToken;
     struct wl_proxy *_registry;
     // A Unix domain socket, not a Mach port, so CFRunLoop is used directly.
     CFSocketRef _cfSocket;
@@ -196,6 +199,8 @@ typedef enum {
     // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
+    // Where another thread asked the pointer to go, until the main thread takes it there, or NULL. Allocated; atomic.
+    CGPoint *_pendingWarp;
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
     // instead of asking for a short pointer lock.
     struct wl_proxy *_pointerWarp;
@@ -327,6 +332,8 @@ typedef enum {
 - (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window;
 - (void) cancelActivationRequest;
 - (void) activationTokenDone: (const char *) token;
+- (void) commitActivationToken: (struct wl_proxy *) token forSurface: (struct wl_proxy *) surface;
+- (void) activateWindow: (CGSWindowWayland *) window withToken: (const char *) token;
 // The window an activation request from another process is for: the one activated last that is shown as a toplevel.
 - (CGSWindowWayland *) windowForActivation;
 // Orders a toplevel window of the UI layer directly above or below another one in the order the process keeps.

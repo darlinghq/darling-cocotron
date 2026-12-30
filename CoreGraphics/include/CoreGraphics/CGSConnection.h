@@ -328,6 +328,12 @@ static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
 // The windows of this process were asked (by another process) to be activated, and the window
 // system has no request for it: the observer is told. Backends call it on the main thread.
 -(void) activationRequested;
+// Where only the client that has the focus can give it to another one (Wayland): the window system's permission to do so,
+// which the caller releases. Main thread; it may wait a moment for the window system. The default is nil: there is none, or
+// none is needed.
+-(NSString*) copyActivationToken;
+// The same request as -activationRequested, with such a permission from the process that asks. Main thread.
+-(void) activationRequestedWithToken:(NSString*)token;
 @end
 
 @interface CGSConnection (SharedList)

@@ -361,6 +361,7 @@ static BOOL hostsFieldEditor(NSView *view) {
 
 @interface NSView (NSWindowBackingProperties)
 - (void) _backingPropertiesDidChange;
+- (void) _layersInheritBackingScale;
 - (void) _updateLayerContextFrames;
 @end
 
@@ -6007,6 +6008,16 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 - (void) setPrefersFullWidthTitlebarWhenAccessoriesVisible: (BOOL) prefers {
 }
 
+// Private AppKit selector (not in public headers; default not verified on macOS; stored only).
+// Test: tests/appkit-window-titlebar-vc-appearance.m
+- (BOOL) titlebarHandlesDoubleClickWhenTransparent {
+    return NS_EXTRA(NSWindow, self)->_titlebarHandlesDoubleClickWhenTransparent;
+}
+
+- (void) setTitlebarHandlesDoubleClickWhenTransparent: (BOOL) handles {
+    NS_EXTRA(NSWindow, self)->_titlebarHandlesDoubleClickWhenTransparent = handles != NO;
+}
+
 // QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
 // infers its environment. They are not in the public headers; their answers were read from macOS 26.7.3 (black-box
 // observation, evidence tier 2) over these window states: key and main; key only (a panel, a window made key
@@ -6501,6 +6512,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                           object: self
                         userInfo: info];
     [_backgroundView _backingPropertiesDidChange];
+    [_backgroundView _layersInheritBackingScale];
 }
 
 - (void) platformWindowStyleChanged: (CGWindow *) window {

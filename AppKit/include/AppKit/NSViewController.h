@@ -49,6 +49,7 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         NSViewController *_presentingViewController;
         id<NSViewControllerPresentationAnimator> _presentationAnimator;
         BOOL _isBeingDismissed;
+        int8_t _manualAppearanceState;
     NS_EXTRA_IVARS_END(NSViewController)
 }
 

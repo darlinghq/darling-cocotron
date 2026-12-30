@@ -116,6 +116,11 @@ static BOOL ColorSpaceDescription(CGColorSpaceRef space, uint32_t *primaries, ui
         *transferFunction = WP_COLOR_TF_ST2084_PQ;
         return YES;
     }
+    if (CFEqual(name, kCGColorSpaceITUR_709_HLG)) {
+        *primaries = WP_COLOR_PRIMARIES_SRGB;
+        *transferFunction = WP_COLOR_TF_HLG;
+        return YES;
+    }
     if (CFEqual(name, kCGColorSpaceGenericGrayGamma2_2)) {
         *primaries = WP_COLOR_PRIMARIES_SRGB;
         *transferFunction = WP_COLOR_TF_GAMMA22;
@@ -212,7 +217,7 @@ static const int32_t *ColorSpaceMasteringPrimaries(CGColorSpaceRef space) {
         return NULL;
     if (CFEqual(name, kCGColorSpaceSRGB) || CFEqual(name, kCGColorSpaceExtendedSRGB) ||
         CFEqual(name, kCGColorSpaceLinearSRGB) || CFEqual(name, kCGColorSpaceExtendedLinearSRGB) ||
-        CFEqual(name, kCGColorSpaceITUR_709_PQ) ||
+        CFEqual(name, kCGColorSpaceITUR_709_PQ) || CFEqual(name, kCGColorSpaceITUR_709_HLG) ||
         CFEqual(name, kCGColorSpaceGenericRGB) || CFEqual(name, kCGColorSpaceGenericGray))
         return sRGB;
     if (CFEqual(name, kCGColorSpaceDisplayP3) || CFEqual(name, kCGColorSpaceExtendedDisplayP3) ||

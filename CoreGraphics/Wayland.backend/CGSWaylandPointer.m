@@ -20,6 +20,7 @@
 
 #import "CGSWaylandPointer.h"
 #import "CGSWaylandCursor.h"
+#import "CGSWaylandInput.h"
 #import "CGSConnectionWayland.h"
 #import "CGSWindowWayland.h"
 #import "WaylandLibrary.h"
@@ -441,7 +442,15 @@ static BOOL sProcessLastGlobalValid;
     if ([observer respondsToSelector: @selector(nativeConnectionWillPostWaylandPointerEvent:)] &&
         ![observer nativeConnectionWillPostWaylandPointerEvent: (struct __CGEvent *) event] && !overlay)
         CGEventSetIntegerValueField(event, kCGSEventTapsOnly, 1);
+    CGEventRef posted = NULL;
+    BOOL echo = CGSWaylandInputTakePointerEcho(event, _eventTime, &posted);
+    if (echo)
+        _CGSEventStreamBeginEcho(posted, CGEventGetType(event));
     _CGSEventStreamPost(event);
+    if (echo)
+        _CGSEventStreamEndEcho();
+    if (posted != NULL)
+        CFRelease(posted);
     CFRelease(event);
 }
 
@@ -511,6 +520,10 @@ static BOOL sProcessLastGlobalValid;
         if ([observer respondsToSelector: @selector(nativeConnectionPointerEntered:serial:x:y:)])
             [observer nativeConnectionPointerEntered: _focus serial: _enterSerial x: _point.x y: _point.y];
         [self updatePointerLock];
+        // The compositor does not send a motion for the place where the pointer enters. A posted movement is an event.
+        if (_focus != NULL && CGSWaylandInputExpectsMotion([self globalLocationOfSurface: _focus point: _point],
+                                                           &_eventTime))
+            [self postMouseEventType: kCGEventMouseMoved button: 0 clickState: -1 deltaX: 0 deltaY: 0 serial: 0];
         break;
     }
 
@@ -534,14 +547,17 @@ static BOOL sProcessLastGlobalValid;
         break;
 
     case WP_POINTER_EV_MOTION:
+        _eventTime = args[0].u;
         [self wireMotionToX: wl_fixed_to_double(args[1].f) y: wl_fixed_to_double(args[2].f)];
         break;
 
     case WP_POINTER_EV_BUTTON:
+        _eventTime = args[1].u;
         [self button: args[2].u pressed: args[3].u == WP_POINTER_BUTTON_STATE_PRESSED time: args[1].u serial: args[0].u];
         break;
 
     case WP_POINTER_EV_AXIS:
+        _eventTime = args[0].u;
         [self axis: args[1].u value: wl_fixed_to_double(args[2].f)];
         break;
 

@@ -47,6 +47,20 @@ NSString *const kCAContentsFormatRGBA8ColorRGBA8LinearGlyphMask = @"RGBA8ColorRG
 @implementation CAPortalLayer
 @end
 
+// Private remote effect classes: empty placeholders, unimplemented selectors fail loud via the ObjC runtime.
+// The superclasses are the ones the runtime reports on macOS 26.7.3 and 27.3.
+@interface CARemoteEffect : NSObject
+@end
+
+@implementation CARemoteEffect
+@end
+
+@interface CARemoteExternalEffect : CARemoteEffect
+@end
+
+@implementation CARemoteExternalEffect
+@end
+
 // Private function (SwiftUI built from OpenSwiftUI imports it), not in the public documentation. The signature is the one
 // OpenSwiftUI's own source declares for it (a CALayer in, a CALayer or NULL out); observed on macOS 26.7.3 (black box,
 // tier 2): the result is the layer's superlayer, nil for a layer without one.

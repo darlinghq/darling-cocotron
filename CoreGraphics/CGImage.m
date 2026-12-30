@@ -464,6 +464,8 @@ const CFStringRef kCGImageProviderBitmapInfo = CFSTR("kCGImageProviderBitmapInfo
 const CFStringRef kCGImageBlockSingletonRequest = CFSTR("kCGImageBlockSingletonRequest");
 const CFStringRef kCGImageBlockMarkAsReadOnlyRequest = CFSTR("kCGImageBlockMarkAsReadOnlyRequest");
 const CFStringRef kCGImagePropertyIOSurface = CFSTR("kCGImagePropertyIOSurface");
+// Private. The value is Darling's own; nothing posts this notification.
+const CFStringRef kCGImageWillDeallocate = CFSTR("kCGImageWillDeallocate");
 
 COREGRAPHICS_EXPORT CGImageBlockRef CGImageBlockCreate(const void *data, CGRect rect, size_t bytesPerRow,
                                                        void *info, const CGImageBlockCallbacks *callbacks) {

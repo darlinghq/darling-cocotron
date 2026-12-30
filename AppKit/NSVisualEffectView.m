@@ -20,6 +20,8 @@
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSImage.h>
 #import <objc/runtime.h>
 
 static char groupNameKey;
@@ -59,13 +61,30 @@ static char groupNameKey;
     return self;
 }
 
-- (BOOL) isOpaque {
-    return YES;
+- (void) setMaskImage: (NSImage *) image {
+    [image retain];
+    [_maskImage release];
+    _maskImage = image;
+    [self setNeedsDisplay: YES];
 }
 
+- (BOOL) isOpaque {
+    return _maskImage == nil;
+}
+
+// The material is a plain color. The mask image, stretched over the bounds, cuts it out, but not the subviews.
 - (void) drawRect: (NSRect) rect {
     [[NSColor windowBackgroundColor] setFill];
-    NSRectFill(rect);
+    if (_maskImage == nil) {
+        NSRectFill(rect);
+        return;
+    }
+
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    CGContextBeginTransparencyLayer(context, NULL);
+    [_maskImage drawInRect: [self bounds]];
+    NSRectFillUsingOperation([self bounds], NSCompositingOperationSourceIn);
+    CGContextEndTransparencyLayer(context);
 }
 
 @end

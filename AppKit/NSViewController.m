@@ -559,6 +559,31 @@ static NSArray *transitionsStillInEffect(NSArray *transitions) {
     return YES;
 }
 
+// Private container appearance transition pair (not in public headers; not verified on macOS).
+// Test: tests/appkit-window-titlebar-vc-appearance.m
+- (void) beginAppearanceTransition: (BOOL) isAppearing {
+    BOOL appearing = isAppearing != NO;
+    if ((NS_EXTRA(NSViewController, self)->_appeared != NO) == appearing)
+        return;
+    NS_EXTRA(NSViewController, self)->_manualAppearanceState = appearing ? 1 : -1;
+    NS_EXTRA(NSViewController, self)->_appeared = appearing;
+    if (appearing)
+        [self viewWillAppear];
+    else
+        [self viewWillDisappear];
+}
+
+- (void) endAppearanceTransition {
+    int8_t state = NS_EXTRA(NSViewController, self)->_manualAppearanceState;
+    NS_EXTRA(NSViewController, self)->_manualAppearanceState = 0;
+    if (state == 0 || (NS_EXTRA(NSViewController, self)->_appeared != NO) != (state > 0))
+        return;
+    if (state > 0)
+        [self viewDidAppear];
+    else
+        [self viewDidDisappear];
+}
+
 @end
 
 static BOOL hiddenInHierarchy(NSView *view, NSView *root, NSView *rootSuperview,
