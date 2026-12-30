@@ -2589,6 +2589,16 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     return [result autorelease];
 }
 
+// Private on macOS. WebKit calls it before it sends on a key event that the
+// page left unhandled, so that -currentEvent is that event.
+- (void) _setCurrentEvent: (NSEvent *) event {
+    pthread_mutex_lock(NS_EXTRA(NSApplication, self)->_lock);
+    [event retain];
+    [_currentEvent release];
+    _currentEvent = event;
+    pthread_mutex_unlock(NS_EXTRA(NSApplication, self)->_lock);
+}
+
 - (void) discardEventsMatchingMask: (NSUInteger) mask
                        beforeEvent: (NSEvent *) event
 {
