@@ -196,6 +196,8 @@ typedef enum {
     // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
+    // Where another thread asked the pointer to go, until the main thread takes it there, or NULL. Allocated; atomic.
+    CGPoint *_pendingWarp;
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
     // instead of asking for a short pointer lock.
     struct wl_proxy *_pointerWarp;
