@@ -2392,6 +2392,16 @@ static CGRect applyToRect(CATransform3D m, CGRect rect) {
     return CGRectMake(minX, minY, maxX - minX, maxY - minY);
 }
 
+// The point is in the layer's own coordinates; whether it is hidden does not matter.
+- (BOOL) containsPoint: (CGPoint) point {
+    return CGRectContainsPoint([self bounds], point);
+}
+
+// The size of the frame, as observed on macOS 26.7.3.
+- (CGSize) preferredFrameSize {
+    return [self frame].size;
+}
+
 - (CGPoint) convertPoint: (CGPoint) point fromLayer: (CALayer *) layer {
     return applyToPoint(transformBetweenLayers(layer, self), point);
 }
