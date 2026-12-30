@@ -16,8 +16,11 @@
 #include <math.h>
 #include <stdint.h>
 
-// GUESS: the size from which macOS puts data into a file of its own; it is between 110000 and 200000 bytes.
-#define EXTERNAL_DATA_SIZE (128 * 1024)
+// QUIRK: data of an attribute that allows external storage stays in its column up to 131073 bytes and goes to a
+// file of its own from 131074 bytes; macOS 26.7.3 does so from 131073 bytes, and each reads the other's rows. Not
+// documented. Evidence: black-box observation of the store on macOS 10.14.4 and 26.7.3 (bisected); the older
+// behaviour is followed. Test: coredata-store-files.m.
+#define EXTERNAL_DATA_SIZE 131074
 
 static id transformerData(NSAttributeDescription *attribute, id value, BOOL toData) {
     NSString *name = [attribute valueTransformerName];

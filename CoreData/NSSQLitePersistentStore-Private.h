@@ -18,6 +18,7 @@ int DarlingBindString(sqlite3_stmt *statement, int column, NSString *string);
 - (sqlite3_stmt *)_prepare:(const char *)sql;
 - (BOOL)_run:(NSString *)sql;
 - (long long)_integer:(NSString *)sql otherwise:(long long)value;
+- (BOOL)_hasUnsavedMetadata;
 @end
 
 // The rows of the tables macOS's layout has.

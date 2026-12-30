@@ -119,7 +119,8 @@ static const char *recoveryTemplate(void) {
 }
 
 // Whether the file at name (a path, or a URI) is a store: the format when it is.
-enum { macFormat = 1, legacyFormat };
+// emptyFormat is a database with no tables (also a file of no bytes): macOS makes a new store of it.
+enum { macFormat = 1, legacyFormat, emptyFormat };
 
 // SQLITE_ERROR: a database, but no store.
 static int readStoreFormat(const char *name, int flags, int *format) {
@@ -141,6 +142,17 @@ static int readStoreFormat(const char *name, int flags, int *format) {
                     *format = legacyFormat;
                 } else if (status == SQLITE_DONE)
                     status = SQLITE_ERROR;
+            } else if (status == SQLITE_ERROR) {
+                sqlite3_finalize(statement);
+                statement = NULL;
+                int any = sqlite3_prepare_v2(database, "SELECT 1 FROM sqlite_master LIMIT 1", -1, &statement, NULL);
+                if (any == SQLITE_OK)
+                    any = sqlite3_step(statement);
+                if (any == SQLITE_DONE) {
+                    status = SQLITE_OK;
+                    *format = emptyFormat;
+                } else if (any != SQLITE_ROW)
+                    status = any;
             }
         }
     }
@@ -197,7 +209,7 @@ static int storeFormatStatus(const char *fileSystemPath, int *format) {
     if (status == SQLITE_OK || status == SQLITE_ERROR)
         return status;
     // a hot journal or a lock stops an ordinary look; the file by itself may still name its owner
-    if (readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, format) == SQLITE_OK)
+    if (readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, format) == SQLITE_OK && *format != emptyFormat)
         return SQLITE_OK;
     // half written by an interrupted commit: only the recovered state tells
     return journaled && status == SQLITE_READONLY ? recoveredStoreFormat(path, journal, format) : status;
@@ -210,7 +222,7 @@ static int storeFormatStatus(const char *fileSystemPath, int *format) {
     NSDictionary *metadata = nil;
     int format = 0;
     if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation], &format) == SQLITE_OK &&
-        sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK) {
+        format != emptyFormat && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK) {
         sqlite3_busy_timeout(database, 5000);
         metadata = format == macFormat ? readMetadata(database) : legacyMetadata(database);
     }
@@ -222,7 +234,7 @@ static int storeFormatStatus(const char *fileSystemPath, int *format) {
 + (BOOL)setMetadata:(NSDictionary *)metadata forPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
     sqlite3 *database = NULL;
     int format = 0;
-    if (![url isFileURL] || storeFormatStatus([[url path] fileSystemRepresentation], &format) != SQLITE_OK)
+    if (![url isFileURL] || storeFormatStatus([[url path] fileSystemRepresentation], &format) != SQLITE_OK || format == emptyFormat)
         return DarlingStoreError(error, NSPersistentStoreOperationError);
     BOOL success = sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
         sqlite3_busy_timeout(database, 5000) == SQLITE_OK &&
@@ -709,6 +721,11 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     _metadataChanged = YES;
 }
 
+// macOS writes metadata set on the store with the next save, also one with no changed object.
+- (BOOL)_hasUnsavedMetadata {
+    return _metadataChanged;
+}
+
 // Takes what the database holds as this store's: identifier, metadata and objects.
 - (void)_adopt:(NSDictionary *)metadata nodes:(NSDictionary *)nodes {
     [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];
@@ -744,7 +761,8 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     sqlite3_busy_timeout(_database, 5000);
     [_numbers release];
     _numbers = [[NSMutableDictionary alloc] init];
-    if (!exists) {
+    if (!exists || format == emptyFormat) {
+        if (_isReadOnly) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
         [self _execute:"PRAGMA auto_vacuum=2"];
         [self _applyPragmas];
         if (![self _execute:"BEGIN IMMEDIATE"] || ![self _createStore:[[NSUUID UUID] UUIDString] metadata:nil] || ![self _execute:"COMMIT"]) {
@@ -991,6 +1009,16 @@ static const char *conflictClause(NSManagedObject *object) {
 }
 
 - (NSString *)type { return NSSQLiteStoreType; }
+
+// A removed store holds its files no longer, so the program may delete or move them. The store object, which
+// contexts and object IDs may still keep, goes on with the nodes it has read.
+- (void)willRemoveFromPersistentStoreCoordinator:(NSPersistentStoreCoordinator *)coordinator {
+    [super willRemoveFromPersistentStoreCoordinator:coordinator];
+    @synchronized(self) {
+        sqlite3_close(_database);
+        _database = NULL;
+    }
+}
 
 - (void)dealloc {
     sqlite3_close(_database);

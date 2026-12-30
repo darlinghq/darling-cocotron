@@ -3319,7 +3319,8 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                     [storeUpdated removeObject:object];
                     [storeInserted addObject:object];
                 }
-            if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
+            if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count] &&
+                    !([store isKindOfClass:[NSSQLitePersistentStore class]] && [(NSSQLitePersistentStore *)store _hasUnsavedMetadata])) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];
             } else @synchronized(store) {
