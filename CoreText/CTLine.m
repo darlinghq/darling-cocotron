@@ -1650,6 +1650,11 @@ CFRange CTLineGetStringRange(CTLineRef line)
             KTCoreTextDictionaryGetIndex(dictionary, KTLineRangeLengthKey));
 }
 
+bool KTLineIsRightToLeft(CTLineRef line)
+{
+    return lineBaseLevel(line) == 1;
+}
+
 double CTLineGetPenOffsetForFlush(CTLineRef line, CGFloat flushFactor,
                                   double flushWidth)
 {
