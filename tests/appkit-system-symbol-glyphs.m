@@ -196,6 +196,34 @@ int main(void) {
     // Darling's own drawings of names an application asks for (not Apple's artwork, not an observation of it).
     // The checks pin where the 32 x 32 bitmap has ink and where it has none (the drawing is inset by three pixels).
 
+    // The symbols that Keka 1.6.8 uses for its settings and its password field.
+    NSBitmapImageRep *heart = render(@"heart.fill"), *key = render(@"key.fill"), *zipper = render(@"doc.zipper"),
+                     *dial = render(@"speedometer"), *shut = render(@"lock.fill"), *open = render(@"lock.open.fill");
+    CHECK(heart != nil && key != nil && zipper != nil && dial != nil && shut != nil && open != nil);
+    if (heart != nil) {
+        CHECK(!clearAt(heart, 16, 16) && !clearAt(heart, 8, 9) && !clearAt(heart, 24, 9) && inkAround(heart, 16, 26));
+        CHECK(clearAt(heart, 16, 4) && clearAround(heart, 4, 26) && clearAround(heart, 27, 26));
+    }
+    if (key != nil) {
+        CHECK(!clearAt(key, 11, 9) && !clearAt(key, 16, 14) && !clearAt(key, 16, 22) && clearAt(key, 16, 8));
+        CHECK(clearAround(key, 8, 22) && clearAround(key, 26, 22));
+    }
+    if (zipper != nil) {
+        CHECK(inkAround(zipper, 6, 16) && inkAround(zipper, 26, 20) && !clearAt(zipper, 16, 7) && !clearAt(zipper, 16, 21));
+        CHECK(clearAround(zipper, 11, 16) && clearAround(zipper, 28, 4));
+    }
+    if (dial != nil) {
+        CHECK(inkAround(dial, 16, 3) && inkAround(dial, 3, 16) && !clearAt(dial, 16, 18) && !clearAt(dial, 19, 14));
+        CHECK(clearAround(dial, 12, 14) && clearAround(dial, 16, 24) && clearAround(dial, 2, 2));
+    }
+    if (shut != nil) {
+        CHECK(!clearAt(shut, 16, 22) && inkAround(shut, 16, 4) && clearAt(shut, 16, 12));
+        CHECK(!clearAt(shut, 10, 12) && !clearAt(shut, 21, 12));
+    }
+    if (open != nil) {
+        CHECK(!clearAt(open, 10, 12) && clearAround(open, 21, 12));
+    }
+
     NSBitmapImageRep *compass = render(@"safari");
     CHECK(compass != nil);
     if (compass != nil) {
