@@ -3097,7 +3097,8 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 }
 #endif
 
-CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
+// The part of `rect` that is on the display, NULL when the display cannot be read.
+__attribute__((visibility("hidden"))) CGImageRef CGSCopyDisplayImage(CGDirectDisplayID display, CGRect rect, bool showsCursor) {
     CGRect bounds = CGDisplayBounds(display);
     CGRect captureRect = CGRectIntersection(rect, bounds);
     if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect))
@@ -3134,7 +3135,7 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
         callbacks.frame = CGDisplayImageGrabFrame;
         // Where the portal tells where its streams are and none is this display's, there is no picture of it.
         result = darling_screen_capture_open_display((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
-            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, 1,
+            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, showsCursor,
             darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, &grab, &stream);
     }
     if (result == 0 && stream != NULL) {
@@ -3169,6 +3170,10 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
 #else
     return NULL;
 #endif
+}
+
+CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
+    return CGSCopyDisplayImage(display, rect, true);
 }
 
 CGImageRef CGDisplayCreateImage(CGDirectDisplayID displayID) {
