@@ -3,8 +3,8 @@
 // A window that its process does not share (NSWindowSharingNone) is in no picture of the screen that another process
 // takes: CGDisplayCreateImage, CGWindowListCreateImage of all windows and the frames of a CGDisplayStream show what is
 // behind it. It is there again once it is shared. Needs a window system that lets the screen be read. A 32-bit process
-// cannot call the X libraries that leave a window out: once a window of the X display was not shared, it gets no image any
-// more, and its stream stops. It has to be the first program on the display that does so.
+// cannot call the X libraries that leave a window out: while such a window is on the screen it gets no image, and its
+// stream stops once a window of the X display was not shared. It has to be the first program on the display that does so.
 // The window is out of the pictures when the setter returns. Where the setter does not wait for that, pictures show it on
 // a slow or busy machine: run the test and the window system on one processor (taskset -c 0) to see it.
 
@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
             dispatch_sync(queue, ^{});
             printf("%s: red pixels in the display's image %d, the window list's %d, the stream's frame %d\n",
                    shared ? "shared" : "not shared", image, list, streamed);
-            CHECK(image == (!leavesOut && i > 0 ? -1 : shared ? whole : 0) && list == image);
+            CHECK(image == (shared ? whole : leavesOut ? 0 : -1) && list == image);
             CHECK(streamed == (leavesOut ? (shared ? 40000 : 0) : i == 0 ? 40000 : -1));
         }
         CGDisplayStreamStop(stream);

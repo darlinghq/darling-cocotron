@@ -3190,7 +3190,16 @@ static void closeScreenReader(void* context)
 		}
 #if CGS_CHOSEN_WINDOWS
 		if (!CGSX11ScreenReaderComposes(_screenReader))
+#endif
+		{
+			// Without composing no window can be left out, so there is a picture only while the screen shows no
+			// window that is not shared. Limit: where nothing draws again, as over a stopped program, pixels of
+			// such a window that was just hidden or closed can still be in the picture.
+			if (filter == nil)
+				*image = [self _newImageOfSharedScreenX: x y: y width: width height: height showsCursor: showsCursor];
 			return YES;
+		}
+#if CGS_CHOSEN_WINDOWS
 		// The windows are chosen and drawn while nothing can change, a window's sharing type among it.
 		int count = 0;
 		CGRect frame = CGRectNull;
@@ -3235,10 +3244,27 @@ static void closeScreenReader(void* context)
 		*image = CGSX11ScreenReaderCopyWindows(_screenReader, windows, count, !single, x, y, width, height, showsCursor);
 		free(windows);
 		return YES;
-#else
-		return YES;
 #endif
 	}
+}
+
+// The screen as it is, or NULL while a window that is not shared is on it. The caller holds _screenReaderLock.
+-(CGImageRef) _newImageOfSharedScreenX:(int)x y:(int)y width:(int)width height:(int)height showsCursor:(BOOL)showsCursor
+{
+	int count = 0;
+	CGSX11ScreenReaderHoldServer(_screenReader);
+	CGSX11ScreenWindow* windows = CGSX11ScreenReaderCopyWindowList(_screenReader, NO, &count);
+	BOOL shared = windows != NULL;
+	for (int i = 0; shared && i < count; i++)
+		shared = windows[i].shared;
+	free(windows);
+	if (!shared)
+	{
+		CGSX11ScreenReaderReleaseServer(_screenReader);
+		return NULL;
+	}
+	// Releases the server.
+	return CGSX11ScreenReaderCopyImage(_screenReader, x, y, width, height, showsCursor);
 }
 
 -(void) _getRootX:(int*)x y:(int*)y forPoint:(CGPoint)point

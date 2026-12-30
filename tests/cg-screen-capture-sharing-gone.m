@@ -4,8 +4,9 @@
 // screen can still show it: a compositing window manager has not drawn yet, or the window below, whose process is stopped
 // here, does not draw itself again. The red window is hidden, closed, or goes with its process, many times, while pictures
 // are taken as fast as possible, over a small window and over one that fills the screen: a compositing window manager can
-// let that one draw on the screen itself. Needs a window system that lets the screen be read. A 32-bit process gets no image
-// once a window of the X display was not shared, so there it has to be the first program on the display that does so.
+// let that one draw on the screen itself. Needs a window system that lets the screen be read. A 32-bit process cannot leave
+// a window out: it gets no image while the window is shown, but over a stopped program that does not draw again it may still
+// see the window's pixels after it has gone.
 
 #import <Cocoa/Cocoa.h>
 #include <mach-o/dyld.h>
@@ -14,6 +15,12 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/wait.h>
+
+#ifdef __LP64__
+static const BOOL leavesOut = YES;
+#else
+static const BOOL leavesOut = NO;
+#endif
 
 extern char **environ;
 static char path[PATH_MAX];
@@ -45,6 +52,14 @@ static int child(const char *role) {
         run(1);
         raise(SIGSTOP);
         return 0;
+    }
+    if (strcmp(role, "kept") == 0) {
+        NSWindow *window = newWindow(NSMakeRect(100, 100, 200, 200), [NSColor colorWithDeviceRed: 1 green: 0 blue: 0 alpha: 1]);
+        window.sharingType = NSWindowSharingNone;
+        window.level = NSScreenSaverWindowLevel;
+        [window orderFrontRegardless];
+        for (;;)
+            run(1);
     }
     for (;;) {
         @autoreleasepool {
@@ -92,7 +107,7 @@ int main(int argc, char **argv) {
         int failures = 0;
         char *roles[] = { "shared", "hidden", "closed", "ended" };
         for (int k = 0; k < 8; k++) {
-            int i = k / 2; // the shared window first: a 32-bit process gets no picture after one that is not
+            int i = k / 2; // the shared window first, which shows that the pictures would have it
             BOOL restarts = strcmp(roles[i], "ended") == 0;
             char *under = k % 2 == 0 ? "below" : "below, filling the screen";
             pid_t below = start(under);
@@ -121,10 +136,26 @@ int main(int argc, char **argv) {
             waitpid(below, NULL, 0);
             printf("%s, the other window %s: %d pictures, %d with the window, %d times none\n", roles[i], under, pictures, showing, none);
             // The window that is shared shows that the pictures would have it.
-            if (i == 0 ? showing == 0 : showing > 0 || pictures == 0) {
+            if (i == 0 ? showing == 0 : (leavesOut && showing > 0) || pictures == 0) {
                 printf("FAIL: %s\n", roles[i]);
                 failures++;
             }
+        }
+        // While the window that is not shared is shown, no picture has it.
+        pid_t kept = start("kept");
+        sleep(3);
+        int pictures = 0, showing = 0;
+        for (CFAbsoluteTime begin = CFAbsoluteTimeGetCurrent(); CFAbsoluteTimeGetCurrent() < begin + 3; pictures++) {
+            @autoreleasepool {
+                showing += red() > 0;
+            }
+        }
+        kill(kept, SIGKILL);
+        waitpid(kept, NULL, 0);
+        printf("kept on the screen: %d pictures, %d with the window\n", pictures, showing);
+        if (pictures == 0 || showing > 0) {
+            printf("FAIL: kept\n");
+            failures++;
         }
         printf(failures ? "FAILED\n" : "PASSED\n");
         return failures != 0;
