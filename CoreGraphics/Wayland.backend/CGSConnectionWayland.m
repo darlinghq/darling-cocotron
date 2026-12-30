@@ -1116,9 +1116,25 @@ static const int kActivationTokenTimeoutMs = 100;
     return requested;
 }
 
-- (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window from: (CGSWindowWayland *) requester {
-    if (_activation == NULL || _activationToken != NULL || window == nil || window->_surface == NULL)
+- (BOOL) requestRestoreOfWindow: (CGSWindowWayland *) window {
+    if (_activationToken != NULL || ![self requestActivationOfWindow: window])
         return NO;
+    _activationRestores = YES;
+    return YES;
+}
+
+- (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window from: (CGSWindowWayland *) requester {
+    if (_activation == NULL || window == nil || window->_surface == NULL)
+        return NO;
+    // A token is not made for a certain window. The window that is asked for last gets the one that is on its way.
+    if (_activationToken != NULL) {
+        if (_activationRestores)
+            return NO;
+        [window retain];
+        [_activationWindow release];
+        _activationWindow = window;
+        return YES;
+    }
     union wl_argument none[1] = {{.o = NULL}};
     _activationToken = [self createObject: _activation
                                    opcode: WP_ACTIVATION_GET_TOKEN
@@ -1154,6 +1170,7 @@ static const int kActivationTokenTimeoutMs = 100;
     }
     [_activationWindow release];
     _activationWindow = nil;
+    _activationRestores = NO;
 }
 
 - (void) activationTokenDone: (const char *) token {
