@@ -1401,7 +1401,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     [_platformWindow invalidate];
     [_platformWindow release];
     _platformWindow = nil;
-    [NS_EXTRA(NSWindow, self)->_threadToContext release];
+    [self _dropThreadContexts];
     [NS_EXTRA(NSWindow, self)->_undoManager release];
     [NS_EXTRA(NSWindow, self)->_identifier release];
     [NS_EXTRA(NSWindow, self)->_colorSpace release];
@@ -1506,6 +1506,42 @@ static NSArray *onScreenWindowDescriptions(void) {
 // Protects _threadToContext and _contextGeneration of every window, for a few instructions: never while a context is
 // made (the window it belongs to may first have to be made on the main thread) or released.
 static pthread_mutex_t threadContextsLock = PTHREAD_MUTEX_INITIALIZER;
+// The windows (not retained) that threads other than the main one have drawn into. NULL until there is one.
+static CFMutableSetRef windowsOfThreads;
+static pthread_once_t observeThreadsOnce = PTHREAD_ONCE_INIT;
+
+static void observeThreads(void) {
+    windowsOfThreads = CFSetCreateMutable(NULL, 0, NULL);
+    [[NSNotificationCenter defaultCenter] addObserver: [NSWindow class]
+                                             selector: @selector(_threadWillExit:)
+                                                 name: NSThreadWillExitNotification
+                                               object: nil];
+}
+
+// A thread that ends takes its contexts along. The class observes this, not the windows: a window may be deallocated
+// while a thread ends.
++ (void) _threadWillExit: (NSNotification *) notification {
+    NSValue *key = [NSValue valueWithPointer: [notification object]];
+    NSMutableArray *contexts = [[NSMutableArray alloc] init];
+
+    pthread_mutex_lock(&threadContextsLock);
+    for (NSWindow *window in (NSSet *) windowsOfThreads) {
+        NSGraphicsContext *context = [NS_EXTRA(NSWindow, window)->_threadToContext objectForKey: key];
+        if (context != nil)
+            [contexts addObject: context];
+        [NS_EXTRA(NSWindow, window)->_threadToContext removeObjectForKey: key];
+    }
+    pthread_mutex_unlock(&threadContextsLock);
+    [contexts release];
+}
+
+- (void) _dropThreadContexts {
+    pthread_mutex_lock(&threadContextsLock);
+    if (windowsOfThreads != NULL)
+        CFSetRemoveValue(windowsOfThreads, self);
+    pthread_mutex_unlock(&threadContextsLock);
+    [NS_EXTRA(NSWindow, self)->_threadToContext release];
+}
 
 - (NSGraphicsContext *) graphicsContext {
     NSValue *key = [NSValue valueWithPointer: [NSThread currentThread]];
@@ -1516,11 +1552,16 @@ static pthread_mutex_t threadContextsLock = PTHREAD_MUTEX_INITIALIZER;
     pthread_mutex_unlock(&threadContextsLock);
 
     if (!context) {
+        BOOL onMain = [NSThread isMainThread];
+        if (!onMain)
+            pthread_once(&observeThreadsOnce, observeThreads);
         context = [[NSGraphicsContext graphicsContextWithWindow: self] retain];
         // If the main thread resized the window meanwhile, this one may be for the old size: it is not kept.
         pthread_mutex_lock(&threadContextsLock);
         if (generation == NS_EXTRA(NSWindow, self)->_contextGeneration)
             [NS_EXTRA(NSWindow, self)->_threadToContext setObject: context forKeyedSubscript: key];
+        if (!onMain)
+            CFSetAddValue(windowsOfThreads, self);
         pthread_mutex_unlock(&threadContextsLock);
     }
 

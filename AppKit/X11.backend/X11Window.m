@@ -982,6 +982,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                       bitmapInfo: kO2ImageAlphaPremultipliedFirst |
                                   kO2BitmapByteOrder32Little];
         O2ColorSpaceRelease(colorSpace);
+        [surface directBytes]; // made when first needed, which two threads must not do at once
         _context = [[X11DrawingContext alloc] initWithSurface: surface
                                                   logicalSize: _frame.size];
         [surface release];
@@ -991,7 +992,12 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 
 - (O2Context *) cgContext {
     @synchronized(self) {
-        return [[[self createCGContextIfNeeded] retain] autorelease];
+        O2Context *context = [self createCGContextIfNeeded];
+        // The state of a context (its clip, its path) is for one thread, so another thread gets its own on the same pixels.
+        if (context != nil && ![NSThread isMainThread])
+            return [[[X11DrawingContext alloc] initWithSurface: [context surface]
+                                                   logicalSize: _frame.size] autorelease];
+        return [[context retain] autorelease];
     }
 }
 
