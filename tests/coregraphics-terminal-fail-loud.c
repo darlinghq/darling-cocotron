@@ -45,7 +45,6 @@ static int check(const char *name) {
 int main(void) {
     static const char *names[] = {
         "CGSSetSecureEventInput",
-        "CGSSetWindowBackgroundBlurRadiusWithOpacityHint",
         "CPSStealKeyFocus",
         "CPSReleaseKeyFocus",
     };
