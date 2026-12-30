@@ -1,4 +1,5 @@
 #import "NSSQLitePersistentStore-Private.h"
+#import "NSSQLiteFetch.h"
 #import "NSOrderedRelationship.h"
 #import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectID-Private.h"
@@ -824,6 +825,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     if (![self _isCompatible]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
     // only now is the file known to be a store of this model, and may be written
     if (exists && !_isReadOnly) [self _applyPragmas];
+    [self _prepareForFetches];
     // the object IDs carry it
     [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];
     NSDictionary *nodes = [self _readNodes:error];

@@ -58,6 +58,7 @@ set(CoreData_sources
     NSOrderedRelationship.m
     NSRelationshipDescription.m
     NSSQLitePersistentStore.m
+    NSSQLiteFetch.m
     NSSQLiteLegacy.m
     NSSQLiteRows.m
     NSSQLiteSchema.m

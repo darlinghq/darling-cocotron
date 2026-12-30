@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSManagedObject-Private.h"
 #import "NSOrderedRelationship.h"
 #import "NSFetchRows.h"
+#import "NSSQLiteFetch.h"
 #import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSPersistentStoreCoordinator-Private.h"
@@ -2150,7 +2151,37 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     NSMutableArray *result = [NSMutableArray array];
     NSPredicate *rowPredicate = predicate != nil ? DarlingRowPredicate(predicate) : nil;
 
-    for (NSAtomicStore *store in affectedStores) {
+    // SQL answers what it can: the rows it names are looked at no further
+    BOOL window = [changed count] == 0 && [affectedStores count] == 1;
+    NSArray *found = [affectedStores count] != 1 ? nil
+            : [[affectedStores objectAtIndex: 0] _objectIDsOfEntity: requestedEntity
+                    subentities: [fetchRequest includesSubentities] predicate: predicate
+                    sortDescriptors: window ? [fetchRequest sortDescriptors] : nil
+                    offset: window ? [fetchRequest fetchOffset] : 0 limit: window ? [fetchRequest fetchLimit] : 0];
+
+    if (found != nil && window) {
+        NSMutableArray *matched = [NSMutableArray arrayWithArray: found];
+
+        if (!ids) {
+            for (NSUInteger i = 0; i < [matched count]; i++)
+                [matched replaceObjectAtIndex: i withObject: [self objectWithID: [matched objectAtIndex: i]]];
+            [self _prefetchFor: fetchRequest objects: matched];
+        }
+        return matched;
+    }
+    if (found != nil)
+        for (NSManagedObjectID *objectID in found) {
+            if ([changedIDs containsObject: objectID])
+                continue;
+            NSAtomicStoreCacheNode *node = [(NSAtomicStore *) [affectedStores objectAtIndex: 0]
+                    cacheNodeForObjectID: objectID];
+            DarlingRow *row = [[DarlingRow alloc] initWithNode: node objectID: objectID];
+
+            [result addObject: row];
+            [row release];
+        }
+
+    for (NSAtomicStore *store in found != nil ? [NSArray array] : affectedStores) {
         NSArray *nodes;
 
         // A copy: a save of another queue changes the set. The nodes of a SQLite store do not change: a save reads

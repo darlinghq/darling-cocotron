@@ -62,6 +62,7 @@ enum {
 // The relations of selected entities, each once.
 - (NSArray *) relations;
 - (NSArray *) creationStatements;
+- (NSArray *) indexStatements;
 // A store has a many-to-many table under the name of either side: use what is there. The names are in capitals.
 - (void) adoptJoinTables: (NSSet *) existing;
 @end

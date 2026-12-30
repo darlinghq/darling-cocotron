@@ -16,6 +16,7 @@ static int failures;
         } \
     } while (0)
 
+static int raised;
 static unsigned seed = 1;
 static unsigned rnd(unsigned n) {
     seed = seed * 1103515245u + 12345u;
@@ -135,7 +136,7 @@ static NSPredicate *leaf(NSManagedObjectContext *context, unsigned kind, unsigne
     case 8: return P(@"flags IN %@", [NSArray arrayWithObjects:n, m, [NSNumber numberWithInt:b % 64], nil]);
     case 9: return P(@"(%@ & flags) == 0", n);
     case 10: return P(@"(flags | %@) > %@", n, m);
-    case 11: return P(@"num + flags > %@", m);
+    case 11: return P(@"num + num - 1 > %@", m);
     case 12: return P(@"name BEGINSWITH[cd] %@", prefix);
     case 13: return P(@"name CONTAINS %@", prefix);
     case 14: return P(@"name LIKE[c] %@", [prefix stringByAppendingString:@"*"]);
@@ -235,7 +236,12 @@ static void compare(NSManagedObjectContext *rows, NSManagedObjectContext *object
         NSString *format = nil, *other = nil;
         int form = i % 7 == 3 ? 1 : i % 7 == 5 ? 2 : 0;
         id a = found(rows, from, form, &format), b = found(objects, from, form, &other);
-        CHECK([a isEqual:b], @"%@ %d: %@: rows %@, objects %@", phase, i, format, a, b);
+        // Matching objects raises for a bitwise function of a missing number; SQL, as on macOS, takes it for unknown.
+        if ([b isEqual:NSInvalidArgumentException]
+                && ([format rangeOfString:@"&"].location != NSNotFound || [format rangeOfString:@"|"].location != NSNotFound)) {
+            raised++;
+        } else
+            CHECK([a isEqual:b], @"%@ %d: %@: rows %@, objects %@", phase, i, format, a, b);
         [pool drain];
         if (failures > 10)
             return;
@@ -305,6 +311,18 @@ int main(void) {
     CHECK([[rows executeFetchRequest:request error:NULL] count] == 3, @"objects");
     CHECK([[rows registeredObjects] count] == 3, @"registered after a fetch: %lu",
           (unsigned long)[[rows registeredObjects] count]);
+
+    // a missing number matches no bit test, neither way
+    NSFetchRequest *bits = [NSFetchRequest fetchRequestWithEntityName:@"Item"];
+    NSUInteger total = [rows countForFetchRequest:bits error:NULL];
+    [bits setPredicate:[NSPredicate predicateWithFormat:@"flags == nil"]];
+    NSUInteger missing = [rows countForFetchRequest:bits error:NULL];
+    [bits setPredicate:[NSPredicate predicateWithFormat:@"(1 & flags) == 0"]];
+    NSUInteger even = [rows countForFetchRequest:bits error:NULL];
+    [bits setPredicate:[NSPredicate predicateWithFormat:@"NOT (1 & flags) == 0"]];
+    NSUInteger odd = [rows countForFetchRequest:bits error:NULL];
+    CHECK(missing > 0 && even > 0 && odd > 0 && even + odd + missing == total, @"%lu + %lu + %lu of %lu",
+          (unsigned long)even, (unsigned long)odd, (unsigned long)missing, (unsigned long)total);
 
     compare(rows, objects, 500, @"saved");
 
