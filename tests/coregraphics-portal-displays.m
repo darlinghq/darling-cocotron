@@ -3,7 +3,7 @@
 // Licensed under the MIT license, the same as the rest of this project.
 //
 // Each display has its own picture, in CGDisplayCreateImage() and in a CGDisplayStream, or none. The arguments are the
-// expected colours (RRGGBB) or "none", one for each display, the main one first. tests/coregraphics-portal-displays/run.py
+// expected colours (RRGGBB), "none", or "refused" when the user said no, one for each display, the main one first. tests/coregraphics-portal-displays/run.py
 // runs it. Exits 0 when all is as expected.
 //
 // Build with darling-skills guest-cc.sh:
@@ -46,7 +46,7 @@ int main(int argc, char **argv) {
                 CFRelease(pixels);
                 CGImageRelease(picture);
             }
-            compare(displays[i], "image", image, argv[i + 1]);
+            compare(displays[i], "image", image, strcmp(argv[i + 1], "refused") ? argv[i + 1] : "none");
 
             dispatch_queue_t queue = dispatch_queue_create("frames", NULL);
             dispatch_semaphore_t arrived = dispatch_semaphore_create(0);
@@ -57,7 +57,10 @@ int main(int argc, char **argv) {
                     colour(frame, IOSurfaceGetBaseAddress(surface), IOSurfaceGetBytesPerRow(surface) * 9 + 16 * 4);
                     dispatch_semaphore_signal(arrived);
                 });
-            if (CGDisplayStreamStart(source) == kCGErrorSuccess) {
+            CGError error = CGDisplayStreamStart(source);
+            if (error == kCGErrorCannotComplete)
+                strcpy(stream, "refused");
+            if (error == kCGErrorSuccess) {
                 dispatch_semaphore_wait(arrived, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC));
                 CGDisplayStreamStop(source);
                 dispatch_sync(queue, ^{});
