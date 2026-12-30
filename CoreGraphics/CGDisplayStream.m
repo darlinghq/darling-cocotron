@@ -26,9 +26,11 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 #include <mach/mach_time.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
+extern CGRect CGSCaptureFrameRect(const struct darling_screen_capture_frame *frame, CGRect rect, CGRect bounds);
 #endif
 
 // Where the window system lets the screen be read (see CGDirectDisplay.m), a stream reads it at its frame
@@ -689,15 +691,29 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     if (CGRectIsNull(source) || CGRectIsEmpty(source)) return;
     destination = [self outputRectForSource: source];
     if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
+    source = CGSCaptureFrameRect(frame, source, bounds);
     clock_gettime(CLOCK_MONOTONIC, &arrival);
     nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
     /* The compositor's buffer timestamp (a stream may repeat one timestamp for every buffer). */
     pts = frame->pts_ns > 0 ? (uint64_t) frame->pts_ns : nowNs;
+    uint64_t due = 0;
     @synchronized (self) {
         /* The minimum frame time is wall-clock time between deliveries. */
-        if (_minimumFrameIntervalNs > 0 && _lastFrameTimeNs != 0 &&
-            nowNs < _lastFrameTimeNs + _minimumFrameIntervalNs)
+        if (_minimumFrameIntervalNs > 0 && _lastFrameTimeNs != 0)
+            due = _lastFrameTimeNs + _minimumFrameIntervalNs;
+    }
+    if (due > nowNs) {
+        // A frame that is early waits, on this thread, which is the capture's own: no other frame need come after it,
+        // and a source as fast as the stream asks for is often early by a little. A newer frame takes its place.
+        struct darling_pw_stream *pipe = darling_screen_capture_pipe(_capture);
+        darling_pw_stream_wait_event(pipe, 0); // the event of this frame, or of a stop
+        @synchronized (self) { if (!_running) return; }
+        if (darling_pw_stream_wait_event(pipe, (int) ((due - nowNs) / 1000000)) != 0)
             return;
+        clock_gettime(CLOCK_MONOTONIC, &arrival);
+        nowNs = (uint64_t) arrival.tv_sec * 1000000000ull + (uint64_t) arrival.tv_nsec;
+        if (due > nowNs)
+            usleep((useconds_t) ((due - nowNs) / 1000 + 1));
     }
     if (![self reserveSurface: &slot time: &pts drops: &drops]) return;
     IOSurfaceRef surface = _surfaces[slot];
@@ -707,7 +723,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
     uint32_t dw = (uint32_t) destination.size.width, dh = (uint32_t) destination.size.height;
     IOSurfaceLock(surface, 0, NULL);
     if (darling_screen_capture_convert_bgra_rect(frame, base, stride, (uint32_t) _outputWidth, (uint32_t) _outputHeight,
-            (int32_t) (source.origin.x - bounds.origin.x), (int32_t) (source.origin.y - bounds.origin.y),
+            (int32_t) source.origin.x, (int32_t) source.origin.y,
             (uint32_t) source.size.width, (uint32_t) source.size.height, dx, dy, dw, dh) == 0) {
         uint32_t y;
         for (y = 0; y < dh; y++) swizzleBGRA(base + (dy + y) * stride + dx * 4, dw, _pixelFormat);
