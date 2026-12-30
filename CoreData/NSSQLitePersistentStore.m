@@ -500,7 +500,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 
 // The statements that add the columns the database lacks; nil when it is not this model's otherwise: the entities with
 // their numbers and the join tables have to be there, and no column too many but the keys of an order.
-- (NSArray *)_missingColumns {
+- (NSArray *)_missingColumnsAndOrderColumns:(NSMutableArray *)orderColumns {
     NSMutableSet *expected = [NSMutableSet set];
     for (DarlingSQLEntity *entity in [_schema entities])
         [expected addObject:[NSString stringWithFormat:@"%d %@", entity->number, [[entity->entity name] uppercaseString]]];
@@ -544,7 +544,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         NSSet *columns = [self _names:[sql UTF8String]], *orders = [joins objectForKey:table];
         for (NSString *name in orders)
             if (![columns containsObject:name])
-                [missing addObject:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ INTEGER",
+                [orderColumns addObject:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ INTEGER",
                     DarlingSQLQuote(table), DarlingSQLQuote(name)]];
         for (NSString *name in columns)
             if ([name hasPrefix:@"Z_FOK_"] && ![orders containsObject:name])
@@ -557,13 +557,18 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 // tables decide. Columns the model adds are added when the options ask for an inferred migration.
 - (BOOL)_isCompatible {
     [_schema adoptJoinTables:[self _names:"SELECT name FROM sqlite_master WHERE type='table'"]];
-    NSArray *missing = [self _missingColumns];
-    if (![missing count]) return missing != nil;
-    if (_isReadOnly || ![[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue] ||
-        ![[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue] ||
-        ![self _execute:"BEGIN IMMEDIATE"])
+    // the keys' column of a join table holds nothing the store has to have yet, so it is added without being asked for
+    NSMutableArray *statements = [NSMutableArray array];
+    NSArray *missing = [self _missingColumnsAndOrderColumns:statements];
+    if (!missing) return NO;
+    if ([missing count] && (![[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue] ||
+        ![[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue]))
         return NO;
-    for (NSString *statement in missing)
+    [statements addObjectsFromArray:missing];
+    if (![statements count]) return YES;
+    if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"])
+        return NO;
+    for (NSString *statement in statements)
         if (![self _run:statement]) {
             [self _execute:"ROLLBACK"];
             return NO;

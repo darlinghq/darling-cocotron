@@ -5,7 +5,7 @@
 // writes): the value is a live mutable ordered set, the generated and ordered-set accessors change it and keep the
 // inverse, mutableSetValueForKey: is refused, the store keeps the order in Z_FOK_ columns and reads it back, as do the
 // other store types, undo restores the order, and a mapping may be inferred between ordered and unordered. Prints PASS
-// when everything holds; the exit code is the number of failed checks.
+// when everything holds.
 
 #import <Foundation/Foundation.h>
 #import <CoreData/CoreData.h>
@@ -286,6 +286,10 @@ static void checkStore(NSString *directory) {
     [again deleteObject:[[read valueForKey:@"items"] objectAtIndex:0]];
     [again processPendingChanges];
     CHECK([names([read valueForKey:@"items"]) isEqual:[expected substringFromIndex:1]]);
+    [again undo];
+    CHECK([names([read valueForKey:@"items"]) isEqual:expected]);
+    [again redo];
+    CHECK([names([read valueForKey:@"items"]) isEqual:[expected substringFromIndex:1]]);
     CHECK([again save:NULL]);
     CHECK([names([folderNamed(openStore(path, NSSQLiteStoreType, YES), @"F") valueForKey:@"items"]) isEqual:[expected substringFromIndex:1]]);
 
@@ -318,14 +322,91 @@ static void checkOtherStores(NSString *directory) {
     }
 }
 
-int main(void) {
+// Validation, delete rules, fetches and copies of the model.
+static void checkRules(NSString *directory) {
+    NSManagedObjectModel *source = model(YES);
+    NSRelationshipDescription *items = [[[source entitiesByName] objectForKey:@"Folder"] relationshipsByName][@"items"];
+    CHECK([[[items copy] autorelease] isOrdered]);
+    NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:source];
+    NSManagedObjectModel *unarchived = [NSKeyedUnarchiver unarchiveObjectWithData:archive];
+    CHECK([[[[unarchived entitiesByName] objectForKey:@"Folder"] relationshipsByName][@"items"] isOrdered]);
+    CHECK(![[[[unarchived entitiesByName] objectForKey:@"Item"] relationshipsByName][@"folder"] isOrdered]);
+    CHECK(![[[[model(NO) entitiesByName] objectForKey:@"Folder"] versionHash]
+            isEqual:[[[source entitiesByName] objectForKey:@"Folder"] versionHash]]);
+
+    [items setMinCount:2];
+    [items setMaxCount:2];
+    [items setDeleteRule:NSCascadeDeleteRule];
+    NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:source] autorelease];
+    NSString *path = [directory stringByAppendingPathComponent:@"rules.sqlite"];
+    CHECK([coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:[NSURL fileURLWithPath:path]
+                                          options:nil error:NULL] != nil);
+    NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
+    [context setPersistentStoreCoordinator:coordinator];
+    Folder *folder = insert(context, @"Folder", @"F");
+    NSError *error = nil;
+    [folder addItemsObject:insert(context, @"Item", @"c")];
+    CHECK(![context save:&error] && [error code] == NSValidationRelationshipLacksMinimumCountError);
+    for (NSString *name in [NSArray arrayWithObjects:@"a", @"b", nil])
+        [folder addItemsObject:insert(context, @"Item", name)];
+    error = nil;
+    CHECK(![context save:&error] && [error code] == NSValidationRelationshipExceedsMaximumCountError);
+    [folder removeObjectFromItemsAtIndex:2];
+    CHECK([context save:NULL]);
+
+    NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Item"];
+    [request setSortDescriptors:[NSArray arrayWithObject:[NSSortDescriptor sortDescriptorWithKey:@"name" ascending:YES]]];
+    [request setFetchBatchSize:1];
+    CHECK([names([context executeFetchRequest:request error:NULL]) isEqual:@"abc"]);
+    [request setFetchBatchSize:0];
+    [request setResultType:NSDictionaryResultType];
+    [request setPropertiesToFetch:[NSArray arrayWithObject:@"name"]];
+    NSArray *results = [context executeFetchRequest:request error:NULL];
+    CHECK([results count] == 3 && [[[results firstObject] objectForKey:@"name"] isEqual:@"a"]);
+
+    [context deleteObject:folder];
+    CHECK([context save:NULL]);
+    CHECK([rows(path, @"SELECT ZNAME FROM ZITEM") isEqual:@"b "]);
+}
+
+// "make <store>" writes a store, "show <store>" prints the order it reads and then changes it, for another system.
+static int exchange(const char *mode, NSString *path) {
+    NSManagedObjectContext *context = openStore(path, NSSQLiteStoreType, YES);
+    if (strcmp(mode, "make") == 0) {
+        Folder *folder = insert(context, @"Folder", @"F");
+        for (NSString *name in [NSArray arrayWithObjects:@"c", @"a", @"e", @"b", @"d", nil])
+            [folder addItemsObject:insert(context, @"Item", name)];
+        for (NSString *name in [NSArray arrayWithObjects:@"z", @"x", @"y", nil])
+            [[folder mutableOrderedSetValueForKey:@"tags"] addObject:insert(context, @"Tag", name)];
+        for (id item in [[[folder valueForKey:@"items"] array] reverseObjectEnumerator])
+            [[folder mutableOrderedSetValueForKey:@"marks"] addObject:item];
+        CHECK([context save:NULL]);
+        [[folder mutableOrderedSetValueForKey:@"items"] exchangeObjectAtIndex:0 withObjectAtIndex:4];
+        [[folder mutableOrderedSetValueForKey:@"tags"] exchangeObjectAtIndex:0 withObjectAtIndex:1];
+        CHECK([context save:NULL]);
+    }
+    Folder *folder = folderNamed(context, @"F");
+    printf("items %s tags %s marks %s\n", [names([folder valueForKey:@"items"]) UTF8String],
+           [names([folder valueForKey:@"tags"]) UTF8String], [names([folder valueForKey:@"marks"]) UTF8String]);
+    if (strcmp(mode, "show") == 0) {
+        [[folder mutableOrderedSetValueForKey:@"items"] exchangeObjectAtIndex:1 withObjectAtIndex:2];
+        CHECK([context save:NULL]);
+        printf("now %s\n", [names([folder valueForKey:@"items"]) UTF8String]);
+    }
+    return failures != 0;
+}
+
+int main(int argc, char **argv) {
     @autoreleasepool {
+        if (argc > 2)
+            return exchange(argv[1], [NSString stringWithUTF8String:argv[2]]);
         NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
             [NSString stringWithFormat:@"coredata-ordered-%d", (int)getpid()]];
         [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:NULL];
         checkValues(openStore(nil, NSInMemoryStoreType, YES));
         checkStore(directory);
         checkOtherStores(directory);
+        checkRules(directory);
         [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
