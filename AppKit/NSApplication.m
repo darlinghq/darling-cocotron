@@ -374,15 +374,14 @@ static NSInteger cachedLayoutDirection = -1;
 
 // Another process (NSRunningApplication -hide, -unhide, -terminate) asks this application for the
 // command with a libnotify notification named after this process, see _CGSSendProcessCommand().
-// The requests are handled on the main queue, which the application's run loop serves.
-#if !__BLOCKS__
+// The requests are handled by the run loop, not in a block of the main dispatch queue: they run the application's
+// handlers, whose exceptions -run reports, where libdispatch ends the process.
 static NSApplication *processCommandsApplication;
 static SEL processCommandActions[3];
 
 static void processCommandPosted(void *context) {
     [processCommandsApplication performSelector: *(SEL *) context withObject: nil];
 }
-#endif
 
 static void observeProcessCommands(NSApplication *application) {
     const struct {
@@ -397,19 +396,12 @@ static void observeProcessCommands(NSApplication *application) {
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
         char name[96];
         int token;
-        SEL action = commands[i].action;
 
         snprintf(name, sizeof(name), "%s%d", commands[i].prefix, (int) getpid());
         // The token stays registered for the life of the process.
-#if __BLOCKS__
-        notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int ignored) {
-            [application performSelector: action withObject: nil];
-        });
-#else
         processCommandsApplication = application;
-        processCommandActions[i] = action;
+        processCommandActions[i] = commands[i].action;
         _NSObserveNotifyNameOnMainRunLoop(name, processCommandPosted, &processCommandActions[i], &token);
-#endif
     }
 }
 
@@ -541,7 +533,33 @@ static void followMenuBarOwnership(void) {
     }
 }
 
-#if !__BLOCKS__
+#if __BLOCKS__
+// Exceptions caught in a block of the main queue, until the run loop raises them again. Only the main thread uses these.
+static NSMutableArray *caughtExceptions;
+static CFRunLoopSourceRef caughtExceptionSource;
+
+static void raiseCaughtException(void *info) {
+    id exception = [[[caughtExceptions objectAtIndex: 0] retain] autorelease];
+
+    [caughtExceptions removeObjectAtIndex: 0];
+    if ([caughtExceptions count] != 0)
+        CFRunLoopSourceSignal(caughtExceptionSource);
+    @throw exception;
+}
+
+// libdispatch ends the process for an exception that leaves a block; -run reports one that comes from the run loop.
+static void raiseLaterFromRunLoop(id exception) {
+    if (caughtExceptionSource == NULL) {
+        CFRunLoopSourceContext context = {.version = 0, .perform = raiseCaughtException};
+        caughtExceptions = [NSMutableArray new];
+        caughtExceptionSource = CFRunLoopSourceCreate(NULL, 0, &context);
+        CFRunLoopAddSource(CFRunLoopGetMain(), caughtExceptionSource, kCFRunLoopCommonModes);
+    }
+    [caughtExceptions addObject: exception];
+    CFRunLoopSourceSignal(caughtExceptionSource);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+#else
 static void menuBarOwnershipChanged(void *context) {
     followMenuBarOwnership();
 }
@@ -552,9 +570,15 @@ static void observeMenuBarOwnership(void) {
 
     // The token stays registered for the life of the process.
 #if __BLOCKS__
+    // On the main queue, not from a run loop source as the commands: that changes the order to the window system's
+    // events, and so whether the application resigns for a process that is in front for some milliseconds only.
     notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
                              ^(int ignored) {
-                                 followMenuBarOwnership();
+                                 @try {
+                                     followMenuBarOwnership(); // can resign, which runs the application's handlers
+                                 } @catch (id exception) {
+                                     raiseLaterFromRunLoop(exception);
+                                 }
                              });
 #else
     _NSObserveNotifyNameOnMainRunLoop(kCGSFrontProcessNotificationName, menuBarOwnershipChanged, NULL, &token);
