@@ -50,4 +50,5 @@ enum { DarlingVersionUnread = -2 };
 // as -executeRequest:error:, leaving a request made from an entity name without its entity
 - (id) _executeRequest: (NSPersistentStoreRequest *) request error: (NSError **) error;
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest error: (NSError **) error;
+- (NSArray *) _matchesOfFetchRequest: (NSFetchRequest *) fetchRequest objectIDs: (BOOL) ids error: (NSError **) error;
 @end

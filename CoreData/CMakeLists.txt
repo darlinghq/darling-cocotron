@@ -38,6 +38,7 @@ set(CoreData_sources
     NSFetchedResultsController.m
     NSFetchRequest.m
     NSFetchRequestExpression.m
+    NSFetchRows.m
     NSInMemoryPersistentStore.m
     NSManagedObjectContext.m
     NSManagedObjectID.m
