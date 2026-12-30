@@ -361,6 +361,7 @@ static BOOL hostsFieldEditor(NSView *view) {
 
 @interface NSView (NSWindowBackingProperties)
 - (void) _backingPropertiesDidChange;
+- (void) _layersInheritBackingScale;
 - (void) _updateLayerContextFrames;
 @end
 
@@ -6501,6 +6502,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
                           object: self
                         userInfo: info];
     [_backgroundView _backingPropertiesDidChange];
+    [_backgroundView _layersInheritBackingScale];
 }
 
 - (void) platformWindowStyleChanged: (CGWindow *) window {
