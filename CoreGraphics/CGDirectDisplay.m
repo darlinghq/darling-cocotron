@@ -3124,10 +3124,13 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
     {
         struct darling_screen_capture_callbacks callbacks;
         CGRect desktop = CGSDesktopRect(bounds);
+        uint32_t displays = 0;
+        CGGetOnlineDisplayList(0, NULL, &displays);
         memset(&callbacks, 0, sizeof(callbacks));
         callbacks.frame = CGDisplayImageGrabFrame;
-        result = darling_screen_capture_open((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
-            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, 1,
+        // Where the portal tells where its streams are and none is this display's, there is no picture of it.
+        result = darling_screen_capture_open_display((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
+            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, 1,
             darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, &grab, &stream);
     }
     if (result == 0 && stream != NULL) {
