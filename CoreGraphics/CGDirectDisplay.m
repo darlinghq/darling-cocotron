@@ -1301,6 +1301,10 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, 
         [legacy setObject: [NSNumber numberWithDouble: 0.0] forKey: (NSString *) kCGDisplayRefreshRate];
     if ([legacy objectForKey: (NSString *) kCGDisplayIOFlags] == nil)
         [legacy setObject: modeIOFlags(isDefault) forKey: (NSString *) kCGDisplayIOFlags];
+    // A CFBoolean in the dictionary of every mode: programs hand it to CFBooleanGetValue without looking.
+    // The value is the one CGDisplayModeIsUsableForDesktopGUI gives for the mode.
+    if ([legacy objectForKey: (NSString *) kCGDisplayModeUsableForDesktopGUI] == nil)
+        [legacy setObject: (id) kCFBooleanTrue forKey: (NSString *) kCGDisplayModeUsableForDesktopGUI];
     return legacy;
 }
 
