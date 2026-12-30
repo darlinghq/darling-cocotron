@@ -1015,6 +1015,10 @@ void CGContextSetShouldAntialiasFonts(CGContextRef context, bool shouldAntialias
     O2ContextSetShouldAntialiasFonts((O2ContextRef)context, shouldAntialiasFonts);
 }
 
+void CGContextSetFontAntialiasingStyle(CGContextRef context, int style) {
+    O2ContextSetShouldAntialiasFonts((O2ContextRef)context, style != 0);
+}
+
 bool CGContextGetShouldAntialiasFonts(CGContextRef context) {
     return O2ContextGetShouldAntialiasFonts((O2ContextRef)context);
 }

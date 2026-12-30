@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSAttributedString.h>
 
 typedef NS_OPTIONS(NSInteger, NSStringDrawingOptions) {
     NSStringDrawingUsesLineFragmentOrigin = 0x01,
@@ -38,24 +39,24 @@ typedef NS_OPTIONS(NSInteger, NSStringDrawingOptions) {
 
 @interface NSString (NSStringDrawing)
 - (void) drawAtPoint: (NSPoint) point
-        withAttributes: (NSDictionary *) attributes;
-- (void) drawInRect: (NSRect) rect withAttributes: (NSDictionary *) attributes;
+        withAttributes: (nullable NSDictionary<NSAttributedStringKey, id> *) attributes;
+- (void) drawInRect: (NSRect) rect withAttributes: (nullable NSDictionary<NSAttributedStringKey, id> *) attributes;
 
-- (NSSize) sizeWithAttributes: (NSDictionary *) attributes;
+- (NSSize) sizeWithAttributes: (nullable NSDictionary<NSAttributedStringKey, id> *) attributes;
 - (NSRect) boundingRectWithSize: (NSSize) size
                         options: (NSStringDrawingOptions) options
-                     attributes: (NSDictionary *) attributes;
+                     attributes: (nullable NSDictionary<NSAttributedStringKey, id> *) attributes;
 - (NSRect) boundingRectWithSize: (NSSize) size
                         options: (NSStringDrawingOptions) options
-                     attributes: (NSDictionary *) attributes
-                        context: (NSStringDrawingContext *) context;
+                     attributes: (nullable NSDictionary<NSAttributedStringKey, id> *) attributes
+                        context: (nullable NSStringDrawingContext *) context;
 - (void) drawWithRect: (NSRect) rect
               options: (NSStringDrawingOptions) options
-           attributes: (NSDictionary *) attributes;
+           attributes: (nullable NSDictionary<NSAttributedStringKey, id> *) attributes;
 - (void) drawWithRect: (NSRect) rect
               options: (NSStringDrawingOptions) options
-           attributes: (NSDictionary *) attributes
-              context: (NSStringDrawingContext *) context;
+           attributes: (nullable NSDictionary<NSAttributedStringKey, id> *) attributes
+              context: (nullable NSStringDrawingContext *) context;
 
 @end
 
