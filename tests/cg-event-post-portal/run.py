@@ -103,7 +103,9 @@ def run(mode, program, seconds, desktop):
         for process in reversed(started):
             process.terminate()
             process.wait()
-    return output, text(log).split("\n")[1:-1]
+    # AppKit may read the desktop's appearance from the same bus at any time.
+    calls = text(log).split("\n")[1:-1]
+    return output, [call for call in calls if not call.startswith("unexpected org.freedesktop.portal.Settings.")]
 
 
 def case(name, mode, program, expected, desktop=ONE):
@@ -147,7 +149,8 @@ case("preflight", "allow", ["preflight", "1"], lambda calls: calls == ["Get"])
 case("no portal", None, ["preflight", "0"], lambda calls: True)
 case("no keyboard to be had", "pointer", ["preflight", "0"], lambda calls: calls == ["Get"])
 case("keyboard only, preflight", "keyboard", ["preflight", "1"], lambda calls: calls == ["Get"])
-case("keyboard only", "keyboard", ["other"], lambda calls: keys(calls) == other and pointer(calls) == [])
+# Without a pointer no mouse event is posted, so neither is the Command key that one of them is posted with.
+case("keyboard only", "keyboard", ["other"], lambda calls: keys(calls) == other[:12] + other[14:] and pointer(calls) == [])
 case("other programs", "allow", ["other"],
      lambda calls: calls[:8] == asked and keys(calls) == other and pointer(calls) == clicks)
 # The keys went out and came back: the program got them from the compositor.
