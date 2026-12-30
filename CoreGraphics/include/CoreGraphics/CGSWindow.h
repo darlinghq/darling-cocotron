@@ -592,9 +592,6 @@ typedef struct {
 // -invalidate, and with the process.
 -(void) shareListing:(const CGSWindowListing*) listing;
 -(void) shareTitle:(NSString*) title;
-// For a backend whose windows every process can list without this: the entry is in no window list, and only says whether
-// other programs may read the window.
--(void) shareSharingType:(CGWindowSharingType) type;
 -(void) withdrawListing;
 @end
 

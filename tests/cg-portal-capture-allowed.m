@@ -1,48 +1,16 @@
 // Copyright (C) 2026 Darling contributors
 //
-// A ScreenCast portal shows every window. Where only that gives a picture of the screen, it is not asked as long as a
-// window that is not shared (NSWindowSharingNone) exists, in this process or another one, on the screen or not. Where a
-// program can read the screen itself (X11 without Xwayland) it is never asked. A picture that was asked for before such a
-// window came is not used when the window has gone again: it can be from the time in between. The other process uses the
-// backend that the argument names (DARLING_APPKIT_BACKEND), by default the same one. The test asks no portal and needs none.
-// In a 32-bit process on X11 it has to be the first program on the display with a window that is not shared, see
-// tests/cg-screen-capture-sharing.m.
+// A portal picture and a running stream continue while a window that is not shared (NSWindowSharingNone) is on the screen:
+// the portal cannot leave it out, and pictures are not refused for it. tests/coregraphics-portal-displays/run.py runs this
+// with its stand-in portal (case `main` or `both`); the first argument is the colour of the main display's picture there.
 
 #import <Cocoa/Cocoa.h>
-#include <mach-o/dyld.h>
-#include <signal.h>
-#include <spawn.h>
+#import <CoreGraphics/CGDisplayStream.h>
+#import <IOSurface/IOSurfaceRef.h>
 #include <stdio.h>
-#include <string.h>
-#include <sys/wait.h>
-
-extern bool CGSMayAskPortal(uint32_t *unshared); // of CoreGraphics, private
-extern bool CGSAllowsPortalCapture(uint32_t unshared); // the same
-extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor); // the same
-extern char **environ;
 
 static int failures;
-static BOOL readable;
-
-static void expect(const char *what, BOOL expected) {
-    uint32_t unshared;
-    BOOL allowed = CGSMayAskPortal(&unshared);
-    printf("%s: %s\n", what, allowed ? "a portal may be asked" : "no portal");
-    if (allowed != (expected && !readable)) {
-        printf("FAIL: %s\n", what);
-        failures++;
-    }
-}
-
-// The window that has gone can be in a picture that comes now, when the portal was asked before.
-static void expectDropped(uint32_t before) {
-    BOOL allowed = CGSAllowsPortalCapture(before);
-    printf("a picture asked for before that: %s\n", allowed ? "used" : "dropped");
-    if (allowed) {
-        printf("FAIL: a picture asked for before that\n");
-        failures++;
-    }
-}
+#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 static void run(double seconds) {
     NSDate *end = [NSDate dateWithTimeIntervalSinceNow: seconds];
@@ -54,70 +22,60 @@ static void run(double seconds) {
         }
 }
 
-static NSWindow *newWindow(void) {
-    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 200, 200)
-        styleMask: NSWindowStyleMaskBorderless backing: NSBackingStoreBuffered defer: NO];
-    [window setReleasedWhenClosed: NO];
-    [window orderFrontRegardless];
-    return window;
+// The last pixel of a picture: the upper left quarter of the stand-in's picture is black.
+static uint32_t colour(CGImageRef image) {
+    if (image == NULL)
+        return 0xffffffff;
+    CFDataRef data = CGDataProviderCopyData(CGImageGetDataProvider(image));
+    uint32_t result = ((const uint32_t *) CFDataGetBytePtr(data))[CFDataGetLength(data) / 4 - 1] & 0xffffff;
+    CFRelease(data);
+    CGImageRelease(image);
+    return result;
 }
 
 int main(int argc, char **argv) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
-        [NSApplication sharedApplication];
-        if (argc == 2 && strcmp(argv[1], "--child") == 0) {
-            newWindow().sharingType = NSWindowSharingNone;
-            run(60);
-            return 0;
+        if (argc < 2) {
+            printf("usage: %s RRGGBB\n", argv[0]);
+            return 2;
         }
-        CGImageRef screen = CGSCopyScreenImage(CGRectMake(0, 0, 10, 10), false);
-        readable = screen != NULL;
-        CGImageRelease(screen);
-        printf("the screen can%s be read without a portal\n", readable ? "" : "not");
-
-        NSWindow *window = newWindow();
+        uint32_t expected = strtoul(argv[1], NULL, 16);
+        [NSApplication sharedApplication];
+        NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 200, 200)
+            styleMask: NSWindowStyleMaskBorderless backing: NSBackingStoreBuffered defer: NO];
+        [window orderFrontRegardless];
         run(1);
-        expect("a shared window", YES);
+
+        __block int frames = 0, stopped = 0;
+        dispatch_queue_t queue = dispatch_queue_create("frames", NULL);
+        CGDisplayStreamRef stream = CGDisplayStreamCreateWithDispatchQueue(CGMainDisplayID(), 16, 10, 'BGRA', NULL, queue,
+            ^(CGDisplayStreamFrameStatus status, uint64_t time, IOSurfaceRef surface, CGDisplayStreamUpdateRef update) {
+                if (status == kCGDisplayStreamFrameStatusFrameComplete)
+                    frames++;
+                if (status == kCGDisplayStreamFrameStatusStopped)
+                    stopped++;
+            });
+        CHECK(CGDisplayStreamStart(stream) == kCGErrorSuccess);
+        run(1);
         window.sharingType = NSWindowSharingNone;
         run(0.5);
-        expect("not shared", NO);
-        [window orderOut: nil];
-        run(0.5);
-        expect("not shared and hidden", NO);
-        window.sharingType = NSWindowSharingReadWrite;
-        run(0.5);
-        expect("shared again", YES);
+        __block int before = 0, after = 0;
+        dispatch_sync(queue, ^{ before = frames; });
+        run(2);
+        dispatch_sync(queue, ^{ after = frames; });
+        printf("the running stream: %d frames with the window not shared, %d times stopped\n", after - before, stopped);
+        CHECK(after > before && stopped == 0);
+        CGDisplayStreamStop(stream);
+        dispatch_sync(queue, ^{});
 
-        uint32_t before = 0;
-        CGSMayAskPortal(&before);
-        @autoreleasepool {
-            NSWindow *brief = newWindow();
-            brief.sharingType = NSWindowSharingNone;
-            run(0.1);
-            [brief close];
-            [brief release];
-        }
-        run(0.5);
-        expect("closed", YES);
-        expectDropped(before);
-
-        CGSMayAskPortal(&before);
-        if (argc == 2)
-            setenv("DARLING_APPKIT_BACKEND", argv[1], 1);
-        char path[PATH_MAX];
-        uint32_t size = sizeof(path);
-        pid_t pid;
-        _NSGetExecutablePath(path, &size);
-        char *arguments[] = { path, "--child", NULL };
-        posix_spawn(&pid, path, NULL, NULL, arguments, environ);
-        run(3);
-        expect("another process's window that is not shared", NO);
-        kill(pid, SIGKILL);
-        waitpid(pid, NULL, 0);
-        run(0.5);
-        expect("that process has ended", YES);
-        expectDropped(before);
+        uint32_t image = colour(CGDisplayCreateImage(CGMainDisplayID()));
+        CGImageRef list = CGWindowListCreateImage(CGRectInfinite, kCGWindowListOptionOnScreenOnly, kCGNullWindowID,
+                                                  kCGWindowImageDefault);
+        printf("the display's picture %06x, the window list's %s\n", image, list ? "given" : "none");
+        CHECK(image == expected);
+        CHECK(list != NULL);
+        CGImageRelease(list);
         printf(failures ? "FAILED\n" : "PASSED\n");
     }
     return failures != 0;

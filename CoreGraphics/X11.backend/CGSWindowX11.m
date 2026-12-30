@@ -1625,8 +1625,6 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 -(void) setSharingType:(CGWindowSharingType) type
 {
 	[super setSharingType: type];
-	// The processes that use Wayland do not see the windows of the X server, but the portal they may ask shows them.
-	[self shareSharingType: type];
 	if (_window != None)
 	{
 		X11WindowOwnerPublishSharing(_display, _window, type);

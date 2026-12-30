@@ -20,12 +20,9 @@ BOOL CGSX11ServerHasOwnScreen(Display *display);
 
 // Reads the pixels of the screen of the server named by DISPLAY, over a connection of its own: captures
 // run on their callers' threads, and must not take events off the connection the run loop watches.
-// NULL on failure.
+// NULL when the server has no screen of its own.
 CGSX11ScreenReader *CGSX11ScreenReaderCreate(void);
 void CGSX11ScreenReaderDestroy(CGSX11ScreenReader *reader);
-
-// Whether the server has a screen of its own (CGSX11ServerHasOwnScreen).
-BOOL CGSX11ScreenReaderReadsScreen(CGSX11ScreenReader *reader);
 
 // An opaque image of the root window rectangle, in device pixels, with the pointer's picture drawn
 // into it when asked. Parts outside the screen are black. NULL on failure. The caller releases it.

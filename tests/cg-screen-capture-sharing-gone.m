@@ -5,8 +5,7 @@
 // here, does not draw itself again. The red window is hidden, closed, or goes with its process, many times, while pictures
 // are taken as fast as possible, over a small window and over one that fills the screen: a compositing window manager can
 // let that one draw on the screen itself. Needs a window system that lets the screen be read. A 32-bit process cannot leave
-// a window out: it gets no image while the window is shown, but over a stopped program that does not draw again it may still
-// see the window's pixels after it has gone.
+// a window out: it always gets an image, with whatever the screen shows.
 
 #import <Cocoa/Cocoa.h>
 #include <mach-o/dyld.h>
@@ -136,12 +135,12 @@ int main(int argc, char **argv) {
             waitpid(below, NULL, 0);
             printf("%s, the other window %s: %d pictures, %d with the window, %d times none\n", roles[i], under, pictures, showing, none);
             // The window that is shared shows that the pictures would have it.
-            if (i == 0 ? showing == 0 : (leavesOut && showing > 0) || pictures == 0) {
+            if (i == 0 ? showing == 0 : (leavesOut ? showing > 0 : none > 0) || pictures == 0) {
                 printf("FAIL: %s\n", roles[i]);
                 failures++;
             }
         }
-        // While the window that is not shared is shown, no picture has it.
+        // While the window that is not shared is shown, no picture has it, or in a 32-bit process every one.
         pid_t kept = start("kept");
         sleep(3);
         int pictures = 0, showing = 0;
@@ -153,7 +152,7 @@ int main(int argc, char **argv) {
         kill(kept, SIGKILL);
         waitpid(kept, NULL, 0);
         printf("kept on the screen: %d pictures, %d with the window\n", pictures, showing);
-        if (pictures == 0 || showing > 0) {
+        if (pictures == 0 || showing != (leavesOut ? 0 : pictures)) {
             printf("FAIL: kept\n");
             failures++;
         }

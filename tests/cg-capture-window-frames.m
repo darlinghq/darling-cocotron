@@ -13,7 +13,7 @@
 #ifdef __LP64__
 static const BOOL leavesOut = YES;
 #else
-static const BOOL leavesOut = NO; // a 32-bit process cannot call the X libraries this takes, and gets no picture
+static const BOOL leavesOut = NO; // a 32-bit process cannot call the X libraries this takes: whole-screen pictures show the window
 #endif
 
 static int failures;
@@ -94,18 +94,15 @@ int main(int argc, char **argv) {
         NSWindow *window = show(NSMakeRect(500, 500, 300, 200), [NSColor colorWithDeviceRed: 1 green: 0 blue: 1 alpha: 1]);
         run(3); // for the frames
         expect("shared, stream", inStream(NO), !leavesOut ? -1 : tabs ? 0 : 60000);
-        // A 32-bit process gets these only as long as no window of the X display was taken out of sharing, by an earlier run too.
-        if (leavesOut) {
-            expect("shared, stream of the whole screen", inStream(YES), tabs ? 0 : 60000);
-            expect("shared, image", inImage(), tabs ? 0 : 60000);
-        }
+        expect("shared, stream of the whole screen", inStream(YES), tabs ? 0 : 60000);
+        expect("shared, image", inImage(), tabs ? 0 : 60000);
         window.sharingType = NSWindowSharingNone;
         run(2); // the other tab comes to the front
         printf("NOT SHARED\n");
         expect("not shared, stream", inStream(NO), leavesOut ? 0 : -1);
-        expect("not shared, stream of the whole screen", inStream(YES), leavesOut ? 0 : -1);
+        expect("not shared, stream of the whole screen", inStream(YES), leavesOut ? 0 : 60000);
         for (int i = 0; i < 10; i++) {
-            expect("not shared, image", inImage(), leavesOut ? 0 : -1);
+            expect("not shared, image", inImage(), leavesOut ? 0 : 60000);
             run(0.1);
         }
         run(2);

@@ -69,7 +69,6 @@ typedef struct {
 
 struct CGSX11ScreenReader {
 	Display *display;
-	BOOL readsScreen;
 	BOOL holdsServer;
 	KnownWindow *known;
 	int knownCount;
@@ -159,13 +158,12 @@ CGSX11ScreenReader *CGSX11ScreenReaderCreate(void) {
 	Display *display = XOpenDisplay(NULL);
 	if (display == NULL)
 		return NULL;
-	CGSX11ScreenReader *reader = calloc(1, sizeof(*reader));
-	if (reader == NULL) {
+	CGSX11ScreenReader *reader = NULL;
+	if (!CGSX11ServerHasOwnScreen(display) || (reader = calloc(1, sizeof(*reader))) == NULL) {
 		XCloseDisplay(display);
 		return NULL;
 	}
 	reader->display = display;
-	reader->readsScreen = CGSX11ServerHasOwnScreen(display);
 
 #if HOST_LIBRARIES
 	reader->queryFixes = hostSymbol("libXfixes.so.3", "XFixesQueryExtension");
@@ -435,10 +433,6 @@ CGImageRef CGSX11ScreenReaderCopyImage(CGSX11ScreenReader *reader, int x, int y,
 	CGSX11ScreenReaderReleaseServer(reader);
 	CGContextRelease(context);
 	return image;
-}
-
-BOOL CGSX11ScreenReaderReadsScreen(CGSX11ScreenReader *reader) {
-	return reader->readsScreen;
 }
 
 Display *CGSX11ScreenReaderDisplay(CGSX11ScreenReader *reader) {

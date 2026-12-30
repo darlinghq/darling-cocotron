@@ -3,8 +3,7 @@
 // A window that its process does not share (NSWindowSharingNone) is in no picture of the screen that another process
 // takes: CGDisplayCreateImage, CGWindowListCreateImage of all windows and the frames of a CGDisplayStream show what is
 // behind it. It is there again once it is shared. Needs a window system that lets the screen be read. A 32-bit process
-// cannot call the X libraries that leave a window out: while such a window is on the screen it gets no image, and its
-// stream stops once a window of the X display was not shared. It has to be the first program on the display that does so.
+// cannot call the X libraries that leave a window out: its pictures arrive all the same, with the window in them.
 // The window is out of the pictures when the setter returns. Where the setter does not wait for that, pictures show it on
 // a slow or busy machine: run the test and the window system on one processor (taskset -c 0) to see it.
 
@@ -125,15 +124,27 @@ int main(int argc, char **argv) {
             dispatch_sync(queue, ^{});
             printf("%s: red pixels in the display's image %d, the window list's %d, the stream's frame %d\n",
                    shared ? "shared" : "not shared", image, list, streamed);
-            CHECK(image == (shared ? whole : leavesOut ? 0 : -1) && list == image);
-            CHECK(streamed == (leavesOut ? (shared ? 40000 : 0) : i == 0 ? 40000 : -1));
+            CHECK(image == (shared || !leavesOut ? whole : 0) && list == image);
+            CHECK(streamed == (shared || !leavesOut ? 40000 : 0));
         }
-        CGDisplayStreamStop(stream);
-        dispatch_sync(queue, ^{});
         kill(pid, SIGKILL);
         waitpid(pid, NULL, 0);
 
+        // The capturing program's own window, as the control panel of a screen recorder is, with the stream still running
         NSWindow *window = showWindow();
+        window.sharingType = NSWindowSharingNone;
+        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1]];
+        int image = redInImage(CGDisplayCreateImage(display));
+        int list = redInImage(CGWindowListCreateImage(CGRectInfinite, kCGWindowListOptionOnScreenOnly, kCGNullWindowID,
+                                                      kCGWindowImageDefault));
+        dispatch_sync(queue, ^{});
+        printf("own window not shared: red pixels in the display's image %d, the window list's %d, the stream's frame %d\n",
+               image, list, streamed);
+        CHECK(image == (leavesOut ? 0 : whole) && list == image);
+        CHECK(streamed == (leavesOut ? 0 : 40000));
+        CGDisplayStreamStop(stream);
+        dispatch_sync(queue, ^{});
+        window.sharingType = NSWindowSharingReadOnly;
         [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 1]];
         int shown = 0;
         for (int i = 0; i < 200; i++) {
@@ -143,7 +154,7 @@ int main(int argc, char **argv) {
             redInImage(CGDisplayCreateImage(display));
         }
         printf("right after the setter: %d of 200 pictures show the window\n", shown);
-        CHECK(shown == 0);
+        CHECK(!leavesOut || shown == 0);
         printf(failures ? "FAILED\n" : "PASSED\n");
     }
     return failures != 0;

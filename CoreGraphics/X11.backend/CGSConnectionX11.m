@@ -3070,39 +3070,6 @@ static int chooseWindows(Display* display, NSDictionary* filter, CGSX11ScreenWin
 // How long the windows may take to draw themselves after they were asked to.
 static const CFTimeInterval kDrawingTime = 0.5, kDrawingPollInterval = 0.004;
 
-// The caller holds _screenReaderLock.
--(void) _openScreenReader
-{
-	if (_screenReaderTried)
-		return;
-	_screenReaderTried = YES;
-	_screenReader = CGSX11ScreenReaderCreate();
-}
-
--(BOOL) allowsPortalCapture
-{
-	if (![super allowsPortalCapture]) // the portal's picture has the windows of Wayland programs too
-		return NO;
-	@synchronized (_screenReaderLock)
-	{
-		[self _openScreenReader];
-		// A server that gives clients its screen has already done so, or has not for a reason.
-		if (_screenReader == NULL || CGSX11ScreenReaderReadsScreen(_screenReader))
-			return NO;
-		if (XInternAtom(CGSX11ScreenReaderDisplay(_screenReader), X11_UNSHARED_WINDOWS_ATOM, True) == None)
-			return YES; // no window was ever taken out of sharing
-		int count;
-		CGSX11ScreenReaderHoldServer(_screenReader);
-		CGSX11ScreenWindow* windows = CGSX11ScreenReaderCopyWindowList(_screenReader, YES, &count);
-		CGSX11ScreenReaderReleaseServer(_screenReader);
-		BOOL allowed = windows != NULL;
-		for (int i = 0; allowed && i < count; i++)
-			allowed = windows[i].shared;
-		free(windows);
-		return allowed;
-	}
-}
-
 #if CGS_CHOSEN_WINDOWS
 // How long the server keeps the windows' pixels after the last picture of chosen windows, for the next one. Without them that
 // one waits again until the windows have drawn themselves.
@@ -3163,14 +3130,17 @@ static void closeScreenReader(void* context)
 {
 	@synchronized (_screenReaderLock)
 	{
-		[self _openScreenReader];
+		if (!_screenReaderTried)
+		{
+			_screenReaderTried = YES;
+			_screenReader = CGSX11ScreenReaderCreate();
+		}
 #if CGS_CHOSEN_WINDOWS
 		BOOL single = [filter objectForKey: (id) _kCGSDisplayStreamWindow] != nil;
 #else
 		BOOL single = NO;
 #endif
-		if (_screenReader == NULL || !CGSX11ScreenReaderReadsScreen(_screenReader) || (CGRectIsNull(rect) && !single) ||
-			CGRectIsInfinite(rect))
+		if (_screenReader == NULL || (CGRectIsNull(rect) && !single) || CGRectIsInfinite(rect))
 			return YES;
 		int x = 0, y = 0;
 		if (!CGRectIsNull(rect))
@@ -3192,11 +3162,10 @@ static void closeScreenReader(void* context)
 		if (!CGSX11ScreenReaderComposes(_screenReader))
 #endif
 		{
-			// Without composing no window can be left out, so there is a picture only while the screen shows no
-			// window that is not shared. Limit: where nothing draws again, as over a stopped program, pixels of
-			// such a window that was just hidden or closed can still be in the picture.
+			// What cannot leave a window out shows it: without composing, the picture of the screen has the windows
+			// that are not shared too, as has a ScreenCast portal's. None is refused for them.
 			if (filter == nil)
-				*image = [self _newImageOfSharedScreenX: x y: y width: width height: height showsCursor: showsCursor];
+				*image = CGSX11ScreenReaderCopyImage(_screenReader, x, y, width, height, showsCursor);
 			return YES;
 		}
 #if CGS_CHOSEN_WINDOWS
@@ -3220,6 +3189,9 @@ static void closeScreenReader(void* context)
 		{
 			CGSX11ScreenReaderReleaseServer(_screenReader);
 			free(windows);
+			// A server that does not tell about the windows gives its screen as it is.
+			if (!listed && last && filter == nil)
+				*image = CGSX11ScreenReaderCopyImage(_screenReader, x, y, width, height, showsCursor);
 			// A client whose process ends just now takes its windows out of the list while it is made.
 			return !known && (listed || last);
 		}
@@ -3246,25 +3218,6 @@ static void closeScreenReader(void* context)
 		return YES;
 #endif
 	}
-}
-
-// The screen as it is, or NULL while a window that is not shared is on it. The caller holds _screenReaderLock.
--(CGImageRef) _newImageOfSharedScreenX:(int)x y:(int)y width:(int)width height:(int)height showsCursor:(BOOL)showsCursor
-{
-	int count = 0;
-	CGSX11ScreenReaderHoldServer(_screenReader);
-	CGSX11ScreenWindow* windows = CGSX11ScreenReaderCopyWindowList(_screenReader, NO, &count);
-	BOOL shared = windows != NULL;
-	for (int i = 0; shared && i < count; i++)
-		shared = windows[i].shared;
-	free(windows);
-	if (!shared)
-	{
-		CGSX11ScreenReaderReleaseServer(_screenReader);
-		return NULL;
-	}
-	// Releases the server.
-	return CGSX11ScreenReaderCopyImage(_screenReader, x, y, width, height, showsCursor);
 }
 
 -(void) _getRootX:(int*)x y:(int*)y forPoint:(CGPoint)point

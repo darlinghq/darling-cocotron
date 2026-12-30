@@ -240,7 +240,6 @@ struct X11WatchedWindow;
 -(Time) lastUserTime;
 // The process moved the input focus itself, with CurrentTime
 -(void) noteFocusMoved;
--(CGImageRef) _newImageOfSharedScreenX:(int)x y:(int)y width:(int)width height:(int)height showsCursor:(BOOL)showsCursor;
 @end
 
 #endif
