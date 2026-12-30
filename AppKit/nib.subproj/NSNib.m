@@ -270,6 +270,7 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
 - (BOOL) _instantiateWithNameTable {
     NSIBObjectData *objectData;
     {
+        NSString *reason = @"it has no object data";
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         NSCoder *unarchiver;
         int i, count;
@@ -292,6 +293,7 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
             @try {
                 objectData = [decoder decodeObjectForKey: @"IB.objectdata"];
             } @catch (NSException *exception) {
+                reason = [[[exception reason] retain] autorelease];
                 objectData = nil;
             }
         } else if (_flags._isKeyed) {
@@ -301,6 +303,7 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
             } @catch (NSException *exception) {
                 // Like the NIBArchive path: data that is not an archive (such as an empty file)
                 // fails to instantiate without raising.
+                NSLog(@"NSNib: cannot read the nib: %@", [exception reason]);
                 [pool drain];
                 return NO;
             }
@@ -334,6 +337,7 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
         }
 
         if (![objectData isKindOfClass: [NSIBObjectData class]]) {
+            NSLog(@"NSNib: cannot read the nib: %@", reason);
             [pool drain];
             return NO;
         }
