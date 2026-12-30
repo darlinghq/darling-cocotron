@@ -39,6 +39,11 @@ struct wl_egl_window;
     CGRect _frame, _clipRect, _fullRect, _pendingRect, _presentedRect;
     CGRect _shownRect; // what of the parent's surface this subwindow may cover
     BOOL _visible, _clipped, _opaque;
+    // What the owner draws, in points of the whole frame, for a drawable of this size; NULL: not known, all of it. On the
+    // main thread.
+    CGSDrawnRect *_drawnRects;
+    size_t _drawnRectCount;
+    CGSize _drawnRectsSize;
     int _flushPending; // a flush hop to the main thread is queued (atomic)
     // Color-management objects for this subwindow's EGL surface.
     struct wl_proxy *_colorSurface, *_representationSurface, *_surfaceFeedback;

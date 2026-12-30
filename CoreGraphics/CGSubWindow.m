@@ -28,6 +28,13 @@ NSString *const CGSubWindowBackdropDidChangeNotification = @"CGSubWindowBackdrop
     (void) bytesPerRow;
     (void) rect;
 }
+- (BOOL) wantsDrawnMask { return NO; }
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows {
+    (void) mask;
+    (void) cell;
+    (void) size;
+    (void) swapFollows;
+}
 - (CGFloat) backingScaleFactor { return 1.0; }
 - (CGSize) drawablePixelSize { return CGSizeZero; }
 - (void) flush {}
