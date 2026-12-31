@@ -916,7 +916,13 @@ static const double kNothing = 0;
 
 // Makes the lock objects match the connection's mouse association: with the mouse disconnected from the
 // cursor the pointer is locked to a surface of the process and the relative pointer delivers the motion.
+// Only the main thread makes the lock: a surface can have one. Another thread that takes the events may end it, so the
+// objects are under @synchronized(self).
 - (void) updatePointerLock {
+    if (![NSThread isMainThread]) {
+        [self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: NO];
+        return;
+    }
     BOOL wanted = ![_connection mouseAssociated];
     struct wl_proxy *constraints = [_connection pointerConstraints];
     struct wl_proxy *manager = [_connection relativePointerManager];
@@ -940,21 +946,23 @@ static const double kNothing = 0;
                                      {.o = NULL}, {.u = WP_POINTER_CONSTRAINTS_LIFETIME_PERSISTENT}};
     // A lock that lives until it is destroyed: it activates whenever the surface has the pointer focus (a
     // oneshot one would be spent by the first focus change).
-    _lock = [_connection createObject: constraints
-                               opcode: WP_POINTER_CONSTRAINTS_LOCK_POINTER
-                            interface: &zwp_locked_pointer_v1_interface
-                            arguments: lockArgs
-                                 kind: CGSWaylandObjectLockedPointer
-                               object: self];
-    union wl_argument relativeArgs[2] = {{.o = NULL}, {.o = (struct wl_object *) _pointer}};
-    _relative = [_connection createObject: manager
-                                   opcode: WP_RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER
-                                interface: &zwp_relative_pointer_v1_interface
-                                arguments: relativeArgs
-                                     kind: CGSWaylandObjectRelativePointer
+    @synchronized(self) {
+        _lock = [_connection createObject: constraints
+                                   opcode: WP_POINTER_CONSTRAINTS_LOCK_POINTER
+                                interface: &zwp_locked_pointer_v1_interface
+                                arguments: lockArgs
+                                     kind: CGSWaylandObjectLockedPointer
                                    object: self];
-    _lockSurface = target;
-    _lockActive = NO;
+        union wl_argument relativeArgs[2] = {{.o = NULL}, {.o = (struct wl_object *) _pointer}};
+        _relative = [_connection createObject: manager
+                                       opcode: WP_RELATIVE_POINTER_MANAGER_GET_RELATIVE_POINTER
+                                    interface: &zwp_relative_pointer_v1_interface
+                                    arguments: relativeArgs
+                                         kind: CGSWaylandObjectRelativePointer
+                                       object: self];
+        _lockSurface = target;
+        _lockActive = NO;
+    }
     [self noteWarpReach];
     _relativeRemainderX = _relativeRemainderY = kNothing;
     [_connection flush];
@@ -967,21 +975,27 @@ static const double kNothing = 0;
         return;
     CGPoint at = _focus != NULL ? [_connection convertPoint: _point fromSurface: _focus toSurface: _lockSurface] : _point;
     union wl_argument hint[2] = {{.f = wl_fixed_from_double(at.x)}, {.f = wl_fixed_from_double(at.y)}};
-    WaylandMarshal(_lock, WP_LOCKED_POINTER_SET_CURSOR_POSITION_HINT, NULL, 0, hint);
     union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_lockSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    @synchronized(self) {
+        if (_lock != NULL) {
+            WaylandMarshal(_lock, WP_LOCKED_POINTER_SET_CURSOR_POSITION_HINT, NULL, 0, hint);
+            WaylandMarshal(_lockSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+        }
+    }
     [self releasePointerLockObjects];
 }
 
 - (void) releasePointerLockObjects {
     union wl_argument none[1] = {{.o = NULL}};
 
-    if (_lock != NULL)
-        WaylandMarshal(_lock, WP_LOCKED_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
-    if (_relative != NULL)
-        WaylandMarshal(_relative, WP_RELATIVE_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
-    _lock = _relative = _lockSurface = NULL;
-    _lockActive = NO;
+    @synchronized(self) {
+        if (_lock != NULL)
+            WaylandMarshal(_lock, WP_LOCKED_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
+        if (_relative != NULL)
+            WaylandMarshal(_relative, WP_RELATIVE_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
+        _lock = _relative = _lockSurface = NULL;
+        _lockActive = NO;
+    }
     [self noteWarpReach];
     [_connection flush];
 }
@@ -1079,13 +1093,12 @@ struct CGSWaylandWarp {
 - (void) lockEvent: (uint32_t) opcode kind: (int) kind proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args {
     switch (kind) {
     case CGSWaylandObjectLockedPointer:
-        if (proxy == _lock)
-            _lockActive = opcode == WP_LOCKED_POINTER_EV_LOCKED;
-        else if (opcode == WP_LOCKED_POINTER_EV_LOCKED)
-            @synchronized(self) {
-                if (_warps != NULL && proxy == _warps->lock)
-                    _warps->taken = YES;
-            }
+        @synchronized(self) {
+            if (proxy == _lock)
+                _lockActive = opcode == WP_LOCKED_POINTER_EV_LOCKED;
+            else if (opcode == WP_LOCKED_POINTER_EV_LOCKED && _warps != NULL && proxy == _warps->lock)
+                _warps->taken = YES;
+        }
         break;
     case CGSWaylandObjectRelativePointer:
         if (opcode != WP_RELATIVE_POINTER_EV_RELATIVE_MOTION)
