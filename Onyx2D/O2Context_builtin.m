@@ -247,7 +247,10 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 
     O2Size size = [self size];
 
-    // The layer holds device pixels: composite it without the current user CTM.
+    // The layer holds device pixels, which go back where they are: neither the user CTM nor what the device transform has
+    // besides the flip (the scale of the display, the place of the content in a surface with a window frame) applies.
+    // That is in the base transform, whose units the offset of a shadow has.
+    O2AffineTransform devicePixels = O2AffineTransformMake(1, 0, 0, -1, 0, size.height);
     O2GState *gState = O2ContextCurrentGState(self);
     O2AffineTransform base = O2AffineTransformConcat(
             O2AffineTransformInvert(gState->_userSpaceTransform),
@@ -259,7 +262,7 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
             O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
         O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
                                 O2AffineTransformIdentity);
-        O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), base);
+        O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), devicePixels);
 
         if (O2ContextCurrentGState(self)->_shadowKernel) {
             O2Surface *shadow =
@@ -272,7 +275,9 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
             O2Size shadowOffset = O2ContextCurrentGState(self)->_shadowOffset;
             // the shadow itself and the group are painted without a shadow of their own
             [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero blur: 0. color: nil];
-            O2ContextDrawImage(self, O2RectMake(shadowOffset.width, shadowOffset.height, size.width, size.height), shadow);
+            O2Float shadowX = shadowOffset.width * base.a + shadowOffset.height * base.c;
+            O2Float shadowY = -(shadowOffset.width * base.b + shadowOffset.height * base.d);
+            O2ContextDrawImage(self, O2RectMake(shadowX, shadowY, size.width, size.height), shadow);
             [shadow release];
         }
 
