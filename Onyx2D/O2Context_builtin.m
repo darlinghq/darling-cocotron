@@ -37,8 +37,10 @@
 #import <Onyx2D/O2Shading.h>
 #import <Onyx2D/O2Surface.h>
 #import <Onyx2D/VGPath.h>
+#include <limits.h>
 #include <math.h>
 #include <string.h>
+#include "O2PixelSamples.h"
 
 #if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
 #include <arm_neon.h>
@@ -1470,7 +1472,7 @@ ONYX2D_STATIC BOOL profileForImageSpace(O2ColorSpaceRef space,
 
 /* An image drawn into a surface of another profiled space is converted to the surface's space first, as a colour
    is (see paintFromColor). Returns the converted copy, or NULL when the image can be drawn as it is. The copy is
-   8-bit premultiplied RGBA; for a gray surface every channel holds the converted gray value. */
+   premultiplied RGBA at the working depth; for gray every channel holds the converted gray value. */
 ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
                                                    O2ImageRef image)
 {
@@ -1479,18 +1481,26 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
     CFStringRef surfaceName, imageName;
     O2ColorProfile surfaceProfile, imageProfile;
 
-    if (imageSpace == NULL || surfaceSpace == NULL || O2ImageGetMask(image) != NULL)
+    if (imageSpace == NULL || surfaceSpace == NULL)
         return NULL;
     if (!profileForImageSpace(surfaceSpace, &surfaceName, &surfaceProfile) ||
         !profileForImageSpace(imageSpace, &imageName, &imageProfile) ||
         CFEqual(surfaceName, imageName))
         return NULL;
 
-    size_t width = O2ImageGetWidth(image), height = O2ImageGetHeight(image);
-    if (width == 0 || height == 0 || width > SIZE_MAX / 4 / height)
+    // QUIRK: neutral Generic Gray Gamma 2.2 samples draw at the same encoded value in sRGB.
+    // Evidence: black-box observation, macOS 27.3. Test: coregraphics-image-source-depths.
+    if (CFEqual(imageName, kO2ColorSpaceGenericGrayGamma2_2) && CFEqual(surfaceName, kO2ColorSpaceSRGB))
         return NULL;
 
-    uint8_t *bytes = malloc(width * height * 4);
+    size_t width = O2ImageGetWidth(image), height = O2ImageGetHeight(image);
+    BOOL wide = O2ImageGetBitsPerComponent(self->_surface) == 16;
+    size_t pixelBytes = wide ? 8 : 4;
+    if (width == 0 || height == 0 || width > INT_MAX || height > INT_MAX ||
+        width > SIZE_MAX / pixelBytes / height || width > SIZE_MAX / sizeof(O2argb32f))
+        return NULL;
+
+    uint8_t *bytes = malloc(width * height * pixelBytes);
     O2argb32f *span = malloc(width * sizeof(O2argb32f));
     if (bytes == NULL || span == NULL) {
         free(bytes);
@@ -1502,9 +1512,9 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
         O2argb32f *row = O2Image_read_argb32f(image, 0, (int) y, span, (int) width);
         if (row == NULL)
             row = span;
-        uint8_t *out = bytes + y * width * 4;
+        uint8_t *out = bytes + y * width * pixelBytes;
 
-        for (size_t x = 0; x < width; x++, out += 4) {
+        for (size_t x = 0; x < width; x++, out += pixelBytes) {
             O2argb32f pixel = row[x];
             double in[3] = {0, 0, 0}, result[3] = {0, 0, 0};
 
@@ -1516,19 +1526,28 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
             }
             if (surfaceProfile.isGray)
                 result[1] = result[2] = result[0];
-            for (int i = 0; i < 3; i++)
-                out[i] = O2ByteFromFloat(RI_CLAMP(result[i], 0.0, 1.0) * pixel.a);
-            out[3] = O2ByteFromFloat(pixel.a);
+            if (wide) {
+                for (int i = 0; i < 3; i++)
+                    O2WriteSample16BE(out + 2 * i, (unsigned) (RI_CLAMP(result[i], 0.0, 1.0) * pixel.a * 65535 + 0.5));
+                O2WriteSample16BE(out + 6, (unsigned) (pixel.a * 65535 + 0.5));
+            } else {
+                for (int i = 0; i < 3; i++)
+                    out[i] = O2ByteFromFloat(RI_CLAMP(result[i], 0.0, 1.0) * pixel.a);
+                out[3] = O2ByteFromFloat(pixel.a);
+            }
         }
     }
     free(span);
 
     O2ColorSpaceRef resultSpace = surfaceProfile.isGray ? O2ColorSpaceCreateDeviceRGB()
                                                         : O2ColorSpaceRetain(surfaceSpace);
-    O2DataProviderRef provider = O2DataProviderCreateWithData(bytes, bytes, width * height * 4, releaseConvertedBytes);
-    O2ImageRef converted = O2ImageCreate(width, height, 8, 32, width * 4, resultSpace, kO2ImageAlphaPremultipliedLast,
+    O2DataProviderRef provider = O2DataProviderCreateWithData(bytes, bytes, width * height * pixelBytes, releaseConvertedBytes);
+    O2BitmapInfo info = kO2ImageAlphaPremultipliedLast | (wide ? kO2BitmapByteOrder16Big : kO2BitmapByteOrderDefault);
+    O2ImageRef converted = O2ImageCreate(width, height, wide ? 16 : 8, pixelBytes * 8, width * pixelBytes,
+                                         resultSpace, info,
                                          provider, NULL, O2ImageGetShouldInterpolate(image),
                                          kO2RenderingIntentDefault);
+    [converted setMask: O2ImageGetMask(image)];
     O2DataProviderRelease(provider);
     O2ColorSpaceRelease(resultSpace);
     return converted;
