@@ -894,8 +894,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // This is essentially dealloc; we release our contexts
     // and windows, but unlike dealloc, this method can be called
     // several times, so set everything to nil/NULL/0.
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [_cgsWindow discardPresentedBacking];
 
     // The window system's window is not heard any more.
@@ -950,6 +949,17 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     return _window;
 }
 
+// Another thread may be taking the context to draw into it (-cgContext).
+- (void) dropCGContext {
+    O2Context *old;
+
+    @synchronized(self) {
+        old = _context;
+        _context = nil;
+    }
+    [old release];
+}
+
 - (O2Context *) createCGContextIfNeeded {
     if (_context == nil) {
         // The backing surface has the device size, rounded as the X window is,
@@ -980,7 +990,9 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 }
 
 - (O2Context *) cgContext {
-    return [self createCGContextIfNeeded];
+    @synchronized(self) {
+        return [[[self createCGContextIfNeeded] retain] autorelease];
+    }
 }
 
 - (void) invalidateContextWithNewSize: (NSSize) size
@@ -989,8 +1001,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     if (!NSEqualSizes(_frame.size, size) || forceRebuild) {
         _frame.size = size;
         if (![_context resizeWithNewSize: size]) {
-            [_context release];
-            _context = nil;
+            [self dropCGContext];
             [_cgsWindow discardPresentedBacking];
             [_delegate platformWindowDidInvalidateCGContext: self];
         }
@@ -1424,8 +1435,7 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     case kCGSToplevelEventBackingScaleChanged:
         // The window kept its size in points, and so its frame, at the new scale: the backing surface is rebuilt
         // at the new device size, and the window and its views are told before they redraw.
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
         if ([_delegate respondsToSelector: @selector(platformWindow:didChangeBackingScaleFrom:)])

@@ -1503,20 +1503,39 @@ static NSArray *onScreenWindowDescriptions(void) {
                                                         object: self];
 }
 
+// Protects _threadToContext and _contextGeneration of every window, for a few instructions: never while a context is
+// made (the window it belongs to may first have to be made on the main thread) or released.
+static pthread_mutex_t threadContextsLock = PTHREAD_MUTEX_INITIALIZER;
+
 - (NSGraphicsContext *) graphicsContext {
     NSValue *key = [NSValue valueWithPointer: [NSThread currentThread]];
-    NSGraphicsContext *context = [NS_EXTRA(NSWindow, self)->_threadToContext objectForKey: key];
+
+    pthread_mutex_lock(&threadContextsLock);
+    NSGraphicsContext *context = [[NS_EXTRA(NSWindow, self)->_threadToContext objectForKey: key] retain];
+    NSUInteger generation = NS_EXTRA(NSWindow, self)->_contextGeneration;
+    pthread_mutex_unlock(&threadContextsLock);
 
     if (!context) {
-        context = [NSGraphicsContext graphicsContextWithWindow: self];
-        [NS_EXTRA(NSWindow, self)->_threadToContext setObject: context forKeyedSubscript: key];
+        context = [[NSGraphicsContext graphicsContextWithWindow: self] retain];
+        // If the main thread resized the window meanwhile, this one may be for the old size: it is not kept.
+        pthread_mutex_lock(&threadContextsLock);
+        if (generation == NS_EXTRA(NSWindow, self)->_contextGeneration)
+            [NS_EXTRA(NSWindow, self)->_threadToContext setObject: context forKeyedSubscript: key];
+        pthread_mutex_unlock(&threadContextsLock);
     }
 
-    return context;
+    return [context autorelease];
 }
 
 - (void) platformWindowDidInvalidateCGContext: (CGWindow *) window {
-    [NS_EXTRA(NSWindow, self)->_threadToContext removeAllObjects];
+    NSMutableDictionary *contexts = [[NSMutableDictionary alloc] init];
+
+    pthread_mutex_lock(&threadContextsLock);
+    NSMutableDictionary *old = NS_EXTRA(NSWindow, self)->_threadToContext;
+    NS_EXTRA(NSWindow, self)->_threadToContext = contexts;
+    NS_EXTRA(NSWindow, self)->_contextGeneration++;
+    pthread_mutex_unlock(&threadContextsLock);
+    [old release];
 }
 
 - (NSDictionary *) deviceDescription {
