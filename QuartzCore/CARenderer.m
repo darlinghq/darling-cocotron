@@ -3526,13 +3526,18 @@ static const char kBackdropPaintFragmentShader[] =
         "uniform vec2 origin;\n"
         "uniform vec2 pixelStep;\n"
         "uniform bool sampled;\n"
+        "uniform float saturation;\n"
         "uniform vec4 tint;\n"
         "uniform float opacity;\n"
         CA_ROUNDED_COVERAGE
         "void main() {\n"
         "    vec4 color = tint;\n"
-        "    if (sampled)\n"
-        "        color += texture2D(backdrop, (gl_FragCoord.xy - origin) * pixelStep) * (1.0 - tint.a);\n"
+        "    if (sampled) {\n"
+        "        vec4 behind = texture2D(backdrop, (gl_FragCoord.xy - origin) * pixelStep);\n"
+        "        vec3 gray = vec3(dot(behind.rgb, vec3(0.2126, 0.7152, 0.0722)));\n"
+        "        behind.rgb = clamp(mix(gray, behind.rgb, saturation), 0.0, behind.a);\n"
+        "        color += behind * (1.0 - tint.a);\n"
+        "    }\n"
         "    gl_FragColor = color * (opacity * cornerCoverage());\n"
         "}\n";
 
@@ -3877,7 +3882,7 @@ static GLuint backdropPaintProgram(CARendererBackdropCache *cache) {
     return made ? entry : nil;
 }
 
-- (void) _paintBackdrop: (CARendererBackdropEntry *) entry layer: (CALayer *) layer
+- (void) _paintBackdrop: (CARendererBackdropEntry *) entry saturation: (CGFloat) saturation layer: (CALayer *) layer
                    tint: (CGColorRef) tint cornerRadius: (CGFloat) radius bounds: (CGRect) bounds
                 opacity: (CGFloat) opacity matrix: (const GLdouble *) matrix frame: (CARendererFrameState *) frame {
     GLuint shader = frame->backdrop->paintProgram;
@@ -3898,6 +3903,7 @@ static GLuint backdropPaintProgram(CARendererBackdropCache *cache) {
     glUniform1i(glGetUniformLocation(shader, "sampled"), entry != nil);
     if (entry != nil) {
         glBindTexture(GL_TEXTURE_2D, entry->image.texture);
+        glUniform1f(glGetUniformLocation(shader, "saturation"), saturation);
         glUniform2f(glGetUniformLocation(shader, "origin"), entry->filterRect.origin.x, entry->filterRect.origin.y);
         int factor = backdropReduction(entry->sigma);
         glUniform2f(glGetUniformLocation(shader, "pixelStep"), 1.0f / (factor * entry->image.width),
@@ -4313,7 +4319,8 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
             background = NULL;
         if (blurred != nil) {
             // Tint and blur take the same coverage, once, at the edge.
-            [self _paintBackdrop: blurred layer: cornerLayer tint: background cornerRadius: rounded ? 0 : cornerRadius
+            [self _paintBackdrop: blurred saturation: [backdrop _darlingSaturation] layer: cornerLayer tint: background
+                    cornerRadius: rounded ? 0 : cornerRadius
                           bounds: bounds opacity: opacity matrix: localMatrix frame: frame];
         } else {
             CGColorRef fallback = blurRadius > 0 ? backdrop.darlingFallbackColor : NULL;
@@ -4322,7 +4329,7 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
             CGFloat radius = rounded && backdrop != nil ? 0 : cornerRadius;
             if (background != NULL && backdrop != nil && radius > 0 && frame->backdrop != NULL &&
                 backdropPaintProgram(frame->backdrop) != 0)
-                [self _paintBackdrop: nil layer: cornerLayer tint: background cornerRadius: radius
+                [self _paintBackdrop: nil saturation: 1 layer: cornerLayer tint: background cornerRadius: radius
                               bounds: bounds opacity: opacity matrix: localMatrix frame: frame];
             else if (background != NULL)
                 [self _drawBackgroundOfLayer: cornerLayer color: background cornerRadius: radius

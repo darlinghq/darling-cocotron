@@ -96,6 +96,39 @@ static void rounded(void) {
     expect(pixel(70, 40)[0] == 0 && pixel(70, 139)[0] >= 60, "maskedCorners");
 }
 
+static void saturated(void) {
+    CALayer *root = colorLayer(CGRectMake(0, 0, Width, Height), .6, .4, .4, 1);
+    CABackdropLayer *glass = backdrop(CGRectMake(70, 40, 100, 100));
+    [root addSublayer: glass];
+    CAFilter *saturate = [CAFilter filterWithType: kCAFilterColorSaturate];
+    [saturate setValue: [NSNumber numberWithDouble: 1.8] forKey: kCAFilterInputAmount];
+    glass.backgroundFilters = [glass.backgroundFilters arrayByAddingObject: saturate];
+    CARenderer *renderer = rendererFor(root);
+    render(renderer, YES);
+    // The gray of the color is 0.4425; the distances from it grow by 1.8.
+    const uint8_t *inside = pixel(120, 90), *outside = pixel(20, 90);
+    expect(abs(outside[0] - 153) <= 1 && abs(outside[1] - 102) <= 1, "the scene keeps its color");
+    expect(abs(inside[0] - 185) <= 2 && abs(inside[1] - 93) <= 2 && abs(inside[2] - 93) <= 2, "saturated backdrop");
+    [saturate setValue: [NSNumber numberWithInt: 0] forKey: kCAFilterInputAmount];
+    glass.backgroundFilters = [[glass.backgroundFilters copy] autorelease];
+    render(renderer, YES);
+    inside = pixel(120, 90);
+    expect(abs(inside[0] - 113) <= 2 && abs(inside[1] - 113) <= 2, "no saturation leaves gray");
+
+    // A backdrop that fills its superlayer takes the shape of that layer.
+    CALayer *surface = colorLayer(CGRectMake(70, 40, 100, 100), 0, 0, 0, 0);
+    surface.cornerRadius = 20;
+    glass.darlingFillsSuperlayerBounds = YES;
+    glass.frame = surface.bounds;
+    [saturate setValue: [NSNumber numberWithDouble: 1.8] forKey: kCAFilterInputAmount];
+    [root addSublayer: surface];
+    [surface addSublayer: glass];
+    render(renderer, YES);
+    inside = pixel(120, 90);
+    expect(abs(inside[0] - 185) <= 2 && abs(inside[1] - 93) <= 2, "saturated backdrop that fills its superlayer");
+    expect(abs(pixel(71, 41)[0] - 153) <= 1, "corner of the superlayer");
+}
+
 static void masked(void) {
     CALayer *root = scene();
     CABackdropLayer *glass = backdrop(CGRectMake(40, 20, 160, 140));
@@ -233,6 +266,7 @@ int main(void) {
     [CATransaction begin];
     [CATransaction setDisableActions: YES];
     rounded();
+    saturated();
     masked();
     transformedAndClipped();
     opacityGroup();

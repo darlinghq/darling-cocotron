@@ -49,6 +49,8 @@
 @property (nonatomic) BOOL darlingFillsSuperlayerBounds;
 
 - (CGFloat) _darlingBlurRadius;
+// How much the backdrop's colors differ from their gray, 1 = unchanged.
+- (CGFloat) _darlingSaturation;
 - (BOOL) _darlingReplacesSuperlayerBackground;
 
 @end
