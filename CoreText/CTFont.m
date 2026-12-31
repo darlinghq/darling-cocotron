@@ -1120,6 +1120,17 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
     // 639.B.size). Not probed for CTFontCreateCopyWithFamily, which is left as it is. Test: coretext-font-copy-with-traits-and-family.
     if (size < 0)
         size = 0;
+    // QUIRK: a request for a bold .AppleColorEmojiUI gives that font, which has one face, where the same request for
+    // AppleColorEmoji gives NULL. Not documented. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2).
+    // Test: tests/coretext-emoji-font-identity.m
+    if (symTraitValue & symTraitMask & kCTFontTraitBold) {
+        CFStringRef name = CTFontCopyPostScriptName(font);
+        BOOL ui = name != NULL && CFEqual(name, CFSTR(".AppleColorEmojiUI"));
+        if (name != NULL)
+            CFRelease(name);
+        if (ui)
+            return CTFontCreateCopyWithAttributes(font, size, matrix, NULL);
+    }
     // GUESS: the documentation gives "the value of the symbolic traits" and "the mask bits"
     // without saying how they combine. The mask is taken to select the bits of the value that
     // replace the original's traits; the original's other bits stay.
@@ -1309,23 +1320,35 @@ static CTFontRef substituteFont(CTFontRef currentFont, const UniChar *characters
     }
 
     uint32_t *wanted = malloc(count * sizeof(*wanted));
-    if (wanted == NULL)
+    CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
+    if (wanted == NULL) {
+        CGFontRelease(graphicsFont);
         return NULL;
+    }
     memcpy(wanted, codePoints, count * sizeof(*wanted));
     bool color = takeStyleSelectors(wanted, &count) || emoji || KTHasEmojiPresentation(characters, length, 0);
 
     // Otherwise ask the font system for any face covering the text, ranked by
     // the style of the current font and the language, if one is given.
-    CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
     FT_Face baseFace = NULL;
     if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
         baseFace = [(O2Font_freetype *) graphicsFont face];
+    // QUIRK: the emoji font that stands in for a character the system font does not show is its UI variant,
+    // .AppleColorEmojiUI, and AppleColorEmoji for every other font. Not documented. Evidence: black-box observation
+    // of CTFontCreateForString and -fixAttributesInRange: on macOS 27 and Mac OS X 10.14.4 (tier 2).
+    // Test: tests/coretext-emoji-font-identity.m
+    BOOL ui = O2FontUsesSystemLineMetrics((O2FontRef) graphicsFont);
     const char *languageName = NULL;
     if (language != NULL && CFGetTypeID(language) == CFStringGetTypeID())
         languageName = [(NSString *) language UTF8String];
     const char *wantedLanguage = substituteLanguage(wanted, count, languageName);
-    O2FontRef substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, color);
+    // The emoji font comes first for emoji, so that they all get the one font under Apple's names.
+    O2FontRef substitute = color ? O2FontCreateEmojiStandInCovering(wanted, count, ui) : nil;
+    if (substitute == nil)
+        substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, color);
     // Of the other kind rather than none.
+    if (substitute == nil && !emoji && !color)
+        substitute = O2FontCreateEmojiStandInCovering(wanted, count, ui);
     if (substitute == nil && !emoji)
         substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, !color);
     free(wanted);
@@ -1615,6 +1638,9 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
             FT_Face face = [freeType face];
             if (face != NULL && FT_HAS_COLOR(face))
                 traits |= kCTFontTraitColorGlyphs;
+            // Apple Color Emoji is in the class of symbol fonts.
+            if (O2FontIsEmojiStandIn((O2FontRef) freeType))
+                traits |= kCTFontClassSymbolic;
             if (face != NULL && FT_HAS_MULTIPLE_MASTERS(face)) {
                 BOOL hasWghtAxis = NO;
                 FT_MM_Var *master = NULL;
@@ -1861,6 +1887,14 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
         return CTFontCopyFamilyName(font);
     if (CFEqual(nameKey, kCTFontFullNameKey))
         return CTFontCopyFullName(font);
+    // The name table of the emoji stand-in is that of another font.
+    if (CFEqual(nameKey, kCTFontUniqueNameKey)) {
+        CGFontRef graphicsFont = CTFontCopyGraphicsFont(font, NULL);
+        BOOL standIn = O2FontIsEmojiStandIn((O2FontRef) graphicsFont);
+        CGFontRelease(graphicsFont);
+        if (standIn)
+            return CTFontCopyFullName(font);
+    }
     if (CFEqual(nameKey, kCTFontStyleNameKey))
         return copyStyleName(font);
 
@@ -2500,7 +2534,7 @@ bool CTFontIsAppleColorEmoji(CTFontRef font)
     CFStringRef name = CTFontCopyPostScriptName(font);
     if (name == NULL)
         return false;
-    bool result = CFEqual(name, CFSTR("AppleColorEmoji"));
+    bool result = CFEqual(name, CFSTR("AppleColorEmoji")) || CFEqual(name, CFSTR(".AppleColorEmojiUI"));
     CFRelease(name);
     return result;
 }
