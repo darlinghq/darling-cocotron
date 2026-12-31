@@ -49,6 +49,7 @@ typedef enum {
     WaylandDisplay *_display;
     BOOL _invalidated;
     NSMutableArray *_subwindows; // nonretained pointers; children retain their parent
+    NSMutableArray *_requestedOrder; // those of them that the last -orderSubWindows: gave, in its order
     int _level;
     NSUInteger _styleMask;
     CGSBackingStoreType _backingType; // stored, but ignored

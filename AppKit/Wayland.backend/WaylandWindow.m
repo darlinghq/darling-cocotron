@@ -109,6 +109,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _pendingDamage = CGRectNull;
     _display = [(WaylandDisplay *) [NSDisplay currentDisplay] retain];
     _subwindows = [NSMutableArray new];
+    _requestedOrder = [NSMutableArray new];
 
     _frame = [delegate frame];
     _frame.size.width = MAX(_frame.size.width, 1.0);
@@ -154,6 +155,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [_cgsWindow release];
     [_subsurfaceOwner release];
     [_subwindows release];
+    [_requestedOrder release];
     [_display release];
     [_deviceDictionary release];
     [_surfaceOutputs release];
@@ -480,6 +482,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 - (void) removeSubwindow: (WaylandSubWindow *) child {
     [_subwindows removeObject: [NSValue valueWithPointer: child]];
+    [_requestedOrder removeObject: [NSValue valueWithPointer: child]];
 }
 - (void) stackSubwindows {
     struct wl_proxy *below = _surface;
@@ -492,10 +495,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         below = [child stackMetalSurfacesAbove: below];
     }
 }
-// The subwindows in the order they are drawn, the lowest first (see -orderSubWindows:).
+// The order last given to -orderSubWindows:, the lowest first, as on the X11 backend. A subwindow that was left out of it
+// (an OpenGL context detached from its view, still retained by someone) is not listed.
 - (NSArray *) orderedSubWindows {
-    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [_subwindows count]];
-    for (NSValue *value in _subwindows)
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [_requestedOrder count]];
+    for (NSValue *value in _requestedOrder)
         [result addObject: (WaylandSubWindow *) [value pointerValue]];
     return result;
 }
@@ -508,6 +512,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         if ([_subwindows containsObject: value])
             [ordered addObject: value];
     }
+    [_requestedOrder setArray: ordered];
     for (NSValue *value in _subwindows)
         if (![ordered containsObject: value])
             [ordered addObject: value];
