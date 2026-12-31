@@ -74,7 +74,11 @@ void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
                 sag += Mul8x2(dag, sa);
 
                 // a premultiplied color above its alpha saturates, as on macOS
-                *(uint32_t *) dst = (O2SaturatePair(sag) << 8) | O2SaturatePair(srb);
+                if ((srb | sag) & 0x01000100) {
+                    srb = O2SaturatePair(srb);
+                    sag = O2SaturatePair(sag);
+                }
+                *(uint32_t *) dst = (sag << 8) | srb;
             }
         }
     } else {
