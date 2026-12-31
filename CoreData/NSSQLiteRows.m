@@ -236,7 +236,7 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
 }
 
 - (NSDictionary *)_readNodes:(NSError **)error {
-    return [self _readNodesOfRows:nil error:error];
+    return [self _readNodesOfRows:nil written:nil error:error];
 }
 
 // The node the store has of a row of the entity's table, or nil.
@@ -252,9 +252,10 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
     return nil;
 }
 
-// All rows, or those whose numbers wanted has by table. A row read alone points to rows that were not read by the nodes
-// the store already has.
-- (NSDictionary *)_readNodesOfRows:(NSDictionary *)wanted error:(NSError **)error {
+// All rows, or those whose numbers wanted has by table, as nodes by object ID. A row read alone points to rows that
+// were not read by the nodes the store already has. With written, the keys just written by object ID, the attributes
+// of the others are taken over from the node a row has: nothing else can have changed them.
+- (NSDictionary *)_readNodesOfRows:(NSDictionary *)wanted written:(NSDictionary *)written error:(NSError **)error {
     NSMutableDictionary *tables = [NSMutableDictionary dictionary]; // table -> number -> node
     NSMutableDictionary *nodes = [NSMutableDictionary dictionary], *caches = [NSMutableDictionary dictionary];
     NSMutableArray *references = [NSMutableArray array]; // relation, owner's table, owner's number, target's number
@@ -276,6 +277,11 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
         NSDictionary *columns = columnsByName(statement);
         int key = columnIndex(columns, @"Z_PK"), type = columnIndex(columns, @"Z_ENT"), status;
         NSMutableDictionary *layouts = [NSMutableDictionary dictionary]; // entity name -> [name, index, attribute]...
+        int indexes[[relations count] + 1]; // where the statement has the column of each relation
+        for (NSUInteger i = 0; i < [relations count]; i++) {
+            NSString *column = ((DarlingSQLRelation *)[relations objectAtIndex:i])->column;
+            indexes[i] = column ? columnIndex(columns, column) : -1;
+        }
         while (key >= 0 && type >= 0 && (status = sqlite3_step(statement)) == SQLITE_ROW) {
             NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
             DarlingSQLEntity *entity = [_schema entityNumbered:sqlite3_column_int(statement, type)];
@@ -289,9 +295,11 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
             NSAtomicStoreCacheNode *node = [[[NSAtomicStoreCacheNode alloc] initWithObjectID:objectID] autorelease];
             NSMutableDictionary *cache = [NSMutableDictionary dictionary];
             [rows setObject:node forKey:reference];
-            NSString *identifier = [NSString stringWithFormat:@"%@/%lld", root->table, number];
-            [nodes setObject:node forKey:identifier];
-            [caches setObject:cache forKey:identifier];
+            [nodes setObject:node forKey:objectID];
+            [caches setObject:cache forKey:objectID];
+            NSAtomicStoreCacheNode *old = written ? [_objectIDToCacheNode objectForKey:objectID] : nil;
+            NSDictionary *kept = [old propertyCache];
+            NSSet *changed = kept ? [written objectForKey:objectID] : nil;
             NSArray *layout = [layouts objectForKey:[entity->entity name]];
             if (layout == nil) {
                 layout = layoutOf(entity, columns);
@@ -299,6 +307,12 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
             }
             for (NSArray *item in layout) {
                 int index = [[item objectAtIndex:1] intValue];
+                if (kept != nil && ![changed containsObject:[item objectAtIndex:0]]) {
+                    id value = [kept objectForKey:[item objectAtIndex:0]];
+                    if (value != nil)
+                        [cache setObject:value forKey:[item objectAtIndex:0]];
+                    continue;
+                }
                 if (sqlite3_column_type(statement, index) == SQLITE_NULL)
                     continue;
                 // nil for data that cannot be read any more, or a class a transformer does not allow
@@ -306,12 +320,15 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
                 if (value != nil)
                     [cache setObject:value forKey:[item objectAtIndex:0]];
             }
-            for (DarlingSQLRelation *relation in relations) {
+            NSUInteger relationNumber = 0;
+            for (NSUInteger next = 0; next < [relations count]; next++) {
+                DarlingSQLRelation *relation = [relations objectAtIndex:next];
+                relationNumber = next;
                 if (relation->kind == DarlingSQLJoin || ![relation->table isEqual:root->table]
                         // read by their keys below
                         || relation->kind == DarlingSQLForeign && (relation->orderColumn != nil || wanted != nil))
                     continue;
-                int index = columnIndex(columns, relation->column);
+                int index = indexes[relationNumber];
                 if (index < 0 || sqlite3_column_type(statement, index) == SQLITE_NULL)
                     continue;
                 NSNumber *other = [NSNumber numberWithLongLong:sqlite3_column_int64(statement, index)];
@@ -375,15 +392,15 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
         }
         if (from == nil || to == nil)
             continue;
-        NSMutableDictionary *cache = [caches objectForKey:[NSString stringWithFormat:@"%@/%lld", relation->source->table, owner]];
+        NSMutableDictionary *cache = [caches objectForKey:[from objectID]];
         NSString *name = [relation->relationship name];
         if ([relation->relationship isToMany])
             addTarget(cache, name, to, [relation->relationship isOrdered]);
         else
             [cache setObject:to forKey:name];
     }
-    for (NSString *identifier in nodes)
-        [[nodes objectForKey:identifier] setPropertyCache:[caches objectForKey:identifier]];
+    for (NSManagedObjectID *objectID in nodes)
+        [[nodes objectForKey:objectID] setPropertyCache:[caches objectForKey:objectID]];
     return nodes;
 }
 
@@ -408,9 +425,9 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
     [numbers addObject:[NSNumber numberWithLongLong:[[objectID referenceObject] longLongValue]]];
 }
 
-// The rows a save of these objects can change, as far as they are known before it: the objects' own and those they are
-// related to. nil when the save can change rows they do not lead to: through a relationship without an inverse, or by
-// replacing a row with the same unique values.
+// The rows a save of these objects writes, from which _readRowsAfterSaving: finds those it changes: the ones that
+// gain or lose one of them. nil when the save can change rows they do not lead to: through a relationship without an
+// inverse, or by replacing a row with the same unique values.
 - (NSMutableDictionary *)_rowsToReadAfterSaving:(NSArray *)objects {
     NSMutableDictionary *rows = [NSMutableDictionary dictionary];
     for (NSManagedObject *object in objects) {
@@ -426,36 +443,47 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
         if ([[object objectID] isTemporaryID])
             return nil;
         [self _addRow:[object objectID] to:rows];
-        NSNumber *number = [NSNumber numberWithLongLong:[[[object objectID] referenceObject] longLongValue]];
-        [self _addRowsRelatedTo:[self _cachedNodeInTable:[_schema entityNamed:[entity name]]->table number:number] to:rows];
     }
     return rows;
 }
 
 // Reads the rows, and further ones as long as a row's relationships turn out to have changed: who lost or gained it.
-- (NSDictionary *)_readRowsAfterSaving:(NSMutableDictionary *)rows error:(NSError **)error {
+- (NSDictionary *)_readRowsAfterSaving:(NSMutableDictionary *)rows written:(NSDictionary *)written
+                                 error:(NSError **)error {
     for (;;) {
-        NSDictionary *nodes = [self _readNodesOfRows:rows error:error];
+        NSDictionary *nodes = [self _readNodesOfRows:rows written:written error:error];
         if (nodes == nil)
             return nil;
+        NSMutableDictionary *read = [NSMutableDictionary dictionary]; // table -> number -> node
+        for (NSManagedObjectID *objectID in nodes) {
+            NSString *table = [_schema entityNamed:[[objectID entity] name]]->table;
+            NSMutableDictionary *numbered = [read objectForKey:table];
+            if (numbered == nil) {
+                numbered = [NSMutableDictionary dictionary];
+                [read setObject:numbered forKey:table];
+            }
+            [numbered setObject:[nodes objectForKey:objectID]
+                         forKey:[NSNumber numberWithLongLong:[[objectID referenceObject] longLongValue]]];
+        }
         NSMutableDictionary *more = [NSMutableDictionary dictionary];
         for (NSString *table in rows)
             for (NSNumber *number in [rows objectForKey:table]) {
-                NSAtomicStoreCacheNode *node = [nodes objectForKey:[NSString stringWithFormat:@"%@/%@", table, number]];
+                NSAtomicStoreCacheNode *node = [[read objectForKey:table] objectForKey:number];
                 NSMutableDictionary *before = [NSMutableDictionary dictionary], *after = [NSMutableDictionary dictionary];
                 [self _addRowsRelatedTo:[self _cachedNodeInTable:table number:number] to:before];
                 [self _addRowsRelatedTo:node to:after];
                 for (int side = 0; side < 2; side++) {
                     NSDictionary *these = side ? after : before, *those = side ? before : after;
                     for (NSString *other in these) {
-                        NSMutableSet *changed = [[[these objectForKey:other] mutableCopy] autorelease];
-                        [changed minusSet:[those objectForKey:other] ?: [NSSet set]];
-                        [changed minusSet:[rows objectForKey:other] ?: [NSSet set]];
-                        if ([changed count] == 0)
-                            continue;
-                        if ([more objectForKey:other] == nil)
-                            [more setObject:[NSMutableSet set] forKey:other];
-                        [[more objectForKey:other] unionSet:changed];
+                        // asked one by one: the sets of all rows are large in a large save
+                        NSSet *known = [rows objectForKey:other], *same = [those objectForKey:other];
+                        for (NSNumber *related in [these objectForKey:other]) {
+                            if ([same containsObject:related] || [known containsObject:related])
+                                continue;
+                            if ([more objectForKey:other] == nil)
+                                [more setObject:[NSMutableSet set] forKey:other];
+                            [[more objectForKey:other] addObject:related];
+                        }
                     }
                 }
             }

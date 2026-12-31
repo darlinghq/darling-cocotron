@@ -25,7 +25,8 @@ int DarlingBindString(sqlite3_stmt *statement, int column, NSString *string);
 @interface NSSQLitePersistentStore (DarlingRows)
 - (NSDictionary *)_readNodes:(NSError **)error;
 - (NSMutableDictionary *)_rowsToReadAfterSaving:(NSArray *)objects;
-- (NSDictionary *)_readRowsAfterSaving:(NSMutableDictionary *)rows error:(NSError **)error;
+- (NSDictionary *)_readRowsAfterSaving:(NSMutableDictionary *)rows written:(NSDictionary *)written
+                                 error:(NSError **)error;
 - (void)_installNodes:(NSDictionary *)nodes ofRows:(NSDictionary *)rows;
 - (BOOL)_createTables;
 // values: property name -> value of an attribute, NSManagedObjectID of a to-one destination, or a set of them.

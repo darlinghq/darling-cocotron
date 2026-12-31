@@ -967,8 +967,16 @@ static const char *conflictClause(NSManagedObject *object) {
         int code = success ? SQLITE_OK : sqlite3_errcode(_database);
         // Metadata set on the store since it was opened is saved with the objects.
         if (success && _metadataChanged) success = writeMetadata(_database, _openedMetadata, [self metadata]);
+        NSMutableDictionary *writtenKeys = [NSMutableDictionary dictionary];
+        for (NSManagedObject *object in updated)
+            [writtenKeys setObject:[NSMutableSet set] forKey:[object objectID]];
+        for (NSArray *item in written) {
+            NSManagedObjectID *objectID = [self objectIDForEntity:((DarlingSQLEntity *)[item objectAtIndex:0])->entity
+                                                  referenceObject:[item objectAtIndex:1]];
+            [writtenKeys setObject:[NSSet setWithArray:[item objectAtIndex:3]] forKey:objectID];
+        }
         NSDictionary *nodes = !success ? nil
-            : rows != nil ? [self _readRowsAfterSaving:rows error:error] : [self _readNodes:error];
+            : rows != nil ? [self _readRowsAfterSaving:rows written:writtenKeys error:error] : [self _readNodes:error];
         if (!nodes || ![self _execute:"COMMIT"]) {
             [self _execute:"ROLLBACK"];
             for (NSString *file in newFiles)
