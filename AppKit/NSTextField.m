@@ -950,6 +950,14 @@ static void storeInteger(NSCell *cell, const void *value) { [cell setIntegerValu
         [super doCommandBySelector: selector];
 }
 
+// The field is its field editor's delegate, and asks its own delegate about each command; Example (#bybylang): fn text_view_command(v, s) = delegate?.control(self, v, s) ?? false
+- (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector {
+    id delegate = objc_loadWeak(&_delegate); // The control's delegate, if it is still there; Example (#bybylang): d = self.delegate
+    if ([delegate respondsToSelector: @selector(control:textView:doCommandBySelector:)]) // It decides; Example (#bybylang): if d.handles(control_command)
+        return [delegate control: self textView: textView doCommandBySelector: selector]; // Example (#bybylang): d.control(self, v, s)
+    return NO; // The text view performs the command itself; Example (#bybylang): false
+}
+
 - (void) setTitleWithMnemonic: (NSString *) value {
     [self setStringValue: value];
 }
