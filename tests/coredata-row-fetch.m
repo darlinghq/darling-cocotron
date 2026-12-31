@@ -301,6 +301,17 @@ int main(void) {
     [parent setPersistentStoreCoordinator:coordinator];
     NSManagedObjectContext *objects = [[[NSManagedObjectContext alloc] init] autorelease];
     [objects setParentContext:parent];
+    // a parent with changes: its child matches managed objects. Writing a value anew keeps what the store has.
+    for (NSString *entity in [NSArray arrayWithObjects:@"Item", @"Box", nil]) {
+        NSString *key = [entity isEqual:@"Item"] ? @"num" : @"title";
+        NSManagedObject *one = [all(parent, entity, key) objectAtIndex:0];
+        [one setValue:[one valueForKey:key] forKey:key];
+    }
+    // and a child of a parent without changes, which fetches on the rows
+    NSManagedObjectContext *clean = [[[NSManagedObjectContext alloc] init] autorelease];
+    [clean setPersistentStoreCoordinator:coordinator];
+    NSManagedObjectContext *child = [[[NSManagedObjectContext alloc] init] autorelease];
+    [child setParentContext:clean];
 
     // a fetch makes objects for its results only, and none for a count or for IDs
     NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName:@"Item"];
@@ -328,6 +339,13 @@ int main(void) {
           (unsigned long)even, (unsigned long)odd, (unsigned long)missing, (unsigned long)total);
 
     compare(rows, objects, 500, @"saved");
+    compare(child, objects, 500, @"saved, child");
+    // that child makes objects for the results only, as its parent has no changes
+    [child reset];
+    NSFetchRequest *few = [NSFetchRequest fetchRequestWithEntityName:@"Item"];
+    [few setPredicate:[NSPredicate predicateWithFormat:@"num < 3"]];
+    CHECK([[child executeFetchRequest:few error:NULL] count] == 3, @"child objects");
+    CHECK([[child registeredObjects] count] == 3, @"registered by the child: %lu", (unsigned long)[[child registeredObjects] count]);
 
     // setPrimitiveValue:forKey: alone: the object is not among the updated ones, and matches by what it holds
     for (NSManagedObjectContext *context in [NSArray arrayWithObjects:rows, objects, nil]) {

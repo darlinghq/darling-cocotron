@@ -352,6 +352,19 @@ static void addUnsavedIDs(void *argument) {
     [unsaved->context _addUnsavedIDsTo: unsaved->ids];
 }
 
+struct PendingChanges {
+    NSManagedObjectContext *context;
+    NSSet *entities;
+    BOOL found; // there or in a context above
+};
+
+static void findPendingChanges(void *argument) {
+    struct PendingChanges *request = argument;
+
+    if ([request->context _hasPendingChangesOfEntities: request->entities])
+        request->found = YES;
+}
+
 static void fetchInParent(void *argument) {
     struct ParentFetch *fetch = argument;
     NSError *error = nil;
@@ -2119,7 +2132,28 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                                 withObject: [[path componentsSeparatedByString: @"."] objectAtIndex: 0]];
 }
 
-// The fetch over SQLite stores without a parent context, on the values of their rows: managed objects are made for the
+// Whether this context or one above it has unsaved changes of objects of these entities, or of ones above or below.
+- (BOOL) _hasPendingChangesOfEntities: (NSSet *) entities {
+    NSMutableSet *changed = [NSMutableSet setWithSet: _insertedObjects];
+
+    [changed unionSet: _updatedObjects];
+    [changed unionSet: _deletedObjects];
+    for (NSManagedObject *object in _registeredObjects)
+        if ([[object _changedIDs] count] != 0)
+            [changed addObject: object];
+    for (NSManagedObject *object in changed)
+        for (NSEntityDescription *entity in entities)
+            if ([[object entity] _isKindOfEntity: entity] || [entity _isKindOfEntity: [object entity]])
+                return YES;
+    if (_parentContext == nil)
+        return NO;
+    struct PendingChanges request = { _parentContext, entities, NO };
+
+    [_parentContext _performSync: findPendingChanges context: &request];
+    return request.found;
+}
+
+// The fetch over SQLite stores, on the values of their rows: managed objects are made for the
 // results only, and for none when IDs are asked for. Objects with unsaved changes are matched as objects. *handled is
 // NO when the request asks for something the rows do not tell.
 - (NSArray *) _rowMatchesOfFetchRequest: (NSFetchRequest *) fetchRequest
@@ -2130,7 +2164,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                                   error: (NSError **) error
 {
     *handled = NO;
-    if (_parentContext != nil || [affectedStores count] == 0)
+    if ([affectedStores count] == 0)
         return nil;
     for (NSPersistentStore *store in affectedStores)
         if (![store isKindOfClass: [NSSQLitePersistentStore class]])
@@ -2144,6 +2178,18 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     for (NSSortDescriptor *descriptor in [fetchRequest sortDescriptors])
         if (!DarlingRowsCanSort(descriptor, requestedEntity, reached))
             return nil;
+
+    // A context with a parent sees the stores as they are only if no context above has changes of its own of what the
+    // fetch looks at.
+    if (_parentContext != nil) {
+        NSMutableSet *looked = [NSMutableSet setWithSet: reached];
+        struct PendingChanges request = { _parentContext, looked, NO };
+
+        [looked addObject: requestedEntity];
+        [_parentContext _performSync: findPendingChanges context: &request];
+        if (request.found)
+            return nil;
+    }
 
     NSMutableSet *changed = [NSMutableSet setWithSet: _insertedObjects];
     NSMutableSet *unsaved = [NSMutableSet set]; // the IDs of those matched in memory
