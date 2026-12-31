@@ -1,6 +1,7 @@
 /* Copyright (c) 2006-2007 Christopher J. W. Lloyd
                  2009-2010 Markus Hitter <mah@jump-ing.de>
                  2020 Lubos Dolezel
+                 2026 Marco Rolappe
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
@@ -4480,14 +4481,22 @@ static BOOL isBeingPrinted(NSView *view) {
     return _layer != nil && [_layer isKindOfClass: [NSViewBackingLayer class]] && ![self wantsUpdateLayer];
 }
 
+// QUIRK: a view without a -drawRect: of its own leaves contents on its default backing layer that someone else set:
+// they survive its redisplay, a resize and -lockFocus drawing. Not documented. Evidence: black-box probe on macOS
+// 15.8.3 (tier 2). Test: tests/appkit-layer-contents-ownership.m (the plain view cases)
+- (BOOL) _keepsClientLayerContents {
+    return [self _viewDrawingBecomesLayerContents] && viewUsesDefaultNoOpDrawRect(self) && [_layer contents] != nil &&
+           ![(NSViewBackingLayer *) _layer _showsViewDrawing];
+}
+
 - (void) unlockFocus {
     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
     CGContextRef context = [graphicsContext graphicsPort];
 
-    if (viewBeingPrinted == nil && [self _viewDrawingBecomesLayerContents]) {
+    if (viewBeingPrinted == nil && [self _viewDrawingBecomesLayerContents] && ![self _keepsClientLayerContents]) {
         CGImageRef image = CGBitmapContextCreateImage(context);
         [_layer setContentsScale: backingScaleFactor(self)];
-        [_layer setContents:(id)image];
+        [(NSViewBackingLayer *) _layer _setViewDrawing: (id) image];
         CGImageRelease(image);
     }
 
@@ -4926,11 +4935,13 @@ display_subviews:
             }
         } else if (canSkipBitmapContext &&
                    [self _viewDrawingBecomesLayerContents] &&
-                   [_layer contents] == nil &&
+                   ([_layer contents] == nil || [self _keepsClientLayerContents]) &&
                    viewUsesDefaultNoOpDrawRect(self)) {
             // A layer-backed container inheriting NSView's empty -drawRect:
-            // with no existing contents draws nothing; leave layer.contents nil
-            // instead of allocating and snapshotting a full-frame clear bitmap.
+            // draws nothing: without contents there is no full-frame clear bitmap
+            // to allocate and snapshot, and a client's contents stay. What the
+            // view itself put there (-lockFocus, a subview's overhanging text or
+            // focus ring) is cleared below.
             shouldFlush = YES;
         } else {
             const NSRect *rects;
