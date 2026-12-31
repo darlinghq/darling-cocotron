@@ -5,13 +5,18 @@
 // backends, so the test only runs there); the answer must have the ratio, of the frame for aspectRatio and of the
 // content area for contentAspectRatio, and a window without a ratio keeps the size it was proposed.
 // Not run on a Mac: there the resize is done by the window server and the method does not exist.
+// CFLAGS: -framework Foundation -framework AppKit
 // Build: guest-cc.sh -o t appkit-window-aspect-ratio-user-resize.m -framework Cocoa
 #import <Cocoa/Cocoa.h>
 
 static int failures;
 
+@interface NSWindow (DarlingPlatformResize)
+- (NSSize)platformWindow:(id)window frameSizeWillChange:(NSSize)size;
+@end
+
 static NSSize propose(NSWindow *w, NSSize size) {
-    return [(id) w platformWindow:nil frameSizeWillChange:size];
+    return [w platformWindow:nil frameSizeWillChange:size];
 }
 
 int main(void) {
@@ -37,6 +42,22 @@ int main(void) {
             failures++;
             printf("FAIL aspect: got %g x %g\n", got.width, got.height);
         }
+
+        // Only the height changes (the top or bottom edge is dragged): the height decides.
+        got = propose(w, NSMakeSize([w frame].size.width, 360));
+        if (got.width != 640 || got.height != 360) {
+            failures++;
+            printf("FAIL aspect by height: got %g x %g\n", got.width, got.height);
+        }
+
+        // The size limits hold together with the ratio.
+        [w setMinSize:NSMakeSize(480, 100)];
+        got = propose(w, NSMakeSize(320, 200));
+        if (got.width != 480 || got.height != 270) {
+            failures++;
+            printf("FAIL aspect below the minimum: got %g x %g\n", got.width, got.height);
+        }
+        [w setMinSize:NSZeroSize];
 
         [w setContentAspectRatio:NSMakeSize(4, 3)];
         got = propose(w, NSMakeSize(640, 480));

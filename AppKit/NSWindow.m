@@ -605,6 +605,8 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @optional
 - (BOOL) isFullScreen;
 - (BOOL) frameSizeIsForced;
+// The size of the frame when the user's resize began.
+- (NSSize) resizeStartFrameSize;
 - (BOOL) takeKeyRequest;
 - (BOOL) awaitsActivation;
 - (BOOL) isFullyTransparent;
@@ -2451,11 +2453,25 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) _cancelAspectRatios {
     NS_EXTRA(NSWindow, self)->_aspectRatio = NSZeroSize;
     NS_EXTRA(NSWindow, self)->_contentAspectRatio = NSZeroSize;
+    [self _sizeLimitsChanged]; // the window system is told the ratio with them
+}
+
+// The ratio the user's resize keeps, of the frame less `border`; NSZeroSize for none.
+- (NSSize) _resizeAspectRatioWithBorder: (NSSize *) border {
+    NSSize ratio = NS_EXTRA(NSWindow, self)->_contentAspectRatio;
+    *border = NSZeroSize;
+    if (ratio.width > 0 && ratio.height > 0) {
+        *border = [self _frameChrome];
+        return ratio;
+    }
+    ratio = NS_EXTRA(NSWindow, self)->_aspectRatio;
+    return ratio.width > 0 && ratio.height > 0 ? ratio : NSZeroSize;
 }
 
 - (void) setContentAspectRatio: (NSSize) value {
     [self _cancelResizeIncrements];
     NS_EXTRA(NSWindow, self)->_contentAspectRatio = value;
+    [self _sizeLimitsChanged]; // the window system is told the ratio with them
 }
 
 - (void) setHasShadow: (BOOL) value {
@@ -2471,6 +2487,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) setAspectRatio: (NSSize) value {
     [self _cancelResizeIncrements];
     NS_EXTRA(NSWindow, self)->_aspectRatio = value;
+    [self _sizeLimitsChanged]; // the window system is told the ratio with them
 }
 
 - (void) setAutorecalculatesKeyViewLoop: (BOOL) value {
@@ -6533,23 +6550,31 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         frameSizeWillChange: (NSSize) size
 {
     // A window with a fixed aspect ratio keeps it while the user resizes it; a content ratio applies to the
-    // content area, so the frame's border (title bar, frame) is taken out first. The resize increments and size
-    // limits are not applied here yet. Which dimension the user was changing is not known here, so the width
-    // decides and the height follows.
-    NSSize ratio = NS_EXTRA(NSWindow, self)->_contentAspectRatio;
-    BOOL contentRatio = ratio.width > 0 && ratio.height > 0;
-    if (!contentRatio)
-        ratio = NS_EXTRA(NSWindow, self)->_aspectRatio;
-    if (ratio.width > 0 && ratio.height > 0) {
-        NSSize border = NSZeroSize;
-        if (contentRatio) {
-            NSRect probe = NSMakeRect(0, 0, 100, 100);
-            NSRect content = [self contentRectForFrameRect: probe];
-            border = NSMakeSize(100 - content.size.width, 100 - content.size.height);
-        }
+    // content area, so the frame's border (title bar, frame) is taken out first. The width decides and the height
+    // follows, unless the user changes the height alone (an edge at the top or bottom is dragged). The result
+    // stays within the size limits when both can hold. The resize increments are not applied here yet.
+    // Test: tests/appkit-window-aspect-ratio-user-resize.m
+    NSSize border;
+    NSSize ratio = [self _resizeAspectRatioWithBorder: &border];
+    if (ratio.width > 0) {
+        NSSize start = _frame.size;
+        if ([(id) window respondsToSelector: @selector(resizeStartFrameSize)])
+            start = [(id<NSWindowPlatformWindowQueries>) window resizeStartFrameSize];
         CGFloat width = size.width - border.width;
+        if (size.width == start.width && size.height != start.height)
+            width = (size.height - border.height) * ratio.width / ratio.height;
+
+        NSSize minSize = [self _minFrameSize], maxSize = [self _maxFrameSize];
+        CGFloat lowest = MAX(minSize.width - border.width,
+                             (minSize.height - border.height) * ratio.width / ratio.height);
+        CGFloat highest = MIN(maxSize.width - border.width,
+                              (maxSize.height - border.height) * ratio.width / ratio.height);
+        if (lowest <= highest)
+            width = MIN(MAX(width, lowest), highest);
+
         if (width > 0)
-            size = NSMakeSize(size.width, floor(width * ratio.height / ratio.width + 0.5) + border.height);
+            size = NSMakeSize(floor(width + 0.5) + border.width,
+                              floor(width * ratio.height / ratio.width + 0.5) + border.height);
     }
 
     id<NSWindowDelegate> delegate = [self delegate];

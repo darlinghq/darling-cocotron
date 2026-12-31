@@ -488,6 +488,11 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     } else {
         minimum = maximum = _frame.size;
     }
+    // The window manager resizes the window, so it is told the aspect ratio to keep.
+    NSSize border = NSZeroSize, ratio = NSZeroSize;
+    if ((mask & NSWindowStyleMaskResizable) && _delegate != nil)
+        ratio = [_delegate _resizeAspectRatioWithBorder: &border];
+    [_cgsWindow setToplevelAspectRatio: NSSizeToCGSize(ratio) baseSize: NSSizeToCGSize(border)];
     [_cgsWindow setToplevelMinimumSize: NSSizeToCGSize(minimum) maximumSize: NSSizeToCGSize(maximum)];
 }
 
