@@ -76,7 +76,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setAccessibilityElement: (id) element {
-    // Retain before release; Example (#bybylang): item.element = element
     [element retain];
     [_accessibilityElement release];
     _accessibilityElement = element;

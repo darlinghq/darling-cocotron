@@ -1,7 +1,8 @@
 // The cell of a segmented control has one accessibility element for each segment. Code that walks the control the
-// documented way (NSAccessibility protocol, "accessibilityChildren") finds them, and what it sets on one stays.
-// Xcode 26 asserts when a segment has no element (DVTNSSegmentedControlAdditions). Roles are not checked: not verified
-// on macOS.
+// documented way (NSAccessibility protocol, "accessibilityChildren") finds them, and what it sets on one stays. The
+// element does not own its parent (a weak property), so asking for the elements does not keep the control's cell alive.
+// Xcode 26 asserts when a segment has no element (DVTNSSegmentedControlAdditions). Roles, subrole and the weak parent
+// observed on macOS 27.3.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -25,9 +26,27 @@ int main(void)
         NSArray *again = [[control cell] accessibilityChildren];
         CHECK([again objectAtIndex: 1] == [elements objectAtIndex: 1]);
         CHECK([[[again objectAtIndex: 1] accessibilityLabel] isEqual: @"Second"]);
+        CHECK([[[again objectAtIndex: 0] accessibilityRole] isEqual: NSAccessibilityRadioButtonRole]);
+        CHECK([[[again objectAtIndex: 0] accessibilitySubrole] isEqual: @"AXSegment"]);
+        [control setTrackingMode: NSSegmentSwitchTrackingSelectAny];
+        CHECK([[[[[control cell] accessibilityChildren] objectAtIndex: 0] accessibilityRole] isEqual: NSAccessibilityCheckBoxRole]);
+        [control setTrackingMode: NSSegmentSwitchTrackingMomentary];
+        CHECK([[[[[control cell] accessibilityChildren] objectAtIndex: 0] accessibilityRole] isEqual: NSAccessibilityButtonRole]);
         [control setSegmentCount: 2];
         CHECK([[[control cell] accessibilityChildren] count] == 2);
     }
+    NSAccessibilityElement *element;
+    @autoreleasepool {
+        NSView *parent = [[NSView alloc] initWithFrame: NSZeroRect];
+        element = [[NSAccessibilityElement accessibilityElementWithRole: NSAccessibilityButtonRole
+                                                                  frame: NSZeroRect
+                                                                  label: @"x"
+                                                                 parent: parent] retain];
+        CHECK([element accessibilityParent] == parent);
+        [parent release];
+    }
+    CHECK([element accessibilityParent] == nil);
+    [element release];
     if (failures == 0) {
         printf("PASS\n");
         return 0;

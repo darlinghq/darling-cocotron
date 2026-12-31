@@ -32,6 +32,7 @@
 
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAccessibilityConstants.h>
+#import <AppKit/NSAccessibilityElement.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSButtonCell.h>
@@ -63,12 +64,28 @@
 
 static char storedValuesKey;
 
+// Holds a value that the element does not own.
+@interface _NSAccessibilityWeakValue : NSObject {
+  @public
+    id _value;
+}
+@end
+
+@implementation _NSAccessibilityWeakValue
+- (void) dealloc {
+    objc_storeWeak(&_value, nil);
+    [super dealloc];
+}
+@end
+
 BOOL _NSAccessibilityStoredValue(id element, NSString *key, id *value) {
     NSDictionary *values = objc_getAssociatedObject(element, &storedValuesKey);
     id stored = [values objectForKey: key];
 
     if (stored == nil)
         return NO;
+    if ([stored isKindOfClass: [_NSAccessibilityWeakValue class]])
+        stored = objc_loadWeak(&((_NSAccessibilityWeakValue *) stored)->_value);
     *value = (stored == [NSNull null]) ? nil : stored;
     return YES;
 }
@@ -80,6 +97,14 @@ void _NSAccessibilitySetStoredValue(id element, NSString *key, id value) {
         values = [NSMutableDictionary dictionary];
         objc_setAssociatedObject(element, &storedValuesKey, values,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // The parent of an NSAccessibilityElement is a weak property (NSAccessibilityElement.h): the parent commonly owns the
+    // element. Test: tests/appkit-segmented-cell-accessibility-children.m
+    if (value != nil && [element isKindOfClass: [NSAccessibilityElement class]] &&
+        [key isEqualToString: NSAccessibilityParentAttribute]) {
+        _NSAccessibilityWeakValue *weak = [[[_NSAccessibilityWeakValue alloc] init] autorelease];
+        objc_storeWeak(&weak->_value, value);
+        value = weak;
     }
     [values setObject: value ? value : [NSNull null] forKey: key];
 }

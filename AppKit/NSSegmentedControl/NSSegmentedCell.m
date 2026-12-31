@@ -266,7 +266,8 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 }
 
 // One element for each segment, which assistive code (Xcode among it) walks and annotates. The element is kept with the
-// segment so that what is set on it stays. The roles follow the tracking mode: inferred, not verified on macOS.
+// segment so that what is set on it stays. Roles (by tracking mode) and subrole observed on macOS 27.3; macOS answers a
+// new object each time there, which keeps what was set.
 - (NSArray *) accessibilityChildren {
     NSInteger count = [self segmentCount];
     NSMutableArray *children = [NSMutableArray arrayWithCapacity: count];
@@ -277,13 +278,13 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     else if (_trackingMode == NSSegmentSwitchTrackingMomentary)
         role = NSAccessibilityButtonRole;
 
-    // Visit every segment in order; Example (#bybylang): for i in 0..<count: children.add(element(i))
     for (NSInteger i = 0; i < count; i++) {
         NSSegmentItem *item = [_segments objectAtIndex: i];
         NSAccessibilityElement *element = [item accessibilityElement];
         if (element == nil) {
             element = [[[NSAccessibilityElement alloc] init] autorelease];
             [element setAccessibilityParent: self];
+            [element setAccessibilitySubrole: @"AXSegment"];
             [item setAccessibilityElement: element];
             [self _updateAccessibilityLabelForSegment: i];
         }
