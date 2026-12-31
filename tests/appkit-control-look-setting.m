@@ -2,8 +2,7 @@
 //
 // The setting of the look of the controls, DarlingControlLook: the default look is that of Mojave, "rounded" chooses that
 // of macOS 27, the program's own value wins over the one for all programs (domain org.darlinghq.AppKit), and an unknown
-// value means the default. A program reads the setting once, so every case runs in a process of its own. The values are
-// set in the memory of that process only.
+// value means the default. A program reads the setting once, so every case runs in a process of its own.
 #import <AppKit/AppKit.h>
 #include <spawn.h>
 #include <stdio.h>
@@ -88,7 +87,11 @@ int main(int argc, char **argv) {
             _exit(status);
         }
 
+        // AppKit can write the values of a child to disk: what was set before is put back at the end
+        CFStringRef key = CFSTR("DarlingControlLook"), all = CFSTR("org.darlinghq.AppKit");
+        CFPropertyListRef before = CFPreferencesCopyValue(key, all, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         int failures = 0;
+
         for (int i = 0; i < CaseCount; i++) {
             char number[8];
             char *arguments[] = {argv[0], number, NULL};
@@ -101,6 +104,11 @@ int main(int argc, char **argv) {
                 failures++;
             }
         }
+        CFPreferencesSetAppValue(key, NULL, kCFPreferencesCurrentApplication);
+        CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication);
+        CFPreferencesSetAppValue(key, before, all);
+        CFPreferencesAppSynchronize(all);
+
         printf(failures ? "FAILED: %d cases\n" : "OK\n", failures);
         return failures != 0;
     }
