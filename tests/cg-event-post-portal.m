@@ -26,7 +26,6 @@
 //   silent         the user never answers
 
 #import <Cocoa/Cocoa.h>
-#import <QuartzCore/QuartzCore.h>
 #include <malloc/malloc.h>
 #include <signal.h>
 #include <spawn.h>
@@ -207,10 +206,15 @@ static bool closeOther(pid_t child) {
 	return waitpid(child, &status, 0) == child && status == 0;
 }
 
+// Seconds on a clock that is not set back.
+static double now(void) {
+	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+}
+
 static double seconds(dispatch_block_t block) {
-	double start = CACurrentMediaTime();
+	double start = now();
 	block();
-	return CACurrentMediaTime() - start;
+	return now() - start;
 }
 
 static CGPoint location(void) {
@@ -502,7 +506,7 @@ int main(int argc, char **argv) {
 		double read = 0, turned = 0, warped = 0;
 		double (^readFor)(double) = ^(double time) {
 			double longest = 0;
-			for (double end = CACurrentMediaTime() + time; CACurrentMediaTime() < end;) {
+			for (double end = now() + time; now() < end;) {
 				longest = fmax(longest, seconds(^{ location(); }));
 				usleep(100);
 			}
