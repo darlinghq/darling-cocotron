@@ -1,4 +1,5 @@
 #import "NSSQLitePersistentStore-Private.h"
+#import "NSSQLiteFetch.h"
 #import "NSOrderedRelationship.h"
 #import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectID-Private.h"
@@ -727,6 +728,11 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 }
 
 - (void)_installNodes:(NSDictionary *)nodes {
+    [self _unloadAll];
+    // a node left out must not ask this store for values later
+    for (NSAtomicStoreCacheNode *node in _cacheNodes)
+        if ([node isKindOfClass:[DarlingSQLNode class]] && [nodes objectForKey:[node objectID]] != node)
+            [(DarlingSQLNode *)node _leaveStore];
     [_cacheNodes removeAllObjects];
     [_objectIDToCacheNode removeAllObjects];
     [self addCacheNodes:[NSSet setWithArray:[nodes allValues]]];
@@ -748,6 +754,11 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 - (NSSet *)cacheNodes {
     [self _refresh];
     return [super cacheNodes];
+}
+
+// Without looking for what other connections wrote: for following the relationships of rows just read.
+- (NSAtomicStoreCacheNode *)_currentNodeForObjectID:(NSManagedObjectID *)objectID {
+    return [super cacheNodeForObjectID:objectID];
 }
 
 - (NSAtomicStoreCacheNode *)cacheNodeForObjectID:(NSManagedObjectID *)objectID {
@@ -800,6 +811,8 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     sqlite3_busy_timeout(_database, 5000);
     [_numbers release];
     _numbers = [[NSMutableDictionary alloc] init];
+    if (_loadedNodes == nil)
+        _loadedNodes = [[NSMutableArray alloc] init];
     if (!exists || format == emptyFormat) {
         if (_isReadOnly) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
         [self _execute:"PRAGMA auto_vacuum=2"];
@@ -824,6 +837,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     if (![self _isCompatible]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
     // only now is the file known to be a store of this model, and may be written
     if (exists && !_isReadOnly) [self _applyPragmas];
+    [self _prepareForFetches];
     // the object IDs carry it
     [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];
     NSDictionary *nodes = [self _readNodes:error];
@@ -927,6 +941,17 @@ static const char *conflictClause(NSManagedObject *object) {
         if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return DarlingStoreError(error, NSPersistentStoreSaveError);
         NSMutableArray *newFiles = [NSMutableArray array], *oldFiles = [NSMutableArray array], *written = [NSMutableArray array];
         BOOL success = YES;
+        // The rows the save changes are noted before it writes; all of them if another connection wrote since they were read.
+        NSArray *saved = [[[inserted setByAddingObjectsFromSet:updated] setByAddingObjectsFromSet:deleted] allObjects];
+        NSMutableDictionary *rows = [self _readDataVersion] == _dataVersion && ![self _savingMayChangeAnyRow:saved]
+            ? [NSMutableDictionary dictionary] : nil;
+        if (rows != nil)
+            for (NSManagedObject *object in saved) {
+                NSMutableDictionary *values = [NSMutableDictionary dictionary];
+                if (![deleted containsObject:object])
+                    [self _keysOf:object all:[inserted containsObject:object] values:values];
+                [self _addRowsChangedBy:object values:values to:rows];
+            }
         for (int pass = 0; pass < 2; pass++) {
             NSSet *objects = pass == 0 ? inserted : updated;
             for (NSManagedObject *object in objects) {
@@ -956,7 +981,7 @@ static const char *conflictClause(NSManagedObject *object) {
         int code = success ? SQLITE_OK : sqlite3_errcode(_database);
         // Metadata set on the store since it was opened is saved with the objects.
         if (success && _metadataChanged) success = writeMetadata(_database, _openedMetadata, [self metadata]);
-        NSDictionary *nodes = success ? [self _readNodes:error] : nil;
+        NSDictionary *nodes = !success ? nil : rows != nil ? [NSDictionary dictionary] : [self _readNodes:error];
         if (!nodes || ![self _execute:"COMMIT"]) {
             [self _execute:"ROLLBACK"];
             for (NSString *file in newFiles)
@@ -973,7 +998,12 @@ static const char *conflictClause(NSManagedObject *object) {
             _openedMetadata = [[self metadata] copy];
             _metadataChanged = NO;
         }
-        [self _installNodes:nodes];
+        if (rows != nil) {
+            [self _updateNodesOfRows:rows inserted:inserted deleted:deleted];
+        } else {
+            _dataVersion = [self _readDataVersion];
+            [self _installNodes:nodes];
+        }
         return YES;
     }
 }
@@ -1067,6 +1097,11 @@ static const char *conflictClause(NSManagedObject *object) {
     [_modelDescription release];
     [_oldModelDescription release];
     [_selectedEntities release];
+    for (NSAtomicStoreCacheNode *node in _cacheNodes)
+        if ([node isKindOfClass:[DarlingSQLNode class]])
+            [(DarlingSQLNode *)node _leaveStore];
+    [self _unloadAll]; // loaded nodes refer to each other
+    [_loadedNodes release];
     [_numbers release];
     [_schema release];
     [_openedMetadata release];

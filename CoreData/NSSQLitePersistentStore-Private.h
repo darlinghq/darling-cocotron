@@ -9,6 +9,22 @@ BOOL DarlingStoreError(NSError **error, NSInteger code);
 NSString *DarlingColumnString(sqlite3_stmt *statement, int column);
 int DarlingBindString(sqlite3_stmt *statement, int column, NSString *string);
 
+#import <CoreData/NSAtomicStoreCacheNode.h>
+
+// Rows whose values the store keeps, and how many following rows are read along with one that is asked for.
+enum { DarlingLoadedRows = 20000, DarlingReadAhead = 32 };
+
+// The node of a row of a SQLite store: it reads its values when they are asked for, and may forget them again.
+@interface DarlingSQLNode : NSAtomicStoreCacheNode {
+  @public
+    NSSQLitePersistentStore *_store; // not retained
+    BOOL _loaded;
+}
+- initWithObjectID:(NSManagedObjectID *)objectID store:(NSSQLitePersistentStore *)store;
+- (void)_unload;
+- (void)_leaveStore;
+@end
+
 @interface NSPropertyDescription (DarlingOptionalDefault)
 - (BOOL) _optionalWasSet;
 @end
@@ -24,8 +40,14 @@ int DarlingBindString(sqlite3_stmt *statement, int column, NSString *string);
 // The rows of the tables macOS's layout has.
 @interface NSSQLitePersistentStore (DarlingRows)
 - (NSDictionary *)_readNodes:(NSError **)error;
+- (void)_loadNodes:(NSArray *)nodes;
+- (void)_unloadAll;
+- (BOOL)_savingMayChangeAnyRow:(NSArray *)objects;
+- (void)_addRowsChangedBy:(NSManagedObject *)object values:(NSDictionary *)values to:(NSMutableDictionary *)rows;
+- (void)_updateNodesOfRows:(NSDictionary *)rows inserted:(NSSet *)inserted deleted:(NSSet *)deleted;
 - (BOOL)_createTables;
 // values: property name -> value of an attribute, NSManagedObjectID of a to-one destination, or a set of them.
+- (NSData *)_dataOfExternalColumn:(const unsigned char *)bytes length:(int)length;
 - (BOOL)_writeRow:(DarlingSQLEntity *)entity number:(long long)number version:(long long)version
            values:(NSDictionary *)values keys:(NSArray *)keys inserted:(BOOL)inserted
          newFiles:(NSMutableArray *)newFiles oldFiles:(NSMutableArray *)oldFiles conflicts:(const char *)conflicts;
