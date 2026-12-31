@@ -162,7 +162,8 @@ NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
 
                     buffer[kept++] = check;
                 }
-                if (kept == 0) {
+                // Nor is a key with Command, which got here because no key equivalent and no key binding took it.
+                if (kept == 0 || ([event modifierFlags] & NSCommandKeyMask)) {
                     [self doCommandBySelector: @selector(noop:)];
                     continue;
                 }
