@@ -405,10 +405,14 @@ static BOOL replaceFileStore(NSURL *destinationURL, NSURL *sourceURL, NSError **
     if (attached != nil) {
         if (![[attached type] isEqual: storeType])
             return coordinatorError(error, NSPersistentStoreTypeMismatchError);
+        // QUIRK: a store that was attached at the replaced URL is no longer one of the coordinator's afterwards; the
+        // program adds it again. Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3.
+        // Test: coredata-replace-store.m.
         if ([attached isKindOfClass: [NSSQLitePersistentStore class]])
             return [(NSSQLitePersistentStore *)attached _replaceDatabaseFromURL: sourceURL
                                                                  sourceOptions: sourceOptions
-                                                                         error: error];
+                                                                         error: error] &&
+                    [self removePersistentStore: attached error: error];
         return coordinatorError(error, NSPersistentStoreOperationError);
     }
 

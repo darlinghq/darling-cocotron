@@ -56,6 +56,9 @@ set(CoreData_sources
     NSPropertyMapping.m
     NSRelationshipDescription.m
     NSSQLitePersistentStore.m
+    NSSQLiteLegacy.m
+    NSSQLiteRows.m
+    NSSQLiteSchema.m
     NSXMLPersistentStore.m
     NSMergeConflict.m
     NSMergePolicy.m

@@ -803,6 +803,36 @@ struct _NSManagedObjectContextState {
     BOOL bypassesSaveHooks, validatingSave; // a batch request's context; inside a save's validation
 };
 
+extern id objc_storeWeak(id *location, id value);
+extern id objc_loadWeak(id *location);
+
+// Processes a context's pending changes later, without keeping the context alive: on macOS one that nothing else holds
+// is released with changes pending, or after a save that no run loop has turned after.
+@interface _DarlingPendingChanges : NSObject {
+    id _weakContext;
+}
+- (id) initWithContext: (NSManagedObjectContext *) context;
+- (void) process;
+@end
+
+@implementation _DarlingPendingChanges
+- (id) initWithContext: (NSManagedObjectContext *) context {
+    self = [super init];
+    if (self != nil)
+        objc_storeWeak(&_weakContext, context);
+    return self;
+}
+
+- (void) process {
+    [objc_loadWeak(&_weakContext) _processPendingChangesForRequest];
+}
+
+- (void) dealloc {
+    objc_storeWeak(&_weakContext, nil);
+    [super dealloc];
+}
+@end
+
 @implementation NSManagedObjectContext
 
 + (id) allocWithZone: (NSZone *) zone {
@@ -2538,21 +2568,22 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
 - (void) _requestProcessPendingChanges {
     if (!_requestedProcessPendingChanges) {
+        _DarlingPendingChanges *later = [[[_DarlingPendingChanges alloc] initWithContext: self] autorelease];
+
+        _requestedProcessPendingChanges = YES;
         if (_contextQueue) {
-            _requestedProcessPendingChanges = YES;
 #if __BLOCKS__
-            dispatch_async(_contextQueue, ^{ [self _processPendingChangesForRequest]; });
+            dispatch_async(_contextQueue, ^{ [later process]; });
 #endif /* __BLOCKS__ */
             return;
         }
         NSRunLoop *runLoop = [NSRunLoop mainRunLoop];
-        [runLoop performSelector: @selector(_processPendingChangesForRequest)
-                          target: self
+        [runLoop performSelector: @selector(process)
+                          target: later
                         argument: nil
                            order: 0
                            modes: [NSArray arrayWithObject:
                                                    NSRunLoopCommonModes]];
-        _requestedProcessPendingChanges = YES;
     }
 }
 
@@ -2620,13 +2651,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 }
 
 - (void) processPendingChanges {
-    if (_requestedProcessPendingChanges && !_contextQueue) {
-        [[NSRunLoop mainRunLoop] cancelPerformSelector: @selector
-                                 (_processPendingChangesForRequest)
-                                                target: self
-                                              argument: nil];
-    }
-
     [self _processPendingChanges];
 }
 
@@ -2685,6 +2709,10 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 - (BOOL) obtainPermanentIDsForObjects: (NSArray *) objects
                                 error: (NSError **) error
 {
+    // a SQLite store takes its numbers out of the database, at once for all of one kind
+    for (NSPersistentStore *store in [[self _coordinator] persistentStores])
+        if ([store isKindOfClass: [NSSQLitePersistentStore class]])
+            [(NSSQLitePersistentStore *) store _reserveReferenceObjectsForObjects: objects];
 
     for (NSManagedObject *check in objects) {
         NSManagedObjectID *checkID = [check objectID];
@@ -3291,7 +3319,8 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                     [storeUpdated removeObject:object];
                     [storeInserted addObject:object];
                 }
-            if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
+            if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count] &&
+                    !([store isKindOfClass:[NSSQLitePersistentStore class]] && [(NSSQLitePersistentStore *)store _hasUnsavedMetadata])) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];
             } else @synchronized(store) {

@@ -1,9 +1,10 @@
-// CFLAGS: -framework CoreData -framework Foundation
+// CFLAGS: -framework CoreData -framework Foundation -lsqlite3
 // A sub-entity has copies of the properties its superentities declare: in the model, in objects (defaults,
 // accessors, relationships from both sides, undo, validation), in the SQLite and XML stores and after archiving.
 // The expectations are those of a black-box probe of the public API on macOS 15.8.3 and 26.7.3. The last case opens
 // a store that has no values for inherited properties, as one written before sub-entities had them. Public API only.
 #import <CoreData/CoreData.h>
+#include <sqlite3.h>
 #include <stdio.h>
 
 static int failures;
@@ -272,21 +273,107 @@ static void checkStore(NSString *type) {
 }
 
 // Without the hierarchy the sub-entities store their own properties only, which is what a store written before
-// they had inherited ones holds.
-static void checkOldStore(void) {
+// they had inherited ones holds. Only Darling's earlier store layout has such stores: these are two of them, dumps
+// of what that library wrote for the flat model (the second for its "ChildOnly" configuration), each with one Child.
+static const char oldPlainStore[] =
+    "BEGIN TRANSACTION; "
+    "CREATE TABLE darling_metadata(format TEXT NOT NULL,version INTEGER NOT NULL,uuid TEXT NOT NULL,model BLOB NOT NULL,revis"
+    "ion INTEGER NOT NULL); "
+    "INSERT INTO darling_metadata VALUES('DarlingCoreData',1,'D3AE8262-149C-4997-9741-8F3AF3F38C42',x'62706c6973743030a5010c0"
+    "f1325a3020304554368696c6456536b65746368a105a6060708090a0b5565787472610908596174747269627574651102bc5b6368696c642d6578747"
+    "261a30d030e554772616e64a0a3101112554c6f6f736558436c697070696e67a0a3141516554f7468657256466f6c646572a2171fa71807081b1c1d1"
+    "e556974656d7309085c72656c6174696f6e7368697056506172656e74556f776e65721000a6200708092324556c6162656c09081102bca0a31c26275"
+    "44e6f7465a3282c32a71d07081b14182b09081001a62d07080930315574616c6c79090810c81007a6330808093637557469746c6508081102bc5c706"
+    "172656e742d7469746c650008000e00120018001f00210028002e002f0030003a003d0049004d005300540058005e00670068006c00720079007c008"
+    "4008a008b008c009900a000a600a800af00b500b600b700ba00bb00bf00c400c800d000d100d200d400db00e100e200e300e500e700ee00f400f500f"
+    "600f90000000000000201000000000000003800000000000000000000000000000106',1); "
+    "CREATE TABLE darling_objects(identifier TEXT PRIMARY KEY,entity TEXT NOT NULL,revision INTEGER NOT NULL); "
+    "INSERT INTO darling_objects VALUES('Child/1','Child',1); "
+    "CREATE TABLE darling_values(object TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT N"
+    "ULL,kind INTEGER NOT NULL,integer_value INTEGER,real_value REAL,bytes_value BLOB,PRIMARY KEY(object,key)); "
+    "INSERT INTO darling_values VALUES('Child/1','extra',700,NULL,NULL,x'6b657074'); "
+    "CREATE TABLE darling_edges(source TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NU"
+    "LL,target TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,PRIMARY KEY(source,key,target)); "
+    "CREATE TABLE darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL); "
+    "INSERT INTO darling_counters VALUES('Child',1); "
+    "CREATE TABLE darling_version_hashes(entity TEXT PRIMARY KEY,hash BLOB NOT NULL); "
+    "INSERT INTO darling_version_hashes VALUES('Other',x'a2f4f4ff01ba4752d9102b41bb310f6cc298a370a707115eb9ef80adcf1d10c7'); "
+    "INSERT INTO darling_version_hashes VALUES('Parent',x'42a83680ce701c1b54fee763b9c19568b01e0fa78633741127a7797545c8b0e2'); "
+    "INSERT INTO darling_version_hashes VALUES('Loose',x'9e1edae9a865756ddb2485107491d0af736e2dae0e2049ddcad0f6b189fd8edd'); "
+    "INSERT INTO darling_version_hashes VALUES('Grand',x'5806a1429583bb1751104dda5d979a563ba72b9375d207887c5997258b532aca'); "
+    "INSERT INTO darling_version_hashes VALUES('Child',x'4a101f5e895bd275c3997382f0cb6d122c7ae3613f9018708d3fe0ee4aa896ff'); "
+    "CREATE TABLE darling_user_metadata(plist BLOB NOT NULL); "
+    "INSERT INTO darling_user_metadata VALUES(x'62706c6973743030d008000000000000010100000000000000010000000000000000000000000"
+    "0000009'); "
+    "COMMIT; ";
+static const char oldChildOnlyStore[] =
+    "BEGIN TRANSACTION; "
+    "CREATE TABLE darling_metadata(format TEXT NOT NULL,version INTEGER NOT NULL,uuid TEXT NOT NULL,model BLOB NOT NULL,revis"
+    "ion INTEGER NOT NULL); "
+    "INSERT INTO darling_metadata VALUES('DarlingCoreData',1,'BA366260-44EE-4C41-89B1-3D477AE139BD',x'62706c6973743030a2010ca"
+    "3020304554368696c6456536b65746368a105a6060708090a0b5565787472610908596174747269627574651102bc5b6368696c642d6578747261a30"
+    "d030e554772616e64a0080b0f151c1e252b2c2d373a464a500000000000000101000000000000000f00000000000000000000000000000051',1); "
+    "CREATE TABLE darling_objects(identifier TEXT PRIMARY KEY,entity TEXT NOT NULL,revision INTEGER NOT NULL); "
+    "INSERT INTO darling_objects VALUES('Child/1','Child',1); "
+    "CREATE TABLE darling_values(object TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT N"
+    "ULL,kind INTEGER NOT NULL,integer_value INTEGER,real_value REAL,bytes_value BLOB,PRIMARY KEY(object,key)); "
+    "INSERT INTO darling_values VALUES('Child/1','extra',700,NULL,NULL,x'6b657074'); "
+    "CREATE TABLE darling_edges(source TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NU"
+    "LL,target TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,PRIMARY KEY(source,key,target)); "
+    "CREATE TABLE darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL); "
+    "INSERT INTO darling_counters VALUES('Child',1); "
+    "CREATE TABLE darling_version_hashes(entity TEXT PRIMARY KEY,hash BLOB NOT NULL); "
+    "INSERT INTO darling_version_hashes VALUES('Child',x'4a101f5e895bd275c3997382f0cb6d122c7ae3613f9018708d3fe0ee4aa896ff'); "
+    "INSERT INTO darling_version_hashes VALUES('Grand',x'5806a1429583bb1751104dda5d979a563ba72b9375d207887c5997258b532aca'); "
+    "CREATE TABLE darling_user_metadata(plist BLOB NOT NULL); "
+    "INSERT INTO darling_user_metadata VALUES(x'62706c6973743030d008000000000000010100000000000000010000000000000000000000000"
+    "0000009'); "
+    "COMMIT; ";
+
+static BOOL onDarling(void) {
+    return [[NSFileManager defaultManager] fileExistsAtPath: @"/Volumes/SystemRoot"];
+}
+
+static NSURL *oldStore(const char *dump) {
     NSURL *url = temporaryStore();
+    sqlite3 *database = NULL;
+    CHECK(sqlite3_open([[url path] fileSystemRepresentation], &database) == SQLITE_OK);
+    CHECK(sqlite3_exec(database, dump, NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_close(database);
+    return url;
+}
+
+static void checkOldStore(void) {
+    NSURL *url = oldStore(oldPlainStore);
     NSError *error = nil;
-    @autoreleasepool {
-        NSManagedObjectContext *context = contextFor(model(YES), NSSQLiteStoreType, url);
-        [insert(@"Child", context) setValue: @"kept" forKey: @"extra"];
-        CHECK([context save: &error]);
-    }
     NSManagedObjectContext *context = contextFor(model(NO), NSSQLiteStoreType, url);
     NSManagedObject *child = [fetch(context, @"Child", YES) firstObject];
     CHECK([[child valueForKey: @"extra"] isEqual: @"kept"]);
     CHECK(child != nil && [child valueForKey: @"title"] == nil && [child valueForKey: @"owner"] == nil);
     [child setValue: @"now" forKey: @"title"];
     CHECK([context save: &error]);
+    [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
+}
+
+// The entities of one hierarchy share a table now, the earlier layout numbered each by itself: a number stays unless
+// another entity of the hierarchy has it, so that object URIs a program has kept mostly still hold.
+static void checkOldNumbers(void) {
+    NSURL *url = oldStore(oldPlainStore);
+    sqlite3 *database = NULL;
+    CHECK(sqlite3_open([[url path] fileSystemRepresentation], &database) == SQLITE_OK);
+    CHECK(sqlite3_exec(database, "INSERT INTO darling_objects VALUES('Child/5','Child',1); "
+                                 "INSERT INTO darling_objects VALUES('Loose/1','Loose',1); "
+                                 "INSERT INTO darling_objects VALUES('Loose/3','Loose',1)", NULL, NULL, NULL) == SQLITE_OK);
+    sqlite3_close(database);
+    NSManagedObjectContext *context = contextFor(model(NO), NSSQLiteStoreType, url);
+    NSMutableArray *found = [NSMutableArray array];
+    for (NSManagedObject *object in fetch(context, @"Parent", YES))
+        [found addObject: [[[[object objectID] URIRepresentation] path] substringFromIndex: 1]];
+    CHECK([sorted(found) isEqual: (@[@"Child/p1", @"Child/p5", @"Loose/p3", @"Loose/p6"])]);
+    NSManagedObject *added = insert(@"Loose", context);
+    [added setValue: @"new" forKey: @"title"];
+    CHECK([context save: NULL]);
+    CHECK([[[[added objectID] URIRepresentation] lastPathComponent] isEqual: @"p7"]);
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
@@ -306,26 +393,22 @@ static void checkConfiguration(void) {
 
 // A store of such a configuration that exists already still opens and saves; a value it cannot hold fails the save.
 static void checkExistingConfiguration(void) {
-    NSURL *url = temporaryStore();
+    NSURL *url = oldStore(oldChildOnlyStore);
     NSError *error = nil;
-    for (int flat = 1; flat >= 0; flat--) {
-        @autoreleasepool {
-            NSManagedObjectModel *m = model(flat);
-            [Parent setProperties: [[Parent properties] arrayByAddingObject: attribute(@"amount", NSUndefinedAttributeType, nil, YES)]];
-            [m setEntities: @[Child, Grand] forConfiguration: @"ChildOnly"];
-            NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
-            CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: @"ChildOnly" URL: url
-                                                  options: nil error: &error] != nil);
-            NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
-            [context setPersistentStoreCoordinator: coordinator];
-            NSManagedObject *child = insert(@"Child", context);
-            [child setValue: @"kept" forKey: @"extra"];
-            CHECK([context save: &error]);
-            if (!flat) {
-                [child setValue: [NSDecimalNumber one] forKey: @"amount"];
-                CHECK(![context save: &error]);
-            }
-        }
+    @autoreleasepool {
+        NSManagedObjectModel *m = model(NO);
+        [Parent setProperties: [[Parent properties] arrayByAddingObject: attribute(@"amount", NSUndefinedAttributeType, nil, YES)]];
+        [m setEntities: @[Child, Grand] forConfiguration: @"ChildOnly"];
+        NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel: m] autorelease];
+        CHECK([coordinator addPersistentStoreWithType: NSSQLiteStoreType configuration: @"ChildOnly" URL: url
+                                              options: nil error: &error] != nil);
+        NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+        [context setPersistentStoreCoordinator: coordinator];
+        NSManagedObject *child = insert(@"Child", context);
+        [child setValue: @"kept" forKey: @"extra"];
+        CHECK([context save: &error]);
+        [child setValue: [NSDecimalNumber one] forKey: @"amount"];
+        CHECK(![context save: &error]);
     }
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
@@ -341,9 +424,13 @@ int main(void) {
         checkEntities(m); // in use
         checkStore(NSSQLiteStoreType);
         checkStore(NSXMLStoreType);
-        checkOldStore();
+        if (onDarling()) {
+            checkOldStore();
+            checkOldNumbers();
+        }
         checkConfiguration();
-        checkExistingConfiguration();
+        if (onDarling())
+            checkExistingConfiguration();
 
         NSData *data = [NSKeyedArchiver archivedDataWithRootObject: model(NO) requiringSecureCoding: NO error: NULL];
         NSManagedObjectModel *copy = [NSKeyedUnarchiver unarchiveObjectWithData: data];
