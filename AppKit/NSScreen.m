@@ -255,6 +255,12 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return NO;
 }
 
+// Every screen takes a window of any of the available depths (the macOS screens observed list
+// exactly those). -depth is one of them.
+- (const NSWindowDepth *) supportedWindowDepths {
+    return NSAvailableWindowDepths();
+}
+
 - (NSWindowDepth) depth {
     return NS_EXTRA(NSScreen, self)->_depth;
 }
