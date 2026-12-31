@@ -20,9 +20,13 @@ static void expect(BOOL condition, const char *what) {
 }
 
 @interface ConstraintsController : NSViewController
+{
+	int _updates;
+}
 @property int updates;
 @end
 @implementation ConstraintsController
+@synthesize updates = _updates;
 - (void) updateViewConstraints {
     self.updates++;
     [super updateViewConstraints];
