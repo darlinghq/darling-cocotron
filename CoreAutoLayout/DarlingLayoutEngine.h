@@ -50,6 +50,11 @@ NSSize DarlingLayoutPreferredSize(id root, NSSize currentSize);
 // tree, layout flags) advances a generation count. A pass remembers the generation it was made
 // at, so a display cycle can skip layout when nothing changed since.
 void DarlingLayoutInputsChanged(void);
+// The same for a change of a view that has told of it with a stamp of its own (DarlingLayoutItem.h): a pass reads that view
+// again, where it reads every view after the function above.
+void DarlingLayoutViewInputsChanged(void);
+// A number that is greater than all given before, also those of other threads, and never 0.
+uint64_t DarlingLayoutNextStamp(void);
 // A view's intrinsic size was invalidated. The generation advances, but a pass over a subtree can skip it
 // when the views invalidated since its last pass still have the intrinsic size that pass read (a label
 // that gets another text of the same width, a slider that moves); returns the new generation, for the
@@ -64,7 +69,7 @@ uint64_t DarlingLayoutIntrinsicSizeInvalidated(void);
 uint64_t DarlingLayoutFrameChanged(void);
 // A change in the view tree of the window (a constraint, a frame, a flag, the tree itself) that a layout pass reads and the
 // window's fit reads. Unlike DarlingLayoutInputsChanged, it does not call for the fit of another window. contentView is the
-// root view of the window; nil: the view is in no window, which calls for no fit.
+// root view of the window; nil: the view is in no window, which calls for no fit. The view told of it with a stamp.
 void DarlingLayoutInputsChangedInTree(id contentView);
 uint64_t DarlingLayoutGeneration(void);
 typedef enum { DarlingLayoutKindLayout = 0, DarlingLayoutKindWindowFit = 1 } DarlingLayoutKind;
@@ -76,6 +81,9 @@ void DarlingLayoutSetLastGeneration(id root, DarlingLayoutKind kind, uint64_t ge
 // caller has brought the constraints up to date first (-updateConstraintsForSubtreeIfNeeded), which may
 // itself change the inputs.
 BOOL DarlingLayoutPassNeeded(id root, DarlingLayoutKind kind);
+// Whether all that a layout pass over root's subtree reads is as the last one read it, when nothing but intrinsic sizes changed
+// after the generation `since`: that is for the caller to know.
+BOOL DarlingLayoutSizesUnchanged(id root, uint64_t since);
 // Whether the view answers now what the last layout pass over root's subtree read from it (its intrinsic size and the
 // other things a pass reads). NO when one of them answers another thing, when a pass is running or did not run to its
 // end, and when that pass read no intrinsic size from the view (the root itself, for one).
