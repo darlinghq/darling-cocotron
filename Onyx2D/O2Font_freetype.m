@@ -485,7 +485,14 @@ static NSMutableDictionary *postTraitsCache = nil;
 static NSMutableDictionary *registeredFontFiles = nil;
 
 // The caller holds the class lock.
+// The answers of O2FontCopyInstalledFaces() by its arguments. Making or describing one font asks for the same face
+// several times, and each query goes over all installed fonts.
+static NSMutableDictionary *installedFaces = nil;
+enum { kInstalledFacesLimit = 256 };
+
 static void invalidateFontCaches(void) {
+    [installedFaces release];
+    installedFaces = nil;
     fontGeneration++;
     [standardFamilyCache removeAllObjects];
     [fontFileCache removeAllObjects];
@@ -1060,7 +1067,31 @@ out:
 NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
                                   NSString *style, NSString *fullName)
 {
-    return copyInstalledFaces(family, postScriptName, style, fullName, nil);
+    // Copies: the caller may change its strings later.
+    NSString *names[] = { family, postScriptName, style, fullName };
+    id parts[4];
+    for (int i = 0; i < 4; i++)
+        parts[i] = names[i] == nil ? (id) [NSNull null] : [[names[i] copy] autorelease];
+    NSArray *key = [NSArray arrayWithObjects: parts count: 4];
+    NSArray *faces;
+    NSUInteger generation;
+    @synchronized([O2Font_freetype class]) {
+        generation = fontGeneration;
+        faces = [[installedFaces objectForKey: key] retain];
+    }
+    if (faces != nil)
+        return faces;
+    faces = copyInstalledFaces(family, postScriptName, style, fullName, nil);
+    @synchronized([O2Font_freetype class]) {
+        if (generation == fontGeneration) {
+            if (installedFaces == nil || [installedFaces count] >= kInstalledFacesLimit) {
+                [installedFaces release];
+                installedFaces = [[NSMutableDictionary alloc] init];
+            }
+            [installedFaces setObject: faces forKey: key];
+        }
+    }
+    return faces;
 }
 
 NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSString *family,
