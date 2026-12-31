@@ -468,6 +468,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSRect _reportedContentLayoutRect;
         CGFloat _reportedContentCover;
         BOOL _answersReportedContentLayoutRect;
+        BOOL _installingFirstContentView;
         // The scroll views under the title bar or toolbar (weak), and whether content is scrolled under it.
         NSHashTable *_scrollViewsUnderTitlebar;
         BOOL _contentIsScrolledUnderTitlebar;
