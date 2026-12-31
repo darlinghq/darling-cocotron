@@ -796,15 +796,13 @@ static void unuseSurfaceContents(id contents) {
     if (contentsUnchanged(self, value))
         return;
     NS_EXTRA(CALayer, self)->_reducedScale = 0;
-    id old = NS_EXTRA(CALayer, self)->_contents;
     value = [value retain];
-    // The same object again (a surface written to since it was uploaded) keeps its count.
-    // Publish _contents before releasing old so any re-entrant dealloc sees the new value.
-    if (value != old)
-        useSurfaceContents(value);
-    NS_EXTRA(CALayer, self)->_contents = value;
-    if (value != old)
-        unuseSurfaceContents(old);
+    useSurfaceContents(value);
+    // Another thread may set the contents at the same time, so the old ones are taken out in one step: each value is
+    // given up once. The new ones are in place before that, for a dealloc that comes back here.
+    // Test: tests/quartzcore-layer-contents-threads.m
+    id old = (id) __atomic_exchange_n((void **) &NS_EXTRA(CALayer, self)->_contents, (void *) value, __ATOMIC_ACQ_REL);
+    unuseSurfaceContents(old);
     CARetireObject(old);
     [self _markShadowChanged];
     [self _startContextTimer];
@@ -1753,12 +1751,17 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [value retain];
     if ([value superlayer] != nil)
         [value removeFromSuperlayer];
-    CALayer *old = NS_EXTRA(CALayer, self)->_mask;
-    [old _setContext: nil];
-    [old _setSuperLayer: nil];
-    NS_EXTRA(CALayer, self)->_mask = value;
     [value _setSuperLayer: self];
     [value _setContext: NS_EXTRA(CALayer, self)->_context];
+    // In one step, as in -setContents:: from here on another thread may take the new mask out and give it up.
+    // Test: tests/quartzcore-layer-contents-threads.m
+    CALayer *old = (CALayer *) __atomic_exchange_n((void **) &NS_EXTRA(CALayer, self)->_mask, (void *) value,
+                                                   __ATOMIC_ACQ_REL);
+    // Two threads may set the same mask: it stays then, and only the second reference to it is given up.
+    if (old != value) {
+        [old _setContext: nil];
+        [old _setSuperLayer: nil];
+    }
     CARetireObject(old);
     [self _markShadowChanged];
     [self _startContextTimer];
