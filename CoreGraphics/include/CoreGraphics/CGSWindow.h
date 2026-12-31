@@ -23,6 +23,7 @@
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <CoreGraphics/CGWindow.h>
+#include <CoreGraphics/CGSDrawnMask.h>
 #if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
 #endif
@@ -319,6 +320,11 @@ typedef struct {
 -(BOOL) toplevelWindowSystemComposites;
 // Pointer input goes to the windows below.
 -(CGError) setToplevelIgnoresMouseEvents:(BOOL) ignores;
+// Pointer input goes to the windows below where the window draws nothing (see CGSDrawnMask.h): neither its backing, as it
+// was presented last, nor its child surfaces, for which the UI layer gives the rectangles, from the upper left corner of the
+// window's surface. They take effect with the surface's next commit. Kept across -recreateToplevelWithAttributes:.
+-(CGError) setToplevelTakesMouseWhereDrawn:(BOOL) whereDrawn;
+-(void) setToplevelDrawnRects:(const CGSDrawnRect *) rects count:(size_t) count;
 // Whether the window system draws a title bar and frame around the window.
 -(CGError) setToplevelDecorated:(BOOL) decorated;
 
@@ -555,6 +561,8 @@ typedef struct {
 -(CGError) setStyle:(uint32_t) styleFlags;
 // Whether pointer input goes to what is below the window, by its style or -setToplevelIgnoresMouseEvents:.
 -(BOOL) ignoresMouse;
+// The same for one point, from the upper left corner of the window's frame.
+-(BOOL) takesMouseAtPoint:(CGPoint) point;
 // The window that owns this one in the sense of the application's own window manager (0: none): a floating or utility
 // window of a document window, or any other window of a classic program that keeps its windows together. A window system
 // that gives a client no way to place windows may show the window attached to its owner (see CGSToplevelHints.owned).

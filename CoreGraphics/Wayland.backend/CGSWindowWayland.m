@@ -110,6 +110,10 @@ static uint64_t sOrderCounter;
     return _ui ? _uiIgnoresMouse : [super ignoresMouse];
 }
 
+- (BOOL) takesMouseAtPoint: (CGPoint) point {
+    return ![self ignoresMouse] && [self inputRegionContainsPoint: CGPointMake(point.x + _uiContentOffset.x, point.y + _uiContentOffset.y)];
+}
+
 // The compositor tells other processes nothing of the window, so what they list of it is told here, at every change.
 - (void) listingChanged {
     CGSWindowListing listing = [self listing];
@@ -196,6 +200,12 @@ static uint64_t sOrderCounter;
     _representationSurface = NULL;
     [self destroyRole];
     [self presentTeardown];
+    free(_uiDrawnMask);
+    free(_uiDrawnRects);
+    free(_uiDrawnChildRects);
+    if (_ui)
+        pthread_mutex_destroy(&_uiFrameLock);
+    [_uiInputRegion release];
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [[_waylandConnection renderManager] destroySurface: _surface];
     if (_surface != NULL)
@@ -1405,7 +1415,8 @@ static const CGFloat kTitleStripHeight = 22;
     if (_ui && ![self hasContentsOnSurface])
         return NO;
     CGSize size = _ui ? [self uiSurfaceRect].size : _frame.size;
-    return point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height;
+    return point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height &&
+           [self inputRegionContainsPoint: point];
 }
 
 // The surface of this window's tree at the point of this window's surface, and the point in that surface; NULL when the
@@ -1864,6 +1875,11 @@ static const CGFloat kTitleStripHeight = 22;
     if (self == nil)
         return nil;
     _ui = YES;
+    pthread_mutexattr_t recursive;
+    pthread_mutexattr_init(&recursive);
+    pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&_uiFrameLock, &recursive);
+    pthread_mutexattr_destroy(&recursive);
     _uiFrame = attributes->frame;
     [self listingChanged];
     return self;
@@ -1991,9 +2007,23 @@ static const CGFloat kTitleStripHeight = 22;
     if (_surface == NULL)
         return;
     id token = [_surfaceCommitObserver willCommitParentSurface];
+    const BOOL onMainThread = [NSThread isMainThread];
+    if (_uiMouseWhereDrawn && onMainThread)
+        [self updateInputRegion];
     union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    // While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
+    // one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
+    // presents may itself wait for something of the caller.
+    if (pthread_mutex_trylock(&_uiFrameLock) == 0) {
+        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+        pthread_mutex_unlock(&_uiFrameLock);
+    } else if (_uiMouseWhereDrawn) {
+        // Its commit may be out already: ask for another one.
+        [self frameOfOtherThreadCommitted];
+    }
     [_surfaceCommitObserver didCommitParentSurface: token];
+    if (_uiMouseWhereDrawn && !onMainThread)
+        [self frameOfOtherThreadCommitted];
     if (_uiLayerPlaced && !CGPointEqualToPoint(_uiLayerOrigin, _uiLayerCommittedOrigin))
         [self layerPlaceCommitted];
 }
@@ -2254,6 +2284,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorNotImplemented;
     _uiIgnoresMouse = ignores;
     [self listingChanged];
+    [self setInputRegion: nil]; // the next commit gives it one again if the window has one
     struct wl_proxy *region = NULL;
     if (ignores) {
         union wl_argument regionArgs[1] = {{.o = NULL}};
@@ -2296,6 +2327,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     _uiFrame = attributes->frame;
     _uiIgnoresMouse = NO;
+    [self forgetDrawnMask];
     [self listingChanged];
     [_waylandConnection flush];
     return kCGSErrorSuccess;

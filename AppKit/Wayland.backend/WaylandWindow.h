@@ -131,6 +131,8 @@ typedef enum {
     BOOL _popupWaitingForParent;
     BOOL _popupDismissed;
     BOOL _ignoresMouse; // what the window system window was told last
+    BOOL _mouseWhereDrawn; // it takes the mouse only where it draws something (see CGSDrawnMask.h)
+    int _mouseCallPending, _drawnRectsPending; // another thread asked the main thread for this already (atomic)
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
@@ -188,6 +190,9 @@ typedef enum {
 - (void) removeSubwindow: (WaylandSubWindow *) child;
 - (void) updateSubwindows;
 - (void) scheduleSubwindowRedraw;
+- (BOOL) takesMouseWhereDrawn;
+// What the subwindows draw has changed, and no commit of the parent follows.
+- (void) commitDrawnRects;
 - (void) stackSubwindows;
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface;
 - (BOOL) isInvalidated;

@@ -16,6 +16,7 @@
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
 
+#import <CoreGraphics/CGSDrawnMask.h>
 #import <CoreGraphics/CGSubWindow.h>
 #import <QuartzCore/CAMetalLayerSurface.h>
 #import "WaylandScale.h"
@@ -61,6 +62,8 @@ struct wl_egl_window;
 - (void) placeAboveSurface: (struct wl_proxy *) surface;
 // Stacks the Metal layers' surfaces above `below`; returns the topmost surface.
 - (struct wl_proxy *) stackMetalSurfacesAbove: (struct wl_proxy *) below;
+// Adds the CGSDrawnRects that this window and its Metal layers cover of the parent's surface.
+- (void) appendDrawnRectsTo: (NSMutableData *) rects;
 - (void) detachMetalSubsurfaces;
 - (void) attachMetalSubsurfaces;
 // The parent window replaces its wl_surface (see -[WaylandWindow prepareSurfaceForRole:]): the
