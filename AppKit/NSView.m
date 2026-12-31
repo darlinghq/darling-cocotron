@@ -5784,7 +5784,12 @@ static CGFloat backingScaleFactor(NSView *view) {
     // is what the last pass used, as it is for a label that gets a text of the same width.
     NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutIntrinsicSizeInvalidated();
     [self->_window setViewsNeedDisplay: YES];
-    [[self superview] _subviewIntrinsicContentSizeDidChange: self];
+    NSView *superview = [self superview];
+    [superview _subviewIntrinsicContentSizeDidChange: self];
+    [superview _intrinsicContentSizeInvalidatedForChildView: self];
+}
+
+- (void) _intrinsicContentSizeInvalidatedForChildView: (NSView *) view {
 }
 
 - (uint64_t) _intrinsicInvalidatedAt {
