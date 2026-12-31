@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Lubos Dolezel
+// Copyright (C) 2026 Lê Đình Quốc Hưng (@bobbyshop-vui)
 //
 // Compile test: a subclass of CALayer may declare an ivar named _margin, as WebKit's
 // WebTextIndicatorLayer does. CALayer's own ivars must not take that name.
