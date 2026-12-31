@@ -25,7 +25,6 @@
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSMapTable.h>
 #import <objc/runtime.h>
-#include <math.h>
 
 static void *const HiddenContext = (void *) &HiddenContext;
 static const CGFloat DefaultSpacing = 8;
@@ -1420,11 +1419,11 @@ static const NSLayoutPriority SizingPriority = 249;
                                                        : NSLayoutConstraintOrientationVertical;
     NSLayoutPriority crossHugging = [self huggingPriorityForOrientation: crossAxis];
     // Cap at HighPriority (999) so required child widths stay satisfiable; keep default 250 at SizingPriority (249).
-    NSLayoutPriority crossSizingPriority = isnan(crossHugging)
-            ? 0
-            : (crossHugging > NSLayoutPriorityDefaultLow
-                       ? MIN(HighPriority, crossHugging)
-                       : MIN(SizingPriority, crossHugging));
+    // Not below 1: without the cross edges a view with no intrinsic size on that axis has no size there, and leading or
+    // trailing alignment would collapse it (macOS 27.3 keeps it as wide as the stack with a hugging priority of 0).
+    NSLayoutPriority crossSizingPriority = crossHugging > NSLayoutPriorityDefaultLow
+            ? MIN(HighPriority, crossHugging)
+            : (crossHugging >= 1 ? MIN(SizingPriority, crossHugging) : 1);
     BOOL gravityAreas = _distribution == NSStackViewDistributionGravityAreas;
     NSLayoutAttribute alignment = [self alignment];
 
@@ -1449,10 +1448,8 @@ static const NSLayoutPriority SizingPriority = 249;
 
         [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationGreaterThanOrEqual, self, crossStart, insetCrossStart, HighPriority)];
         [created addObject: arrangeConstraint(view, crossEnd, NSLayoutRelationLessThanOrEqual, self, crossEnd, -insetCrossEnd, HighPriority)];
-        if (crossSizingPriority > 0) {
-            [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationEqual, self, crossStart, insetCrossStart, crossSizingPriority)];
-            [created addObject: arrangeConstraint(view, crossEnd, NSLayoutRelationEqual, self, crossEnd, -insetCrossEnd, crossSizingPriority)];
-        }
+        [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationEqual, self, crossStart, insetCrossStart, crossSizingPriority)];
+        [created addObject: arrangeConstraint(view, crossEnd, NSLayoutRelationEqual, self, crossEnd, -insetCrossEnd, crossSizingPriority)];
         if (alignment == crossStart)
             [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationEqual, self, crossStart, insetCrossStart, HighPriority)];
         if (alignment == crossEnd)

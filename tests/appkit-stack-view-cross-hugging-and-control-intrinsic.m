@@ -193,6 +193,22 @@ int main(void) {
 
         // 4. Required fixed-width child inside a fixed-width stack with hugging 1000 stays 100 wide
         // without unsatisfiable constraints, centered under CenterX and pinned at x=0 under Leading.
+        // With a hugging priority of 0 and leading alignment a view with no intrinsic size stays as wide as the stack.
+        NSView *zeroHost = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+        NSStackView *zeroStack = pinnedStackIn(zeroHost, NSUserInterfaceLayoutOrientationVertical);
+        [zeroStack setAlignment: NSLayoutAttributeLeading];
+        [zeroStack setHuggingPriority: 0 forOrientation: NSLayoutConstraintOrientationHorizontal];
+        NSView *plain = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+        [plain setTranslatesAutoresizingMaskIntoConstraints: NO];
+        [[plain heightAnchor] constraintEqualToConstant: 30].active = YES;
+        [zeroStack addView: plain inGravity: NSStackViewGravityLeading];
+        NSWindow *zeroWin = windowWithContent(zeroHost, 600, 120);
+        expect(fabs(NSWidth([plain frame]) - 600) < 1,
+               [NSString stringWithFormat: @"hugging 0 with leading alignment keeps a plain view 600 wide: %@",
+                                           NSStringFromRect([plain frame])]);
+        [zeroWin close];
+        [zeroWin release];
+
         NSView *fixedHost = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
         NSStackView *fixedStack = pinnedStackIn(fixedHost, NSUserInterfaceLayoutOrientationVertical);
         [[fixedStack widthAnchor] constraintEqualToConstant: 636].active = YES;
