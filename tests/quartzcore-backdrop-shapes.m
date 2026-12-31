@@ -111,10 +111,22 @@ static void saturated(void) {
     expect(abs(inside[0] - 185) <= 2 && abs(inside[1] - 93) <= 2 && abs(inside[2] - 93) <= 2, "saturated backdrop");
     [saturate setValue: [NSNumber numberWithInt: 0] forKey: kCAFilterInputAmount];
     glass.backgroundFilters = [[glass.backgroundFilters copy] autorelease];
-    glass.frame = CGRectMake(71, 40, 100, 100);
     render(renderer, YES);
     inside = pixel(120, 90);
     expect(abs(inside[0] - 113) <= 2 && abs(inside[1] - 113) <= 2, "no saturation leaves gray");
+
+    // A backdrop that fills its superlayer takes the shape of that layer.
+    CALayer *surface = colorLayer(CGRectMake(70, 40, 100, 100), 0, 0, 0, 0);
+    surface.cornerRadius = 20;
+    glass.darlingFillsSuperlayerBounds = YES;
+    glass.frame = surface.bounds;
+    [saturate setValue: [NSNumber numberWithDouble: 1.8] forKey: kCAFilterInputAmount];
+    [root addSublayer: surface];
+    [surface addSublayer: glass];
+    render(renderer, YES);
+    inside = pixel(120, 90);
+    expect(abs(inside[0] - 185) <= 2 && abs(inside[1] - 93) <= 2, "saturated backdrop that fills its superlayer");
+    expect(abs(pixel(71, 41)[0] - 153) <= 1, "corner of the superlayer");
 }
 
 static void masked(void) {
