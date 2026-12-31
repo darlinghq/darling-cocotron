@@ -40,6 +40,59 @@ BOOL NSAquaDrawsDark(void) {
     return [name isEqualToString: NSAppearanceNameDarkAqua];
 }
 
+// QUIRK: what the controls below draw under DarkAqua: white at a low opacity where the light look has black or white
+// (the ink follows the light one's parts, not its strengths), and fixed grays for tables and scrollers. Not
+// documented. Evidence: black-box renders on macOS 10.14.4 at 1x (tier 2) of each control in a DarkAqua window
+// (background 50), active and inactive, which look the same. The numbers are in the comments at the drawing code.
+// Test: tests/appkit-dark-control-parts.m
+static void NSAquaFill(NSRect rect, CGFloat white, CGFloat alpha) {
+    if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
+        return;
+    [[NSColor colorWithCalibratedWhite: white alpha: alpha] setFill];
+    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
+}
+
+static void NSAquaBeginScreenDown(CGContextRef ctx, NSRect rect, BOOL flipped);
+
+// Draws the shape of an image in white.
+static void NSAquaDrawImageInWhite(NSImage *image, NSRect rect, CGFloat alpha) {
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+
+    CGContextSaveGState(context);
+    CGContextBeginTransparencyLayerWithRect(context, rect, NULL);
+    [image drawInRect: rect fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1 respectFlipped: YES hints: nil];
+    [[NSColor colorWithCalibratedWhite: 1 alpha: alpha] setFill];
+    NSRectFillUsingOperation(rect, NSCompositeSourceIn);
+    CGContextEndTransparencyLayer(context);
+    CGContextRestoreGState(context);
+}
+
+// The bezel of a field: white at 5% (2% disabled), with a line of white at 10% along the top, 8% at the sides and 16%
+// along the bottom (4%, 3% and 7% disabled); the two rows under the top line are a little darker than the rest.
+static void NSAquaDrawDarkFieldBezel(NSRect rect, CGFloat radius, BOOL enabled, BOOL filled) {
+    if (NSWidth(rect) < 3 || NSHeight(rect) < 5)
+        return;
+
+    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
+    CGFloat x = NSMinX(rect), w = NSWidth(rect), h = NSHeight(rect);
+#define ROW(i, n) (flipped ? NSMinY(rect) + (i) : NSMaxY(rect) - (i) - (n))
+
+    [NSGraphicsContext saveGraphicsState];
+    if (radius > 0)
+        [[NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius] addClip];
+    NSAquaFill(NSMakeRect(x, ROW(0, 1), w, 1), 1, enabled ? 0.1 : 0.044);
+    NSAquaFill(NSMakeRect(x, ROW(h - 1, 1), w, 1), 1, enabled ? 0.156 : 0.068);
+    NSAquaFill(NSMakeRect(x, ROW(1, h - 2), 1, h - 2), 1, enabled ? 0.08 : 0.034);
+    NSAquaFill(NSMakeRect(x + w - 1, ROW(1, h - 2), 1, h - 2), 1, enabled ? 0.08 : 0.034);
+    if (filled) {
+        NSAquaFill(NSMakeRect(x + 1, ROW(1, 1), w - 2, 1), 1, enabled ? 0.03 : 0.015);
+        NSAquaFill(NSMakeRect(x + 1, ROW(2, 1), w - 2, 1), 1, enabled ? 0.044 : 0.02);
+        NSAquaFill(NSMakeRect(x + 1, ROW(3, h - 4), w - 2, h - 4), 1, enabled ? 0.049 : 0.02);
+    }
+    [NSGraphicsContext restoreGraphicsState];
+#undef ROW
+}
+
 @implementation NSGraphicsStyle
 
 static NSDictionary *sNormalMenuTextAttributes = nil;
@@ -630,7 +683,8 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     NSRect inside = NSInsetRect(rect, 1, 1);
     CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
-    CGFloat comps[6] = {227 / 255.0, alpha, 240 / 255.0, alpha, 247 / 255.0, alpha};
+    BOOL dark = NSAquaDrawsDark();
+    CGFloat comps[6] = {(dark ? 71 : 227) / 255.0, alpha, (dark ? 75 : 240) / 255.0, alpha, (dark ? 79 : 247) / 255.0, alpha};
     CGFloat locations[3] = {0, 0.5, 1};
     CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, locations, 3);
     // from the centre of the top row to the centre of the bottom row of the inside, on the screen
@@ -644,7 +698,7 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
     CGContextRestoreGState(ctx);
     CGGradientRelease(gradient);
     CGColorSpaceRelease(space);
-    [[NSColor colorWithCalibratedWhite: 175 / 255.0 alpha: alpha] setFill];
+    [[NSColor colorWithCalibratedWhite: (dark ? 101 : 175) / 255.0 alpha: alpha] setFill];
     NSRectFillUsingOperation(top, NSCompositeSourceOver);
     NSRectFillUsingOperation(bottom, NSCompositeSourceOver);
     NSRectFillUsingOperation(NSInsetRect(left, 0, 1), NSCompositeSourceOver);
@@ -759,6 +813,14 @@ static void NSAquaDrawProgressFill(NSRect bar, NSRect fill, double animation, BO
 static void NSAquaDrawProgressTrack(NSRect bar) {
     CGFloat radius = NSHeight(bar) / 2;
 
+    if (NSAquaDrawsDark()) {
+        // white at 14%, half of that along the edge
+        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.07] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect: bar xRadius: radius yRadius: radius] fill];
+        [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(bar, 1, 1) xRadius: radius - 1 yRadius: radius - 1] fill];
+        return;
+    }
+
     [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07] setFill];
     [[NSBezierPath bezierPathWithRoundedRect: bar xRadius: radius yRadius: radius] fill];
     [[NSColor colorWithCalibratedWhite: 0 alpha: 0.12] setStroke];
@@ -869,8 +931,14 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
     if (thickness < across + 2 || capsule.size.width < 1 || capsule.size.height < 1)
         return;
     CGFloat radius = MIN(capsule.size.width, capsule.size.height) / 2;
+    BOOL dark = NSAquaDrawsDark();
 
-    [[NSColor colorWithCalibratedWhite: 0.76 alpha: 1] setFill];
+    if (dark) {
+        // a gray (106) in a ring of black at 19%
+        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.19] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(capsule, -1, -1) xRadius: radius + 1 yRadius: radius + 1] fill];
+    }
+    [[NSColor colorWithCalibratedWhite: dark ? 106 / 255.0 : 0.76 alpha: 1] setFill];
     [[NSBezierPath bezierPathWithRoundedRect: capsule xRadius: radius yRadius: radius] fill];
 }
 
@@ -881,6 +949,14 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
                         vertical: (BOOL) vertical
                         upOrLeft: (BOOL) upOrLeft
 {
+    if (NSAquaDrawsDark()) {
+        // 42, with a line of 61 at the near and 44 at the far edge
+        NSAquaFill(rect, 42 / 255.0, 1);
+        NSAquaFill(NSMakeRect(NSMinX(rect), NSMinY(rect), vertical ? 1 : NSWidth(rect), vertical ? NSHeight(rect) : 1), 61 / 255.0, 1);
+        NSAquaFill(vertical ? NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect), 1, NSHeight(rect))
+                            : NSMakeRect(NSMinX(rect), NSMaxY(rect) - 1, NSWidth(rect), 1), 44 / 255.0, 1);
+        return;
+    }
     [[NSColor colorWithCalibratedWhite: 0.98 alpha: 1] setFill];
     NSRectFill(rect);
     if (vertical) {
@@ -929,9 +1005,11 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
 // QUIRK: same evidence as -drawScrollerTrackInRect:vertical:upOrLeft:. Test: tests/appkit-scroller-parts.m
 // (test_quirk_scroll_view_corner)
 - (void) drawScrollerCornerInRect: (NSRect) rect flipped: (BOOL) flipped {
-    [[NSColor colorWithCalibratedWhite: 0.98 alpha: 1] setFill];
+    BOOL dark = NSAquaDrawsDark();
+
+    [[NSColor colorWithCalibratedWhite: dark ? 42 / 255.0 : 0.98 alpha: 1] setFill];
     NSRectFill(rect);
-    [[NSColor colorWithCalibratedWhite: 0.93 alpha: 1] setFill];
+    [[NSColor colorWithCalibratedWhite: dark ? 44 / 255.0 : 0.93 alpha: 1] setFill];
     NSRectFill(NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect), 1, rect.size.height));
     NSRectFill(NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect), rect.size.width, 1));
 }
@@ -1128,6 +1206,17 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
     CGFloat top = flipped ? NSMinY(rect) : NSMaxY(rect) - 1;
     CGFloat bottom = flipped ? NSMaxY(rect) - 1 : NSMinY(rect);
 
+    if (NSAquaDrawsDark()) {
+        // 45 with lines and a separator of 71; a pressed cell is 70.
+        // GUESS: a pressed cell keeps the lines; it was only seen drawn on its own.
+        NSTableHeaderFill(rect, highlighted ? 70 : 45);
+        NSTableHeaderFill(NSMakeRect(NSMinX(rect), top, NSWidth(rect), 1), 71);
+        NSTableHeaderFill(NSMakeRect(NSMinX(rect), bottom, NSWidth(rect), 1), 71);
+        if (!highlighted && NSHeight(rect) > 8 && NSWidth(rect) >= 1)
+            NSTableHeaderFill(NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect) + 3, 1, NSHeight(rect) - 6), 71);
+        return;
+    }
+
     NSTableHeaderFill(rect, 255);
     if (highlighted && NSHeight(rect) > 3)
         NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) + 1 : NSMinY(rect) + 2, NSWidth(rect),
@@ -1146,11 +1235,11 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
 // corner view is as wide as the scroller, so it draws no separator.
 // Test: appkit-table-header-aqua.m (test_quirk_header_lines, test_quirk_corner_view)
 - (void) drawTableViewCornerInRect: (NSRect) rect {
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
+    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped], dark = NSAquaDrawsDark();
 
-    NSTableHeaderFill(rect, 255);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1), 214);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect), NSWidth(rect), 1), 214);
+    NSTableHeaderFill(rect, dark ? 45 : 255);
+    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1), dark ? 71 : 214);
+    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect), NSWidth(rect), 1), dark ? 71 : 214);
 }
 
 // QUIRK: an indicator image set with -[NSTableView setIndicatorImage:inTableColumn:] is drawn as it is, except a
@@ -1166,6 +1255,11 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
                  fraction: 1.0
            respectFlipped: YES
                     hints: nil];
+        return;
+    }
+
+    if (NSAquaDrawsDark()) {
+        NSAquaDrawImageInWhite(image, rect, 0.92);
         return;
     }
 
@@ -1216,6 +1310,28 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
                          bordered: (BOOL) bordered
                           pressed: (BOOL) pressed
 {
+    if (NSAquaDrawsDark()) {
+        // white at 25% (12% disabled) with a lighter top row, in thin lines of black, and a chevron of white at 86%
+        // (34% disabled). GUESS: a pressed button is 8% lighter.
+        BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
+        CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+        CGFloat w = NSWidth(rect), h = NSHeight(rect);
+
+        NSAquaBeginScreenDown(ctx, rect, flipped);
+        CGContextSetGrayFillColor(ctx, 1, (enabled ? 0.25 : 0.122) + (pressed ? 0.08 : 0));
+        CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
+        CGContextSetGrayFillColor(ctx, 1, enabled ? 0.095 : 0.03);
+        CGContextFillRect(ctx, CGRectMake(0, 0, w, 1));
+        CGContextMoveToPoint(ctx, w / 2 - 3, h / 2 - 1.5);
+        CGContextAddLineToPoint(ctx, w / 2, h / 2 + 1.5);
+        CGContextAddLineToPoint(ctx, w / 2 + 3, h / 2 - 1.5);
+        CGContextSetGrayStrokeColor(ctx, 1, enabled ? 0.86 : 0.34);
+        CGContextSetLineWidth(ctx, 1.4);
+        CGContextStrokePath(ctx);
+        CGContextRestoreGState(ctx);
+        return;
+    }
+
     NSImage *image = [NSImage imageNamed: @"NSComboBoxCellDown"];
     NSSize imageSize = [image size];
     NSRect imageRect;
@@ -1351,10 +1467,23 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
 }
 
 - (void) drawTextFieldOutlineInRect: (NSRect) rect enabled: (BOOL) enabled {
+    if (NSAquaDrawsDark()) {
+        NSAquaDrawDarkFieldBezel(rect, 0, enabled, NO);
+        return;
+    }
     textFieldBezelOutline(rect, enabled);
 }
 
 - (void) drawTextFieldBorderInRect: (NSRect) rect bezeledNotLine: (BOOL) bezeledNotLine enabled: (BOOL) enabled {
+    if (NSAquaDrawsDark()) {
+        if (bezeledNotLine) {
+            NSAquaDrawDarkFieldBezel(rect, 0, enabled, YES);
+        } else {
+            [[NSColor colorWithCalibratedWhite: 1 alpha: 0.17] setFill];
+            NSFrameRectWithWidthUsingOperation(rect, 1, NSCompositeSourceOver);
+        }
+        return;
+    }
     if (bezeledNotLine) {
         // QUIRK: the bezel of a text field on macOS 10.14 (light appearance) is a white rectangle with a
         // one point outline of black at 20%, 10% when the field is disabled. Not documented. Evidence: black-box
@@ -1970,6 +2099,11 @@ void NSAquaDrawToggleWith(NSAquaToggleDrawer drawer, unsigned variant, NSRect re
 }
 
 - (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius enabled: (BOOL) enabled {
+    if (NSAquaDrawsDark()) {
+        NSAquaDrawDarkFieldBezel(rect, radius, enabled, YES);
+        return;
+    }
+
     NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 0.5, 0.5)
                                                             xRadius: radius - 0.5
                                                             yRadius: radius - 0.5];
@@ -2004,7 +2138,7 @@ int NSAquaSizeIndex(NSControlSize controlSize) {
     NSBezierPath *handle = [NSBezierPath bezierPath];
     CGFloat start = (r + 0.5) * M_SQRT1_2, end = reach[index] * M_SQRT1_2;
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.7] setStroke];
+    [[NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: NSAquaDrawsDark() ? 0.61 : 0.7] setStroke];
     [glass setLineWidth: 1];
     [glass stroke];
     [handle moveToPoint: NSMakePoint(center.x + start, center.y + down * start)];
@@ -2025,14 +2159,16 @@ int NSAquaSizeIndex(NSControlSize controlSize) {
     NSRect disc = NSMakeRect(NSMidX(rect) - d / 2, NSMidY(rect) - d / 2, d, d);
     NSBezierPath *cross = [NSBezierPath bezierPath];
     CGFloat r = d * 3 / 14;
+    BOOL dark = NSAquaDrawsDark();
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.5] setFill];
+    // the cross is as light, or as dark, as the field
+    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.55 : 0.5] setFill];
     [[NSBezierPath bezierPathWithOvalInRect: disc] fill];
     [cross moveToPoint: NSMakePoint(NSMidX(disc) - r, NSMidY(disc) - r)];
     [cross lineToPoint: NSMakePoint(NSMidX(disc) + r, NSMidY(disc) + r)];
     [cross moveToPoint: NSMakePoint(NSMidX(disc) - r, NSMidY(disc) + r)];
     [cross lineToPoint: NSMakePoint(NSMidX(disc) + r, NSMidY(disc) - r)];
-    [[NSColor whiteColor] setStroke];
+    [[NSColor colorWithCalibratedWhite: dark ? 60 / 255.0 : 1 alpha: 1] setStroke];
     [cross setLineWidth: MAX(1, 1.25 * d / 14)];
     [cross setLineCapStyle: NSButtLineCapStyle];
     [cross stroke];
@@ -2257,7 +2393,10 @@ static void NSAquaFillGradient(NSBezierPath *path, NSRect rect, const CGFloat *t
                            enabled: (BOOL) enabled
                             active: (BOOL) active
 {
-    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.22 : 0.11] setFill];
+    if (NSAquaDrawsDark())
+        [[NSColor colorWithCalibratedWhite: 1 alpha: enabled ? 0.25 : 0.07] setFill];
+    else
+        [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.22 : 0.11] setFill];
     [[NSBezierPath bezierPathWithRoundedRect: rect xRadius: 1.5 yRadius: 1.5] fill];
     if (enabled && NSWidth(fillRect) > 0 && NSHeight(fillRect) > 0) {
         // in a window that is not active the fill is gray, like the other accent-coloured parts
@@ -2318,8 +2457,12 @@ static void NSAquaBeginScreenDown(CGContextRef ctx, NSRect rect, BOOL flipped) {
 }
 
 /* A white knob shape with the rim of the Aqua slider knobs: dark at 13% around it and 15% more one point below. */
-static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointing, BOOL enabled, BOOL flipped) {
+static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointing, BOOL enabled, BOOL flipped, BOOL circular) {
     CGFloat strength = enabled ? 1 : 0.5;
+    CGFloat body = enabled ? 1 : 251 / 255.0;
+
+    if (NSAquaDrawsDark())
+        body = circular ? (enabled ? 101 : 75) / 255.0 : (enabled ? 203 : 127) / 255.0;
 
     NSAquaBeginScreenDown(ctx, rect, flipped);
     CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.15 * strength);
@@ -2332,7 +2475,7 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
     CGContextSetLineWidth(ctx, 2);
     NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
     CGContextStrokePath(ctx);
-    CGContextSetGrayFillColor(ctx, enabled ? 1 : 251 / 255.0, 1);
+    CGContextSetGrayFillColor(ctx, body, 1);
     NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
     CGContextFillPath(ctx);
     CGContextRestoreGState(ctx);
@@ -2343,11 +2486,11 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
                           enabled: (BOOL) enabled
                           flipped: (BOOL) flipped
 {
-    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, pointing, enabled, flipped);
+    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, pointing, enabled, flipped, NO);
 }
 
 - (void) drawAquaSliderTickInRect: (NSRect) rect {
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.36] setFill];
+    [[NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: NSAquaDrawsDark() ? 0.25 : 0.36] setFill];
     NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
@@ -2355,8 +2498,8 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 // (75) dot for its knob. Not documented. Evidence: black-box renders of a circular NSSlider on macOS 10.14.4 at
 // 1x (tier 2). Test: test_quirk_circular_slider in tests/appkit-small-controls-aqua.m
 - (void) drawAquaCircularSliderInRect: (NSRect) rect knobRect: (NSRect) knobRect enabled: (BOOL) enabled flipped: (BOOL) flipped {
-    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, -1, enabled, flipped);
-    [[NSColor colorWithCalibratedWhite: 75 / 255.0 alpha: enabled ? 1 : 0.5] setFill];
+    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, -1, enabled, flipped, YES);
+    [[NSColor colorWithCalibratedWhite: (NSAquaDrawsDark() ? 232 : 75) / 255.0 alpha: enabled ? 1 : 0.5] setFill];
     [[NSBezierPath bezierPathWithOvalInRect: knobRect] fill];
 }
 
@@ -2399,6 +2542,27 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
     CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.03 * k);
     CGContextEOFillPath(ctx);
     CGContextRestoreGState(ctx);
+    BOOL dark = NSAquaDrawsDark();
+
+    if (dark) {
+        // white at 25% (12% disabled) with a lighter top row, in a thin line of black, and chevrons of white at 88% (34%)
+        CGPathRef outside = CGPathCreateWithRoundedRect(CGRectMake(-0.5, -0.5, w + 1, h + 1), r + 0.5, r + 0.5, NULL);
+
+        CGContextAddPath(ctx, outside);
+        CGContextSetRGBStrokeColor(ctx, 0, 0, 0, enabled ? 0.12 : 0.08);
+        CGContextSetLineWidth(ctx, 1);
+        CGContextStrokePath(ctx);
+        CGPathRelease(outside);
+        CGContextAddPath(ctx, shape);
+        CGContextSetGrayFillColor(ctx, 1, enabled ? 0.25 : 0.122);
+        CGContextFillPath(ctx);
+        CGContextSaveGState(ctx);
+        CGContextAddPath(ctx, shape);
+        CGContextClip(ctx);
+        CGContextSetGrayFillColor(ctx, 1, enabled ? 0.095 : 0.03);
+        CGContextFillRect(ctx, CGRectMake(0, 0, w, 1));
+        CGContextRestoreGState(ctx);
+    } else {
     // the rim (between the outline and the white inside), and its heavier bottom row
     CGContextAddPath(ctx, shape);
     CGContextAddPath(ctx, inner);
@@ -2416,6 +2580,7 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
     CGContextAddPath(ctx, inner);
     CGContextSetGrayFillColor(ctx, 1, k);
     CGContextFillPath(ctx);
+    }
 
     for (int i = 0; i < 2; i++) {
         BOOL up = i == 0;
@@ -2449,6 +2614,8 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
         CGContextAddLineToPoint(ctx, w / 2 + arm, armY);
         if (pressed)
             CGContextSetRGBStrokeColor(ctx, 1, 1, 1, k);
+        else if (dark)
+            CGContextSetRGBStrokeColor(ctx, 1, 1, 1, enabled ? 0.88 : 0.34);
         else
             CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.8 * k);
         CGContextSetLineWidth(ctx, 1.25);
@@ -2482,6 +2649,8 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
     CGContextTranslateCTM(ctx, NSMidX(rect), NSMidY(rect));
     if (!flipped)
         CGContextScaleCTM(ctx, 1, -1);
+    CGFloat ink = NSAquaDrawsDark() ? 1 : 0, strength = NSAquaDrawsDark() ? 0.55 : 1;
+
     // now y points down the screen; spoke i is i twelfths of a turn clockwise from the top
     CGContextSetLineWidth(ctx, width);
     CGContextSetLineCap(ctx, kCGLineCapRound);
@@ -2489,7 +2658,7 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
         int behind = (int) (((phase - i) % 12 + 12) % 12);
         CGFloat angle = i * M_PI / 6, sx = sin(angle), sy = -cos(angle);
 
-        CGContextSetRGBStrokeColor(ctx, 0, 0, 0, pow(0.85, behind));
+        CGContextSetRGBStrokeColor(ctx, ink, ink, ink, strength * pow(0.85, behind));
         CGContextMoveToPoint(ctx, sx * inner, sy * inner);
         CGContextAddLineToPoint(ctx, sx * outer, sy * outer);
         CGContextStrokePath(ctx);
@@ -2502,9 +2671,11 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
     CGFloat d = MIN(NSWidth(rect), NSHeight(rect));
     NSRect square = NSMakeRect(NSMidX(rect) - d / 2, NSMidY(rect) - d / 2, d, d);
 
+    CGFloat ink = NSAquaDrawsDark() ? 1 : 0, strength = NSAquaDrawsDark() ? 0.55 : 0.5;
+
     value = MAX(0, MIN(1, value));
     NSAquaBeginScreenDown(ctx, square, flipped);
-    CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.5);
+    CGContextSetRGBStrokeColor(ctx, ink, ink, ink, strength);
     CGContextSetLineWidth(ctx, 1);
     CGContextStrokeEllipseInRect(ctx, CGRectMake(0.5, 0.5, d - 1, d - 1));
     if (value > 0) {
@@ -2514,7 +2685,7 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
         // y points down the screen, so increasing angles turn clockwise
         CGContextAddArc(ctx, c, c, radius, -M_PI_2, -M_PI_2 + value * 2 * M_PI, 0);
         CGContextClosePath(ctx);
-        CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.5);
+        CGContextSetRGBFillColor(ctx, ink, ink, ink, strength);
         CGContextFillPath(ctx);
     }
     CGContextRestoreGState(ctx);
@@ -2533,12 +2704,13 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 - (void) drawLevelIndicatorTrackInRect: (NSRect) rect {
     NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: rect xRadius: 3 yRadius: 3];
     NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: 2 yRadius: 2];
+    BOOL dark = NSAquaDrawsDark();
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07] setFill];
+    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.098 : 0.07] setFill];
     [inner fill];
     [shape appendBezierPath: inner];
     [shape setWindingRule: NSEvenOddWindingRule];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.19] setFill];
+    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.054 : 0.19] setFill];
     [shape fill];
 }
 
@@ -2559,7 +2731,7 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 }
 
 - (void) drawLevelIndicatorTickInRect: (NSRect) rect major: (BOOL) major {
-    [[NSColor colorWithCalibratedWhite: 0 alpha: major ? 0.25 : 0.19] setFill];
+    [[NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: major ? 0.25 : 0.19] setFill];
     NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
@@ -2600,6 +2772,13 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
                    controlSize: (NSControlSize) controlSize
 {
     return NO;
+}
+
+- (void) drawPopUpArrowImage: (NSImage *) image inRect: (NSRect) rect enabled: (BOOL) enabled {
+    if (NSAquaDrawsDark())
+        NSAquaDrawImageInWhite(image, rect, enabled ? 0.6 : 0.3);
+    else
+        [self drawButtonImage: image inRect: rect enabled: YES mixed: YES];
 }
 
 - (NSColor *) titleColorForButtonCell: (NSButtonCell *) cell inView: (NSView *) view hasImage: (BOOL) hasImage {
@@ -2797,6 +2976,9 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 
     if (rounded || NSIsEmptyRect(inside))
         return;
+    // the usual background is what shows through the translucent bezel
+    if (NSAquaDrawsDark() && [color isEqual: [NSColor textBackgroundColor]])
+        return;
     [color setFill];
     NSRectFillUsingOperation(inside, NSCompositeSourceOver);
 }
@@ -2806,6 +2988,10 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 }
 
 - (void) drawDatePickerBezelInRect: (NSRect) rect background: (NSColor *) background enabled: (BOOL) enabled {
+    if (NSAquaDrawsDark() && [background isEqual: [NSColor textBackgroundColor]]) {
+        NSAquaDrawDarkFieldBezel(rect, 0, enabled, YES);
+        return;
+    }
     [background setFill];
     NSRectFill(rect);
     [self drawTextFieldOutlineInRect: rect enabled: enabled];
@@ -2820,6 +3006,10 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 }
 
 - (void) drawSortIndicatorImage: (NSImage *) image inRect: (NSRect) rect {
+    if (NSAquaDrawsDark()) {
+        NSAquaDrawImageInWhite(image, rect, 1);
+        return;
+    }
     [image drawInRect: rect
              fromRect: NSZeroRect
             operation: NSCompositeSourceOver
