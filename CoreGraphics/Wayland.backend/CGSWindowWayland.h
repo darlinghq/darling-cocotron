@@ -248,6 +248,7 @@ typedef enum {
     unsigned _uiBackingMarks; // counts what was marked, to tell a frame marked during a present
     struct CGSWaylandPresentBuffer _uiBuffers[2];
     struct wl_proxy *_uiFrameCallback;
+    struct wl_proxy *_uiSizeSync; // pending while the last new size may not have reached the compositor
     BOOL _uiReleasePollPending; // a look at the release points of the buffers is scheduled
     // The UI layer applied a configure of this showing, and the last one it was told of is not applied yet.
     BOOL _uiConfigureApplied, _uiConfigureUnapplied;
@@ -433,6 +434,7 @@ typedef enum {
 - (void) preferredScaleChanged: (uint32_t) scale120;
 - (void) presentBufferEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy;
 - (void) frameCallbackDone: (struct wl_proxy *) callback;
+- (void) sizeSyncDone: (struct wl_proxy *) sync;
 // Shows the backing if there is one waiting and the window is ready for a frame.
 - (void) presentBackingIfPossible;
 // Where the window takes the mouse (see -setToplevelTakesMouseWhereDrawn: in CGSWindow.h), in points of the surface.

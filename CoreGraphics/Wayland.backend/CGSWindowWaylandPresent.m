@@ -38,8 +38,8 @@
 #include <unistd.h>
 
 // Protects what is marked for the next frame (_uiBackingPending, _uiBackingDamage, _uiBackingMarks and the buffers' dirty
-// rectangles) of every window: one thread can mark a frame while another one presents. Held for a few instructions, never
-// during a copy or a request.
+// rectangles) and the pending _uiSizeSync of every window: one thread can mark a frame or handle events while another one
+// presents. Held for a few instructions, never during a copy or a request.
 static pthread_mutex_t sMarksLock = PTHREAD_MUTEX_INITIALIZER;
 
 static inline CGRect unionDirtyRect(CGRect existing, CGRect added) {
@@ -50,6 +50,16 @@ static void markDirty(struct CGSWaylandPresentBuffer *buffer, CGRect rect) {
     pthread_mutex_lock(&sMarksLock);
     buffer->dirty = unionDirtyRect(buffer->dirty, rect);
     pthread_mutex_unlock(&sMarksLock);
+}
+
+// Whoever takes a sync out of its slot destroys it, so that the presenting and the event thread cannot both do it.
+static void replaceSync(struct wl_proxy **slot, struct wl_proxy *next) {
+    pthread_mutex_lock(&sMarksLock);
+    struct wl_proxy *previous = *slot;
+    *slot = next;
+    pthread_mutex_unlock(&sMarksLock);
+    if (previous != NULL)
+        WL.wl_proxy_destroy(previous);
 }
 
 static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPresentBuffer *buffer) {
@@ -228,6 +238,7 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
         WL.wl_proxy_destroy(_uiFrameCallback);
         _uiFrameCallback = NULL;
     }
+    replaceSync(&_uiSizeSync, NULL);
     for (int i = 0; i < 2; i++)
         discardBuffer(_waylandConnection, &_uiBuffers[i]);
     _uiConfigureApplied = _uiConfigureUnapplied = NO;
@@ -652,6 +663,43 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
 
 #pragma mark - Presenting
 
+// Sent ahead of the commit of a new size: the compositor answers in order, so what it sends before the answer to this sync
+// was made before it had the size.
+- (void) syncBeforeNewSize {
+    // The main thread reads the events, also while another thread presents. As long as this one is registered as a reader,
+    // on a queue of its own that stays empty, the answer is not read before the proxy has its dispatcher and is stored:
+    // an event of a proxy without a dispatcher is dropped.
+    struct wl_display *display = _waylandConnection->_wlDisplay;
+    struct wl_event_queue *queue = WL.wl_display_create_queue(display);
+    BOOL reading = queue != NULL && WL.wl_display_prepare_read_queue(display, queue) == 0;
+    union wl_argument args[1] = {{.o = NULL}};
+    struct wl_proxy *sync = [_waylandConnection createObject: (struct wl_proxy *) _waylandConnection->_wlDisplay
+                                                      opcode: WP_DISPLAY_SYNC
+                                                   interface: &wl_callback_interface
+                                                   arguments: args
+                                                        kind: CGSWaylandObjectSizeSync
+                                                      object: self];
+    replaceSync(&_uiSizeSync, sync);
+    if (reading)
+        WL.wl_display_cancel_read(display);
+    if (queue != NULL)
+        WL.wl_event_queue_destroy(queue);
+}
+
+- (void) sizeSyncDone: (struct wl_proxy *) sync {
+    pthread_mutex_lock(&sMarksLock);
+    BOOL pending = sync == _uiSizeSync;
+    if (pending)
+        _uiSizeSync = NULL;
+    pthread_mutex_unlock(&sMarksLock);
+    if (pending)
+        WL.wl_proxy_destroy(sync);
+}
+
+- (BOOL) presentedBackingSizeInFlight {
+    return _uiSizeSync != NULL;
+}
+
 - (struct wl_proxy *) newFrameCallback {
     union wl_argument args[1] = {{.o = NULL}};
     return [_waylandConnection createObject: _surface
@@ -822,6 +870,8 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
     }
 
     BOOL first = _uiCommittedSize.width < 1;
+    if (!CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(logicalWidth, logicalHeight)))
+        [self syncBeforeNewSize];
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
     if (_uiFrameCallback != NULL)
         WL.wl_proxy_destroy(_uiFrameCallback);

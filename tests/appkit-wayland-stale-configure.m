@@ -1,13 +1,14 @@
 /*
  Copyright (C) 2026 Darling Developers
+ Copyright (C) 2026 Marco Rolappe
 
  Licensed under the MIT license, the same as the rest of this project.
 */
-// The size an application asks for with -setFrame: is authoritative until it has been committed: a configure that was received
-// before that was made before the compositor saw the size and must not take it back. The compositor of
+// The size an application asks for with -setFrame: is authoritative until the compositor has it: a configure that was made
+// before the compositor saw the size must not take it back, also when it arrives after the size was committed. The compositor of
 // tests/wayland-stale-configure-server.c has limits on the width of a window, as sway does. The window of this program is made
-// 80 points wide and, 300 ms later, 440 wide (the compositor has not answered the frame of the narrow buffer yet, so the
-// window cannot commit the new size): the answer to the size limits that go out with the second size, made before the
+// 80 points wide and, 300 ms later, 440 wide (the compositor has not answered the frame of the narrow buffer yet; the window
+// commits the new size anyway): the answer to the size limits that go out with the second size, made before the
 // compositor has seen a buffer of it, makes the window 114 wide, and is not obeyed. Then the window is made 450 wide, which the
 // compositor does not show: it answers the buffer at once with a configure for 320x250, before the frame callback, and that
 // is obeyed, as the window must end the size the compositor shows. Usage: appkit-wayland-stale-configure; for

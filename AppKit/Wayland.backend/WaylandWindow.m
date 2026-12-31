@@ -2570,17 +2570,18 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingMaximized = configure->maximized;
     _pendingFullscreen = configure->fullscreen;
     _pendingTiled = configure->tiled;
-    // The size the application asked for with -setFrame: is its own until it has been committed: a configure that is received
-    // before that was made before the compositor could see the size (the compositor learns of a size from the commit, and
-    // the events of a connection come in the order they were sent), so it answers an older state: a window that was made
-    // smaller and is configured again when its size limits are sent with the next commit, as a compositor that has a minimum
-    // size does, for instance. A configure received after the commit may answer it (a compositor that clamps the size it saw),
-    // and is obeyed. A window that is occluded gets no frame callbacks and may not commit what the application asked for, and
-    // the compositor may ask for any size meanwhile: it takes configures as it always did.
+    // The size the application asked for with -setFrame: is its own until the compositor has it: a configure that is received
+    // before the size is committed, or before the compositor answered the sync sent ahead of that commit, was made before the
+    // compositor could see the size (the events of a connection come in the order they were sent), so it answers an older
+    // state: a window that was made smaller and is configured again when its size limits are sent with the next commit, as a
+    // compositor that has a minimum size does, for instance. A configure received later may answer it (a compositor that
+    // clamps the size it saw), and is obeyed. A window that is occluded gets no frame callbacks and may not commit what the
+    // application asked for, and the compositor may ask for any size meanwhile: it takes configures as it always did.
     if (_appSizeUncommitted) {
         CGSize committed = [_cgsWindow presentedBackingLogicalSize];
         NSSize logical = [self logicalSurfaceSize];
-        if ((committed.width == (int32_t) logical.width && committed.height == (int32_t) logical.height) ||
+        if ((committed.width == (int32_t) logical.width && committed.height == (int32_t) logical.height &&
+             ![_cgsWindow presentedBackingSizeInFlight]) ||
             [_cgsWindow toplevelIsOccluded])
             _appSizeUncommitted = NO;
     }

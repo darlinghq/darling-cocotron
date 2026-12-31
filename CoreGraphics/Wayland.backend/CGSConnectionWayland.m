@@ -157,6 +157,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectWarpSync:
                 [(CGSWaylandPointer *) object warpAnswered];
                 break;
+            case CGSWaylandObjectSizeSync:
+                [(CGSWindowWayland *) object sizeSyncDone: (struct wl_proxy *) proxy];
+                break;
             case CGSWaylandObjectLayerPlaceSync:
                 [(CGSWindowWayland *) object layerPlaceTaken: (struct wl_proxy *) proxy];
                 break;
