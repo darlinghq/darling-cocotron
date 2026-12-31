@@ -372,14 +372,17 @@ static NSBezierPath *textFieldBezelPath(NSRect rect, CGFloat inset) {
     [self _drawBezelInRect: rect background: [NSColor textBackgroundColor]];
 }
 
-// The bezel has the usual background already. Another one keeps a margin of one point inside the line and the shape of
+// The bezel has the usual background already, and a square bezel keeps it: on macOS 27.3 a text field with that bezel and a
+// background colour of its own (yellow) shows the usual one, in both appearances, so its text stays readable. Test:
+// test_quirk_field_bezels in tests/appkit-rounded-toolbar-controls.m
+// GUESS: a search field does the same, and the background colour of a rounded bezel shows. It keeps a margin of one point inside the line and the shape of
 // the bezel: a rectangle would cover the corners and, for a search field, extend beyond a bezel centred in a tall frame.
 - (void) drawTextFieldBackground: (NSColor *) color
                          inFrame: (NSRect) frame
                        bezelRect: (NSRect) bezel
                          rounded: (BOOL) rounded
 {
-    if ([color isEqual: [NSColor textBackgroundColor]])
+    if (!rounded || [color isEqual: [NSColor textBackgroundColor]])
         return;
     [color setFill];
     [textFieldBezelPath(bezel, 2) fill];

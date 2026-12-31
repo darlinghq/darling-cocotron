@@ -452,13 +452,12 @@ static void test_quirk_field_bezels(void) {
     rep = render(t);
     CHECK(NEAR(px(rep, 70, 0).alpha, 38, 2) && NEAR(px(rep, 0, 11).alpha, 38, 2)); // only the text dims
     [t setEnabled: YES];
-    // the background colour fills the bezel inside a white line
+    // a background colour of its own does not show in a square bezel (macOS 27.3)
     [t setDrawsBackground: YES];
     [t setBackgroundColor: [NSColor yellowColor]];
     rep = render(t);
     Px y = px(rep, 70, 11);
-    CHECK(y.r > 240 && y.g > 240 && y.b < 30);
-    CHECK(px(rep, 70, 1).b > 240);
+    CHECK(y.white == 255 && y.alpha == 255);
     CHECK(px(rep, 1, 1).alpha <= 5 && px(rep, 2, 2).alpha < 240);
     // without a background the bezel is still white
     [t setDrawsBackground: NO];
@@ -490,7 +489,7 @@ static void test_quirk_field_bezels(void) {
     [s setBackgroundColor: [NSColor yellowColor]];
     rep = render(s);
     CHECK(px(rep, 80, 2).alpha == 0 && px(rep, 80, 29).alpha == 0);
-    CHECK(px(rep, 80, 11).b < 30 && px(rep, 80, 11).r > 240 && px(rep, 80, 11).g > 240);
+    CHECK(px(rep, 80, 11).white == 255 && px(rep, 80, 11).alpha == 255);
     [s setFrameSize: NSMakeSize(160, 22)];
     [s setEnabled: NO];
     rep = render(s);
