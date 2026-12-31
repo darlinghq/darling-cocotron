@@ -1150,16 +1150,6 @@ static void drawHeartFill(NSRect box, CGFloat line) {
     [path fill];
 }
 
-// A filled key that points down, with a hole in its head.
-static void drawKeyFill(NSRect box, CGFloat line) {
-    static const CGFloat blade[8][2] = {{0.41, 0.56}, {0.41, 0.1}, {0.5, 0}, {0.7, 0.13}, {0.59, 0.21}, {0.7, 0.3},
-                                        {0.59, 0.39}, {0.59, 0.56}};
-    NSBezierPath *head = discPath(part(box, 0.24, 0.48, 0.76, 1));
-    [head appendBezierPathWithOvalInRect: part(box, 0.42, 0.73, 0.58, 0.89)];
-    [head fill];
-    [polyline(box, line, blade, 8, YES) fill];
-}
-
 // A filled padlock; the shackle of an open one ends above the body on the right.
 static void drawPadlockFill(NSRect box, CGFloat line, BOOL open) {
     box = squareOf(box);
@@ -1198,6 +1188,26 @@ static void drawSpeedometer(NSRect box, CGFloat line) {
                    0.5 + 0.32 * marks[i][1]);
     [[NSBezierPath bezierPathWithOvalInRect: part(sq, 0.4, 0.32, 0.6, 0.52)] fill];
     strokeLine(sq, line, 0.5, 0.42, 0.72, 0.72);
+}
+
+// The letter i with its serifs.
+static void drawInfo(NSRect box, CGFloat line) {
+    [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.4, 0.8, 0.6, 1)] fill];
+    [NSBezierPath fillRect: part(box, 0.42, 0, 0.6, 0.66)];
+    [NSBezierPath fillRect: part(box, 0.3, 0.56, 0.6, 0.66)];
+    [NSBezierPath fillRect: part(box, 0.28, 0, 0.74, 0.1)];
+}
+
+// A single note: a head, a stem and a flag.
+static void drawMusicNote(NSRect box, CGFloat line) {
+    [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.18, 0, 0.6, 0.32)] fill];
+    [NSBezierPath fillRect: part(box, 0.48, 0.16, 0.6, 1)];
+    NSBezierPath *flag = [NSBezierPath bezierPath];
+    [flag moveToPoint: at(box, 0.56, 1)];
+    [flag curveToPoint: at(box, 0.84, 0.54) controlPoint1: at(box, 0.62, 0.8) controlPoint2: at(box, 0.92, 0.76)];
+    [flag curveToPoint: at(box, 0.56, 0.76) controlPoint1: at(box, 0.8, 0.68) controlPoint2: at(box, 0.68, 0.72)];
+    [flag closePath];
+    [flag fill];
 }
 
 static const struct {
@@ -1261,13 +1271,13 @@ static const struct {
     { "heart.fill", drawHeartFill },
     { "highlighter", drawBrush },
     { "house.fill", drawHouseFill },
+    { "info", drawInfo },
     { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
     { "inset.filled.bottomthird.square", drawPanelBottomThird },
     { "inset.filled.lefthalf.topright.bottomright.rectangle", drawPanelLeftSplit },
     { "inset.filled.rectangle", drawInsetFilledRect },
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "ipad.landscape.and.iphone", drawIpadAndIphone },
-    { "key.fill", drawKeyFill },
     { "laptopcomputer", drawLaptop },
     { "list.triangle", drawListTriangle },
     { "location", drawLocation },
@@ -1280,6 +1290,7 @@ static const struct {
     { "minus.forwardslash.plus", drawMinusSlashPlus },
     { "moon.circle", drawMoonCircle },
     { "moon.circle.fill", drawMoonCircleFill },
+    { "music.note", drawMusicNote },
     { "network", drawNetwork },
     { "number", drawNumber },
     { "paintbrush", drawBrush },
@@ -1354,12 +1365,10 @@ static const struct {
     { "arrow.counterclockwise", "edit-undo-symbolic" },
     { "arrow.down.left.and.arrow.up.right", "view-fullscreen-symbolic" },
     { "arrow.right.to.line.compact", "go-last-symbolic" },
-    { "arrow.trianglehead.2.clockwise.rotate.90", "view-refresh-symbolic" },
     { "arrow.up.and.down.text.horizontal", "view-sort-descending-symbolic" },
     { "arrow.up.forward.app", "focus-windows-symbolic" },
     { "arrow.up.forward.app.fill", "focus-windows-symbolic" },
     { "arrow.up.forward.square", "focus-windows-symbolic" },
-    { "arrow.up.right", "go-next-symbolic" },
     { "arrow.up.right.square", "focus-windows-symbolic" },
     { "arrow.up.to.line", "go-top-symbolic" },
     { "arrow.uturn.backward", "edit-undo-symbolic" },
@@ -1379,7 +1388,6 @@ static const struct {
     { "calendar", "x-office-calendar-symbolic" },
     { "camera", "camera-photo-symbolic" },
     { "camera.on.rectangle", "camera-photo-symbolic" },
-    { "checkmark", "checkbox-checked-symbolic" },
     { "checkmark.square", "checkbox-checked-symbolic" },
     { "checkmark.square.fill", "checkbox-checked-symbolic" },
     { "chevron.backward", "go-previous-symbolic" },
@@ -1432,9 +1440,6 @@ static const struct {
     { "headphones", "audio-headphones-symbolic" },
     { "house", "go-home-symbolic" },
     { "increase.indent", "format-indent-more-symbolic" },
-    { "info", "dialog-information-symbolic" },
-    { "info.circle", "dialog-information-symbolic" },
-    { "info.circle.fill", "dialog-information-symbolic" },
     { "ipad", "computer-apple-ipad-symbolic" },
     { "iphone", "phone-apple-iphone-symbolic" },
     { "italic", "format-text-italic-symbolic" },
@@ -1557,10 +1562,7 @@ static const struct {
     { "xmark.octagon", "dialog-error-symbolic" },
     { "accessibility.fill", "preferences-desktop-accessibility-symbolic" },
     { "airplane", "airplane-mode-symbolic" },
-    { "arrow.2.circlepath", "view-refresh-symbolic" },
     { "arrow.2.squarepath", "media-playlist-repeat-symbolic" },
-    { "arrow.triangle.2.circlepath", "view-refresh-symbolic" },
-    { "arrow.trianglehead.2.clockwise", "view-refresh-symbolic" },
     { "arrow.turn.up.left", "mail-reply-sender-symbolic" },
     { "arrow.turn.up.right", "mail-forward-symbolic" },
     { "arrow.up.right.and.arrow.down.left", "view-restore-symbolic" },
@@ -1574,7 +1576,6 @@ static const struct {
     { "line.horizontal.3", "view-list-symbolic" },
     { "list.number", "view-list-ordered-symbolic" },
     { "macwindow.on.rectangle", "view-paged-symbolic" },
-    { "music.note", "audio-x-generic-symbolic" },
     { "pencil.line", "document-edit-symbolic" },
     { "person.badge.plus.fill", "contact-new-symbolic" },
     { "person.fill.badge.plus", "contact-new-symbolic" },
@@ -1597,6 +1598,8 @@ static const struct {
     { "text.alignright", "format-justify-right-symbolic" },
     { "touchid", "auth-fingerprint-symbolic" },
     { "tray.and.arrow.up", "send-to-symbolic" },
+    { "checkmark", "object-select-symbolic" },
+    { "info.circle", "help-about-symbolic" },
 };
 
 static const struct {
@@ -1837,6 +1840,11 @@ static const struct {
     { "waveform.path.ecg", "tabler-activity" },
     { "xmark.square", "tabler-square-x" },
     { "xmark.square.fill", "tabler-square-x-filled" },
+    { "arrow.up.right", "tabler-arrow-up-right" },
+    { "arrow.up.left", "tabler-arrow-up-left" },
+    { "arrow.down.right", "tabler-arrow-down-right" },
+    { "arrow.down.left", "tabler-arrow-down-left" },
+    { "key.fill", "tabler-key-filled" },
 };
 
 // What is done to the base icon of a composed symbol, in this order. The base is an SVG icon or, when its name has no
@@ -1872,8 +1880,9 @@ static const struct {
     { "app.badge.checkmark", "tabler-square-rounded", 0, "object-select-symbolic" },
     { "app.badge.checkmark.fill", "tabler-square-rounded-filled", 0, "object-select-symbolic" },
     { "app.badge.fill", "tabler-square-rounded-filled", kDot, NULL },
-    { "arrow.2.circlepath.circle", "view-refresh-symbolic", kRing, NULL },
-    { "arrow.2.circlepath.circle.fill", "view-refresh-symbolic", kDisc, NULL },
+    { "arrow.2.circlepath", "tabler-refresh", kMirror, NULL },
+    { "arrow.2.circlepath.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.2.circlepath.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
     { "arrow.backward.circle", "tabler-arrow-left", kRing, NULL },
     { "arrow.backward.circle.fill", "tabler-arrow-left", kDisc, NULL },
     { "arrow.clockwise.circle", "view-refresh-symbolic", kRing, NULL },
@@ -1889,17 +1898,20 @@ static const struct {
     { "arrow.left.circle.fill", "tabler-arrow-left", kDisc, NULL },
     { "arrow.right.circle", "tabler-arrow-right", kRing, NULL },
     { "arrow.right.circle.fill", "tabler-arrow-right", kDisc, NULL },
-    { "arrow.triangle.2.circlepath.camera", "camera-photo-symbolic", 0, "view-refresh-symbolic" },
-    { "arrow.triangle.2.circlepath.camera.fill", "camera-photo-symbolic", kFill, "view-refresh-symbolic" },
-    { "arrow.triangle.2.circlepath.circle", "view-refresh-symbolic", kRing, NULL },
-    { "arrow.triangle.2.circlepath.circle.fill", "view-refresh-symbolic", kDisc, NULL },
-    { "arrow.triangle.2.circlepath.icloud", "weather-overcast-symbolic", 0, "view-refresh-symbolic" },
+    { "arrow.triangle.2.circlepath", "tabler-refresh", kMirror, NULL },
+    { "arrow.triangle.2.circlepath.camera", "camera-photo-symbolic", 0, "arrow.2.circlepath" },
+    { "arrow.triangle.2.circlepath.camera.fill", "camera-photo-symbolic", kFill, "arrow.2.circlepath" },
+    { "arrow.triangle.2.circlepath.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.triangle.2.circlepath.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
+    { "arrow.triangle.2.circlepath.icloud", "weather-overcast-symbolic", 0, "arrow.2.circlepath" },
     { "arrow.triangle.turn.up.right.circle", "tabler-arrow-forward-up", kRing, NULL },
     { "arrow.triangle.turn.up.right.circle.fill", "tabler-arrow-forward-up", kDisc, NULL },
-    { "arrow.trianglehead.2.clockwise.circle", "view-refresh-symbolic", kRing, NULL },
-    { "arrow.trianglehead.2.clockwise.circle.fill", "view-refresh-symbolic", kDisc, NULL },
-    { "arrow.trianglehead.2.clockwise.rotate.90.circle", "view-refresh-symbolic", kRing, NULL },
-    { "arrow.trianglehead.2.clockwise.rotate.90.circle.fill", "view-refresh-symbolic", kDisc, NULL },
+    { "arrow.trianglehead.2.clockwise", "tabler-refresh", kMirror, NULL },
+    { "arrow.trianglehead.2.clockwise.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.trianglehead.2.clockwise.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
+    { "arrow.trianglehead.2.clockwise.rotate.90", "tabler-refresh", kMirror, NULL },
+    { "arrow.trianglehead.2.clockwise.rotate.90.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.trianglehead.2.clockwise.rotate.90.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
     { "arrow.up.arrow.down.circle", "tabler-arrows-down-up", kRing, NULL },
     { "arrow.up.arrow.down.circle.fill", "tabler-arrows-down-up", kDisc, NULL },
     { "arrow.up.backward.and.arrow.down.forward", "view-fullscreen-symbolic", kMirror, NULL },
@@ -2021,6 +2033,7 @@ static const struct {
     { "icloud.and.arrow.up.fill", "tabler-cloud-filled", kCentre | kCut, "tabler-arrow-up" },
     { "icloud.slash", "weather-overcast-symbolic", kSlash, NULL },
     { "icloud.slash.fill", "tabler-cloud-filled", kSlash, NULL },
+    { "info.circle.fill", "help-about-symbolic", kFill, NULL },
     { "inset.filled.rectangle.and.person.filled", "inset.filled.rectangle", 0, "avatar-default-symbolic" },
     { "inset.filled.rectangle.and.person.filled.slash", "inset.filled.rectangle", kSlash, "avatar-default-symbolic" },
     { "ipad.and.arrow.forward", "computer-apple-ipad-symbolic", 0, "tabler-arrow-right" },
@@ -2050,8 +2063,8 @@ static const struct {
     { "microphone.circle.fill", "audio-input-microphone-symbolic", kDisc, NULL },
     { "minus.circle", "list-remove-symbolic", kRing, NULL },
     { "minus.circle.fill", "list-remove-symbolic", kDisc, NULL },
-    { "music.note.circle", "audio-x-generic-symbolic", kRing, NULL },
-    { "music.note.circle.fill", "audio-x-generic-symbolic", kDisc, NULL },
+    { "music.note.circle", "music.note", kRing, NULL },
+    { "music.note.circle.fill", "music.note", kDisc, NULL },
     { "person.2.badge.plus", "system-users-symbolic", 0, "list-add-symbolic" },
     { "person.2.badge.plus.fill", "system-users-symbolic", 0, "list-add-symbolic" },
     { "person.2.crop.square.stack", "tabler-square-rounded", kCentre, "system-users-symbolic" },

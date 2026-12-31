@@ -189,6 +189,7 @@ static const char *const kMoreNames[] = {
     "trophy.fill", "umbrella", "umbrella.fill", "video", "video.badge.plus", "video.circle", "video.circle.fill",
     "video.fill", "video.fill.badge.plus", "video.slash.fill", "wand.and.rays", "waveform.badge.exclamationmark",
     "waveform.path.ecg", "wifi.exclamationmark", "xmark.circle", "xmark.square", "xmark.square.fill",
+    "info", "arrow.down.left", "arrow.down.right", "arrow.up.left",
 };
 
 // The number of pixels with alpha above 100.
@@ -204,12 +205,12 @@ static int ink(NSBitmapImageRep *rep) {
 // An unsuffixed name is an outline and .fill is filled, so the filled one has more ink.
 static void checkStyles(void) {
     static const char *const outlines[] = {
-        "star", "bolt", "video", "bookmark", "camera", "house", "photo", "trash", "hand.raised", "bell.slash",
+        "star", "bolt", "key", "video", "bookmark", "camera", "house", "photo", "trash", "hand.raised", "bell.slash",
         "heart", "cross", "crown", "shield", "briefcase", "bubble", "drop", "mug", "square", "app", "accessibility",
         "school", "bus",
     };
     static const char *const filled[] = {
-        "star.fill", "bolt.fill", "video.fill", "bookmark.fill", "camera.fill", "house.fill",
+        "star.fill", "bolt.fill", "key.fill", "video.fill", "bookmark.fill", "camera.fill", "house.fill",
         "photo.fill", "trash.fill", "hand.raised.fill", "bell.slash.fill", "heart.fill", "cross.fill", "crown.fill",
         "shield.fill", "briefcase.fill", "bubble.fill", "drop.fill", "mug.fill", "square.fill", "app.fill",
         "accessibility.fill", "graduationcap.fill", "bus.fill",
@@ -245,6 +246,49 @@ static void checkStyles(void) {
     CHECK(video != nil && !clearAt(video, 8, 10) && clearAround(video, 27, 7));
 }
 
+// Points with ink, then points without, in the 32 x 32 bitmap (x, y from the top left).
+static void checkRedrawnNames(void) {
+    static const struct {
+        const char *name;
+        int ink[4][2];
+        int clear[3][2];
+    } shapes[] = {
+        // Two arrows that make a ring.
+        { "arrow.2.circlepath", { {24, 8}, {6, 23}, {16, 5}, {16, 26} }, { {16, 16}, {28, 14}, {3, 17} } },
+        // The letter i in a ring, and cut out of a filled circle.
+        { "info.circle", { {16, 9}, {16, 20}, {3, 16}, {16, 2} }, { {9, 16}, {23, 16}, {10, 10} } },
+        { "info.circle.fill", { {8, 16}, {24, 16}, {16, 25}, {16, 4} }, { {16, 18}, {16, 16}, {2, 2} } },
+        { "info", { {16, 5}, {16, 20}, {12, 27}, {20, 27} }, { {16, 9}, {6, 16}, {26, 16} } },
+        // A check mark without a box.
+        { "checkmark", { {12, 22}, {22, 11}, {6, 18}, {24, 8} }, { {16, 3}, {3, 9}, {16, 29} } },
+        // Diagonal arrows: the head at one corner, the shaft to the opposite one.
+        { "arrow.up.right", { {15, 9}, {23, 18}, {9, 22}, {17, 15} }, { {10, 14}, {16, 25}, {6, 6} } },
+        { "arrow.up.left", { {16, 9}, {8, 18}, {22, 22}, {14, 15} }, { {21, 14}, {15, 25}, {26, 6} } },
+        { "arrow.down.right", { {15, 22}, {23, 13}, {9, 9}, {17, 16} }, { {10, 17}, {16, 6}, {6, 25} } },
+        { "arrow.down.left", { {16, 22}, {8, 13}, {22, 9}, {14, 16} }, { {21, 17}, {15, 6}, {26, 25} } },
+        // A slanted key.
+        { "key", { {20, 5}, {12, 23}, {25, 9}, {18, 19} }, { {8, 8}, {24, 24}, {20, 9} } },
+        // A single note: nothing where the second one of a pair would be.
+        { "music.note", { {16, 4}, {12, 24}, {23, 11}, {16, 16} }, { {8, 8}, {6, 16}, {26, 24} } },
+    };
+    for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
+        if (rep == nil) {
+            fprintf(stderr, "FAIL %s: no image\n", shapes[i].name);
+            failures++;
+            continue;
+        }
+        for (int p = 0; p < 7; p++) {
+            const int *point = p < 4 ? shapes[i].ink[p] : shapes[i].clear[p - 4];
+            if (p < 4 ? clearAt(rep, point[0], point[1]) : !clearAt(rep, point[0], point[1])) {
+                fprintf(stderr, "FAIL %s: expected %s at (%d, %d)\n", shapes[i].name, p < 4 ? "ink" : "no ink",
+                        point[0], point[1]);
+                failures++;
+            }
+        }
+    }
+}
+
 static void checkSymbolNames(void) {
     for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
         NSString *name = [NSString stringWithUTF8String: kNames[i]];
@@ -269,6 +313,7 @@ static void checkSymbolNames(void) {
         }
     }
     checkStyles();
+    checkRedrawnNames();
     CHECK(render(@"key.no.such") == nil);
     CHECK(render(@"arrow") == nil);
 
@@ -455,9 +500,10 @@ int main(void) {
         CHECK(!clearAt(heart, 16, 16) && !clearAt(heart, 8, 9) && !clearAt(heart, 24, 9) && inkAround(heart, 16, 26));
         CHECK(clearAt(heart, 16, 4) && clearAround(heart, 4, 26) && clearAround(heart, 27, 26));
     }
+    // "key.fill" is a Tabler icon that lies like the one of "key": head up and to the right.
     if (key != nil) {
-        CHECK(!clearAt(key, 11, 9) && !clearAt(key, 16, 14) && !clearAt(key, 16, 22) && clearAt(key, 16, 8));
-        CHECK(clearAround(key, 8, 22) && clearAround(key, 26, 22));
+        CHECK(!clearAt(key, 20, 7) && !clearAt(key, 10, 23));
+        CHECK(clearAround(key, 8, 8) && clearAround(key, 24, 24));
     }
     if (zipper != nil) {
         CHECK(inkAround(zipper, 6, 16) && inkAround(zipper, 26, 20) && !clearAt(zipper, 16, 7) && !clearAt(zipper, 16, 21));
@@ -654,7 +700,7 @@ int main(void) {
             }
         }
     }
-    CHECK(sameBitmap(render(@"checkmark.square"), render(@"checkmark")));
+    CHECK(!sameBitmap(render(@"checkmark.square"), render(@"checkmark")));
     CHECK(sameBitmap(render(@"doc.on.doc"), render(@"document.on.document")));
     CHECK(sameBitmap(render(@"plus.square.on.square"), render(@"plus.rectangle.on.rectangle")));
     CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
@@ -688,7 +734,7 @@ int main(void) {
         { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },
         { "arrow.up.forward.app.fill", "arrow.up.forward.app" }, { "gearshape.2", "gearshape" },
-        { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.clockwise" },
+        { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.2.circlepath" },
         { "square.and.arrow.down", "tray.and.arrow.down" }, { "text.book.closed", "book.closed" },
         { "slider.horizontal.below.square.filled.and.square", "slider.horizontal.below.square.fill.and.square" },
     };

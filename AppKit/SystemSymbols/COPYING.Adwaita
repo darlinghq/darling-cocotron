@@ -18,7 +18,6 @@ Files (the icon name is the file name without ".svg"):
   audio-volume-low-symbolic.svg
   audio-volume-medium-symbolic.svg
   audio-volume-muted-symbolic.svg
-  audio-x-generic-symbolic.svg
   auth-face-symbolic.svg
   auth-fingerprint-symbolic.svg
   avatar-default-symbolic.svg
@@ -81,6 +80,7 @@ Files (the icon name is the file name without ".svg"):
   go-top-symbolic.svg
   go-up-symbolic.svg
   image-x-generic-symbolic.svg
+  help-about-symbolic.svg
   input-gaming-symbolic.svg
   input-keyboard-symbolic.svg
   insert-link-symbolic.svg

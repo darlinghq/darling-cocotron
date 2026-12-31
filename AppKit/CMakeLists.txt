@@ -789,7 +789,6 @@ set(AppKit_resources
 	SystemSymbols/tabler-video-off.svg SystemSymbols/tabler-video-off.svg
 	SystemSymbols/airplane-mode-symbolic.svg SystemSymbols/airplane-mode-symbolic.svg
 	SystemSymbols/audio-volume-medium-symbolic.svg SystemSymbols/audio-volume-medium-symbolic.svg
-	SystemSymbols/audio-x-generic-symbolic.svg SystemSymbols/audio-x-generic-symbolic.svg
 	SystemSymbols/auth-face-symbolic.svg SystemSymbols/auth-face-symbolic.svg
 	SystemSymbols/auth-fingerprint-symbolic.svg SystemSymbols/auth-fingerprint-symbolic.svg
 	SystemSymbols/battery-level-30-symbolic.svg SystemSymbols/battery-level-30-symbolic.svg
@@ -977,6 +976,12 @@ set(AppKit_resources
 	SystemSymbols/view-list-ordered-symbolic.svg SystemSymbols/view-list-ordered-symbolic.svg
 	SystemSymbols/view-paged-symbolic.svg SystemSymbols/view-paged-symbolic.svg
 	SystemSymbols/view-restore-symbolic.svg SystemSymbols/view-restore-symbolic.svg
+	SystemSymbols/help-about-symbolic.svg SystemSymbols/help-about-symbolic.svg
+	SystemSymbols/tabler-arrow-down-left.svg SystemSymbols/tabler-arrow-down-left.svg
+	SystemSymbols/tabler-arrow-down-right.svg SystemSymbols/tabler-arrow-down-right.svg
+	SystemSymbols/tabler-arrow-up-left.svg SystemSymbols/tabler-arrow-up-left.svg
+	SystemSymbols/tabler-key-filled.svg SystemSymbols/tabler-key-filled.svg
+	SystemSymbols/tabler-refresh.svg SystemSymbols/tabler-refresh.svg
 
 	NSMenuArrow.tiff NSMenu.subproj/NSMenuArrow.tiff
 	NSMenuViewDoubleRightArrowGray.tiff NSMenu.subproj/NSMenuViewDoubleRightArrowGray.tiff
