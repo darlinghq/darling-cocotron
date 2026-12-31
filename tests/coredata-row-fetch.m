@@ -170,12 +170,15 @@ static NSPredicate *leaf(NSManagedObjectContext *context, unsigned kind, unsigne
     }
     case 36: return P(@"box IN {%@, %@}", box, box2);
     case 37: return P(@"TRUEPREDICATE");
+    case 38: return P(@"name !=[cd] %@", w);
+    case 39: return P(@"box.title CONTAINS[c] %@", @"OX 0");
+    case 40: return P(@"name ==[c] %@", w);
     default: return P(@"box.title == %@", [box valueForKey:@"title"]);
     }
 #undef P
 #undef PS
 }
-enum { kinds = 39 };
+enum { kinds = 42 };
 
 static NSPredicate *predicate(NSManagedObjectContext *context, int depth) {
     if (depth < 2 && rnd(3) == 0) {

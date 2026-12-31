@@ -16,9 +16,9 @@ You should have received a copy of the GNU General Public License
 along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
-// Fetches as SQL, for what SQL answers exactly as matching the rows would: comparisons of attributes of the entity with
-// constants, IN, BETWEEN, nil, the integer operators, to-one relationships compared with objects, and sorting by
-// attributes. Everything else is left to the caller. SQL's unknown for NULL is what matching the rows of a SQLite store
+// Fetches as SQL, for what SQL answers exactly as matching the rows would: comparisons of attributes, of the entity or
+// reached through to-one relationships, with constants, IN, BETWEEN, nil, the integer and string operators, to-one
+// relationships compared with objects, and sorting by attributes. Everything else is left to the caller. SQL's unknown for NULL is what matching the rows of a SQLite store
 // does too (see _DarlingPredicateMatches).
 
 #import "NSSQLiteFetch.h"
@@ -52,10 +52,34 @@ static int collate(void *selectorName, int firstLength, const void *first, int s
     return result;
 }
 
+// DARLING_TEST(value, n) is what the n-th string predicate of the fetch says of the value.
+static void testString(sqlite3_context *context, int count, sqlite3_value **arguments) {
+    NSArray *tests = *(NSArray **) sqlite3_user_data(context);
+    NSComparisonPredicate *test = [tests objectAtIndex: sqlite3_value_int(arguments[1])];
+
+    // a missing value is unknown to == and != and simply does not match a string operator
+    if (sqlite3_value_type(arguments[0]) == SQLITE_NULL) {
+        if ([test predicateOperatorType] <= NSNotEqualToPredicateOperatorType)
+            sqlite3_result_null(context);
+        else
+            sqlite3_result_int(context, 0);
+        return;
+    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSString *string = [[[NSString alloc] initWithBytes: sqlite3_value_text(arguments[0])
+            length: sqlite3_value_bytes(arguments[0]) encoding: NSUTF8StringEncoding] autorelease];
+
+    sqlite3_result_int(context, [test evaluateWithObject: string]);
+    [pool drain];
+}
+
 struct Translation {
+    DarlingSQLSchema *schema;
     DarlingSQLEntity *entity;
     NSPersistentStore *store;
     NSMutableArray *values; // bound to the ?s, in order
+    NSMutableArray *tests; // the predicates of DARLING_TEST
+    int joins;
 };
 
 static BOOL isInteger(NSAttributeType type) {
@@ -63,11 +87,57 @@ static BOOL isInteger(NSAttributeType type) {
             || type == NSBooleanAttributeType;
 }
 
-// The attribute a key path names, with its column; nil for anything else.
-static DarlingSQLColumn *columnOf(NSExpression *expression, struct Translation *translation) {
-    if ([expression expressionType] != NSKeyPathExpressionType)
-        return nil;
-    return [translation->entity->attributes objectForKey: [expression keyPath]];
+// What a key path names: an attribute or a to-one relationship of the entity, or of one that to-one relationships lead
+// to. The SQL of a column reached through them is a subquery, NULL where one of them leads nowhere.
+struct Path {
+    DarlingSQLColumn *column;
+    DarlingSQLRelation *relation;
+    NSString *sql;
+};
+
+static struct Path pathOf(NSString *keyPath, struct Translation *translation) {
+    struct Path path = { nil, nil, nil };
+    NSArray *keys = [keyPath componentsSeparatedByString: @"."];
+    DarlingSQLEntity *entity = translation->entity;
+    NSString *row = nil; // the SQL of the primary key of the row the path has got to
+
+    for (NSUInteger i = 0; i < [keys count]; i++) {
+        NSString *key = [keys objectAtIndex: i];
+        DarlingSQLColumn *column = [entity->attributes objectForKey: key];
+        DarlingSQLRelation *relation = column == nil ? [entity->relations objectForKey: key] : nil;
+
+        if (column == nil && (relation == nil || relation->kind != DarlingSQLToOne || relation->orderColumn != nil
+                || !relation->destination->selected))
+            break;
+        NSString *name = DarlingSQLQuote(column != nil ? column->name : relation->column);
+        NSString *sql;
+
+        if (row == nil)
+            sql = [@"t0." stringByAppendingString: name];
+        else {
+            int join = ++translation->joins;
+
+            sql = [NSString stringWithFormat: @"(SELECT j%d.%@ FROM %@ AS j%d WHERE j%d.Z_PK = %@)", join, name,
+                            DarlingSQLQuote(entity->table), join, join, row];
+        }
+        if (i == [keys count] - 1) {
+            path.column = column;
+            path.relation = relation;
+            path.sql = sql;
+        } else if (column != nil)
+            break;
+        else {
+            row = sql;
+            entity = relation->destination;
+        }
+    }
+    return path;
+}
+
+static struct Path pathOfExpression(NSExpression *expression, struct Translation *translation) {
+    struct Path none = { nil, nil, nil };
+
+    return [expression expressionType] == NSKeyPathExpressionType ? pathOf([expression keyPath], translation) : none;
 }
 
 // Whether the value compares with a column of the type as SQL compares what is stored.
@@ -96,11 +166,11 @@ static BOOL constantOf(NSExpression *expression, id *value) {
 
 // SQL for an expression with an integer value made of integer columns and constants, or nil.
 static NSString *integerSQL(NSExpression *expression, struct Translation *translation) {
-    DarlingSQLColumn *column = columnOf(expression, translation);
+    struct Path path = pathOfExpression(expression, translation);
     id value = nil;
 
-    if (column != nil)
-        return isInteger([column->attribute attributeType]) ? DarlingSQLQuote(column->name) : nil;
+    if (path.column != nil)
+        return isInteger([path.column->attribute attributeType]) ? path.sql : nil;
     if (constantOf(expression, &value)) {
         if (![value isKindOfClass: [NSNumber class]] || [value isKindOfClass: [NSDecimalNumber class]]
                 || strchr("fd", [value objCType][0]) != NULL)
@@ -142,7 +212,26 @@ static NSString *comparisonSQL(NSComparisonPredicate *comparison, struct Transla
     NSPredicateOperatorType type = [comparison predicateOperatorType];
     NSExpression *left = [comparison leftExpression], *right = [comparison rightExpression];
 
-    if ([comparison comparisonPredicateModifier] != NSDirectPredicateModifier || [comparison options] != 0)
+    if ([comparison comparisonPredicateModifier] != NSDirectPredicateModifier)
+        return nil;
+    // the string operators, and equality that ignores case or diacritics: asked of each value
+    if (type == NSBeginsWithPredicateOperatorType || type == NSEndsWithPredicateOperatorType
+            || type == NSContainsPredicateOperatorType || type == NSLikePredicateOperatorType
+            || ([comparison options] != 0 && type >= NSEqualToPredicateOperatorType && type <= NSNotEqualToPredicateOperatorType)) {
+        struct Path path = pathOfExpression(left, translation);
+        id string = nil;
+
+        if (path.column == nil || [path.column->attribute attributeType] != NSStringAttributeType
+                || !constantOf(right, &string) || ![string isKindOfClass: [NSString class]])
+            return nil;
+        [translation->values addObject: [NSNumber numberWithUnsignedInteger: [translation->tests count]]];
+        [translation->tests addObject: [NSComparisonPredicate
+                predicateWithLeftExpression: [NSExpression expressionForEvaluatedObject]
+                            rightExpression: right modifier: NSDirectPredicateModifier type: type
+                                    options: [comparison options]]];
+        return [NSString stringWithFormat: @"DARLING_TEST(%@, ?)", path.sql];
+    }
+    if ([comparison options] != 0)
         return nil;
     // constant first: the other way round
     if ([left expressionType] == NSConstantValueExpressionType && type <= NSNotEqualToPredicateOperatorType) {
@@ -156,24 +245,21 @@ static NSString *comparisonSQL(NSComparisonPredicate *comparison, struct Transla
         type = mirrored[type];
     }
 
-    DarlingSQLColumn *column = columnOf(left, translation);
-    DarlingSQLRelation *relation = column == nil && [left expressionType] == NSKeyPathExpressionType
-            ? [translation->entity->relations objectForKey: [left keyPath]] : nil;
-    NSString *subject = nil;
+    struct Path path = pathOfExpression(left, translation);
+    DarlingSQLColumn *column = path.column;
+    DarlingSQLRelation *relation = path.relation;
+    NSString *subject = path.sql;
     id value = nil;
 
     if (relation != nil) {
-        if (relation->kind != DarlingSQLToOne || relation->orderColumn != nil || !constantOf(right, &value)
+        if (!constantOf(right, &value)
                 || (type != NSEqualToPredicateOperatorType && type != NSNotEqualToPredicateOperatorType))
             return nil;
-        subject = DarlingSQLQuote(relation->column);
         if (value != nil) {
             value = keyOf(value, [relation->relationship destinationEntity], translation->store);
             if (value == nil)
                 return nil;
         }
-    } else if (column != nil) {
-        subject = DarlingSQLQuote(column->name);
     }
 
     NSAttributeType attributeType = column != nil ? [column->attribute attributeType] : NSInteger64AttributeType;
@@ -273,6 +359,7 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
     _takesSQLFetches = YES;
     for (int i = 0; i < collations; i++)
         sqlite3_create_collation(_database, collationNames[i], SQLITE_UTF8, (void *) collationSelectors[i], collate);
+    sqlite3_create_function(_database, "DARLING_TEST", 2, SQLITE_UTF8, &_fetchTests, testString, NULL, NULL);
     // a store made before its model named an index gets it now
     if (!_isReadOnly)
         for (NSString *statement in [_schema indexStatements])
@@ -292,7 +379,7 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
 
         if (!_takesSQLFetches || _database == NULL || entity == nil || entity->entity != requested)
             return nil;
-        struct Translation translation = { entity, self, [NSMutableArray array] };
+        struct Translation translation = { _schema, entity, self, [NSMutableArray array], [NSMutableArray array], 0 };
         NSMutableArray *numbers = [NSMutableArray array], *order = [NSMutableArray array];
 
         for (DarlingSQLEntity *each in [_schema entities])
@@ -305,7 +392,8 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
         if (condition == nil)
             return nil;
         for (NSSortDescriptor *descriptor in descriptors) {
-            DarlingSQLColumn *column = [entity->attributes objectForKey: [descriptor key]];
+            struct Path path = pathOf([descriptor key], &translation);
+            DarlingSQLColumn *column = path.column;
             NSString *collation = @"";
 
             if (column == nil || !(isInteger([column->attribute attributeType])
@@ -325,12 +413,12 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
                 collation = [NSString stringWithFormat: @" COLLATE %s", collationNames[i]];
             } else if ([descriptor selector] != @selector(compare:))
                 return nil; // the string orders are refused for other values
-            [order addObject: [NSString stringWithFormat: @"%@%@ %@", DarlingSQLQuote(column->name), collation,
+            [order addObject: [NSString stringWithFormat: @"%@%@ %@", path.sql, collation,
                                         [descriptor ascending] ? @"ASC" : @"DESC"]];
         }
 
         // + keeps the index of the entity numbers from being chosen over one that narrows the rows
-        NSMutableString *sql = [NSMutableString stringWithFormat: @"SELECT Z_PK, Z_ENT FROM %@ WHERE +Z_ENT IN (%@) AND (%@)",
+        NSMutableString *sql = [NSMutableString stringWithFormat: @"SELECT Z_PK, Z_ENT FROM %@ AS t0 WHERE +Z_ENT IN (%@) AND (%@)",
                                                 DarlingSQLQuote(entity->table), [numbers componentsJoinedByString: @","], condition];
 
         if ([order count])
@@ -357,6 +445,8 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
         NSMutableArray *result = [NSMutableArray array];
         int status;
 
+        _fetchTests = translation.tests;
+
         while ((status = sqlite3_step(statement)) == SQLITE_ROW) {
             DarlingSQLEntity *each = [_schema entityNumbered: sqlite3_column_int(statement, 1)];
 
@@ -364,6 +454,7 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
                                        referenceObject: [NSNumber numberWithLongLong: sqlite3_column_int64(statement, 0)]]];
         }
         sqlite3_finalize(statement);
+        _fetchTests = nil;
         return status == SQLITE_DONE ? result : nil;
     }
 }

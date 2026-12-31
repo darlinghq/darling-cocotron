@@ -12,7 +12,8 @@ id DarlingTransform(NSAttributeDescription *attribute, id value, BOOL toData);
     sqlite3 *_database;
     BOOL _transformerRefused; // while saving
     DarlingSQLSchema *_schema;
-    BOOL _takesSQLFetches; // the database has the layout of _schema
+    BOOL _takesSQLFetches;
+    NSArray *_fetchTests; // the string predicates of the fetch that runs // the database has the layout of _schema
     NSData *_modelDescription; // what stores of the earlier layout were written with
     NSData *_oldModelDescription; // as written while a relationship was not optional by default
     NSArray *_selectedEntities;
