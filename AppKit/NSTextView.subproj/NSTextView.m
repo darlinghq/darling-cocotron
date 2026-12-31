@@ -2978,10 +2978,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 // Update the typing attributes according to the current selection
 - (void) _updateTypingAttributes {
     if (NS_EXTRA(NSTextView, self)->_isRichText == NO) {
-        NSMutableParagraphStyle *style =
-                [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
-                        autorelease];
-        [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
         NSTextStorage *storage = [self textStorage];
         NSUInteger length = [storage length];
         NSParagraphStyle *existingStyle = nil;
@@ -3004,8 +3000,15 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             existingStyle = [current objectForKey: NSParagraphStyleAttributeName];
             writingDirection = [current objectForKey: NSWritingDirectionAttributeName];
         }
-        if (existingStyle != nil)
-            [style setBaseWritingDirection: [existingStyle baseWritingDirection]];
+        // The paragraph style is that of the text at the selection. An empty text, or text with no paragraph style, keeps
+        // the one the view had: its line height, spacing, indents and tabs hold for what is typed next. Observed on
+        // macOS 26.7.3.
+        // Test: tests/appkit-textview-plain-paragraph-style.m
+        if (existingStyle == nil)
+            existingStyle = [[self typingAttributes] objectForKey: NSParagraphStyleAttributeName];
+        NSMutableParagraphStyle *style =
+                [[(existingStyle ?: [NSParagraphStyle defaultParagraphStyle]) mutableCopy] autorelease];
+        [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
         NSFont *font = NS_EXTRA(NSTextView, self)->_font ?: [NSFont userFontOfSize: 0];
         NSMutableDictionary *attributes =
                 [NSMutableDictionary dictionaryWithObject: style
