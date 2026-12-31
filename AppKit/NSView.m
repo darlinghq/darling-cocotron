@@ -3810,6 +3810,11 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
             NS_EXTRA(NSView, self)->_hasExplicitLayerContentsRedrawPolicy = NO;
         [_layer setOpacity: NS_EXTRA(NSView, self)->_alphaValue];
         [_layer setMasksToBounds: NS_EXTRA(NSView, self)->_clipsToBounds];
+        CGFloat cornerRadius = [objc_getAssociatedObject(self, &cornerRadiusKey) doubleValue];
+        if (cornerRadius > 0) {
+            [_layer setCornerRadius: cornerRadius];
+            [_layer setMasksToBounds: YES];
+        }
         configureLayerGeometry(self);
         configureLayerMask(self);
         if (NS_EXTRA(NSView, self)->_shadow != nil)
@@ -4991,7 +4996,7 @@ display_subviews:
 
             CGContextClipToRect(graphicsPort, rect);
 
-            // Round the corners of what this view draws; Example (#bybylang): if radius > 0: clip(rounded(bounds, radius))
+            // Round the corners of what this view draws (-_setCornerRadius:).
             CGFloat radius = [objc_getAssociatedObject(self, &cornerRadiusKey) doubleValue];
             if (radius > 0)
                 [[NSBezierPath bezierPathWithRoundedRect: [self bounds] xRadius: radius yRadius: radius] addClip];
@@ -6219,12 +6224,17 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
 }
 
 // QUIRK: not in the public headers or documentation. Xcode 26 sends it to a view when it opens the New Project
-// assistant (observed at run time); the meaning is inferred from the name. Rounds the view's own drawing and its layer's
-// background. What subviews draw is not clipped. masksToBounds is left alone, since -clipsToBounds follows it.
+// assistant (observed at run time). Black-box observation on macOS 27.3 (tier 2): the view's drawing gets rounded corners,
+// its layer (also one it gets later) takes the radius and masks to its bounds, and -clipsToBounds answers YES then; a
+// view without a layer keeps -clipsToBounds NO. macOS clips the subviews to the corners too; here only the view's own
+// drawing and its layer are rounded.
+// Test: tests/appkit-view-private-corner-radius.m
 - (void) _setCornerRadius: (CGFloat) radius {
     objc_setAssociatedObject(self, &cornerRadiusKey, [NSNumber numberWithDouble: radius],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [_layer setCornerRadius: radius];
+    if (radius > 0)
+        [_layer setMasksToBounds: YES];
     [self setNeedsDisplay: YES];
 }
 
