@@ -545,8 +545,9 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     [self updateWindowGeometryForSize: _uiCommittedSize];
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
     buffer->explicitSync = [[_waylandConnection renderManager] beginFrameForSurface: _surface buffer: buffer->buffer];
-    [self commitUISurface];
+    // Before the commit: the main thread can read the release while another thread is still in here.
     buffer->busy = YES;
+    [self commitUISurface];
     if (first && _role == CGSWaylandRoleSubsurface) {
         // The window now takes the pointer, which may be over it.
         [self commitSubsurfaceParent];
