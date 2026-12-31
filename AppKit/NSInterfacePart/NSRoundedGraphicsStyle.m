@@ -600,7 +600,8 @@ static unsigned NSRoundedToggleVariant(void) {
 // macOS 27: a push button is a flat rounded rectangle without an outline or a shadow. A plain one is an ink of 20 (10 when
 // disabled); a prominent one, the default button of the active window and a button that is on, has the accent colour, or
 // its own bezel colour, and a white title; disabled that colour is at 69% (176 of 255). The large control sizes are
-// capsules. macOS 27.3: no button has a colour in a window that is not the key window, one that is on is an ink of 32. GUESS: pressed, the ink is 50 and a colour is 20% closer to the ink, as WebKit draws it on macOS.
+// capsules. macOS 27.3: no button has a colour in a window that is not the key window, one that is on is an ink of 32.
+// GUESS: pressed, the ink is 50 and a colour is 20% closer to the ink, as WebKit draws it on macOS.
 // Test: appkit-rounded-button.m
 - (void) drawPushButtonInRect: (NSRect) rect
                     defaulted: (BOOL) defaulted
@@ -814,6 +815,8 @@ static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, N
 // GUESS: the published pictures of macOS 27 show no textured, recessed or round-rect button. They are drawn from the same
 // inks as a push button: a textured and a round-rect button is a push button of its own height, its on state the selected
 // segment; a recessed button uses the same translucent ink, with 36 in its on state.
+// Known difference: on macOS 27.3 the bezels of textured buttons are white with a faint outline, and a small square button
+// keeps a rectangular bezel with a gradient.
 // Tests: appkit-rounded-toolbar-controls.m, appkit-rounded-recessed-pulldown-controls.m
 - (void) drawTexturedBezelInRect: (NSRect) rect
                           square: (BOOL) square
