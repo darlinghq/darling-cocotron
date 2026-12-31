@@ -1,3 +1,4 @@
+// Made by Lê Đình Quốc hưng @bobbyshop-vui
 // A window with a fixed aspect ratio keeps it while the user resizes it
 // (https://developer.apple.com/documentation/appkit/nswindow/aspectratio and /contentaspectratio).
 // The window system proposes a size to -platformWindow:frameSizeWillChange: (a private method of Darling's
