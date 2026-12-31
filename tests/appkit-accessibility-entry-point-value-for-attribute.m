@@ -51,7 +51,7 @@ int main(void)
         NSSegmentedControl *segmented = [[NSSegmentedControl alloc] initWithFrame: NSMakeRect(0, 0, 100, 20)];
         [segmented setSegmentCount: 3];
         id cell = [segmented cell];
-        CHECK(function(cell, NSAccessibilityChildrenAttribute) == [cell accessibilityAttributeValue: NSAccessibilityChildrenAttribute]);
+        CHECK([function(cell, NSAccessibilityChildrenAttribute) isEqual: [cell accessibilityAttributeValue: NSAccessibilityChildrenAttribute]]);
         // an AppKit view answers through its own implementation, not a stored value
         NSView *plain = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
         CHECK(function(plain, NSAccessibilityRoleAttribute) == [plain accessibilityAttributeValue: NSAccessibilityRoleAttribute]);
