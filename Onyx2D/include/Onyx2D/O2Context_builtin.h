@@ -84,7 +84,7 @@ typedef void (*O2WriteCoverage_argb8u)(O2Surface *surface, O2Surface *mask,
     // Coverage (8-bit gray, one byte per device pixel) left by clipping to masks;
     // nil while no mask clips the context.
     O2Surface *_clipMask;
-    // The mask of the last clip, kept to be reused: the clip is rebuilt from its start with every change of the clip
+    // A mask that no clip state refers to any more, kept to be reused
     O2Surface *_clipMaskSpare;
 
     O2BlendSpan_argb8u _blend_argb8u_PRE;

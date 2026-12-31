@@ -112,7 +112,53 @@ static void checkRestored(enum Outer outer, void (*inner)(CGContextRef), const c
     CGContextRelease(c);
 }
 
+static int filled(CGContextRef c, int x, int y) {
+    const unsigned char *data = CGBitmapContextGetData(c);
+    return data[((CGBitmapContextGetHeight(c) - 1 - y) * CGBitmapContextGetWidth(c) + x) * 4 + 3] == 255;
+}
+
+static void check(int ok, const char *what) {
+    if (!ok) {
+        fprintf(stderr, "FAIL %s\n", what);
+        failures++;
+    }
+}
+
+// A clip added in a saved state intersects the outer one, and a reset clip leaves nothing of the earlier ones
+static void checkNestedAndReset(void) {
+    enum { W = 320, H = 200 };
+    CGContextRef c = makeContext(W, H);
+
+    clipOuter(c, ELLIPSE, W, H);
+    CGContextSaveGState(c);
+    clipCircle(c);
+    CGContextFillRect(c, CGRectMake(0, 0, W, H));
+    check(filled(c, 105, 85), "a pixel inside both clips");
+    check(!filled(c, 250, 100), "a pixel outside the inner clip");
+    CGContextRestoreGState(c);
+    CGContextFillRect(c, CGRectMake(0, 0, W, H));
+    check(filled(c, 250, 100), "a pixel of the outer clip after the restore");
+    check(!filled(c, 2, 2), "a pixel outside the outer clip after the restore");
+    CGContextRelease(c);
+
+    CGContextRef expected = makeContext(W, H);
+    clipCircle(expected);
+    CGContextFillRect(expected, CGRectMake(0, 0, W, H));
+
+    c = makeContext(W, H);
+    clipOuter(c, ROWS, W, H);
+    CGContextResetClip(c);
+    clipCircle(c);
+    CGContextFillRect(c, CGRectMake(0, 0, W, H));
+    check(memcmp(CGBitmapContextGetData(expected), CGBitmapContextGetData(c), W * H * 4) == 0,
+          "the clip after a reset is the new one alone");
+    CGContextRelease(expected);
+    CGContextRelease(c);
+}
+
 int main(void) {
+    checkNestedAndReset();
+
     for (enum Outer outer = ELLIPSE; outer <= ROWS; outer++) {
         const char *name = outer == ELLIPSE ? "elliptical" : "62 row";
         double small = cycle(outer, 320, 248), large = cycle(outer, 1920, 1116);
