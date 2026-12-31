@@ -288,9 +288,13 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
                  forClassName: @"_NSCornerView"];
             [decoder setClass: [NSNibHelpConnector class]
                  forClassName: @"NSIBHelpConnector"];
-            // Interface Builder's own class wins when its plug-in is loaded; Example (#bybylang): if lookup("IBCustomFormatter") == null
+            // QUIRK: a "Custom Formatter" object of Interface Builder without a subclass is stored as IBCustomFormatter,
+            // without keys. It loads as that class where one is loaded (Interface Builder's plug-in has one, so AppKit
+            // must not define it), else as a plain NSFormatter. Not documented. Evidence: black-box observation on
+            // macOS 26.7.3 of nibs compiled with ibtool, with and without a class of that name (tier 2).
+            // Test: tests/appkit-ib-custom-formatter-nib.m
             if (NSClassFromString(@"IBCustomFormatter") == Nil)
-                [decoder setClass: NSClassFromString(@"_DarlingNibCustomFormatter") // Darling's stand-in; Example (#bybylang): map(name, stand_in)
+                [decoder setClass: [NSFormatter class]
                      forClassName: @"IBCustomFormatter"];
 
             // Like macOS, a nib that cannot be read fails to instantiate without raising.
@@ -325,6 +329,9 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
                forClassName: @"_NSCornerView"];
             [keyed setClass: [NSNibHelpConnector class]
                forClassName: @"NSIBHelpConnector"];
+            if (NSClassFromString(@"IBCustomFormatter") == Nil) // as in the NIBArchive path above
+                [keyed setClass: [NSFormatter class]
+                   forClassName: @"IBCustomFormatter"];
 
             objectData = [keyed decodeObjectForKey: @"IB.objectdata"];
         } else {
