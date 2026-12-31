@@ -8,24 +8,14 @@
 //
 // QUIRK: a press on a part of a window that is transparent goes to what is below the window. This holds for a window that
 // is not opaque (-[NSWindow isOpaque]) and was never sent -setIgnoresMouseEvents:. After that call with NO the whole
-// window takes the press, after YES nothing of it does.
-// Evidence, none of it a statement of the rule by Apple:
-// - the AppKit release notes for Mac OS X 10.3 say that -setIgnoresMouseEvents: now "also works for transparent windows
-//   that want to receive mouse events" (tier 1),
-//   https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/index.html
-// - K. Thomases on cocoa-dev, 2012-02-01, "Transparent window not getting mouse down events", names the three states; the
-//   program that was asked about got the presses from a background with an alpha of 0.05 on (tier 4),
-// - https://github.com/loomhq/ElectronMacOSClickThrough describes the same three states (tier 4).
-// - two threads in Apple's developer forums report it as a fault that a transparent part took the press (tier 4):
-//   https://developer.apple.com/forums/thread/737584, on macOS 14 after repeated redraws, not on 13, and
-//   https://developer.apple.com/forums/thread/814798, on the release candidate of macOS 26.3, not on any version
-//   before; repaired in 26.3 according to two posts, and back in a beta of 26.4 according to a third, at second hand,
-// - https://github.com/kerwincarpede/nimble/issues/676 asked +[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:]
-//   about a clear panel that was never sent -setIgnoresMouseEvents: (tier 4, macOS version not given). With an empty view in
-//   it the panel was passed over.
-// Not covered: with an empty transparent WKWebView in it, the same panel was found, although nothing is drawn there. The
-// rule here has no case for that.
-// The limit is that 0.05: the only value with an observation. What macOS does between 0 and 0.05 is not known.
+// window takes the press, after YES nothing of it does. A part is transparent when the alpha of its pixels is zero in the
+// backing: anything that is drawn, however faint, takes the press.
+// Not documented as a rule. Evidence: black-box observation on macOS 27.3 and Mac OS X 10.14.4 (tier 2) with
+// +[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:], the same on both: a view that draws an alpha of 0 or
+// 0.001 (which is 0 in the backing) is passed over, one that draws 0.004 or more is found. The AppKit release notes for
+// Mac OS X 10.3 say that -setIgnoresMouseEvents: "also works for transparent windows that want to receive mouse events".
+// Observed there too and not followed here: an opaque window that draws nothing is passed over as well, and so is a window
+// with a very low -alphaValue (0.02; 0.05 takes the press).
 // Test: tests/appkit-window-transparent-part-mouse.m
 #ifndef CGSDRAWNMASK_H
 #define CGSDRAWNMASK_H
@@ -35,8 +25,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The least alpha that takes the mouse.
-#define kCGSDrawnAlpha 0.05
+// The least alpha byte that takes the mouse.
+#define kCGSDrawnAlphaByte 1
 // The masks have a byte for a square of about this many points: 255 when any pixel in it takes the mouse, else 0. The top
 // row is first. So the edge of what takes the mouse is up to this much outside of what is drawn, and never inside.
 #define kCGSDrawnCellPoints 4

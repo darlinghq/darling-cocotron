@@ -384,7 +384,7 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
     }
     if (CGRectIsEmpty(part))
         return;
-    const uint8_t limit = (uint8_t) ceil(kCGSDrawnAlpha * 255);
+    const uint8_t limit = kCGSDrawnAlphaByte;
     size_t right = MIN(width, ((size_t) CGRectGetMaxX(part) + cell - 1) / cell);
     size_t bottom = MIN(height, ((size_t) CGRectGetMaxY(part) + cell - 1) / cell);
     const size_t left = (size_t) part.origin.x / cell;

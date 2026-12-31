@@ -113,14 +113,14 @@ static void testParts(void) {
     PartView *view = showPanel();
     expect(150, 20, panel, "to what is drawn");
     expect(150, 120, below, "through what is not drawn");
-    view->faintAlpha = 0.03;
+    view->faintAlpha = 0.001; // 0 in the backing
     [view setNeedsDisplay: YES];
     waitFor(0, 0.4);
-    expect(150, 180, below, "through an alpha of 0.03");
-    view->faintAlpha = 0.06;
+    expect(150, 180, below, "through an alpha of 0.001");
+    view->faintAlpha = 0.01;
     [view setNeedsDisplay: YES];
     waitFor(0, 0.4);
-    expect(150, 180, panel, "to an alpha of 0.06");
+    expect(150, 180, panel, "to an alpha of 0.01");
     view->height = 100;
     [view setNeedsDisplay: YES];
     waitFor(0, 0.4);
