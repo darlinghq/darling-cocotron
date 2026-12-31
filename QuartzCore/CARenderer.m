@@ -2779,8 +2779,12 @@ static inline GLint clampToGLint(GLdouble v) {
 static void intersectScissor(CARendererClip *clip, GLdouble minX, GLdouble minY,
                              GLdouble maxX, GLdouble maxY)
 {
-    GLint x0 = clampToGLint(minX), y0 = clampToGLint(minY);
-    GLint x1 = clampToGLint(maxX), y1 = clampToGLint(maxY);
+    // An edge through the centres of pixels keeps them on both sides: whether
+    // they belong to the layer is up to GL's fill rule, which decides for the
+    // contents. Dropping them here would leave a gap between layers that touch.
+    const GLdouble tie = 1.0 / 256;
+    GLint x0 = clampToGLint(minX - tie), y0 = clampToGLint(minY - tie);
+    GLint x1 = clampToGLint(maxX + tie), y1 = clampToGLint(maxY + tie);
     if (clip->scissor) {
         int64_t bx1 = (int64_t) clip->box[0] + clip->box[2];
         int64_t by1 = (int64_t) clip->box[1] + clip->box[3];
