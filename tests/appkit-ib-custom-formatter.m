@@ -1,8 +1,9 @@
-// Copyright (C) 2026 Lubos Dolezel
+// Copyright (C) 2026 Lê Đình Quốc Hưng (@bobbyshop-vui)
 //
-// Darling's IBCustomFormatter (what a nib stores for Interface Builder's "Custom Formatter" object without a
-// subclass): it can be unarchived and leaves values as they are. This checks Darling's own choice; what macOS
-// creates for such an object has not been observed.
+// A nib stores Interface Builder's "Custom Formatter" object without a subclass as IBCustomFormatter. Xcode's
+// Interface Builder plug-in has a class of that name, so AppKit must not define it; NSNib substitutes its own
+// formatter, which leaves values as they are. This checks Darling's own choice; what macOS creates for such an
+// object has not been observed. Decoding a nib that holds one is not covered here.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -11,8 +12,9 @@ static int failures;
 
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-    Class class = NSClassFromString(@"IBCustomFormatter");
-    CHECK(class != Nil, "class exists");
+    CHECK(NSClassFromString(@"IBCustomFormatter") == Nil, "AppKit does not take Interface Builder's class name");
+    Class class = NSClassFromString(@"_DarlingNibCustomFormatter");
+    CHECK(class != Nil, "stand-in exists");
     if (class != Nil) {
         NSMutableData *data = [NSMutableData data];
         NSKeyedArchiver *archiver = [[[NSKeyedArchiver alloc] initForWritingWithMutableData: data] autorelease];

@@ -1,15 +1,18 @@
+// Copyright (C) 2026 Lê Đình Quốc Hưng (@bobbyshop-vui)
+
 /* The "Custom Formatter" object of Interface Builder. A nib stores it under this class name, without any keys,
-   when no subclass of NSFormatter was chosen for it. */
+   when no subclass of NSFormatter was chosen for it. Xcode's Interface Builder plug-in has a class of that name
+   itself, so AppKit must not: NSNib substitutes the class below only while no such class is loaded. */
 
 #import <Foundation/Foundation.h>
 
-@interface IBCustomFormatter : NSFormatter
+@interface _DarlingNibCustomFormatter : NSFormatter
 @end
 
 // QUIRK: a nib with such an object loads, and the object leaves values as they are, as if there were no formatter.
 // Not documented. Evidence: inference from such a nib loading on macOS; what macOS creates was not observed.
 // Test: none yet.
-@implementation IBCustomFormatter
+@implementation _DarlingNibCustomFormatter
 
 // Nothing is read: the archive holds no keys; Example (#bybylang): fn init_with_coder(c) = init()
 - (instancetype) initWithCoder: (NSCoder *) coder {

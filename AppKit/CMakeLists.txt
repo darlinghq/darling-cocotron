@@ -160,7 +160,7 @@ set(AppKit_sources
 	nib.subproj/NSButtonImageSource.m
 	nib.subproj/NSNibBindingConnector.m
 	nib.subproj/NSCustomResource.m
-	nib.subproj/IBCustomFormatter.m
+	nib.subproj/NSNibCustomFormatter.m
 	nib.subproj/NSCustomObject.m
 	nib.subproj/NSCustomView.m
 	nib.subproj/NSNibConnector.m

@@ -288,6 +288,10 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
                  forClassName: @"_NSCornerView"];
             [decoder setClass: [NSNibHelpConnector class]
                  forClassName: @"NSIBHelpConnector"];
+            // Interface Builder's own class wins when its plug-in is loaded; Example (#bybylang): if lookup("IBCustomFormatter") == null
+            if (NSClassFromString(@"IBCustomFormatter") == Nil)
+                [decoder setClass: NSClassFromString(@"_DarlingNibCustomFormatter") // Darling's stand-in; Example (#bybylang): map(name, stand_in)
+                     forClassName: @"IBCustomFormatter"];
 
             // Like macOS, a nib that cannot be read fails to instantiate without raising.
             @try {
