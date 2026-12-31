@@ -1210,6 +1210,50 @@ static void drawMusicNote(NSRect box, CGFloat line) {
     [flag fill];
 }
 
+// A rounded rectangle with a top header strip and three dashed list rows.
+static void drawListDashHeaderRectangle(NSRect box, CGFloat line) {
+    strokeBox(part(box, 0.04, 0.08, 0.96, 0.92), line);
+    strokeLine(box, line, 0.04, 0.70, 0.96, 0.70);
+    for (int i = 0; i < 3; i++) {
+        CGFloat y = 0.54 - 0.16 * i;
+        strokeLine(box, line, 0.18, y, 0.28, y);
+        strokeLine(box, line, 0.38, y, 0.82, y);
+    }
+}
+
+// An envelope with two stacked top edges behind it.
+static void drawMailStack(NSRect box, CGFloat line) {
+    static const CGFloat envelope[4][2] = {{0.04, 0.06}, {0.96, 0.06}, {0.96, 0.64}, {0.04, 0.64}};
+    static const CGFloat flap[3][2] = {{0.04, 0.64}, {0.5, 0.34}, {0.96, 0.64}};
+    [polyline(box, line, envelope, 4, YES) stroke];
+    [polyline(box, line, flap, 3, NO) stroke];
+    strokeLine(box, line, 0.14, 0.78, 0.86, 0.78);
+    strokeLine(box, line, 0.24, 0.92, 0.76, 0.92);
+}
+
+// A horizontal arrow pointing toward a vertical stop line at the leading or trailing edge.
+static void drawArrowHorizontalToLine(NSRect box, CGFloat line, BOOL forward) {
+    if (forward) {
+        strokeLine(box, line, 0.04, 0.5, 0.72, 0.5);
+        arrowHead(box, line, 0.72, 0.5, 1, 0, 0.24);
+        strokeLine(box, line, 0.92, 0.14, 0.92, 0.86);
+    } else {
+        strokeLine(box, line, 0.96, 0.5, 0.28, 0.5);
+        arrowHead(box, line, 0.28, 0.5, -1, 0, 0.24);
+        strokeLine(box, line, 0.08, 0.14, 0.08, 0.86);
+    }
+}
+
+static void drawArrowForwardToLine(NSRect box, CGFloat line) { drawArrowHorizontalToLine(box, line, YES); }
+static void drawArrowBackwardToLine(NSRect box, CGFloat line) { drawArrowHorizontalToLine(box, line, NO); }
+
+static void drawDoubleChevronForward(NSRect box, CGFloat line) {
+    static const CGFloat first[3][2] = {{0.16, 0.82}, {0.48, 0.5}, {0.16, 0.18}};
+    static const CGFloat second[3][2] = {{0.52, 0.82}, {0.84, 0.5}, {0.52, 0.18}};
+    [polyline(box, line, first, 3, NO) stroke];
+    [polyline(box, line, second, 3, NO) stroke];
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
@@ -1219,11 +1263,14 @@ static const struct {
     { "appearance", drawAppearance },
     { "applewatch", drawWatch },
     { "archivebox", drawArchiveBox },
+    { "arrow.backward.to.line", drawArrowBackwardToLine },
     { "arrow.down.circle", drawCircleArrowDown },
     { "arrow.down.circle.dotted", drawCircleArrowDownDotted },
     { "arrow.down.to.line", drawArrowToLine },
+    { "arrow.forward.to.line", drawArrowForwardToLine },
     { "arrow.left.arrow.right", drawArrowsLeftRight },
     { "arrow.right.and.smalltarget", drawArrowToTarget },
+    { "arrow.right.to.line", drawArrowForwardToLine },
     { "arrow.turn.down.left", drawTurnDownLeft },
     { "arrow.turn.down.right", drawTurnDownRight },
     { "arrow.turn.right.down", drawTurnRightDown },
@@ -1246,6 +1293,7 @@ static const struct {
     { "checklist", drawChecklist },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
+    { "chevron.forward.2", drawDoubleChevronForward },
     { "circle", drawCircle },
     { "circle.fill", drawCircleFill },
     { "circle.rectangle.dashed", drawCircleRectDashed },
@@ -1279,12 +1327,14 @@ static const struct {
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "ipad.landscape.and.iphone", drawIpadAndIphone },
     { "laptopcomputer", drawLaptop },
+    { "list.dash.header.rectangle", drawListDashHeaderRectangle },
     { "list.triangle", drawListTriangle },
     { "location", drawLocation },
     { "lock.fill", drawLockFill },
     { "lock.open.fill", drawLockOpenFill },
     { "macbook.and.vision.pro", drawLaptopHeadset },
     { "macwindow", drawMacWindow },
+    { "mail.stack", drawMailStack },
     { "memorychip", drawChip },
     { "metal", drawHexagonM },
     { "minus.forwardslash.plus", drawMinusSlashPlus },
@@ -1600,6 +1650,14 @@ static const struct {
     { "tray.and.arrow.up", "send-to-symbolic" },
     { "checkmark", "object-select-symbolic" },
     { "info.circle", "help-about-symbolic" },
+    { "decrease.quotelevel", "format-indent-less-symbolic" },
+    { "emoji.face.grinning", "face-smile-symbolic" },
+    { "envelope.and.arrow.trianglehead.branch", "mail-forward-symbolic" },
+    { "increase.quotelevel", "format-indent-more-symbolic" },
+    { "rectangle.and.paperclip", "mail-attachment-symbolic" },
+    { "textformat.characters", "format-text-rich-symbolic" },
+    { "textformat.characters.dottedunderline", "format-text-underline-symbolic" },
+    { "wrench.adjustable", "preferences-other-symbolic" },
 };
 
 static const struct {
@@ -1845,6 +1903,7 @@ static const struct {
     { "arrow.down.right", "tabler-arrow-down-right" },
     { "arrow.down.left", "tabler-arrow-down-left" },
     { "key.fill", "tabler-key-filled" },
+    { "quotelevel", "tabler-quote-filled" },
 };
 
 // What is done to the base icon of a composed symbol, in this order. The base is an SVG icon or, when its name has no
@@ -2147,6 +2206,15 @@ static const struct {
     { "waveform.badge.exclamationmark", "waveform", 0, "tabler-alert-circle-filled" },
     { "wifi.exclamationmark", "network-wireless-signal-excellent-symbolic", 0, "tabler-alert-circle-filled" },
     { "xmark.circle", "window-close-symbolic", kRing, NULL },
+    { "arrow.up.circle.badge.clock", "arrow.up.circle", 0, "preferences-system-time-symbolic" },
+    { "arrow.uturn.backward.circle", "edit-undo-symbolic", kRing, NULL },
+    { "bolt.horizontal.circle.fill", "bolt.horizontal", kDisc, NULL },
+    { "clock.badge.xmark", "preferences-system-time-symbolic", 0, "window-close-symbolic" },
+    { "envelope.badge", "mail-unread-symbolic", kDot, NULL },
+    { "mail.and.text.magnifyingglass.rtl", "mail-unread-symbolic", kMirror, "system-search-symbolic" },
+    { "photo.badge.magnifyingglass", "image-x-generic-symbolic", 0, "system-search-symbolic" },
+    { "text.page.badge.magnifyingglass", "text.page", 0, "system-search-symbolic" },
+    { "xmark.seal.fill", "tabler-rosette-filled", kCentre | kCut, "window-close-symbolic" },
 };
 
 static int composedIndexForName(NSString *name) {
