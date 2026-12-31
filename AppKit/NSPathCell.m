@@ -92,7 +92,7 @@
     else if ([value isKindOfClass: [NSString class]])
         [self setURL: [NSURL fileURLWithPath: value]];
     else
-        [NSException raise: NSInvalidArgumentException
+        [NSException raise: NSInternalInconsistencyException
                     format: @"-[%@ %@] only accepts URL's and strings, class=%@",
                             [self class], NSStringFromSelector(_cmd),
                             [value class]];

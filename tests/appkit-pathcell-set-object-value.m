@@ -65,8 +65,7 @@ int main(void) {
     @try {
         [cell setObjectValue: [NSNumber numberWithInt: 42]];
     } @catch (NSException *ex) {
-        (void) ex;
-        threw = YES;
+        threw = [[ex name] isEqualToString: NSInternalInconsistencyException];
     }
     report(threw, "setObjectValue: with unsupported NSNumber throws");
     report([[cell URL] isEqual: prevURL], "failed setObjectValue: preserves previous URL");
