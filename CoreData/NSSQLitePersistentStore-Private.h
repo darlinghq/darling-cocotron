@@ -47,6 +47,7 @@ enum { DarlingLoadedRows = 20000, DarlingReadAhead = 32 };
 - (void)_updateNodesOfRows:(NSDictionary *)rows inserted:(NSSet *)inserted deleted:(NSSet *)deleted;
 - (BOOL)_createTables;
 // values: property name -> value of an attribute, NSManagedObjectID of a to-one destination, or a set of them.
+- (NSData *)_dataOfExternalColumn:(const unsigned char *)bytes length:(int)length;
 - (BOOL)_writeRow:(DarlingSQLEntity *)entity number:(long long)number version:(long long)version
            values:(NSDictionary *)values keys:(NSArray *)keys inserted:(BOOL)inserted
          newFiles:(NSMutableArray *)newFiles oldFiles:(NSMutableArray *)oldFiles conflicts:(const char *)conflicts;

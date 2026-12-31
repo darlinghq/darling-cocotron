@@ -17,8 +17,8 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 // Fetches as SQL, for what SQL answers exactly as matching the rows would: comparisons of attributes, of the entity or
-// reached through to-one relationships, with constants, IN, BETWEEN, nil, the integer and string operators, to-one
-// relationships compared with objects, and sorting by attributes. Everything else is left to the caller. SQL's unknown for NULL is what matching the rows of a SQLite store
+// reached through to-one relationships, with constants, IN, BETWEEN, nil, the integer and string operators, the rows
+// themselves and to-one relationships compared with objects, and sorting by attributes. Everything else is left to the caller. SQL's unknown for NULL is what matching the rows of a SQLite store
 // does too (see _DarlingPredicateMatches).
 
 #import "NSSQLiteFetch.h"
@@ -50,6 +50,23 @@ static int collate(void *selectorName, int firstLength, const void *first, int s
 
     [pool drain];
     return result;
+}
+
+// DARLING_DATA(value) is the data of a column of an attribute that allows external storage.
+static void externalData(sqlite3_context *context, int count, sqlite3_value **arguments) {
+    if (sqlite3_value_type(arguments[0]) == SQLITE_NULL) {
+        sqlite3_result_null(context);
+        return;
+    }
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSData *data = [(NSSQLitePersistentStore *) sqlite3_user_data(context)
+            _dataOfExternalColumn: sqlite3_value_blob(arguments[0]) length: sqlite3_value_bytes(arguments[0])];
+
+    if (data == nil)
+        sqlite3_result_null(context);
+    else
+        sqlite3_result_blob(context, [data length] ? [data bytes] : "", (int) [data length], SQLITE_TRANSIENT);
+    [pool drain];
 }
 
 // DARLING_TEST(value, n) is what the n-th string predicate of the fetch says of the value.
@@ -150,6 +167,8 @@ static BOOL fits(id value, NSAttributeType type) {
         return [value isKindOfClass: [NSDate class]];
     case NSStringAttributeType:
         return [value isKindOfClass: [NSString class]];
+    case NSBinaryDataAttributeType:
+        return [value isKindOfClass: [NSData class]];
     default:
         return NO;
     }
@@ -197,14 +216,106 @@ static NSString *integerSQL(NSExpression *expression, struct Translation *transl
     return second != nil ? [NSString stringWithFormat: @"(%@ %@ %@)", first, operatorName, second] : nil;
 }
 
-// The primary key of an object or ID of this store, of the entity or one below it.
-static NSNumber *keyOf(id value, NSEntityDescription *entity, NSPersistentStore *store) {
+static BOOL isCollection(id value) {
+    return [value isKindOfClass: [NSArray class]] || [value isKindOfClass: [NSSet class]]
+            || [value isKindOfClass: [NSOrderedSet class]];
+}
+
+// The constant members of the right side of IN and BETWEEN, NSNull for nil; nil when they are not constants.
+static NSArray *membersOf(NSExpression *expression) {
+    NSMutableArray *members = [NSMutableArray array];
+    id value = nil;
+
+    if ([expression expressionType] == NSAggregateExpressionType) {
+        for (NSExpression *element in [expression collection]) {
+            if (!constantOf(element, &value))
+                return nil;
+            [members addObject: value ?: [NSNull null]];
+        }
+    } else if (constantOf(expression, &value) && isCollection(value)) {
+        for (id member in value)
+            [members addObject: member];
+    } else
+        return nil;
+    return members;
+}
+
+// SELF, or the key path for it or for the object ID.
+static BOOL isRow(NSExpression *expression) {
+    if ([expression expressionType] == NSEvaluatedObjectExpressionType)
+        return YES;
+    if ([expression expressionType] != NSKeyPathExpressionType)
+        return NO;
+    NSString *path = [expression keyPath];
+
+    return [path isEqualToString: @"self"] || [path isEqualToString: @"objectID"];
+}
+
+typedef enum {
+    KeyFound,
+    KeyOfNoRow, // the object is no row the store could give
+    KeyUnknown
+} Key;
+
+// The primary key of an object or ID among the rows of the entity and those below it. A temporary ID, or one of another
+// store, is equal to nothing. relation: what is compared is a relationship, not the row; an ID of an unrelated entity is
+// then left to the caller.
+static Key keyOf(id value, NSEntityDescription *entity, NSPersistentStore *store, BOOL relation, long long *key) {
     if ([value isKindOfClass: [NSManagedObject class]])
         value = [(NSManagedObject *) value objectID];
-    if (![value isKindOfClass: [NSManagedObjectID class]] || [value isTemporaryID] || [value persistentStore] != store
-            || ![[value entity] _isKindOfEntity: entity])
+    if (![value isKindOfClass: [NSManagedObjectID class]])
+        return KeyUnknown;
+    if ([value isTemporaryID] || [value persistentStore] != store)
+        return KeyOfNoRow;
+    if (![[value entity] _isKindOfEntity: entity])
+        return relation ? KeyUnknown : KeyOfNoRow;
+    *key = [[value referenceObject] longLongValue];
+    return KeyFound;
+}
+
+// The row (SELF) or a to-one relationship compared with objects and IDs: ==, != and IN.
+static NSString *objectSQL(NSString *subject, NSEntityDescription *entity, BOOL relation, NSPredicateOperatorType type,
+                           NSExpression *right, struct Translation *translation) {
+    NSArray *members = nil;
+    id value = nil;
+    long long key = 0;
+
+    if (type == NSEqualToPredicateOperatorType || type == NSNotEqualToPredicateOperatorType) {
+        BOOL equal = type == NSEqualToPredicateOperatorType;
+
+        if (!constantOf(right, &value))
+            return nil;
+        if (value == nil) // a row is never nil
+            return relation ? [NSString stringWithFormat: equal ? @"%@ IS NULL" : @"%@ IS NOT NULL", subject]
+                          : (equal ? @"0" : @"1");
+        Key found = keyOf(value, entity, translation->store, relation, &key);
+
+        if (found == KeyUnknown)
+            return nil;
+        if (found == KeyOfNoRow)
+            return equal ? @"0" : @"1";
+        return [NSString stringWithFormat: equal ? @"%@ = %lld" : @"%@ <> %lld", subject, key];
+    }
+    if (type != NSInPredicateOperatorType || (members = membersOf(right)) == nil)
         return nil;
-    return [NSNumber numberWithLongLong: [[value referenceObject] longLongValue]];
+    // the keys are written into the statement, which limits the number of ?s but not of these
+    NSMutableString *keys = [NSMutableString string];
+
+    for (id member in members) {
+        NSString *separator = [keys length] ? @"," : @"";
+
+        if (member == [NSNull null])
+            [keys appendFormat: @"%@NULL", separator];
+        else {
+            Key found = keyOf(member, entity, translation->store, relation, &key);
+
+            if (found == KeyUnknown)
+                return nil;
+            if (found == KeyFound)
+                [keys appendFormat: @"%@%lld", separator, key];
+        }
+    }
+    return [keys length] ? [NSString stringWithFormat: @"%@ IN (%@)", subject, keys] : @"0";
 }
 
 static NSString *comparisonSQL(NSComparisonPredicate *comparison, struct Translation *translation) {
@@ -214,6 +325,14 @@ static NSString *comparisonSQL(NSComparisonPredicate *comparison, struct Transla
 
     if ([comparison comparisonPredicateModifier] != NSDirectPredicateModifier)
         return nil;
+    // nothing is in an empty collection, whatever is asked
+    if (type == NSInPredicateOperatorType
+            && ([left expressionType] == NSKeyPathExpressionType || [left expressionType] == NSEvaluatedObjectExpressionType)) {
+        NSArray *members = membersOf(right);
+
+        if (members != nil && [members count] == 0)
+            return @"0";
+    }
     // the string operators, and equality that ignores case or diacritics: asked of each value
     if (type == NSBeginsWithPredicateOperatorType || type == NSEndsWithPredicateOperatorType
             || type == NSContainsPredicateOperatorType || type == NSLikePredicateOperatorType
@@ -245,43 +364,44 @@ static NSString *comparisonSQL(NSComparisonPredicate *comparison, struct Transla
         type = mirrored[type];
     }
 
+    if (isRow(left))
+        return objectSQL(@"t0.Z_PK", translation->entity->entity, NO, type, right, translation);
+
     struct Path path = pathOfExpression(left, translation);
     DarlingSQLColumn *column = path.column;
     DarlingSQLRelation *relation = path.relation;
     NSString *subject = path.sql;
     id value = nil;
 
-    if (relation != nil) {
-        if (!constantOf(right, &value)
-                || (type != NSEqualToPredicateOperatorType && type != NSNotEqualToPredicateOperatorType))
-            return nil;
-        if (value != nil) {
-            value = keyOf(value, [relation->relationship destinationEntity], translation->store);
-            if (value == nil)
-                return nil;
-        }
-    }
+    if (relation != nil)
+        return objectSQL(subject, [relation->relationship destinationEntity], YES, type, right, translation);
 
     NSAttributeType attributeType = column != nil ? [column->attribute attributeType] : NSInteger64AttributeType;
+
+    // the data of a column that may name a file is read before it is compared
+    if (attributeType == NSBinaryDataAttributeType && [column->attribute allowsExternalBinaryDataStorage])
+        subject = [NSString stringWithFormat: @"DARLING_DATA(%@)", subject];
 
     if (type <= NSNotEqualToPredicateOperatorType) {
         if (subject == nil) {
             subject = integerSQL(left, translation);
             if (subject == nil || !constantOf(right, &value) || !fits(value, NSInteger64AttributeType))
                 return nil;
-        } else if (relation == nil) {
-            if (!constantOf(right, &value) || (value != nil && !fits(value, attributeType)))
-                return nil;
-        }
+        } else if (!constantOf(right, &value) || (value != nil && !fits(value, attributeType)))
+            return nil;
         if (value == nil) {
-            if (column == nil && relation == nil)
+            if (column == nil)
                 return nil;
-            if (type == NSEqualToPredicateOperatorType)
+            // nil decides these: only a missing value is <= nil or >= nil, and nothing is < or > it
+            if (type == NSEqualToPredicateOperatorType || type == NSLessThanOrEqualToPredicateOperatorType
+                    || type == NSGreaterThanOrEqualToPredicateOperatorType)
                 return [NSString stringWithFormat: @"%@ IS NULL", subject];
             if (type == NSNotEqualToPredicateOperatorType)
                 return [NSString stringWithFormat: @"%@ IS NOT NULL", subject];
-            return nil;
+            return @"0";
         }
+        if (attributeType == NSBinaryDataAttributeType && type < NSEqualToPredicateOperatorType)
+            return nil;
         [translation->values addObject: value];
         BOOL ordered = attributeType == NSStringAttributeType && type < NSEqualToPredicateOperatorType;
 
@@ -291,37 +411,30 @@ static NSString *comparisonSQL(NSComparisonPredicate *comparison, struct Transla
 
     if (column == nil || (type != NSInPredicateOperatorType && type != NSBetweenPredicateOperatorType))
         return nil;
-    NSMutableArray *members = [NSMutableArray array];
+    NSArray *members = membersOf(right);
 
-    if ([right expressionType] == NSAggregateExpressionType) {
-        for (NSExpression *element in [right collection]) {
-            if (!constantOf(element, &value) || value == nil)
-                return nil;
-            [members addObject: value];
-        }
-    } else if (constantOf(right, &value) && ([value isKindOfClass: [NSArray class]] || [value isKindOfClass: [NSSet class]])) {
-        for (id member in value)
-            [members addObject: member];
-    } else
+    if (members == nil)
         return nil;
-    for (id member in members)
-        if (!fits(member, attributeType))
-            return nil;
-
     if (type == NSBetweenPredicateOperatorType) {
-        if ([members count] != 2 || attributeType == NSStringAttributeType)
+        if ([members count] != 2 || attributeType == NSStringAttributeType || attributeType == NSBinaryDataAttributeType
+                || !fits([members objectAtIndex: 0], attributeType) || !fits([members objectAtIndex: 1], attributeType))
             return nil;
         [translation->values addObjectsFromArray: members];
         return [NSString stringWithFormat: @"(%@ >= ? AND %@ <= ?)", subject, subject];
     }
-    // SQL says false, not unknown, for NULL IN nothing; and limits the number of ?s
-    if ([members count] == 0 || [members count] > 500)
+    // SQLite limits the number of ?s
+    if ([members count] > 500)
         return nil;
     NSMutableArray *marks = [NSMutableArray array];
 
     for (id member in members) {
-        [translation->values addObject: member];
-        [marks addObject: @"?"];
+        if (member == [NSNull null])
+            [marks addObject: @"NULL"];
+        else if (fits(member, attributeType)) {
+            [translation->values addObject: member];
+            [marks addObject: @"?"];
+        } else
+            return nil;
     }
     return [NSString stringWithFormat: @"%@ IN (%@)", subject, [marks componentsJoinedByString: @","]];
 }
@@ -359,6 +472,7 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
     _takesSQLFetches = YES;
     for (int i = 0; i < collations; i++)
         sqlite3_create_collation(_database, collationNames[i], SQLITE_UTF8, (void *) collationSelectors[i], collate);
+    sqlite3_create_function(_database, "DARLING_DATA", 1, SQLITE_UTF8, self, externalData, NULL, NULL);
     sqlite3_create_function(_database, "DARLING_TEST", 2, SQLITE_UTF8, &_fetchTests, testString, NULL, NULL);
     // a store made before its model named an index gets it now
     if (!_isReadOnly)
@@ -435,6 +549,9 @@ static NSString *predicateSQL(NSPredicate *predicate, struct Translation *transl
         for (id value in translation.values) {
             if ([value isKindOfClass: [NSString class]])
                 DarlingBindString(statement, index++, value);
+            else if ([value isKindOfClass: [NSData class]])
+                sqlite3_bind_blob(statement, index++, [value length] ? [value bytes] : "", (int) [value length],
+                        SQLITE_TRANSIENT);
             else if ([value isKindOfClass: [NSDate class]])
                 sqlite3_bind_double(statement, index++, [value timeIntervalSinceReferenceDate]);
             else if (strchr("fd", [value objCType][0]) != NULL)

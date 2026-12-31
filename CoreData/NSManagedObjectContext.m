@@ -130,6 +130,56 @@ static NSDictionary *_DarlingChangeNotificationInfo(NSSet *inserted, NSSet *upda
 // Test: tests/coredata-fetch-predicates.m (the nil-title and nil-writer cases)
 typedef enum { DarlingPredicateFalse = 0, DarlingPredicateTrue = 1, DarlingPredicateUnknown = 2 } DarlingPredicateResult;
 
+// Whether the value is an object that no row of the store of the object matched could be: it has a temporary ID, or
+// belongs to another store.
+static BOOL namesNoRow(id value, id object) {
+    if ([value isKindOfClass: [NSManagedObject class]] || [value isKindOfClass: [DarlingRow class]])
+        value = [value objectID];
+    return [value isKindOfClass: [NSManagedObjectID class]]
+            && ([value isTemporaryID] || [value persistentStore] != [[object objectID] persistentStore]);
+}
+
+static BOOL isNil(id value) {
+    return value == nil || value == [NSNull null];
+}
+
+// The comparisons of a SQLite store that nil, or a collection, decides otherwise than evaluating the predicate does.
+// QUIRK: observed with SQLite stores of macOS 10.14.4 and 26.7.3 through public fetches (tier 2): a missing value
+// compared with a value is unknown, so that NOT of it matches nothing either; so is a value not found IN a collection
+// that holds nil. Nothing is IN an empty collection, a missing value included. An object with a temporary ID, or of
+// another store, is unequal to every row and to a missing relationship. macOS raises for <, <=, > and >= with nil;
+// those are matched here, only a missing value being <= or >= nil. Test: coredata-fetch-nil.
+static DarlingPredicateResult comparisonMatches(NSComparisonPredicate *comparison, id object) {
+    NSPredicateOperatorType type = [comparison predicateOperatorType];
+    NSExpression *leftExpression = [comparison leftExpression];
+    id left = [leftExpression expressionValueWithObject: object context: nil];
+    id right = [[comparison rightExpression] expressionValueWithObject: object context: nil];
+
+    if (type == NSInPredicateOperatorType && ([right isKindOfClass: [NSArray class]] || [right isKindOfClass: [NSSet class]]
+            || [right isKindOfClass: [NSOrderedSet class]])) {
+        BOOL rows = NO, holdsNil = NO;
+
+        for (id member in right) {
+            if (isNil(member))
+                holdsNil = YES;
+            else if (!namesNoRow(member, object))
+                rows = YES;
+        }
+        if (!rows && !holdsNil)
+            return DarlingPredicateFalse;
+        if (isNil(left))
+            return DarlingPredicateUnknown;
+        if ([comparison evaluateWithObject: object])
+            return DarlingPredicateTrue;
+        return holdsNil ? DarlingPredicateUnknown : DarlingPredicateFalse;
+    }
+    // a nil that the predicate spells out asks for a missing value
+    if (isNil(left) && !isNil(right) && !namesNoRow(right, object)
+            && !([leftExpression expressionType] == NSConstantValueExpressionType))
+        return DarlingPredicateUnknown;
+    return [comparison evaluateWithObject: object] ? DarlingPredicateTrue : DarlingPredicateFalse;
+}
+
 static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, id object, BOOL sqlNulls) {
     if (!sqlNulls)
         return [predicate evaluateWithObject: object] ? DarlingPredicateTrue : DarlingPredicateFalse;
@@ -173,13 +223,8 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, i
         case NSGreaterThanOrEqualToPredicateOperatorType:
         case NSInPredicateOperatorType:
         case NSBetweenPredicateOperatorType:
-            if ([comparison comparisonPredicateModifier] == NSDirectPredicateModifier) {
-                id left = [[comparison leftExpression] expressionValueWithObject: object context: nil];
-                id right = [[comparison rightExpression] expressionValueWithObject: object context: nil];
-
-                if ((left == nil || left == [NSNull null]) && right != nil && right != [NSNull null])
-                    return DarlingPredicateUnknown;
-            }
+            if ([comparison comparisonPredicateModifier] == NSDirectPredicateModifier)
+                return comparisonMatches(comparison, object);
             break;
         default:
             break;
@@ -2216,8 +2261,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
     BOOL distinctEntity = ![fetchRequest includesSubentities];
     NSMutableArray *result = [NSMutableArray array];
-    NSPredicate *rowPredicate = predicate != nil ? DarlingRowPredicate(predicate) : nil;
-
     // SQL answers what it can: the rows it names are looked at no further
     BOOL window = [changed count] == 0 && [affectedStores count] == 1;
     NSArray *found = [affectedStores count] != 1 ? nil
@@ -2247,6 +2290,8 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             [result addObject: row];
             [row release];
         }
+
+    NSPredicate *rowPredicate = predicate != nil && found == nil ? DarlingRowPredicate(predicate) : nil;
 
     for (NSAtomicStore *store in found != nil ? [NSArray array] : affectedStores) {
         NSArray *nodes;

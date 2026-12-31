@@ -112,6 +112,17 @@ static NSString *externalName(const unsigned char *bytes, int length) {
     return [NSString stringWithUTF8String:(const char *)bytes + 1];
 }
 
+// The data of a value of an attribute that allows external storage, as the column has it: with a byte before it, or
+// the name of the file holding it, or bare.
+- (NSData *)_dataOfExternalColumn:(const unsigned char *)bytes length:(int)length {
+    if (length > 0 && bytes[0] == 1)
+        return [NSData dataWithBytes:bytes + 1 length:length - 1];
+    NSString *name = externalName(bytes, length);
+    if (name != nil)
+        return [NSData dataWithContentsOfFile:[[self _externalDataDirectory] stringByAppendingPathComponent:name]];
+    return [NSData dataWithBytes:bytes length:length];
+}
+
 // Binds what the column has for a value that is not nil; NO for a value the attribute cannot take.
 - (BOOL)_bind:(id)value attribute:(NSAttributeDescription *)attribute statement:(sqlite3_stmt *)statement at:(int)index
      newFiles:(NSMutableArray *)newFiles
@@ -225,16 +236,11 @@ static NSString *externalName(const unsigned char *bytes, int length) {
     }
     const unsigned char *bytes = sqlite3_column_blob(statement, index);
     int length = sqlite3_column_bytes(statement, index);
+    if ([attribute attributeType] != NSTransformableAttributeType && [attribute allowsExternalBinaryDataStorage])
+        return [self _dataOfExternalColumn:bytes length:length];
     NSData *data = [NSData dataWithBytes:bytes length:length];
     if ([attribute attributeType] == NSTransformableAttributeType)
         return DarlingTransform(attribute, data, NO);
-    if ([attribute allowsExternalBinaryDataStorage] && length > 0) {
-        if (bytes[0] == 1)
-            return [NSData dataWithBytes:bytes + 1 length:length - 1];
-        NSString *name = externalName(bytes, length);
-        if (name != nil)
-            return [NSData dataWithContentsOfFile:[[self _externalDataDirectory] stringByAppendingPathComponent:name]];
-    }
     return data;
 }
 
