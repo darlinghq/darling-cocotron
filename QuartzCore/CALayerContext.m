@@ -124,12 +124,15 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     return self;
 }
 
-// The window system blends what the context draws with what is below, unless the root layer says that nothing shows
-// through. The surface of a context is opaque by default, but only some EGL drivers can enforce that
+// The window system blends what the context draws with what is below, unless the root layer is sure to fill the
+// surface. -isOpaque alone does not say so: such a layer may draw nothing (yet), and macOS then shows what is below.
+// The surface of a context is opaque by default, but only some EGL drivers can enforce that
 // (EGL_EXT_present_opaque): with them the parts that no layer draws were black.
-// Test: tests/quartzcore-layer-context-opacity.m
+// Tests: tests/quartzcore-layer-context-opacity.m, tests/appkit-layer-backed-transparency.m
 - (void) _updateSurfaceOpacity: (CALayer *) root {
-    GLint wanted = [root isOpaque] && [root opacity] >= 1 && [root cornerRadius] == 0 && [root mask] == nil;
+    CGColorRef background = [root backgroundColor];
+    GLint wanted = [root isOpaque] && background != NULL && CGColorGetAlpha(background) >= 1 && ![root isHidden] &&
+                   [root opacity] >= 1 && [root cornerRadius] == 0 && [root mask] == nil;
     GLint opacity = -1;
     CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opacity);
     if (opacity != wanted)
