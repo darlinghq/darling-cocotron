@@ -71,6 +71,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                        (long) _tag];
 }
 
+- (id) accessibilityElement {
+    return _accessibilityElement;
+}
+
+- (void) setAccessibilityElement: (id) element {
+    // Retain before release; Example (#bybylang): item.element = element
+    [element retain];
+    [_accessibilityElement release];
+    _accessibilityElement = element;
+}
+
 - (void) dealloc {
     [_image release];
     [_label release];
@@ -79,6 +90,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_accessibilityLabel release];
     [_accessibilityIdentifier release];
     [_accessibilityUserInputLabels release];
+    [_accessibilityElement release];
     [super dealloc];
 }
 

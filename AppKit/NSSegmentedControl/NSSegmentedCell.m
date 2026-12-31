@@ -28,9 +28,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSegmentedCell.h>
+#import <AppKit/NSAccessibility.h>
+#import <AppKit/NSAccessibilityElement.h>
 
 @interface NSSegmentedCell (Private)
 - (void) _recomputeSegmentWidths;
+- (void) _updateAccessibilityLabelForSegment: (NSInteger) segment;
 @end
 
 @implementation NSSegmentedCell
@@ -232,6 +235,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 
 - (void) setLabel: (NSString *) label forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setLabel: label];
+    [self _updateAccessibilityLabelForSegment: segment];
     [self _recomputeSegmentWidths];
 }
 
@@ -252,6 +256,43 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 // crashes for it); the older behaviour is followed.
 - (void) setAccessibilityLabel: (NSString *) label forSegment: (NSInteger) segment {
     [[_segments objectAtIndex: segment] setAccessibilityLabel: label];
+    [self _updateAccessibilityLabelForSegment: segment];
+}
+
+- (void) _updateAccessibilityLabelForSegment: (NSInteger) segment {
+    NSSegmentItem *item = [_segments objectAtIndex: segment];
+    NSString *label = [item accessibilityLabel];
+    [[item accessibilityElement] setAccessibilityLabel: label != nil ? label : [item label]];
+}
+
+// One element for each segment, which assistive code (Xcode among it) walks and annotates. The element is kept with the
+// segment so that what is set on it stays. The roles follow the tracking mode: inferred, not verified on macOS.
+- (NSArray *) accessibilityChildren {
+    NSInteger count = [self segmentCount];
+    NSMutableArray *children = [NSMutableArray arrayWithCapacity: count];
+    NSView *view = [self controlView];
+    NSString *role = NSAccessibilityRadioButtonRole;
+    if (_trackingMode == NSSegmentSwitchTrackingSelectAny)
+        role = NSAccessibilityCheckBoxRole;
+    else if (_trackingMode == NSSegmentSwitchTrackingMomentary)
+        role = NSAccessibilityButtonRole;
+
+    // Visit every segment in order; Example (#bybylang): for i in 0..<count: children.add(element(i))
+    for (NSInteger i = 0; i < count; i++) {
+        NSSegmentItem *item = [_segments objectAtIndex: i];
+        NSAccessibilityElement *element = [item accessibilityElement];
+        if (element == nil) {
+            element = [[[NSAccessibilityElement alloc] init] autorelease];
+            [element setAccessibilityParent: self];
+            [item setAccessibilityElement: element];
+            [self _updateAccessibilityLabelForSegment: i];
+        }
+        [element setAccessibilityRole: role];
+        if (view != nil)
+            [element setAccessibilityFrameInParentSpace: [self rectForSegment: i inFrame: [view bounds]]];
+        [children addObject: element];
+    }
+    return children;
 }
 
 - (NSString *) accessibilityLabelForSegment: (NSInteger) segment {
