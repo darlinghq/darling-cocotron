@@ -2507,6 +2507,17 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         width = WaylandFullscreenRound(keep.width);
         height = WaylandFullscreenRound(keep.height);
     }
+    // The size the user drags a floating window to is a proposal: xdg-shell lets the client commit another one,
+    // so the window's aspect ratio and its delegate get to adjust it (see -platformWindow:frameSizeWillChange:).
+    if (_pendingResizing && _configured && _popupParent == nil && !_pendingFullscreen && !_pendingMaximized &&
+        !_pendingTiled && (_styleMask & NSWindowStyleMaskResizable) && width > 0 && height > 0)
+    {
+        NSSize adjusted = [_delegate platformWindow: self frameSizeWillChange: NSMakeSize(width, height)];
+        if (adjusted.width >= 1 && adjusted.height >= 1) {
+            width = (int32_t) floor(adjusted.width + 0.5);
+            height = (int32_t) floor(adjusted.height + 0.5);
+        }
+    }
     BOOL firstConfigure = !_configured;
     _configured = YES;
     if (firstConfigure) {

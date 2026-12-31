@@ -6532,8 +6532,26 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 - (NSSize) platformWindow: (CGWindow *) window
         frameSizeWillChange: (NSSize) size
 {
-    // The aspect ratios, resize increments and size limits are not applied to a user's resize here yet, and no
-    // backend asks.
+    // A window with a fixed aspect ratio keeps it while the user resizes it; a content ratio applies to the
+    // content area, so the frame's border (title bar, frame) is taken out first. The resize increments and size
+    // limits are not applied here yet. Which dimension the user was changing is not known here, so the width
+    // decides and the height follows.
+    NSSize ratio = NS_EXTRA(NSWindow, self)->_contentAspectRatio;
+    BOOL contentRatio = ratio.width > 0 && ratio.height > 0;
+    if (!contentRatio)
+        ratio = NS_EXTRA(NSWindow, self)->_aspectRatio;
+    if (ratio.width > 0 && ratio.height > 0) {
+        NSSize border = NSZeroSize;
+        if (contentRatio) {
+            NSRect probe = NSMakeRect(0, 0, 100, 100);
+            NSRect content = [self contentRectForFrameRect: probe];
+            border = NSMakeSize(100 - content.size.width, 100 - content.size.height);
+        }
+        CGFloat width = size.width - border.width;
+        if (width > 0)
+            size = NSMakeSize(size.width, floor(width * ratio.height / ratio.width + 0.5) + border.height);
+    }
+
     id<NSWindowDelegate> delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(windowWillResize:toSize:)])
         size = [delegate windowWillResize: self toSize: size];
