@@ -24,6 +24,7 @@
 #import "CARetire.h"
 #import <Foundation/NSAutoreleasePool.h>
 #import "CALayerInternal.h"
+#import "CABackdropLayer.h"
 #import <QuartzCore/CALayer.h>
 #import <math.h>
 
@@ -249,6 +250,15 @@ static __thread struct {
     }
 
     CGColorRef background = [self backgroundColor];
+    if ([self isKindOfClass: [CABackdropLayer class]]) {
+        // A CGContext capture has only the material's fallback color. A
+        // full-surface decoration may already have that color on its parent.
+        CABackdropLayer *backdrop = (CABackdropLayer *) self;
+        if ([backdrop _darlingReplacesSuperlayerBackground])
+            background = NULL;
+        else if ([backdrop _darlingBlurRadius] > 0 && backdrop.darlingFallbackColor != NULL)
+            background = backdrop.darlingFallbackColor;
+    }
     if (background != NULL) {
         CGContextSaveGState(context);
         CGContextSetFillColorWithColor(context, background);
