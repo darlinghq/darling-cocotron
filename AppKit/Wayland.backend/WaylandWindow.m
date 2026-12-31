@@ -2619,6 +2619,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         if (_popupParent == nil)
             frame.origin.y += frame.size.height - height;
         frame.size = NSMakeSize(width, height);
+        // Nothing is shown from the new backing before the window has drawn it (see -configureReportDeferred:).
+        [_cgsWindow toplevelConfigureApplying];
         [self invalidateContextWithNewSize: frame.size];
         _frame = frame;
         _appSizeUncommitted = NO;

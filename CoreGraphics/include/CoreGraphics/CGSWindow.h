@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2026 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -542,6 +543,9 @@ typedef struct {
 // The UI layer has applied what the window system said in the last kCGSToplevelEventConfigured (rebuilt the backing for the
 // size it chose): the window may show the backing again. Until then, and after each showing, it holds the backing back.
 -(void) toplevelConfigureApplied;
+// The UI layer is about to rebuild the backing for a configure: the window holds it back again, also when a
+// -toplevelConfigureApplied for an earlier one came after this one arrived.
+-(void) toplevelConfigureApplying;
 // Sends the state the UI layer changed while the window shows content (its decorations, its icon) to the window system,
 // which applies it with the next frame (Wayland: a commit without a new buffer). Does nothing before the window is
 // configured.
