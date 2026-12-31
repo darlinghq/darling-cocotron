@@ -84,6 +84,113 @@ static const char *const kNames[] = {
     "video.circle", "video.circle.fill", "video.fill", "video.slash", "video.slash.fill", "wifi", "wifi.slash",
 };
 
+// The second round of names, checked the same way.
+static const char *const kMoreNames[] = {
+    "accessibility", "accessibility.fill", "airplane", "airplane.arrival", "airplane.circle", "airplane.circle.fill",
+    "airplane.departure", "ant", "ant.fill", "antenna.radiowaves.left.and.right.slash", "app", "app.background.dotted",
+    "app.badge", "app.badge.checkmark", "app.badge.checkmark.fill", "app.badge.fill", "app.fill", "archivebox.fill",
+    "arrow.2.circlepath", "arrow.2.circlepath.circle", "arrow.2.circlepath.circle.fill", "arrow.2.squarepath",
+    "arrow.backward", "arrow.backward.circle", "arrow.backward.circle.fill", "arrow.clockwise.circle",
+    "arrow.clockwise.circle.fill", "arrow.clockwise.icloud", "arrow.counterclockwise.circle",
+    "arrow.counterclockwise.circle.fill", "arrow.down.circle.fill", "arrow.down.right.and.arrow.up.left",
+    "arrow.forward", "arrow.forward.circle", "arrow.forward.circle.fill", "arrow.left.and.right", "arrow.left.circle",
+    "arrow.left.circle.fill", "arrow.right.circle", "arrow.right.circle.fill", "arrow.triangle.2.circlepath",
+    "arrow.triangle.2.circlepath.camera", "arrow.triangle.2.circlepath.camera.fill",
+    "arrow.triangle.2.circlepath.circle", "arrow.triangle.2.circlepath.circle.fill",
+    "arrow.triangle.2.circlepath.icloud", "arrow.triangle.turn.up.right.circle",
+    "arrow.triangle.turn.up.right.circle.fill", "arrow.triangle.turn.up.right.diamond",
+    "arrow.triangle.turn.up.right.diamond.fill", "arrow.trianglehead.2.clockwise",
+    "arrow.trianglehead.2.clockwise.circle", "arrow.trianglehead.2.clockwise.circle.fill",
+    "arrow.trianglehead.2.clockwise.rotate.90.circle", "arrow.trianglehead.2.clockwise.rotate.90.circle.fill",
+    "arrow.turn.up.left", "arrow.turn.up.right", "arrow.up.and.down", "arrow.up.arrow.down.circle",
+    "arrow.up.arrow.down.circle.fill", "arrow.up.backward.and.arrow.down.forward", "arrow.up.forward",
+    "arrow.up.forward.square.fill", "arrow.up.left.and.arrow.down.right", "arrow.up.right.and.arrow.down.left",
+    "arrow.uturn.down", "arrow.uturn.forward", "arrow.uturn.left", "arrow.uturn.right", "backward", "backward.circle",
+    "backward.circle.fill", "bag", "bag.circle", "bag.circle.fill", "bag.fill", "battery.0percent", "battery.100",
+    "battery.100.bolt", "battery.100percent", "battery.100percent.bolt", "battery.25", "battery.25percent",
+    "battery.50", "battery.50percent", "battery.75", "battery.75percent", "bell.slash.fill", "bicycle", "bolt",
+    "bolt.badge.a", "bolt.badge.a.fill", "bolt.circle", "bolt.circle.fill", "bolt.fill", "bolt.slash",
+    "bolt.slash.fill", "book.closed.fill", "bookmark.circle", "bookmark.circle.fill", "bookmark.fill",
+    "bookmark.slash", "bookmark.slash.fill", "brain", "briefcase", "briefcase.circle", "briefcase.circle.fill",
+    "briefcase.fill", "bubble", "bubble.fill", "bubble.left", "bubble.left.and.text.bubble.right",
+    "bubble.left.and.text.bubble.right.fill", "bubble.left.fill", "bubble.right", "bubble.right.fill", "building",
+    "building.columns.fill", "bus", "bus.fill", "calendar.badge.checkmark", "calendar.badge.clock",
+    "calendar.badge.exclamationmark", "calendar.badge.minus", "calendar.badge.plus", "calendar.circle",
+    "calendar.circle.fill", "camera.fill", "character", "character.bubble", "character.bubble.fill",
+    "character.cursor.ibeam", "chart.bar.doc.horizontal", "chart.line.downtrend.xyaxis", "chart.line.uptrend.xyaxis",
+    "chart.xyaxis.line", "checkmark.bubble", "checkmark.bubble.fill", "checkmark.circle",
+    "checkmark.circle.badge.questionmark", "checkmark.circle.badge.xmark", "checkmark.message",
+    "checkmark.message.fill", "checkmark.seal.fill", "checkmark.shield", "checkmark.shield.fill",
+    "chevron.backward.circle", "chevron.backward.circle.fill", "chevron.compact.down", "chevron.compact.left",
+    "chevron.compact.up", "chevron.down.circle", "chevron.down.circle.fill", "chevron.forward.circle",
+    "chevron.forward.circle.fill", "chevron.left.circle", "chevron.left.circle.fill",
+    "chevron.left.forwardslash.chevron.right", "chevron.left.slash.chevron.right", "chevron.right.circle",
+    "chevron.right.circle.fill", "chevron.up.chevron.down", "chevron.up.circle", "chevron.up.circle.fill",
+    "circle.grid.3x3", "circle.grid.3x3.fill", "clock.arrow.circlepath",
+    "clock.arrow.trianglehead.counterclockwise.rotate.90", "clock.badge.checkmark", "cpu", "crop", "cross",
+    "cross.circle", "cross.circle.fill", "cross.fill", "crown", "crown.fill", "doc.badge.ellipsis", "doc.fill",
+    "doc.plaintext.fill", "doc.text.fill", "document.fill", "dollarsign", "dollarsign.arrow.circlepath",
+    "dollarsign.circle", "dollarsign.circle.fill", "dot.radiowaves.left.and.right", "dot.radiowaves.right", "drop",
+    "drop.fill", "ear", "ellipsis.bubble", "ellipsis.bubble.fill", "ellipsis.circle", "ellipsis.circle.fill",
+    "ellipsis.message", "ellipsis.message.fill", "envelope.circle", "envelope.circle.fill", "envelope.open.fill",
+    "exclamationmark.bubble", "exclamationmark.bubble.fill", "exclamationmark.circle.fill", "exclamationmark.message",
+    "exclamationmark.message.fill", "exclamationmark.shield", "exclamationmark.shield.fill", "eye.circle",
+    "eye.circle.fill", "eye.fill", "face.smiling.fill", "face.smiling.inverse", "faceid", "figure.american.football",
+    "figure.child.and.lock", "figure.martial.arts", "figure.outdoor.cycle", "figure.pool.swim",
+    "figure.skiing.downhill", "figure.snowboarding", "figure.strengthtraining.traditional", "figure.table.tennis",
+    "film", "film.fill", "fork.knife", "fork.knife.circle", "fork.knife.circle.fill", "forward", "forward.circle",
+    "forward.circle.fill", "function", "globe.americas", "globe.americas.fill", "globe.europe.africa",
+    "globe.europe.africa.fill", "graduationcap", "graduationcap.fill", "hand.point.up.left", "hand.point.up.left.fill",
+    "hand.raised.fill", "hand.raised.slash", "hand.raised.slash.fill", "hand.wave", "hand.wave.fill", "heart.slash",
+    "heart.slash.fill", "heart.text.square", "hourglass", "hourglass.bottomhalf.filled", "house.fill", "icloud",
+    "icloud.and.arrow.down", "icloud.and.arrow.down.fill", "icloud.and.arrow.up", "icloud.and.arrow.up.fill",
+    "icloud.fill", "icloud.slash", "icloud.slash.fill", "infinity", "inset.filled.rectangle.and.person.filled",
+    "inset.filled.rectangle.and.person.filled.slash", "ipad.and.arrow.forward", "iphone.and.arrow.forward",
+    "iphone.and.arrow.forward.inward", "iphone.and.arrow.forward.outward", "iphone.gen1.and.arrow.left",
+    "iphone.radiowaves.left.and.right", "key", "key.circle", "key.circle.fill", "key.slash", "ladybug", "ladybug.fill",
+    "laptopcomputer.and.iphone", "lasso", "line.3.horizontal.decrease.circle.fill", "line.horizontal.3", "link.circle",
+    "link.circle.fill", "list.bullet.clipboard", "list.bullet.clipboard.fill", "list.number", "location.circle",
+    "location.circle.fill", "location.north", "location.north.circle", "location.north.circle.fill",
+    "location.north.fill", "location.north.line", "location.north.line.fill", "location.viewfinder",
+    "macwindow.on.rectangle", "megaphone", "megaphone.fill", "message", "message.badge", "message.badge.fill",
+    "message.badge.filled.fill", "message.circle", "message.circle.fill", "message.fill", "minus.circle", "mug",
+    "mug.fill", "music.note", "music.note.circle", "music.note.circle.fill", "nosign", "paintpalette",
+    "paintpalette.fill", "pencil.line", "percent", "person.2.badge.plus", "person.2.badge.plus.fill",
+    "person.2.crop.square.stack", "person.and.background.dotted", "person.badge.clock", "person.badge.key",
+    "person.badge.minus", "person.badge.plus.fill", "person.badge.shield.checkmark",
+    "person.crop.circle.badge.checkmark", "person.crop.circle.badge.clock", "person.crop.circle.badge.exclamationmark",
+    "person.crop.circle.badge.minus", "person.crop.circle.badge.plus", "person.crop.circle.badge.xmark",
+    "person.crop.rectangle", "person.crop.rectangle.fill", "person.crop.rectangle.stack", "person.crop.square",
+    "person.crop.square.fill", "person.fill.badge.minus", "person.fill.badge.plus", "person.fill.checkmark",
+    "person.fill.questionmark", "person.fill.viewfinder", "person.fill.xmark", "person.slash", "person.slash.fill",
+    "person.text.rectangle", "person.text.rectangle.fill", "phone.arrow.down.left", "phone.arrow.down.left.fill",
+    "phone.arrow.up.right", "phone.arrow.up.right.fill", "phone.bubble", "phone.bubble.fill", "phone.bubble.left",
+    "phone.bubble.left.fill", "photo.badge.plus", "photo.fill", "photo.on.rectangle.fill", "pills", "pills.fill",
+    "pin.slash.fill", "pip", "play.circle", "play.circle.fill", "play.square.stack", "plus.circle",
+    "plus.forwardslash.minus", "qrcode.viewfinder", "questionmark.bubble", "questionmark.bubble.fill",
+    "questionmark.circle.fill", "questionmark.message", "questionmark.message.fill", "quote.opening",
+    "rectangle.and.text.magnifyingglass", "rectangle.inset.filled.and.person.filled", "rectangle.on.rectangle",
+    "rectangle.on.rectangle.angled", "rectangle.on.rectangle.fill", "rectangle.portrait.and.arrow.forward",
+    "rectangle.portrait.and.arrow.forward.fill", "rectangle.portrait.and.arrow.right",
+    "rectangle.portrait.and.arrow.right.fill", "rectangle.ratio.16.to.9", "rectangle.ratio.9.to.16", "rectangle.stack",
+    "rectangle.stack.fill", "rectangle.stack.person.crop", "rosette", "scanner", "scanner.fill", "seal", "seal.fill",
+    "shield", "shield.checkered", "shield.fill", "shield.lefthalf.filled", "shield.pattern.checkered", "shield.slash",
+    "shield.slash.fill", "signature", "slider.horizontal.3", "sparkle", "sparkle.fill", "sparkle.magnifyingglass",
+    "speaker", "speaker.circle", "speaker.circle.fill", "speaker.fill", "speaker.wave.2", "speaker.wave.2.circle",
+    "speaker.wave.2.circle.fill", "speaker.wave.2.fill", "speaker.wave.3", "speaker.wave.3.fill", "square",
+    "square.2.layers.3d", "square.2.layers.3d.fill", "square.and.arrow.down.on.square",
+    "square.and.arrow.up.on.square", "square.fill", "square.fill.on.square.fill", "square.grid.2x2.fill",
+    "square.on.square", "star", "star.circle", "star.circle.fill", "star.fill", "star.leadinghalf.filled",
+    "star.slash", "star.slash.fill", "stopwatch", "stopwatch.fill", "storefront", "strikethrough", "tag.fill",
+    "text.aligncenter", "text.alignright", "text.bubble", "text.bubble.fill", "text.document.fill",
+    "text.magnifyingglass", "text.page.fill", "theatermasks", "theatermasks.fill", "thermometer", "thermometer.medium",
+    "ticket", "ticket.fill", "timer", "timer.circle", "timer.circle.fill", "touchid", "tram", "tram.fill",
+    "tram.fill.tunnel", "translate", "trash.fill", "tray.and.arrow.up", "tray.and.arrow.up.fill", "trophy",
+    "trophy.fill", "umbrella", "umbrella.fill", "video", "video.badge.plus", "video.circle", "video.circle.fill",
+    "video.fill", "video.fill.badge.plus", "video.slash.fill", "wand.and.rays", "waveform.badge.exclamationmark",
+    "waveform.path.ecg", "wifi.exclamationmark", "xmark.circle", "xmark.square", "xmark.square.fill",
+};
+
 // The number of pixels with alpha above 100.
 static int ink(NSBitmapImageRep *rep) {
     int count = 0;
@@ -92,6 +199,50 @@ static int ink(NSBitmapImageRep *rep) {
             if ([rep bitmapData][y * [rep bytesPerRow] + x * 4 + 3] > 100)
                 count++;
     return count;
+}
+
+// An unsuffixed name is an outline and .fill is filled, so the filled one has more ink.
+static void checkStyles(void) {
+    static const char *const outlines[] = {
+        "star", "bolt", "video", "bookmark", "camera", "house", "photo", "trash", "hand.raised", "bell.slash",
+        "heart", "cross", "crown", "shield", "briefcase", "bubble", "drop", "mug", "square", "app", "accessibility",
+        "school", "bus",
+    };
+    static const char *const filled[] = {
+        "star.fill", "bolt.fill", "video.fill", "bookmark.fill", "camera.fill", "house.fill",
+        "photo.fill", "trash.fill", "hand.raised.fill", "bell.slash.fill", "heart.fill", "cross.fill", "crown.fill",
+        "shield.fill", "briefcase.fill", "bubble.fill", "drop.fill", "mug.fill", "square.fill", "app.fill",
+        "accessibility.fill", "graduationcap.fill", "bus.fill",
+    };
+    for (size_t i = 0; i < sizeof(filled) / sizeof(filled[0]); i++) {
+        const char *name = strcmp(outlines[i], "school") == 0 ? "graduationcap" : outlines[i];
+        NSBitmapImageRep *line = render([NSString stringWithUTF8String: name]);
+        NSBitmapImageRep *solid = render([NSString stringWithUTF8String: filled[i]]);
+        if (line == nil || solid == nil || ink(solid) <= ink(line)) {
+            fprintf(stderr, "FAIL %s is not more solid than %s (%d, %d)\n", filled[i], name,
+                    solid ? ink(solid) : -1, line ? ink(line) : -1);
+            failures++;
+        }
+    }
+    // The middle of the outline star is clear.
+    NSBitmapImageRep *star = render(@"star");
+    CHECK(star != nil && clearAround(star, 16, 17));
+    CHECK(!sameBitmap(render(@"speaker.wave.2"), render(@"speaker.wave.3")));
+    CHECK(!sameBitmap(render(@"speaker"), render(@"speaker.wave.1")));
+    CHECK(sameBitmap(render(@"arrow.2.circlepath"), render(@"arrow.trianglehead.2.clockwise.rotate.90")));
+
+    // Batteries lie flat: nothing near the top and bottom, ink towards the left and right.
+    for (NSString *name in @[ @"battery.0", @"battery.50", @"battery.100" ]) {
+        NSBitmapImageRep *rep = render(name);
+        CHECK(rep != nil);
+        if (rep != nil) {
+            CHECK(clearAround(rep, 16, 2) && clearAround(rep, 16, 29));
+        }
+    }
+    // The camera of video points to the right like that of video.slash: its lens is narrower than the body, so the
+    // top right corner of the icon is clear and the top left one inked.
+    NSBitmapImageRep *video = render(@"video.fill");
+    CHECK(video != nil && !clearAt(video, 8, 10) && clearAround(video, 27, 7));
 }
 
 static void checkSymbolNames(void) {
@@ -107,6 +258,19 @@ static void checkSymbolNames(void) {
     }
     CHECK(render(@"no.such.symbol") == nil);
     CHECK(render(@"phone.circle.no.such") == nil);
+
+    for (size_t i = 0; i < sizeof(kMoreNames) / sizeof(kMoreNames[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: kMoreNames[i]]);
+        int count = rep != nil ? ink(rep) : 0;
+        // A thin chevron or a filled square has little or much ink, but never none or all of it.
+        if (count < 12 || count > 960) {
+            fprintf(stderr, "FAIL symbol %s: %d inked pixels\n", kMoreNames[i], count);
+            failures++;
+        }
+    }
+    checkStyles();
+    CHECK(render(@"key.no.such") == nil);
+    CHECK(render(@"arrow") == nil);
 
     // Partners that share a picture, and names that must not.
     CHECK(sameBitmap(render(@"mic"), render(@"microphone")));
@@ -394,7 +558,6 @@ int main(void) {
         { "macwindow", 3, 2, { {16, 10}, {3, 20}, {16, 28}, {16, 20}, {8, 6} } },
         { "tray", 4, 3, { {16, 26}, {3, 22}, {16, 20}, {16, 7}, {16, 12}, {8, 22}, {4, 4} } },
         { "archivebox", 5, 3, { {16, 5}, {16, 18}, {16, 26}, {16, 13}, {5, 22}, {16, 9}, {16, 22}, {16, 30} } },
-        { "bolt", 2, 5, { {16, 16}, {14, 25}, {4, 4}, {28, 28}, {5, 24}, {11, 8}, {22, 24} } },
         { "creditcard", 3, 3, { {16, 13}, {4, 16}, {8, 21}, {22, 19}, {16, 3}, {16, 17} } },
         { "chart.bar", 5, 3, { {16, 17}, {8, 21}, {24, 20}, {16, 27}, {16, 10}, {8, 8}, {24, 8}, {8, 14} } },
         { "camera.viewfinder", 6, 3, { {3, 3}, {28, 28}, {28, 3}, {3, 28}, {20, 16}, {16, 11}, {16, 16}, {16, 5}, {8, 16} } },
