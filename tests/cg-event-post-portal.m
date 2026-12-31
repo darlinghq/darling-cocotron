@@ -13,6 +13,7 @@
 //   many           posts thousands of movements to the window of another program: the memory in use does not grow
 //   window         that other program, which waits for a click
 //   warp 0|1       warps the pointer without and with the permission, over no window of this process and over one
+//   warpclick      warps the pointer within a window of its own, and at once clicks elsewhere or scrolls
 //   user           clicks in the window of another program, opens a window there, and the user clicks at the same place
 //   mouse          posts to a window of its own, allowed: each mouse event is seen once, as the keys are in "own"
 //   own            posts to a window of its own, allowed: each key is seen once at the event tap and in the application
@@ -214,6 +215,16 @@ static bool pointerIsAt(CGFloat x, CGFloat y) {
 	return there;
 }
 
+// Runs the block in another thread while this one waits, so that it cannot carry out anything for that one meanwhile.
+static void runInOtherThread(dispatch_block_t block) {
+	dispatch_semaphore_t done = dispatch_semaphore_create(0);
+	dispatch_async(dispatch_get_global_queue(0, 0), ^{
+		block();
+		dispatch_semaphore_signal(done);
+	});
+	CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+}
+
 static int compare(const void *a, const void *b) {
 	return *(const double *) a < *(const double *) b ? -1 : 1;
 }
@@ -399,6 +410,37 @@ int main(int argc, char **argv) {
 			run(0.5);
 			CHECK(pointerIsAt(210, 510));
 		}
+	} else if (strcmp(mode, "warpclick") == 0) {
+		openWindow();
+		CHECK(CGRequestPostEventAccess());
+		run(2);
+		for (int thread = 0; thread < 2; thread++) {
+			mouse(kCGEventMouseMoved, 200, 500, 0);
+			run(0.5);
+			forget();
+			dispatch_block_t warpAndClick = ^{
+				CHECK(CGWarpMouseCursorPosition(CGPointMake(220, 520)) == kCGErrorSuccess);
+				mouse(kCGEventLeftMouseDown, 600, 300, 0);
+				mouse(kCGEventLeftMouseUp, 600, 300, 0);
+			};
+			if (thread == 0)
+				warpAndClick();
+			else
+				runInOtherThread(warpAndClick);
+			run(0.5);
+			CHECK(pointerIsAt(600, 300));
+			// It is not a click in the window that the pointer was over.
+			CHECK(arrived[kCGEventLeftMouseDown] == 0 && arrived[kCGEventLeftMouseUp] == 0);
+		}
+		mouse(kCGEventMouseMoved, 200, 500, 0);
+		run(0.5);
+		// An event without a place of its own comes after the warp.
+		runInOtherThread(^{
+			CHECK(CGWarpMouseCursorPosition(CGPointMake(240, 540)) == kCGErrorSuccess);
+			scroll(kCGScrollEventUnitLine, 1, 0, -1, -1);
+		});
+		run(0.5);
+		CHECK(pointerIsAt(240, 540));
 	} else if (strcmp(mode, "mouse") == 0) {
 		openWindow();
 		CHECK(CGRequestPostEventAccess());

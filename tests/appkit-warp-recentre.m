@@ -13,6 +13,7 @@
 // Prints the measured values, then PASS/FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -162,6 +163,49 @@ int main(int argc, char **argv) {
         expect(totalX > 179 && totalX < 202 && fabs(totalY) < 2, "the loop saw the motion of the mouse, once");
         expect(fabs(at.x - center.x) < 1.5 && fabs(at.y - center.y) < 1.5, "the pointer rests at the centre");
         expect(abs(lastDX - 200) <= 2 && abs(lastDY) <= 2, "CGGetLastMouseDelta adds up to the motion");
+
+        // 3. two warps with no events read between them: the motion of the mouse between them counts, the way of a warp does not
+        CGWarpMouseCursorPosition(corner);
+        pump(0.6);
+        CGGetLastMouseDelta(&dx, &dy);
+        CGWarpMouseCursorPosition(center);
+        fprintf(stderr, "STEP 3\n");
+        usleep(800000);
+        CGWarpMouseCursorPosition(center);
+        pump(0.6);
+        CGGetLastMouseDelta(&dx, &dy);
+        fprintf(stderr, "two warps: CGGetLastMouseDelta (%d, %d)\n", dx, dy);
+        expect(abs(dx - 10) <= 1 && abs(dy) <= 1, "the deltas after two warps are the motion between them");
+
+        // 4. warps while another thread shows and hides a window, which takes the window system's events in that thread: the
+        // program must survive it
+        CGSConnectionID connection = CGSMainConnectionID();
+        CGSWindowID other = 0;
+        CGSRegionRef region = NULL;
+        CGRect rect = CGRectMake(900, 700, 60, 60);
+        CGSNewRegionWithRect(&rect, &region);
+        CGError made = CGSNewWindow(connection, 0, 0, 0, region, &other);
+        __block _Atomic BOOL stop = NO;
+        dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            while (!stop) {
+                CGSOrderWindow(connection, other, kCGSOrderAbove, 0);
+                CGSOrderWindow(connection, other, kCGSOrderOut, 0);
+            }
+            dispatch_semaphore_signal(stopped);
+        });
+        int warps = 0;
+        for (end = [NSDate dateWithTimeIntervalSinceNow: 5]; [end timeIntervalSinceNow] > 0; warps++) {
+            CGWarpMouseCursorPosition(CGPointMake(center.x + warps % 7, center.y));
+            if (warps % 5 == 0)
+                pump(0);
+        }
+        stop = YES;
+        // Whether the other thread comes back from its last call is not the subject here.
+        for (int i = 0; i < 20 && dispatch_semaphore_wait(stopped, DISPATCH_TIME_NOW) != 0; i++)
+            pump(0.1);
+        fprintf(stderr, "%d warps while another thread orders a window\n", warps);
+        expect(made == kCGErrorSuccess && warps > 0, "the program survives warps while another thread orders a window");
 
         if (failures)
             fprintf(stderr, "FAILED %d\n", failures);
