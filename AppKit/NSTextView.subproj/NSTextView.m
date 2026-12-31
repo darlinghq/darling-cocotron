@@ -64,6 +64,8 @@
 #import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSOldSelectedCharacterRange = @"NSOldSelectedCharacterRange";
+NSString *const NSAllRomanInputSourcesLocaleIdentifier =
+        @"NSAllRomanInputSourcesLocaleIdentifier";
 NSString *const NSTouchBarItemIdentifierTextStyle =
         @"NSTouchBarItemIdentifierTextStyle";
 NSString *const NSTouchBarItemIdentifierTextAlignment =
