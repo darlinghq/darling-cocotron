@@ -2852,6 +2852,7 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
     g.tickTop = tickTop[v][tickMarks][z];
     g.tickLength = z == 0 ? 4 : 3;
     g.tickWidth = 1;
+    g.fillsWithTickMarks = NO;
     return g;
 }
 

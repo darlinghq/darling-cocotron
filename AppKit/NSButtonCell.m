@@ -1783,6 +1783,13 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
         // drawn above when bordered
         break;
 
+    case NSSmallSquareBezelStyle:
+        if ([self isBordered] && [[controlView graphicsStyle] drawSquareButtonBezelInRect: frame
+                                                                                  pressed: [self _aquaBezelPressed]
+                                                                                       on: [self _aquaBezelOn]
+                                                                                  enabled: [self isEnabled]])
+            break;
+        // otherwise the style draws it as a push button
     default: {
         // The graphics style draws its images for a view that is not flipped; in a flipped view they
         // are mirrored about the frame so that they come out the right way up.

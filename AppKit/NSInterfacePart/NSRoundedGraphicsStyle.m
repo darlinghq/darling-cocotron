@@ -24,7 +24,9 @@
 /* QUIRK: how the controls look on macOS 27 is not documented. Evidence, for everything below that says "macOS 27":
    renders of the stock controls on macOS 27.0.1 at 2x, in the light and the dark appearance, that others have
    published (the reference pictures of the open source project iamcgn/swiftui-web), measured pixel by pixel
-   (tier 2). They have a transparent background, so the colours below are the inks themselves and not the result on
+   (tier 2). What says "macOS 27.3" is a black-box observation of the stock NSButton, NSSlider and other controls there
+   (tier 2), drawn with -cacheDisplayInRect:toBitmapImageRep: in a window that is not the key window.
+   The published pictures have a transparent background, so the colours below are the inks themselves and not the result on
    some window. An ink is black in the light and white in the dark appearance; its level is an alpha of 255. What
    those pictures do not show is marked GUESS. */
 static NSColor *NSAquaInk(CGFloat level) {
@@ -36,6 +38,7 @@ enum {
     NSAquaDisabledFillLevel = 10,
     NSAquaSelectedFillLevel = 50, // GUESS: also a pressed control
     NSAquaTrackLevel = 25,        // the track of a switch, an empty check box, a level indicator
+    NSAquaInactiveOnLevel = 36,   // a switch or a check box that is on, in a window that is not the key window
     NSAquaTextLevel = 216,        // titles and glyphs
     NSAquaDisabledTextLevel = 73,
 };
@@ -310,6 +313,10 @@ static void NSRoundedDrawIndicator(NSImage *image, NSRect rect, CGFloat opacity)
     // GUESS: use the stepper's shading for the inset button and a single
     // down chevron. Test: test_combo_box_button in appkit-rounded-small-controls.m.
     NSRect body = NSInsetRect(rect, 3, 3);
+
+    // the button of a disabled combo box is dimmed (macOS 27.3)
+    if ([_view isKindOfClass: [NSControl class]] && ![(NSControl *) _view isEnabled])
+        enabled = NO;
     if (NSWidth(body) < 4 || NSHeight(body) < 4)
         return;
 
@@ -481,7 +488,8 @@ static NSBezierPath *textFieldBezelPath(NSRect rect, CGFloat inset) {
 @implementation NSRoundedGraphicsStyle (NSToggle)
 
 // macOS 27: flat rounded check box / circle radio button in translucent ink when off and accent colour when on or mixed
-// (same in an inactive window), with white marks (disabled ink when disabled). Compact sizes remain 14, 12, 10 (check box)
+// (macOS 27.3: an ink of 36 with a mark in an ink of 222 in a window that is not the key window), with white marks (disabled
+// ink when disabled). Compact sizes remain 14, 12, 10 (check box)
 // and 16, 14, 10 (radio). Test: appkit-rounded-button.m
 
 static NSBezierPath *NSAquaToggleBoxPath(NSRect box, BOOL radio) {
@@ -498,8 +506,10 @@ static void NSRoundedDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL h
     // a disabled button shows no pressed look
     BOOL pressed = highlighted && enabled;
 
-    if (marked && enabled)
+    if (marked && enabled && active)
         [NSAquaToggleAccent(pressed) setFill];
+    else if (marked && enabled)
+        [NSAquaInk(pressed ? NSAquaSelectedFillLevel : NSAquaInactiveOnLevel) setFill];
     else if (enabled)
         [NSAquaInk(pressed ? NSAquaSelectedFillLevel : NSAquaTrackLevel) setFill];
     else
@@ -508,7 +518,7 @@ static void NSRoundedDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL h
     if (!marked)
         return;
 
-    NSColor *mark = enabled ? [NSColor whiteColor] : NSAquaInk(NSAquaDisabledTextLevel);
+    NSColor *mark = !enabled ? NSAquaInk(NSAquaDisabledTextLevel) : (active ? [NSColor whiteColor] : NSAquaInk(222));
     NSBezierPath *path = [NSBezierPath bezierPath];
 
     if (state == NSMixedState) {
@@ -546,7 +556,7 @@ static unsigned NSRoundedToggleVariant(void) {
                      active: (BOOL) active
                 controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggleWith(NSRoundedDrawToggle, NSRoundedToggleVariant(), rect, NO, state, highlighted, enabled, YES, controlSize);
+    NSAquaDrawToggleWith(NSRoundedDrawToggle, NSRoundedToggleVariant(), rect, NO, state, highlighted, enabled, active, controlSize);
 }
 
 - (void) drawRadioButtonInRect: (NSRect) rect
@@ -556,7 +566,7 @@ static unsigned NSRoundedToggleVariant(void) {
                         active: (BOOL) active
                    controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggleWith(NSRoundedDrawToggle, NSRoundedToggleVariant(), rect, YES, state, highlighted, enabled, YES, controlSize);
+    NSAquaDrawToggleWith(NSRoundedDrawToggle, NSRoundedToggleVariant(), rect, YES, state, highlighted, enabled, active, controlSize);
 }
 
 - (NSBezierPath *) toggleBoxPathInRect: (NSRect) rect radio: (BOOL) radio controlSize: (NSControlSize) controlSize {
@@ -575,7 +585,7 @@ static unsigned NSRoundedToggleVariant(void) {
     if (on)
         knob.origin.x = NSMaxX(track) - inset - NSWidth(knob);
     [(on && active ? NSAquaMixInk([NSColor controlAccentColor], 0, strength)
-                   : NSAquaInk((on ? 36 : NSAquaTrackLevel) * strength)) setFill];
+                   : NSAquaInk((on ? NSAquaInactiveOnLevel : NSAquaTrackLevel) * strength)) setFill];
     [NSAquaRoundedPath(track, height / 2) fill];
     [NSGraphicsContext saveGraphicsState];
     // a disabled knob is translucent: only its own colour shows over the track
@@ -590,7 +600,7 @@ static unsigned NSRoundedToggleVariant(void) {
 // macOS 27: a push button is a flat rounded rectangle without an outline or a shadow. A plain one is an ink of 20 (10 when
 // disabled); a prominent one, the default button of the active window and a button that is on, has the accent colour, or
 // its own bezel colour, and a white title; disabled that colour is at 69% (176 of 255). The large control sizes are
-// capsules. GUESS: pressed, the ink is 50 and a colour is 20% closer to the ink, as WebKit draws it on macOS.
+// capsules. macOS 27.3: no button has a colour in a window that is not the key window, one that is on is an ink of 32. GUESS: pressed, the ink is 50 and a colour is 20% closer to the ink, as WebKit draws it on macOS.
 // Test: appkit-rounded-button.m
 - (void) drawPushButtonInRect: (NSRect) rect
                     defaulted: (BOOL) defaulted
@@ -601,16 +611,16 @@ static unsigned NSRoundedToggleVariant(void) {
                    bezelColor: (NSColor *) color
                   controlSize: (NSControlSize) controlSize
 {
-    BOOL prominent = (defaulted && active) || on;
     BOOL capsule = controlSize == NSControlSizeLarge || controlSize == NSControlSizeExtraLarge;
 
     if (NSWidth(rect) < 2 || NSHeight(rect) < 4)
         return;
     pressed = pressed && enabled;
-    if (prominent || color != nil)
+    if (active && (defaulted || on || color != nil))
         [NSAquaMixInk(color != nil ? color : [NSColor controlAccentColor], pressed ? 0.2 : 0, enabled ? 1 : 176 / 255.0) setFill];
     else
-        [NSAquaInk(!enabled ? NSAquaDisabledFillLevel : (pressed ? NSAquaSelectedFillLevel : NSAquaFillLevel)) setFill];
+        [NSAquaInk(!enabled ? NSAquaDisabledFillLevel
+                            : (pressed ? NSAquaSelectedFillLevel : (on ? 32 : NSAquaFillLevel))) setFill];
     [NSAquaRoundedPath(rect, capsule ? NSHeight(rect) / 2 : NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
@@ -656,7 +666,8 @@ static NSColor *buttonInkForTint(NSColor *tint) {
 
 // The colour of what is drawn on the bezel of a rounded push button that is filled with a colour, nil for a plain one.
 static NSColor *filledButtonInk(NSButtonCell *cell, NSView *view) {
-    if (![cell isBordered] || [cell bezelStyle] != NSRoundedBezelStyle || [cell isKindOfClass: [NSPopUpButtonCell class]])
+    if (![cell isBordered] || [cell bezelStyle] != NSRoundedBezelStyle || [cell isKindOfClass: [NSPopUpButtonCell class]] ||
+        ![[view window] isKeyWindow])
         return nil;
 
     NSColor *color = [cell _roundedButtonBezelColorInView: view];
@@ -665,7 +676,7 @@ static NSColor *filledButtonInk(NSButtonCell *cell, NSView *view) {
 
         return buttonInkForTint(NSAquaMixInk(color, pressed ? 0.2 : 0, [cell isEnabled] ? 1 : 176 / 255.0));
     }
-    if (([[view window] defaultButtonCell] == cell && [[view window] isKeyWindow]) || [cell _aquaBezelOn])
+    if ([[view window] defaultButtonCell] == cell || [cell _aquaBezelOn])
         return [NSColor whiteColor];
     return nil;
 }
@@ -850,7 +861,7 @@ static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, N
 @implementation NSRoundedGraphicsStyle (NSSlider)
 
 // macOS 27: the track of a slider is 6 points thick with round ends, an ink of 25, and the accent colour from the minimum to
-// the knob, an ink of 37 when it is disabled; that colour stays in a window that is not active. The knob is a white capsule,
+// the knob, an ink of 37 when it is disabled (macOS 27.3: 58 in a window that is not the key window). The knob is a white capsule,
 // 20 points along the slider and 16 across it, also in a disabled slider; tick marks are dots of 2 points in an ink of 52.
 // Test: appkit-rounded-slider.m, test_quirk_slider_* in tests/appkit-rounded-small-controls.m
 - (void) drawAquaSliderTrackInRect: (NSRect) rect fillRect: (NSRect) fillRect enabled: (BOOL) enabled active: (BOOL) active {
@@ -872,7 +883,7 @@ static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, N
     [NSGraphicsContext restoreGraphicsState];
     [NSGraphicsContext saveGraphicsState];
     [NSBezierPath clipRect: fillRect];
-    [(enabled ? NSAquaToggleAccent(NO) : NSAquaInk(37)) setFill];
+    [(enabled ? (active ? NSAquaToggleAccent(NO) : NSAquaInk(58)) : NSAquaInk(37)) setFill];
     [NSAquaRoundedPath(rect, radius) fill];
     [NSGraphicsContext restoreGraphicsState];
 }
@@ -906,6 +917,8 @@ static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, N
     g.tickTop = tickTop[v][tickMarks][z];
     g.tickLength = 2;
     g.tickWidth = 2;
+    // macOS 27.3. Test: appkit-rounded-slider.m
+    g.fillsWithTickMarks = YES;
     return g;
 }
 

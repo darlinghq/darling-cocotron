@@ -445,7 +445,7 @@ typedef struct {
     NSRect track = [self _trackRect];
     NSRect fill = NSZeroRect;
 
-    if (_numberOfTickMarks <= 0 && [self sliderType] == NSSliderTypeLinear) {
+    if ((_numberOfTickMarks <= 0 || [self _aquaGeometry].look.fillsWithTickMarks) && [self sliderType] == NSSliderTypeLinear) {
         // the blue part runs from the minimum to the middle of the knob
         NSRect body = [self _knobBodyRect];
 

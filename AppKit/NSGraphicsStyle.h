@@ -400,7 +400,7 @@ typedef struct _Margins {
 - (CGFloat) roundedPushBezelHeightForControlSize: (NSControlSize) controlSize;
 /* The outline of the bezel that fills rect, for the keyboard focus ring. */
 - (NSBezierPath *) pushButtonFocusRingPathInRect: (NSRect) rect flipped: (BOOL) flipped controlSize: (NSControlSize) controlSize;
-/* The bezel of a square or shadowless square button; NO, and nothing is drawn, when the cell draws it itself. */
+/* The bezel of a square, small square or shadowless square button; NO, and nothing is drawn, when the cell draws it itself. */
 - (BOOL) drawSquareButtonBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on enabled: (BOOL) enabled;
 /* The arrows of a pop-up button without a rounded or textured bezel, near the right edge of rect in an unflipped
    coordinate system; NO, and nothing is drawn, when the cell shows its arrow image. */
@@ -463,6 +463,7 @@ typedef struct {
     CGFloat trackThickness;
     CGFloat knobTop, trackTop, tickTop, tickLength; // offsets across, from the top (left for a vertical slider)
     CGFloat tickWidth;      // along the slider
+    BOOL fillsWithTickMarks; // whether the track of a slider with tick marks shows the value, too
 } NSAquaSliderGeometry;
 
 @interface NSGraphicsStyle (NSSliderLook)

@@ -2,7 +2,7 @@
 //
 // Check boxes and radio buttons look like the macOS 27 ones in both light and dark appearances: a flat
 // translucent ink box when off (black in light, white in dark), the accent colour with a white mark when
-// on or mixed (also in an inactive window), and translucent ink when disabled. Rounded push button checks
+// on or mixed (an ink in an inactive window), and translucent ink when disabled. Rounded push button checks
 // below continue to test the current rounded push button behaviour.
 // Expected values come from the public macOS 27.0.1 renders referenced in NSGraphicsStyle.m (NSButtonAqua).
 #import <AppKit/AppKit.h>
@@ -303,11 +303,11 @@ int main(void)
                 }
             CHECK(disabledMark >= 4);
 
-            // macOS 27 keeps the accent colour on an on-state check box in an inactive window
+            // without the accent colour in a window that is not the key window (macOS 27.3)
             gActive = NO;
             rep = renderIn(inactiveWindow, NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, NO, YES);
             rgba(rep, 4, 4, c);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
+            CHECK(abs(c[0] - (dark ? 255 : 0)) <= 8 && abs(c[2] - c[0]) <= 4 && abs(c[3] - 36) <= 6);
             gActive = YES;
         }
         [window setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
@@ -437,6 +437,11 @@ int main(void)
             pushRows(rep, 10, &top, &bottom);
             rgba(rep, 10, top + 5, c);
             CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
+            // one that is on has a stronger ink there, no accent colour (macOS 27.3)
+            rep = renderPushState(NO, NO, YES, YES);
+            pushRows(rep, 10, &top, &bottom);
+            rgba(rep, 10, top + 5, c);
+            CHECK(abs(c[0] - ink) <= 5 && abs(c[3] - 32) <= 4);
             window = saved;
             gActive = YES;
         }

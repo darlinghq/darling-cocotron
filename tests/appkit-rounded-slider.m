@@ -1,7 +1,7 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // A slider without tick marks looks like the macOS 27 one in both light and dark appearances: a 6 point capsule
-// track, accent-coloured up to the knob (including in an inactive window) and translucent ink 25/255 after it,
+// track, accent-coloured up to the knob (an ink of 58 in an inactive window) and translucent ink 25/255 after it,
 // with a white capsule knob (20x16 points at regular size). Disabled sliders use translucent ink (37/255 fill,
 // 13/255 track). Compact layout knob rects (21, 15, 12) are preserved.
 // Expected values come from the public macOS 27.0.1 renders referenced in NSGraphicsStyle.m.
@@ -147,12 +147,26 @@ int main(void)
             CHECK(last - first + 1 >= 18 && last - first + 1 <= 21);
             CHECK(abs((first + last) / 2 - 66) <= 2);
 
-            // Inactive window keeps the accent fill in macOS 27
+            // no accent colour in a window that is not the key window (macOS 27.3)
             gActive = NO;
             rep = renderIn(inactiveWindow, NSControlSizeRegular, YES, NULL);
             rgba(rep, 30, 11, c);
-            CHECK(c[3] == 255 && abs(c[0] - accent[0]) <= 10 && abs(c[1] - accent[1]) <= 10 && abs(c[2] - accent[2]) <= 10);
+            CHECK(abs(c[3] - 58) <= 6 && abs(c[0] - ink) <= 8 && abs(c[2] - ink) <= 8);
             gActive = YES;
+
+            // a slider with tick marks shows its value on the track, too (macOS 27.3)
+            render(NSControlSizeRegular, YES, &slider);
+            [slider setNumberOfTickMarks: 5];
+            rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL pixelsWide: 160 pixelsHigh: 24 bitsPerSample: 8
+                                                       samplesPerPixel: 4 hasAlpha: YES isPlanar: NO
+                                                        colorSpaceName: NSDeviceRGBColorSpace bytesPerRow: 0
+                                                          bitsPerPixel: 0] autorelease];
+            [slider cacheDisplayInRect: [slider bounds] toBitmapImageRep: rep];
+            rgba(rep, 30, 9, c);
+            CHECK(c[3] == 255 && abs(c[0] - accent[0]) <= 10 && abs(c[2] - accent[2]) <= 10);
+            rgba(rep, 120, 9, c);
+            CHECK(c[3] >= 18 && c[3] <= 32 && abs(c[0] - ink) <= 8);
+            [slider removeFromSuperview];
 
             // Disabled: no blue; fill uses ink 37, unfilled uses ink 13
             rep = render(NSControlSizeRegular, NO, NULL);
