@@ -234,6 +234,8 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero
                                              blur: 0.
                                             color: nil];
+    // The ring of a focus ring style goes around the group as a whole.
+    O2GStateSetFocusRing(O2ContextCurrentGState(self), nil, 0, 0);
     O2GStateSetAlpha(O2ContextCurrentGState(self), 1.);
 }
 
@@ -274,8 +276,33 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
             [shadow release];
         }
 
-        O2ContextDrawLayerInRect(self, O2RectMake(0, 0, size.width, size.height),
-                                 layer);
+        O2Rect bounds = O2RectMake(0, 0, size.width, size.height);
+        O2GState *current = O2ContextCurrentGState(self);
+
+        if (current->_focusRingColor == nil) {
+            O2ContextDrawLayerInRect(self, bounds, layer);
+        } else {
+            // the ring around the group: below it, above it or in place of it
+            int ordering = current->_focusRingOrdering;
+            // like the group's surface, which has alpha where the context's own may have none
+            O2Surface *group = O2LayerGetSurface(layer);
+            O2Surface *ring = [[[self surfaceClass] alloc] initWithBytes: NULL
+                                                                   width: O2ImageGetWidth(group)
+                                                                  height: O2ImageGetHeight(group)
+                                                        bitsPerComponent: O2ImageGetBitsPerComponent(group)
+                                                             bytesPerRow: 0
+                                                              colorSpace: O2ImageGetColorSpace(group)
+                                                              bitmapInfo: O2ImageGetBitmapInfo(group)];
+
+            O2SurfaceFocusRing(ring, group, current->_focusRingRadius, current->_focusRingColor);
+            O2GStateSetFocusRing(current, nil, 0, 0);
+            if (ordering == 2)
+                O2ContextDrawLayerInRect(self, bounds, layer);
+            O2ContextDrawImage(self, bounds, ring);
+            if (ordering == 1)
+                O2ContextDrawLayerInRect(self, bounds, layer);
+            [ring release];
+        }
     } @finally {
         O2ContextRestoreGState(self);
         O2LayerRelease(layer);
