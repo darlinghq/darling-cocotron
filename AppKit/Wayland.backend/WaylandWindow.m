@@ -2524,6 +2524,24 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         width = WaylandFullscreenRound(keep.width);
         height = WaylandFullscreenRound(keep.height);
     }
+    // The configure that ends a resize carries the compositor's size, which is not the adjusted one if its last
+    // changes did not change what the window made of them (seen with sway): that one is adjusted too.
+    BOOL resizeEnds = !_pendingResizing && _resizeStartSize.width > 0;
+    if (_pendingResizing && _resizeStartSize.width == 0)
+        _resizeStartSize = _frame.size;
+    // The size the user drags a floating window to is a proposal: xdg-shell lets the client commit another one,
+    // so the window's aspect ratio and its delegate get to adjust it (see -platformWindow:frameSizeWillChange:).
+    if ((_pendingResizing || resizeEnds) && _configured && _popupParent == nil && !_pendingFullscreen && !_pendingMaximized &&
+        !_pendingTiled && (_styleMask & NSWindowStyleMaskResizable) && width > 0 && height > 0)
+    {
+        NSSize adjusted = [_delegate platformWindow: self frameSizeWillChange: NSMakeSize(width, height)];
+        if (adjusted.width >= 1 && adjusted.height >= 1) {
+            width = (int32_t) floor(adjusted.width + 0.5);
+            height = (int32_t) floor(adjusted.height + 0.5);
+        }
+    }
+    if (!_pendingResizing)
+        _resizeStartSize = NSZeroSize;
     BOOL firstConfigure = !_configured;
     _configured = YES;
     if (firstConfigure) {
@@ -2729,6 +2747,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 
 // Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
 // binding), as the configure it comes from had it; only true while -configureReportDeferred:sizeSerial: or -sizeGivenBackDeferred reports it.
+- (NSSize) resizeStartFrameSize {
+    return _resizeStartSize.width > 0 ? _resizeStartSize : _frame.size;
+}
+
 - (BOOL) frameSizeIsForced {
     return _reportForced;
 }

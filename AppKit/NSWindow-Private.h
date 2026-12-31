@@ -59,6 +59,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // only in a dimension where the content limit is set, so that the title bar a window always has is not
 // a limit of its own. A 0 minimum or a maximum of FLT_MAX or more (or of 0 or less) is no limit.
 - (NSSize) _minFrameSize;
+// The aspect ratio a user's resize keeps (NSZeroSize for none), of the frame less `border`.
+- (NSSize) _resizeAspectRatioWithBorder: (NSSize *) border;
 - (NSSize) _maxFrameSize;
 - (CGContextRef) cgContext;
 - (BOOL) _isActive;
