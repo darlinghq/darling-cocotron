@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorPanel.h>
 #import <AppKit/NSColorWell.h>
@@ -26,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSController.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSObject+BindingSupport.h>
@@ -334,11 +336,14 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
 }
 
 - (BOOL) isOpaque {
-    return YES;
+    return NO;
 }
 
 - (void) drawWellInside: (NSRect) rect {
+    [NSGraphicsContext saveGraphicsState];
+    [[[self graphicsStyle] colorWellSwatchPathInRect: rect] addClip];
     [_color drawSwatchInRect: rect];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 - (void) drawRect: (NSRect) rect {

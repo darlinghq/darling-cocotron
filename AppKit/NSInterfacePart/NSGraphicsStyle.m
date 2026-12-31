@@ -39,6 +39,106 @@ static BOOL NSAquaDrawsDark(void) {
     return [name isEqualToString: NSAppearanceNameDarkAqua];
 }
 
+/* The look of macOS 27.
+   QUIRK: how the controls look on macOS 27 is not documented. Evidence, for everything below that says "macOS 27":
+   renders of the stock controls on macOS 27.0.1 at 2x, in the light and the dark appearance, that others have
+   published (the reference pictures of the open source project iamcgn/swiftui-web), measured pixel by pixel
+   (tier 2). They have a transparent background, so the colours below are the inks themselves and not the result on
+   some window. An ink is black in the light and white in the dark appearance; its level is an alpha of 255. What
+   those pictures do not show is marked GUESS. */
+static NSColor *NSAquaInk(CGFloat level) {
+    return [NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: level / 255.0];
+}
+
+enum {
+    NSAquaFillLevel = 20,         // a button, a pop-up button, a stepper
+    NSAquaDisabledFillLevel = 10,
+    NSAquaSelectedFillLevel = 50, // GUESS: also a pressed control
+    NSAquaTrackLevel = 25,        // the track of a switch, an empty check box, a level indicator
+    NSAquaTextLevel = 216,        // titles and glyphs
+    NSAquaDisabledTextLevel = 73,
+};
+
+/* The colour moved `amount` closer to the ink, with its opacity multiplied by `alpha`. */
+static NSColor *NSAquaMixInk(NSColor *color, CGFloat amount, CGFloat alpha) {
+    NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+    CGFloat ink = NSAquaDrawsDark() ? 1 : 0;
+
+    if (rgb == nil)
+        return color;
+    return [NSColor colorWithCalibratedRed: [rgb redComponent] + (ink - [rgb redComponent]) * amount
+                                     green: [rgb greenComponent] + (ink - [rgb greenComponent]) * amount
+                                      blue: [rgb blueComponent] + (ink - [rgb blueComponent]) * amount
+                                     alpha: [rgb alphaComponent] * alpha];
+}
+
+/* Check boxes and radio buttons have the accent colour 2.4% closer to the ink, (0,120,249) and (6,126,255) in the dark appearance. */
+static NSColor *NSAquaToggleAccent(BOOL pressed) {
+    // GUESS: a pressed accent colour is 20% closer to the ink, as WebKit draws it on macOS
+    return NSAquaMixInk([NSColor controlAccentColor], pressed ? 0.2 : 0.024, 1);
+}
+
+static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
+    radius = MAX(0, MIN(radius, MIN(NSWidth(rect), NSHeight(rect)) / 2));
+    return [NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius];
+}
+
+/* The corner radius of a control of a height: 4, 5 and 6 points for the mini, small and regular sizes (16, 20 and
+   24 points high). */
+static CGFloat NSAquaCornerRadius(CGFloat height) {
+    return MIN(height / 2, height <= 16 ? 4 : (height <= 20 ? 5 : 6));
+}
+
+/* Fills the ring between a rounded rectangle and the same one `width` points further in. */
+static void NSAquaFillRing(NSRect rect, CGFloat radius, CGFloat width, NSColor *color) {
+    NSBezierPath *ring = NSAquaRoundedPath(rect, radius);
+
+    if (NSWidth(rect) <= 2 * width || NSHeight(rect) <= 2 * width)
+        return;
+    [ring appendBezierPath: NSAquaRoundedPath(NSInsetRect(rect, width, width), MAX(0, radius - width))];
+    [ring setWindingRule: NSEvenOddWindingRule];
+    [color setFill];
+    [ring fill];
+}
+
+/* A chevron whose tip is at `tip` and whose arms end `half` to each side, `rise` above it (below it for a negative
+   value). */
+static void NSAquaAddChevron(NSBezierPath *path, NSPoint tip, CGFloat half, CGFloat rise) {
+    [path moveToPoint: NSMakePoint(tip.x - half, tip.y + rise)];
+    [path lineToPoint: tip];
+    [path lineToPoint: NSMakePoint(tip.x + half, tip.y + rise)];
+}
+
+static void NSAquaStrokeGlyph(NSBezierPath *path, CGFloat width, NSColor *color) {
+    [color setStroke];
+    [path setLineWidth: width];
+    [path setLineCapStyle: NSRoundLineCapStyle];
+    [path setLineJoinStyle: NSRoundLineJoinStyle];
+    [path stroke];
+}
+
+/* The white capsule of a switch with its soft shadow, one point below it. In the dark appearance the
+   capsule is an 87% white and the shadow is stronger. The shadow is only drawn outside the capsule, in steps: the
+   alpha at a point is the sum of the steps that reach it. */
+static void NSAquaDrawCapsuleKnob(NSRect rect, CGFloat strength, BOOL flipped) {
+    static const CGFloat spreads[5] = {4, 3.25, 2.5, 1.75, 1}, levels[5] = {1.5, 2, 2, 3, 6};
+    BOOL dark = NSAquaDrawsDark();
+    CGFloat radius = MIN(NSWidth(rect), NSHeight(rect)) / 2;
+    NSBezierPath *knob = NSAquaRoundedPath(rect, radius);
+
+    for (int i = 0; i < 5; i++) {
+        NSRect reach = NSOffsetRect(NSInsetRect(rect, -spreads[i], -spreads[i]), 0, flipped ? 1 : -1);
+        NSBezierPath *ring = NSAquaRoundedPath(reach, radius + spreads[i]);
+
+        [ring appendBezierPath: knob];
+        [ring setWindingRule: NSEvenOddWindingRule];
+        [[NSColor colorWithCalibratedWhite: 0 alpha: levels[i] / 255.0 * strength * (dark ? 1.6 : 1)] setFill];
+        [ring fill];
+    }
+    [[NSColor colorWithCalibratedWhite: dark ? 0.87 : 1 alpha: strength] setFill];
+    [knob fill];
+}
+
 @implementation NSGraphicsStyle
 
 static NSDictionary *sNormalMenuTextAttributes = nil;
@@ -543,11 +643,11 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
 }
 
 - (void) drawPushButtonNormalInRect: (NSRect) rect defaulted: (BOOL) defaulted {
-    [self drawPushButtonInRect: rect defaulted: defaulted pressed: NO enabled: YES active: YES];
+    [self drawPushButtonInRect: rect prominent: defaulted pressed: NO enabled: YES color: nil controlSize: NSRegularControlSize];
 }
 
 - (void) drawPushButtonPressedInRect: (NSRect) rect {
-    [self drawPushButtonInRect: rect defaulted: NO pressed: YES enabled: YES active: YES];
+    [self drawPushButtonInRect: rect prominent: NO pressed: YES enabled: YES color: nil controlSize: NSRegularControlSize];
 }
 
 - (void) drawPushButtonHighlightedInRect: (NSRect) rect {
@@ -595,65 +695,24 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
 
 @implementation NSGraphicsStyle (NSColorWell)
 
-// QUIRK: the colour well of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSColorWell on macOS 10.14.4 at 1x (tier 2): a bordered well is a square bezel with a 1 point gray (175) outline
-// around a vertical gradient from 227 at the top through 240 halfway to 247 at the bottom, and the swatch is inset 6 points inside a 1
-// point gray (138) frame; a disabled well has the bezel at half opacity and a lighter (168) frame. A borderless well
-// has a 1 point frame, 142 along the top and 190 elsewhere, and the swatch 2 points inside. The well looks the same
-// while it is active. Test: test_quirk_color_well in tests/appkit-small-controls-aqua.m
+// macOS 27: a colour well is a capsule: a ring 2.5 points wide in an ink of 22 and inside it a capsule in the colour. The
+// caller clips the swatch to -colorWellSwatchPathInRect:. GUESS: a well without a border is the swatch alone with a line of
+// 1 point around it, and the ring of an active well is the accent colour. Test: test_quirk_color_well in
+// tests/appkit-small-controls-aqua.m
 - (NSRect) drawColorWellBorderInRect: (NSRect) rect
                              enabled: (BOOL) enabled
                             bordered: (BOOL) bordered
                               active: (BOOL) active
 {
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    // edges on the screen
-    NSRect top = NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1);
-    NSRect bottom = NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect), NSWidth(rect), 1);
-    NSRect left = NSMakeRect(NSMinX(rect), NSMinY(rect), 1, NSHeight(rect));
-    NSRect right = NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect), 1, NSHeight(rect));
+    CGFloat width = bordered ? 2.5 : 1;
 
-    if (!bordered) {
-        [[NSColor colorWithCalibratedWhite: 190 / 255.0 alpha: 1] setFill];
-        NSRectFill(left);
-        NSRectFill(right);
-        NSRectFill(bottom);
-        [[NSColor colorWithCalibratedWhite: 142 / 255.0 alpha: 1] setFill];
-        NSRectFill(top);
-        return NSInsetRect(rect, 2, 2);
-    }
+    NSAquaFillRing(rect, NSHeight(rect) / 2, width,
+                   active && bordered ? NSAquaToggleAccent(NO) : NSAquaInk(enabled ? 22 : 11));
+    return NSInsetRect(rect, width, width);
+}
 
-    CGFloat alpha = enabled ? 1 : 0.5;
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    NSRect inside = NSInsetRect(rect, 1, 1);
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceGray();
-    CGFloat comps[6] = {227 / 255.0, alpha, 240 / 255.0, alpha, 247 / 255.0, alpha};
-    CGFloat locations[3] = {0, 0.5, 1};
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, locations, 3);
-    // from the centre of the top row to the centre of the bottom row of the inside, on the screen
-    CGFloat yTop = flipped ? NSMinY(inside) + 0.5 : NSMaxY(inside) - 0.5;
-    CGFloat yBottom = flipped ? NSMaxY(inside) - 0.5 : NSMinY(inside) + 0.5;
-
-    CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx, inside);
-    CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, yTop), CGPointMake(0, yBottom),
-                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
-    [[NSColor colorWithCalibratedWhite: 175 / 255.0 alpha: alpha] setFill];
-    NSRectFillUsingOperation(top, NSCompositeSourceOver);
-    NSRectFillUsingOperation(bottom, NSCompositeSourceOver);
-    NSRectFillUsingOperation(NSInsetRect(left, 0, 1), NSCompositeSourceOver);
-    NSRectFillUsingOperation(NSInsetRect(right, 0, 1), NSCompositeSourceOver);
-
-    NSRect frame = NSInsetRect(rect, 5, 5);
-    [[NSColor colorWithCalibratedWhite: (enabled ? 138 : 168) / 255.0 alpha: 1] setFill];
-    NSRectFill(NSMakeRect(NSMinX(frame), NSMinY(frame), NSWidth(frame), 1));
-    NSRectFill(NSMakeRect(NSMinX(frame), NSMaxY(frame) - 1, NSWidth(frame), 1));
-    NSRectFill(NSMakeRect(NSMinX(frame), NSMinY(frame), 1, NSHeight(frame)));
-    NSRectFill(NSMakeRect(NSMaxX(frame) - 1, NSMinY(frame), 1, NSHeight(frame)));
-    return NSInsetRect(rect, 6, 6);
+- (NSBezierPath *) colorWellSwatchPathInRect: (NSRect) rect {
+    return NSAquaRoundedPath(rect, NSHeight(rect) / 2);
 }
 
 @end
@@ -695,75 +754,31 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
     NSRectFill(rect);
 }
 
-// QUIRK: the progress bar look of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSProgressIndicator (bar style) on macOS 10.14.4 at 1x (tier 2): the bar is 6 points high at every
-// control size, centred in the view and inset 1 point from its left and right edges; the track is black at
-// 7% with a darker edge, the fill is the blue (61,130,253) with a slightly darker edge, both with fully
-// rounded ends; an indeterminate bar is the fill with a horizontal gradient towards a lighter blue.
-// Test: appkit-progress-aqua.m
-static const CGFloat NSAquaProgressBarHeight = 6;
+// macOS 27: the bar is a capsule 8 points high, centred in the view and inset 1 point from its left and right edges. The track
+// is an ink of 15 (20 in the dark appearance) with a half point line inside its edge that brings it to 32 (30). The fill is a
+// capsule of its own width in the accent colour, a gray of 170 in a window that is not active. An indeterminate bar is the
+// track with a piece of the fill that travels along it. Test: appkit-progress-aqua.m
+static const CGFloat NSAquaProgressBarHeight = 8;
 
 static NSRect NSAquaProgressBarRect(NSRect rect) {
     return NSMakeRect(NSMinX(rect) + 1, round(NSMidY(rect) - NSAquaProgressBarHeight / 2),
                       NSWidth(rect) - 2, NSAquaProgressBarHeight);
 }
 
-static void NSAquaDrawProgressFill(NSRect bar, NSRect fill, double animation, BOOL indeterminate) {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat radius = NSHeight(bar) / 2;
-
-    CGContextSaveGState(ctx);
-    [[NSBezierPath bezierPathWithRoundedRect: bar xRadius: radius yRadius: radius] addClip];
-    if (indeterminate) {
-        // QUIRK: an indeterminate bar is the fill blue (61,130,253) with a lighter band, (113,166,254) at its
-        // centre, that is a smooth hump over the bar's length and travels along it; at rest the band is in
-        // the middle. Evidence: black-box renders of an indeterminate NSProgressIndicator on macOS 10.14.4 at
-        // 1x (tier 2). Test: appkit-progress-aqua.m
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        enum { Stops = 9 };
-        CGFloat comps[Stops * 4], locations[Stops];
-
-        for (int i = 0; i < Stops; i++) {
-            CGFloat u = (CGFloat) i / (Stops - 1), f = pow(sin(M_PI * u), 2.5);
-
-            locations[i] = u;
-            comps[i * 4] = (61 + (113 - 61) * f) / 255;
-            comps[i * 4 + 1] = (130 + (166 - 130) * f) / 255;
-            comps[i * 4 + 2] = (253 + (254 - 253) * f) / 255;
-            comps[i * 4 + 3] = 1;
-        }
-        CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, locations, Stops);
-        // the band travels along the bar and wraps around
-        CGFloat span = NSWidth(bar), offset = fmod(animation, 1) * span;
-
-        for (int k = -1; k <= 1; k++) {
-            CGFloat x0 = NSMinX(bar) + offset + k * span;
-            CGContextDrawLinearGradient(ctx, gradient, CGPointMake(x0, 0), CGPointMake(x0 + span, 0), 0);
-        }
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    } else {
-        // the end of a partial fill is square; the track's rounded shape clips the ends of a full one
-        [[NSColor colorWithCalibratedRed: 61 / 255.0 green: 130 / 255.0 blue: 253 / 255.0 alpha: 1] setFill];
-        NSRectFill(fill);
-        [[NSColor colorWithCalibratedRed: 53 / 255.0 green: 113 / 255.0 blue: 220 / 255.0 alpha: 1] setFill];
-        NSRectFill(NSMakeRect(NSMinX(fill), NSMinY(fill), NSWidth(fill), 1));
-        NSRectFill(NSMakeRect(NSMinX(fill), NSMaxY(fill) - 1, NSWidth(fill), 1));
-    }
-    CGContextRestoreGState(ctx);
+static void NSAquaDrawProgressFill(NSRect bar, NSRect fill, BOOL active) {
+    [NSGraphicsContext saveGraphicsState];
+    [NSAquaRoundedPath(bar, NSHeight(bar) / 2) addClip];
+    [(active ? NSAquaToggleAccent(NO) : [NSColor colorWithCalibratedWhite: 170 / 255.0 alpha: 1]) setFill];
+    [NSAquaRoundedPath(fill, NSHeight(fill) / 2) fill];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 static void NSAquaDrawProgressTrack(NSRect bar) {
-    CGFloat radius = NSHeight(bar) / 2;
+    BOOL dark = NSAquaDrawsDark();
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: bar xRadius: radius yRadius: radius] fill];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.12] setStroke];
-    NSBezierPath *edge = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(bar, 0.5, 0.5)
-                                                         xRadius: radius - 0.5
-                                                         yRadius: radius - 0.5];
-    [edge setLineWidth: 1];
-    [edge stroke];
+    [NSAquaInk(dark ? 20 : 15) setFill];
+    [NSAquaRoundedPath(bar, NSHeight(bar) / 2) fill];
+    NSAquaFillRing(bar, NSHeight(bar) / 2, 0.5, NSAquaInk(dark ? 11 : 18));
 }
 
 - (void) drawProgressIndicatorIndeterminate: (NSRect) rect
@@ -773,8 +788,14 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
 {
     NSRect bar = NSAquaProgressBarRect(rect);
 
+    // GUESS: the piece is 40% of the bar long. It enters at the left edge and leaves at the right one; at rest it is in the
+    // middle.
+    CGFloat length = NSWidth(bar) * 0.4, travel = NSWidth(bar) + length;
+    CGFloat x = fmod(animation + 0.5, 1) * travel - length;
+    BOOL active = [_view window] == nil || [[_view window] isKeyWindow];
+
     NSAquaDrawProgressTrack(bar);
-    NSAquaDrawProgressFill(bar, bar, animation, YES);
+    NSAquaDrawProgressFill(bar, NSMakeRect(NSMinX(bar) + x, NSMinY(bar), length, NSHeight(bar)), active);
 }
 
 - (void) drawProgressIndicatorDeterminate: (NSRect) rect
@@ -784,20 +805,22 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
 {
     NSRect bar = NSAquaProgressBarRect(rect);
     NSRect fill = bar;
+    BOOL active = [_view window] == nil || [[_view window] isKeyWindow];
 
     value = MAX(0, MIN(1, value));
     // QUIRK: the filled part ends at floor(view width * fraction) counted from the left edge of the view (the
     // bar itself starts 1 point in), so it is floor(width * fraction) - 1 points wide, never negative and at
-    // most the bar's width: nothing is drawn below about 1/width, a full value fills the bar with its rounded
-    // ends, and no thin sliver is drawn (the product is taken with a 1e-6 tolerance: 58 percent of 100 points is
+    // most the bar's width: nothing is drawn below about 1/width, a full value fills the bar,
+    // and no thin sliver is drawn (the product is taken with a 1e-6 tolerance: 58 percent of 100 points is
     // 58, not 57). Not documented. Evidence: black-box renders of NSProgressIndicator at
     // 1x on macOS 10.14.4 (tier 2), the number of blue columns for every value 0 to 100 of a 0 to 100 range in
-    // views 20, 37, 60, 100 and 200 points wide (vd-upstream/mac-probes/aqua-leftovers-progress-3.m).
+    // views 20, 37, 60, 100 and 200 points wide (vd-upstream/mac-probes/aqua-leftovers-progress-3.m); the bars of
+    // macOS 27.0.1 with 30, 40, 50, 60 and 70 percent of 120 and 280 points end at the same places.
     // Test: test_quirk_progress_bar_fill in tests/appkit-progress-bar-fill.m
     fill.size.width = MAX(0, MIN(NSWidth(bar), floor(NSWidth(rect) * value + 1e-6) - 1));
     NSAquaDrawProgressTrack(bar);
     if (NSWidth(fill) > 0)
-        NSAquaDrawProgressFill(bar, fill, 0, NO);
+        NSAquaDrawProgressFill(bar, fill, active);
 }
 
 @end
@@ -1104,58 +1127,50 @@ static void NSAquaDrawProgressTrack(NSRect bar) {
 
 @implementation NSGraphicsStyle (NSTableView)
 
-static void NSTableHeaderFill(NSRect rect, CGFloat white) {
-    [[NSColor colorWithCalibratedWhite: white / 255.0 alpha: 1] setFill];
-    NSRectFill(rect);
+static void NSTableHeaderFill(NSRect rect, NSColor *color) {
+    [color setFill];
+    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
-// QUIRK: the table header look of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSTableHeaderView and of NSTableHeaderCell drawn on its own on macOS 10.14.4 at 1x (tier 2;
-// vd-upstream/mac-probes/aqua-table-header*.m):
-//   - a white cell with a one point (214,214,214) line along its top and bottom edge;
-//   - a one point (229,229,229) separator in the last column of points of every column, the last one included,
-//     3 points shorter than the cell at each end;
-//   - a highlighted (pressed) cell is (220,220,220) from below the top line to 2 points above the bottom edge,
-//     keeps a white line above the bottom line and has no separator.
-// Test: appkit-table-header-aqua.m (test_quirk_header_lines, test_quirk_pressed_cell)
+// macOS 27: the header and its empty remainder share the table background and a
+// one-point bottom rule. The separators stop a fifth of the height from each end.
+// QUIRK: each separator occupies the last point of its column, including the last
+// column. Evidence: black-box renders of NSTableHeaderView on macOS 10.14.4 at 1x
+// (tier 2, vd-upstream/mac-probes/aqua-table-header*.m).
+// Tests: test_quirk_header_lines, test_quirk_pressed_cell and test_dark_header in appkit-table-header-aqua.m
 - (void) drawTableViewHeaderInRect: (NSRect) rect
                        highlighted: (BOOL) highlighted
 {
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    CGFloat top = flipped ? NSMinY(rect) : NSMaxY(rect) - 1;
-    CGFloat bottom = flipped ? NSMaxY(rect) - 1 : NSMinY(rect);
-
-    NSTableHeaderFill(rect, 255);
-    if (highlighted && NSHeight(rect) > 3)
-        NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) + 1 : NSMinY(rect) + 2, NSWidth(rect),
-                                     NSHeight(rect) - 3), 220);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), top, NSWidth(rect), 1), 214);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), bottom, NSWidth(rect), 1), 214);
-    if (!highlighted && NSHeight(rect) > 8 && NSWidth(rect) >= 1)
-        NSTableHeaderFill(NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect) + 3, 1, NSHeight(rect) - 6), 229);
+    [self drawTableViewCornerInRect: rect];
+    if (highlighted && NSHeight(rect) > 1) {
+        // GUESS: retain the 35/255 pressed shading and hidden separator of the
+        // 10.14.4 renders, extending the highlight up to the bottom rule.
+        BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
+        NSTableHeaderFill(NSMakeRect(NSMinX(rect), NSMinY(rect) + (flipped ? 0 : 1),
+                                     NSWidth(rect), NSHeight(rect) - 1), NSAquaInk(35));
+    } else if (NSHeight(rect) > 8 && NSWidth(rect) >= 1) {
+        NSRect separator = NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect), 1, NSHeight(rect));
+        NSTableHeaderFill(NSInsetRect(separator, 0, floor(NSHeight(rect) / 5)), NSAquaInk(26));
+    }
 }
 
-// An empty stretch of header: the corner view, and the header right of its last column.
-// QUIRK: both show the top and bottom lines of a header cell but no separator. Evidence: black-box renders on
-// macOS 10.14.4 (tier 2): the header of three 103 point columns in a 330 point table has no separator from x 309
-// to 329; next to a legacy vertical scroller the corner view is one point wider than the scroller (frame
-// {315,0,16,17} in a 330 point scroll view), so that its own separator lies outside the scroll view. Darling's
-// corner view is as wide as the scroller, so it draws no separator.
-// Test: appkit-table-header-aqua.m (test_quirk_header_lines, test_quirk_corner_view)
+// The empty space right of the last column and the corner over a legacy scroller
+// have no separator. Test: test_quirk_corner_view in appkit-table-header-aqua.m
 - (void) drawTableViewCornerInRect: (NSRect) rect {
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
 
-    NSTableHeaderFill(rect, 255);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1), 214);
-    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect), NSWidth(rect), 1), 214);
+    NSTableHeaderFill(rect, [NSColor controlBackgroundColor]);
+    NSTableHeaderFill(NSMakeRect(NSMinX(rect), flipped ? NSMaxY(rect) - 1 : NSMinY(rect),
+                                 NSWidth(rect), 1), NSAquaInk(26));
 }
 
 // QUIRK: an indicator image set with -[NSTableView setIndicatorImage:inTableColumn:] is drawn as it is, except a
 // template image, whose coverage is drawn in black at half opacity. Evidence: black-box renders on macOS 10.14.4
 // (tier 2): an opaque 9 x 9 template image draws (128,128,128) over the white header, a red or blue one that is
 // not a template draws red or blue, NSAscendingSortIndicator draws its chevron half as dark as on its own.
-// Test: appkit-table-header-aqua.m (test_quirk_indicator_image)
-- (void) drawTableViewHeaderIndicatorImage: (NSImage *) image inRect: (NSRect) rect {
+// GUESS: use white ink at the same strength for templates on the dark background.
+// Test: appkit-table-header-aqua.m (test_quirk_indicator_image, test_dark_header)
+- (void) drawTableViewHeaderIndicatorImage: (NSImage *) image inRect: (NSRect) rect templateOpacity: (CGFloat) opacity {
     if (![image isTemplate]) {
         [image drawInRect: rect
                  fromRect: NSZeroRect
@@ -1176,7 +1191,7 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
              fraction: 1.0
        respectFlipped: YES
                 hints: nil];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.5] setFill];
+    [NSAquaInk(255 * opacity) setFill];
     NSRectFillUsingOperation(rect, NSCompositeSourceIn);
     CGContextEndTransparencyLayer(context);
     CGContextRestoreGState(context);
@@ -1213,24 +1228,23 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
                          bordered: (BOOL) bordered
                           pressed: (BOOL) pressed
 {
-    NSImage *image = [NSImage imageNamed: @"NSComboBoxCellDown"];
-    NSSize imageSize = [image size];
-    NSRect imageRect;
+    // GUESS: use the stepper's shading for the inset button and a single
+    // down chevron. Test: test_combo_box_button in appkit-small-controls-aqua.m.
+    NSRect body = NSInsetRect(rect, 3, 3);
+    if (NSWidth(body) < 4 || NSHeight(body) < 4)
+        return;
 
-    if (pressed)
-        NSInterfaceDrawDepressedButton(rect, rect);
-    else
-        NSDrawButton(rect, rect);
+    if (bordered || (enabled && pressed)) {
+        CGFloat level = !enabled ? NSAquaDisabledFillLevel : (pressed ? NSAquaSelectedFillLevel : NSAquaFillLevel);
+        [NSAquaInk(level) setFill];
+        [NSAquaRoundedPath(body, NSAquaCornerRadius(NSHeight(rect)) - 2) fill];
+    }
 
-    imageRect.origin.x = rect.origin.x +
-                         (rect.size.width - imageSize.width) / 2 +
-                         (pressed ? 1 : 0);
-    imageRect.origin.y = rect.origin.y +
-                         (rect.size.height - imageSize.height) / 2 +
-                         (pressed ? -1 : 0);
-    imageRect.size = imageSize;
-
-    [self drawButtonImage: image inRect: imageRect enabled: enabled mixed: NO];
+    CGFloat half = MIN(3.5, NSWidth(body) / 4);
+    CGFloat down = [[NSGraphicsContext currentContext] isFlipped] ? 1 : -1;
+    NSBezierPath *chevron = [NSBezierPath bezierPath];
+    NSAquaAddChevron(chevron, NSMakePoint(NSMidX(body), NSMidY(body) + down * half / 2), half, -down * half);
+    NSAquaStrokeGlyph(chevron, 1.5, enabled ? [NSColor controlTextColor] : NSAquaInk(NSAquaDisabledTextLevel));
 }
 
 @end
@@ -1326,44 +1340,37 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
 
 @implementation NSGraphicsStyle (NSTextField)
 
+// macOS 27: both bezel styles use the same one-point line. Disabling
+// the field dims its text. See appkit-textfield-aqua.m and appkit-toolbar-controls-aqua.m.
+static NSColor *textFieldOutlineColor(void) {
+    return NSAquaInk(NSAquaDrawsDark() ? 23 : 38);
+}
+
+- (NSBezierPath *) textFieldBezelPathInRect: (NSRect) rect inset: (CGFloat) inset {
+    if (NSWidth(rect) <= 2 * inset || NSHeight(rect) <= 2 * inset)
+        return nil;
+    return NSAquaRoundedPath(NSInsetRect(rect, inset, inset), NSAquaCornerRadius(NSHeight(rect)) - inset);
+}
+
+- (void) drawTextFieldBezelInRect: (NSRect) rect background: (NSColor *) background {
+    // Keep the translucent outline over the parent, outside the fill.
+    [background setFill];
+    [[self textFieldBezelPathInRect: rect inset: 1] fill];
+    NSAquaFillRing(rect, NSAquaCornerRadius(NSHeight(rect)), 1, textFieldOutlineColor());
+}
+
+// GUESS: a scroll view uses the field's outline ink but keeps square corners.
+- (void) drawTextFieldOutlineInRect: (NSRect) rect {
+    NSAquaFillRing(rect, 0, 1, textFieldOutlineColor());
+}
+
 - (void) drawTextFieldBorderInRect: (NSRect) rect
                     bezeledNotLine: (BOOL) bezeledNotLine
 {
-    [self drawTextFieldBorderInRect: rect bezeledNotLine: bezeledNotLine enabled: YES];
-}
-
-// The one point outline of a text field bezel, blended over what is under it (NSRectFill would replace the pixels,
-// so that a window, which has no transparency, showed the outline as solid black).
-static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
-    if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
-        return;
-    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.2 : 0.1] setFill];
-    CGFloat sideH = MAX(0.0, NSHeight(rect) - 2);
-    NSRect outline[4] = {NSMakeRect(NSMinX(rect), NSMinY(rect), NSWidth(rect), 1),
-                         NSMakeRect(NSMinX(rect), NSMaxY(rect) - 1, NSWidth(rect), 1),
-                         NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, 1, sideH),
-                         NSMakeRect(NSMaxX(rect) - 1, NSMinY(rect) + 1, 1, sideH)};
-
-    NSRectFillListUsingOperation(outline, 4, NSCompositeSourceOver);
-}
-
-- (void) drawTextFieldOutlineInRect: (NSRect) rect enabled: (BOOL) enabled {
-    textFieldBezelOutline(rect, enabled);
-}
-
-- (void) drawTextFieldBorderInRect: (NSRect) rect bezeledNotLine: (BOOL) bezeledNotLine enabled: (BOOL) enabled {
-    if (bezeledNotLine) {
-        // QUIRK: the bezel of a text field on macOS 10.14 (light appearance) is a white rectangle with a
-        // one point outline of black at 20%, 10% when the field is disabled. Not documented. Evidence: black-box
-        // renders of NSTextField on macOS 10.14.4 at 1x (tier 2), probe mac-probes/aqua-toolbar.m of the
-        // research notes. Tests: appkit-textfield-aqua.m, appkit-toolbar-controls-aqua.m (test_quirk_field_bezels)
-        [[NSColor whiteColor] setFill];
-        NSRectFill(NSInsetRect(rect, 1, 1));
-        textFieldBezelOutline(rect, enabled);
-    } else {
-        [[NSColor blackColor] setFill];
-        NSFrameRect(rect);
-    }
+    if (bezeledNotLine)
+        [self drawTextFieldBezelInRect: rect background: [NSColor textBackgroundColor]];
+    else // GUESS: plain line borders use secondary ink in both appearances.
+        NSAquaFillRing(rect, 0, 1, NSAquaInk(128));
 }
 
 - (void) drawTextViewInsertionPointInRect: (NSRect) rect
@@ -1377,125 +1384,41 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
 
 @implementation NSGraphicsStyle (NSTabViewAqua)
 
-// QUIRK: the tab strip and box look of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSTabView on macOS 10.14.4 at 2x (tier 2): the box is a 4 point rounded rectangle
-// filled with black at 4% and outlined with black at about 6%; the strip is a white 4 point rounded
-// rectangle with a gray outline and a short shadow below it; the selected tab is a vertical gradient from
-// (110,163,250) to (13,97,255) in an active window and light gray in an inactive one.
-// Test: appkit-tabview-aqua.m
-static const CGFloat NSAquaTabCornerRadius = 4;
-
-static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
-    return [NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius];
-}
-
+// macOS 27: the box below the tabs is an ink of 8 with a half point line of 10 and a 4.5 point radius. The tab strip
+// and a segmented control are the same: a rounded strip filled like a button, the selected segment another rounded
+// rectangle over its whole height that brings the ink to 50, and a line between two segments that are both not
+// selected. No part takes the accent colour or changes in a window that is not active.
+// Tests: appkit-tabview-aqua.m, appkit-segmented-aqua.m, appkit-dark-segmented-tabs.m
 - (void) drawTabViewBoxInRect: (NSRect) rect {
-    NSBezierPath *path = NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius);
-
-    // QUIRK: under DarkAqua the box is a white fill at 3% with a white outline at about 15% (the light look
-    // with white in place of black). Not documented. Evidence: black-box renders of NSTabView on macOS 10.14.4
-    // at 3x (tier 2). Test: appkit-dark-segmented-tabs.m
-    BOOL dark = NSAquaDrawsDark();
-
-    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.03 : 0.04] setFill];
-    [path fill];
-    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.12 : 0.07] setStroke];
-    [path setLineWidth: 1];
-    [path stroke];
+    [NSAquaInk(8) setFill];
+    [NSAquaRoundedPath(rect, 4.5) fill];
+    NSAquaFillRing(rect, 4.5, 0.5, NSAquaInk(10));
 }
 
-- (void) drawTabStripInRect: (NSRect) rect {
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-
-    if (NSAquaDrawsDark()) {
-        // QUIRK: under DarkAqua the strip is translucent white (25%) over the window colour with a lighter line
-        // along its top edge, and its shadow is only the part outside it. Not documented. Evidence: black-box
-        // renders of NSTabView and NSSegmentedControl on macOS 10.14.4 at 3x (tier 2).
-        // Test: appkit-dark-segmented-tabs.m
-        NSBezierPath *shape = NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius - 0.5);
-        NSBezierPath *shadow = NSAquaRoundedPath(NSOffsetRect(rect, 0, flipped ? 0.5 : -0.5), NSAquaTabCornerRadius);
-        CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-
-        [shadow appendBezierPath: shape];
-        [shadow setWindingRule: NSEvenOddWindingRule];
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.14] setFill];
-        [shadow fill];
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.25] setFill];
-        [shape fill];
-        CGContextSaveGState(ctx);
-        [shape addClip];
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.1] setFill];
-        NSRectFillUsingOperation(NSMakeRect(NSMinX(rect), flipped ? NSMinY(rect) : NSMaxY(rect) - 1, NSWidth(rect), 1),
-                                 NSCompositeSourceOver);
-        CGContextRestoreGState(ctx);
-        return;
-    }
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.14] setFill];
-    [NSAquaRoundedPath(NSOffsetRect(rect, 0, flipped ? 0.5 : -0.5), NSAquaTabCornerRadius) fill];
-    [[NSColor whiteColor] setFill];
-    [NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius - 0.5) fill];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2] setStroke];
-    NSBezierPath *edge = NSAquaRoundedPath(NSInsetRect(rect, 0.5, 0.5), NSAquaTabCornerRadius - 0.5);
-    [edge setLineWidth: 1];
-    [edge stroke];
+- (void) drawTabStripInRect: (NSRect) rect enabled: (BOOL) enabled {
+    [NSAquaInk(enabled ? NSAquaFillLevel : NSAquaDisabledFillLevel) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
-- (void) drawSelectedTabInRect: (NSRect) rect stripRect: (NSRect) stripRect active: (BOOL) active {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGFloat blue[8] = {110 / 255.0, 163 / 255.0, 250 / 255.0, 1, 13 / 255.0, 97 / 255.0, 1, 1};
-    CGFloat gray[8] = {0.93, 0.93, 0.93, 1, 0.87, 0.87, 0.87, 1};
-
-    if (NSAquaDrawsDark()) {
-        // QUIRK: under DarkAqua the selected tab is a deeper blue gradient in an active window (the blue of the dark
-        // default button) and translucent white (33% over the strip) in an inactive one. Not documented. Evidence:
-        // black-box renders of NSTabView and NSSegmentedControl on macOS 10.14.4 at 3x (tier 2): the inactive
-        // look; the active blue is that of the dark push button (tier 2 for the button, inference for the tab).
-        // Test: appkit-dark-segmented-tabs.m
-        CGFloat darkBlue[8] = {26 / 255.0, 98 / 255.0, 231 / 255.0, 1, 23 / 255.0, 89 / 255.0, 206 / 255.0, 1};
-        CGFloat darkGray[8] = {1, 1, 1, 0.33, 1, 1, 1, 0.33};
-
-        memcpy(blue, darkBlue, sizeof(blue));
-        memcpy(gray, darkGray, sizeof(gray));
-    }
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, active ? blue : gray, NULL, 2);
-    NSRect inner = NSInsetRect(stripRect, 0.5, 0.5);
-
-    CGContextSaveGState(ctx);
-    [NSAquaRoundedPath(inner, NSAquaTabCornerRadius - 0.5) addClip];
-    CGContextClipToRect(ctx, NSIntersectionRect(rect, inner));
-    CGContextDrawLinearGradient(ctx, gradient,
-                                CGPointMake(0, flipped ? NSMinY(inner) : NSMaxY(inner)),
-                                CGPointMake(0, flipped ? NSMaxY(inner) : NSMinY(inner)), 0);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
+- (void) drawSelectedTabInRect: (NSRect) rect enabled: (BOOL) enabled {
+    // over the strip: 1 - (1 - 50/255) / (1 - 20/255)
+    [NSAquaInk(enabled ? 32.6 : 16) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
 - (void) drawTabDividerInRect: (NSRect) rect {
-    if (NSAquaDrawsDark()) {
-        // QUIRK: under DarkAqua the divider is black at 16% over the strip. Not documented. Evidence: black-box
-        // renders on macOS 10.14.4 at 3x (tier 2). Test: appkit-dark-segmented-tabs.m
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.16] setFill];
-        NSRectFillUsingOperation(rect, NSCompositeSourceOver);
-        return;
-    }
-    [[NSColor colorWithCalibratedWhite: 0.898 alpha: 1] setFill];
-    NSRectFill(rect);
+    // an ink of 75 with the strip under it, a quarter of the height shorter at each end
+    [NSAquaInk(60) setFill];
+    NSRectFillUsingOperation(NSInsetRect(rect, 0, floor(NSHeight(rect) / 4)), NSCompositeSourceOver);
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSButtonAqua)
 
-// QUIRK: the check box and radio button look of macOS 10.14 (light appearance). Not documented.
-// Evidence: black-box renders of NSButton on macOS 10.14.4 at 1x and 2x (tier 2). The box is 14, 12 or 10
-// points (a radio button 16, 14 or 10) for the regular, small and mini control sizes; the off look is white
-// with a gray outline and a short shade below the top edge; the on and mixed looks are a flat blue
-// ((61,130,253), pressed (15,98,253)) with a white mark, and in a window that is not active the on and
-// mixed looks are white with a dark mark.
-// Test: appkit-button-aqua.m
+// macOS 27: flat rounded check box / circle radio button in translucent ink when off and accent colour when on or mixed
+// (same in an inactive window), with white marks (disabled ink when disabled). Compact sizes remain 14, 12, 10 (check box)
+// and 16, 14, 10 (radio). Test: appkit-button-aqua.m
 static CGFloat NSAquaToggleBoxSize(BOOL radio, NSControlSize size) {
     static const CGFloat check[3] = {14, 12, 10}, round_[3] = {16, 14, 10};
     int index = size == NSSmallControlSize ? 1 : (size == NSMiniControlSize ? 2 : 0);
@@ -1510,8 +1433,12 @@ static CGFloat NSAquaToggleBoxInset(BOOL radio, NSControlSize size) {
     return radio ? round_[index] : check[index];
 }
 
+static NSBezierPath *NSAquaToggleBoxPath(NSRect box, BOOL radio) {
+    return NSAquaRoundedPath(box, radio ? NSWidth(box) / 2 : NSWidth(box) * 5 / 16);
+}
+
 /* Moves a rectangle's origin onto the device pixel grid (the transform is a scale and a translation
-   there), so that the 1 point outlines of the controls are one crisp device pixel at 1x. */
+   there), so that the edges of the controls are crisp at 1x. */
 static NSRect NSAquaSnapToDevicePixels(CGContextRef ctx, NSRect rect) {
     CGAffineTransform t = CGContextGetCTM(ctx);
 
@@ -1538,128 +1465,64 @@ static NSRect NSAquaToggleBoxRect(NSRect rect, BOOL radio, NSControlSize control
 }
 
 static void NSAquaDrawToggleUncached(NSRect rect, BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled,
-                                     BOOL active, NSControlSize controlSize)
+                                     NSControlSize controlSize)
 {
-    BOOL dark = NSAquaDrawsDark();
-    CGFloat size = NSAquaToggleBoxSize(radio, controlSize);
-    NSRect box = NSAquaToggleBoxRect(rect, radio, controlSize);
-    // a disabled button shows no pressed look
-    highlighted = highlighted && enabled;
-    box = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort], box);
-    NSBezierPath *outline = radio ? [NSBezierPath bezierPathWithOvalInRect: NSInsetRect(box, 0.5, 0.5)]
-                                  : [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(box, 0.5, 0.5)
-                                                                    xRadius: size * 3 / 14
-                                                                    yRadius: size * 3 / 14];
-    NSBezierPath *shape = radio ? [NSBezierPath bezierPathWithOvalInRect: box]
-                                : [NSBezierPath bezierPathWithRoundedRect: box
-                                                                  xRadius: size * 3.5 / 14
-                                                                  yRadius: size * 3.5 / 14];
-    BOOL blue = state != NSOffState && enabled && (active || highlighted);
+    CGFloat size = NSAquaToggleBoxSize(radio, controlSize), scale = size / 16;
+    NSRect box = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort],
+                                          NSAquaToggleBoxRect(rect, radio, controlSize));
     BOOL marked = state != NSOffState;
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
+    // a disabled button shows no pressed look
+    BOOL pressed = highlighted && enabled;
 
-    // a disabled control is drawn at half strength (explicitly: not every context honours a global alpha)
-    CGFloat alpha = enabled ? 1 : 0.5;
+    if (marked && enabled)
+        [NSAquaToggleAccent(pressed) setFill];
+    else if (enabled)
+        [NSAquaInk(pressed ? NSAquaSelectedFillLevel : NSAquaTrackLevel) setFill];
+    else
+        [NSAquaInk(marked ? 18 : 13) setFill];
+    [NSAquaToggleBoxPath(box, radio) fill];
+    if (!marked)
+        return;
 
-    CGContextSaveGState(ctx);
-    if (blue) {
-        [highlighted ? [NSColor colorWithCalibratedRed: 15 / 255.0 green: 98 / 255.0 blue: 253 / 255.0 alpha: alpha]
-                     : [NSColor colorWithCalibratedRed: 61 / 255.0 green: 130 / 255.0 blue: 253 / 255.0 alpha: alpha] setFill];
-        [shape fill];
-        [highlighted ? [NSColor colorWithCalibratedRed: 4 / 255.0 green: 89 / 255.0 blue: 253 / 255.0 alpha: alpha]
-                     : [NSColor colorWithCalibratedRed: 46 / 255.0 green: 120 / 255.0 blue: 253 / 255.0 alpha: alpha] setStroke];
-        [outline setLineWidth: 1];
-        [outline stroke];
-    } else {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGFloat base = highlighted ? 0.94 : 1.0;
-        CGFloat top = highlighted ? 0.86 : 0.95;
-        CGFloat comps[8] = {top, top, top, alpha, base, base, base, alpha};
-        CGGradientRef gradient;
+    NSColor *mark = enabled ? [NSColor whiteColor] : NSAquaInk(NSAquaDisabledTextLevel);
+    NSBezierPath *path = [NSBezierPath bezierPath];
 
-        if (dark) {
-            // the dark look is a translucent white box, lighter while pressed, darker towards its top edge, so
-            // that it shows the window colour through it
-            CGFloat fill = highlighted ? 0.36 : 0.25, shade = highlighted ? 0.30 : 0.18;
-            CGFloat darkComps[8] = {1, 1, 1, shade * alpha, 1, 1, 1, fill * alpha};
+    if (state == NSMixedState) {
+        CGFloat length = 8 * scale;
+        NSRect bar = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort],
+                                              NSMakeRect(NSMidX(box) - length / 2, NSMidY(box) - 1, length, 2));
 
-            memcpy(comps, darkComps, sizeof(comps));
-        }
-        gradient = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
-
-        if (dark)
-            [[NSColor colorWithCalibratedWhite: 1 alpha: (highlighted ? 0.36 : 0.25) * alpha] setFill];
-        else
-            [[NSColor colorWithCalibratedWhite: base alpha: alpha] setFill];
-        [shape fill];
-        CGContextSaveGState(ctx);
-        [shape addClip];
-        // the shade below the top edge, which is its maximum y in this unflipped system
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(box)),
-                                    CGPointMake(0, NSMaxY(box) - size * 0.12), 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-        [(dark ? [NSColor colorWithCalibratedWhite: 1 alpha: 0.12 * alpha] : [NSColor colorWithCalibratedWhite: 0.68 alpha: alpha]) setStroke];
-        [outline setLineWidth: 1];
-        [outline stroke];
-    }
-
-    if (marked) {
-        NSColor *mark = (blue || dark) ? [NSColor colorWithCalibratedWhite: 1 alpha: alpha]
-                                       : [NSColor colorWithCalibratedWhite: 0.25 alpha: alpha];
-        CGFloat scale = size / 14.0;
-        NSBezierPath *path = [NSBezierPath bezierPath];
-
-        [mark setStroke];
         [mark setFill];
-        if (state == NSMixedState) {
-            // QUIRK: the mixed state of check boxes and radio buttons alike is a bar 8, 7 or 6 points long and 2 high,
-            // centred, with a dark line under it on the blue look. Not documented. Evidence: black-box renders of
-            // NSButton on macOS 10.14.4 at 1x (tier 2). Test: test_quirk_toggle_mixed in
-            // tests/appkit-small-controls-aqua.m
-            static const CGFloat lengths[3] = {8, 7, 6};
-            CGFloat length = lengths[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)];
-            NSRect bar = NSAquaSnapToDevicePixels([[NSGraphicsContext currentContext] graphicsPort],
-                                                  NSMakeRect(NSMidX(box) - length / 2, NSMidY(box) - 1, length, 2));
+        [NSAquaRoundedPath(bar, 1) fill];
+    } else if (radio) {
+        CGFloat r = 2.75 * scale;
 
-            if (blue) {
-                [[NSColor colorWithCalibratedWhite: 0 alpha: 0.5 * alpha] setFill];
-                NSRectFillUsingOperation(NSOffsetRect(bar, 0, -1), NSCompositeSourceOver);
-            }
-            [mark setFill];
-            NSRectFillUsingOperation(bar, NSCompositeSourceOver);
-        } else if (radio) {
-            CGFloat r = size * 2.5 / 16;
-            [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(NSMidX(box) - r, NSMidY(box) - r, 2 * r, 2 * r)] fill];
-        } else {
-            {
-                [path moveToPoint: NSMakePoint(NSMinX(box) + 3.3 * scale, NSMinY(box) + 7.2 * scale)];
-                [path lineToPoint: NSMakePoint(NSMinX(box) + 5.8 * scale, NSMinY(box) + 4.2 * scale)];
-                [path lineToPoint: NSMakePoint(NSMinX(box) + 10.6 * scale, NSMinY(box) + 10.6 * scale)];
-            }
-            [path setLineWidth: MAX(1.2, 1.7 * scale)];
-            [path setLineCapStyle: NSRoundLineCapStyle];
-            [path setLineJoinStyle: NSRoundLineJoinStyle];
-            [path stroke];
-        }
+        [mark setFill];
+        [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(NSMidX(box) - r, NSMidY(box) - r, 2 * r, 2 * r)] fill];
+    } else {
+        [path moveToPoint: NSMakePoint(NSMinX(box) + 4 * scale, NSMaxY(box) - 8.1 * scale)];
+        [path lineToPoint: NSMakePoint(NSMinX(box) + 7.2 * scale, NSMaxY(box) - 11.6 * scale)];
+        [path lineToPoint: NSMakePoint(NSMinX(box) + 11.9 * scale, NSMaxY(box) - 4 * scale)];
+        NSAquaStrokeGlyph(path, 2.1 * scale, mark);
     }
-    CGContextRestoreGState(ctx);
 }
 
 /* A toggle looks the same wherever it is drawn: once its box is on the device pixel grid, the pixels depend only
-   on the kind, state, highlight, enabled and active flags, the control size and the scale. Drawing it takes several
-   path rasterizations (fill, shade, outline, mark), and a window of options draws dozens of them every time a
-   view is displayed, so the first draw at a whole number scale renders the toggle into an image that later draws
-   reuse. Other transforms (rotated, skewed, fractional scales) draw directly. */
-#define NSAQUA_TOGGLE_PAD 2 // points around the box in the cached image, for the antialiased outline
+   on the kind, state, highlight and enabled flags, the control size, the accent colour and the scale. Drawing it takes
+   several path rasterizations, and a window of options draws dozens of them every time a view is displayed, so the
+   first draw at a whole number scale renders the toggle into an image that later draws reuse. Other transforms
+   (rotated, skewed, fractional scales) draw directly. */
+#define NSAQUA_TOGGLE_PAD 2 // points around the box in the cached image, for the antialiased edge
 
-static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled, BOOL active,
+static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled,
                                           NSControlSize controlSize, int scale)
 {
     static NSMutableDictionary *cache;
-    NSString *key = [NSString stringWithFormat: @"%d.%ld.%d.%d.%d.%ld.%d.%d", radio, (long) state, highlighted, enabled, active,
-                                                 (long) controlSize, scale, NSAquaDrawsDark()];
+    NSColor *accent = [[NSColor controlAccentColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+    unsigned rgb = (unsigned) lround([accent redComponent] * 255) << 16 | (unsigned) lround([accent greenComponent] * 255) << 8 |
+                   (unsigned) lround([accent blueComponent] * 255);
+    NSString *key = [NSString stringWithFormat: @"%d.%ld.%d.%d.%ld.%d.%d.%x", radio, (long) state, highlighted, enabled,
+                                                 (long) controlSize, scale, NSAquaDrawsDark(), rgb];
 
     @synchronized([NSGraphicsStyle class]) {
         if (cache == nil)
@@ -1686,7 +1549,7 @@ static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL high
         CGFloat topOffset = NSAquaToggleBoxRect(NSMakeRect(0, 0, 18, 18), radio, controlSize).origin.y;
         NSRect rect = NSMakeRect(NSAQUA_TOGGLE_PAD - NSAquaToggleBoxInset(radio, controlSize),
                                  NSAQUA_TOGGLE_PAD - topOffset, 18, 18);
-        NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, active, controlSize);
+        NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, controlSize);
         [NSGraphicsContext restoreGraphicsState];
         image = CGBitmapContextCreateImage(bitmap);
         CGContextRelease(bitmap);
@@ -1702,7 +1565,7 @@ static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL high
 }
 
 static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled,
-                             BOOL active, NSControlSize controlSize)
+                             NSControlSize controlSize)
 {
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     CGAffineTransform t = CGContextGetCTM(ctx);
@@ -1712,9 +1575,7 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
 
     if (t.b == 0 && t.c == 0 && sx == sy && sx >= 1 && sx <= 4 && sx == floor(sx)) {
         NSRect box = NSAquaSnapToDevicePixels(ctx, NSAquaToggleBoxRect(rect, radio, controlSize));
-        // The blue look needs the active flag only when the box is not pressed.
-        BOOL activeKey = active || pressed;
-        CGImageRef image = NSAquaCachedToggleImage(radio, state, pressed, enabled, activeKey, controlSize, (int) sx);
+        CGImageRef image = NSAquaCachedToggleImage(radio, state, pressed, enabled, controlSize, (int) sx);
 
         if (image != NULL) {
             CGRect target = CGRectMake(NSMinX(box) - NSAQUA_TOGGLE_PAD, NSMinY(box) - NSAQUA_TOGGLE_PAD,
@@ -1724,255 +1585,149 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
             return;
         }
     }
-    NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, controlSize);
 }
 
 - (void) drawCheckBoxInRect: (NSRect) rect
                       state: (NSInteger) state
                 highlighted: (BOOL) highlighted
                     enabled: (BOOL) enabled
-                     active: (BOOL) active
                 controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggle(rect, NO, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggle(rect, NO, state, highlighted, enabled, controlSize);
 }
 
 - (void) drawRadioButtonInRect: (NSRect) rect
                          state: (NSInteger) state
                    highlighted: (BOOL) highlighted
                        enabled: (BOOL) enabled
-                        active: (BOOL) active
                    controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggle(rect, YES, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggle(rect, YES, state, highlighted, enabled, controlSize);
 }
 
 - (NSBezierPath *) toggleBoxPathInRect: (NSRect) rect radio: (BOOL) radio controlSize: (NSControlSize) controlSize {
-    CGFloat size = NSAquaToggleBoxSize(radio, controlSize);
-    NSRect box = NSAquaToggleBoxRect(rect, radio, controlSize);
+    return NSAquaToggleBoxPath(NSAquaToggleBoxRect(rect, radio, controlSize), radio);
+}
 
-    return radio ? [NSBezierPath bezierPathWithOvalInRect: box]
-                 : [NSBezierPath bezierPathWithRoundedRect: box xRadius: size * 3.5 / 14 yRadius: size * 3.5 / 14];
+// macOS 27: the track of a switch is a capsule, the accent colour when it is on and an ink of 25 when it is off (on, in a
+// window that is not active, 36), with a white capsule as its knob that is 2 points inside the track and 32 of 54 points
+// of its length (21 of 36 at the mini size, 1.5 points inside).
+// GUESS: a disabled switch is drawn at half strength. Test: appkit-switch-look.m
+- (void) drawSwitchInRect: (NSRect) track on: (BOOL) on enabled: (BOOL) enabled active: (BOOL) active flipped: (BOOL) flipped {
+    CGFloat strength = enabled ? 1 : 0.5, height = NSHeight(track), inset = height < 18 ? 1.5 : 2;
+    NSRect knob = NSInsetRect(track, inset, inset);
+
+    knob.size.width = MAX(NSHeight(knob), round(NSWidth(track) * 0.59));
+    if (on)
+        knob.origin.x = NSMaxX(track) - inset - NSWidth(knob);
+    [(on && active ? NSAquaMixInk([NSColor controlAccentColor], 0, strength)
+                   : NSAquaInk((on ? 36 : NSAquaTrackLevel) * strength)) setFill];
+    [NSAquaRoundedPath(track, height / 2) fill];
+    [NSGraphicsContext saveGraphicsState];
+    // a disabled knob is translucent: only its own colour shows over the track
+    NSAquaDrawCapsuleKnob(knob, enabled ? 1 : 0.6, flipped);
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSPushButtonAqua)
 
-// QUIRK: the rounded push button look of macOS 10.14 (light appearance). Not documented. Evidence:
-// black-box renders of NSButton (rounded bezel) on macOS 10.14.4 at 1x (tier 2): the normal bezel is white
-// with a black outline at about 18% and a one pixel shadow below; a default button in an active window is
-// a vertical blue gradient from (107,161,250) to (17,100,255); a pressed button is a blue gradient from
-// (76,139,253) to (15,88,231); a disabled button is the normal one at half strength.
+// macOS 27: a push button is a flat rounded rectangle without an outline or a shadow. A plain one is an ink of 20 (10 when
+// disabled); a prominent one, the default button of the active window and a button that is on, has the accent colour, or
+// its own bezel colour, and a white title; disabled that colour is at 69% (176 of 255). The large control sizes are
+// capsules. GUESS: pressed, the ink is 50 and a colour is 20% closer to the ink, as WebKit draws it on macOS.
 // Test: appkit-button-aqua.m
 - (void) drawPushButtonInRect: (NSRect) rect
-                    defaulted: (BOOL) defaulted
+                    prominent: (BOOL) prominent
                       pressed: (BOOL) pressed
                       enabled: (BOOL) enabled
-                       active: (BOOL) active
+                        color: (NSColor *) color
+                  controlSize: (NSControlSize) controlSize
 {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
-    CGFloat alpha = enabled ? 1 : 0.5;
-    BOOL blue = pressed || (defaulted && enabled && active);
-    BOOL dark = NSAquaDrawsDark();
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 0.5, 0.5)
-                                                            xRadius: radius
-                                                            yRadius: radius];
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
+    BOOL capsule = controlSize == NSControlSizeLarge || controlSize == NSControlSizeExtraLarge;
 
     if (NSWidth(rect) < 2 || NSHeight(rect) < 4)
         return;
+    pressed = pressed && enabled;
+    if (prominent || color != nil)
+        [NSAquaMixInk(color != nil ? color : [NSColor controlAccentColor], pressed ? 0.2 : 0, enabled ? 1 : 176 / 255.0) setFill];
+    else
+        [NSAquaInk(!enabled ? NSAquaDisabledFillLevel : (pressed ? NSAquaSelectedFillLevel : NSAquaFillLevel)) setFill];
+    [NSAquaRoundedPath(rect, capsule ? NSHeight(rect) / 2 : NSAquaCornerRadius(NSHeight(rect))) fill];
+}
 
-    // the shadow below the bezel
-    if (dark) {
-        // The dark bezel is translucent, so the shadow is only the part outside the bezel (under it, it would
-        // darken the fill).
-        NSBezierPath *shadow = [NSBezierPath bezierPathWithRoundedRect: NSOffsetRect(body, 0, -1) xRadius: radius yRadius: radius];
-
-        [shadow appendBezierPath: shape];
-        [shadow setWindingRule: NSEvenOddWindingRule];
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.14 * alpha] setFill];
-        [shadow fill];
-    } else {
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07 * alpha] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: NSOffsetRect(body, 0, -1) xRadius: radius yRadius: radius] fill];
-    }
-
-    if (blue) {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGFloat normal[8] = {107 / 255.0, 161 / 255.0, 250 / 255.0, 1, 17 / 255.0, 100 / 255.0, 1, 1};
-        CGFloat down[8] = {76 / 255.0, 139 / 255.0, 253 / 255.0, 1, 15 / 255.0, 88 / 255.0, 231 / 255.0, 1};
-        // the blue of the dark look is deeper
-        CGFloat darkNormal[8] = {26 / 255.0, 98 / 255.0, 231 / 255.0, 1, 23 / 255.0, 89 / 255.0, 206 / 255.0, 1};
-        CGFloat darkDown[8] = {39 / 255.0, 118 / 255.0, 244 / 255.0, 1, 34 / 255.0, 109 / 255.0, 231 / 255.0, 1};
-        CGGradientRef gradient = CGGradientCreateWithColorComponents(
-                space, dark ? (pressed ? darkDown : darkNormal) : (pressed ? down : normal), NULL, 2);
-
-        CGContextSaveGState(ctx);
-        [shape addClip];
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(body)), CGPointMake(0, NSMinY(body)), 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-        if (dark) {
-            // a light line along the top edge of the blue
-            [[NSColor colorWithCalibratedWhite: 1 alpha: 0.18] setFill];
-            CGContextSaveGState(ctx);
-            [shape addClip];
-            NSRectFillUsingOperation(NSMakeRect(NSMinX(body), NSMaxY(body) - 1, NSWidth(body), 1), NSCompositeSourceOver);
-            CGContextRestoreGState(ctx);
-            [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2] setStroke];
-        } else
-            [[NSColor colorWithCalibratedRed: 0.1 green: 0.4 blue: 0.98 alpha: 0.7] setStroke];
-    } else if (dark) {
-        // translucent white over the window colour, with a lighter line along the top edge
-        NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 1, 1)
-                                                              xRadius: MAX(radius - 1, 0)
-                                                              yRadius: MAX(radius - 1, 0)];
-
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.25 * alpha] setFill];
-        [inner fill];
-        CGContextSaveGState(ctx);
-        [inner addClip];
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.08 * alpha] setFill];
-        NSRectFillUsingOperation(NSMakeRect(NSMinX(body), NSMaxY(body) - 2, NSWidth(body), 1), NSCompositeSourceOver);
-        CGContextRestoreGState(ctx);
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.08 * alpha] setStroke];
-    } else {
-        // the edge is a translucent line over the background, so the white stops inside it
-        [[NSColor colorWithCalibratedWhite: 1 alpha: alpha] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 1, 1)
-                                         xRadius: MAX(radius - 1, 0)
-                                         yRadius: MAX(radius - 1, 0)] fill];
-        [[NSColor colorWithCalibratedWhite: 0 alpha: 0.18 * alpha] setStroke];
-    }
-    [outline setLineWidth: 1];
-    [outline stroke];
+- (CGFloat) pushButtonCornerRadiusForHeight: (CGFloat) height controlSize: (NSControlSize) controlSize {
+    if (controlSize == NSControlSizeLarge || controlSize == NSControlSizeExtraLarge)
+        return height / 2;
+    return NSAquaCornerRadius(height);
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSPopUpButtonAqua)
 
-// QUIRK: the pop-up and pull-down button look of macOS 10.14 (light appearance). Not documented.
-// Evidence: black-box renders of NSPopUpButton on macOS 10.14.4 at 1x and 2x (tier 2): the bezel is the
-// white push button bezel with an end cap on the right that is 16, 14 and 12 points wide for the regular,
-// small and mini control sizes, filled like a default push button (a pressed one like a pressed button),
-// holding two white chevrons (one down chevron for a pull-down); a disabled button is white at half
-// strength with gray chevrons, and the cap is not blue in a window that is not active.
+// The chevrons of a pop-up button, up over down, or the one down chevron of a pull-down button, near the right edge.
+// macOS 27, for the mini, small, regular and large sizes: they are 4.75, 4.75, 7 and 7.75 points wide, end 7, 9, 10.5
+// and 11.5 points before the edge, are 2.5 (mini and small) or 3.5 points high, start about 1.4 and 2.3 points from the
+// middle and are drawn with a line of 1.25 or 1.5 points. A pull-down chevron is half as wide as it is high.
+static void NSAquaDrawPopUpChevrons(NSRect body, BOOL pullsDown, BOOL enabled, NSControlSize controlSize) {
+    BOOL small = controlSize == NSSmallControlSize || controlSize == NSMiniControlSize;
+    CGFloat half = small ? 2.4 : 3.5, rise = small ? 2.5 : 3.5, gap = small ? 1.4 : 2.3;
+    CGFloat trailing = controlSize == NSMiniControlSize ? 7 : (controlSize == NSSmallControlSize ? 9 : 10.5);
+    CGFloat x = NSMaxX(body) - trailing - half, y = NSMidY(body);
+    NSBezierPath *chevrons = [NSBezierPath bezierPath];
+
+    if (pullsDown)
+        NSAquaAddChevron(chevrons, NSMakePoint(x, y - rise / 2), half, rise);
+    else {
+        NSAquaAddChevron(chevrons, NSMakePoint(x, y + gap + rise), half, -rise);
+        NSAquaAddChevron(chevrons, NSMakePoint(x, y - gap - rise), half, rise);
+    }
+    NSAquaStrokeGlyph(chevrons, small ? 1.25 : 1.5, NSAquaInk(enabled ? NSAquaTextLevel : NSAquaDisabledTextLevel));
+}
+
+// macOS 27: a pop-up or pull-down button is a push button with its chevrons; there is no coloured cap.
 // Test: appkit-popup-aqua.m
 - (void) drawPopUpButtonInRect: (NSRect) rect
                      pullsDown: (BOOL) pullsDown
                        pressed: (BOOL) pressed
                        enabled: (BOOL) enabled
-                        active: (BOOL) active
                    controlSize: (NSControlSize) controlSize
 {
-    static const CGFloat capWidths[3] = {16, 14, 12};
-    int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
-    CGFloat capWidth = capWidths[index];
-    NSRect cap = NSMakeRect(NSMaxX(body) - capWidth, NSMinY(body), capWidth, NSHeight(body));
-    BOOL blue = enabled && (active || pressed);
-    BOOL dark = NSAquaDrawsDark();
+    [self drawPushButtonInRect: rect prominent: NO pressed: pressed enabled: enabled color: nil controlSize: controlSize];
+    NSAquaDrawPopUpChevrons(rect, pullsDown, enabled, controlSize);
+}
 
-    [self drawPushButtonInRect: rect defaulted: NO pressed: NO enabled: enabled active: active];
-    if (blue) {
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGFloat normal[8] = {110 / 255.0, 163 / 255.0, 250 / 255.0, 1, 13 / 255.0, 97 / 255.0, 1, 1};
-        CGFloat down[8] = {76 / 255.0, 139 / 255.0, 253 / 255.0, 1, 15 / 255.0, 88 / 255.0, 231 / 255.0, 1};
-        CGFloat darkNormal[8] = {26 / 255.0, 98 / 255.0, 231 / 255.0, 1, 23 / 255.0, 89 / 255.0, 206 / 255.0, 1};
-        CGFloat darkDown[8] = {39 / 255.0, 118 / 255.0, 244 / 255.0, 1, 34 / 255.0, 109 / 255.0, 231 / 255.0, 1};
-        CGGradientRef gradient = CGGradientCreateWithColorComponents(
-                space, dark ? (pressed ? darkDown : darkNormal) : (pressed ? down : normal), NULL, 2);
+- (void) drawPopUpArrowsInRect: (NSRect) rect
+                     pullsDown: (BOOL) pullsDown
+                       enabled: (BOOL) enabled
+                   controlSize: (NSControlSize) controlSize
+{
+    NSRect body = rect;
 
-        CGContextSaveGState(ctx);
-        [[NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius] addClip];
-        CGContextClipToRect(ctx, cap);
-        CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(body)), CGPointMake(0, NSMinY(body)), 0);
-        CGContextRestoreGState(ctx);
-        CGGradientRelease(gradient);
-        CGColorSpaceRelease(space);
-    }
-
-    NSColor *mark = blue ? [NSColor whiteColor]
-                         : [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: enabled ? (dark ? 0.85 : 0.55) : 0.3];
-    CGFloat scale = capWidth / 16.5;
-    CGFloat cx = NSMidX(cap), cy = NSMidY(cap) + 0.5;
-    NSBezierPath *chevrons = [NSBezierPath bezierPath];
-
-    if (!pullsDown) {
-        [chevrons moveToPoint: NSMakePoint(cx - 3.2 * scale, cy + 2.2 * scale)];
-        [chevrons lineToPoint: NSMakePoint(cx, cy + 5.4 * scale)];
-        [chevrons lineToPoint: NSMakePoint(cx + 3.2 * scale, cy + 2.2 * scale)];
-    }
-    CGFloat down = pullsDown ? 0 : -2.2 * scale;
-    [chevrons moveToPoint: NSMakePoint(cx - 3.2 * scale, cy + down + (pullsDown ? 1.6 : 0) * scale)];
-    [chevrons lineToPoint: NSMakePoint(cx, cy + down - (pullsDown ? 1.6 : 3.2) * scale)];
-    [chevrons lineToPoint: NSMakePoint(cx + 3.2 * scale, cy + down + (pullsDown ? 1.6 : 0) * scale)];
-    [mark setStroke];
-    [chevrons setLineWidth: MAX(1.2, 1.5 * scale)];
-    [chevrons setLineCapStyle: NSRoundLineCapStyle];
-    [chevrons setLineJoinStyle: NSRoundLineJoinStyle];
-    [chevrons stroke];
+    body.size.width += controlSize == NSMiniControlSize ? 3 : 4;
+    NSAquaDrawPopUpChevrons(body, pullsDown, enabled, controlSize);
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSBoxAqua)
 
-// QUIRK: the box look of macOS 10.14 (light appearance), the same for primary and secondary boxes. Not
-// documented. Evidence: black-box renders of NSBox on macOS 10.14.4 at 1x and 2x (tier 2): a 4 point
-// rounded rectangle filled with black at 4% and outlined with black at about 6% (about 10% along the top
-// edge), inset 3 points from the sides of the view. Test: appkit-box-aqua.m
+// macOS 27: a group box is an ink of 8 without an outline and with a radius of 12 points. Test: appkit-box-aqua.m
 - (void) drawAquaBoxInRect: (NSRect) rect {
-    NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 0.5, 0.5) xRadius: 4 yRadius: 4];
-
-    // QUIRK: under DarkAqua the box is a white fill at 3% with a white outline at about 15% (the light look
-    // with white in place of black). Not documented. Evidence: black-box renders of NSTabView on macOS 10.14.4
-    // at 3x (tier 2). Test: appkit-dark-segmented-tabs.m
-    BOOL dark = NSAquaDrawsDark();
-
-    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.03 : 0.04] setFill];
-    [path fill];
-    [[NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: dark ? 0.12 : 0.07] setStroke];
-    [path setLineWidth: 1];
-    [path stroke];
+    [NSAquaInk(8) setFill];
+    [NSAquaRoundedPath(rect, 12) fill];
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSSearchFieldAqua)
 
-// QUIRK: the rounded text field and search field look of macOS 10.14 (light appearance): a white rounded
-// rectangle with a 4 point radius and a one point outline of black at 20% (10% when disabled); a search field has
-// a dark gray magnifying glass at its left and, when it has text, a disc of black at 50% with a white cross at its
-// right. The glyphs are smaller at the small and mini control sizes. Not documented. Evidence: black-box renders of
-// NSSearchField and NSTextField on macOS 10.14.4 at 1x (tier 2), probes mac-probes/aqua-toolbar.m and
-// aqua-toolbar-2.m of the research notes.
-// Tests: appkit-textfield-aqua.m, appkit-toolbar-controls-aqua.m (test_quirk_field_bezels, test_quirk_search_glyphs)
-- (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius {
-    [self drawRoundedTextFieldBezelInRect: rect radius: radius enabled: YES];
-}
-
-- (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius enabled: (BOOL) enabled {
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 0.5, 0.5)
-                                                            xRadius: radius - 0.5
-                                                            yRadius: radius - 0.5];
-
-    // the edge is a translucent line over the background, so the white stops inside it
-    [[NSColor whiteColor] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: MAX(radius - 1, 0)
-                                     yRadius: MAX(radius - 1, 0)] fill];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.2 : 0.1] setStroke];
-    [outline setLineWidth: 1];
-    [outline stroke];
-}
-
+// QUIRK: search glyph geometry from macOS 10.14.4 at 1x (tier 2),
+// probes aqua-toolbar.m and aqua-toolbar-2.m. Test: test_quirk_search_glyphs
+// in appkit-toolbar-controls-aqua.m.
 static int NSAquaSizeIndex(NSControlSize controlSize) {
     return controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
 }
@@ -1994,7 +1749,8 @@ static int NSAquaSizeIndex(NSControlSize controlSize) {
     NSBezierPath *handle = [NSBezierPath bezierPath];
     CGFloat start = (r + 0.5) * M_SQRT1_2, end = reach[index] * M_SQRT1_2;
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.7] setStroke];
+    // GUESS: mirror the light glyph opacities in the dark appearance.
+    [NSAquaInk(0.7 * 255) setStroke];
     [glass setLineWidth: 1];
     [glass stroke];
     [handle moveToPoint: NSMakePoint(center.x + start, center.y + down * start)];
@@ -2016,13 +1772,13 @@ static int NSAquaSizeIndex(NSControlSize controlSize) {
     NSBezierPath *cross = [NSBezierPath bezierPath];
     CGFloat r = d * 3 / 14;
 
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.5] setFill];
+    [NSAquaInk(0.5 * 255) setFill];
     [[NSBezierPath bezierPathWithOvalInRect: disc] fill];
     [cross moveToPoint: NSMakePoint(NSMidX(disc) - r, NSMidY(disc) - r)];
     [cross lineToPoint: NSMakePoint(NSMidX(disc) + r, NSMidY(disc) + r)];
     [cross moveToPoint: NSMakePoint(NSMidX(disc) - r, NSMidY(disc) + r)];
     [cross lineToPoint: NSMakePoint(NSMidX(disc) + r, NSMidY(disc) - r)];
-    [[NSColor whiteColor] setStroke];
+    [[NSColor textBackgroundColor] setStroke];
     [cross setLineWidth: MAX(1, 1.25 * d / 14)];
     [cross setLineCapStyle: NSButtLineCapStyle];
     [cross stroke];
@@ -2032,164 +1788,20 @@ static int NSAquaSizeIndex(NSControlSize controlSize) {
 
 @implementation NSGraphicsStyle (NSTexturedControlsAqua)
 
-// QUIRK: the textured button look of macOS 10.14 (light appearance), shared by textured segmented controls and
-// textured pop-up buttons. The bezel is a rounded rectangle (radius 5, 4.5 for the mini size and for the textured
-// square style) with a one point outline of black at 8% (17% along the bottom), filled with a light gradient
-// (white 254 to 246 at 90% opacity) under a white top line. Pressed, the fill is darker (229 to 222) under a 239
-// line. In the on state the bezel is black at 50% to 52% opacity with its outline at 52%, pressed 60% and 62%.
-// Disabled buttons and buttons in a window that is not key keep the bezel. Not documented. Evidence: black-box
-// renders of NSButton, NSSegmentedControl and NSPopUpButton on macOS 10.14.4 at 1x (tier 2), probes
-// mac-probes/aqua-toolbar.m and aqua-toolbar-2.m of the research notes.
-// Test: appkit-toolbar-controls-aqua.m (test_quirk_textured_bezel, test_quirk_textured_segments)
-static NSRect NSAquaTexturedBody(NSRect rect, BOOL square) {
-    if (square)
-        return NSMakeRect(NSMinX(rect) + 1, NSMinY(rect) + 2, NSWidth(rect) - 2, NSHeight(rect) - 3);
-    return NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-}
-
-- (NSRect) texturedBezelInteriorForRect: (NSRect) rect square: (BOOL) square {
-    NSRect body = NSAquaTexturedBody(rect, square);
-
-    return NSInsetRect(body, 0, 1);
-}
-
-static void NSAquaFillGradient(NSBezierPath *path, NSRect rect, const CGFloat *top, const CGFloat *bottom) {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGFloat components[8] = {top[0], top[0], top[0], top[1], bottom[0], bottom[0], bottom[0], bottom[1]};
-    CGGradientRef gradient = CGGradientCreateWithColorComponents(space, components, NULL, 2);
-
-    CGContextSaveGState(ctx);
-    [path addClip];
-    CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, NSMaxY(rect)), CGPointMake(0, NSMinY(rect)), 0);
-    CGContextRestoreGState(ctx);
-    CGGradientRelease(gradient);
-    CGColorSpaceRelease(space);
-}
-
-- (void) drawTexturedBezelInRect: (NSRect) rect
-                          square: (BOOL) square
-                         pressed: (BOOL) pressed
-                              on: (BOOL) on
-                     controlSize: (NSControlSize) controlSize
-{
-    NSRect body = NSAquaTexturedBody(rect, square);
-    CGFloat radius = (square || controlSize == NSMiniControlSize) ? 4.5 : 5;
-    radius = MIN(radius, MIN(NSWidth(body), NSHeight(body)) / 2);
-    NSRect inner = NSInsetRect(body, 1, 1);
-    NSBezierPath *outer = [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
-    NSBezierPath *innerPath = [NSBezierPath bezierPathWithRoundedRect: inner
-                                                              xRadius: MAX(radius - 1, 0)
-                                                              yRadius: MAX(radius - 1, 0)];
-    NSBezierPath *ring = [NSBezierPath bezierPath];
-    // fill colours as (white, alpha) at the top and the bottom of the inner area
-    CGFloat normalTop[2] = {254 / 255.0, 0.9}, normalBottom[2] = {246 / 255.0, 0.906};
-    CGFloat pressedTop[2] = {229 / 255.0, 0.91}, pressedBottom[2] = {222 / 255.0, 0.914};
-    CGFloat onTop[2] = {0, 0.5}, onBottom[2] = {0, 0.52};
-    CGFloat onPressedTop[2] = {0, 0.6}, onPressedBottom[2] = {0, 0.61};
-    CGFloat outline = on ? (pressed ? 0.62 : 0.52) : 0.08;
-    BOOL dark = NSAquaDrawsDark();
-
-    if (dark) {
-        // translucent white over the window colour: light grey, lighter while pressed and light in the on state
-        // (the on look is a lighter bezel with dark text, not a darker one)
-        normalTop[0] = normalBottom[0] = pressedTop[0] = pressedBottom[0] = onTop[0] = onBottom[0] = 1;
-        onPressedTop[0] = onPressedBottom[0] = 1;
-        normalTop[1] = normalBottom[1] = 0.25;
-        pressedTop[1] = pressedBottom[1] = 0.356;
-        onTop[1] = onBottom[1] = 0.6;
-        onPressedTop[1] = onPressedBottom[1] = 0.67;
-        outline = 0.08;
-    }
-
-    if (NSWidth(body) < 2 || NSHeight(body) < 2)
+// GUESS: the published pictures of macOS 27 show no textured, recessed or round-rect button. They are drawn from the same
+// inks as a push button: a textured and a round-rect button is a push button of its own height, its on state the selected
+// segment; a recessed button uses the same translucent ink, with 36 in its on state.
+// Tests: appkit-toolbar-controls-aqua.m, appkit-recessed-pulldown-aqua-controls.m
+- (void) drawTexturedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on enabled: (BOOL) enabled {
+    if (NSWidth(rect) < 2 || NSHeight(rect) < 4)
         return;
-
-    [ring appendBezierPath: outer];
-    [ring appendBezierPath: innerPath];
-    [ring setWindingRule: NSEvenOddWindingRule];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: outline] setFill];
-    [ring fill];
-
-    if (on)
-        NSAquaFillGradient(innerPath, inner, pressed ? onPressedTop : onTop, pressed ? onPressedBottom : onBottom);
-    else
-        NSAquaFillGradient(innerPath, inner, pressed ? pressedTop : normalTop, pressed ? pressedBottom : normalBottom);
-
-    [NSGraphicsContext saveGraphicsState];
-    [outer addClip];
-    if (!on) {
-        // the light line along the top of the inner area
-        if (dark)
-            [[NSColor colorWithCalibratedWhite: 1 alpha: pressed ? 0.07 : 0.06] setFill];
-        else
-            [[NSColor colorWithCalibratedWhite: pressed ? 239 / 255.0 : 1 alpha: pressed ? 0.94 : 1] setFill];
-        [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMinX(inner), NSMaxY(inner) - 1, NSWidth(inner), 1)] fill];
-    } else if (dark) {
-        [[NSColor colorWithCalibratedWhite: 1 alpha: 0.04] setFill];
-        [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMinX(inner), NSMaxY(inner) - 1, NSWidth(inner), 1)] fill];
-    }
-    // the bottom outline line is darker
-    [[NSColor colorWithCalibratedWhite: 0 alpha: dark ? 0.18 : 0.1] setFill];
-    [[NSBezierPath bezierPathWithRect: NSMakeRect(NSMinX(body), NSMinY(body), NSWidth(body), 1)] fill];
-    [NSGraphicsContext restoreGraphicsState];
+    [NSAquaInk(!enabled ? NSAquaDisabledFillLevel : (pressed || on ? NSAquaSelectedFillLevel : NSAquaFillLevel)) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
-// QUIRK: a textured segmented control draws one textured bezel across its segments; between two segments a one
-// point line of black at 10% runs across the inner area, and a selected segment of a control that selects one
-// segment shows the dark on look with such a line along both of its edges inside it. Evidence and test as for
-// -drawTexturedBezelInRect:square:pressed:on:controlSize:.
-- (void) drawTexturedSegmentSeparatorInRect: (NSRect) rect {
-    [[NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: 0.1] setFill];
-    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
-}
-
-// QUIRK: a recessed button on macOS 10.14 (light appearance) is a rounded rectangle (radius 4, 3 at the mini size)
-// of a near black at 32% opacity, 37% in the on state and 49% while pressed, and draws no bezel when disabled; a
-// round-rect button is a one point outline (radius 4.5 outside) of black at 30% (15% disabled), with black at 10%
-// inside when on or pressed. Not documented. Evidence: black-box renders of NSButton on macOS 10.14.4 at 1x (tier 2),
-// probes mac-probes/aqua-toolbar.m and aqua-toolbar-2.m of the research notes.
-// Test: appkit-toolbar-controls-aqua.m (test_quirk_recessed_bezel, test_quirk_round_rect_bezel)
-- (void) drawRecessedBezelInRect: (NSRect) rect
-                         pressed: (BOOL) pressed
-                              on: (BOOL) on
-                     controlSize: (NSControlSize) controlSize
-{
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(controlSize == NSMiniControlSize ? 3 : 4, MIN(NSWidth(body), NSHeight(body)) / 2);
-    CGFloat gray = pressed ? 2 / 255.0 : (on ? 5 / 255.0 : 12 / 255.0);
-    CGFloat alpha = pressed ? 0.49 : (on ? 0.37 : 0.32);
-
-    if (NSAquaDrawsDark()) {
-        // translucent white instead of near black; the on state is the lightest
-        gray = 1;
-        alpha = pressed ? 0.36 : (on ? 0.55 : 0.25);
-    }
-
-    [[NSColor colorWithCalibratedWhite: gray alpha: alpha] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius] fill];
-}
-
-- (void) drawRoundRectBezelInRect: (NSRect) rect filled: (BOOL) filled enabled: (BOOL) enabled {
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat radius = MIN(4.5, MIN(NSWidth(body), NSHeight(body)) / 2);
-    NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 0.5, 0.5)
-                                                            xRadius: MAX(radius - 0.5, 0)
-                                                            yRadius: MAX(radius - 0.5, 0)];
-
-    if (NSWidth(body) < 3 || NSHeight(body) < 3)
-        return;
-    CGFloat ink = NSAquaDrawsDark() ? 1 : 0;
-
-    if (filled) {
-        [[NSColor colorWithCalibratedWhite: ink alpha: 0.1] setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 1, 1)
-                                         xRadius: MAX(radius - 1, 0)
-                                         yRadius: MAX(radius - 1, 0)] fill];
-    }
-    [[NSColor colorWithCalibratedWhite: ink alpha: enabled ? 0.3 : 0.15] setStroke];
-    [outline setLineWidth: 1];
-    [outline stroke];
+- (void) drawRecessedBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on {
+    [NSAquaInk(pressed ? NSAquaSelectedFillLevel : (on ? 36 : NSAquaFillLevel)) setFill];
+    [NSAquaRoundedPath(rect, NSAquaCornerRadius(NSHeight(rect))) fill];
 }
 
 // QUIRK: a textured pop-up button shows two dark chevrons (up over down) near its right edge and a pull-down one
@@ -2204,148 +1816,59 @@ static void NSAquaFillGradient(NSBezierPath *path, NSRect rect, const CGFloat *t
                                enabled: (BOOL) enabled
                            controlSize: (NSControlSize) controlSize
 {
-    static const CGFloat fromRight[3] = {8.5, 7.5, 6.5}, gap[3] = {2.5, 1.5, 2};
-    int index = NSAquaSizeIndex(controlSize);
-    NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
-    CGFloat cx = NSMaxX(body) - fromRight[index], cy = NSMidY(body);
-    CGFloat half = (!pullsDown && index == 2) ? 2 : 3, height = (!pullsDown && index == 2) ? 2 : 3;
-    NSBezierPath *chevrons = [NSBezierPath bezierPath];
+    // closer to the edge than in a push button, because the room the title leaves for them is smaller
+    NSRect body = rect;
 
-    if (pullsDown) {
-        [chevrons moveToPoint: NSMakePoint(cx - half, cy + height / 2)];
-        [chevrons lineToPoint: NSMakePoint(cx, cy - height / 2)];
-        [chevrons lineToPoint: NSMakePoint(cx + half, cy + height / 2)];
-    } else {
-        [chevrons moveToPoint: NSMakePoint(cx - half, cy + gap[index])];
-        [chevrons lineToPoint: NSMakePoint(cx, cy + gap[index] + height)];
-        [chevrons lineToPoint: NSMakePoint(cx + half, cy + gap[index])];
-        [chevrons moveToPoint: NSMakePoint(cx - half, cy - gap[index])];
-        [chevrons lineToPoint: NSMakePoint(cx, cy - gap[index] - height)];
-        [chevrons lineToPoint: NSMakePoint(cx + half, cy - gap[index])];
-    }
-    [[NSColor colorWithCalibratedWhite: NSAquaDrawsDark() ? 1 : 0 alpha: enabled ? (NSAquaDrawsDark() ? 0.85 : 0.65) : 0.3] setStroke];
-    [chevrons setLineWidth: 1.1];
-    [chevrons setLineCapStyle: NSRoundLineCapStyle];
-    [chevrons setLineJoinStyle: NSMiterLineJoinStyle];
-    [chevrons stroke];
+    body.size.width += controlSize == NSMiniControlSize ? 3 : 4;
+    NSAquaDrawPopUpChevrons(body, pullsDown, enabled, controlSize == NSRegularControlSize ? NSSmallControlSize : controlSize);
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSSliderAqua)
 
-// QUIRK: the slider look of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSSlider on macOS 10.14.4 at 1x (tier 2), vd-upstream/mac-probes/aqua-small-controls.m: the track is 3 points
-// thick and rounded, black at 22% (11% when disabled); without tick marks it is blue (61,130,253) from the minimum
-// to the knob in an enabled slider; the knob is white (251 when disabled) with a thin dark rim that is heavier
-// below it (half as strong when disabled); with tick marks it has a point towards them; tick marks are 1 point
-// black lines at 36%. setHighlighted: does not change the look. Test: test_quirk_slider_* in
-// tests/appkit-small-controls-aqua.m
-- (void) drawAquaSliderTrackInRect: (NSRect) rect
-                          fillRect: (NSRect) fillRect
-                           enabled: (BOOL) enabled
-                            active: (BOOL) active
-{
-    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.22 : 0.11] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: rect xRadius: 1.5 yRadius: 1.5] fill];
-    if (enabled && NSWidth(fillRect) > 0 && NSHeight(fillRect) > 0) {
-        // in a window that is not active the fill is gray, like the other accent-coloured parts
-        [(active ? [NSColor colorWithCalibratedRed: 61 / 255.0 green: 130 / 255.0 blue: 253 / 255.0 alpha: 1]
-                 : [NSColor colorWithCalibratedWhite: 0.55 alpha: 1]) setFill];
-        [[NSBezierPath bezierPathWithRoundedRect: fillRect xRadius: 1.5 yRadius: 1.5] fill];
-    }
-}
+// macOS 27: the track of a slider is 6 points thick with round ends, an ink of 25, and the accent colour from the minimum to
+// the knob, an ink of 37 when it is disabled; that colour stays in a window that is not active. The knob is a white capsule,
+// 20 points along the slider and 16 across it, also in a disabled slider; tick marks are dots of 2 points in an ink of 52.
+// Test: appkit-slider-aqua.m, test_quirk_slider_* in tests/appkit-small-controls-aqua.m
+- (void) drawAquaSliderTrackInRect: (NSRect) rect fillRect: (NSRect) fillRect enabled: (BOOL) enabled {
+    CGFloat radius = MIN(NSWidth(rect), NSHeight(rect)) / 2;
+    BOOL filled = NSWidth(fillRect) > 0 && NSHeight(fillRect) > 0;
 
-/* Adds the outline of a knob to the context's path, in a coordinate system whose origin is the top left corner of
-   the knob's rectangle on the screen and whose y axis points down the screen. */
-static void NSAquaAddKnobPath(CGContextRef ctx, CGFloat width, CGFloat height, NSInteger pointing) {
-    if (pointing < 0) {
-        CGContextAddEllipseInRect(ctx, CGRectMake(0, 0, width, height));
+    if (filled) {
+        // the two parts do not lie over each other
+        [NSGraphicsContext saveGraphicsState];
+        NSBezierPath *rest = [NSBezierPath bezierPathWithRect: NSInsetRect(rect, -1, -1)];
+        [rest appendBezierPathWithRect: fillRect];
+        [rest setWindingRule: NSEvenOddWindingRule];
+        [rest addClip];
+    }
+    [NSAquaInk(enabled ? NSAquaTrackLevel : 13) setFill];
+    [NSAquaRoundedPath(rect, radius) fill];
+    if (!filled)
         return;
-    }
-    BOOL across = (pointing == NSMinXEdge || pointing == NSMaxXEdge);
-    // the knob pointing down: d across, h long; sides are straight for s, then the point at 45 degrees
-    CGFloat d = across ? height : width, h = across ? width : height;
-    CGFloat r = d > 12 ? 2 : 1.5, s = h - d / 2;
-    CGPoint pts[6] = {{0, 0}, {d, 0}, {d, s}, {d / 2, h}, {0, s}, {0, 0}};
-
-    for (int i = 0; i < 6; i++) {
-        CGFloat u = pts[i].x, v = pts[i].y;
-
-        if (pointing == NSMaxYEdge)
-            v = h - v;
-        else if (pointing == NSMinXEdge) {
-            CGFloat t = u;
-            u = h - v;
-            v = t;
-        } else if (pointing == NSMaxXEdge) {
-            CGFloat t = u;
-            u = v;
-            v = t;
-        }
-        pts[i] = CGPointMake(u, v);
-    }
-    // start in the middle of the side opposite to the point; the two corners there are rounded
-    CGContextMoveToPoint(ctx, (pts[0].x + pts[1].x) / 2, (pts[0].y + pts[1].y) / 2);
-    CGContextAddArcToPoint(ctx, pts[1].x, pts[1].y, pts[2].x, pts[2].y, r);
-    CGContextAddLineToPoint(ctx, pts[2].x, pts[2].y);
-    CGContextAddLineToPoint(ctx, pts[3].x, pts[3].y);
-    CGContextAddLineToPoint(ctx, pts[4].x, pts[4].y);
-    CGContextAddArcToPoint(ctx, pts[0].x, pts[0].y, pts[1].x, pts[1].y, r);
-    CGContextClosePath(ctx);
+    [NSGraphicsContext restoreGraphicsState];
+    [NSGraphicsContext saveGraphicsState];
+    [NSBezierPath clipRect: fillRect];
+    [(enabled ? NSAquaToggleAccent(NO) : NSAquaInk(37)) setFill];
+    [NSAquaRoundedPath(rect, radius) fill];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
-/* Moves the origin to the top left corner of rect on the screen, with y pointing down the screen. */
-static void NSAquaBeginScreenDown(CGContextRef ctx, NSRect rect, BOOL flipped) {
-    CGContextSaveGState(ctx);
-    if (flipped)
-        CGContextTranslateCTM(ctx, NSMinX(rect), NSMinY(rect));
-    else {
-        CGContextTranslateCTM(ctx, NSMinX(rect), NSMaxY(rect));
-        CGContextScaleCTM(ctx, 1, -1);
-    }
-}
-
-/* A white knob shape with the rim of the Aqua slider knobs: dark at 13% around it and 15% more one point below. */
-static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointing, BOOL enabled, BOOL flipped) {
-    CGFloat strength = enabled ? 1 : 0.5;
-
-    NSAquaBeginScreenDown(ctx, rect, flipped);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.15 * strength);
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, 0, 1);
-    NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
-    CGContextFillPath(ctx);
-    CGContextRestoreGState(ctx);
-    CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.13 * strength);
-    CGContextSetLineWidth(ctx, 2);
-    NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
-    CGContextStrokePath(ctx);
-    CGContextSetGrayFillColor(ctx, enabled ? 1 : 251 / 255.0, 1);
-    NSAquaAddKnobPath(ctx, NSWidth(rect), NSHeight(rect), pointing);
-    CGContextFillPath(ctx);
-    CGContextRestoreGState(ctx);
-}
-
-- (void) drawAquaSliderKnobInRect: (NSRect) rect
-                         pointing: (NSInteger) pointing
-                          enabled: (BOOL) enabled
-                          flipped: (BOOL) flipped
-{
-    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, pointing, enabled, flipped);
+- (void) drawAquaSliderKnobInRect: (NSRect) rect enabled: (BOOL) enabled flipped: (BOOL) flipped {
+    NSAquaDrawCapsuleKnob(rect, 1, flipped);
 }
 
 - (void) drawAquaSliderTickInRect: (NSRect) rect {
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.36] setFill];
-    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
+    [NSAquaInk(52) setFill];
+    [NSAquaRoundedPath(rect, MIN(NSWidth(rect), NSHeight(rect)) / 2) fill];
 }
 
-// QUIRK: a circular slider is a white disc with the same rim as the knob of a linear slider, and a dark gray
-// (75) dot for its knob. Not documented. Evidence: black-box renders of a circular NSSlider on macOS 10.14.4 at
-// 1x (tier 2). Test: test_quirk_circular_slider in tests/appkit-small-controls-aqua.m
+// GUESS: a circular slider is a disc like the knob of a linear slider with a dot for its value.
+// Test: test_quirk_circular_slider in tests/appkit-small-controls-aqua.m
 - (void) drawAquaCircularSliderInRect: (NSRect) rect knobRect: (NSRect) knobRect enabled: (BOOL) enabled flipped: (BOOL) flipped {
-    NSAquaDrawKnobShape([[NSGraphicsContext currentContext] graphicsPort], rect, -1, enabled, flipped);
-    [[NSColor colorWithCalibratedWhite: 75 / 255.0 alpha: enabled ? 1 : 0.5] setFill];
+    NSAquaDrawCapsuleKnob(rect, 1, flipped);
+    [[NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.55 : 0.25] setFill];
     [[NSBezierPath bezierPathWithOvalInRect: knobRect] fill];
 }
 
@@ -2353,202 +1876,118 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 
 @implementation NSGraphicsStyle (NSStepperAqua)
 
-// QUIRK: the stepper look of macOS 10.14 (light appearance). Not documented. Evidence: black-box renders of
-// NSStepper on macOS 10.14.4 at 1x (tier 2): a white capsule (13 x 22, 11 x 19 and 9 x 15 points for the three
-// control sizes, corner radius 5, 4 and 4) with a black rim at 18%, heavier along the bottom, and a faint shadow
-// below; two dark (black at 80%) chevrons, 5 points wide and 2.5 high (4 and 2 at the mini size), whose tips are
-// 6, 5 and 4 points from the ends; a pressed half is a blue gradient ((39,109,239) to (3,71,220)) with a white chevron; a disabled
-// stepper is drawn at half strength. Test: test_quirk_stepper in tests/appkit-small-controls-aqua.m
+// macOS 27: a stepper is one rounded rectangle, an ink of 20 (10 when disabled) with a radius of a quarter of its height, a line of
+// 52 across its middle that ends 3 points (2 at the mini size) before its sides, and two chevrons in an ink of 137, 55% of
+// its width (11 of 20 points) wide and nearly half as high, with a line 1.5 points wide.
+// GUESS: a pressed half has an ink of 50. Test: test_quirk_stepper in tests/appkit-small-controls-aqua.m
 - (void) drawAquaStepperInRect: (NSRect) rect
                    controlSize: (NSControlSize) controlSize
                        enabled: (BOOL) enabled
                  upHighlighted: (BOOL) upHighlighted
                downHighlighted: (BOOL) downHighlighted
 {
-    static const CGFloat radii[3] = {5, 4, 4}, tips[3] = {6, 5, 4}, arms[3] = {2.5, 2.5, 2};
-    int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat w = NSWidth(rect), h = NSHeight(rect), r = radii[index];
+    CGFloat w = NSWidth(rect), h = NSHeight(rect), down = flipped ? 1 : -1;
+    CGFloat inset = controlSize == NSMiniControlSize ? 2 : 3;
+    CGFloat half = MIN(w * 0.275, h * 0.2), rise = half * 0.9;
+    // the line lies on whole points
+    NSRect line = NSMakeRect(NSMinX(rect) + inset, floor(NSMidY(rect)), w - 2 * inset, 1);
+    NSBezierPath *body = NSAquaRoundedPath(rect, MIN(NSAquaCornerRadius(h), w / 2.6));
+    NSBezierPath *chevrons = [NSBezierPath bezierPath];
 
-    // a disabled stepper is drawn at half strength (explicitly: not every context honours a global alpha)
-    CGFloat k = enabled ? 1 : 0.5;
+    [NSAquaInk(enabled ? NSAquaFillLevel : NSAquaDisabledFillLevel) setFill];
+    [body fill];
+    if (enabled && (upHighlighted || downHighlighted)) {
+        BOOL lower = upHighlighted == flipped; // the half with the smaller y
+        NSRect part = NSMakeRect(NSMinX(rect), lower ? NSMinY(rect) : NSMidY(rect), w, h / 2);
 
-    NSAquaBeginScreenDown(ctx, rect, flipped);
-    CGRect body = CGRectMake(0, 0, w, h);
-    CGPathRef shape = CGPathCreateWithRoundedRect(body, r, r, NULL);
-    CGPathRef inner = CGPathCreateWithRoundedRect(CGRectInset(body, 1, 1), r - 1, r - 1, NULL);
-
-    // the faint shadow below
-    CGContextSaveGState(ctx);
-    CGContextClipToRect(ctx, CGRectMake(0, h / 2, w, h / 2 + 1));
-    CGContextAddPath(ctx, shape);
-    CGContextTranslateCTM(ctx, 0, 1);
-    CGContextAddPath(ctx, shape);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.03 * k);
-    CGContextEOFillPath(ctx);
-    CGContextRestoreGState(ctx);
-    // the rim (between the outline and the white inside), and its heavier bottom row
-    CGContextAddPath(ctx, shape);
-    CGContextAddPath(ctx, inner);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.18 * k);
-    CGContextEOFillPath(ctx);
-    CGContextSaveGState(ctx);
-    CGContextAddPath(ctx, shape);
-    CGContextClip(ctx);
-    CGContextAddPath(ctx, shape);
-    CGContextTranslateCTM(ctx, 0, -1);
-    CGContextAddPath(ctx, shape);
-    CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.11 * k);
-    CGContextEOFillPath(ctx);
-    CGContextRestoreGState(ctx);
-    CGContextAddPath(ctx, inner);
-    CGContextSetGrayFillColor(ctx, 1, k);
-    CGContextFillPath(ctx);
-
-    for (int i = 0; i < 2; i++) {
-        BOOL up = i == 0;
-        BOOL pressed = up ? upHighlighted : downHighlighted;
-        CGFloat tipY = up ? tips[index] : h - tips[index];
-        CGFloat arm = arms[index], armY = up ? tipY + arm : tipY - arm;
-
-        if (pressed) {
-            CGRect half = up ? CGRectMake(0, 0, w, floor(h / 2)) : CGRectMake(0, floor(h / 2), w, h - floor(h / 2));
-            CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-            CGFloat comps[8] = {39 / 255.0, 109 / 255.0, 239 / 255.0, k, 3 / 255.0, 71 / 255.0, 220 / 255.0, k};
-            CGGradientRef gradient = CGGradientCreateWithColorComponents(space, comps, NULL, 2);
-
-            CGContextSaveGState(ctx);
-            CGContextAddPath(ctx, shape);
-            CGContextClip(ctx);
-            CGContextClipToRect(ctx, half);
-            CGContextDrawLinearGradient(ctx, gradient, CGPointMake(0, CGRectGetMinY(half)),
-                                        CGPointMake(0, CGRectGetMaxY(half)), 0);
-            // the rim over the blue
-            CGContextAddPath(ctx, shape);
-            CGContextAddPath(ctx, inner);
-            CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.1 * k);
-            CGContextEOFillPath(ctx);
-            CGContextRestoreGState(ctx);
-            CGGradientRelease(gradient);
-            CGColorSpaceRelease(space);
-        }
-        CGContextMoveToPoint(ctx, w / 2 - arm, armY);
-        CGContextAddLineToPoint(ctx, w / 2, tipY);
-        CGContextAddLineToPoint(ctx, w / 2 + arm, armY);
-        if (pressed)
-            CGContextSetRGBStrokeColor(ctx, 1, 1, 1, k);
-        else
-            CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.8 * k);
-        CGContextSetLineWidth(ctx, 1.25);
-        CGContextSetLineCap(ctx, kCGLineCapButt);
-        CGContextSetLineJoin(ctx, kCGLineJoinMiter);
-        CGContextStrokePath(ctx);
+        [NSGraphicsContext saveGraphicsState];
+        [NSBezierPath clipRect: part];
+        [NSAquaInk(32.6) setFill];
+        [body fill];
+        [NSGraphicsContext restoreGraphicsState];
     }
-    CGPathRelease(shape);
-    CGPathRelease(inner);
-    CGContextRestoreGState(ctx);
+    [NSAquaInk((enabled ? 35 : 20)) setFill];
+    NSRectFillUsingOperation(line, NSCompositeSourceOver);
+    for (int i = 0; i < 2; i++) {
+        CGFloat side = i == 0 ? -down : down; // up is against the direction of down
+        CGFloat middle = NSMidY(rect) + side * h * 0.25;
+
+        NSAquaAddChevron(chevrons, NSMakePoint(NSMidX(rect), middle + side * rise / 2), half, -side * rise);
+    }
+    NSAquaStrokeGlyph(chevrons, MIN(1.5, w / 11), NSAquaInk(enabled ? 137 : NSAquaDisabledTextLevel));
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSProgressIndicatorAqua)
 
-// QUIRK: the spinning progress indicator of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSProgressIndicator (spinning style) on macOS 10.14.4 at 1x (tier 2): 12 black spokes with round
-// ends, 3, 2 and 1.25 points wide in the 32, 16 and 10 point sizes, from the edge of the square to 27% of its
-// width from the centre; the leading spoke is opaque and each one behind it, counterclockwise, has 85% of the
-// alpha of the one before. The determinate style is a ring and a wedge, both black at 50%, filled clockwise from
-// the top. Test: test_quirk_spinning_indicator in tests/appkit-small-controls-aqua.m
+// macOS 27: a spinning indicator has 8 spokes with round ends, 4 points wide and 10 long at the 32 point size, that end at the
+// edge of the square. The leading one is an ink of 70 and each one behind it is 9 less. A determinate one is a ring 5 points
+// wide in an ink of 13 with an arc of 70, clockwise from the top. (It was 12 spokes and a wedge before macOS 11.)
+// Test: test_quirk_spinning_indicator in tests/appkit-small-controls-aqua.m
 - (void) drawSpinningProgressIndicatorInRect: (NSRect) rect phase: (NSInteger) phase {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat d = MIN(NSWidth(rect), NSHeight(rect));
-    CGFloat width = d >= 32 ? 3 * d / 32 : (d >= 16 ? 2 * d / 16 : 1.25 * d / 10);
-    CGFloat outer = d / 2 - width / 2, inner = d * 0.27;
+    CGFloat side = MIN(NSWidth(rect), NSHeight(rect)), unit = side / 32;
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
 
-    CGContextSaveGState(ctx);
-    CGContextTranslateCTM(ctx, NSMidX(rect), NSMidY(rect));
-    if (!flipped)
-        CGContextScaleCTM(ctx, 1, -1);
-    // now y points down the screen; spoke i is i twelfths of a turn clockwise from the top
-    CGContextSetLineWidth(ctx, width);
-    CGContextSetLineCap(ctx, kCGLineCapRound);
-    for (int i = 0; i < 12; i++) {
-        int behind = (int) (((phase - i) % 12 + 12) % 12);
-        CGFloat angle = i * M_PI / 6, sx = sin(angle), sy = -cos(angle);
+    for (int i = 0; i < 8; i++) {
+        // the spoke `i` steps clockwise from the top; those behind the leading one are fainter
+        int behind = (int) (((phase - i) % 8 + 8) % 8);
+        double angle = i * M_PI / 4;
+        CGFloat dx = sin(angle), dy = cos(angle) * (flipped ? -1 : 1);
+        NSPoint centre = NSMakePoint(NSMidX(rect), NSMidY(rect));
+        NSBezierPath *spoke = [NSBezierPath bezierPath];
 
-        CGContextSetRGBStrokeColor(ctx, 0, 0, 0, pow(0.85, behind));
-        CGContextMoveToPoint(ctx, sx * inner, sy * inner);
-        CGContextAddLineToPoint(ctx, sx * outer, sy * outer);
-        CGContextStrokePath(ctx);
+        [spoke moveToPoint: NSMakePoint(centre.x + dx * 8 * unit, centre.y + dy * 8 * unit)];
+        [spoke lineToPoint: NSMakePoint(centre.x + dx * 14 * unit, centre.y + dy * 14 * unit)];
+        NSAquaStrokeGlyph(spoke, 4 * unit, NSAquaInk((70 - 8.9 * behind) * (NSAquaDrawsDark() ? 1.6 : 1)));
     }
-    CGContextRestoreGState(ctx);
 }
 
 - (void) drawSpinningProgressPieInRect: (NSRect) rect value: (double) value flipped: (BOOL) flipped {
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFloat d = MIN(NSWidth(rect), NSHeight(rect));
-    NSRect square = NSMakeRect(NSMidX(rect) - d / 2, NSMidY(rect) - d / 2, d, d);
+    CGFloat side = MIN(NSWidth(rect), NSHeight(rect)), width = side * 5 / 32, r = (side - width) / 2;
+    NSPoint centre = NSMakePoint(NSMidX(rect), NSMidY(rect));
 
     value = MAX(0, MIN(1, value));
-    NSAquaBeginScreenDown(ctx, square, flipped);
-    CGContextSetRGBStrokeColor(ctx, 0, 0, 0, 0.5);
-    CGContextSetLineWidth(ctx, 1);
-    CGContextStrokeEllipseInRect(ctx, CGRectMake(0.5, 0.5, d - 1, d - 1));
-    if (value > 0) {
-        CGFloat c = d / 2, radius = d / 2 - 1;
+    for (int part = 0; part < 2; part++) {
+        double end = part == 0 ? 1 : value;
+        NSBezierPath *arc = [NSBezierPath bezierPath];
 
-        CGContextMoveToPoint(ctx, c, c);
-        // y points down the screen, so increasing angles turn clockwise
-        CGContextAddArc(ctx, c, c, radius, -M_PI_2, -M_PI_2 + value * 2 * M_PI, 0);
-        CGContextClosePath(ctx);
-        CGContextSetRGBFillColor(ctx, 0, 0, 0, 0.5);
-        CGContextFillPath(ctx);
+        if (end <= 0)
+            continue;
+        if (end >= 1)
+            [arc appendBezierPathWithOvalInRect: NSMakeRect(centre.x - r, centre.y - r, 2 * r, 2 * r)];
+        else // angles grow clockwise on the screen in a flipped coordinate system
+            [arc appendBezierPathWithArcWithCenter: centre radius: r startAngle: flipped ? -90 : 90
+                                          endAngle: flipped ? -90 + 360 * end : 90 - 360 * end clockwise: !flipped];
+        NSAquaStrokeGlyph(arc, width, NSAquaInk(part == 0 ? 13 : (NSAquaDrawsDark() ? 160 : 70)));
     }
-    CGContextRestoreGState(ctx);
 }
 
 @end
 
 @implementation NSGraphicsStyle (NSLevelIndicatorAqua)
 
-// QUIRK: the capacity level indicators of macOS 10.14 (light appearance). Not documented. Evidence: black-box
-// renders of NSLevelIndicator on macOS 10.14.4 at 1x (tier 2): a bar (or each segment of a discrete one) is a
-// rounded rectangle (radius 3) 16 points high, black at 7% inside a 1 point rim at 19%; the filled part is
-// green (54,210,66), yellow (254,206,9) at the warning value and red (252,44,49) at the critical value, each with
-// a rim 13% darker; tick marks are 1 point black lines below, 6 points at 25% (major) or 3 points at 19%.
-// A disabled indicator looks the same. Test: test_quirk_level_indicator in tests/appkit-small-controls-aqua.m
+// macOS 27: a level is a flat colour, 2 points round, over a track in an ink of 25. Test: test_quirk_level_indicator in tests/appkit-small-controls-aqua.m
 - (void) drawLevelIndicatorTrackInRect: (NSRect) rect {
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: rect xRadius: 3 yRadius: 3];
-    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: 2 yRadius: 2];
-
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.07] setFill];
-    [inner fill];
-    [shape appendBezierPath: inner];
-    [shape setWindingRule: NSEvenOddWindingRule];
-    [[NSColor colorWithCalibratedWhite: 0 alpha: 0.19] setFill];
-    [shape fill];
+    if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
+        return;
+    [NSAquaInk(NSAquaTrackLevel) setFill];
+    [NSAquaRoundedPath(rect, 2) fill];
 }
 
 - (void) drawLevelIndicatorFillInRect: (NSRect) rect clipRect: (NSRect) clipRect color: (NSColor *) color {
-    NSColor *rgb = [color colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-    NSColor *rim = [NSColor colorWithCalibratedRed: [rgb redComponent] * 0.87 green: [rgb greenComponent] * 0.87
-                                              blue: [rgb blueComponent] * 0.87 alpha: [rgb alphaComponent]];
-    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: rect xRadius: 3 yRadius: 3];
-    NSBezierPath *inner = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(rect, 1, 1) xRadius: 2 yRadius: 2];
-
+    if (NSWidth(clipRect) <= 0 || NSHeight(clipRect) <= 0)
+        return;
     [NSGraphicsContext saveGraphicsState];
-    NSRectClip(clipRect);
-    [rim setFill];
-    [shape fill];
-    [rgb setFill];
-    [inner fill];
+    [NSBezierPath clipRect: clipRect];
+    [color setFill];
+    [NSAquaRoundedPath(rect, 2) fill];
     [NSGraphicsContext restoreGraphicsState];
 }
 
 - (void) drawLevelIndicatorTickInRect: (NSRect) rect major: (BOOL) major {
-    [[NSColor colorWithCalibratedWhite: 0 alpha: major ? 0.25 : 0.19] setFill];
+    [NSAquaInk(major ? 128 : 75) setFill];
     NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 

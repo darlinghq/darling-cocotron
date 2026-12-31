@@ -369,10 +369,8 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
                 untilMouseUp: untilMouseUp];
 }
 
-- (void) _drawSquareBezelInRect: (NSRect) frame inView: (NSView *) control {
-    [[control graphicsStyle] drawRoundedTextFieldBezelInRect: [self _aquaRoundedBezelRectForFrame: frame inView: control]
-                                                      radius: 4
-                                                     enabled: [self isEnabled]];
+- (NSRect) _textFieldBezelRectForFrame: (NSRect) frame inView: (NSView *) control {
+    return [self _aquaRoundedBezelRectForFrame: frame inView: control];
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {

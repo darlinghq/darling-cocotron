@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSAccessibilityServer.h"
+#include <math.h>
 #import "NSImage+TemplateDrawing.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
@@ -27,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <AppKit/NSButtonImageSource.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSColorSpace.h>
 #import <AppKit/NSComboBoxCell.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSFont.h>
@@ -1318,25 +1320,14 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 // (the bezel plus the alignment insets) moves it down by half the difference, rounded down (up for a lower
 // frame), and the frame clips what falls outside it. Not documented. Evidence: black-box observation
 // on macOS 10.14.4 (tier 2): bitmaps of buttons in frames of 14 to 48 points at the three control sizes.
+// For large and extra-large use the same heights as layout (macOS 26.7.3, appkit-button-metrics-events.m).
 // Test: tests/appkit-push-button-bezel-height.m
 - (NSRect) _bezelFrameForFrame: (NSRect) frame flipped: (BOOL) flipped {
     NSRect adjustment = [self getControlSizeAdjustment: flipped];
 
     if ([self _hasStockRoundedPushBezel]) {
         NSEdgeInsets insets = [self _roundedPushAlignmentInsets];
-        CGFloat bezel;
-
-        switch (NS_EXTRA(NSCell, self)->_controlSize) {
-        case NSSmallControlSize:
-            bezel = 18;
-            break;
-        case NSMiniControlSize:
-            bezel = 15;
-            break;
-        default:
-            bezel = 21;
-            break;
-        }
+        CGFloat bezel = roundedPushHeightForControlSize(NS_EXTRA(NSCell, self)->_controlSize);
 
         CGFloat standard = insets.top + bezel + insets.bottom;
         CGFloat top = floor((frame.size.height - standard) / 2) + insets.top;
@@ -1355,129 +1346,6 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     return frame;
 }
 
-- (void) _drawTexturedBezelWithFrame: (NSRect) frame {
-    BOOL highlighted = [self isHighlighted];
-    BOOL pressed =
-            [self state] && ([self showsStateBy] & NSChangeBackgroundCellMask);
-
-    BOOL renderDarkenBg = NO, renderOutlineShadow = NO;
-    // CGFloat topGray=0.76, bottomGray=0.98, strokeGray=0.4;
-    CGFloat topGray = 0.98, bottomGray = 0.76, strokeGray = 0.4;
-    if (pressed) {
-        topGray = 0.4;
-        bottomGray = 0.30;
-    }
-    renderDarkenBg = highlighted;
-    renderOutlineShadow = highlighted || pressed;
-    // the dark look: translucent white over the window colour (lighter while highlighted or on) instead of the grays
-    BOOL dark = _isDarkDrawingAppearance();
-    CGFloat darkTopAlpha = 0.10, darkBottomAlpha = 0.14, darkStrokeAlpha = 0.25;
-    if (dark) {
-        if (pressed) {
-            darkTopAlpha = 0.4;
-            darkBottomAlpha = 0.3;
-        } else if (highlighted) {
-            darkTopAlpha = 0.18;
-            darkBottomAlpha = 0.24;
-        }
-        renderDarkenBg = NO;
-        renderOutlineShadow = NO;
-    }
-
-    CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
-    CGContextSaveGState(ctx);
-
-    CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
-    CGContextSetFillColorSpace(ctx, colorSpace);
-    CGContextSetStrokeColorSpace(ctx, colorSpace);
-    CGColorSpaceRelease(colorSpace);
-
-    frame = NSInsetRect(frame, 1.5, 1.5);
-    const CGFloat rounding = 1.5;
-
-    const CGFloat baseY = floor(frame.origin.y);
-    const CGFloat maxY = baseY + frame.size.height - 1.0;
-    CGRect r = CGRectMake(floor(frame.origin.x), baseY, ceil(frame.size.width),
-                          1.0);
-    while (r.origin.y <= maxY) {
-        CGFloat g =
-                bottomGray + (topGray - bottomGray) *
-                                     ((r.origin.y - baseY) / (maxY - baseY));
-        CGFloat components[4] = {g, g, g, 1.0};
-        if (dark) {
-            CGFloat t = (r.origin.y - baseY) / (maxY - baseY);
-
-            components[0] = components[1] = components[2] = 1.0;
-            components[3] = darkBottomAlpha + (darkTopAlpha - darkBottomAlpha) * t;
-        }
-        CGContextSetFillColor(ctx, components);
-
-        if (r.origin.y < baseY + 1.0f || r.origin.y > maxY - 1.0f) {
-            CGContextFillRect(ctx,
-                              CGRectMake(r.origin.x + 1.0f, r.origin.y,
-                                         r.size.width - 2.0f, r.size.height));
-        } else {
-            CGContextFillRect(ctx, r);
-        }
-        r.origin.y += 1.0f;
-    }
-
-    const CGFloat lx = floor(frame.origin.x) + 0.5f;
-    const CGFloat rx = floor(frame.origin.x + frame.size.width) + 0.5f;
-    const CGFloat ty = floor(frame.origin.y) + 0.5f;
-    const CGFloat by = floor(frame.origin.y + frame.size.height) + 0.5f;
-    const CGFloat rlx = lx + rounding;
-    const CGFloat rrx = rx - rounding;
-    const CGFloat rty = ty + rounding;
-    const CGFloat rby = by - rounding;
-    CGContextBeginPath(ctx);
-    CGContextMoveToPoint(ctx, rlx, ty);
-    CGContextAddLineToPoint(ctx, rrx, ty);
-    CGContextAddLineToPoint(ctx, rx, rty);
-    CGContextAddLineToPoint(ctx, rx, rby);
-    CGContextAddLineToPoint(ctx, rrx, by);
-    CGContextAddLineToPoint(ctx, rlx, by);
-    CGContextAddLineToPoint(ctx, lx, rby);
-    CGContextAddLineToPoint(ctx, lx, rty);
-    CGContextClosePath(ctx);
-
-    CGFloat components[4] = {strokeGray, strokeGray, strokeGray, 1.0};
-    if (dark) {
-        components[0] = components[1] = components[2] = 1.0;
-        components[3] = darkStrokeAlpha;
-    }
-    CGContextSetStrokeColor(ctx, components);
-    CGContextSetLineWidth(ctx, 1.0);
-
-    if (renderDarkenBg) {
-        components[0] = components[1] = components[2] = 0.0;
-        components[3] = 0.15;
-        CGContextSetFillColor(ctx, components);
-        CGContextDrawPath(ctx, kCGPathFillStroke);
-    } else {
-        CGContextStrokePath(ctx);
-    }
-
-    if (renderOutlineShadow) { // a small interior shadow within the button's
-                               // outline
-        const CGFloat ins = 0.4f;
-        CGContextBeginPath(ctx);
-        CGContextMoveToPoint(ctx, lx + ins, ty + ins);
-        CGContextAddLineToPoint(ctx, rx - ins, ty + ins);
-        CGContextAddLineToPoint(ctx, rx - ins, by - ins);
-        CGContextAddLineToPoint(ctx, lx + ins, by - ins);
-        CGContextClosePath(ctx);
-
-        components[0] = components[1] = components[2] = 0.0;
-        components[3] = 0.3;
-        CGContextSetStrokeColor(ctx, components);
-        CGContextSetLineWidth(ctx, 0.9);
-        CGContextStrokePath(ctx);
-    }
-
-    CGContextRestoreGState(ctx);
-}
-
 /* Pop-up and pull-down buttons with a rounded bezel and an arrow are drawn whole by the graphics style (the
    arrows are part of the end cap). Answers NO for every other button. */
 - (BOOL) _drawsPopUpBezelInRect: (NSRect) frame {
@@ -1492,7 +1360,6 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
                                               pullsDown: [(NSPopUpButtonCell *) self pullsDown]
                                                 pressed: pressed
                                                 enabled: [self isEnabled]
-                                                 active: [[_controlView window] isKeyWindow]
                                             controlSize: [self controlSize]];
     return YES;
 }
@@ -1615,19 +1482,15 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     switch (bezel) {
     case NSTexturedRoundedBezelStyle:
     case NSTexturedSquareBezelStyle:
-        [style drawTexturedBezelInRect: art
-                                square: bezel == NSTexturedSquareBezelStyle
-                               pressed: pressed
-                                    on: on
-                           controlSize: [self controlSize]];
+    case NSRoundRectBezelStyle:
+        [style drawTexturedBezelInRect: art pressed: pressed on: on enabled: [self isEnabled]];
         break;
     case NSRecessedBezelStyle:
         // a disabled recessed button shows no bezel
         if ([self isEnabled])
-            [style drawRecessedBezelInRect: art pressed: pressed on: on controlSize: [self controlSize]];
+            [style drawRecessedBezelInRect: art pressed: pressed on: on];
         break;
     default:
-        [style drawRoundRectBezelInRect: art filled: pressed || on enabled: [self isEnabled]];
         break;
     }
     CGContextRestoreGState(context);
@@ -1675,6 +1538,70 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     [path setLineJoinStyle: NSRoundLineJoinStyle];
     [color setStroke];
     [path stroke];
+}
+
+- (BOOL) _isProminentRoundedPushInView: (NSView *) controlView {
+    if (![self isBordered] || [self bezelStyle] != NSRoundedBezelStyle ||
+        [self isKindOfClass: [NSPopUpButtonCell class]])
+        return NO;
+    return ([[controlView window] defaultButtonCell] == self && [[controlView window] isKeyWindow]) ||
+           [self _aquaBezelOn];
+}
+
+// https://developer.apple.com/documentation/appkit/nsbutton/bezelcolor
+// QUIRK: flat prominent fill, disabled alpha 176/255 and rounded corners from the public macOS 27.0.1
+// renders at https://github.com/iamcgn/swiftui-web/tree/main/Fixtures/Goldens/button/looks (tier 2).
+// Test: testRoundedBezelColor in appkit-button-aqua.m.
+- (NSColor *) _roundedButtonBezelColorInView: (NSView *) view {
+    if (![self isBordered] || [self bezelStyle] != NSRoundedBezelStyle ||
+        [self isKindOfClass: [NSPopUpButtonCell class]] || ![view isKindOfClass: [NSButton class]] ||
+        ([self showsBorderOnlyWhileMouseInside] && !NS_EXTRA(NSButtonCell, self)->_mouseInside))
+        return nil;
+    return [(NSButton *) view bezelColor];
+}
+
+- (NSColor *) _roundedButtonTintInView: (NSView *) view {
+    NSColor *color = [self _roundedButtonBezelColorInView: view];
+    if (color == nil)
+        return nil;
+    if (![self isEnabled])
+        return [color colorWithAlphaComponent: [color alphaComponent] * 176 / 255.0];
+    if ([self _aquaBezelPressed] || [self _aquaBezelOn]) {
+        // GUESS: move the fill 20% towards the appearance's ink while preserving the tint's opacity.
+        NSColor *ink = [NSColor colorWithCalibratedWhite: _isDarkDrawingAppearance() ? 1 : 0 alpha: [color alphaComponent]];
+        return [color blendedColorWithFraction: 0.2 ofColor: ink] ?: color;
+    }
+    return color;
+}
+
+- (NSBezierPath *) _tintedButtonPathInRect: (NSRect) rect {
+    if (NSWidth(rect) <= 0 || NSHeight(rect) <= 0)
+        return nil;
+    CGFloat radius = MIN(NSWidth(rect), NSHeight(rect)) / 2;
+    switch ([self controlSize]) {
+    case NSMiniControlSize: radius = MIN(radius, 4); break;
+    case NSSmallControlSize: radius = MIN(radius, 5); break;
+    case NSRegularControlSize: radius = MIN(radius, 6); break;
+    default: break; // The large sizes are capsules.
+    }
+    return [NSBezierPath bezierPathWithRoundedRect: rect xRadius: radius yRadius: radius];
+}
+
+static CGFloat linearChannel(CGFloat c) {
+    return c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4);
+}
+
+// Choose whichever of black and white has better contrast on an arbitrary tint.
+// https://www.w3.org/WAI/WCAG22/Understanding/contrast-minimum.html
+static NSColor *buttonInkForTint(NSColor *tint) {
+    NSColor *rgb = [tint colorUsingColorSpace: [NSColorSpace sRGBColorSpace]];
+    if (rgb == nil)
+        return [NSColor controlTextColor];
+    if ([rgb alphaComponent] < 1)
+        rgb = [rgb blendedColorWithFraction: 1 - [rgb alphaComponent] ofColor: [NSColor windowBackgroundColor]] ?: rgb;
+    CGFloat l = 0.2126 * linearChannel([rgb redComponent]) + 0.7152 * linearChannel([rgb greenComponent])
+              + 0.0722 * linearChannel([rgb blueComponent]);
+    return (l + 0.05) / 0.05 > 1.05 / (l + 0.05) ? [NSColor blackColor] : [NSColor whiteColor];
 }
 
 - (void) drawBezelWithFrame: (NSRect) frame inView: (NSView *) controlView {
@@ -1732,44 +1659,12 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
         break;
 
     case NSRegularSquareBezelStyle:
-        if ([self isBordered]) {
-            BOOL highlighted = (([self highlightsBy] & NSPushInCellMask) &&
-                                [self isHighlighted]);
-            CGFloat topGray = highlighted ? 0.8 : 0.9;
-            CGFloat bottomGray = highlighted ? 0.7 : 0.8;
-
-            NSRect top = frame, bottom = frame;
-            top.size.height = floor(frame.size.height / 2);
-            bottom.size.height = ceil(frame.size.height / 2);
-            if ([controlView isFlipped])
-                bottom.origin.y += top.size.height;
-            else
-                top.origin.y += bottom.size.height;
-
-            if (_isDarkDrawingAppearance()) {
-                // translucent white over the window colour, lighter while pressed, with a dark frame
-                [[NSColor colorWithCalibratedWhite: 1 alpha: highlighted ? 0.36 : 0.25] set];
-                NSRectFillUsingOperation(top, NSCompositeSourceOver);
-                NSRectFillUsingOperation(bottom, NSCompositeSourceOver);
-                [[NSColor colorWithCalibratedWhite: 0 alpha: 0.2] set];
-                NSFrameRectWithWidthUsingOperation(frame, 1, NSCompositeSourceOver);
-            } else {
-                [[NSColor colorWithCalibratedWhite: topGray alpha: 1] set];
-                NSRectFill(top);
-                [[NSColor colorWithCalibratedWhite: bottomGray alpha: 1] set];
-                NSRectFill(bottom);
-                [[NSColor lightGrayColor] set];
-                NSFrameRectWithWidth(frame, 1);
-            }
-        }
-        break;
-
-    case NSTexturedSquareBezelStyle:
-    case NSTexturedRoundedBezelStyle:
     case NSShadowlessSquareBezelStyle:
-
         if ([self isBordered]) {
-            [self _drawTexturedBezelWithFrame: frame];
+            [[controlView graphicsStyle] drawTexturedBezelInRect: frame
+                                                         pressed: [self _aquaBezelPressed]
+                                                              on: [self _aquaBezelOn]
+                                                         enabled: [self isEnabled]];
         }
         break;
 
@@ -1793,15 +1688,18 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
                     drawUnborderedButtonInRect: frame
                                      defaulted: defaulted];
         } else {
-            // pressed push-in buttons and default buttons are blue when drawn by the style
-            BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
+            BOOL pressed = ([self highlightsBy] & (NSPushInCellMask | NSChangeGrayCellMask)) &&
+                           [self isHighlighted];
+            BOOL prominent = [self _isProminentRoundedPushInView: controlView];
+            NSColor *bezelColor = [self _roundedButtonBezelColorInView: controlView];
 
             if (![self _drawsPopUpBezelInRect: frame])
                 [[_controlView graphicsStyle] drawPushButtonInRect: frame
-                                                         defaulted: defaulted
-                                                           pressed: pressed || [self isVisuallyHighlighted]
+                                                         prominent: prominent
+                                                           pressed: pressed
                                                            enabled: [self isEnabled]
-                                                            active: [[controlView window] isKeyWindow]];
+                                                             color: bezelColor
+                                                       controlSize: [self controlSize]];
         }
         if (mirror)
             CGContextRestoreGState(context);
@@ -1858,21 +1756,18 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
         local.origin.x -= kImageMargin;
         local.size.width += kImageMargin;
         NSInteger state = [self state];
-        BOOL active = [[controlView window] isKeyWindow];
 
         if (isSwitch)
             [[controlView graphicsStyle] drawCheckBoxInRect: local
                                                       state: state
                                                 highlighted: [self isHighlighted]
                                                     enabled: [self isEnabled]
-                                                     active: active
                                                 controlSize: [self controlSize]];
         else
             [[controlView graphicsStyle] drawRadioButtonInRect: local
                                                          state: state
                                                    highlighted: [self isHighlighted]
                                                        enabled: [self isEnabled]
-                                                        active: active
                                                    controlSize: [self controlSize]];
         // the box, in the coordinates of the control (the drawing is translated to the image's rectangle and mirrored
         // in a flipped control)
@@ -1923,7 +1818,6 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
         return nil;
 
     BOOL enabled = [self isEnabled], pressed = [self _aquaBezelPressed], on = [self _aquaBezelOn];
-    BOOL dark = _isDarkDrawingAppearance();
 
     // QUIRK: on macOS 26 the title of a textured rounded button is black at 80% opacity (91% in the on state) in the
     // light appearance and white at 75% in the dark one, in both states; disabled titles were not measured and are
@@ -1933,21 +1827,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
     // Test: tests/appkit-button-cell-textured-rounded-macos26.m
     if ([self _drawsMacOS26TexturedRoundedBezel])
         return [self _macOS26TexturedRoundedInkOn: on || pressed enabled: enabled];
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
-    case NSTexturedRoundedBezelStyle:
-    case NSTexturedSquareBezelStyle:
-        if (on && dark)
-            return [NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.75 : 0.35]; // dark text on the light bezel
-        if (on)
-            return [NSColor colorWithCalibratedWhite: 1 alpha: enabled ? 1 : 0.6];
-        return [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: enabled ? (pressed ? 0.85 : 0.65) : 0.25];
-    case NSRecessedBezelStyle:
-        if (dark && enabled && on && !pressed)
-            return [NSColor colorWithCalibratedWhite: 0 alpha: 0.75];
-        return (enabled && (pressed || on)) ? [NSColor whiteColor] : nil;
-    default:
-        return nil;
-    }
+    return nil;
 }
 
 // QUIRK: the colour a template image is drawn in depends on the button. With the light appearance, black at
@@ -1957,20 +1837,18 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize, NSI
 // a suitable colour". Evidence: black-box renders of buttons with a template image on macOS 10.14.4 (tier 2).
 // Test: tests/appkit-template-image-tint.m (test_quirk_template_image_colours)
 - (NSColor *) _templateImageColor {
-    NSBezelStyle bezel = NS_EXTRA(NSButtonCell, self)->_bezelStyle;
-    BOOL textured = bezel == NSTexturedSquareBezelStyle || bezel == NSTexturedRoundedBezelStyle;
     CGFloat white = _isDarkDrawingAppearance() ? 1.0 : 0.0;
 
     if (![self isBordered])
         return [NSColor colorWithCalibratedWhite: white alpha: 0.5];
+    NSColor *tint = [self _roundedButtonTintInView: _controlView];
+    if (tint != nil)
+        return buttonInkForTint(tint);
+    if ([self _isProminentRoundedPushInView: _controlView])
+        return [NSColor whiteColor];
     // the image takes the colour of the title on the macOS 26 bezel (the disabled dimming is the caller's)
     if ([self _drawsMacOS26TexturedRoundedBezel])
         return [self _macOS26TexturedRoundedInkOn: [self _aquaBezelOn] || [self _aquaBezelPressed] enabled: YES];
-    if (textured) {
-        if ([self state] && ([self showsStateBy] & NSChangeBackgroundCellMask))
-            return _isDarkDrawingAppearance() ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor whiteColor];
-        return [NSColor colorWithCalibratedWhite: white alpha: 0.6];
-    }
     return [NSColor colorWithCalibratedWhite: white alpha: 0.8];
 }
 
@@ -2057,30 +1935,21 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     NSAttributedString *title = [self titleForHighlight];
     NSImage *image = [self imageForHighlight];
 
-    // QUIRK: the title of a plain-text rounded push button is white on the blue bezel of a default button in an
-    // active window or of a pressed button. Evidence: black-box renders on macOS 10.14.4 (tier 2).
-    // Test: appkit-button-aqua.m
-    if ([self isBordered] && image == nil && [title length] > 0 &&
-        NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRoundedBezelStyle &&
-        [self _hasPlainTextTitle] && [self isEnabled]) {
-        BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
-
-        if (pressed || (defaulted && [[controlView window] isKeyWindow])) {
-            NSMutableAttributedString *white = [[title mutableCopy] autorelease];
-
-            [white addAttribute: NSForegroundColorAttributeName
-                          value: [NSColor whiteColor]
-                          range: NSMakeRange(0, [white length])];
-            title = white;
+    if ([self _hasPlainTextTitle] && [title length] > 0) {
+        NSColor *ink = [self _aquaBezelTitleColor];
+        NSColor *tint = [self _roundedButtonTintInView: controlView];
+        if (tint != nil) {
+            ink = buttonInkForTint(tint);
+            if (![self isEnabled])
+                ink = [ink colorWithAlphaComponent: 0.5];
+        } else if ([self _isProminentRoundedPushInView: controlView]) {
+            ink = [self isEnabled] ? [NSColor whiteColor] : [[NSColor whiteColor] colorWithAlphaComponent: 0.5];
         }
-    }
-    NSColor *aquaTitleColor = [self _aquaBezelTitleColor];
-    if (aquaTitleColor != nil && [title length] > 0 &&
-        [self _hasPlainTextTitle]) {
-        NSMutableAttributedString *colored = [[title mutableCopy] autorelease];
-
-        [colored addAttribute: NSForegroundColorAttributeName value: aquaTitleColor range: NSMakeRange(0, [colored length])];
-        title = colored;
+        if (ink != nil) {
+            NSMutableAttributedString *colored = [[title mutableCopy] autorelease];
+            [colored addAttribute: NSForegroundColorAttributeName value: ink range: NSMakeRange(0, [colored length])];
+            title = colored;
+        }
     }
     BOOL enabled = [self isEnabled] ? YES : ![self imageDimsWhenDisabled];
     BOOL mixed = ([self state] == NSMixedState) ? YES : NO;
@@ -2432,6 +2301,9 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 
     frame = [self _bezelFrameForFrame: frame flipped: [controlView isFlipped]];
 
+    if ([self _roundedButtonTintInView: controlView] != nil)
+        return [self _tintedButtonPathInRect: frame];
+
     switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle) {
     case NSDisclosureBezelStyle:
     case NSRecessedBezelStyle:
@@ -2442,14 +2314,10 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     case NSShadowlessSquareBezelStyle:
         return [NSBezierPath bezierPathWithRect: frame];
     default: {
-        NSRect body = frame;
+        CGFloat radius = [[controlView graphicsStyle] pushButtonCornerRadiusForHeight: NSHeight(frame)
+                                                                            controlSize: [self controlSize]];
 
-        body.size.height -= 1;
-        if (![controlView isFlipped])
-            body.origin.y += 1;
-        CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
-
-        return [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
+        return [NSBezierPath bezierPathWithRoundedRect: frame xRadius: radius yRadius: radius];
     }
     }
 }

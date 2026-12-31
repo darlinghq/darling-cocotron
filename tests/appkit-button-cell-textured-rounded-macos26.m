@@ -165,8 +165,8 @@ static void check_look(NSString *name, BOOL dark, NSInteger state, int titleAlph
 static void check_old_look(void) {
     NSBitmapImageRep *rep = render(NSAppearanceNameAqua, 1);
 
-    // the macOS 10.14 look: a dark bezel, black at about 50%, with a highlighted top outline
-    CHECK(px(rep, 10, 11).gray <= 10 && NEAR(px(rep, 10, 11).alpha, 129, 14), "old look kept: on state is black at 50%%, got %d/%d",
+    // Pre-SDK-26 programs get the macOS 27 flat translucent ink bezel (50/255 when on).
+    CHECK(px(rep, 10, 11).gray <= 10 && NEAR(px(rep, 10, 11).alpha, 50, 8), "old look kept: on state is ink 50/255, got %d/%d",
           px(rep, 10, 11).gray, px(rep, 10, 11).alpha);
 }
 

@@ -68,47 +68,47 @@ static NSSlider *makeSlider(NSRect frame, NSControlSize size, NSInteger ticks, N
     return slider;
 }
 
-// QUIRK: linear slider geometry (NSSliderCell -_aquaGeometry)
+// macOS 27 linear slider geometry (NSSliderCell -_aquaGeometry): 6/4/4pt track, 20x16 / 15x12 / 13x10 capsule knob, 2x2 dot ticks
 static void test_quirk_slider_geometry(void) {
-    // horizontal, no tick marks, at the thickness of -cellSize: the track rows and the knob's columns
-    static const int thickness[3] = {19, 15, 13}, trackTop[3] = {8, 6, 4}, knobLeft[3] = {59, 60, 61},
-                     knobWidth[3] = {15, 11, 9}, trackInset[3] = {3, 1, 1};
+    static const int thickness[3] = {19, 15, 13}, trackTop[3] = {6, 5, 4}, trackH[3] = {6, 4, 4},
+                     knobLeft[3] = {56, 58, 59}, knobWidth[3] = {20, 15, 13}, trackInset[3] = {3, 1, 1};
     for (int z = 0; z < 3; z++) {
         NSBitmapImageRep *rep = snap(makeSlider(NSMakeRect(0, 0, 160, thickness[z]), sizes[z], 0, 0));
         int c[5], x = 120;
 
-        CHECK(alphaAt(rep, x, trackTop[z] - 1) < 40);
-        CHECK(alphaAt(rep, x, trackTop[z] + 1) > 40);
-        CHECK(alphaAt(rep, x, trackTop[z] + 3) < 40);
+        CHECK(alphaAt(rep, x, trackTop[z] - 1) < 10);
+        CHECK(alphaAt(rep, x, trackTop[z] + 1) >= 18);
+        CHECK(alphaAt(rep, x, trackTop[z] + trackH[z] - 1) >= 18);
+        CHECK(alphaAt(rep, x, trackTop[z] + trackH[z]) < 10);
         // the track starts a few points from the end
-        CHECK(alphaAt(rep, trackInset[z] - 1, trackTop[z] + 1) < 40);
-        CHECK(alphaAt(rep, trackInset[z] + 1, trackTop[z] + 1) > 40);
-        // the blue fill before the knob
-        rgba(rep, 30, trackTop[z] + 1, c);
-        CHECK(c[3] > 200 && near(c[0], 61, 20) && near(c[1], 130, 20) && near(c[2], 253, 20));
-        // the knob: white across its width on the track's middle row
+        CHECK(alphaAt(rep, trackInset[z] - 1, trackTop[z] + 1) < 10);
+        CHECK(alphaAt(rep, trackInset[z] + 2, trackTop[z] + 2) >= 18);
+        // the accent fill before the knob
+        rgba(rep, 30, trackTop[z] + trackH[z] / 2, c);
+        CHECK(c[3] > 200 && c[2] > 220 && c[0] < 20);
+        // the capsule knob: white across its width on the track's middle row
         int first = -1, last = -1;
         for (int i = 40; i < 100; i++) {
-            rgba(rep, i, trackTop[z] + 1, c);
+            rgba(rep, i, trackTop[z] + trackH[z] / 2, c);
             if (c[3] > 235 && c[0] > 235 && c[2] > 235) {
                 if (first < 0)
                     first = i;
                 last = i;
             }
         }
-        CHECK(near(first, knobLeft[z] + 1, 1) && near(last, knobLeft[z] + knobWidth[z] - 2, 1));
+        CHECK(near(first, knobLeft[z], 1) && near(last, knobLeft[z] + knobWidth[z] - 1, 1));
     }
     // a taller view: the slider is centred (rounded down)
     NSBitmapImageRep *rep = snap(makeSlider(NSMakeRect(0, 0, 160, 30), NSControlSizeRegular, 0, 0));
-    CHECK(alphaAt(rep, 120, 8 + 5 + 1) > 40 && alphaAt(rep, 120, 8 + 5 - 1) < 40);
+    CHECK(alphaAt(rep, 120, 6 + 5 + 3) >= 18 && alphaAt(rep, 120, 6 + 5 - 1) < 10);
 
     // a wider vertical view: the slider is centred, rounded up
     rep = snap(makeSlider(NSMakeRect(0, 0, 30, 160), NSControlSizeRegular, 0, 0));
-    CHECK(alphaAt(rep, 13, 40) < 40 && alphaAt(rep, 15, 40) > 40 && alphaAt(rep, 17, 40) < 40);
+    CHECK(alphaAt(rep, 11, 40) < 10 && alphaAt(rep, 15, 40) >= 18 && alphaAt(rep, 18, 40) < 10);
 
-    // vertical, no tick marks: track columns 8 to 10, the knob measured from the bottom
+    // vertical, no tick marks: track columns 6 to 11, the knob measured from the bottom
     rep = snap(makeSlider(NSMakeRect(0, 0, 19, 160), NSControlSizeRegular, 0, 0));
-    CHECK(alphaAt(rep, 7, 40) < 40 && alphaAt(rep, 9, 40) > 40 && alphaAt(rep, 11, 40) < 40);
+    CHECK(alphaAt(rep, 5, 40) < 10 && alphaAt(rep, 9, 40) >= 18 && alphaAt(rep, 12, 40) < 10);
     {
         int c[5], first = -1, last = -1;
         for (int y = 60; y < 120; y++) {
@@ -120,38 +120,39 @@ static void test_quirk_slider_geometry(void) {
             }
         }
         // the knob's centre is 66 points from the bottom: row 93
-        CHECK(near((first + last) / 2, 93, 1));
+        CHECK(near((first + last) / 2, 93, 2));
     }
 
-    // tick marks below: 11 marks at floor(10.5 + i * 13.9), rows 18 to 21; a pointed knob ending at row 18
+    // tick marks below: 11 dot marks (2x2), rows 19..20; capsule knob (no point)
     rep = snap(makeSlider(NSMakeRect(0, 0, 160, 24), NSControlSizeRegular, 11, NSTickMarkBelow));
-    CHECK(alphaAt(rep, 10, 19) > 60 && alphaAt(rep, 80, 19) > 60 && alphaAt(rep, 149, 19) > 60);
-    CHECK(alphaAt(rep, 85, 19) < 20 && alphaAt(rep, 80, 23) < 20);
-    // no blue fill with tick marks
+    CHECK(alphaAt(rep, 10, 19) > 35 && alphaAt(rep, 80, 19) > 35 && alphaAt(rep, 149, 19) > 35);
+    CHECK(alphaAt(rep, 10, 20) > 35 && alphaAt(rep, 85, 19) < 10 && alphaAt(rep, 80, 22) < 10);
+    // no accent fill with tick marks
     {
         int c[5];
         rgba(rep, 30, 9, c);
-        CHECK(c[3] > 20 && c[2] - c[0] < 40);
+        CHECK(c[3] >= 18 && c[2] - c[0] < 40);
     }
-    // the point: narrow at row 17, as wide as the knob at row 9
+    // capsule knob is rounded, not pointed: row 17 below the 16pt knob is empty, row 9 is full width
     {
-        int c[5], wide = 0, narrow = 0;
+        int c[5], wide = 0, below = 0;
         for (int x = 50; x < 85; x++) {
             rgba(rep, x, 9, c);
             wide += c[3] > 200 && c[0] > 235;
-            narrow += alphaAt(rep, x, 17) > 128;
+            rgba(rep, x, 17, c);
+            below += c[3] > 200 && c[0] > 235;
         }
-        CHECK(wide >= 12 && narrow >= 1 && narrow <= 5);
+        CHECK(wide >= 18 && below == 0);
     }
-    // vertical sliders with tick marks: the knob points at them
+    // vertical sliders with tick marks: dots on the right or left
     rep = snap(makeSlider(NSMakeRect(0, 0, 24, 160), NSControlSizeRegular, 11, NSTickMarkRight));
-    CHECK(alphaAt(rep, 18, 93) > 128 && alphaAt(rep, 18, 88) < 60);
+    CHECK(alphaAt(rep, 18, 10) > 35 && alphaAt(rep, 21, 10) < 10);
     rep = snap(makeSlider(NSMakeRect(0, 0, 24, 160), NSControlSizeRegular, 11, NSTickMarkLeft));
-    CHECK(alphaAt(rep, 5, 93) > 128 && alphaAt(rep, 5, 88) < 60);
-    // tick marks above: they start at row 3, the track at row 14
+    CHECK(alphaAt(rep, 2, 10) > 35 && alphaAt(rep, 5, 10) < 10);
+    // tick marks above: rows 2..3, track starts at row 11
     rep = snap(makeSlider(NSMakeRect(0, 0, 160, 24), NSControlSizeRegular, 11, NSTickMarkAbove));
-    CHECK(alphaAt(rep, 80, 4) > 60 && alphaAt(rep, 80, 1) < 20);
-    CHECK(alphaAt(rep, 140, 15) > 40 && alphaAt(rep, 140, 12) < 20);
+    CHECK(alphaAt(rep, 80, 2) > 35 && alphaAt(rep, 80, 0) < 10);
+    CHECK(alphaAt(rep, 140, 14) >= 18 && alphaAt(rep, 140, 10) < 10);
 }
 
 // QUIRK: -cellSize, -knobThickness and -intrinsicContentSize
@@ -244,12 +245,23 @@ static void test_quirk_toggle_placement(void) {
     static const int checkX[3] = {8, 8, 8}, radioX[3] = {8, 8, 8};
     for (int z = 0; z < 3; z++) {
         NSButton *check = makeToggle(NO, z, 18), *radio = makeToggle(YES, z, 18);
+        // Off toggles use translucent ink (25/255).
+        CHECK(firstInkRow(snap(check), checkX[z], 15) == checkTop[z]);
+        CHECK(firstInkRow(snap(radio), radioX[z], 15) == radioTop[z]);
+        [check setState: NSControlStateValueOn];
+        [radio setState: NSControlStateValueOn];
         CHECK(firstInkRow(snap(check), checkX[z], 128) == checkTop[z]);
-        CHECK(firstInkRow(snap(radio), radioX[z], 40) == radioTop[z]);
+        CHECK(firstInkRow(snap(radio), radioX[z], 128) == radioTop[z]);
+        [check setState: NSControlStateValueOff];
+        [radio setState: NSControlStateValueOff];
         [check setFrameSize: NSMakeSize([check frame].size.width, 40)];
         [radio setFrameSize: NSMakeSize([radio frame].size.width, 40)];
+        CHECK(firstInkRow(snap(check), checkX[z], 15) == checkTop[z] + 11);
+        CHECK(firstInkRow(snap(radio), radioX[z], 15) == radioTop[z] + 11);
+        [check setState: NSControlStateValueOn];
+        [radio setState: NSControlStateValueOn];
         CHECK(firstInkRow(snap(check), checkX[z], 128) == checkTop[z] + 11);
-        CHECK(firstInkRow(snap(radio), radioX[z], 40) == radioTop[z] + 11);
+        CHECK(firstInkRow(snap(radio), radioX[z], 128) == radioTop[z] + 11);
     }
 }
 
@@ -276,7 +288,7 @@ static void test_quirk_toggle_mixed(void) {
     int a[5], b[5];
     rgba(plain, 8, 8, a);
     rgba(pressed, 8, 8, b);
-    CHECK(near(a[4], b[4], 3));
+    CHECK(near(a[3], b[3], 3) && near(a[4], b[4], 3));
 }
 
 // QUIRK: stepper placement and the pressed look of -setHighlighted: (NSStepperCell -_capsuleRectInFrame:flipped:)
@@ -289,25 +301,26 @@ static void test_quirk_stepper(void) {
         CHECK([s frame].size.width == width[z] && [s frame].size.height == height[z]);
         NSBitmapImageRep *rep = snap(s);
         int x = width[z] / 2;
-        CHECK(firstInkRow(rep, x, 20) == top[z]);
-        // the capsule's lowest opaque row
+        CHECK(firstInkRow(snap(s), x, 14) == top[z]);
+        // the capsule's lowest row with fill ink
         int bottom = -1;
         for (int y = 0; y < height[z]; y++)
-            if (alphaAt(rep, x, y) > 128)
+            if (alphaAt(rep, x, y) >= 14)
                 bottom = y;
-        CHECK(near(bottom, top[z] + bodyH[z] - 2, 1));
+        CHECK(near(bottom, top[z] + bodyH[z] - 1, 1));
         // in a 40 point high frame the capsule moves down by half the difference
         [s setFrameSize: NSMakeSize(width[z], 40)];
-        CHECK(firstInkRow(snap(s), x, 20) == top[z] + (40 - height[z]) / 2);
+        CHECK(firstInkRow(snap(s), x, 14) == top[z] + (40 - height[z]) / 2);
     }
     NSStepper *s = [[NSStepper alloc] initWithFrame: NSMakeRect(0, 0, 19, 27)];
     [[s cell] setHighlighted: YES];
     NSBitmapImageRep *rep = snap(s);
-    int c[5];
-    rgba(rep, 5, 20, c);
-    CHECK(c[3] > 200 && c[2] - c[0] > 100);
-    rgba(rep, 5, 8, c);
-    CHECK(c[0] > 230 && c[2] > 230);
+    int lower[5], upper[5];
+    rgba(rep, 5, 20, lower);
+    rgba(rep, 5, 8, upper);
+    CHECK(lower[3] >= 40 && lower[3] <= 62);
+    CHECK(upper[3] >= 14 && upper[3] <= 26);
+    CHECK(lower[3] > upper[3] + 15);
 }
 
 // QUIRK: the spinning style at its control size (NSProgressIndicator -_spinnerRect)
@@ -321,7 +334,7 @@ static void test_quirk_spinner_size(void) {
     int minX = 40, maxX = -1, minY = 40, maxY = -1;
     for (int y = 0; y < 40; y++)
         for (int x = 0; x < 40; x++)
-            if (alphaAt(rep, x, y) > 30) {
+            if (alphaAt(rep, x, y) > 5) {
                 minX = MIN(minX, x);
                 maxX = MAX(maxX, x);
                 minY = MIN(minY, y);
@@ -388,6 +401,7 @@ static void test_quirk_level_indicator(void) {
     rep = snap(l);
     CHECK(alphaAt(rep, 49, 18) > 30 && alphaAt(rep, 49, 23) > 30);
     CHECK(alphaAt(rep, 9, 20) > 30 && alphaAt(rep, 9, 18) < 10 && alphaAt(rep, 9, 22) < 10);
+    CHECK(alphaAt(rep, 49, 20) > alphaAt(rep, 9, 20));
     CHECK(alphaAt(rep, 14, 20) < 10);
 
     // discrete: one rounded segment per unit, filled ones green
@@ -408,28 +422,62 @@ static void test_quirk_color_well(void) {
     NSBitmapImageRep *rep = snap(w);
     int c[5];
 
-    rgba(rep, 3, 0, c);
-    CHECK(near(c[4], 175, 4));
-    rgba(rep, 2, 1, c);
-    CHECK(near(c[4], 227, 4));
-    rgba(rep, 2, 21, c);
-    CHECK(near(c[4], 247, 4));
-    rgba(rep, 8, 5, c);
-    CHECK(near(c[4], 138, 6));
-    rgba(rep, 6, 6, c);
+    // Capsule corner is transparent; bordered ring uses ink 22/255.
+    CHECK(alphaAt(rep, 0, 0) < 10);
+    rgba(rep, 22, 1, c);
+    CHECK(c[3] >= 16 && c[3] <= 30);
+    rgba(rep, 22, 11, c);
+    CHECK(c[0] > 240 && c[1] < 20 && c[2] < 20);
+    rgba(rep, 6, 11, c);
     CHECK(c[0] > 240 && c[1] < 20 && c[2] < 20);
     [w setEnabled: NO];
-    rgba(snap(w), 8, 5, c);
-    CHECK(near(c[4], 168, 6));
+    rgba(snap(w), 22, 1, c);
+    CHECK(c[3] >= 6 && c[3] <= 16);
     [w setEnabled: YES];
+    [w activate: YES];
+    rgba(snap(w), 22, 1, c);
+    CHECK(c[3] > 200 && c[2] > c[0] + 100);
+    [w deactivate];
     [w setBordered: NO];
     rep = snap(w);
-    rgba(rep, 5, 0, c);
-    CHECK(near(c[4], 142, 6));
-    rgba(rep, 0, 5, c);
-    CHECK(near(c[4], 190, 6));
-    rgba(rep, 2, 2, c);
+    rgba(rep, 22, 0, c);
+    CHECK(c[3] >= 16 && c[3] <= 30);
+    rgba(rep, 22, 2, c);
     CHECK(c[0] > 240 && c[1] < 20);
+}
+
+// A combo box button keeps a visible down chevron in both appearances.
+// A borderless button has no backing, and a disabled one has less contrast.
+static void test_combo_box_button(void) {
+    NSComboBox *box = [[[NSComboBox alloc] initWithFrame: NSMakeRect(0, 0, 130, 28)] autorelease];
+    [box addItemWithObjectValue: @"one"];
+    for (int dark = 0; dark <= 1; dark++) {
+        [box setAppearance: [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
+        [box setEnabled: YES];
+        [box setButtonBordered: YES];
+        NSBitmapImageRep *rep = snap(box);
+        int bg[5], body[5], tip[5], arm[5], gap[5];
+        rgba(rep, 90, 13, bg);
+        rgba(rep, 108, 6, body);
+        rgba(rep, 113, 14, tip);
+        rgba(rep, 110, 11, arm);
+        rgba(rep, 113, 11, gap);
+        int sign = dark ? 1 : -1;
+        CHECK(sign * (body[0] - bg[0]) >= 12 && sign * (body[0] - bg[0]) <= 25);
+        CHECK(sign * (tip[0] - body[0]) > 90);
+        CHECK(sign * (arm[0] - body[0]) > 70);
+        CHECK(near(gap[0], body[0], 5));
+        [box setButtonBordered: NO];
+        rep = snap(box);
+        rgba(rep, 108, 6, body);
+        CHECK(near(body[0], bg[0], 2));
+        rgba(rep, 113, 14, tip);
+        CHECK(sign * (tip[0] - bg[0]) > 90);
+        [box setEnabled: NO];
+        rep = snap(box);
+        rgba(rep, 113, 14, tip);
+        CHECK(sign * (tip[0] - bg[0]) > 20 && sign * (tip[0] - bg[0]) < 85);
+    }
 }
 
 int main(void)
@@ -455,6 +503,7 @@ int main(void)
         test_quirk_level_indicator_colors();
         test_quirk_level_indicator();
         test_quirk_color_well();
+        test_combo_box_button();
     }
     if (failures) {
         fprintf(stderr, "%d failures\n", failures);

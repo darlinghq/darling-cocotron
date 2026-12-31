@@ -50,21 +50,23 @@ int main(void) {
         NSBitmapImageRep *rep = render(70, window);
         int w = (int) [rep pixelsWide], h = (int) [rep pixelsHigh];
         int ww = (int) [wideRep pixelsWide];
-        // rows of the strip in a column inside the first segment
+        // rows of the strip in a column inside the first segment (macOS 27 strip ink is 20/255, selected ~50/255)
         int top = -1, bottom = -1;
         for (int y = 0; y < h; y++) {
-            if (alphaAt(rep, 10, y) > 0 && top < 0)
-                top = y;
-            if (alphaAt(rep, 10, y) == 255)
+            int a = alphaAt(rep, 10, y);
+            if (a >= 14) {
+                if (top < 0)
+                    top = y;
                 bottom = y;
+            }
         }
         CHECK(top >= 0 && bottom > top);
         int mid = (top + bottom) / 2;
         // the strip reaches the right edge of the frame at its middle row ...
-        CHECK(alphaAt(rep, w - 2, mid) == 255);
+        CHECK(alphaAt(rep, w - 2, mid) >= 14 && alphaAt(rep, w - 2, mid) <= 26);
         // ... and ends there with its rounded corner, instead of continuing past the frame cut off
-        CHECK(alphaAt(rep, w - 1, top + 1) < 200);
-        CHECK(alphaAt(rep, w - 1, bottom - 1) < 200);
+        CHECK(alphaAt(rep, w - 1, top + 1) < 10);
+        CHECK(alphaAt(rep, w - 1, bottom - 1) < 10);
         // a wide frame is not stretched: the strip stops short of its right edge
         CHECK(alphaAt(wideRep, ww - 2, mid) == 0);
     }

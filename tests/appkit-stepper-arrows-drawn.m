@@ -1,9 +1,10 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// A stepper draws a small solid triangle in each of its two buttons: pointing up in the upper one and down
-// in the lower one (a few pixels wide and tall, widest at the base). It must not draw glyphs of a font that
-// the platform lacks. The arrows are found by their dark pixels inside each half, away from the bezel.
-// Checked on macOS 10.14.4 and 26.7.3.
+// A stepper draws a small upward arrow in its upper button and a downward arrow in its lower button
+// (a few pixels wide and tall, widest at the base). It must not draw glyphs of a font that the platform
+// lacks. Arrows are found by their dark pixels inside each half, away from the bezel and divider; their
+// outer horizontal span is narrower at the tip than at the base, which holds for both solid triangles
+// (macOS 10.14.4/26.7.3) and stroked chevrons (macOS 27).
 //
 // Build: clang -fobjc-arc -framework AppKit appkit-stepper-arrows-drawn.m
 #import <AppKit/AppKit.h>
@@ -12,18 +13,22 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
-// The darkness of each row in x range [x0, x1) of rows [y0, y1), antialiased pixels counting partly;
-// returns the number of rows that have any.
-static int darkRows(NSBitmapImageRep *rep, int x0, int x1, int y0, int y1, double widths[32]) {
+// The horizontal span of dark pixels on each row in x range [x0, x1) of rows [y0, y1), compositing
+// translucent ink over white; returns the number of rows that have any.
+static int darkRows(NSBitmapImageRep *rep, int x0, int x1, int y0, int y1, int spans[32]) {
     int rows = 0;
     for (int y = y0; y < y1; y++) {
-        double n = 0;
+        int first = -1, last = -1;
         for (int x = x0; x < x1; x++) {
             NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:[NSColorSpace deviceRGBColorSpace]];
-            double l = ([c redComponent] + [c greenComponent] + [c blueComponent]) / 3;
-            if (l < 0.5) n += 1 - l;
+            double a = [c alphaComponent];
+            double l = (1.0 - a) + a * (([c redComponent] + [c greenComponent] + [c blueComponent]) / 3);
+            if (l < 0.55) {
+                if (first < 0) first = x;
+                last = x;
+            }
         }
-        if (n > 0 && rows < 32) widths[rows++] = n;
+        if (first >= 0 && rows < 32) spans[rows++] = last - first + 1;
     }
     return rows;
 }
@@ -39,13 +44,13 @@ int main(void) {
         [stepper cacheDisplayInRect:[stepper bounds] toBitmapImageRep:rep];
         int w = (int)[rep pixelsWide], h = (int)[rep pixelsHigh];
 
-        double upper[32], lower[32];
+        int upper[32], lower[32];
         // Bitmap row 0 is the top. Inner area of each half: clear of the bezel and of the divider.
-        int upperRows = darkRows(rep, 6, w - 6, 4, h / 2 - 3, upper);
-        int lowerRows = darkRows(rep, 6, w - 6, h / 2 + 3, h - 5, lower);
+        int upperRows = darkRows(rep, 5, w - 5, 4, h / 2 - 2, upper);
+        int lowerRows = darkRows(rep, 5, w - 5, h / 2 + 2, h - 4, lower);
         if (getenv("VERBOSE")) {
-            for (int i = 0; i < upperRows; i++) fprintf(stderr, "upper row %d: %.2f\n", i, upper[i]);
-            for (int i = 0; i < lowerRows; i++) fprintf(stderr, "lower row %d: %.2f\n", i, lower[i]);
+            for (int i = 0; i < upperRows; i++) fprintf(stderr, "upper row %d: %d\n", i, upper[i]);
+            for (int i = 0; i < lowerRows; i++) fprintf(stderr, "lower row %d: %d\n", i, lower[i]);
         }
         CHECK(upperRows >= 2 && upperRows <= 6);
         CHECK(lowerRows >= 2 && lowerRows <= 6);

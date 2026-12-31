@@ -333,33 +333,35 @@ enum { kVerticalSet = 2 };
 //   vertical one.
 // Test: test_quirk_slider_geometry in tests/appkit-small-controls-aqua.m
 typedef struct {
-    CGFloat k;          // knob length used for positions
-    CGFloat d;          // knob width along the track
-    CGFloat knobLength; // knob extent across the track
-    CGFloat inset;      // track inset from the ends
-    CGFloat thickness;  // the thickness these offsets were measured at
+    CGFloat k;              // knob length used for positions
+    CGFloat d;              // knob length along the track (GUESS: small 15, mini 13)
+    CGFloat knobLength;     // knob thickness across the track (GUESS: small 12, mini 10)
+    CGFloat trackThickness; // track thickness (GUESS: small 4, mini 4)
+    CGFloat inset;          // track inset from the ends
+    CGFloat thickness;      // the thickness these offsets were measured at
     CGFloat knobTop, trackTop, tickTop, tickLength; // offsets across, from the top (left for vertical sliders)
 } NSAquaSliderGeometry;
 
 - (NSAquaSliderGeometry) _aquaGeometry {
     // index: control size; [vertical][0 no ticks, 1 ticks at bottom or right, 2 ticks at top or left]
-    static const CGFloat knobTop[2][3][3] = {{{2, 2, 1}, {2, 2, 2}, {5, 4, 4}}, {{2, 2, 3}, {2, 2, 2}, {5, 4, 4}}};
-    static const CGFloat trackTop[2][3][3] = {{{8, 6, 4}, {8, 5, 4}, {14, 10, 7}}, {{8, 6, 6}, {7, 5, 5}, {14, 10, 8}}};
-    static const CGFloat tickTop[2][3][3] = {{{0, 0, 0}, {18, 13, 10}, {3, 3, 3}}, {{0, 0, 0}, {17, 12, 9}, {2, 2, 2}}};
+    static const CGFloat knobTop[2][3][3] = {{{1, 1, 1}, {1, 1, 1}, {6, 5, 4}}, {{1, 1, 2}, {1, 1, 1}, {6, 5, 4}}};
+    static const CGFloat trackTop[2][3][3] = {{{6, 5, 4}, {6, 5, 4}, {11, 9, 7}}, {{6, 5, 5}, {6, 5, 4}, {11, 9, 7}}};
+    static const CGFloat tickTop[2][3][3] = {{{0, 0, 0}, {19, 14, 11}, {2, 2, 1}}, {{0, 0, 0}, {18, 13, 10}, {2, 2, 1}}};
     int z = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
     int v = [self isVertical] == 1;
     int t = _numberOfTickMarks <= 0 ? 0 : (_tickMarkPosition == NSTickMarkBelow ? 1 : 2);
     NSAquaSliderGeometry g;
 
     g.k = (CGFloat[]){21, 13, 11}[z];
-    g.d = (CGFloat[]){15, 11, 9}[z];
-    g.knobLength = t ? (CGFloat[]){17, 12, 9}[z] : g.d;
+    g.d = (CGFloat[]){20, 15, 13}[z];
+    g.knobLength = (CGFloat[]){16, 12, 10}[z];
+    g.trackThickness = (CGFloat[]){6, 4, 4}[z];
     g.inset = z == 0 ? 3 : 1;
     g.thickness = t ? (CGFloat[]){24, 18, 15}[z] : (CGFloat[]){19, 15, 13}[z];
     g.knobTop = knobTop[v][t][z];
     g.trackTop = trackTop[v][t][z];
     g.tickTop = tickTop[v][t][z];
-    g.tickLength = z == 0 ? 4 : 3;
+    g.tickLength = 2;
     return g;
 }
 
@@ -426,22 +428,22 @@ typedef struct {
     if (index < 0 || index >= _numberOfTickMarks)
         return NSZeroRect;
     return [self _aquaRectAcross: g.tickTop
-                           along: [self _aquaPositionForFraction: [self _tickMarkFractionAtIndex: index]]
+                           along: [self _aquaPositionForFraction: [self _tickMarkFractionAtIndex: index]] - 1
                        thickness: g.tickLength
-                          length: 1];
+                          length: 2];
 }
 
 - (NSRect) _knobBodyRect {
     NSAquaSliderGeometry g = [self _aquaGeometry];
     CGFloat centre = [self _aquaPositionForFraction: [self _valueFraction]];
 
-    return [self _aquaRectAcross: g.knobTop along: centre - (g.d - 1) / 2 thickness: g.knobLength length: g.d];
+    return [self _aquaRectAcross: g.knobTop along: centre - floor(g.d / 2) thickness: g.knobLength length: g.d];
 }
 
 - (NSRect) _trackRect {
     NSAquaSliderGeometry g = [self _aquaGeometry];
 
-    return [self _aquaRectAcross: g.trackTop along: g.inset thickness: 3 length: [self _aquaLength] - 2 * g.inset];
+    return [self _aquaRectAcross: g.trackTop along: g.inset thickness: g.trackThickness length: [self _aquaLength] - 2 * g.inset];
 }
 
 - (void) drawBarInside: (NSRect) frame flipped: (BOOL) isFlipped {
@@ -466,8 +468,7 @@ typedef struct {
     }
     [[_controlView graphicsStyle] drawAquaSliderTrackInRect: track
                                                    fillRect: fill
-                                                    enabled: [self isEnabled]
-                                                     active: [[_controlView window] isKeyWindow]];
+                                                    enabled: [self isEnabled]];
 }
 
 // QUIRK: the knob rectangle is -knobThickness long along the slider and, across it, as thick as the knob without
@@ -529,16 +530,8 @@ typedef struct {
     // the knob is drawn where -knobRectFlipped: puts it, moved along with the given rectangle
     NSRect own = [self knobRectFlipped: [_controlView isFlipped]];
     NSRect body = NSOffsetRect([self _knobBodyRect], NSMinX(rect) - NSMinX(own), NSMinY(rect) - NSMinY(own));
-    NSInteger pointing = -1;
 
-    if (_numberOfTickMarks > 0) {
-        if ([self isVertical] == 1)
-            pointing = _tickMarkPosition == NSTickMarkRight ? NSMaxXEdge : NSMinXEdge;
-        else
-            pointing = _tickMarkPosition == NSTickMarkBelow ? NSMinYEdge : NSMaxYEdge;
-    }
     [[_controlView graphicsStyle] drawAquaSliderKnobInRect: body
-                                                  pointing: pointing
                                                    enabled: [self isEnabled]
                                                    flipped: [self _drawsFlipped]];
 }
