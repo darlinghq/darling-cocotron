@@ -484,6 +484,8 @@ static NSMutableDictionary *standardFamilyCache = nil;
 static NSMutableDictionary *fontFileCache = nil;
 // The slant and fixed-pitch flag read from each face's 'post' table.
 static NSMutableDictionary *postTraitsCache = nil;
+// The installed families that stand in for the fixed-pitch families macOS ships; see fixedPitchStandInFamilies().
+static NSSet *fixedPitchStandIns = nil;
 // The registered font files: the host path, which every spelling of a path shares, to an array of the guest
 // path, an NSNumber of the scope, an NSNumber that says whether the file is disabled and the set of lower case
 // PostScript names it had when disabled, as a disabled file is not among the fonts.
@@ -502,6 +504,8 @@ static void invalidateFontCaches(void) {
     [standardFamilyCache removeAllObjects];
     [fontFileCache removeAllObjects];
     [postTraitsCache removeAllObjects];
+    [fixedPitchStandIns release];
+    fixedPitchStandIns = nil;
     [installedFontByName removeAllObjects];
     [installedFontByFace removeAllObjects];
     [coveringFontByQuery removeAllObjects];
@@ -696,8 +700,11 @@ int O2FontScopeOfFontFile(NSString *path) {
     return scope;
 }
 
+static BOOL faceStandsInForFixedPitch(FT_Face face);
+
 // Slant (kCTFontSlantTrait, -1 to 1, -angle/180 as observed on macOS) and fixed-pitch flag from a face's
-// 'post' table; the italic angle is counter-clockwise from vertical. The files are read once for each face.
+// 'post' table; the italic angle is counter-clockwise from vertical. A face that stands in for a fixed-pitch font of macOS is
+// fixed-pitch as that one is. The files are read once for each face.
 static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *outSlant, BOOL *outFixedPitch) {
     NSUInteger generation;
     double slant = 0;
@@ -730,6 +737,7 @@ static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *o
             slant = -(post->italicAngle / 65536.0) / 180.0;
             fixedPitch = (post->isFixedPitch != 0);
         }
+        fixedPitch = fixedPitch || faceStandsInForFixedPitch(face);
         doneFace(face);
     }
     if (slant > 1)
@@ -1198,6 +1206,93 @@ static NSString *standardFacePattern(NSString *name) {
     return nil;
 }
 
+// The family of fontconfig's best scalable face for a pattern such as "Menlo,monospace", or nil.
+static NSString *bestFamilyForPattern(NSString *patternName) {
+    FcConfig *config = O2FontSharedFontConfig();
+    FcPattern *pattern = FcNameParse((const FcChar8 *) [patternName UTF8String]);
+    NSString *result = nil;
+    if (pattern != NULL) {
+        FcConfigSubstitute(config, pattern, FcMatchPattern);
+        FcDefaultSubstitute(pattern);
+        FcResult fcResult;
+        FcFontSet *set = O2FontSortFonts(pattern, FcFalse, &fcResult);
+        for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
+            FcBool scalable = FcTrue;
+            FcPatternGetBool(set->fonts[i], FC_SCALABLE, 0, &scalable);
+            FcChar8 *name = NULL;
+            if (scalable &&
+                FcPatternGetString(set->fonts[i], FC_FAMILY, 0, &name) == FcResultMatch)
+                result = [NSString stringWithUTF8String: (const char *) name];
+        }
+        if (set != NULL)
+            FcFontSetDestroy(set);
+    }
+    if (pattern != NULL)
+        FcPatternDestroy(pattern);
+    return result;
+}
+
+// The installed families that stand in for the fixed-pitch families macOS ships.
+static NSSet *fixedPitchStandInFamilies(void) {
+    NSUInteger generation;
+    @synchronized([O2Font_freetype class]) {
+        generation = fontGeneration;
+        if (fixedPitchStandIns != nil)
+            return [[fixedPitchStandIns retain] autorelease];
+    }
+    NSMutableSet *families = [NSMutableSet set];
+    for (size_t i = 0; i < sizeof(standardFamilies) / sizeof(standardFamilies[0]); i++) {
+        if (strcmp(standardFamilies[i].generic, "monospace") != 0)
+            continue;
+        NSString *family = [NSString stringWithUTF8String: standardFamilies[i].family];
+        NSString *standIn = bestFamilyForPattern(standardFamilyPattern(family, NULL));
+        // An installed family of the name itself is no stand-in: its own table counts.
+        if (standIn != nil && [standIn caseInsensitiveCompare: family] != NSOrderedSame)
+            [families addObject: [standIn lowercaseString]];
+    }
+    @synchronized([O2Font_freetype class]) {
+        if (generation == fontGeneration && fixedPitchStandIns == nil)
+            fixedPitchStandIns = [families copy];
+    }
+    return families;
+}
+
+// Every fixed-pitch font of macOS says so in its 'post' table, which is where macOS takes the monospace trait from. Some free
+// families that stand in for them (Noto Sans Mono) leave the flag out although their characters all have one width. A
+// program that asks for Menlo or for the user's fixed-pitch font must still get a font with the trait. Fonts that stand in for
+// nothing are left to their tables.
+static BOOL faceStandsInForFixedPitch(FT_Face face) {
+    if (face->family_name == NULL)
+        return NO;
+    NSString *family = [[NSString stringWithUTF8String: face->family_name] lowercaseString];
+    if (family == nil || ![fixedPitchStandInFamilies() containsObject: family])
+        return NO;
+    static const char characters[] = "iMW.0 ";
+    FT_Pos width = 0;
+    for (size_t i = 0; i < sizeof(characters) - 1; i++) {
+        FT_UInt glyph = FT_Get_Char_Index(face, (FT_ULong) characters[i]);
+        if (glyph == 0 || FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) != 0)
+            return NO;
+        if (i == 0)
+            width = face->glyph->metrics.horiAdvance;
+        else if (face->glyph->metrics.horiAdvance != width)
+            return NO;
+    }
+    return width > 0;
+}
+
+BOOL O2FontFileIsFixedPitch(O2FontRef font) {
+    if (![(id) font isKindOfClass: [O2Font_freetype class]])
+        return NO;
+    O2Font_freetype *freeType = (O2Font_freetype *) font;
+    // A font made from data is the application's own.
+    if (freeType->_sourcePath == nil || freeType->_systemFaceName != nil || freeType->_emojiName != nil)
+        return NO;
+    BOOL fixedPitch;
+    postTableTraitsOfFace([freeType->_sourcePath fileSystemRepresentation], freeType->_sourceFaceIndex, NULL, &fixedPitch);
+    return fixedPitch;
+}
+
 NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
     NSString *canonical = nil;
     NSString *patternName = standardFamilyPattern(family, &canonical);
@@ -1236,27 +1331,7 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
         return nil;
     }
 
-    FcConfig *config = O2FontSharedFontConfig();
-    FcPattern *pattern = FcNameParse((const FcChar8 *) [patternName UTF8String]);
-    NSString *result = nil;
-    if (pattern != NULL) {
-        FcConfigSubstitute(config, pattern, FcMatchPattern);
-        FcDefaultSubstitute(pattern);
-        FcResult fcResult;
-        FcFontSet *set = O2FontSortFonts(pattern, FcFalse, &fcResult);
-        for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
-            FcBool scalable = FcTrue;
-            FcPatternGetBool(set->fonts[i], FC_SCALABLE, 0, &scalable);
-            FcChar8 *name = NULL;
-            if (scalable &&
-                FcPatternGetString(set->fonts[i], FC_FAMILY, 0, &name) == FcResultMatch)
-                result = [NSString stringWithUTF8String: (const char *) name];
-        }
-        if (set != NULL)
-            FcFontSetDestroy(set);
-    }
-    if (pattern != NULL)
-        FcPatternDestroy(pattern);
+    NSString *result = bestFamilyForPattern(patternName);
     if (result == nil)
         return nil;
     @synchronized([O2Font_freetype class]) {
