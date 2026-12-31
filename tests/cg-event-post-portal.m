@@ -13,7 +13,8 @@
 //   many           posts thousands of movements to the window of another program: the memory in use does not grow
 //   window         that other program, which waits for a click
 //   warp 0|1       warps the pointer without and with the permission, over no window of this process and over one
-//   warpclick      warps the pointer within a window of its own, and at once clicks elsewhere or scrolls
+//   warpclick      warps the pointer within a window of its own, and at once clicks elsewhere, scrolls or warps on
+//   slow           warps, posts and reads the location in several threads while the portal takes its time
 //   user           clicks in the window of another program, opens a window there, and the user clicks at the same place
 //   mouse          posts to a window of its own, allowed: each mouse event is seen once, as the keys are in "own"
 //   own            posts to a window of its own, allowed: each key is seen once at the event tap and in the application
@@ -205,13 +206,29 @@ static bool closeOther(pid_t child) {
 	return waitpid(child, &status, 0) == child && status == 0;
 }
 
-static bool pointerIsAt(CGFloat x, CGFloat y) {
+// Seconds on a clock that is not set back.
+static double now(void) {
+	return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) / 1e9;
+}
+
+static double seconds(dispatch_block_t block) {
+	double start = now();
+	block();
+	return now() - start;
+}
+
+static CGPoint location(void) {
 	CGEventRef event = CGEventCreate(NULL);
-	CGPoint location = CGEventGetLocation(event);
+	CGPoint point = CGEventGetLocation(event);
 	CFRelease(event);
-	bool there = fabs(location.x - x) <= 1 && fabs(location.y - y) <= 1;
+	return point;
+}
+
+static bool pointerIsAt(CGFloat x, CGFloat y) {
+	CGPoint at = location();
+	bool there = fabs(at.x - x) <= 1 && fabs(at.y - y) <= 1;
 	if (!there)
-		printf("the pointer is at %g, %g and not at %g, %g\n", location.x, location.y, x, y);
+		printf("the pointer is at %g, %g and not at %g, %g\n", at.x, at.y, x, y);
 	return there;
 }
 
@@ -441,6 +458,76 @@ int main(int argc, char **argv) {
 		});
 		run(0.5);
 		CHECK(pointerIsAt(240, 540));
+		// Warps of another thread in steps, the last ones out of the window, while this thread turns its run loop.
+		for (int round = 0; round < 20; round++) {
+			mouse(kCGEventMouseMoved, 200, 500, 0);
+			run(0.1);
+			__block int wrong = 0;
+			dispatch_semaphore_t done = dispatch_semaphore_create(0);
+			dispatch_async(dispatch_get_global_queue(0, 0), ^{
+				for (int step = 1; step <= 8; step++) {
+					CGPoint to = CGPointMake(200 + step * 50, 500 - step * 25);
+					if (CGWarpMouseCursorPosition(to) != kCGErrorSuccess || !pointerIsAt(to.x, to.y))
+						wrong++;
+				}
+				dispatch_semaphore_signal(done);
+			});
+			run(0.2);
+			CHECK(dispatch_semaphore_wait(done, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+			CHECK(wrong == 0);
+			CHECK(pointerIsAt(600, 300));
+		}
+	} else if (strcmp(mode, "slow") == 0) {
+		openWindow();
+		CHECK(CGRequestPostEventAccess());
+		run(2);
+		mouse(kCGEventMouseMoved, 200, 500, 0);
+		run(0.5);
+		__block volatile bool stop = false;
+		__block double readThere = 0;
+		dispatch_group_t threads = dispatch_group_create();
+		dispatch_queue_t queue = dispatch_get_global_queue(0, 0);
+		dispatch_group_async(threads, queue, ^{
+			for (int i = 0; !stop; i++) {
+				CGWarpMouseCursorPosition(CGPointMake(210 + i % 50, 510));
+				CGWarpMouseCursorPosition(CGPointMake(600, 300 + i % 50));
+			}
+		});
+		dispatch_group_async(threads, queue, ^{
+			for (int i = 0; !stop; i++)
+				mouse(kCGEventMouseMoved, 650, 320 + i % 50, 0);
+		});
+		dispatch_group_async(threads, queue, ^{
+			while (!stop) {
+				readThere = fmax(readThere, seconds(^{ location(); }));
+				usleep(200);
+			}
+		});
+		double read = 0, turned = 0, warped = 0;
+		double (^readFor)(double) = ^(double time) {
+			double longest = 0;
+			for (double end = now() + time; now() < end;) {
+				longest = fmax(longest, seconds(^{ location(); }));
+				usleep(100);
+			}
+			return longest;
+		};
+		for (int i = 0; i < 12; i++) {
+			read = fmax(read, readFor(0.3));
+			turned = fmax(turned, seconds(^{ run(0.005); }));
+			if (i % 4 == 3)
+				warped = fmax(warped, seconds(^{ CGWarpMouseCursorPosition(CGPointMake(220 + i, 520)); }));
+		}
+		stop = true;
+		read = fmax(read, readFor(1));
+		CHECK(dispatch_group_wait(threads, dispatch_time(DISPATCH_TIME_NOW, 8 * NSEC_PER_SEC)) == 0);
+		// One that is never answered: the location can be read meanwhile, and after the session has ended.
+		dispatch_group_async(threads, queue, ^{ CGWarpMouseCursorPosition(CGPointMake(1000, 100)); });
+		read = fmax(read, readFor(2.5));
+		CHECK(dispatch_group_wait(threads, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0);
+		printf("longest stop: %.3f s to read the location (%.3f s in another thread), %.3f s to turn the run loop, %.3f s to warp\n",
+			read, readThere, turned, warped);
+		CHECK(read < 0.2 && readThere < 0.2);
 	} else if (strcmp(mode, "mouse") == 0) {
 		openWindow();
 		CHECK(CGRequestPostEventAccess());

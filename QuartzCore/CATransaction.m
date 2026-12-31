@@ -305,7 +305,7 @@ static NSArray *holdsForOpenTransactions(BOOL allowImplicit) {
     NSMutableArray *holds = completionHolds();
 
     for (CATransactionGroup *group in stack) {
-        CATransactionBlock block = [group valueForKey: kCATransactionCompletionBlock];
+        CATransactionBlock block = [group ownCompletionBlock];
 
         if (block == nil)
             continue;
@@ -471,7 +471,8 @@ static void scheduleCompletionBlocks(void) {
 }
 
 + (void) begin {
-    CATransactionGroup *group = [[CATransactionGroup alloc] init];
+    CATransactionGroup *group = [[CATransactionGroup alloc]
+            initInside: currentTransactionGroup()];
 
     [transactionStack() addObject: group];
     [group release];
@@ -499,7 +500,7 @@ static void scheduleCompletionBlocks(void) {
     if (group == nil)
         return;
 
-    CATransactionBlock completion = [group valueForKey: kCATransactionCompletionBlock];
+    CATransactionBlock completion = [group ownCompletionBlock];
 
     // A nested transaction's completion block waits for the outermost
     // commit too.

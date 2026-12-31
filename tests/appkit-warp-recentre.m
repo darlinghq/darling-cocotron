@@ -89,8 +89,10 @@ int main(int argc, char **argv) {
         // 0. a warp of another thread, while this one waits for that thread
         CGPoint corner = CGPointMake(center.x - 100, center.y - 80);
         dispatch_semaphore_t warped = dispatch_semaphore_create(0);
+        __block CGPoint seenThere = CGPointZero;
         dispatch_async(dispatch_get_global_queue(0, 0), ^{
             CGWarpMouseCursorPosition(corner);
+            seenThere = location();
             dispatch_semaphore_signal(warped);
         });
         BOOL returned = dispatch_semaphore_wait(warped, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0;
@@ -102,9 +104,11 @@ int main(int argc, char **argv) {
         const char *backend = getenv("DARLING_APPKIT_BACKEND");
         if (backend != NULL && strcmp(backend, "x11") == 0)
             fprintf(stderr, "SKIP the main thread sees the target of a warp of another thread at once (X11)\n");
-        else
+        else {
+            expect(fabs(seenThere.x - corner.x) < 1.5 && fabs(seenThere.y - corner.y) < 1.5, "a thread that warps sees the target at once");
             expect(fabs(seen.x - corner.x) < 1.5 && fabs(seen.y - corner.y) < 1.5,
                    "the main thread sees the target of a warp of another thread at once");
+        }
         pump(0.6);
         seen = location();
         expect(fabs(seen.x - corner.x) < 1.5 && fabs(seen.y - corner.y) < 1.5, "the pointer stays there");

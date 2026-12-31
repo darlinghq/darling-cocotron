@@ -74,6 +74,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) _awaitsPlatformActivation;
 - (NSResponder *) _currentFirstResponder;
 - (BOOL) _isHiddenForDeactivation;
+// Whether the window takes the mouse only where it draws something (see CoreGraphics/CGSDrawnMask.h).
+- (BOOL) _takesMouseWhereDrawn;
 // For an alert's window, see -_updateLevelForActivation
 - (void) _setNormalLevelWhileInactive;
 - (void) _updateLevelForActivation;

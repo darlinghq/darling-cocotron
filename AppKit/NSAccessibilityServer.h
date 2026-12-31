@@ -49,6 +49,9 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityFirstResponderChanged
 // Whether the element has the protocol's method for the attribute, and allows it
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilityHasModernGetter(id element, NSString *attribute);
 
+// The frame of an element on the screen. NO if it has none.
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityGetFrame(id element, NSRect *frame);
+
 // NO if the element has no method for the action, or its method of the protocol answered NO
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilityPerformAction(id element, NSString *action);
 

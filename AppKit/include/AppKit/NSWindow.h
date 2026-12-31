@@ -362,6 +362,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _showsResizeIndicator;
         BOOL _showsToolbarButton;
         BOOL _ignoresMouseEvents;
+        BOOL _ignoresMouseEventsSet; // -setIgnoresMouseEvents: was sent
         BOOL _isMovableByWindowBackground;
         NSWindowAnimationBehavior _animationBehavior;
         NSWindowSharingType _sharingType;
