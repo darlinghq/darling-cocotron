@@ -68,6 +68,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
     NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
     NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
+    if (![NSThread isMainThread])
+        NS_EXTRA(NSGraphicsContext, self)->_flushedWindow = [window windowNumber];
     return self;
 }
 
@@ -362,6 +364,18 @@ NSMutableArray *NSCurrentFocusStack() {
 
 - (void) flushGraphics {
     CGContextFlush(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+    // The main thread shows what another thread drew into a window; this one does not wait for it.
+    if (NS_EXTRA(NSGraphicsContext, self)->_flushedWindow > 0 &&
+        !__atomic_exchange_n(&NS_EXTRA(NSGraphicsContext, self)->_flushQueued, YES, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: @selector(_flushWindow) withObject: nil waitUntilDone: NO];
+}
+
+- (void) _flushWindow {
+    __atomic_store_n(&NS_EXTRA(NSGraphicsContext, self)->_flushQueued, NO, __ATOMIC_RELEASE);
+    // By its number, as the window may be gone by now.
+    NSWindow *window = [NSApp windowWithWindowNumber: NS_EXTRA(NSGraphicsContext, self)->_flushedWindow];
+    [window dirtyRect: NSMakeRect(0, 0, [window frame].size.width, [window frame].size.height)];
+    [window flushWindow];
 }
 
 - (NSDictionary *) deviceDescription {

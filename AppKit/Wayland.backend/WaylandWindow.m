@@ -1990,6 +1990,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
                       bitmapInfo: kO2ImageAlphaPremultipliedFirst |
                                   kO2BitmapByteOrder32Little];
         O2ColorSpaceRelease(colorSpace);
+        [surface directBytes]; // made when first needed, which two threads must not do at once
         _context = [[WaylandDrawingContext alloc] initWithSurface: surface logicalSize: logical
                                                           border: _clientDecorated ? WaylandBorder : 0];
         [surface release];
@@ -2007,7 +2008,13 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     @synchronized(self) {
         if (_context != nil)
             _pendingDamageFull = YES;
-        return [[[self createCGContextIfNeeded] retain] autorelease];
+        O2Context *context = [self createCGContextIfNeeded];
+        // The state of a context (its clip, its path) is for one thread, so another thread gets its own on the same pixels.
+        if (context != nil && ![NSThread isMainThread])
+            return [[[WaylandDrawingContext alloc] initWithSurface: [context surface]
+                                                       logicalSize: [self logicalSurfaceSize]
+                                                            border: _clientDecorated ? WaylandBorder : 0] autorelease];
+        return [[context retain] autorelease];
     }
 }
 
