@@ -37,6 +37,10 @@ static void unsetViewportSource(struct wl_proxy *viewport) {
     union wl_argument source[] = {{.f = unset}, {.f = unset}, {.f = unset}, {.f = unset}};
     WaylandMarshal(viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
 }
+static void setViewportDestination(struct wl_proxy *viewport, CGSize size) {
+    union wl_argument destination[] = {{.i = (int32_t) size.width}, {.i = (int32_t) size.height}};
+    WaylandMarshal(viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
+}
 // The largest subwindow dimension, in points and in allocated pixels, that is accepted. It
 // matches the layer context's drawable bound (MAX_DRAWABLE_DIMENSION in QuartzCore) so a
 // bogus frame is refused instead of reaching wl_egl_window_resize.
@@ -241,7 +245,13 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // Without viewporter, suppress partial children instead of drawing beyond
     // the parent's content/decorations. Fully contained children still work.
     if (!_viewport && !CGRectContainsRect(bounds, full)) _clipped = YES;
-    if (_clipped || !CGRectContainsRect(shown, _presentedRect)) [self removeRole];
+    _shownRect = shown;
+    // The picture on the screen stays until the next one is drawn, however long that takes. Where it reaches out of what
+    // is shown now, it is cropped with the commit that gives the window its new size (-cropBeforeParentCommitOfSize:);
+    // without a viewport it cannot be cropped.
+    // Test: tests/appkit-wayland-layer-window-shrink.m
+    BOOL outside = !CGRectContainsRect(shown, _presentedRect);
+    if (_clipped || (outside && !_viewport)) [self removeRole];
     if (_clipped) { _scaleRedrawRequested = NO; [[_parent waylandDisplay] flush]; return; }
     _fullRect = full;
     _pendingRect = crop;
@@ -256,6 +266,9 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         unsetViewportSource(_viewport);
         WaylandViewportTrackerMarkUnset(&_viewportTracker);
     }
+    // The next buffer is shown as soon as it is swapped, not stretched to the size of the one before.
+    if (outside && _subsurface)
+        setViewportDestination(_viewport, _pendingRect.size);
     CGSize pixels = CGSizeMake(width, height);
     if (!CGSizeEqualToSize(pixels, _drawablePixelSize)) {
         _needsScaleRedraw = YES; _scaleRedrawRequested = NO;
@@ -435,9 +448,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         if (needsCommit) {
             union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
             WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
-            union wl_argument destination[] = {{.i = (int)_pendingRect.size.width},
-                                              {.i = (int)_pendingRect.size.height}};
-            WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
+            setViewportDestination(_viewport, _pendingRect.size);
             request(_surface, WP_SURFACE_COMMIT, 0);
         }
     }
@@ -473,6 +484,50 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         return;
     request(_subsurface, WP_SUBSURFACE_SET_SYNC, 0);
     _synchronized = YES;
+}
+
+// The window is about to be committed with this size while the picture on the screen is still one that was drawn for a larger
+// one. The part that remains is shown until the next picture: the crop is cached by the synchronized subsurface and takes
+// effect with the parent's commit.
+- (void) cropBeforeParentCommitOfSize: (CGSize) size {
+    if (!_subsurface || !_viewport || CGRectEqualToRect(_presentedRect, _pendingRect))
+        return;
+    NSSize current = [_parent logicalSurfaceSize];
+    CGRect shown = size.width == current.width && size.height == current.height
+        ? _shownRect : CGRectMake(0, 0, size.width, size.height);
+    if (CGRectContainsRect(shown, _presentedRect))
+        return;
+    CGRect crop = CGRectIntersection(_presentedRect, shown);
+    // Another thread may swap a smaller buffer before the commit below. A crop that reaches out of it is a protocol error,
+    // so only one that fits every buffer that can still come is used.
+    if (CGRectIsEmpty(crop)) {
+        [self removeRole];
+        return;
+    }
+    WaylandSwapchainViewportTracker *t = &_viewportTracker;
+    int32_t x, y, w, h;
+    if (!WaylandScalePart(t->committedSrcX, t->committedSrcW, (int32_t) _presentedRect.size.width,
+                          (int32_t) (crop.origin.x - _presentedRect.origin.x), (int32_t) crop.size.width, &x, &w) ||
+        !WaylandScalePart(t->committedSrcY, t->committedSrcH, (int32_t) _presentedRect.size.height,
+                          (int32_t) (crop.origin.y - _presentedRect.origin.y), (int32_t) crop.size.height, &y, &h) ||
+        !WaylandViewportTrackerFits(t, x, y, w, h)) {
+        [self removeRole];
+        return;
+    }
+    [self synchronizeWithParent];
+    union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
+    WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
+    setViewportDestination(_viewport, crop.size);
+    request(_surface, WP_SURFACE_COMMIT, 0);
+    union wl_argument position[] = {{.i = (int32_t) crop.origin.x}, {.i = (int32_t) crop.origin.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    _presentedRect = crop;
+    t->committedSrcX = x; t->committedSrcY = y; t->committedSrcW = w; t->committedSrcH = h;
+    t->committedDestW = (int32_t) crop.size.width; t->committedDestH = (int32_t) crop.size.height;
+    // Pending for the commit of the next swap, whose buffer has another size.
+    unsetViewportSource(_viewport);
+    WaylandViewportTrackerMarkUnset(t);
+    setViewportDestination(_viewport, _pendingRect.size);
 }
 
 - (void) parentSurfaceCommitted {

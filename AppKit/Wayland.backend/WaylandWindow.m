@@ -535,6 +535,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
                 [pendingUnsets addObject: child];
             }
         }
+        [child cropBeforeParentCommitOfSize: [_cgsWindow presentedBackingLogicalSize]];
     }
     if (restack && anyFlushed)
         [self stackSubwindows];
