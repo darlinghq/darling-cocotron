@@ -563,6 +563,16 @@ static void fillSparkle(NSRect box, CGFloat line, CGFloat x, CGFloat y, CGFloat 
     [polyline(box, line, star, 8, YES) fill];
 }
 
+// A circle outline or filled disc.
+static void drawCircle(NSRect box, CGFloat line) {
+    strokeOval(squareOf(box), line);
+}
+
+static void drawCircleFill(NSRect box, CGFloat line) {
+    (void) line;
+    [[NSBezierPath bezierPathWithOvalInRect: squareOf(box)] fill];
+}
+
 // A circle with its right half filled.
 static void drawAppearance(NSRect box, CGFloat line) {
     NSRect circle = squareOf(box);
@@ -1192,6 +1202,8 @@ static const struct {
     { "checklist", drawChecklist },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
+    { "circle", drawCircle },
+    { "circle.fill", drawCircleFill },
     { "circle.rectangle.dashed", drawCircleRectDashed },
     { "circle.rectangle.filled.pattern.diagonalline", drawHatchedShapes },
     { "command.square.fill", drawCommandSquareFill },
@@ -1314,7 +1326,10 @@ static const struct {
     { "arrow.up.right.square", "focus-windows-symbolic" },
     { "arrow.up.to.line", "go-top-symbolic" },
     { "arrow.uturn.backward", "edit-undo-symbolic" },
+    { "backward.end", "media-skip-backward-symbolic" },
+    { "backward.end.fill", "media-skip-backward-symbolic" },
     { "backward.frame", "media-skip-backward-symbolic" },
+    { "backward.frame.fill", "media-skip-backward-symbolic" },
     { "bold", "format-text-bold-symbolic" },
     { "bold.italic.underline", "format-text-bold-symbolic" },
     { "book", "user-bookmarks-symbolic" },
@@ -1362,7 +1377,10 @@ static const struct {
     { "finder", "system-file-manager-symbolic" },
     { "flag", "emoji-flags-symbolic" },
     { "folder.badge.plus", "folder-new-symbolic" },
+    { "forward.end", "media-skip-forward-symbolic" },
+    { "forward.end.fill", "media-skip-forward-symbolic" },
     { "forward.frame", "media-skip-forward-symbolic" },
+    { "forward.frame.fill", "media-skip-forward-symbolic" },
     { "gear", "preferences-system-symbolic" },
     { "gearshape", "preferences-system-symbolic" },
     { "gearshape.2", "preferences-system-symbolic" },
@@ -1417,6 +1435,7 @@ static const struct {
     { "questionmark.diamond", "system-help-symbolic" },
     { "record", "media-record-symbolic" },
     { "record.circle", "media-record-symbolic" },
+    { "record.circle.fill", "media-record-symbolic" },
     { "rectangle.righthalf.filled", "sidebar-show-right-symbolic" },
     { "rectangle.split.2x1", "view-dual-symbolic" },
     { "rectangle.split.3x1", "view-dual-symbolic" },

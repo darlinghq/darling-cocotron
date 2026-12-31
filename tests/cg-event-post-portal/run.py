@@ -164,6 +164,9 @@ case("keyboard only", "keyboard", ["other"],
      lambda calls: keys(calls) == other[:20] + other[22:] and pointer(calls) == [] and symbols(calls) == typed)
 case("other programs", "allow", ["other"],
      lambda calls: calls[:8] == asked and keys(calls) == other and pointer(calls) == clicks and symbols(calls) == typed)
+case("nothing overtakes a key", "allow", ["order"],
+     lambda calls: len(keys(calls)) == 16 and len(symbols(calls)) == 8 and "OVERTAKES A KEY" not in calls)
+case("small letters", "allow", ["fast"], lambda calls: len(keys(calls)) == 200 and len(symbols(calls)) == 200)
 # The keys went out and came back: the program got them from the compositor.
 case("own window", "allow", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)
 case("keys with an older time", "stale", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)
@@ -179,6 +182,12 @@ case("portal gone", "leaves", ["ended"], lambda calls: calls == asked + ["KEY 30
 case("own window, mouse", "allow", ["mouse"],
      lambda calls: sum(not call.startswith("MOVE") for call in pointer(calls)) == 10)
 
+case("a warp does not ask", "allow", ["warp", "0"], lambda calls: calls == [])
+warped = "MOVE 1 300 200"
+case("warps", "allow", ["warp", "1"],
+     lambda calls: calls[:8] == asked and pointer(calls) == [warped, warped, left + "1", warped, left + "0", warped,
+                                                             "WHEEL 0 -1", "MOVE 1 310 210", "MOVE 1 200 500",
+                                                             "MOVE 1 600 300", "MOVE 1 210 510"])
 case("thousands to another program", "allow", ["many"], lambda calls: len(pointer(calls)) == 9108)
 case("the user clicks there too", "user", ["user"], lambda calls: len(pointer(calls)) == 4)
 

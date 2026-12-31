@@ -135,12 +135,24 @@ static void actAsUser(void) {
     }
 }
 
+// With an input method, the compositor gives modifiers and buttons to programs at once and keys later: logs one that
+// follows a key too closely.
+static uint32_t last_key;
+
+static void checkOrder(void) {
+    if (milliseconds() - last_key < 20)
+        say("OVERTAKES A KEY");
+}
+
 static void type(int code, unsigned state) {
     static uint32_t depressed;
     zwp_virtual_keyboard_v1_key(keyboard, milliseconds() - (!strcmp(mode, "stale") ? 1000 : 0), code, state);
     // The client of the protocol tells the modifiers: bits of the "us" keymap.
     uint32_t bit = code == 42 ? 1 : code == 29 ? 4 : code == 56 ? 8 : code == 125 ? 64 : 0;
+    if (bit == 0 && state)
+        last_key = milliseconds();
     if (bit != 0) {
+        checkOrder();
         depressed = state ? depressed | bit : depressed & ~bit;
         zwp_virtual_keyboard_v1_modifiers(keyboard, depressed, 0, 0, 0);
     }
@@ -322,6 +334,8 @@ static DBusHandlerResult answer(DBusConnection *bus, DBusMessage *message, void 
             dbus_message_iter_next(&arguments);
             dbus_message_iter_get_basic(&arguments, &state);
             say("BUTTON %#x %u", code, state);
+            if (state)
+                checkOrder();
             zwlr_virtual_pointer_v1_button(pointer, milliseconds(), code, state);
             frame();
             if (!strcmp(mode, "user") && state == 0)

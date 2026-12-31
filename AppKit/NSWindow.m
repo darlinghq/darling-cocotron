@@ -64,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
 #import "NSControl-Private.h"
+#import "NSWindowOutline.h"
 #import "NSDelegateNotifications.h"
 #import "NSDisplayLinkInternal.h"
 #import "DarlingWindowPresentation.h"
@@ -171,19 +172,6 @@ const NSNotificationName NSWindowWillExitVersionBrowserNotification =
         @"NSWindowWillExitVersionBrowserNotification";
 const NSNotificationName NSWindowDidExitVersionBrowserNotification =
         @"NSWindowDidExitVersionBrowserNotification";
-
-NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
-    switch (depth) {
-    case NSWindowDepthOnehundredtwentyeightBitRGB:
-        return 128;
-    case NSWindowDepthSixtyfourBitRGB:
-        return 64;
-    case NSWindowDepthTwentyfourBitRGB:
-        return 24;
-    }
-
-    return 0;
-}
 
 @interface CGWindow (cgsWindow)
 - (CGSWindow *) cgsWindow;
@@ -802,7 +790,7 @@ static NSString *const NSWindowRestorationClassKey = @"NSWindowRestorationClass"
 static BOOL _allowsAutomaticWindowTabbing;
 
 + (NSWindowDepth) defaultDepthLimit {
-    return 0;
+    return NSWindowDepthTwentyfourBitRGB;
 }
 
 static BOOL usesInWindowMenuBar;
@@ -1217,6 +1205,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_sharingType = NSWindowSharingReadOnly;
     NS_EXTRA(NSWindow, self)->_backingType = backing;
     NS_EXTRA(NSWindow, self)->_isDeferred = defer;
+    NS_EXTRA(NSWindow, self)->_canStoreColor = YES;
+    NS_EXTRA(NSWindow, self)->_dynamicDepthLimit = YES;
+    if (!defer)
+        NS_EXTRA(NSWindow, self)->_depthLimit = [[NSScreen mainScreen] depth];
 
     // QUIRK: the initializer computes the frame with the class method
     // +frameRectForContentRect:styleMask: and installs the default content
@@ -1444,6 +1436,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (_platformWindow != nil)
         return;
     _platformWindow = [[NSDisplay currentDisplay] newWindowWithDelegate: self];
+    if (NS_EXTRA(NSWindow, self)->_dynamicDepthLimit)
+        NS_EXTRA(NSWindow, self)->_depthLimit = [[NSScreen mainScreen] depth];
     if (NS_EXTRA(NSWindow, self)->_sharingType != NSWindowSharingReadOnly) // what a new CGSWindow has
         [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) NS_EXTRA(NSWindow, self)->_sharingType];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
@@ -1796,8 +1790,11 @@ static NSArray *onScreenWindowDescriptions(void) {
     return NS_EXTRA(NSWindow, self)->_alphaValue;
 }
 
+// A window with a dynamic depth limit has the depth of its screen once it has a device, and none
+// (0) after the dynamic limit is turned off (observed on macOS 10.14.4; test:
+// tests/appkit-screen-depth.m).
 - (NSWindowDepth) depthLimit {
-    return 0;
+    return NS_EXTRA(NSWindow, self)->_depthLimit;
 }
 
 - (NSSize) resizeIncrements {
@@ -2157,7 +2154,11 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setDynamicDepthLimit: (BOOL) value {
+    if (NS_EXTRA(NSWindow, self)->_dynamicDepthLimit == value)
+        return;
+
     NS_EXTRA(NSWindow, self)->_dynamicDepthLimit = value;
+    NS_EXTRA(NSWindow, self)->_depthLimit = value ? [[NSScreen mainScreen] depth] : 0;
 }
 
 - (void) setOneShot: (BOOL) flag {
@@ -2589,8 +2590,13 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_contentResizeIncrements = value;
 }
 
+// Any other value than one of the available depths leaves the window without a limit.
 - (void) setDepthLimit: (NSWindowDepth) value {
-    NSUnimplementedMethod();
+    const NSWindowDepth *depth = NSAvailableWindowDepths();
+
+    while (*depth != 0 && *depth != value)
+        depth++;
+    NS_EXTRA(NSWindow, self)->_depthLimit = *depth;
 }
 
 - (void) setDisplaysWhenScreenProfileChanges: (BOOL) value {
@@ -6937,7 +6943,7 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
 // gets the line only where its outline is known, which is when it has a corner radius of its own (a menu window).
 // Test: appkit-menu-border.m (test_quirk_window_shadow_edge)
 // Every pixel the line touches is the opaque line colour or untouched, so drawing it again on the same backing changes
-// nothing: the sides are pixel-aligned rectangles and the corners are quarter arcs without antialiasing.
+// nothing (NSDrawWindowOutline).
 - (void) _drawShadowEdgeIntoContext: (O2ContextRef) context size: (CGSize) size scale: (CGFloat) scale {
     NSAppearanceName name = [[self effectiveAppearance]
         bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
@@ -6946,8 +6952,6 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
     CGFloat radius = [self respondsToSelector: @selector(_shapedCornerRadius)]
                              ? [(id<NSWindowShapedCorners>) self _shapedCornerRadius]
                              : 0;
-    CGFloat line = 1.0 / (scale > 0 ? scale : 1);
-    CGFloat inset = line / 2;
 
     BOOL knownOutline = [self isOpaque] || [self respondsToSelector: @selector(_shapedCornerRadius)];
 
@@ -6955,25 +6959,8 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
         return;
     O2ContextSaveGState(context);
     O2ContextSetRGBFillColor(context, gray, gray, gray, 1.0);
-    O2ContextSetRGBStrokeColor(context, gray, gray, gray, 1.0);
     O2ContextSetShouldAntialias(context, NO);
-    O2ContextFillRect(context, O2RectMake(radius, 0, width - 2 * radius, line));
-    O2ContextFillRect(context, O2RectMake(radius, height - line, width - 2 * radius, line));
-    O2ContextFillRect(context, O2RectMake(0, radius, line, height - 2 * radius));
-    O2ContextFillRect(context, O2RectMake(width - line, radius, line, height - 2 * radius));
-    if (radius > 0) {
-        O2ContextSetLineWidth(context, line);
-        O2ContextBeginPath(context);
-        O2ContextMoveToPoint(context, inset, inset + radius);
-        O2ContextAddArcToPoint(context, inset, inset, inset + radius, inset, radius);
-        O2ContextMoveToPoint(context, width - inset - radius, inset);
-        O2ContextAddArcToPoint(context, width - inset, inset, width - inset, inset + radius, radius);
-        O2ContextMoveToPoint(context, width - inset, height - inset - radius);
-        O2ContextAddArcToPoint(context, width - inset, height - inset, width - inset - radius, height - inset, radius);
-        O2ContextMoveToPoint(context, inset + radius, height - inset);
-        O2ContextAddArcToPoint(context, inset, height - inset, inset, height - inset - radius, radius);
-        O2ContextStrokePath(context);
-    }
+    NSDrawWindowOutline(context, size, scale, radius, radius > 0);
     O2ContextRestoreGState(context);
 }
 

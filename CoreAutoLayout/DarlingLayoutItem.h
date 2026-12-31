@@ -50,6 +50,8 @@ enum {
 - (NSUInteger) autoresizingMask;
 - (NSEdgeInsets) alignmentRectInsets;
 @optional
+// Whether the view has a pass of its own for its contents. Taken as NO without it.
+- (BOOL) _layoutIsAlone;
 /* The insets from the view's edges that the margin attributes refer to. UIView
  * answers its layoutMargins; a view without the method has none. */
 - (NSEdgeInsets) _layoutMargins;
@@ -60,6 +62,10 @@ enum {
 - (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width;
 /* Whether that size depends on the width now. A view with the method above has this one. */
 - (BOOL) _wrapsAtLayoutWidth;
+/* The frame without the view's transform, which layout does not see, and how a pass sets it. A view without them has
+ * its frame. */
+- (NSRect) _layoutPlacedFrame;
+- (void) _layoutPlaceAt: (NSRect) frame;
 /* Public in AppKit and UIKit. */
 - (id) window;
 @required
