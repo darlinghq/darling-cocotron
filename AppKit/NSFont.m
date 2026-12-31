@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 
 #import <Onyx2D/O2Font.h>
+#import <Onyx2D/O2Font_freetype.h>
 #import <CoreText/KTFont.h>
 #import <AppKit/NSPrivateConstants.h>
 #import <CoreText/CTFontSPI.h>
@@ -662,6 +663,11 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
         // The system font's CTFont may draw with another graphics font, one for its size.
         CGFontRelease(NS_EXTRA(NSFont, self)->_cgFont);
         NS_EXTRA(NSFont, self)->_cgFont = CTFontCopyGraphicsFont(NS_EXTRA(NSFont, self)->_ctFont, NULL);
+        // Apple Color Emoji is asked for by its family name too; the font's name is its PostScript name.
+        if (O2FontIsEmojiStandIn((O2FontRef) NS_EXTRA(NSFont, self)->_cgFont)) {
+            [_name release];
+            _name = (NSString *) CGFontCopyPostScriptName(NS_EXTRA(NSFont, self)->_cgFont);
+        }
         if (cached)
             [[self class] addFontToCache: self];
         O2FontLog(@"name: %@ _cgFont: %@ _ctFont: %@", name, NS_EXTRA(NSFont, self)->_cgFont,
@@ -859,6 +865,9 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
 }
 
 - (NSString *) familyName {
+    // The UI variant of Apple Color Emoji is in no list of families.
+    if (O2FontIsEmojiStandIn((O2FontRef) NS_EXTRA(NSFont, self)->_cgFont))
+        return [(NSString *) O2FontCopyFamilyName((O2FontRef) NS_EXTRA(NSFont, self)->_cgFont) autorelease];
     NSString *familyName =
             [[NSFontFamily fontFamilyWithTypefaceName: _name] name];
     if (familyName == nil) {
@@ -882,6 +891,8 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
 }
 
 - (NSString *) displayName {
+    if (O2FontIsEmojiStandIn((O2FontRef) NS_EXTRA(NSFont, self)->_cgFont))
+        return [(NSString *) CGFontCopyFullName(NS_EXTRA(NSFont, self)->_cgFont) autorelease];
     NSFontTypeface *typeFace = [NSFontFamily fontTypefaceWithName: _name];
     // A name no family lists (the system font is "San Francisco") has no typeface; nil is not an option for callers.
     return [typeFace displayName] ?: _name;

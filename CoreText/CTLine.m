@@ -504,6 +504,9 @@ static unsigned char *scanClusterRunFlags(CFStringRef string,
     return flags;
 }
 
+// Set in the run of a sequence that a font shows as pictures (emoji).
+static const CFStringRef kRunPicturesKey = CFSTR("KTRunPictures");
+
 static CFDictionaryRef createClusterRun(
         CFAttributedStringRef attributedString, CFDictionaryRef attributes,
         CFRange sourceRange, CTFontRef baseFont, CGFloat *linePosition)
@@ -626,6 +629,8 @@ static CFDictionaryRef createClusterRun(
                                  sourceRange.length);
     KTCoreTextDictionarySetIndex(run, KTRunGlyphCountKey, glyphCount);
     KTCoreTextDictionarySetFloat(run, KTRunWidthKey, runWidth);
+    if (pictures)
+        CFDictionarySetValue(run, kRunPicturesKey, kCFBooleanTrue);
     KTCoreTextDictionarySetFloat(run, KTRunAscentKey,
                                  CTFontGetAscent(selectedFont));
     KTCoreTextDictionarySetFloat(run, KTRunDescentKey,
@@ -663,6 +668,64 @@ static bool appendRun(CFMutableArrayRef runs, CFDictionaryRef run,
                                                           KTRunDescentKey));
     *leading = MAX(*leading, KTCoreTextDictionaryGetFloat(run,
                                                           KTRunLeadingKey));
+    CFRelease(run);
+    return true;
+}
+
+// Set in a run made of several of those: its glyph arrays are mutable and its own, so more can be added.
+static const CFStringRef kRunMergedKey = CFSTR("KTRunMerged");
+
+// Replaces the last run by a copy of it that further glyphs can be added to.
+static CFMutableDictionaryRef makeLastRunMutable(CFMutableArrayRef runs, CFDictionaryRef last)
+{
+    CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, last);
+    const CFStringRef arrays[] = { KTRunGlyphsKey, KTRunPositionsKey, KTRunAdvancesKey, KTRunIndicesKey };
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
+        CFMutableDataRef data = CFDataCreateMutableCopy(kCFAllocatorDefault, 0, CFDictionaryGetValue(last, arrays[i]));
+        CFDictionarySetValue(copy, arrays[i], data);
+        CFRelease(data);
+    }
+    CFDictionarySetValue(copy, kRunMergedKey, kCFBooleanTrue);
+    CFTypeRef object = KTCoreTextCreateObject(KTCoreTextRunGetTypeID(), copy);
+    CFArraySetValueAtIndex(runs, CFArrayGetCount(runs) - 1, object);
+    CFRelease(object);
+    CFRelease(copy); // the run object keeps it
+    return copy;
+}
+
+// As appendRun(), for the run of a cluster. Pictures that follow one another in one font, with the same attributes, are
+// one run, as emoji are on macOS (black-box observation of CTLineGetGlyphRuns on macOS 27; test:
+// tests/coretext-emoji-font-identity.m).
+static bool appendClusterRun(CFMutableArrayRef runs, CFDictionaryRef run,
+                             CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+{
+    CFIndex count = CFArrayGetCount(runs);
+    CFDictionaryRef last = count > 0 ? KTCoreTextObjectDictionary(CFArrayGetValueAtIndex(runs, count - 1)) : NULL;
+    if (run == NULL || last == NULL || CFDictionaryGetValue(run, kRunPicturesKey) == NULL ||
+        CFDictionaryGetValue(last, kRunPicturesKey) == NULL ||
+        KTCoreTextDictionaryGetIndex(last, KTRunRangeLocationKey) +
+                        KTCoreTextDictionaryGetIndex(last, KTRunRangeLengthKey) !=
+                KTCoreTextDictionaryGetIndex(run, KTRunRangeLocationKey) ||
+        !CFEqual(CFDictionaryGetValue(last, KTRunAttributesKey), CFDictionaryGetValue(run, KTRunAttributesKey)))
+        return appendRun(runs, run, ascent, descent, leading);
+
+    CFMutableDictionaryRef both = CFDictionaryGetValue(last, kRunMergedKey) != NULL
+            ? (CFMutableDictionaryRef) last : makeLastRunMutable(runs, last);
+    const CFStringRef arrays[] = { KTRunGlyphsKey, KTRunPositionsKey, KTRunAdvancesKey, KTRunIndicesKey };
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
+        CFDataRef added = CFDictionaryGetValue(run, arrays[i]);
+        CFDataAppendBytes((CFMutableDataRef) CFDictionaryGetValue(both, arrays[i]), CFDataGetBytePtr(added),
+                          CFDataGetLength(added));
+    }
+    const CFStringRef counts[] = { KTRunRangeLengthKey, KTRunGlyphCountKey };
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++)
+        KTCoreTextDictionarySetIndex(both, counts[i], KTCoreTextDictionaryGetIndex(both, counts[i]) +
+                                                              KTCoreTextDictionaryGetIndex(run, counts[i]));
+    KTCoreTextDictionarySetFloat(both, KTRunWidthKey, KTCoreTextDictionaryGetFloat(both, KTRunWidthKey) +
+                                                              KTCoreTextDictionaryGetFloat(run, KTRunWidthKey));
+    *ascent = MAX(*ascent, KTCoreTextDictionaryGetFloat(run, KTRunAscentKey));
+    *descent = MAX(*descent, KTCoreTextDictionaryGetFloat(run, KTRunDescentKey));
+    *leading = MAX(*leading, KTCoreTextDictionaryGetFloat(run, KTRunLeadingKey));
     CFRelease(run);
     return true;
 }
@@ -954,8 +1017,8 @@ static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy
                     CFRange sequence = clippedStringRange(
                             CFStringGetRangeOfComposedCharactersAtIndex(string, position), position, rangeEnd);
                     if (sequence.length <= 0 ||
-                        !appendRun(runs, createClusterRun(copy, attributes, sequence, font, linePosition),
-                                   ascent, descent, leading)) {
+                        !appendClusterRun(runs, createClusterRun(copy, attributes, sequence, font, linePosition),
+                                          ascent, descent, leading)) {
                         ok = false;
                         break;
                     }
