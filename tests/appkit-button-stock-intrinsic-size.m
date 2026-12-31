@@ -36,14 +36,11 @@ int main(void) {
                 for (NSString *title in titles) {
                     NSButton *b = makeButton(title, kind, sizes[k]);
                     NSFont *font = [b font];
-                    // In the precision of CGFloat, which is float on i386.
-                    CGFloat text = [title sizeWithAttributes:@{NSFontAttributeName: font}].width;
-                    CGFloat expected = text + pad[kind][k];
-                    expected = ceil(expected);
+                    double text = [title sizeWithAttributes:@{NSFontAttributeName: font}].width;
                     NSSize s = [b intrinsicContentSize];
-                    if (s.width != expected)
-                        fprintf(stderr, "kind %d size %d '%s': width %g, expected %g\n", kind, k, [title UTF8String], s.width, expected);
-                    CHECK(s.width == expected);
+                    if (s.width != ceil(text + pad[kind][k]))
+                        fprintf(stderr, "kind %d size %d '%s': width %g, expected %g\n", kind, k, [title UTF8String], s.width, ceil(text + pad[kind][k]));
+                    CHECK(s.width == ceil(text + pad[kind][k]));
                     if (kind == 0) CHECK(s.height == pushHeight[k]);
                 }
             }
