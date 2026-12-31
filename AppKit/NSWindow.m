@@ -1289,7 +1289,10 @@ static NSArray *onScreenWindowDescriptions(void) {
             [NS_EXTRA(NSWindow, self)->_menuView setHidden: YES];
     }
 
+    // The layout rectangle that -setContentView: works out does not send -contentRectForFrameRect: either.
+    NS_EXTRA(NSWindow, self)->_installingFirstContentView = YES;
     [self setContentView: contentView];
+    NS_EXTRA(NSWindow, self)->_installingFirstContentView = NO;
     [contentView release];
     [_backgroundView setNeedsDisplay: YES];
 
@@ -7214,7 +7217,8 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
         return NS_EXTRA(NSWindow, self)->_reportedContentLayoutRect;
 
     NSRect frame = [self frame];
-    NSRect result = [self contentRectForFrameRect: frame];
+    NSRect result = NS_EXTRA(NSWindow, self)->_installingFirstContentView ? contentRectInFrame(self, frame)
+                                                                        : [self contentRectForFrameRect: frame];
 
     // A subclass may answer a content rectangle of its own; a window with a full-size content view covers part of it.
     result.size.height -= [self _contentCoverHeight];

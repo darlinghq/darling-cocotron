@@ -37,15 +37,16 @@ int main(int argc, char **argv)
         return 1;
 
     @autoreleasepool {
-        [NSApplication sharedApplication];
+        // cleared before the application starts: what it sees then is what a later change is compared with
         CFPropertyListRef original = CFPreferencesCopyAppValue(CFSTR("increaseContrast"), CFSTR("com.apple.universalaccess"));
+        set_contrast(NULL);
+        [NSApplication sharedApplication];
         NSArray *all = @[NSAppearanceNameAqua, NSAppearanceNameAccessibilityHighContrastAqua,
                          NSAppearanceNameDarkAqua, NSAppearanceNameAccessibilityHighContrastDarkAqua];
         NSArray *basic = @[NSAppearanceNameAqua, NSAppearanceNameDarkAqua];
         NSAppearance *aqua = [NSAppearance appearanceNamed: NSAppearanceNameAqua];
         NSAppearance *dark = [NSAppearance appearanceNamed: NSAppearanceNameDarkAqua];
 
-        set_contrast(NULL);
         CHECK(![[NSWorkspace sharedWorkspace] accessibilityDisplayShouldIncreaseContrast]);
         CHECK([[aqua bestMatchFromAppearancesWithNames: all] isEqualToString: NSAppearanceNameAqua]);
         CHECK([[dark bestMatchFromAppearancesWithNames: all] isEqualToString: NSAppearanceNameDarkAqua]);
