@@ -4,7 +4,7 @@
  * attributes follow the text at the selection, and an emptied view keeps the ones it had. A plain text view made a new
  * paragraph style with each change of the selection, which kept only the alignment and the base writing direction, so the
  * line height and the line spacing were gone after the first character.
- * From the documentation of -[NSTextView typingAttributes] and NSParagraphStyle; not compared with a text view on macOS.
+ * From the documentation of -[NSTextView typingAttributes] and NSParagraphStyle; its checks pass on macOS 26.7.3.
  * Needs a window server (for the colors), no window.
  */
 #import <AppKit/AppKit.h>
@@ -113,11 +113,11 @@ int main(void)
         expect([typed baseWritingDirection] == NSWritingDirectionRightToLeft, @"the writing direction stays");
         expect([typed alignment] == NSCenterTextAlignment, @"the alignment is the one set for the view");
 
-        // Text without a paragraph style of its own gets the default one.
+        // For text without a paragraph style of its own the view keeps the one it had (macOS 26.7.3).
         [[view textStorage] setAttributedString: [[[NSAttributedString alloc] initWithString: @"xyz"] autorelease]];
         [view setSelectedRange: NSMakeRange(1, 0)];
         typed = [[view typingAttributes] objectForKey: NSParagraphStyleAttributeName];
-        expect(typed != nil && [typed headIndent] == 0, @"text without a style gives the default one");
+        expect([typed headIndent] == 12 && [typed paragraphSpacing] == 3, @"text without a style keeps the view's one");
     }
     fprintf(stderr, "%s\n", failures ? "FAILED" : "PASSED");
     return failures != 0;
