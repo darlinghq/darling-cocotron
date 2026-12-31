@@ -548,11 +548,11 @@ O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self) {
 }
 
 - (BOOL) isEqualToColorSpace: (O2ColorSpaceRef) otherX {
-    O2ColorSpace_indexed *other = (O2ColorSpace_indexed *) other;
+    O2ColorSpace_indexed *other = (O2ColorSpace_indexed *) otherX;
     if (self->_type != other->_type)
         return NO;
 
-    if (![self->_base isEqualToColorSpace: other->_base])
+    if (![self->_base isEqual: other->_base])
         return NO;
     if (self->_hival != other->_hival)
         return NO;
@@ -564,6 +564,14 @@ O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self) {
             return NO;
 
     return YES;
+}
+
+- (BOOL) isEqual: (id) other {
+    return other == self || ([other isKindOfClass: [O2ColorSpace_indexed class]] && [self isEqualToColorSpace: other]);
+}
+
+- (NSUInteger) hash {
+    return (NSUInteger) _type * 31 + _hival;
 }
 
 - (O2ColorSpaceRef) baseColorSpace {

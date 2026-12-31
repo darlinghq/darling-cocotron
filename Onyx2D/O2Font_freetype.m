@@ -2026,6 +2026,26 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     return _face;
 }
 
+static BOOL sameObjects(id a, id b) {
+    return a == b || (a != nil && b != nil && [a isEqual: b]);
+}
+
+- (BOOL) isSameFaceAs: (O2Font_freetype *) other {
+    if (other == self)
+        return YES;
+    if (![other isKindOfClass: [O2Font_freetype class]] || (_sourcePath == nil && _faceData == nil))
+        return NO;
+    return _sourceFaceIndex == other->_sourceFaceIndex && _systemLineMetrics == other->_systemLineMetrics &&
+           _opticalSize == other->_opticalSize && _explicitOpticalSize == other->_explicitOpticalSize &&
+           _tabularDigits == other->_tabularDigits && sameObjects(_name, other->_name) &&
+           sameObjects(_systemFaceName, other->_systemFaceName) && sameObjects(_variation, other->_variation) &&
+           sameObjects(_sourcePath, other->_sourcePath) && sameObjects(_faceData, other->_faceData);
+}
+
+- (NSUInteger) faceHash {
+    return [_name hash] + _sourceFaceIndex;
+}
+
 // The name of a variation axis: its name table entry, the English one if there
 // is more than one.
 static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
