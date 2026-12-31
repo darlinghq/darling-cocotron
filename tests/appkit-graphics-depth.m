@@ -68,7 +68,12 @@ static void checkDepths(void)
     expect([NSColorSpaceFromDepth((NSWindowDepth)0) isEqual: NSCalibratedBlackColorSpace] &&
                    NSBitsPerSampleFromDepth((NSWindowDepth)0) == 0,
            "the zero depth is black, with no samples");
-    expect(NSColorSpaceFromDepth((NSWindowDepth)0x999) == nil, "an unknown depth has no colour space");
+    expect(NSColorSpaceFromDepth((NSWindowDepth)0x999) == nil && NSBitsPerSampleFromDepth((NSWindowDepth)0x999) == 0x99,
+           "an unknown colour model has no colour space, and the low byte is still the samples");
+    expect([NSColorSpaceFromDepth((NSWindowDepth)0x008) isEqual: NSCalibratedBlackColorSpace] &&
+                   [NSColorSpaceFromDepth((NSWindowDepth)0x508) isEqual: NSDeviceCMYKColorSpace] &&
+                   [NSColorSpaceFromDepth((NSWindowDepth)0x608) isEqual: NSDeviceRGBColorSpace],
+           "the black, CMYK and device RGB colour models");
 
     BOOL exact = NO;
     NSWindowDepth depth = NSBestDepth(NSCalibratedRGBColorSpace, 8, 24, NO, &exact);

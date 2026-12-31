@@ -756,13 +756,16 @@ void NSCopyBits(int gState, NSRect rect, NSPoint point) {
 }
 
 // NSBestDepth and the NSWindowDepth helpers. A depth's low byte is its bits per sample and its high byte
-// the colour model (1 gray, 2 RGB). NSGraphics.h names three of the depths; NSAvailableWindowDepths and
+// the colour model. NSGraphics.h names three of the depths; NSAvailableWindowDepths and
 // -[NSScreen supportedWindowDepths] also list a gray one and a 4 bit RGB one.
 // Observed on macOS 10.14.4 and 26.7.3 (x86_64). Tests: tests/appkit-graphics-depth.m and
 // tests/appkit-screen-depth.m
 enum {
+    kBlackColorModel = 0,
     kGrayColorModel = 1,
     kRGBColorModel = 2,
+    kCMYKColorModel = 5,
+    kDeviceRGBColorModel = 6,
 
     kDepthTwoBitGray = 0x102,
     kDepthEightBitGray = 0x108,
@@ -780,9 +783,7 @@ const NSWindowDepth *NSAvailableWindowDepths(void) {
 }
 
 NSInteger NSBitsPerSampleFromDepth(NSWindowDepth depth) {
-    NSInteger model = depth >> 8;
-
-    return (model == kGrayColorModel || model == kRGBColorModel) ? (depth & 0xff) : 0;
+    return depth & 0xff;
 }
 
 NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
@@ -810,15 +811,22 @@ BOOL NSPlanarFromDepth(NSWindowDepth depth) {
     return (depth >> 8) == kGrayColorModel && NSBitsPerPixelFromDepth(depth) != 0;
 }
 
+// The colour model alone names the space, whatever the low byte says.
 NSColorSpaceName NSColorSpaceFromDepth(NSWindowDepth depth) {
     switch (depth >> 8) {
+    case kBlackColorModel:
+        return NSCalibratedBlackColorSpace;
     case kGrayColorModel:
         return NSCalibratedWhiteColorSpace;
     case kRGBColorModel:
         return NSCalibratedRGBColorSpace;
+    case kCMYKColorModel:
+        return NSDeviceCMYKColorSpace;
+    case kDeviceRGBColorModel:
+        return NSDeviceRGBColorSpace;
     }
 
-    return depth == 0 ? NSCalibratedBlackColorSpace : nil;
+    return nil;
 }
 
 // QUIRK: the depth follows from the colour model and the bits per sample alone, not as the smallest
