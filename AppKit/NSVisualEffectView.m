@@ -29,11 +29,21 @@ static char cornerRadiusKey;
 
 @implementation NSVisualEffectView
 
-@synthesize material = _material;
 @synthesize blendingMode = _blendingMode;
 @synthesize state = _state;
 @synthesize maskImage = _maskImage;
 @synthesize emphasized = _emphasized;
+
+- (NSVisualEffectMaterial) material {
+    return _material;
+}
+
+- (void) setMaterial: (NSVisualEffectMaterial) material {
+    if (_material == material)
+        return;
+    _material = material;
+    [self setNeedsDisplay: YES];
+}
 
 - (void) dealloc {
     [_maskImage release];
@@ -82,14 +92,36 @@ static char cornerRadiusKey;
 }
 
 - (BOOL) isOpaque {
-    return _maskImage == nil;
+    return _maskImage == nil && [[self _fillColorForMaterial] alphaComponent] >= 1.0;
+}
+
+- (NSColor *) _fillColorForMaterial {
+    switch (_material) {
+    case NSVisualEffectMaterialContentBackground:
+    case NSVisualEffectMaterialHeaderView:
+        return [NSColor controlBackgroundColor];
+    case NSVisualEffectMaterialUnderPageBackground:
+        return [NSColor underPageBackgroundColor];
+    case NSVisualEffectMaterialDark:
+    case NSVisualEffectMaterialUltraDark:
+    case NSVisualEffectMaterialHUDWindow:
+    case NSVisualEffectMaterialFullScreenUI:
+        // GUESS: opaque dark approximation for legacy/dark materials without vibrancy compositing.
+        return [NSColor colorWithSRGBRed: 0.149f green: 0.149f blue: 0.149f alpha: 1.0f];
+    default:
+        return [NSColor windowBackgroundColor];
+    }
 }
 
 // The material is a plain color. The mask image, stretched over the bounds, cuts it out, but not the subviews.
 - (void) drawRect: (NSRect) rect {
-    [[NSColor windowBackgroundColor] setFill];
+    NSColor *fill = [self _fillColorForMaterial];
+    [fill setFill];
     if (_maskImage == nil) {
-        NSRectFill(rect);
+        if ([fill alphaComponent] < 1.0)
+            NSRectFillUsingOperation(rect, NSCompositingOperationSourceOver);
+        else
+            NSRectFill(rect);
         return;
     }
 
