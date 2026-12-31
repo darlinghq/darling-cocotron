@@ -787,6 +787,13 @@ static BOOL isRecent(uint64_t since) {
         [_cgsWindow requestToplevelKeyboardFocus];
 }
 
+- (BOOL) raiseWithKeyboard {
+    if (_layerSurface == NULL || ![self hasKeyboard])
+        return NO;
+    [_cgsWindow requestToplevelKeyboardFocus];
+    return YES;
+}
+
 // The surface goes away for another one, which gets the keyboard if this one has it.
 - (void) unmapForAnotherSurface {
     BOOL keyRequested = _keyRequested;

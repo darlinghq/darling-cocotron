@@ -1920,7 +1920,9 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 
 // Orders a window that is a layer surface of its own above or below the others, within its level, and shows it. The
 // compositor stacks the surfaces of a layer in the order they were mapped in and has no request to change that, so the
-// windows that have to be above it, and are not, are mapped again.
+// windows that have to be above it, and are not, are mapped again. That takes the keyboard from the one that has it: KWin
+// gives it to another client's window until the new surface is there. It raises a surface that it activates, so there the
+// window with the keyboard is raised by asking for the keyboard again, and keeps it.
 - (void) orderLayerWindow: (WaylandWindow *) window above: (BOOL) above other: (WaylandWindow *) other {
     NSMutableArray *wanted = [NSMutableArray array];
     CFIndex count = CFArrayGetCount(_layerWindows);
@@ -1948,8 +1950,16 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     for (CFIndex i = 0; i < count && kept < [wanted count]; i++)
         if (CFArrayGetValueAtIndex(_layerWindows, i) == [wanted objectAtIndex: kept])
             kept++;
-    for (; kept < [wanted count]; kept++)
-        [(WaylandWindow *) [wanted objectAtIndex: kept] mapAgain];
+    for (; kept < [wanted count]; kept++) {
+        WaylandWindow *next = [wanted objectAtIndex: kept];
+        if (_plasmaShell == NULL || ![next raiseWithKeyboard]) {
+            [next mapAgain];
+            continue;
+        }
+        CFArrayRemoveValueAtIndex(_layerWindows,
+                                  CFArrayGetFirstIndexOfValue(_layerWindows, CFRangeMake(0, CFArrayGetCount(_layerWindows)), next));
+        CFArrayAppendValue(_layerWindows, next);
+    }
 }
 
 - (void) windowUnmapped: (WaylandWindow *) window {

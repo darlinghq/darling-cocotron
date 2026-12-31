@@ -7,7 +7,7 @@
 // the standard input say. Reports the mouse and key events of its windows and the state it is asked for.
 //   new RRGGBB KIND LEVEL X Y W H [OPTION...]   KIND: window, panel (nonactivating) or titled; OPTION: through, key (it can
 //                                               become the key window), spaces (joins all of them), hides (on deactivation),
-//                                               drag (a click moves it),
+//                                               drag (a click moves it), front (a click orders it to the front),
 //                                               sayskey (it answers -isKeyWindow itself: YES while it is ordered in)
 //   show|hide|key|below|above RRGGBB [RRGGBB]   orders it
 //   frame RRGGBB X Y W H, level RRGGBB N, alpha RRGGBB N, behavior RRGGBB N (collection behavior), child RRGGBB PARENT, state,
@@ -29,7 +29,7 @@ static id commands; // runs them
 
 @interface TestPanel : NSPanel {
     @public
-    BOOL takesKey, saysKey;
+    BOOL takesKey, comesToFront, saysKey;
 }
 @end
 
@@ -57,6 +57,8 @@ static id commands; // runs them
 - (void) mouseDown: (NSEvent *) event {
     printf("MOUSE %s %.0f %.0f\n", [[[self window] title] UTF8String], [event locationInWindow].x, [event locationInWindow].y);
     fflush(stdout);
+    if ([[self window] isKindOfClass: [TestPanel class]] && ((TestPanel *) [self window])->comesToFront)
+        [[self window] orderFrontRegardless];
     if (onPress != nil && [[self window] isKindOfClass: [TestPanel class]]) {
         if (pressDelay > 0)
             [commands performSelector: @selector(runCommands:) withObject: onPress afterDelay: pressDelay];
@@ -111,6 +113,7 @@ static id commands; // runs them
                                                                                      defer: NO];
         if (panel) {
             ((TestPanel *) window)->takesKey = [word containsObject: @"key"];
+            ((TestPanel *) window)->comesToFront = [word containsObject: @"front"];
             ((TestPanel *) window)->saysKey = [word containsObject: @"sayskey"];
         }
         [window setLevel: n[1]];
@@ -195,6 +198,12 @@ static id commands; // runs them
 - (void) stop {
     kill(getpid(), SIGSTOP);
 }
+
+// The end of the launch makes the application active, so the test is to click on other windows only after it.
+- (void) launched: (NSNotification *) notification {
+    puts("READY");
+    fflush(stdout);
+}
 @end
 
 static void *readCommands(void *commands) {
@@ -216,8 +225,10 @@ int main(void) {
     [NSApp setActivationPolicy: NSApplicationActivationPolicyAccessory];
     pthread_t thread;
     pthread_create(&thread, NULL, readCommands, commands = [Commands new]);
-    puts("READY");
-    fflush(stdout);
+    [[NSNotificationCenter defaultCenter] addObserver: commands
+                                             selector: @selector(launched:)
+                                                 name: NSApplicationDidFinishLaunchingNotification
+                                               object: NSApp];
     [NSApp run];
     [pool release];
     return 0;
