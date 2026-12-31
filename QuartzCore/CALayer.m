@@ -2282,8 +2282,11 @@ static size_t pixelsForLength(CGFloat length, CGFloat scale) {
             NULL, width, height, 8, 0, colorSpace,
             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
     CGColorSpaceRelease(colorSpace);
-    if (context == NULL)
+    if (context == NULL) {
+        // Too large for a bitmap: like an empty layer, it is not drawn and keeps no earlier contents (macOS 26.7.3).
+        [self setContents: nil];
         return;
+    }
 
     CGContextClearRect(context, CGRectMake(0, 0, width, height));
     // Layer coordinates: the extent's origin (the bounds origin, unless the layer
