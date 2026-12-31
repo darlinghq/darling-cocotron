@@ -7,10 +7,13 @@ tests=$(dirname "$0")
 out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 
-sed -n '/^- (O2PDFObject \*) encodeReferenceWithContext:/,/^}$/p' "$tests/../Onyx2D/O2Image+PDF.m" >"$out/encode.inc"
-grep -q deflate "$out/encode.inc"
+{
+    sed -n '/^static void appendImageData(/,/^}$/p' "$tests/../Onyx2D/O2Image+PDF.m"
+    sed -n '/^- (O2PDFObject \*) encodeReferenceWithContext:/,/^}$/p' "$tests/../Onyx2D/O2Image+PDF.m"
+} >"$out/encode.inc"
+sed -n '/^static bool copyEncoderSamples(/,$p' "$tests/../Onyx2D/O2EncoderPixels.m" >"$out/pixels.inc"
 clang -x objective-c -fobjc-runtime=gcc -g -O2 -Wall -Wno-objc-root-class -fsanitize=address,undefined \
-    -fno-sanitize=function -fno-sanitize-recover=all -I"$out" -o "$out/test" "$tests/onyx2d-image-pdf-encode.m" \
+    -no-pie -fno-sanitize=function -fno-sanitize-recover=all -I"$out" -o "$out/test" "$tests/onyx2d-image-pdf-encode.m" \
     -lobjc -lz
 # libobjc never frees its own start-up tables, which LeakSanitizer would report.
 # One case asks for a row no allocator gives, and needs NULL back.
