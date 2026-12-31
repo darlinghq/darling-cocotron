@@ -14,9 +14,13 @@
 //   appkit-wayland-ping stall     blocks the main thread for 2.5 s
 //   appkit-wayland-ping fork      forks (and execs in one case) with the connection open before the block and after
 //                                 it: the children neither crash nor hang, and the parent's connection keeps working
+//   appkit-wayland-ping order     another thread shows and hides a window and asks for the pasteboard's change count
+//                                 during the block: it gets the answers it waits for, and does not answer the pings
+//                                 for the main thread
 //
 // Needs DARLING_APPKIT_BACKEND=wayland and WAYLAND_DISPLAY; prints SKIP otherwise. Build without ARC.
 #import <AppKit/AppKit.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,6 +58,29 @@ static void spin(NSTimeInterval seconds) {
     }
 }
 
+static volatile int orderStop, orderRounds;
+
+static void *orderWindows(void *unused) {
+    CGRect frame = CGRectMake(500, 100, 100, 100);
+    CGSRegionRef region = NULL;
+    CGSWindowID window = 0;
+    CGSNewRegionWithRect(&frame, &region);
+    CGSNewWindow(CGSMainConnectionID(), 0, 0, 0, region, &window);
+    CGSReleaseRegion(region);
+    while (!orderStop) {
+        if (CGSOrderWindow(CGSMainConnectionID(), window, kCGSOrderAbove, 0) != kCGErrorSuccess ||
+            CGSOrderWindow(CGSMainConnectionID(), window, kCGSOrderOut, 0) != kCGErrorSuccess)
+            break;
+        // A query of the pasteboard takes the compositor's events on the main thread only.
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        [[NSPasteboard generalPasteboard] changeCount];
+        [pool drain];
+        orderRounds++;
+        usleep(20000);
+    }
+    return NULL;
+}
+
 static void forkChildren(void) {
     pid_t pid = fork();
     if (pid == 0)
@@ -79,6 +106,7 @@ int main(int argc, char **argv) {
             return 0;
         }
         BOOL fork_mode = argc > 1 && strcmp(argv[1], "fork") == 0;
+        BOOL order_mode = argc > 1 && strcmp(argv[1], "order") == 0;
         [NSApplication sharedApplication];
         if (![NSStringFromClass([[NSClassFromString(@"NSDisplay") performSelector: @selector(currentDisplay)] class])
                     isEqualToString: @"WaylandDisplay"]) {
@@ -106,8 +134,16 @@ int main(int argc, char **argv) {
         // The main thread does not run the run loop for longer than several of the compositor's pings.
         printf("STALL\n");
         fflush(stdout);
+        pthread_t orderer;
+        if (order_mode)
+            pthread_create(&orderer, NULL, orderWindows, NULL);
         sleep(2);
         usleep(500000);
+        if (order_mode) {
+            expect(orderRounds > 10, "the other thread shows its window while the main thread is blocked");
+            orderStop = 1;
+            pthread_join(orderer, NULL);
+        }
         printf("UNSTALLED\n");
         fflush(stdout);
 
