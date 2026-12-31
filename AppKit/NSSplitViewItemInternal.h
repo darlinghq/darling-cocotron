@@ -36,6 +36,12 @@
 - (void) _dropAccessory: (NSViewController *) child;
 @end
 
+@interface NSSplitViewItem (AutoCollapse)
+- (BOOL) _isAutoCollapsed;
+- (void) _setAutoCollapsedState: (BOOL) collapsed;
+- (void) _clearAutoCollapsed;
+@end
+
 API_AVAILABLE(macos(26.0))
 @interface NSSplitViewItem (Accessories)
 - (NSArray *) _accessoriesAtTop: (BOOL) top;
