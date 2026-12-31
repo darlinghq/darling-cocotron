@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <math.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import "NSLayoutConstraintInternal.h"
@@ -66,6 +67,25 @@ static BOOL _NSLayoutItemIsWithin(id item, id container)
 static BOOL _NSLayoutItemIsLegal(id item)
 {
     return [item respondsToSelector:@selector(superview)] || [item respondsToSelector:@selector(owningView)];
+}
+
+// QUIRK: a constant further from zero than the limit becomes the limit, which is logged once, and one that is infinite or
+// not a number raises NSInternalInconsistencyException. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-layout-huge-sizes.m
+static CGFloat _NSLayoutLegalConstant(CGFloat constant)
+{
+    static BOOL logged;
+
+    if (isnan(constant) || isinf(constant))
+        [NSException raise:NSInternalInconsistencyException format:@"%g is no constant of a layout constraint", (double)constant];
+    if (constant >= -DarlingLayoutConstantLimit && constant <= DarlingLayoutConstantLimit)
+        return constant;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"The constant %g of a layout constraint is beyond the limit; %g is used in its place. This is logged once.",
+              (double)constant, constant < 0 ? -DarlingLayoutConstantLimit : DarlingLayoutConstantLimit);
+    }
+    return constant < 0 ? -DarlingLayoutConstantLimit : DarlingLayoutConstantLimit;
 }
 
 // A model of a layout constraint: it stores and archives the constraint's description.
@@ -131,7 +151,7 @@ static BOOL _NSLayoutItemIsLegal(id item)
         NS_EXTRA(NSLayoutConstraint, self)->_secondItem = secondItem;
         NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
-        NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+        NS_EXTRA(NSLayoutConstraint, self)->_constant = _NSLayoutLegalConstant(constant);
         // Retained, unlike the public items: the private item is often the constraint's only link to it. An
         // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
         // be a view that could own the constraint, or the view and the constraint retain each other.
@@ -321,6 +341,7 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
 - (CGFloat)constant { return NS_EXTRA(NSLayoutConstraint, self)->_constant; }
 - (void)setConstant:(CGFloat)constant
 {
+    constant = _NSLayoutLegalConstant(constant);
     if (NS_EXTRA(NSLayoutConstraint, self)->_constant == constant)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
@@ -544,8 +565,8 @@ static NSString *vflName(VFLParser *p) {
     return [p->format substringWithRange: NSMakeRange(start, p->position - start)];
 }
 
-// A number (signed only inside parentheses, where '-' can't be a
-// connection), a metric name or, when allowView, a view name.
+// A number (signed only inside parentheses or after a relation, where '-'
+// can't be a connection), a metric name or, when allowView, a view name.
 static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) {
     unichar c = vflPeek(p);
     if (vflIsNameStart(c)) {
@@ -577,8 +598,8 @@ static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) 
 }
 
 // "(pred, pred)" or, without parentheses, a single number or metric with an
-// optional "@priority". allowView marks the list inside a view's brackets, where
-// predicates may name views.
+// optional relation and "@priority". allowView marks the list inside a view's
+// brackets, where predicates may name views.
 static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     BOOL parens = vflPeek(p) == '(';
     if (parens)
@@ -586,7 +607,13 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     for (;;) {
         VFLPredicate pred = {NSLayoutRelationEqual, 0, nil, NSLayoutPriorityRequired};
         unichar r = vflPeek(p);
-        if (parens && (r == '=' || r == '<' || r == '>')) {
+        // QUIRK: one relation may also precede a spacing without parentheses, as in
+        // "->=8-", and then the value may be signed; the documented grammar has
+        // relations only inside parentheses. Lists still need them. Evidence:
+        // black-box observation through the public API on macOS 26.7.3 and 10.14.4
+        // (tier 2). Test: appkit-visual-format.m (bare relation).
+        BOOL related = r == '=' || r == '<' || r == '>';
+        if (related) {
             if (p->position + 1 >= p->length ||
                 [p->format characterAtIndex: p->position + 1] != '=')
                 vflFail(p, @"expected ==, <= or >=");
@@ -596,7 +623,7 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
                 pred.relation = NSLayoutRelationGreaterThanOrEqual;
             p->position += 2;
         }
-        pred.constant = vflValue(p, parens, allowView && parens, &pred.view);
+        pred.constant = vflValue(p, parens || related, allowView && parens, &pred.view);
         // QUIRK: a priority may follow a spacing without parentheses, although the
         // documented grammar has it only inside them. Evidence: black-box
         // observation through the public API on macOS 26.7.3 and 10.14.4 (tier 2).

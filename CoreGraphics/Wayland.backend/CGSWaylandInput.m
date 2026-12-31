@@ -37,6 +37,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define PORTAL_NAME "org.freedesktop.portal.Desktop"
 #define PORTAL_PATH "/org/freedesktop/portal/desktop"
@@ -65,6 +66,8 @@
 // How long the process may take to read of it, and how much is remembered for that.
 #define ECHO_NANOSECONDS 5000000000ull
 #define MAX_EXPECTED 1024 // a power of two
+// How long a key has to get through an input method before a modifier changes or a button goes down.
+#define KEY_NANOSECONDS 30000000ull
 
 // Something the desktop was given that may come back to a window of this process.
 typedef struct {
@@ -104,11 +107,14 @@ static int g_streamCount;
 static BOOL g_severalStreams; // whether to ask for one stream for each monitor
 static uint8_t g_held[32]; // evdev codes that are down in the session
 static uint32_t g_heldButtons;
+static uint64_t g_lastKeyDown; // when the desktop was last given a key that is no modifier
 
 // Its own mutex: the thread that reads from the compositor must not wait for the portal.
 static pthread_mutex_t g_echoMutex = PTHREAD_MUTEX_INITIALIZER;
 static Expected g_expected[MAX_EXPECTED];       // a ring
 static unsigned g_firstExpected, g_endExpected; // the oldest, and the one after the newest
+static CGPoint g_lastMotion;                    // where the desktop took the last movement to
+static uint64_t g_lastMotionTime;               // 0: there was none
 
 // CLOCK_MONOTONIC of Linux, which compositors use. The clock of that name here goes on while the machine sleeps.
 static uint64_t now(void) {
@@ -145,15 +151,19 @@ static unsigned findExpected(CGEventType type, uint32_t code, BOOL pressed, CGPo
     return index;
 }
 
-// The same for something that happened at a time of the compositor. The process may read of it much later, but it
-// happened right after it was given: input of the user that is like a posted event is not taken for it.
-static unsigned findReturned(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, uint32_t milliseconds) {
+uint64_t CGSWaylandInputTimeOfEvent(uint32_t milliseconds) {
     uint64_t present = now();
     uint32_t age = (uint32_t) (present / 1000000) - milliseconds;
     // The protocol does not say which clock it is. With another one than CLOCK_MONOTONIC, it happened just now.
     if (age > ECHO_NANOSECONDS / 1000000)
         age = 0;
-    uint64_t happened = present - age * 1000000ull;
+    return present - age * 1000000ull;
+}
+
+// The same for something that happened at a time of the compositor. The process may read of it much later, but it
+// happened right after it was given: input of the user that is like a posted event is not taken for it.
+static unsigned findReturned(CGEventType type, uint32_t code, BOOL pressed, CGPoint location, uint32_t milliseconds) {
+    uint64_t happened = CGSWaylandInputTimeOfEvent(milliseconds);
     // Both times are cut to milliseconds. A key that went through an input method can have a time from before it was
     // given: KWin gives it the one of the last input of the pointer.
     return findExpected(type, code, pressed, location, happened - RETURN_NANOSECONDS,
@@ -585,7 +595,7 @@ static void *askForSession(void *context) {
 
     pthread_mutex_lock(&g_mutex);
     if (opened) {
-        g_state = SessionOpen;
+        __atomic_store_n(&g_state, SessionOpen, __ATOMIC_RELEASE);
         atexit(releaseHeld);
     } else {
         endSession();
@@ -690,6 +700,16 @@ static BOOL notify(DBusMessage *call) {
     return YES;
 }
 
+// With an input method, KWin hands it the keys and the program gets them when they come back, but modifiers and buttons
+// go to the program at once. One that follows a key too closely overtakes it: a capital arrives as a small letter, and a
+// click moves the focus away from text that is still to come. Nothing says when a key has arrived, so it is given time.
+// The mutex stays locked, which keeps the order of what other threads post.
+static void letLastKeyArrive(void) {
+    uint64_t passed = now() - g_lastKeyDown;
+    if (passed < KEY_NANOSECONDS)
+        usleep((useconds_t) ((KEY_NANOSECONDS - passed) / 1000));
+}
+
 static BOOL giveCode(const char *method, dbus_int32_t code, BOOL pressed) {
     DBusMessageIter arguments;
     DBusMessage *call = notifyCall(method, &arguments, NO);
@@ -719,23 +739,39 @@ static BOOL giveButton(uint32_t button, BOOL pressed) {
     return YES;
 }
 
-static BOOL sendKey(uint32_t key, BOOL pressed, BOOL echo, CGEventRef posted) {
-    if (g_state != SessionOpen)
-        return NO;
-    // Before it is sent: it may be back before the reply is.
-    if (echo)
-        expectEcho(kCGEventKeyDown, key, pressed, CGPointZero, posted);
-    if (giveKey(key, pressed))
-        return YES;
-    if (echo)
-        forgetEcho(kCGEventKeyDown, key);
-    return NO;
-}
-
 static uint32_t keyForVirtualKey(int64_t virtualKey) {
     // The table has X keycodes, which are the evdev codes plus 8.
     uint8_t keycode = virtualKey >= 0 && virtualKey < 256 ? carbonToX11[virtualKey] : 0;
     return keycode > 8 ? keycode - 8 : 0;
+}
+
+static BOOL isModifier(uint32_t key) {
+    static const CGKeyCode keys[] = {kVK_Shift,       kVK_RightShift, kVK_Control,      kVK_RightControl, kVK_Option,
+                                     kVK_RightOption, kVK_Command,    kVK_RightCommand, kVK_CapsLock};
+    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
+        if (key == keyForVirtualKey(keys[i]))
+            return YES;
+    }
+    return NO;
+}
+
+static BOOL sendKey(uint32_t key, BOOL pressed, BOOL echo, CGEventRef posted) {
+    if (g_state != SessionOpen)
+        return NO;
+    BOOL modifier = isModifier(key);
+    if (modifier)
+        letLastKeyArrive();
+    // Before it is sent: it may be back before the reply is.
+    if (echo)
+        expectEcho(kCGEventKeyDown, key, pressed, CGPointZero, posted);
+    if (giveKey(key, pressed)) {
+        if (pressed && !modifier)
+            g_lastKeyDown = now();
+        return YES;
+    }
+    if (echo)
+        forgetEcho(kCGEventKeyDown, key);
+    return NO;
 }
 
 static BOOL isHeld(CGKeyCode virtualKey) {
@@ -816,6 +852,12 @@ static uint32_t keysymOfCharacter(uint32_t character) {
     return character < 0x100 ? character : 0x01000000 | character;
 }
 
+// Whether the desktop may have to press a modifier to type a character. The user's layout is not known here: it is no for
+// what layouts have without one.
+static BOOL mayNeedModifier(uint32_t character) {
+    return character > ' ' && character != 0x7f && !(character >= 'a' && character <= 'z');
+}
+
 // Whether the event has characters that its key does not type with its flags.
 static BOOL hasOwnString(CGEventRef event) {
     UniChar set[4], typed[4];
@@ -852,6 +894,9 @@ static BOOL postString(CGEventRef event, BOOL echo) {
             string[i + 1] < 0xE000)
             character = 0x10000 + ((character - 0xD800) << 10) + (string[++i] - 0xDC00);
         uint32_t keysym = keysymOfCharacter(character);
+        BOOL modified = mayNeedModifier(character);
+        if (modified)
+            letLastKeyArrive();
         // Both before the first: the key may be back before the reply is.
         if (echo) {
             expectEcho(kCGEventKeyDown, keysym | IS_KEYSYM, YES, CGPointZero, posted);
@@ -859,6 +904,9 @@ static BOOL postString(CGEventRef event, BOOL echo) {
         }
         if (giveCode("NotifyKeyboardKeysym", (dbus_int32_t) keysym, YES)) {
             posted = NULL;
+            g_lastKeyDown = now();
+            if (modified)
+                letLastKeyArrive();
             if (g_state == SessionOpen)
                 giveCode("NotifyKeyboardKeysym", (dbus_int32_t) keysym, NO);
         } else if (echo) {
@@ -927,9 +975,15 @@ static BOOL sendMotion(CGPoint location, NSArray<CGSScreen *> *screens, CGEventR
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_UINT32, &stream.node);
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &x);
     dbus_message_iter_append_basic(&arguments, DBUS_TYPE_DOUBLE, &y);
+    uint64_t time = now();
     expectEcho(kCGEventMouseMoved, 0, NO, location, posted);
-    if (notify(call))
+    if (notify(call)) {
+        pthread_mutex_lock(&g_echoMutex);
+        g_lastMotion = location;
+        g_lastMotionTime = time;
+        pthread_mutex_unlock(&g_echoMutex);
         return YES;
+    }
     forgetEcho(kCGEventMouseMoved, 0);
     return NO;
 }
@@ -952,6 +1006,8 @@ static BOOL postMouse(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo
     int count = pressModifiers(CGEventGetFlags(event), pressed, echo);
     BOOL sent = NO;
     if (count >= 0 && g_state == SessionOpen) {
+        if (down)
+            letLastKeyArrive();
         expectEcho(type, button, down, location, event);
         sent = giveButton(button, down);
         if (!sent)
@@ -1007,7 +1063,28 @@ static BOOL postScroll(CGEventRef event) {
     return posted == NULL;
 }
 
-BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo) {
+BOOL CGSWaylandInputHasPointer(void) {
+    return __atomic_load_n(&g_state, __ATOMIC_ACQUIRE) == SessionOpen && (g_devices & DEVICE_POINTER);
+}
+
+BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens) {
+    pthread_mutex_lock(&g_mutex);
+    if (g_state == SessionOpen)
+        checkSession();
+    BOOL moved = g_state == SessionOpen && (g_devices & DEVICE_POINTER) && sendMotion(location, screens, NULL);
+    pthread_mutex_unlock(&g_mutex);
+    return moved;
+}
+
+BOOL CGSWaylandInputGetLastMotion(CGPoint *location, uint64_t *time) {
+    pthread_mutex_lock(&g_echoMutex);
+    *location = g_lastMotion;
+    *time = g_lastMotionTime;
+    pthread_mutex_unlock(&g_echoMutex);
+    return *time != 0;
+}
+
+BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo) {
     CGEventType type = CGEventGetType(event), mouseType;
     uint32_t key = 0, button;
     BOOL down, keyboard = NO, string = NO;
@@ -1030,7 +1107,7 @@ BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL p
         sent = string ? postString(event, echo)
              : keyboard ? postKey(event, key, echo)
              : type != kCGEventScrollWheel ? postMouse(event, screens, echo)
-             : (!placed || sendMotion(CGEventGetLocation(event), screens, NULL)) && postScroll(event);
+             : (!_CGSEventHasGivenLocation(event) || sendMotion(CGEventGetLocation(event), screens, NULL)) && postScroll(event);
     pthread_mutex_unlock(&g_mutex);
     return sent;
 }

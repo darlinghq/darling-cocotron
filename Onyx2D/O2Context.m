@@ -606,7 +606,7 @@ void O2ContextResetState(O2ContextRef self) {
 }
 
 void O2ContextRestoreGState(O2ContextRef self) {
-    if (self == nil) {
+    if (self == nil || [self->_stateStack count] <= 1) {
         return;
     }
 

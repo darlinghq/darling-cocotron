@@ -139,6 +139,8 @@ enum {
 	kCGSWindowStyleUnmanaged = 1 << 8,    // the window system neither places nor decorates it
 };
 extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags);
+// Whether a press of the mouse on the window, of any process, goes to what is below it.
+extern bool _CGSWindowIgnoresMouse(CGSConnectionID cid, CGSWindowID wid);
 // Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
 // ordered in, or at once for a window that is shown and can be attached to the new owner.
 extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
@@ -697,6 +699,8 @@ extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
 extern void _CGSEventStreamEndEcho(void);
 // Whether the string of a keyboard event was set by a client, not derived from its key code.
 extern bool _CGSEventHasSetString(CGEventRef event);
+// Whether the event was given its location, which else is that of the pointer when it was first asked for.
+extern bool _CGSEventHasGivenLocation(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the

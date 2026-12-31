@@ -23,9 +23,14 @@ static void compare(CGDirectDisplayID display, const char *what, const char *got
     failures += strcmp(got, expected) != 0;
 }
 
-// The last pixel of a picture: the upper left quarter of each monitor is black.
-static void colour(char *text, const void *pixels, size_t size) {
-    snprintf(text, 8, "%06x", ((const uint32_t *) pixels)[size / 4 - 1] & 0xffffff);
+// The colour of a picture. The upper left quarter of each monitor is black and the rest has one colour, else it is "mixed".
+static void colour(char *text, const uint8_t *pixels, size_t width, size_t height, size_t bytesPerRow) {
+    uint32_t last = ((const uint32_t *) (pixels + (height - 1) * bytesPerRow))[width - 1] & 0xffffff;
+    snprintf(text, 8, "%06x", last);
+    for (size_t y = 0; y < height; y++)
+        for (size_t x = 0; x < width; x++)
+            if ((((const uint32_t *) (pixels + y * bytesPerRow))[x] & 0xffffff) != (x < width / 2 && y < height / 2 ? 0 : last))
+                strcpy(text, "mixed");
 }
 
 int main(int argc, char **argv) {
@@ -44,7 +49,8 @@ int main(int argc, char **argv) {
             CGImageRef picture = CGDisplayCreateImage(displays[i]);
             if (picture != NULL) {
                 CFDataRef pixels = CGDataProviderCopyData(CGImageGetDataProvider(picture));
-                colour(image, CFDataGetBytePtr(pixels), CFDataGetLength(pixels));
+                colour(image, CFDataGetBytePtr(pixels), CGImageGetWidth(picture), CGImageGetHeight(picture),
+                    CGImageGetBytesPerRow(picture));
                 CFRelease(pixels);
                 CGImageRelease(picture);
             }
@@ -60,7 +66,7 @@ int main(int argc, char **argv) {
                         shown = time;
                         delivered = mach_absolute_time();
                     }
-                    colour(frame, IOSurfaceGetBaseAddress(surface), IOSurfaceGetBytesPerRow(surface) * 9 + 16 * 4);
+                    colour(frame, IOSurfaceGetBaseAddress(surface), 16, 10, IOSurfaceGetBytesPerRow(surface));
                     dispatch_semaphore_signal(arrived);
                 });
             CGError error = CGDisplayStreamStart(source);

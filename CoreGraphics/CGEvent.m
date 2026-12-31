@@ -100,7 +100,8 @@ CFDataRef CGEventCreateData(CFAllocatorRef allocator, CGEventRef event)
 	appendU32(d, e->_type);
 	appendU32(d, e->_flags);
 	appendU64(d, e->_timestamp);
-	appendU32(d, e->_locationValid ? 1 : 0);
+	// 2: the location is the one of the pointer
+	appendU32(d, !e->_locationValid ? 0 : e->_locationGiven ? 1 : 2);
 	appendU64(d, doubleBits(e->_location.x));
 	appendU64(d, doubleBits(e->_location.y));
 
@@ -166,7 +167,9 @@ CGEventRef CGEventCreateFromData(CFAllocatorRef allocator, CFDataRef data)
 	e->_type = (CGEventType) readLE(&r, 4);
 	e->_flags = (uint32_t) readLE(&r, 4);
 	e->_timestamp = readLE(&r, 8);
-	e->_locationValid = readLE(&r, 4) != 0;
+	uint64_t location = readLE(&r, 4);
+	e->_locationValid = location != 0;
+	e->_locationGiven = location == 1;
 	e->_location.x = bitsDouble(readLE(&r, 8));
 	e->_location.y = bitsDouble(readLE(&r, 8));
 
@@ -641,6 +644,11 @@ void CGEventKeyboardGetUnicodeString(CGEventRef event, UniCharCount maxStringLen
 		memcpy(unicodeString, e->_unicodeString, length * sizeof(UniChar));
 	if (actualStringLength)
 		*actualStringLength = length;
+}
+
+bool _CGSEventHasGivenLocation(CGEventRef event)
+{
+	return ((CGEvent*) event)->_locationGiven;
 }
 
 bool _CGSEventHasSetString(CGEventRef event)

@@ -32,6 +32,8 @@
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 #include <screen_capture_backend.h>
 extern CGRect CGSCaptureFrameRect(const struct darling_screen_capture_frame *frame, CGRect rect, CGRect bounds);
+extern bool CGSCaptureShownRect(struct darling_screen_capture_stream *stream, CGRect bounds, CGRect *shown);
+extern bool CGSCaptureFrameFits(const struct darling_screen_capture_frame *frame, CGRect shown);
 #endif
 
 // Where the window system lets the screen be read (see CGDirectDisplay.m), a stream reads it at its frame
@@ -128,6 +130,7 @@ static BOOL isYCbCr(uint32_t format) {
     CFDictionaryRef _filter;
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     struct darling_screen_capture_stream *_capture;
+    CGRect _shown; // of the desktop when the capture shows all of it, else CGRectNull
 #endif
 }
 - initWithDisplay: (CGDirectDisplayID) display width: (size_t) width height: (size_t) height pixelFormat: (int32_t) pixelFormat properties: (CFDictionaryRef) properties handler: (CGDisplayStreamFrameAvailableHandler) handler queue: (dispatch_queue_t) queue;
@@ -721,6 +724,7 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
         result = darling_screen_capture_open_display((int32_t) bounds.origin.x, (int32_t) bounds.origin.y, (uint32_t) bounds.size.width, (uint32_t) bounds.size.height, displays <= 1, _showCursor, darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, self, &_capture);
         // The user refused: told apart from a backend that failed.
         if (result != 0) return result == -EACCES ? kCGErrorCannotComplete : kCGErrorFailure;
+        if (!CGSCaptureShownRect(_capture, CGDisplayBounds(_display), &_shown)) { darling_screen_capture_close(_capture); _capture = NULL; return kCGErrorFailure; }
         result = darling_screen_capture_start(_capture, 1);
         if (result != 0) { darling_screen_capture_close(_capture); _capture = NULL; return kCGErrorFailure; }
         result = darling_screen_capture_wait(_capture, 5000);
@@ -802,12 +806,13 @@ static IOSurfaceRef createSurface(size_t width, size_t height, uint32_t pixelFor
 }
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
 - (void) receiveFrame: (const struct darling_screen_capture_frame *) frame {
-    CGRect bounds = CGDisplayBounds(_display);
+    CGRect bounds = CGRectIsNull(_shown) ? CGDisplayBounds(_display) : _shown;
     CGRect source = [self capturedRect];
     CGRect destination;
     uint64_t pts, nowNs;
     size_t slot = 0, drops = 0;
     if (CGRectIsNull(source) || CGRectIsEmpty(source)) return;
+    if (!CGRectIsNull(_shown) && !CGSCaptureFrameFits(frame, _shown)) { [self stopFromBackend]; return; }
     destination = [self outputRectForSource: source];
     if (CGRectIsNull(destination) || CGRectIsEmpty(destination)) return;
     source = CGSCaptureFrameRect(frame, source, bounds);

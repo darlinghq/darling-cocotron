@@ -803,6 +803,36 @@ struct _NSManagedObjectContextState {
     BOOL bypassesSaveHooks, validatingSave; // a batch request's context; inside a save's validation
 };
 
+extern id objc_storeWeak(id *location, id value);
+extern id objc_loadWeak(id *location);
+
+// Processes a context's pending changes later, without keeping the context alive: on macOS one that nothing else holds
+// is released with changes pending, or after a save that no run loop has turned after.
+@interface _DarlingPendingChanges : NSObject {
+    id _weakContext;
+}
+- (id) initWithContext: (NSManagedObjectContext *) context;
+- (void) process;
+@end
+
+@implementation _DarlingPendingChanges
+- (id) initWithContext: (NSManagedObjectContext *) context {
+    self = [super init];
+    if (self != nil)
+        objc_storeWeak(&_weakContext, context);
+    return self;
+}
+
+- (void) process {
+    [objc_loadWeak(&_weakContext) _processPendingChangesForRequest];
+}
+
+- (void) dealloc {
+    objc_storeWeak(&_weakContext, nil);
+    [super dealloc];
+}
+@end
+
 @implementation NSManagedObjectContext
 
 + (id) allocWithZone: (NSZone *) zone {
@@ -1720,6 +1750,40 @@ static void takeRelated(void *argument) {
     return predicate;
 }
 
+static BOOL sortObjects(NSMutableArray *objects, NSArray *descriptors);
+static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *entity);
+
+// QUIRK: a dictionary fetch from a SQLite store can sort by the name of a computed column that it fetches, like the count of
+// a group. Not documented. An attribute of the same name goes first. nil if no descriptor names such a column, else the
+// descriptors for the rows. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/coredata-sort-by-expression.m
+static NSArray *rowSortDescriptors(NSFetchRequest *request, NSEntityDescription *entity, NSArray *stores) {
+    NSMutableDictionary *computed = [NSMutableDictionary dictionary];
+    NSMutableArray *stored = [NSMutableArray array], *result = [NSMutableArray array];
+
+    for (NSPersistentStore *store in stores)
+        if (![store isKindOfClass: [NSSQLitePersistentStore class]])
+            return nil;
+    for (id property in [request propertiesToFetch])
+        if ([property isKindOfClass: [NSExpressionDescription class]] && [property name] != nil
+                && [entity _propertyNamed: [property name]] == nil)
+            [computed setObject: property forKey: [property name]];
+    for (NSSortDescriptor *descriptor in [request sortDescriptors]) {
+        NSExpressionDescription *column = [descriptor key] ? [computed objectForKey: [descriptor key]] : nil;
+
+        if (column == nil) {
+            [stored addObject: descriptor];
+        } else if ([column expressionResultType] != NSStringAttributeType) {
+            // SQL ignores a text collation for other values
+            descriptor = [NSSortDescriptor sortDescriptorWithKey: [descriptor key] ascending: [descriptor ascending]];
+        }
+        [result addObject: descriptor];
+    }
+    if ([stored count] == [result count])
+        return nil;
+    checkSQLSortDescriptors(stored, entity);
+    return result;
+}
+
 - (NSArray *) executeFetchRequest: (NSFetchRequest *) fetchRequest
                             error: (NSError **) error
 {
@@ -1742,7 +1806,12 @@ static void takeRelated(void *argument) {
     BOOL distinct = resultType == NSDictionaryResultType && [fetchRequest returnsDistinctResults];
     // Offset and limit count rows, and distinct, grouped and aggregate rows are not the objects.
     BOOL windowed = NO;
+    NSArray *rowSort = nil;
     if (resultType == NSDictionaryResultType) {
+        NSEntityDescription *entity = [fetchRequest _entityIfKnown] ?: [[[[self _coordinator] managedObjectModel] entitiesByName]
+                objectForKey: [fetchRequest entityName]];
+        NSArray *stores = [fetchRequest affectedStores] ?: [[self _coordinator] persistentStores];
+
         windowed = distinct || [[fetchRequest propertiesToGroupBy] count] > 0;
         for (id property in [fetchRequest propertiesToFetch])
             windowed = windowed || [property isKindOfClass: [NSExpressionDescription class]];
@@ -1754,6 +1823,9 @@ static void takeRelated(void *argument) {
             // that context has no pending changes to leave out
             [objectRequest setIncludesPendingChanges: YES];
         }
+        rowSort = rowSortDescriptors(fetchRequest, entity, stores);
+        if (rowSort != nil)
+            [objectRequest setSortDescriptors: nil];
         if (windowed) {
             [objectRequest setFetchOffset: 0];
             [objectRequest setFetchLimit: 0];
@@ -1786,6 +1858,10 @@ static void takeRelated(void *argument) {
             [seen addObject: row];
             [result addObject: row];
         }
+    }
+    if (rowSort != nil && !sortObjects(result, rowSort)) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
+        return nil;
     }
     if (windowed) {
         NSUInteger offset = [fetchRequest fetchOffset], limit = [fetchRequest fetchLimit];
@@ -1883,15 +1959,47 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     }
 }
 
+// A fetch without pending changes: what the stores have decides which objects are found and in what order, also below a
+// parent context with changes of its own. The objects are those of this context, with their changes, also deleted ones.
+- (NSArray *) _objectsStoredForFetchRequest: (NSFetchRequest *) fetchRequest
+                                     entity: (NSEntityDescription *) entity
+                                      error: (NSError **) error
+{
+    NSManagedObjectContext *stored = [[[NSManagedObjectContext alloc] init] autorelease];
+    [stored setPersistentStoreCoordinator: [self _coordinator]];
+
+    NSFetchRequest *storedFetch = [[fetchRequest copy] autorelease];
+    [storedFetch setEntity: entity];
+    [storedFetch setIncludesPendingChanges: YES];
+    [storedFetch setShouldRefreshRefetchedObjects: NO];
+    [storedFetch setRelationshipKeyPathsForPrefetching: nil];
+
+    NSArray *found = [stored _executeObjectFetchRequest: storedFetch error: error];
+    if (found == nil)
+        return nil;
+
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [found count]];
+    for (NSManagedObject *object in found) {
+        NSManagedObject *own = [self objectWithID: [object objectID]];
+
+        if ([fetchRequest shouldRefreshRefetchedObjects] && ![_deletedObjects containsObject: own])
+            [self refreshObject: own mergeChanges: YES];
+        [result addObject: own];
+    }
+    for (NSString *path in [fetchRequest relationshipKeyPathsForPrefetching])
+        [result makeObjectsPerformSelector: @selector(_usedIDsForKey:)
+                                withObject: [[path componentsSeparatedByString: @"."] objectAtIndex: 0]];
+    return result;
+}
+
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest
                                    error: (NSError **) error
 {
     NSEntityDescription *requestedEntity = [fetchRequest _entityIfKnown];
     if (!requestedEntity) requestedEntity = [[[[self _coordinator] managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
-    BOOL supported = requestedEntity && [[[[self _coordinator] managedObjectModel] entities] containsObject:requestedEntity] &&
-        // As documented, propertiesToFetch and returnsDistinctResults apply to dictionary results only, and prefetching
-        // relationships only saves faulting later: for managed objects all three leave the objects as they are.
-        [fetchRequest includesPendingChanges];
+    // As documented, propertiesToFetch and returnsDistinctResults apply to dictionary results only, and prefetching
+    // relationships only saves faulting later: for managed objects all three leave the objects as they are.
+    BOOL supported = requestedEntity && [[[[self _coordinator] managedObjectModel] entities] containsObject:requestedEntity];
     if (!supported) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
         return nil;
@@ -1907,6 +2015,9 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             break;
         }
     }
+
+    if (![fetchRequest includesPendingChanges])
+        return [self _objectsStoredForFetchRequest: fetchRequest entity: requestedEntity error: error];
 
     NSMutableSet *resultSet = [NSMutableSet set];
 
@@ -2538,21 +2649,22 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
 - (void) _requestProcessPendingChanges {
     if (!_requestedProcessPendingChanges) {
+        _DarlingPendingChanges *later = [[[_DarlingPendingChanges alloc] initWithContext: self] autorelease];
+
+        _requestedProcessPendingChanges = YES;
         if (_contextQueue) {
-            _requestedProcessPendingChanges = YES;
 #if __BLOCKS__
-            dispatch_async(_contextQueue, ^{ [self _processPendingChangesForRequest]; });
+            dispatch_async(_contextQueue, ^{ [later process]; });
 #endif /* __BLOCKS__ */
             return;
         }
         NSRunLoop *runLoop = [NSRunLoop mainRunLoop];
-        [runLoop performSelector: @selector(_processPendingChangesForRequest)
-                          target: self
+        [runLoop performSelector: @selector(process)
+                          target: later
                         argument: nil
                            order: 0
                            modes: [NSArray arrayWithObject:
                                                    NSRunLoopCommonModes]];
-        _requestedProcessPendingChanges = YES;
     }
 }
 
@@ -2620,13 +2732,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 }
 
 - (void) processPendingChanges {
-    if (_requestedProcessPendingChanges && !_contextQueue) {
-        [[NSRunLoop mainRunLoop] cancelPerformSelector: @selector
-                                 (_processPendingChangesForRequest)
-                                                target: self
-                                              argument: nil];
-    }
-
     [self _processPendingChanges];
 }
 
@@ -2685,6 +2790,10 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 - (BOOL) obtainPermanentIDsForObjects: (NSArray *) objects
                                 error: (NSError **) error
 {
+    // a SQLite store takes its numbers out of the database, at once for all of one kind
+    for (NSPersistentStore *store in [[self _coordinator] persistentStores])
+        if ([store isKindOfClass: [NSSQLitePersistentStore class]])
+            [(NSSQLitePersistentStore *) store _reserveReferenceObjectsForObjects: objects];
 
     for (NSManagedObject *check in objects) {
         NSManagedObjectID *checkID = [check objectID];
@@ -3291,7 +3400,8 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                     [storeUpdated removeObject:object];
                     [storeInserted addObject:object];
                 }
-            if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count]) continue;
+            if (![storeInserted count] && ![storeUpdated count] && ![storeDeleted count] &&
+                    !([store isKindOfClass:[NSSQLitePersistentStore class]] && [(NSSQLitePersistentStore *)store _hasUnsavedMetadata])) continue;
             if ([store isKindOfClass:[NSSQLitePersistentStore class]]) {
                 success = [(NSSQLitePersistentStore *)store _commitInserted:storeInserted updated:storeUpdated deleted:storeDeleted error:error];
             } else @synchronized(store) {

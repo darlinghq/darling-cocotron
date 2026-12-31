@@ -1057,6 +1057,14 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 - (void)_didCommit {
     [self _dropEventValues];
     _state->wasSaved = YES;
+    // A store may keep less of a decimal than the object holds (the SQLite one keeps what a double does); the saved
+    // object keeps its digits until it is read again, as on macOS.
+    NSMutableDictionary *decimals = [NSMutableDictionary dictionary];
+    for (NSString *key in _changedValues) {
+        id value = [_changedValues objectForKey:key];
+        if ([value isKindOfClass:[NSDecimalNumber class]])
+            [decimals setObject:value forKey:key];
+    }
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     [_committedValues release];
@@ -1065,6 +1073,12 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     _isInserted = _isUpdated = NO; // first: an inserted object is not looked up
     _state->rowFoundGone = NO;
     [self _readValuesAndVersion];
+    if ([decimals count] && _committedValues != nil) {
+        NSMutableDictionary *values = [_committedValues mutableCopy];
+        [values addEntriesFromDictionary:decimals];
+        [_committedValues release];
+        _committedValues = values;
+    }
     _isFault = NO;
 }
 

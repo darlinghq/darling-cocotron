@@ -19,6 +19,7 @@
 #ifndef CGSNATIVECONNECTION_H
 #define CGSNATIVECONNECTION_H
 #import <Foundation/NSObject.h>
+#import <CoreGraphics/CGSPresentation.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <CoreGraphics/CGGeometry.h>

@@ -2211,11 +2211,28 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         [_pointerDecoder performSelectorOnMainThread: @selector(updatePointerLock) withObject: nil waitUntilDone: NO];
 }
 
+- (void) frameChangedOfSurface: (struct wl_proxy *) surface {
+    if ([NSThread isMainThread])
+        [(CGSWaylandPointer *) _pointerDecoder frameChangedOfSurface: surface];
+    else
+        [_pointerDecoder performSelectorOnMainThread: @selector(noteWarpReach) withObject: nil waitUntilDone: NO];
+}
+
 - (CGError) warpPointerToPoint: (CGPoint) point {
-    if ([NSThread isMainThread]) {
+    BOOL main = [NSThread isMainThread];
+    if (main)
         [self carryOutPendingWarp];
-        return [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
+    // Where no window of the process has the pointer, only the desktop can move it, once the user has allowed that to
+    // the process. A warp does not ask the user: many programs warp and never post an event.
+    if (CGSWaylandInputHasPointer() && [(CGSWaylandPointer *) _pointerDecoder letGoForWarpOutOfReach: point]) {
+        free(__atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL));
+        NSArray<CGSScreen *> *screens = [self createScreens];
+        BOOL moved = CGSWaylandInputMovePointer(point, screens);
+        [screens release];
+        return moved ? kCGErrorSuccess : kCGErrorCannotComplete;
     }
+    if (main)
+        return [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
     // The main thread carries out a warp of another one. It may be waiting for that one, so it is not waited for:
     // success says that the warp was taken, not that the pointer could be moved. Of several, the last one counts.
     // GUESS: what macOS returns for a warp of another thread that cannot be carried out.
@@ -2234,7 +2251,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         return;
     CGPoint point = *target;
     free(target);
-    [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
+    [self warpPointerToPoint: point];
 }
 
 // The windows are ordered from any thread; the lock is made on the one that reads the connection.
@@ -2643,17 +2660,9 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (BOOL) postEventToWindowSystem: (CGEventRef) event {
-    // A scroll event that was not given a location has the one where the pointer was seen last, or none. Not asked of
-    // the others: it can take a round trip to the compositor.
-    BOOL placed = YES;
-    if (CGEventGetType(event) == kCGEventScrollWheel) {
-        CGPoint location = CGEventGetLocation(event), last;
-        placed = location.x != CGFLOAT_MAX &&
-            !([(CGSWaylandPointer *) _pointerDecoder getLastGlobalLocation: &last] && CGPointEqualToPoint(location, last));
-    }
     // The thread that posts need not have an autorelease pool.
     NSArray<CGSScreen *> *screens = [self createScreens];
-    BOOL taken = CGSWaylandInputPost(event, screens, placed, [self keyboardFocus] != NULL);
+    BOOL taken = CGSWaylandInputPost(event, screens, [self keyboardFocus] != NULL);
     [screens release];
     return taken;
 }
@@ -2903,6 +2912,10 @@ static NSInteger compareWindowListOrder(id a, id b, void *context) {
     // process's windows come first, and a lookup by location finds them first.
     [self addSharedWindowDescriptionsTo: result];
     return result;
+}
+
+- (BOOL) windowIgnoresMouse: (CGSWindowID) winId {
+    return [super windowIgnoresMouse: winId] || [self sharedWindowIgnoresMouse: winId];
 }
 
 - (CGSWindow *) newToplevelWindowWithAttributes: (const CGSToplevelAttributes *) attributes {
