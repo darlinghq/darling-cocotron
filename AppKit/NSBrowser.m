@@ -2007,3 +2007,35 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
 // Values observed on macOS 26.1 (black-box probe of the exported symbols).
 NSString *const _NSBrowserDidUserResizeColumns = @"_NSBrowserDidUserResizeColumns";
+
+#import <AppKit/NSSplitView.h>
+
+@interface _NSBrowserColumnView : NSView
+@end
+@implementation _NSBrowserColumnView
+@end
+
+@interface _NSBrowserScrollView : NSScrollView
+@end
+@implementation _NSBrowserScrollView
+@end
+
+@interface NSNavSplitView : NSSplitView
+@end
+@implementation NSNavSplitView
+@end
+
+@interface NSInputFeedbackManager : NSObject
++ (instancetype)defaultPerformer;
+- (void)performFeedbackPattern:(NSInteger)pattern performanceTime:(NSUInteger)performanceTime;
+@end
+@implementation NSInputFeedbackManager
++ (instancetype)defaultPerformer {
+    static NSInputFeedbackManager *shared = nil;
+    if (!shared) shared = [[self alloc] init];
+    return shared;
+}
+- (void)performFeedbackPattern:(NSInteger)pattern performanceTime:(NSUInteger)performanceTime {
+    (void)pattern; (void)performanceTime;
+}
+@end

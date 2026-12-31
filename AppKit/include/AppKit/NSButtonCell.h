@@ -125,6 +125,8 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
     NS_LEGACY_IVAR_PAD(_NSButtonCellReserved1, 12)
     NSImage *_normalImage;
     NS_EXTRA_IVARS_BEGIN(NSButtonCell)
+        id _altContents;
+        NSUInteger _bcFlags2;
         NSImage *_alternateImage;
         int _imagePosition;
         unsigned _highlightsBy : 4;

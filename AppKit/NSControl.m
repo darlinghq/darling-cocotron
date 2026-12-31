@@ -52,10 +52,13 @@ NSString *const NSControlTextDidEndEditingNotification =
 // Not declared in a public header.
 APPKIT_EXPORT const NSNotificationName NSControlWillBeginContinuousTrackingNotification;
 APPKIT_EXPORT const NSNotificationName NSControlDidEndContinuousTrackingNotification;
+APPKIT_EXPORT const NSNotificationName NSControlDidCancelContinuousTrackingNotification;
 const NSNotificationName NSControlWillBeginContinuousTrackingNotification =
         @"NSControlWillBeginContinuousTrackingNotification";
 const NSNotificationName NSControlDidEndContinuousTrackingNotification =
         @"NSControlDidEndContinuousTrackingNotification";
+const NSNotificationName NSControlDidCancelContinuousTrackingNotification =
+        @"NSControlDidCancelContinuousTrackingNotification";
 
 API_AVAILABLE(macos(11.0))
 @interface NSControlEventTarget : NSObject {

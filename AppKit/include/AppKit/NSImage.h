@@ -64,6 +64,7 @@ struct OpaqueIconRef;
     NSSize _size;
     NS_LEGACY_IVAR_PAD(_NSImageReserved1, 8)
     NS_EXTRA_IVARS_BEGIN(NSImage)
+        NSUInteger _flags;
         NSRect _alignmentRect;
         BOOL _hasCustomAlignmentRect;
         NSEdgeInsets _capInsets;

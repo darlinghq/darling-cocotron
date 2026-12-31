@@ -1771,6 +1771,61 @@ CGSConnectionID _CGSDefaultConnection(void)
 	return CGSMainConnectionID();
 }
 
+CGSConnectionID CGSDefaultConnectionForThread(void)
+{
+	return CGSMainConnectionID();
+}
+
+CGSConnectionID CGWindowContextGetConnection(CGContextRef context)
+{
+	(void)context;
+	return CGSMainConnectionID();
+}
+
+CGSWindowID CGWindowContextGetWindow(CGContextRef context)
+{
+	(void)context;
+	return 0;
+}
+
+typedef void *CGPixelAccessRef;
+
+CGPixelAccessRef CGPixelAccessCreate(CGContextRef context, CGRect rect)
+{
+	(void)context;
+	(void)rect;
+	return NULL;
+}
+
+void CGPixelAccessRelease(CGPixelAccessRef access)
+{
+	(void)access;
+}
+
+int CGPixelAccessLock(CGPixelAccessRef access)
+{
+	(void)access;
+	return 0;
+}
+
+void CGPixelAccessUnlock(CGPixelAccessRef access)
+{
+	(void)access;
+}
+
+CGImageRef CGPixelAccessCreateImageFromRect(CGPixelAccessRef access, CGRect rect)
+{
+	(void)access;
+	(void)rect;
+	return NULL;
+}
+
+CGRect CGPixelAccessTransformRect(CGPixelAccessRef access, CGRect rect)
+{
+	(void)access;
+	return rect;
+}
+
 CGPoint CGSCurrentInputPointerPosition(void)
 {
 	return [_CGSConnectionForID(CGSMainConnectionID()) mouseLocation];

@@ -673,7 +673,7 @@ static const CGFloat kImageMargin = 2.;
     return [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]];
 }
 
-- (NSAttributedString *) _attributedTitleForString: (NSString *) title {
+- (NSMutableDictionary *) _textAttributes {
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
     NSMutableParagraphStyle *paraStyle =
             [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
@@ -694,6 +694,37 @@ static const CGFloat kImageMargin = 2.;
     else
         [attributes setObject: [NSColor disabledControlTextColor]
                        forKey: NSForegroundColorAttributeName];
+
+    return attributes;
+}
+
+- (NSButtonType) _buttonType {
+    if (NS_EXTRA(NSButtonCell, self)->_isRadioType)
+        return NSButtonTypeRadio;
+
+    unsigned highlightsBy = NS_EXTRA(NSButtonCell, self)->_highlightsBy;
+    unsigned showsStateBy = NS_EXTRA(NSButtonCell, self)->_showsStateBy;
+
+    if (highlightsBy == NSContentsCellMask && showsStateBy == NSContentsCellMask) {
+        if ([[[self image] name] isEqualToString: @"NSRadioButton"])
+            return NSButtonTypeRadio;
+        return NSButtonTypeSwitch;
+    }
+    if (highlightsBy == (NSPushInCellMask | NSContentsCellMask) && showsStateBy == NSContentsCellMask)
+        return NSButtonTypeToggle;
+    if ((highlightsBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask)) &&
+        (showsStateBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask))) {
+        return (highlightsBy & NSPushInCellMask) ? NSButtonTypePushOnPushOff : NSButtonTypeOnOff;
+    }
+    if (highlightsBy == NSContentsCellMask && showsStateBy == NSNoCellMask)
+        return NSButtonTypeMomentaryChange;
+    if ((highlightsBy & NSPushInCellMask) && showsStateBy == NSNoCellMask)
+        return NSButtonTypeMomentaryPushIn;
+    return NSButtonTypeMomentaryLight;
+}
+
+- (NSAttributedString *) _attributedTitleForString: (NSString *) title {
+    NSMutableDictionary *attributes = [self _textAttributes];
 
     return [[[NSAttributedString alloc] initWithString: title ?: @""
                                             attributes: attributes]

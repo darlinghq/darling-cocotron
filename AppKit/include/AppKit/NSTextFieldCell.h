@@ -40,6 +40,7 @@ typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) {
         NSArray<NSString *> *_allowedInputSourceLocales;
         NSInteger _maximumNumberOfLines;
         BOOL _wantsNotificationForMarkedText;
+        NSUInteger _tfFlags;
     NS_EXTRA_IVARS_END(NSTextFieldCell)
 }
 

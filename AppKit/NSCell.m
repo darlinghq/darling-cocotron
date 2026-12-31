@@ -796,38 +796,42 @@ static void initImageCellState(NSCell *self, NSImage *image) {
         return [NS_EXTRA(NSCell, self)->_objectValue integerValue];
 }
 
+- (NSMutableDictionary *) _textAttributes {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    NSMutableParagraphStyle *paraStyle =
+            [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
+                    autorelease];
+    NSFont *font = [self font];
+
+    if (font != nil)
+        [attributes setObject: font forKey: NSFontAttributeName];
+
+    if ([self isEnabled]) {
+        if ([self isHighlighted] || [self state])
+            [attributes setObject: [NSColor whiteColor]
+                           forKey: NSForegroundColorAttributeName];
+        else
+            [attributes setObject: [NSColor controlTextColor]
+                           forKey: NSForegroundColorAttributeName];
+    } else {
+        [attributes setObject: [NSColor disabledControlTextColor]
+                       forKey: NSForegroundColorAttributeName];
+    }
+
+    [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
+    [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+    [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
+    [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
+
+    return attributes;
+}
+
 - (NSAttributedString *) attributedStringValue {
     if ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]])
         return NS_EXTRA(NSCell, self)->_objectValue;
     else {
-        NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-        NSMutableParagraphStyle *paraStyle =
-                [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
-                        autorelease];
-        NSFont *font = [self font];
-
-        if (font != nil)
-            [attributes setObject: font forKey: NSFontAttributeName];
-
-        if ([self isEnabled]) {
-            if ([self isHighlighted] || [self state])
-                [attributes setObject: [NSColor whiteColor]
-                               forKey: NSForegroundColorAttributeName];
-            else
-                [attributes setObject: [NSColor controlTextColor]
-                               forKey: NSForegroundColorAttributeName];
-        } else {
-            [attributes setObject: [NSColor disabledControlTextColor]
-                           forKey: NSForegroundColorAttributeName];
-        }
-
-        [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
-        [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
-        [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
-        [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
-
         return [[[NSAttributedString alloc] initWithString: [self stringValue]
-                                                attributes: attributes]
+                                                attributes: [self _textAttributes]]
                 autorelease];
     }
 }

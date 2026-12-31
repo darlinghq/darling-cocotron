@@ -1574,6 +1574,22 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
     return result;
 }
 
++ (void) _drawOverlayForMenuHelpResultsInRect: (NSRect) rect
+                                 withClipRect: (NSRect) clipRect
+                                        flags: (NSUInteger) flags {
+    (void) rect;
+    (void) clipRect;
+    (void) flags;
+}
+
++ (void) _drawHelpResultsSeparatorInRect: (NSRect) rect
+                            withClipRect: (NSRect) clipRect
+                                   flags: (NSUInteger) flags {
+    (void) rect;
+    (void) clipRect;
+    (void) flags;
+}
+
 @end
 
 // Values observed on macOS 26.1 (black-box probe of the exported symbols).

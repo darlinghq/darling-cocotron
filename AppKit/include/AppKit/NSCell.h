@@ -167,6 +167,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
         NSLineBreakMode _lineBreakMode;
         NSBackgroundStyle _backgroundStyle;
         NSUInteger _cFlags; // required for Xcode
+        id _contents;
         NSUserInterfaceItemIdentifier _identifier;
 
         BOOL _isEnabled;
