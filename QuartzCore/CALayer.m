@@ -1054,7 +1054,7 @@ void _CALayerSetValue(CALayer *self, NSString *key, id value) {
     NS_EXTRA(CALayer, self)->_shadowPathIsBounds = NO;
     NS_EXTRA(CALayer, self)->_hasBeenCommitted = NO;
     NS_EXTRA(CALayer, self)->_punchoutShadow = NO;
-    NS_EXTRA(CALayer, self)->_margin = CGSizeZero;
+    NS_EXTRA(CALayer, self)->_layerMargin = CGSizeZero;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
     NS_EXTRA(CALayer, self)->_shadowRadius = 3;
@@ -1978,11 +1978,11 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 // layout effects have not been measured on real macOS yet.
 // Test: tests/quartzcore-layer-margin.m.
 - (CGSize) margin {
-    return NS_EXTRA(CALayer, self)->_margin;
+    return NS_EXTRA(CALayer, self)->_layerMargin;
 }
 
 - (void) setMargin: (CGSize) value {
-    NS_EXTRA(CALayer, self)->_margin = value;
+    NS_EXTRA(CALayer, self)->_layerMargin = value;
 }
 
 - (BOOL) isHidden {
