@@ -24,11 +24,22 @@
 // Lets other processes ask NSApp and the objects it leads to; called once, when launching is done
 __attribute__((visibility("hidden"))) void _NSAccessibilityStartServer(void);
 
+// Set when a setter of AppKit did nothing because it does not know the attribute or the value has the wrong class
+__attribute__((visibility("hidden"))) extern BOOL _NSAccessibilitySetIgnored;
+
 // Private functions of AppKit (NSAccessibility.m)
+extern NSArray *NSAccessibilityEntryPointActionNames(id element);
 extern NSArray *NSAccessibilityEntryPointAttributeNames(id element);
 extern id NSAccessibilityEntryPointValueForAttribute(id element, NSString *attribute);
+extern BOOL NSAccessibilityEntryPointIsAttributeSettable(id element, NSString *attribute);
 extern CFTypeRef NSAccessibilityCreateAXUIElementRef(id element);
 extern void NSAccessibilityUnregisterUniqueIdForUIElement(id element);
 
 // Whether the element has the protocol's method for the attribute, and allows it
 __attribute__((visibility("hidden"))) BOOL _NSAccessibilityHasModernGetter(id element, NSString *attribute);
+
+// NO if the element has no method for the action, or its method of the protocol answered NO
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityPerformAction(id element, NSString *action);
+
+// Whether the element's method is AppKit's, and not one of the program
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityIsImplementedByAppKit(id element, SEL selector);
