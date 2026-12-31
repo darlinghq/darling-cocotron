@@ -15,10 +15,14 @@ static int failures;
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 @interface FakeClient : NSObject <NSTextFinderClient>
+{
+	NSArray *_ranges;
+}
 @property(copy) NSArray *ranges;
 @end
 
 @implementation FakeClient
+@synthesize ranges = _ranges;
 - (NSString *)string { return @"alpha beta alpha"; }
 - (NSRange)firstSelectedRange { return [self.ranges.firstObject rangeValue]; }
 - (void)setSelectedRanges:(NSArray *)ranges { self.ranges = ranges; }

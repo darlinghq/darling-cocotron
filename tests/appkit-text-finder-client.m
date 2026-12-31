@@ -14,6 +14,13 @@ static int failures;
     fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 @interface FakeClient : NSObject <NSTextFinderClient>
+{
+	NSString *_text;
+	NSArray *_ranges;
+	NSUInteger _setCalls;
+	NSUInteger _scrollCalls;
+	NSRange _scrolledTo;
+}
 @property(copy) NSString *text;
 @property(copy) NSArray *ranges;
 @property NSUInteger setCalls;
@@ -22,6 +29,7 @@ static int failures;
 @end
 
 @implementation FakeClient
+@synthesize text = _text, ranges = _ranges, setCalls = _setCalls, scrollCalls = _scrollCalls, scrolledTo = _scrolledTo;
 - (NSString *)string { return self.text; }
 - (NSRange)firstSelectedRange { return [self.ranges.firstObject rangeValue]; }
 - (NSArray *)selectedRanges { return self.ranges; }
