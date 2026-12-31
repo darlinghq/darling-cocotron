@@ -3,13 +3,15 @@
  *
  * What a view that is not opaque draws shows once, however often and wherever it is drawn: -[NSView setNeedsDisplay:]
  * and -display start at the nearest opaque ancestor (https://developer.apple.com/documentation/appkit/nsview/opaqueancestor),
- * and a view that gets a layer (https://developer.apple.com/documentation/appkit/nsview/wantslayer) after it was drawn
- * does not stay in the window's backing store under that layer, where its translucent parts would show twice.
+ * a pass for some areas of the parent draws no other part of the view, and a view that gets a layer
+ * (https://developer.apple.com/documentation/appkit/nsview/wantslayer) after it was drawn does not stay in the window's
+ * backing store under that layer.
  *
  * A view fills itself with black at 20/255 over a parent of (236,236,236): (217,217,217) once, (200,200,200) twice.
- * It is drawn, redrawn, drawn in passes for two separate areas of the parent, given a layer of its own, redrawn in it, has the layer taken away, and gets one because a sibling
- * below it has one, also when only a part of the parent is redrawn then. After each step the window is read with
- * CGWindowListCreateImage; -drawRect: of the parent records whether it repaints what is behind the view.
+ * It is drawn, redrawn, drawn in passes for two separate areas of the parent, given a layer of its own, redrawn in it,
+ * has the layer taken away, and gets one because a sibling below it has one, also when only a part of the parent is
+ * redrawn then. After each step the window is read with CGWindowListCreateImage; -drawRect: of the parent records
+ * whether it repaints what is behind the view.
  *
  * Where the window server gives no image of a window (Wayland), the pixels are read with PIXEL_GRAB, a host command that
  * takes the window title and "label x y" and prints "pixel <label> RRGGBB", such as
