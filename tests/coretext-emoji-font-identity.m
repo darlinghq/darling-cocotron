@@ -2,9 +2,9 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
 // The emoji font has the names of Apple Color Emoji: its UI variant where it stands in for the system font, the plain
-// one elsewhere. Its glyphs have no paths, and emoji that follow one another are one run. The expected values are those
-// of macOS 27 and Mac OS X 10.14.4. In Darling the installed colour emoji font stands in for Apple's; skipped without
-// one.
+// one elsewhere. Its glyphs have no paths, and emoji that follow one another are one run. Passes on Mac OS X 10.14.4.
+// macOS 27 gives the same names from a fallback, but no longer opens the UI variant by name. In Darling the installed
+// colour emoji font stands in for Apple's; skipped without one.
 #import <AppKit/AppKit.h>
 #import <CoreText/CoreText.h>
 #include <stdio.h>
