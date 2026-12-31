@@ -443,8 +443,8 @@ struct _NSManagedObjectState {
     return ids;
 }
 
+// For subclasses; sent when a fault has been filled from its store.
 - (void) awakeFromFetch {
-    NSUnimplementedMethod();
 }
 
 - (void) prepareForDeletion {
@@ -836,7 +836,11 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
             || (property != nil && [_changedValues objectForKey: [property name]] != nil))
         return YES;
     if ([self _readCurrentRow]) {
-        _isFault = NO;
+        if (_isFault) {
+            _isFault = NO;
+            if (!_isInserted)
+                [_context _sendAwakeFromFetch: self];
+        }
         return YES;
     }
     return [self _handleGone: property];

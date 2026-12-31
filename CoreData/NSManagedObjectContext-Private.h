@@ -37,6 +37,8 @@ enum { DarlingVersionUnread = -2 };
 - (void) _object: (NSManagedObject *) object didChangeProperty: (NSPropertyDescription *) property from: (id) old;
 - (NSDictionary *) _storableChangesOf: (NSManagedObject *) object;
 - (void) _performSync: (void (*)(void *context)) function context: (void *) context;
+- (void) _sendAwakeFromFetch: (NSManagedObject *) object;
+- (void) _refreshRefetched: (NSManagedObject *) object;
 // for a child context: the values without the relationships of unread, which it asks for on first use
 - (NSDictionary *) _snapshotForObjectID: (NSManagedObjectID *) objectID unread: (NSSet **) unread;
 - (id) _relatedIDsForKey: (NSString *) key ofObjectID: (NSManagedObjectID *) objectID;

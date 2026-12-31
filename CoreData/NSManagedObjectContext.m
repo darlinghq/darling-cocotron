@@ -1362,6 +1362,18 @@ static void callInPool(void *argument) {
     return [_state->preparedForDeletion containsObject: object];
 }
 
+// As documented, what -awakeFromFetch writes is not tracked as a change.
+- (void) _sendAwakeFromFetch: (NSManagedObject *) object {
+    BOOL wasMerging = _mergingChanges;
+
+    _mergingChanges = YES;
+    @try {
+        [object awakeFromFetch];
+    } @finally {
+        _mergingChanges = wasMerging;
+    }
+}
+
 - (BOOL) _isReadingInternally {
     return _state->internalReads > 0;
 }
@@ -1385,19 +1397,22 @@ static void callInPool(void *argument) {
         [self refreshObject: object mergeChanges: YES];
 }
 
-// The registered object for the ID, or the object if the store has it. An ID the store does not know fails with
-// NSManagedObjectReferentialIntegrityError, as does a temporary ID of an object this context does not have.
+// The object for the ID, never a fault, if this context has it or the store has its row; one deleted here and not yet
+// saved too. An ID the store does not know fails with NSManagedObjectReferentialIntegrityError, as does a temporary ID
+// of an object this context does not have.
 - (id) existingObjectWithID: (NSManagedObjectID *) objectID error: (NSError **) error {
     NSManagedObject *object = [self objectRegisteredForID: objectID];
-    if (object != nil && !([object _isUnused] && [object _isRowGone])
-            && (![_deletedObjects containsObject: object] || [object _isRowFoundGone]))
-        return object;
     if (object == nil && ![objectID isTemporaryID]) {
-        if (_parentContext != nil && [_parentContext objectRegisteredForID: objectID] != nil)
-            return [self objectWithID: objectID];
         id store = [[self _coordinator] _persistentStoreForObjectID: objectID];
-        if ([store respondsToSelector: @selector(cacheNodeForObjectID:)] && [store cacheNodeForObjectID: objectID] != nil)
-            return [self objectWithID: objectID];
+
+        if ((_parentContext != nil && [_parentContext objectRegisteredForID: objectID] != nil)
+                || ([store respondsToSelector: @selector(cacheNodeForObjectID:)]
+                        && [store cacheNodeForObjectID: objectID] != nil))
+            object = [self objectWithID: objectID];
+    }
+    if (object != nil && !([object _isUnused] && [object _isRowGone])) {
+        [object willAccessValueForKey: nil];
+        return object;
     }
     if (error != NULL)
         *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectReferentialIntegrityError userInfo: nil];
@@ -1886,8 +1901,14 @@ static NSArray *rowSortDescriptors(NSFetchRequest *request, NSEntityDescription 
             && (resultType != NSDictionaryResultType || ![[fetchRequest propertiesToFetch] count]))
         [NSException raise: NSInvalidArgumentException
                     format: @"A grouped fetch takes dictionary results and the grouped or aggregated propertiesToFetch"];
-    if (resultType == NSManagedObjectResultType)
-        return [self _executeObjectFetchRequest: fetchRequest error: error];
+    if (resultType == NSManagedObjectResultType) {
+        NSArray *found = [self _executeObjectFetchRequest: fetchRequest error: error];
+
+        if (![fetchRequest returnsObjectsAsFaults])
+            for (NSManagedObject *object in found)
+                [object willAccessValueForKey: nil];
+        return found;
+    }
     if (resultType != NSManagedObjectIDResultType && resultType != NSDictionaryResultType && resultType != NSCountResultType) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
         return nil;
@@ -2082,7 +2103,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         NSManagedObject *own = [self objectWithID: [object objectID]];
 
         if ([fetchRequest shouldRefreshRefetchedObjects] && ![_deletedObjects containsObject: own])
-            [self refreshObject: own mergeChanges: YES];
+            [self _refreshRefetched: own];
         [result addObject: own];
     }
     if (ids)
@@ -2314,7 +2335,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         for (NSManagedObject *object in [_registeredObjects allObjects])
             if (![[object objectID] isTemporaryID] && ![_deletedObjects containsObject: object]
                     && fetchCovers(fetchRequest, requestedEntity, [object entity]))
-                [self refreshObject: object mergeChanges: YES];
+                [self _refreshRefetched: object];
 
     BOOL handled = NO;
     NSArray *matches = [self _rowMatchesOfFetchRequest: fetchRequest entity: requestedEntity stores: affectedStores
@@ -3026,6 +3047,15 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 // registered with this context, or nil, is ignored (macOS 26.7.3 raises for another context's
 // object, 10.14.4 does not: the widest behaviour is kept). Not done: the object does not become a
 // fault again (the tree does not track that state reliably).
+// A fetch that refreshes what it finds again leaves a loaded object loaded (black-box, macOS 26.7.3).
+- (void) _refreshRefetched: (NSManagedObject *) object {
+    BOOL loaded = ![object isFault];
+
+    [self refreshObject: object mergeChanges: YES];
+    if (loaded)
+        [object _setUnused: NO];
+}
+
 - (void) refreshObject: (NSManagedObject *) object mergeChanges: (BOOL) flag {
     if (object == nil || [self objectRegisteredForID: [object objectID]] != object)
         return;
