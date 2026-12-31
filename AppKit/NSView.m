@@ -4366,12 +4366,18 @@ static BOOL isBeingPrinted(NSView *view) {
             // The bitmap has the window's pixel density, so that text drawn into a layer is
             // rasterized at the output's resolution instead of being scaled up afterwards.
             CGFloat scale = backingScaleFactor(self);
-            size_t width = (size_t) ceil(_frame.size.width * scale);
-            size_t height = (size_t) ceil(_frame.size.height * scale);
+            CGFloat width = ceil(_frame.size.width * scale);
+            CGFloat height = ceil(_frame.size.height * scale);
             ownsLayerBitmap = YES;
-            CGContextRef graphicsPort = CGBitmapContextCreate(
-                    NULL, width, height, 8, 0, colorSpace,
-                    kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
+            // There may be no bitmap: the view is empty, or too large for one, or its size is no number. The focus is
+            // locked all the same, on a context without a port, so that -unlockFocus has its counterpart; what is drawn
+            // there goes nowhere. A length above INT_MAX, which no bitmap has, is not converted to an integer.
+            // Test: tests/appkit-layer-view-without-bitmap.m
+            CGContextRef graphicsPort = NULL;
+            if (width >= 1 && height >= 1 && width < INT_MAX && height < INT_MAX)
+                graphicsPort = CGBitmapContextCreate(
+                        NULL, (size_t) width, (size_t) height, 8, 0, colorSpace,
+                        kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
             // The layer keeps what the view drew before: drawing (a redisplay
             // of a dirty rect, or a lockFocus of the view) only changes the
             // part it draws, as in a window's backing store. Skip the copy when
@@ -5012,7 +5018,9 @@ display_subviews:
                 CGContextClearRect(graphicsPort, rect);
 
             // [_window dirtyRect:[self convertRect:rect toView:nil]];
-            if ([NSGraphicsContext inQuartzDebugMode]) {
+            if (graphicsPort == NULL) {
+                // No bitmap for the layer (see -_lockFocusInContext:), so nothing is drawn, as in a layer of that size.
+            } else if ([NSGraphicsContext inQuartzDebugMode]) {
                 [[NSColor yellowColor] set];
                 NSRectFill(rect);
             } else {
