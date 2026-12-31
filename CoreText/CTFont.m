@@ -199,6 +199,39 @@ static char uiFontTypeKey;
 // Records a font made from the legacy regular UI usage descriptor attribute.
 static char regularFontUsageKey;
 
+static BOOL sameValue(KTFont *a, KTFont *b, const void *key) {
+    id one = objc_getAssociatedObject(a, key), other = objc_getAssociatedObject(b, key);
+    return one == other || (one != nil && other != nil && [one isEqual: other]);
+}
+
+// Fonts made separately are equal when they are the same face with the same size and settings.
+@implementation KTFont (Equality)
+
+- (BOOL) isEqual: (id) object {
+    if (object == self)
+        return YES;
+    if (![object isKindOfClass: [KTFont class]])
+        return NO;
+    KTFont *other = object;
+    if (_size != other->_size)
+        return NO;
+    if (_font != other->_font && !([(id) _font isKindOfClass: [O2Font_freetype class]] &&
+                                   [(O2Font_freetype *) _font isSameFaceAs: (O2Font_freetype *) other->_font]))
+        return NO;
+    return sameValue(self, other, &fontMatrixKey) && sameValue(self, other, &fontFeatureSettingsKey) &&
+           sameValue(self, other, &fontCascadeKey) && sameValue(self, other, &fontVerticalKey) &&
+           sameValue(self, other, &systemUIFontKey) && sameValue(self, other, &uiFontTypeKey) &&
+           sameValue(self, other, &regularFontUsageKey);
+}
+
+- (NSUInteger) hash {
+    NSUInteger face = [(id) _font isKindOfClass: [O2Font_freetype class]] ? [(O2Font_freetype *) _font faceHash]
+                                                                          : [(id) _font hash];
+    return face * 31 + (NSUInteger)(_size > 0 && _size < 1e6 ? _size * 64 : 0);
+}
+
+@end
+
 // Marks a font as made for a UI font type, and as a system UI font when it is one.
 static CTFontRef fontWithUIFontType(CTFontRef font, id uiFontType, bool systemUIFont)
 {

@@ -75,6 +75,10 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+/* Whether both draw the same glyphs under the same name: the same face of the same file or data, with the same settings. */
+- (BOOL) isSameFaceAs: (O2Font_freetype *) other;
+/* The same for fonts that are the same face. */
+- (NSUInteger) faceHash;
 /* The glyph of a character, the tabular figure for a digit where the font asks for digits of one width. */
 - (FT_UInt) glyphForCodePoint: (FT_ULong) code;
 /* An owned font of the bundled system font with the optical size of this point size, or nil when this font is not of
