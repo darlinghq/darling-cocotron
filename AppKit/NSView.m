@@ -138,6 +138,7 @@ static CGFloat backingScaleFactor(NSView *view);
 - (void) _createLayersInTreeIfNeeded;
 - (void) _removeLayerBackedViewsFromTree;
 - (void) _layerBackSubviewsOverLayerBackedSiblings;
+- (void) _drawRectAndSubviews: (NSRect) rect;
 - (void) _didChangeHiddenStateOfSubview: (NSView *) subview;
 - (void) _installSafeAreaGuide: (NSLayoutGuide *) guide;
 - (BOOL) _updateSafeAreaConstants;
@@ -3809,6 +3810,53 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
     }
 }
 
+// What a view drew in the window's backing store stays there when the view gets a layer, and the layer is blended over
+// it: whatever the view draws translucent would show twice. The views behind it draw that area again, and as they are
+// their own content now, the view and its subviews are drawn into their layers. The same goes the other way round.
+// A view with a layer-backed superview has nothing in the backing store.
+// During a display pass the request waits for the end of the pass: the area may be larger than what the pass draws,
+// and the views on the way there drop their requests when they are done.
+// Test: tests/appkit-translucent-view-drawn-once.m
+static NSView *viewBeingPrinted;
+
+typedef struct RepaintRequest {
+    struct RepaintRequest *next;
+    NSView *view;
+} RepaintRequest;
+
+static __thread BOOL displayPassRuns;
+static __thread RepaintRequest *repaintRequests;
+
+static void repaintBackingStoreBehind(NSView *view) {
+    NSView *superview = view->_superview;
+
+    if (view->_window == nil || superview == nil || superview->_layer != nil)
+        return;
+    if (!displayPassRuns || viewBeingPrinted != nil) {
+        [superview setNeedsDisplayInRect: [view frame]];
+        return;
+    }
+    RepaintRequest *request = malloc(sizeof(*request));
+    if (request == NULL)
+        return;
+    request->view = [view retain];
+    request->next = repaintRequests;
+    repaintRequests = request;
+}
+
+static void performRepaintRequests(void) {
+    while (repaintRequests != NULL) {
+        RepaintRequest *request = repaintRequests;
+        NSView *view = request->view, *superview = view->_superview;
+
+        repaintRequests = request->next;
+        free(request);
+        if (view->_window != nil && superview != nil && superview->_layer == nil)
+            [superview displayRect: [view frame]];
+        [view release];
+    }
+}
+
 - (void) _removeLayerBackedViewsFromTree {
     if (NS_EXTRA(NSView, self)->_wantsLayer) {
         [_layer removeFromSuperlayer];
@@ -3821,6 +3869,7 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
             NS_EXTRA(NSView, self)->_clipsToBounds = [self clipsToBounds];
             [_layer release];
             _layer = nil;
+            repaintBackingStoreBehind(self);
         }
 
         [_subviews makeObjectsPerformSelector: _cmd];
@@ -3860,6 +3909,7 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
         [_layer setDelegate: self];
         // A new layer starts clean; a custom one displays only when invalidated.
         [self _setCustomLayerNeedsDisplayInRect: NSZeroRect whole: YES];
+        repaintBackingStoreBehind(self);
     }
 
     [_subviews makeObjectsPerformSelector: _cmd];
@@ -3939,12 +3989,14 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
             if (value != nil) {
                 _layer = value;
                 [self _addLayerToSuperlayer];
+                repaintBackingStoreBehind(self);
             }
         } else if (value == nil) {
             [self _removeLayerFromSuperlayer];
             clearOwnedBackingLayerDelegate(self);
             [_layer release];
             _layer = nil;
+            repaintBackingStoreBehind(self);
         } else {
             [[_superview layer] replaceSublayer: _layer with: value];
             clearOwnedBackingLayerDelegate(self);
@@ -4903,6 +4955,20 @@ display_subviews:
 }
 
 - (void) displayRectIgnoringOpacity: (NSRect) rect {
+    if (displayPassRuns) {
+        [self _drawRectAndSubviews: rect];
+        return;
+    }
+    displayPassRuns = YES;
+    @try {
+        [self _drawRectAndSubviews: rect];
+    } @finally {
+        displayPassRuns = NO;
+    }
+    performRepaintRequests();
+}
+
+- (void) _drawRectAndSubviews: (NSRect) rect {
     NSRect visibleRect = [self visibleRect];
     // What a view shows on the screen does not matter when it is printed, nor what of it needs display there. The
     // printed view itself draws all of the page, also what is outside its bounds.
