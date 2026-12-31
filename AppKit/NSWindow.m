@@ -173,19 +173,6 @@ const NSNotificationName NSWindowWillExitVersionBrowserNotification =
 const NSNotificationName NSWindowDidExitVersionBrowserNotification =
         @"NSWindowDidExitVersionBrowserNotification";
 
-NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
-    switch (depth) {
-    case NSWindowDepthOnehundredtwentyeightBitRGB:
-        return 128;
-    case NSWindowDepthSixtyfourBitRGB:
-        return 64;
-    case NSWindowDepthTwentyfourBitRGB:
-        return 24;
-    }
-
-    return 0;
-}
-
 @interface CGWindow (cgsWindow)
 - (CGSWindow *) cgsWindow;
 @end
@@ -803,7 +790,7 @@ static NSString *const NSWindowRestorationClassKey = @"NSWindowRestorationClass"
 static BOOL _allowsAutomaticWindowTabbing;
 
 + (NSWindowDepth) defaultDepthLimit {
-    return 0;
+    return NSWindowDepthTwentyfourBitRGB;
 }
 
 static BOOL usesInWindowMenuBar;
@@ -1218,6 +1205,10 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_sharingType = NSWindowSharingReadOnly;
     NS_EXTRA(NSWindow, self)->_backingType = backing;
     NS_EXTRA(NSWindow, self)->_isDeferred = defer;
+    NS_EXTRA(NSWindow, self)->_canStoreColor = YES;
+    NS_EXTRA(NSWindow, self)->_dynamicDepthLimit = YES;
+    if (!defer)
+        NS_EXTRA(NSWindow, self)->_depthLimit = [[NSScreen mainScreen] depth];
 
     // QUIRK: the initializer computes the frame with the class method
     // +frameRectForContentRect:styleMask: and installs the default content
@@ -1445,6 +1436,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (_platformWindow != nil)
         return;
     _platformWindow = [[NSDisplay currentDisplay] newWindowWithDelegate: self];
+    if (NS_EXTRA(NSWindow, self)->_dynamicDepthLimit)
+        NS_EXTRA(NSWindow, self)->_depthLimit = [[NSScreen mainScreen] depth];
     if (NS_EXTRA(NSWindow, self)->_sharingType != NSWindowSharingReadOnly) // what a new CGSWindow has
         [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) NS_EXTRA(NSWindow, self)->_sharingType];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
@@ -1797,8 +1790,11 @@ static NSArray *onScreenWindowDescriptions(void) {
     return NS_EXTRA(NSWindow, self)->_alphaValue;
 }
 
+// A window with a dynamic depth limit has the depth of its screen once it has a device, and none
+// (0) after the dynamic limit is turned off (observed on macOS 10.14.4; test:
+// tests/appkit-screen-depth.m).
 - (NSWindowDepth) depthLimit {
-    return 0;
+    return NS_EXTRA(NSWindow, self)->_depthLimit;
 }
 
 - (NSSize) resizeIncrements {
@@ -2158,7 +2154,11 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setDynamicDepthLimit: (BOOL) value {
+    if (NS_EXTRA(NSWindow, self)->_dynamicDepthLimit == value)
+        return;
+
     NS_EXTRA(NSWindow, self)->_dynamicDepthLimit = value;
+    NS_EXTRA(NSWindow, self)->_depthLimit = value ? [[NSScreen mainScreen] depth] : 0;
 }
 
 - (void) setOneShot: (BOOL) flag {
@@ -2590,8 +2590,13 @@ static NSArray *onScreenWindowDescriptions(void) {
     NS_EXTRA(NSWindow, self)->_contentResizeIncrements = value;
 }
 
+// Any other value than one of the available depths leaves the window without a limit.
 - (void) setDepthLimit: (NSWindowDepth) value {
-    NSUnimplementedMethod();
+    const NSWindowDepth *depth = NSAvailableWindowDepths();
+
+    while (*depth != 0 && *depth != value)
+        depth++;
+    NS_EXTRA(NSWindow, self)->_depthLimit = *depth;
 }
 
 - (void) setDisplaysWhenScreenProfileChanges: (BOOL) value {
