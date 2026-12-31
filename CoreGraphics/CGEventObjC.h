@@ -51,6 +51,8 @@ extern CGEventClass _CGEventClassOfType(CGEventType type);
 	// at the time of the first query.
 	CGPoint _location;
 	BOOL _locationValid;
+	// NO while the location is the one of the pointer that was filled in.
+	BOOL _locationGiven;
 
 	int64_t _fields[CGEVENT_FIELD_COUNT];
 

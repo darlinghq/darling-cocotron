@@ -98,17 +98,23 @@ static uint64_t sOrderCounter;
                  : _role == CGSWaylandRolePopup ? kCGPopUpMenuWindowLevel : kCGNormalWindowLevel,
         // A window ordered in by an application that is not active waits for activation before it is mapped (the compositor
         // would give it the focus); it is on screen as far as the window list goes, as on macOS.
-        .onScreen = [self isOrderedIn],
+        .onScreen = [self isOrderedIn] && !_uiMinimized,
         .yUp = _ui,
         .sharing = _sharingType,
+        .ignoresMouse = [self ignoresMouse],
     };
     return listing;
+}
+
+- (BOOL) ignoresMouse {
+    return _ui ? _uiIgnoresMouse : [super ignoresMouse];
 }
 
 // The compositor tells other processes nothing of the window, so what they list of it is told here, at every change.
 - (void) listingChanged {
     CGSWindowListing listing = [self listing];
     [self shareListing: &listing];
+    [_waylandConnection frameChangedOfSurface: _surface];
 }
 
 - (void) setSharingType: (CGWindowSharingType) type {
@@ -716,6 +722,16 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     [self performSelectorOnMainThread: @selector(mapModalWindowsInFront) withObject: nil waitUntilDone: NO];
 }
 
+// While a modal window is away to be mapped again, the compositor activates another window, as for any window that is
+// closed. That activation is no click: the modal windows would be mapped again for it, and so on without an end. So
+// activations say nothing from then on until a modal window is activated; a button press always counts.
+- (void) activatedAmongModalWindows {
+    if ([self isModalLevel])
+        _waylandConnection->_modalWindowsReturning = NO;
+    else if (!_waylandConnection->_modalWindowsReturning)
+        [self keepModalWindowsInFront];
+}
+
 - (void) mapModalWindowsInFront {
     _modalRaisePending = NO;
     NSArray *windows = [_waylandConnection copyAllWindows];
@@ -732,6 +748,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
         }
     }
     [windows release];
+    if ([modals count] > 0)
+        _waylandConnection->_modalWindowsReturning = YES;
     for (CGSWindowWayland *window in modals) {
         [window orderWindow: kCGSOrderOut relativeTo: nil];
         [window orderWindow: kCGSOrderIn relativeTo: nil];
@@ -1041,8 +1059,15 @@ static const CGFloat kTitleStripHeight = 22;
         } else if ((_role == CGSWaylandRoleSubsurface) != (wanted != nil)) {
             [self orderWindow: kCGSOrderOut relativeTo: nil];
         } else if (_role == CGSWaylandRoleToplevel) {
-            // Not attached (it lies outside its owner): related to it instead.
+            // Not attached (it lies outside its owner): related to it instead. A compositor without KWin's shell puts a window
+            // that is shown over all others, also over one that becomes its child then: that one is mapped again, over it.
+            CGSWindowWayland *before = _levelParent;
             [self updateLevelParent];
+            if (_shown && _levelParent != nil && _levelParent != before && _levelParent->_rawShownOrder > _rawShownOrder &&
+                _waylandConnection->_plasmaShell == NULL && [self withContentsFunction: noContentsAction context: NULL]) {
+                [self orderWindow: kCGSOrderOut relativeTo: nil];
+                [self orderWindow: kCGSOrderIn relativeTo: nil];
+            }
             [_waylandConnection flush];
         }
     }
@@ -1374,7 +1399,7 @@ static const CGFloat kTitleStripHeight = 22;
 }
 
 - (BOOL) takesPointerAtPoint: (CGPoint) point {
-    if (!_shown || (_ui ? !_uiConfigured || _uiIgnoresMouse : (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0))
+    if (!_shown || (_ui && !_uiConfigured) || [self ignoresMouse])
         return NO;
     // A surface with no content is not shown, so it takes no input.
     if (_ui && ![self hasContentsOnSurface])
@@ -1819,7 +1844,7 @@ static const CGFloat kTitleStripHeight = 22;
             if (activated)
                 [self bumpOrder];
             if (activated)
-                [self keepModalWindowsInFront];
+                [self activatedAmongModalWindows];
             _CGSPostWindowEvent(activated ? kCGSWindowEventActivated : kCGSWindowEventDeactivated,
                                 self.windowId, CGRectNull);
         }
@@ -2228,6 +2253,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui)
         return kCGErrorNotImplemented;
     _uiIgnoresMouse = ignores;
+    [self listingChanged];
     struct wl_proxy *region = NULL;
     if (ignores) {
         union wl_argument regionArgs[1] = {{.o = NULL}};
@@ -3108,6 +3134,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (_waylandConnection->_activation == NULL || ![self compositorMinimizes])
         return kCGSErrorSuccess;
     _uiMinimized = YES;
+    [self listingChanged];
 #if __BLOCKS__
     [_waylandConnection performAfterDispatch: ^{
         [self postMiniaturizedState];
@@ -3125,7 +3152,10 @@ static const CGFloat kTitleStripHeight = 22;
 - (CGError) requestToplevelKeyboardFocus {
     if (!_ui)
         return kCGErrorNotImplemented;
-    [_waylandConnection requestActivationOfWindow: self];
+    if (_role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced)
+        [self requestKeyboardForLayerSurface];
+    else
+        [_waylandConnection requestActivationOfWindow: self];
     return kCGSErrorSuccess;
 }
 
@@ -3140,6 +3170,22 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// A layer surface gets the keyboard focus on demand from now on: KWin gives it to a surface that starts to accept it at
+// once, other compositors at the user's next click on it. The surface may accept it already, so that is taken back first.
+// Never "exclusive": the wlroots compositors then keep the keyboard on the surface whatever the user clicks, for as long
+// as the surface is there, also when its program hangs.
+- (void) requestKeyboardForLayerSurface {
+    if (_uiLayerKeyboardOffered) {
+        _uiHints.acceptsKeyboardInput = false;
+        [self sendPlacedLayerKeyboard];
+        [self commitUISurface];
+    }
+    _uiHints.acceptsKeyboardInput = _uiLayerKeyboardOffered = true;
+    [self sendPlacedLayerKeyboard];
+    [self commitUISurface];
+    [_waylandConnection flush];
+}
+
 // The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the
 // compositor decides, and may only mark the window as wanting attention. The window counts as shown again from the
 // request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A
@@ -3149,7 +3195,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui)
         return kCGErrorNotImplemented;
     _uiMinimizeWaits = NO;
-    if (_uiMinimized && [_waylandConnection requestActivationOfWindow: self])
+    if (_uiMinimized && [_waylandConnection requestRestoreOfWindow: self])
         [self endMinimized];
     return kCGSErrorSuccess;
 }
@@ -3163,6 +3209,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_uiMinimized)
         return;
     _uiMinimized = NO;
+    [self listingChanged];
 #if __BLOCKS__
     [_waylandConnection performAfterDispatch: ^{
         [self postDeminiaturizedState];
@@ -3762,6 +3809,7 @@ static void presentWindowContents(const void *bytes, size_t rowBytes, CGSize siz
     [super setStyle: styleFlags];
 
     if (changed & kCGSWindowStyleIgnoresMouse) {
+        [self listingChanged];
         // An empty input region lets pointer input reach the surfaces below; no region restores the default.
         struct wl_proxy *region = NULL;
         if (styleFlags & kCGSWindowStyleIgnoresMouse) {

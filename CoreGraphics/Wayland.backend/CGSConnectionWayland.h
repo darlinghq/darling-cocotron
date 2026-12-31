@@ -136,16 +136,19 @@ typedef enum {
     struct wl_proxy *_activation;
     uint32_t _activationName;
 
+    BOOL _modalWindowsReturning; // see -[CGSWindowWayland activatedAmongModalWindows]
 @protected
     // The request for activation that waits for its token, and the window it is for (retained).
     struct wl_proxy *_activationToken;
     CGSWindowWayland *_activationWindow;
+    BOOL _activationRestores; // the window is minimized, and nothing else would show it again
     // The token for another process that -copyActivationToken waits for, once it is there.
     NSString *_givenActivationToken;
     struct wl_proxy *_registry;
     // A Unix domain socket, not a Mach port, so CFRunLoop is used directly.
     CFSocketRef _cfSocket;
     CFRunLoopSourceRef _source;
+    CFRunLoopSourceRef _queuedSource; // runs what was queued outside a dispatch (see -signalQueuedPass)
     NSMutableArray *_outputs;
     // Color management and representation, when the compositor offers them (WaylandColorManager).
     id _color;
@@ -199,6 +202,8 @@ typedef enum {
     // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
+    // Where another thread asked the pointer to go, until the main thread takes it there, or NULL. Allocated; atomic.
+    CGPoint *_pendingWarp;
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
     // instead of asking for a short pointer lock.
     struct wl_proxy *_pointerWarp;
@@ -223,7 +228,7 @@ typedef enum {
     // part of the displays the first look finds, not a change.
     BOOL _setupDone;
     // The displays changed in this pass over the events; the observer is told when it is over.
-    BOOL _layoutChangedForObserver;
+    BOOL _layoutChanged, _layoutChangedForObserver;
     // libnotify registration for requests to activate this process' windows.
     BOOL _activationRegistered;
     int _activationNotifyToken;
@@ -325,9 +330,12 @@ typedef enum {
 // because compositors refuse requests that cannot be tied to user input. The requester is the window the token names as the
 // one that asks (xdg-activation set_surface), nil for none: GUESS: the protocol allows no surface, and some compositors refuse
 // that. The variant without a requester picks one: a shown window other than the one to activate. Returns whether a
-// request was made; one is not while another waits for its token, and then nothing was asked.
+// request was made. While another one waits for its token, the token goes to the window asked for last (NO if the one that waits
+// is to restore a minimized window; nothing was asked then).
 - (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window from: (CGSWindowWayland *) requester;
 - (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window;
+// The same for a minimized window; NO while another request waits, as the window stays minimized then.
+- (BOOL) requestRestoreOfWindow: (CGSWindowWayland *) window;
 - (void) cancelActivationRequest;
 - (void) activationTokenDone: (const char *) token;
 - (void) commitActivationToken: (struct wl_proxy *) token forSurface: (struct wl_proxy *) surface;
@@ -338,6 +346,8 @@ typedef enum {
 - (CGError) orderToplevel: (CGSWindowWayland *) window nextTo: (CGSWindowWayland *) sibling above: (BOOL) above;
 // The window of this connection whose toplevel surface is the wl_surface, 0 when none is.
 - (uint32_t) windowIDForSurface: (struct wl_proxy *) surface;
+// The frame of a window may be another one. Any thread.
+- (void) frameChangedOfSurface: (struct wl_proxy *) surface;
 // The serial of the left pointer button press that is held down on a surface of this connection, 0 when the button is not
 // down or the pointer is not in that surface.
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface;

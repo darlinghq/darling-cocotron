@@ -67,6 +67,8 @@ struct wl_proxy;
     // waits for the enter that usually follows, as the observer already is where that will be.
     BOOL _redirected, _leavePending;
     uint32_t _enterSerial;
+    // When the latest motion, button or axis event happened, in milliseconds of the compositor's clock.
+    uint32_t _eventTime;
     // The serial of the latest button press while a button is still down in a surface of the process, 0 otherwise: what a
     // drag that starts from the press is tied to.
     uint32_t _dragSerial;
@@ -81,6 +83,10 @@ struct wl_proxy;
     // last in a surface of the process, in global coordinates (the state queries; guarded by @synchronized(self)).
     uint32_t _pressedNumbers;
     BOOL _lastGlobalValid;
+    // What a warp of the process can reach: the frame of the window with the pointer, everything while the pointer is
+    // locked for the application. And whether the lock of a warp holds the pointer. Both also under @synchronized(self).
+    CGRect _warpReach;
+    BOOL _warpHolds;
     CGPoint _lastGlobal;
     uint32_t _otherButton;
     // The last press, for the click state: its surface, button, compositor time (milliseconds, wraps) and
@@ -182,6 +188,13 @@ struct wl_proxy;
 // CGWarpMouseCursorPosition(): the global point; kCGErrorCannotComplete when there is no surface or the
 // compositor offers neither pointer-warp nor a pointer lock.
 - (CGError) warpToGlobalPoint: (CGPoint) point;
+// The window with the pointer, its frame, or a lock of the pointer has changed. Main thread.
+- (void) noteWarpReach;
+- (void) frameChangedOfSurface: (struct wl_proxy *) surface;
+// Whether the place is outside the window that has the pointer, so that a warp of this process cannot reach it. If so,
+// the lock of an earlier warp is let go, which would hold the pointer. Any thread, and never waits for the main one,
+// which alone can let go: on another thread the answer is NO while there is such a lock.
+- (BOOL) letGoForWarpOutOfReach: (CGPoint) point;
 // The hide count of the cursor changed, or the cursor of the process.
 - (void) cursorHiddenChanged;
 - (void) cursorChanged;

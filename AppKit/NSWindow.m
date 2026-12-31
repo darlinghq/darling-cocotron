@@ -987,13 +987,25 @@ static BOOL menuStripMainTouched;
             ![self _hasInvisibleTitlebarForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask]);
 }
 
+// Gives the windows their strip or takes it from them when the menu bar was hidden or shown (presentation options,
+// HIToolbox's calls, a captured display)
++ (void) _updateMenuStripsForMenuBarVisibility {
+    static BOOL hidden;
+
+    if (NSApp == nil || hidden == _CGSMenuBarHidden())
+        return;
+    hidden = !hidden;
+    for (NSWindow *window in [NSApp windows])
+        [window _updateMenuViewForInvisibleTitlebar];
+}
+
 - (BOOL) hasMainMenu {
     // A window that shows no title bar of its own (the application's content covers the title bar area) has
     // no room for the strip either, as with a full-size content view: the frame is the content (unless the strip
     // is the only menu, +_menuStripIsOnlyMenu). Nor is there a strip when there is no menu item to show. With the
     // strip in the main window only, the window has it while it is the one chosen for it
     // (+_updateMainWindowMenuStrips).
-    return [self _menuStripPossible] && [self _hasMenuItemsToShow] &&
+    return !_CGSMenuBarHidden() && [self _menuStripPossible] && [self _hasMenuItemsToShow] &&
            (![NSWindow _menuStripOnMainWindowOnly] || NS_EXTRA(NSWindow, self)->_carriesMenuStrip);
 }
 
@@ -1001,7 +1013,7 @@ static BOOL menuStripMainTouched;
 // The class-level frame computations use it, as they run before there is a window to ask. With the strip in the main
 // window only, a window starts without it (it is not the main window yet) and grows when it gets it.
 + (BOOL) _reservesMenuStripForStyleMask: (NSWindowStyleMask) styleMask {
-    return ![NSWindow _menuStripOnMainWindowOnly] && [self hasMainMenuForStyleMask: styleMask] &&
+    return !_CGSMenuBarHidden() && ![NSWindow _menuStripOnMainWindowOnly] && [self hasMainMenuForStyleMask: styleMask] &&
            [[NSApp mainMenu] numberOfItems] > 0;
 }
 
@@ -1074,8 +1086,10 @@ static NSArray *onScreenWindowDescriptions(void) {
         if (!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef) [description objectForKey: (NSString *) kCGWindowBounds],
                                                     &bounds))
             continue;
-        if (CGRectContainsPoint(bounds, cgPoint))
-            return [[description objectForKey: (NSString *) kCGWindowNumber] integerValue];
+        // A press goes through a window that ignores the mouse to what is below it.
+        NSInteger number = [[description objectForKey: (NSString *) kCGWindowNumber] integerValue];
+        if (CGRectContainsPoint(bounds, cgPoint) && !_CGSWindowIgnoresMouse(CGSMainConnectionID(), (CGSWindowID) number))
+            return number;
     }
     return 0;
 }
@@ -5961,9 +5975,12 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (BOOL) _isNonactivatingPanel {
-    return (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) &&
-           [self isKindOfClass: [NSPanel class]] &&
-           [[NSDisplay currentDisplay] respondsToSelector: @selector(panelsTakeKeyboardWithoutActivating)];
+    if (!(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) || ![self isKindOfClass: [NSPanel class]])
+        return NO;
+    if ([[NSDisplay currentDisplay] respondsToSelector: @selector(panelsTakeKeyboardWithoutActivating)])
+        return YES;
+    id platform = [self _platformWindow];
+    return [platform respondsToSelector: @selector(takesKeyboardWithoutActivating)] && [platform takesKeyboardWithoutActivating];
 }
 
 // QUIRK: sent to Xcode's workspace window while it is shown. The selector names came from runtime observation and the

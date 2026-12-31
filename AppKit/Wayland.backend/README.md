@@ -74,7 +74,9 @@ chooses by the globals the compositor advertises, never by the application:
   - It is above all ordinary windows, in the layer of the desktop's panels. It is above another application's fullscreen
     window only if it joins all spaces or is a fullscreen auxiliary window (its collection behavior). The protocol cannot
     put it between two applications' windows.
-  - It does not take the keyboard. A window that can become key stays an ordinary one.
+  - Showing it does not take the keyboard. A nonactivating panel that the application makes the key window gets it: at once
+    from KWin, at the user's first click on the panel from the wlroots compositors. The user can always take it back with a
+    click on another window.
   - The compositor stacks these windows in the order they were shown in, so a window that has to go above one shown later is
     shown anew. The user cannot move them with the compositor's own means; a drag that the program starts
     (`-performWindowDragWithEvent:`, or a window movable by its background) works.

@@ -243,13 +243,11 @@ static NSMenuBarController *mainMenuController;
 }
 
 // Whether the application asks for the menu bar to be out of the way: through
-// its presentation options, or because a window of it is in full screen mode
+// its presentation options or their like in other frameworks, or because a window of it is in full screen mode
 // (it has the full screen style), where the menu bar is hidden as well.
 static BOOL menuBarHiddenByApplication(void) {
-    NSApplicationPresentationOptions options = [NSApp presentationOptions];
-
-    if (options & (NSApplicationPresentationHideMenuBar |
-                   NSApplicationPresentationAutoHideMenuBar))
+    // The presentation options, HIToolbox's calls and a captured display
+    if (_CGSMenuBarHidden())
         return YES;
 
     return ([[NSApp keyWindow] styleMask] & NSWindowStyleMaskFullScreen) != 0 ||
@@ -381,6 +379,7 @@ static void redrawBar(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
 
     // With the strip in the main window only, the window that carries it follows the main window, the windows that are
     // shown and the windows of the other frameworks of the process (which wake the run loop when that changes).
+    [NSWindow _updateMenuStripsForMenuBarVisibility];
     [NSWindow _updateMainWindowMenuStrips];
     if ([controller barWanted] != [controller barShown])
         [controller update];

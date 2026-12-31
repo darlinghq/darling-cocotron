@@ -817,6 +817,12 @@ static void* g_nativeObserver;
 	return [[NSArray alloc] init];
 }
 
+-(BOOL) windowIgnoresMouse:(CGSWindowID)winId
+{
+	CGS_SCOPED_WINDOW window = [self copyWindowForId: winId];
+	return [window ignoresMouse];
+}
+
 -(CGError) destroyWindow:(CGSWindowID)winId
 {
 	CGS_SCOPED_WINDOW win = [self copyWindowForId: winId];

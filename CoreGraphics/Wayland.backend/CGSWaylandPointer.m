@@ -20,6 +20,7 @@
 
 #import "CGSWaylandPointer.h"
 #import "CGSWaylandCursor.h"
+#import "CGSWaylandInput.h"
 #import "CGSConnectionWayland.h"
 #import "CGSWindowWayland.h"
 #import "WaylandLibrary.h"
@@ -82,6 +83,7 @@ static unsigned maskForCode(uint32_t code) {
 // The last position of the pointer over a surface of any connection of the process, in global coordinates.
 static CGPoint sProcessLastGlobal;
 static BOOL sProcessLastGlobalValid;
+static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGSWaylandInputTimeOfEvent()
 
 @implementation CGSWaylandPointer
 
@@ -214,6 +216,7 @@ static BOOL sProcessLastGlobalValid;
     }
     _focus = NULL;
     _wireFocus = NULL;
+    [self noteWarpReach];
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(finishLeave) object: nil];
     _leavePending = _redirected = NO;
     _enterSerial = 0;
@@ -258,6 +261,7 @@ static BOOL sProcessLastGlobalValid;
         _located = NO;
         [_downClickState removeAllObjects];
     }
+    [self noteWarpReach];
 }
 
 - (void) setSurfacePointX: (double) x y: (double) y {
@@ -306,7 +310,21 @@ static BOOL sProcessLastGlobalValid;
     }
 }
 
+- (void) noteLocationTime: (uint64_t) time {
+    @synchronized([CGSWaylandPointer class]) {
+        sProcessLastGlobalTime = time;
+    }
+}
+
 - (BOOL) getLastGlobalLocation: (CGPoint *) location {
+    // A movement the desktop took from this process is where the pointer is until wl_pointer says something newer.
+    uint64_t moved;
+    if (CGSWaylandInputGetLastMotion(location, &moved)) {
+        @synchronized([CGSWaylandPointer class]) {
+            if (moved > sProcessLastGlobalTime)
+                return YES;
+        }
+    }
     // On the main thread the surface's window may have moved under the stationary pointer. (Where the pointer is in a window
     // that the compositor has at its frame was noted as it was measured, and does not change with the window.)
     CGPoint origin;
@@ -441,7 +459,15 @@ static BOOL sProcessLastGlobalValid;
     if ([observer respondsToSelector: @selector(nativeConnectionWillPostWaylandPointerEvent:)] &&
         ![observer nativeConnectionWillPostWaylandPointerEvent: (struct __CGEvent *) event] && !overlay)
         CGEventSetIntegerValueField(event, kCGSEventTapsOnly, 1);
+    CGEventRef posted = NULL;
+    BOOL echo = CGSWaylandInputTakePointerEcho(event, _eventTime, &posted);
+    if (echo)
+        _CGSEventStreamBeginEcho(posted, CGEventGetType(event));
     _CGSEventStreamPost(event);
+    if (echo)
+        _CGSEventStreamEndEcho();
+    if (posted != NULL)
+        CFRelease(posted);
     CFRelease(event);
 }
 
@@ -499,18 +525,24 @@ static BOOL sProcessLastGlobalValid;
         _leavePending = NO;
         _redirected = target != _wireFocus;
         _focus = target;
+        [self noteWarpReach];
         _point = local;
         // A motion's delta does not reach across surfaces, whose coordinates are their own.
         _located = YES;
         _lastPoint = _point;
         _remainderX = _remainderY = 0;
         [self noteGlobalLocation];
+        [self noteLocationTime: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)];
         // The compositor starts the pointer in a new surface with no cursor image of ours: the process' cursor
         // (a blank one while it is hidden) is given again for the serial of this enter.
         [_cursorObject setNeedsApply];
         if ([observer respondsToSelector: @selector(nativeConnectionPointerEntered:serial:x:y:)])
             [observer nativeConnectionPointerEntered: _focus serial: _enterSerial x: _point.x y: _point.y];
         [self updatePointerLock];
+        // The compositor does not send a motion for the place where the pointer enters. A posted movement is an event.
+        if (_focus != NULL && CGSWaylandInputExpectsMotion([self globalLocationOfSurface: _focus point: _point],
+                                                           &_eventTime))
+            [self postMouseEventType: kCGEventMouseMoved button: 0 clickState: -1 deltaX: 0 deltaY: 0 serial: 0];
         break;
     }
 
@@ -530,18 +562,23 @@ static BOOL sProcessLastGlobalValid;
             [self finishLeave];
         }
         _wireFocus = NULL;
+        [self noteWarpReach];
         [self discardPendingScroll];
         break;
 
     case WP_POINTER_EV_MOTION:
+        _eventTime = args[0].u;
+        [self noteLocationTime: CGSWaylandInputTimeOfEvent(_eventTime)];
         [self wireMotionToX: wl_fixed_to_double(args[1].f) y: wl_fixed_to_double(args[2].f)];
         break;
 
     case WP_POINTER_EV_BUTTON:
+        _eventTime = args[1].u;
         [self button: args[2].u pressed: args[3].u == WP_POINTER_BUTTON_STATE_PRESSED time: args[1].u serial: args[0].u];
         break;
 
     case WP_POINTER_EV_AXIS:
+        _eventTime = args[0].u;
         [self axis: args[1].u value: wl_fixed_to_double(args[2].f)];
         break;
 
@@ -581,6 +618,7 @@ static BOOL sProcessLastGlobalValid;
     _focus = NULL;
     _enterSerial = 0;
     _located = NO;
+    [self noteWarpReach];
 }
 
 // Finds the surface under the pointer from what the compositor last said, and tells the observer when it is another one
@@ -619,6 +657,7 @@ static BOOL sProcessLastGlobalValid;
     if (_wireFocus != surface || root == NULL)
         return;
     _wireFocus = root;
+    [self noteWarpReach];
     _wirePoint = CGPointMake(_wirePoint.x + offset.x, _wirePoint.y + offset.y);
     _redirected = YES;
 }
@@ -913,6 +952,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
                                    object: self];
     _lockSurface = target;
     _lockActive = NO;
+    [self noteWarpReach];
     _relativeRemainderX = _relativeRemainderY = kNothing;
     [_connection flush];
 }
@@ -940,6 +980,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
         WaylandMarshal(_relative, WP_RELATIVE_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
     _lock = _relative = _lockSurface = NULL;
     _lockActive = NO;
+    [self noteWarpReach];
     [_connection flush];
 }
 
@@ -953,6 +994,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
     WaylandMarshal(_warpRelative, WP_RELATIVE_POINTER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, none);
     _warpLock = _warpRelative = _warpSurface = NULL;
     _warpLockActive = NO;
+    [self noteWarpReach];
 }
 
 // The warps have stopped: unlocks, and the compositor may put the pointer where the warps and the motion since have
@@ -993,6 +1035,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
                                              kind: CGSWaylandObjectRelativePointer
                                            object: self];
         _warpSurface = surface;
+        [self noteWarpReach];
         [_connection flush];
     }
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(releaseWarpLock) object: nil];
@@ -1013,10 +1056,11 @@ static const NSTimeInterval kWarpLockHold = 0.25;
             break;
         if (proxy == _relative)
             [self relativeMotionByX: wl_fixed_to_double(args[2].f) y: wl_fixed_to_double(args[3].f)];
-        else if (proxy == _warpRelative && _warpLockActive)
+        else if (proxy == _warpRelative && _warpLockActive) {
             // The lock holds the compositor's pointer still: the pointer of the application moves by the motion.
+            [self noteLocationTime: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)];
             [self motionToX: _point.x + wl_fixed_to_double(args[2].f) y: _point.y + wl_fixed_to_double(args[3].f)];
-        else if (proxy == _pressRelative) {
+        } else if (proxy == _pressRelative) {
             _pressMovedRelatively = YES;
             _pressGlobal = CGPointMake(_pressGlobal.x + wl_fixed_to_double(args[2].f),
                                        _pressGlobal.y + wl_fixed_to_double(args[3].f));
@@ -1078,6 +1122,7 @@ static const NSTimeInterval kWarpLockHold = 0.25;
         _wirePoint = target;
     _lastPoint = _point;
     _remainderX = _remainderY = kNothing;
+    [self noteLocationTime: clock_gettime_nsec_np(CLOCK_UPTIME_RAW)];
     if ([observer respondsToSelector: @selector(nativeConnectionPointerWarpedToX:y:)])
         [observer nativeConnectionPointerWarpedToX: _point.x y: _point.y];
     if (_lock != NULL)
@@ -1100,6 +1145,46 @@ static const NSTimeInterval kWarpLockHold = 0.25;
 
     [self holdWarpLockOnSurface: surface];
     return kCGErrorSuccess;
+}
+
+- (void) noteWarpReach {
+    CGRect reach = CGRectZero;
+    struct wl_proxy *surface = _wireFocus != NULL ? _wireFocus : _focus;
+    if (surface != NULL) {
+        CGSWindow *window = [_connection windowForId: (CGSWindowID) [_connection windowIDForSurface: surface]];
+        if (window == nil || [window getRect: &reach] != kCGErrorSuccess)
+            reach = CGRectInfinite;
+    }
+    // A locked pointer stays where it is, the warp is the application's.
+    if (_lock != NULL)
+        reach = CGRectInfinite;
+    @synchronized(self) {
+        _warpReach = reach;
+        _warpHolds = _warpLock != NULL;
+    }
+}
+
+- (void) frameChangedOfSurface: (struct wl_proxy *) surface {
+    if (surface == (_wireFocus != NULL ? _wireFocus : _focus))
+        [self noteWarpReach];
+}
+
+- (BOOL) letGoForWarpOutOfReach: (CGPoint) global {
+    BOOL main = [NSThread isMainThread], holds;
+    if (main)
+        [self noteWarpReach];
+    @synchronized(self) {
+        if (CGRectContainsPoint(_warpReach, global))
+            return NO;
+        holds = _warpHolds;
+    }
+    if (holds) {
+        if (!main)
+            return NO;
+        [self destroyWarpLock];
+        [_connection flush];
+    }
+    return YES;
 }
 
 - (void) cursorHiddenChanged {

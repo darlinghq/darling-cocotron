@@ -105,6 +105,12 @@ CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection, CGSWindowID
     return kCGErrorSuccess;
 }
 
+CGError CGSSetWindowBackgroundBlurRadiusStyle(CGSConnectionID connection, CGSWindowID windowID, int radius, int style)
+{
+    (void)style;
+    return CGSSetWindowBackgroundBlurRadius(connection, windowID, radius);
+}
+
 // SPI. GUESS: opacity-hint variant of CGSSetWindowBackgroundBlurRadius;
 // delegates window-existence validation to CGSSetWindowBackgroundBlurRadius and
 // ignores opacityHint since neither backend composites window-server blur. Not

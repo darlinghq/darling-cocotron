@@ -139,6 +139,8 @@ enum {
 	kCGSWindowStyleUnmanaged = 1 << 8,    // the window system neither places nor decorates it
 };
 extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags);
+// Whether a press of the mouse on the window, of any process, goes to what is below it.
+extern bool _CGSWindowIgnoresMouse(CGSConnectionID cid, CGSWindowID wid);
 // Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
 // ordered in, or at once for a window that is shown and can be attached to the new owner.
 extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
@@ -375,6 +377,10 @@ extern CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display);
 // caller) that never connected to the window system, see _CGSProcessHasConnection().
 #define kCGSActivateProcessFrontWindowOnly 1
 CGError _CGSActivateProcess(pid_t pid, uint32_t options);
+// For a process that was made to come to the front in another way than _CGSActivateProcess(), by a message of its own: hands
+// it the input focus, where only the process that has the focus can give it away (Wayland). Does nothing on other window
+// systems, or when this process does not have the focus.
+void _CGSGiveFocusToProcess(pid_t pid);
 // Whether the process with this pid is a live process that has connected to the window system,
 // as every process does that creates a connection (CGSNewConnection, CGSMainConnectionID; AppKit
 // does so when NSApplication is created). Processes that never did, such as command line tools
@@ -693,6 +699,8 @@ extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
 extern void _CGSEventStreamEndEcho(void);
 // Whether the string of a keyboard event was set by a client, not derived from its key code.
 extern bool _CGSEventHasSetString(CGEventRef event);
+// Whether the event was given its location, which else is that of the pointer when it was first asked for.
+extern bool _CGSEventHasGivenLocation(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the

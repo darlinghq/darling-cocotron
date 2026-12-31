@@ -75,6 +75,33 @@ static bool frameAttributes(CFDictionaryRef attributes, CFIndex *maximumLines) {
     return true;
 }
 
+// How far across the free width of its frame the paragraph at index puts its lines. The attribute is a
+// CTParagraphStyle or, in a string made for AppKit or UIKit, an NSParagraphStyle, whose right and centre
+// values change places on arm64. Justified lines are not stretched yet and stay at their natural side.
+static CGFloat flushFactor(CFAttributedStringRef string, CFIndex index, CTLineRef line)
+{
+    CFTypeRef style = CFAttributedStringGetAttribute(string, index, kCTParagraphStyleAttributeName, NULL);
+    CTTextAlignment alignment = kCTTextAlignmentNatural;
+    if (style != NULL && CFGetTypeID(style) == CTParagraphStyleGetTypeID()) {
+        CTParagraphStyleGetValueForSpecifier(style, kCTParagraphStyleSpecifierAlignment,
+                                             sizeof(alignment), &alignment);
+    } else if (style != NULL && [(id) style respondsToSelector: @selector(alignment)]) {
+        alignment = (CTTextAlignment) [(id) style alignment];
+#if TARGET_CPU_ARM64
+        if (alignment == kCTTextAlignmentRight)
+            alignment = kCTTextAlignmentCenter;
+        else if (alignment == kCTTextAlignmentCenter)
+            alignment = kCTTextAlignmentRight;
+#endif
+    }
+    switch (alignment) {
+    case kCTTextAlignmentLeft: return 0;
+    case kCTTextAlignmentRight: return 1;
+    case kCTTextAlignmentCenter: return 0.5;
+    default: return KTLineIsRightToLeft(line) ? 1 : 0;
+    }
+}
+
 static CGSize layout(CTFramesetterRef framesetter, CFRange range, CGSize constraints, CFIndex maximumLines,
                       CFMutableArrayRef lines, CFMutableDataRef origins, CFRange *fit, bool *valid) {
     *valid = true;
@@ -109,6 +136,12 @@ static CGSize layout(CTFramesetterRef framesetter, CFRange range, CGSize constra
             break;
         }
         CGPoint origin = CGPointMake(0, constraints.height - usedHeight - ascent);
+        if (origins) {
+            // Whitespace at the end of a line does not take part in its alignment.
+            CFAttributedStringRef string = KTTypesetterString(typesetter);
+            origin.x = flushFactor(string, cursor, line)
+                    * (constraints.width - (width - CTLineGetTrailingWhitespaceWidth(line)));
+        }
         if (lines) CFArrayAppendValue(lines, line);
         if (origins) CFDataAppendBytes(origins, (const UInt8 *)&origin, sizeof(origin));
         CFRelease(line);

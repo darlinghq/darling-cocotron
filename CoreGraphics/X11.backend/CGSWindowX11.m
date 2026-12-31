@@ -2256,6 +2256,11 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return X11CompositorRunning(_display, DefaultScreen(_display));
 }
 
+-(BOOL) ignoresMouse
+{
+	return _toplevel ? _ignoresMouse : [super ignoresMouse];
+}
+
 -(CGError) setToplevelIgnoresMouseEvents:(BOOL) ignores
 {
 	if (!_toplevel)

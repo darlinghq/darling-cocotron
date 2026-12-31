@@ -1,3 +1,4 @@
+#import "KTFrameInternal.h"
 #import <CoreText/CTTypesetter.h>
 #import <CoreText/CTLine.h>
 #import "KTCoreTextInternal.h"
@@ -109,6 +110,10 @@ CTTypesetterRef CTTypesetterCreateWithUniCharProviderAndOptions(CTUniCharProvide
     CTTypesetterRef typesetter = CTTypesetterCreateWithAttributedStringAndOptions(text, options);
     CFRelease(text);
     return typesetter;
+}
+
+CFAttributedStringRef KTTypesetterString(CTTypesetterRef typesetter) {
+    return ((_CTTypesetter *)typesetter)->_string;
 }
 
 CTLineRef CTTypesetterCreateLine(CTTypesetterRef typesetter, CFRange stringRange) {
