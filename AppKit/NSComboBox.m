@@ -219,6 +219,10 @@ NSString *const NSComboBoxWillPopUpNotification =
 // ...i also thought it might be fun to preserve the half-typed text in
 // objectValue index 0...
 - (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector {
+    // The control's delegate comes first, as for any text field.
+    if ([super textView: textView doCommandBySelector: selector])
+        return YES;
+
     NSInteger index =
             [[self cell] indexOfItemWithObjectValue: [self objectValue]];
     id objectCache = nil;

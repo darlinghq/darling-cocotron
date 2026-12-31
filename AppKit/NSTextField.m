@@ -936,26 +936,13 @@ static void storeInteger(NSCell *cell, const void *value) { [cell setIntegerValu
     [_cell setRefusesFirstResponder: flag];
 }
 
-- (void) doCommandBySelector: (SEL) selector {
-    BOOL didSelector = NO;
-    id delegate = objc_loadWeak(&_delegate);
-
-    if ([delegate respondsToSelector: @selector(control:
-                                                textView:doCommandBySelector:)])
-        didSelector = [delegate control: self
-                                textView: (NSTextView *) NS_EXTRA(NSControl, self)->_currentEditor
-                     doCommandBySelector: selector];
-
-    if (!didSelector)
-        [super doCommandBySelector: selector];
-}
-
-// The field is its field editor's delegate, and asks its own delegate about each command; Example (#bybylang): fn text_view_command(v, s) = delegate?.control(self, v, s) ?? false
+// The field is its field editor's delegate, and asks its own delegate about each command. Only here: the delegate is not
+// asked again when a command the text view does not handle comes up the responder chain (macOS 26.7.3).
 - (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector {
-    id delegate = objc_loadWeak(&_delegate); // The control's delegate, if it is still there; Example (#bybylang): d = self.delegate
-    if ([delegate respondsToSelector: @selector(control:textView:doCommandBySelector:)]) // It decides; Example (#bybylang): if d.handles(control_command)
-        return [delegate control: self textView: textView doCommandBySelector: selector]; // Example (#bybylang): d.control(self, v, s)
-    return NO; // The text view performs the command itself; Example (#bybylang): false
+    id delegate = objc_loadWeak(&_delegate);
+    if ([delegate respondsToSelector: @selector(control:textView:doCommandBySelector:)])
+        return [delegate control: self textView: textView doCommandBySelector: selector];
+    return NO;
 }
 
 - (void) setTitleWithMnemonic: (NSString *) value {
