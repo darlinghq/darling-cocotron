@@ -863,6 +863,20 @@ static BOOL menuStripMainTouched;
            [self _menuStripPossible] && [self _hasMenuItemsToShow];
 }
 
+// Whether a visible titled non-panel window uses a full-size content view and therefore relies on
+// the screen menu bar when the backend can show one. Keeping the screen menu bar while such a window
+// is on screen prevents a secondary titled window (such as Settings) from taking the bar into its frame.
+- (BOOL) _usesScreenMenuBarForFullSizeContent {
+    NSWindowStyleMask styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
+
+    return [self isVisible] && ![self isMiniaturized] && ![self isSheet] &&
+           [NSApp modalWindow] != self && ![self isKindOfClass: [NSPanel class]] &&
+           [self canBecomeMainWindow] &&
+           (styleMask & NSTitledWindowMask) != 0 &&
+           (styleMask & NSWindowStyleMaskFullSizeContentView) != 0 &&
+           (styleMask & NSWindowStyleMaskFullScreen) == 0;
+}
+
 - (void) _setCarriesMenuStrip: (BOOL) carries {
     if (NS_EXTRA(NSWindow, self)->_carriesMenuStrip == carries)
         return;
@@ -885,9 +899,12 @@ static BOOL menuStripMainTouched;
 // That is the application's main window (NSApp's mainWindow: Apple's Window Programming Guide, "Key and Main Windows").
 // While the main window cannot carry it (a sheet, a panel or a modal window is main, or there is none: the application
 // is not active, or the main window was closed and no other has taken over yet), the window that was main most recently
-// and could carry it keeps it, as long as it is shown. A window of another framework of the process (a Carbon window)
-// that was made main more recently takes it from all of them (_CGSMenuStripGoesToOwner()). With no window to carry it,
-// the menu bar along the top of the screen is shown (NSMenuBarController).
+// and could carry it keeps it, as long as it is shown. While any visible titled non-panel window with a full-size
+// content view is on screen and the backend can show the screen menu bar for the application's main menu, no window
+// takes the strip so the screen menu bar stays in place instead of moving into a secondary window (such as Settings).
+// A window of another framework of the process (a Carbon window) that was made main more recently takes it from all of
+// them (_CGSMenuStripGoesToOwner()). With no window to carry it, the menu bar along the top of the screen is shown
+// (NSMenuBarController).
 + (void) _updateMainWindowMenuStrips {
     static char stripOwner;
     // Giving or taking the strip changes the window, which asks again (-_updateMenuViewForInvisibleTitlebar)
@@ -911,12 +928,26 @@ static BOOL menuStripMainTouched;
     }
     menuStripMainTouched = NO;
 
-    for (NSWindow *window in windows) {
-        NSUInteger sequence = NS_EXTRA(NSWindow, window)->_menuStripMainSequence;
+    BOOL keepScreenBar = NO;
+    if (![NSWindow _menuStripIsOnlyMenu] && [[NSApp mainMenu] numberOfItems] > 0) {
+        for (NSWindow *window in windows) {
+            if ([window _usesScreenMenuBarForFullSizeContent]) {
+                keepScreenBar = YES;
+                break;
+            }
+        }
+    }
 
-        if (sequence != 0 && (chosen == nil || sequence > NS_EXTRA(NSWindow, chosen)->_menuStripMainSequence) &&
-            [window _canCarryMainWindowMenuStrip])
-            chosen = window;
+    if (keepScreenBar) {
+        madeMain = NO;
+    } else {
+        for (NSWindow *window in windows) {
+            NSUInteger sequence = NS_EXTRA(NSWindow, window)->_menuStripMainSequence;
+
+            if (sequence != 0 && (chosen == nil || sequence > NS_EXTRA(NSWindow, chosen)->_menuStripMainSequence) &&
+                [window _canCarryMainWindowMenuStrip])
+                chosen = window;
+        }
     }
 
     if (madeMain)
@@ -4600,6 +4631,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             ![self isExcludedFromWindowsMenu]) {
             [NSApp changeWindowsItem: self title: NS_EXTRA(NSWindow, self)->_title filename: NO];
         }
+        [NSWindow _updateMainWindowMenuStrips];
         break;
 
     case NSWindowBelow:
@@ -4622,6 +4654,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             ![self isExcludedFromWindowsMenu]) {
             [NSApp changeWindowsItem: self title: NS_EXTRA(NSWindow, self)->_title filename: NO];
         }
+        [NSWindow _updateMainWindowMenuStrips];
         break;
 
     case NSWindowOut:
