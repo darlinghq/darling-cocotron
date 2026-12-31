@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import "NSGraphicsStyleInternal.h"
 #import "NSInterfaceGraphics.h"
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
@@ -32,7 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 /* Whether the control being drawn takes the dark look: the drawing appearance (set from the view's effective
    appearance while it displays) is DarkAqua or one derived from it. */
-static BOOL NSAquaDrawsDark(void) {
+BOOL NSAquaDrawsDark(void) {
     NSAppearanceName name = [[NSAppearance currentDrawingAppearance]
         bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
 
@@ -543,11 +544,13 @@ static void addMenuWindowShape(CGContextRef context, NSRect bounds, CGFloat r) {
 }
 
 - (void) drawPushButtonNormalInRect: (NSRect) rect defaulted: (BOOL) defaulted {
-    [self drawPushButtonInRect: rect defaulted: defaulted pressed: NO enabled: YES active: YES];
+    [self drawPushButtonInRect: rect defaulted: defaulted pressed: NO on: NO enabled: YES active: YES bezelColor: nil
+                   controlSize: NSRegularControlSize];
 }
 
 - (void) drawPushButtonPressedInRect: (NSRect) rect {
-    [self drawPushButtonInRect: rect defaulted: NO pressed: YES enabled: YES active: YES];
+    [self drawPushButtonInRect: rect defaulted: NO pressed: YES on: NO enabled: YES active: YES bezelColor: nil
+                   controlSize: NSRegularControlSize];
 }
 
 - (void) drawPushButtonHighlightedInRect: (NSRect) rect {
@@ -1404,7 +1407,7 @@ static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
     [path stroke];
 }
 
-- (void) drawTabStripInRect: (NSRect) rect {
+- (void) drawTabStripInRect: (NSRect) rect enabled: (BOOL) enabled {
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
 
     if (NSAquaDrawsDark()) {
@@ -1440,7 +1443,7 @@ static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
     [edge stroke];
 }
 
-- (void) drawSelectedTabInRect: (NSRect) rect stripRect: (NSRect) stripRect active: (BOOL) active {
+- (void) drawSelectedTabInRect: (NSRect) rect stripRect: (NSRect) stripRect active: (BOOL) active enabled: (BOOL) enabled {
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
@@ -1496,14 +1499,14 @@ static NSBezierPath *NSAquaRoundedPath(NSRect rect, CGFloat radius) {
 // ((61,130,253), pressed (15,98,253)) with a white mark, and in a window that is not active the on and
 // mixed looks are white with a dark mark.
 // Test: appkit-button-aqua.m
-static CGFloat NSAquaToggleBoxSize(BOOL radio, NSControlSize size) {
+CGFloat NSAquaToggleBoxSize(BOOL radio, NSControlSize size) {
     static const CGFloat check[3] = {14, 12, 10}, round_[3] = {16, 14, 10};
     int index = size == NSSmallControlSize ? 1 : (size == NSMiniControlSize ? 2 : 0);
 
     return radio ? round_[index] : check[index];
 }
 
-static CGFloat NSAquaToggleBoxInset(BOOL radio, NSControlSize size) {
+CGFloat NSAquaToggleBoxInset(BOOL radio, NSControlSize size) {
     static const CGFloat check[3] = {2, 3, 4}, round_[3] = {1, 2, 4};
     int index = size == NSSmallControlSize ? 1 : (size == NSMiniControlSize ? 2 : 0);
 
@@ -1512,7 +1515,7 @@ static CGFloat NSAquaToggleBoxInset(BOOL radio, NSControlSize size) {
 
 /* Moves a rectangle's origin onto the device pixel grid (the transform is a scale and a translation
    there), so that the 1 point outlines of the controls are one crisp device pixel at 1x. */
-static NSRect NSAquaSnapToDevicePixels(CGContextRef ctx, NSRect rect) {
+NSRect NSAquaSnapToDevicePixels(CGContextRef ctx, NSRect rect) {
     CGAffineTransform t = CGContextGetCTM(ctx);
 
     if (t.b != 0 || t.c != 0 || t.a == 0 || t.d == 0)
@@ -1526,7 +1529,7 @@ static NSRect NSAquaSnapToDevicePixels(CGContextRef ctx, NSRect rect) {
 // points below its top for a check box and 1, 2 and 4 for a radio button, for the regular, small and mini sizes.
 // Not documented. Evidence: black-box renders of NSButton on macOS 10.14.4 at 1x in 18 and 40 point high frames
 // (tier 2). Test: test_quirk_toggle_placement in tests/appkit-small-controls-aqua.m
-static NSRect NSAquaToggleBoxRect(NSRect rect, BOOL radio, NSControlSize controlSize) {
+NSRect NSAquaToggleBoxRect(NSRect rect, BOOL radio, NSControlSize controlSize) {
     static const CGFloat check[3] = {2, 3, 5}, round_[3] = {1, 2, 4};
     int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
     CGFloat size = NSAquaToggleBoxSize(radio, controlSize);
@@ -1654,12 +1657,12 @@ static void NSAquaDrawToggleUncached(NSRect rect, BOOL radio, NSInteger state, B
    reuse. Other transforms (rotated, skewed, fractional scales) draw directly. */
 #define NSAQUA_TOGGLE_PAD 2 // points around the box in the cached image, for the antialiased outline
 
-static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled, BOOL active,
-                                          NSControlSize controlSize, int scale)
+static CGImageRef NSAquaCachedToggleImage(NSAquaToggleDrawer drawer, unsigned variant, BOOL radio, NSInteger state,
+                                          BOOL highlighted, BOOL enabled, BOOL active, NSControlSize controlSize, int scale)
 {
     static NSMutableDictionary *cache;
-    NSString *key = [NSString stringWithFormat: @"%d.%ld.%d.%d.%d.%ld.%d.%d", radio, (long) state, highlighted, enabled, active,
-                                                 (long) controlSize, scale, NSAquaDrawsDark()];
+    NSString *key = [NSString stringWithFormat: @"%d.%ld.%d.%d.%d.%ld.%d.%d.%x", radio, (long) state, highlighted, enabled,
+                                                 active, (long) controlSize, scale, NSAquaDrawsDark(), variant];
 
     @synchronized([NSGraphicsStyle class]) {
         if (cache == nil)
@@ -1686,7 +1689,7 @@ static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL high
         CGFloat topOffset = NSAquaToggleBoxRect(NSMakeRect(0, 0, 18, 18), radio, controlSize).origin.y;
         NSRect rect = NSMakeRect(NSAQUA_TOGGLE_PAD - NSAquaToggleBoxInset(radio, controlSize),
                                  NSAQUA_TOGGLE_PAD - topOffset, 18, 18);
-        NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, active, controlSize);
+        drawer(rect, radio, state, highlighted, enabled, active, controlSize);
         [NSGraphicsContext restoreGraphicsState];
         image = CGBitmapContextCreateImage(bitmap);
         CGContextRelease(bitmap);
@@ -1701,8 +1704,8 @@ static CGImageRef NSAquaCachedToggleImage(BOOL radio, NSInteger state, BOOL high
     return image;
 }
 
-static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL highlighted, BOOL enabled,
-                             BOOL active, NSControlSize controlSize)
+void NSAquaDrawToggleWith(NSAquaToggleDrawer drawer, unsigned variant, NSRect rect, BOOL radio, NSInteger state,
+                          BOOL highlighted, BOOL enabled, BOOL active, NSControlSize controlSize)
 {
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     CGAffineTransform t = CGContextGetCTM(ctx);
@@ -1714,7 +1717,8 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
         NSRect box = NSAquaSnapToDevicePixels(ctx, NSAquaToggleBoxRect(rect, radio, controlSize));
         // The blue look needs the active flag only when the box is not pressed.
         BOOL activeKey = active || pressed;
-        CGImageRef image = NSAquaCachedToggleImage(radio, state, pressed, enabled, activeKey, controlSize, (int) sx);
+        CGImageRef image = NSAquaCachedToggleImage(drawer, variant, radio, state, pressed, enabled, activeKey, controlSize,
+                                                   (int) sx);
 
         if (image != NULL) {
             CGRect target = CGRectMake(NSMinX(box) - NSAQUA_TOGGLE_PAD, NSMinY(box) - NSAQUA_TOGGLE_PAD,
@@ -1724,7 +1728,7 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
             return;
         }
     }
-    NSAquaDrawToggleUncached(rect, radio, state, highlighted, enabled, active, controlSize);
+    drawer(rect, radio, state, highlighted, enabled, active, controlSize);
 }
 
 - (void) drawCheckBoxInRect: (NSRect) rect
@@ -1734,7 +1738,7 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
                      active: (BOOL) active
                 controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggle(rect, NO, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggleWith(NSAquaDrawToggleUncached, 0, rect, NO, state, highlighted, enabled, active, controlSize);
 }
 
 - (void) drawRadioButtonInRect: (NSRect) rect
@@ -1744,7 +1748,7 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
                         active: (BOOL) active
                    controlSize: (NSControlSize) controlSize
 {
-    NSAquaDrawToggle(rect, YES, state, highlighted, enabled, active, controlSize);
+    NSAquaDrawToggleWith(NSAquaDrawToggleUncached, 0, rect, YES, state, highlighted, enabled, active, controlSize);
 }
 
 - (NSBezierPath *) toggleBoxPathInRect: (NSRect) rect radio: (BOOL) radio controlSize: (NSControlSize) controlSize {
@@ -1768,8 +1772,11 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
 - (void) drawPushButtonInRect: (NSRect) rect
                     defaulted: (BOOL) defaulted
                       pressed: (BOOL) pressed
+                           on: (BOOL) on
                       enabled: (BOOL) enabled
                        active: (BOOL) active
+                   bezelColor: (NSColor *) bezelColor
+                  controlSize: (NSControlSize) controlSize
 {
     CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
     NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
@@ -1880,7 +1887,8 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
     BOOL blue = enabled && (active || pressed);
     BOOL dark = NSAquaDrawsDark();
 
-    [self drawPushButtonInRect: rect defaulted: NO pressed: NO enabled: enabled active: active];
+    [self drawPushButtonInRect: rect defaulted: NO pressed: NO on: NO enabled: enabled active: active bezelColor: nil
+                   controlSize: controlSize];
     if (blue) {
         CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
         CGFloat normal[8] = {110 / 255.0, 163 / 255.0, 250 / 255.0, 1, 13 / 255.0, 97 / 255.0, 1, 1};
@@ -1973,7 +1981,7 @@ static void NSAquaDrawToggle(NSRect rect, BOOL radio, NSInteger state, BOOL high
     [outline stroke];
 }
 
-static int NSAquaSizeIndex(NSControlSize controlSize) {
+int NSAquaSizeIndex(NSControlSize controlSize) {
     return controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
 }
 
@@ -2071,6 +2079,7 @@ static void NSAquaFillGradient(NSBezierPath *path, NSRect rect, const CGFloat *t
                           square: (BOOL) square
                          pressed: (BOOL) pressed
                               on: (BOOL) on
+                         enabled: (BOOL) enabled
                      controlSize: (NSControlSize) controlSize
 {
     NSRect body = NSAquaTexturedBody(rect, square);
@@ -2554,10 +2563,348 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 
 @end
 
+// What a look decides besides the drawing above: the controls ask their style for it, so that they need not know which
+// look they have. Here are the answers of the default look.
+
+@implementation NSGraphicsStyle (NSButtonLook)
+
+- (CGFloat) roundedPushBezelHeightForControlSize: (NSControlSize) controlSize {
+    static const CGFloat heights[3] = {21, 18, 15};
+
+    return heights[NSAquaSizeIndex(controlSize)];
+}
+
+- (NSBezierPath *) pushButtonFocusRingPathInRect: (NSRect) rect
+                                         flipped: (BOOL) flipped
+                                     controlSize: (NSControlSize) controlSize
+{
+    NSRect body = rect;
+
+    body.size.height -= 1;
+    if (!flipped)
+        body.origin.y += 1;
+    CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
+
+    return [NSBezierPath bezierPathWithRoundedRect: body xRadius: radius yRadius: radius];
+}
+
+- (BOOL) drawSquareButtonBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on enabled: (BOOL) enabled {
+    return NO;
+}
+
+- (BOOL) drawPopUpArrowsInRect: (NSRect) rect
+                     pullsDown: (BOOL) pullsDown
+                       enabled: (BOOL) enabled
+                   controlSize: (NSControlSize) controlSize
+{
+    return NO;
+}
+
+- (NSColor *) titleColorForButtonCell: (NSButtonCell *) cell inView: (NSView *) view hasImage: (BOOL) hasImage {
+    BOOL enabled = [cell isEnabled], dark = NSAquaDrawsDark();
+
+    if (![cell isBordered])
+        return nil;
+
+    // QUIRK: the title of a plain-text rounded push button is white on the blue bezel of a default button in an
+    // active window or of a pressed button. Evidence: black-box renders on macOS 10.14.4 (tier 2).
+    // Test: appkit-button-aqua.m
+    if ([cell bezelStyle] == NSRoundedBezelStyle) {
+        BOOL pressed = ([cell highlightsBy] & NSPushInCellMask) && [cell isHighlighted];
+        BOOL defaulted = [[view window] defaultButtonCell] == cell && [[view window] isKeyWindow];
+
+        return !hasImage && enabled && (pressed || defaulted) ? [NSColor whiteColor] : nil;
+    }
+
+    // QUIRK: the title colour of textured, recessed and round-rect buttons with the light appearance. Textured: black
+    // at 65% opacity, 85% while pressed, 25% disabled, and white (60% disabled) on the dark bezel of the on state.
+    // Recessed: white while pressed or on, otherwise the control text colours. Round-rect: the control text colours.
+    // nil means the colours of the title's attributes. Not documented. Evidence: black-box renders of NSButton on
+    // macOS 10.14.4 at 1x (tier 2), the darkest title pixel over the bezel in each state, probe
+    // mac-probes/aqua-toolbar.m of the research notes. Test: appkit-toolbar-controls-aqua.m (test_quirk_title_colours)
+    BOOL pressed = [cell _aquaBezelPressed], on = [cell _aquaBezelOn];
+
+    switch ([cell bezelStyle]) {
+    case NSTexturedRoundedBezelStyle:
+    case NSTexturedSquareBezelStyle:
+        if (on && dark)
+            return [NSColor colorWithCalibratedWhite: 0 alpha: enabled ? 0.75 : 0.35]; // dark text on the light bezel
+        if (on)
+            return [NSColor colorWithCalibratedWhite: 1 alpha: enabled ? 1 : 0.6];
+        return [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: enabled ? (pressed ? 0.85 : 0.65) : 0.25];
+    case NSRecessedBezelStyle:
+        if (dark && enabled && on && !pressed)
+            return [NSColor colorWithCalibratedWhite: 0 alpha: 0.75];
+        return (enabled && (pressed || on)) ? [NSColor whiteColor] : nil;
+    default:
+        return nil;
+    }
+}
+
+- (NSColor *) templateImageColorForButtonCell: (NSButtonCell *) cell inView: (NSView *) view {
+    BOOL dark = NSAquaDrawsDark();
+    NSBezelStyle bezel = [cell bezelStyle];
+
+    if (bezel == NSTexturedSquareBezelStyle || bezel == NSTexturedRoundedBezelStyle) {
+        if ([cell state] && ([cell showsStateBy] & NSChangeBackgroundCellMask))
+            return dark ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor whiteColor];
+        return [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: 0.6];
+    }
+    return [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: 0.8];
+}
+
+// The look of a regular switch (observed on macOS 26.7.3 for an application linked against the macOS 10.15 SDK, where it is
+// 38 x 22 points): a 38 x 21 track, the accent color when on and 10 percent black when off, with a white knob 2 points
+// smaller than the track 1 point in from its end; everything at half opacity when disabled. The knob's shadow is not drawn.
+- (void) drawSwitchInRect: (NSRect) track on: (BOOL) on enabled: (BOOL) enabled active: (BOOL) active flipped: (BOOL) flipped {
+    CGFloat alpha = enabled ? 1 : 0.5;
+    NSColor *fill = on ? [[NSColor controlAccentColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace]
+                       : [NSColor colorWithCalibratedWhite: 0 alpha: 0.1];
+    [[fill colorWithAlphaComponent: [fill alphaComponent] * alpha] setFill];
+    [[NSBezierPath bezierPathWithRoundedRect: track xRadius: NSHeight(track) / 2 yRadius: NSHeight(track) / 2] fill];
+
+    CGFloat knobSize = NSHeight(track) - 2;
+    CGFloat knobX = on ? NSMaxX(track) - 1 - knobSize : NSMinX(track) + 1;
+    [[NSColor colorWithCalibratedWhite: 1 alpha: alpha] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(knobX, track.origin.y + 1, knobSize, knobSize)] fill];
+}
+
+@end
+
+@implementation NSGraphicsStyle (NSSegmentLook)
+
+- (void) drawSegmentsInRect: (NSRect) rect
+                     widths: (const CGFloat *) widths
+                   selected: (const BOOL *) selected
+                      count: (NSInteger) count
+                     active: (BOOL) active
+                    enabled: (BOOL) enabled
+{
+    CGFloat x = NSMinX(rect);
+    NSInteger i, last = -1;
+
+    [self drawTabStripInRect: rect enabled: enabled];
+    for (i = 0; i < count; x += widths[i++])
+        if (selected[i]) {
+            last = i;
+            [self drawSelectedTabInRect: NSMakeRect(x, NSMinY(rect), widths[i], NSHeight(rect))
+                              stripRect: rect
+                                 active: active
+                                enabled: enabled];
+        }
+    x = NSMinX(rect);
+    for (i = 0; i < count; x += widths[i++])
+        if (i > 0 && i != last && i - 1 != last)
+            [self drawTabDividerInRect: NSMakeRect(x, NSMinY(rect) + 1, 1, NSHeight(rect) - 2)];
+}
+
+// QUIRK: under DarkAqua the selected segment of a window that is not active is a light one with dark text
+// (see -drawSelectedTabInRect:stripRect:active:enabled:); the other labels are light. Not
+// documented. Evidence: black-box renders on macOS 10.14.4 (tier 2). Test: appkit-dark-segmented-tabs.m
+// A template image is drawn like the label: white on the selected segment, dark on the others.
+- (NSColor *) segmentColorWhenSelected: (BOOL) selected active: (BOOL) active enabled: (BOOL) enabled forImage: (BOOL) forImage {
+    BOOL dark = NSAquaDrawsDark();
+
+    if (selected && active)
+        return [NSColor whiteColor];
+    if (selected && dark)
+        return [NSColor colorWithCalibratedWhite: 0 alpha: enabled || forImage ? 0.75 : 0.35];
+    if (forImage)
+        return [NSColor colorWithCalibratedWhite: dark ? 1.0 : 0.0 alpha: dark ? 0.85 : 0.8];
+    return enabled ? [NSColor controlTextColor] : [NSColor disabledControlTextColor];
+}
+
+- (NSColor *) tabLabelColorWhenSelected: (BOOL) selected active: (BOOL) active {
+    // QUIRK: the selected tab of an active window is drawn on a blue segment, so its label is white.
+    // Evidence: black-box renders on macOS 10.14.4 (tier 2). Test: appkit-tabview-aqua.m
+    if (selected && active)
+        return [NSColor whiteColor];
+    // QUIRK: under DarkAqua the labels are light on the translucent strip, and the label of the selected tab of an
+    // inactive window is dark on its light segment. Not documented. Evidence: black-box renders of NSTabView on
+    // macOS 10.14.4 (tier 2). Test: appkit-dark-segmented-tabs.m
+    if (NSAquaDrawsDark())
+        return selected ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor colorWithCalibratedWhite: 1 alpha: 0.85];
+    return [NSColor blackColor];
+}
+
+- (void) drawTexturedSegmentsInRect: (NSRect) rect
+                             square: (BOOL) square
+                             widths: (const CGFloat *) widths
+                           selected: (const BOOL *) selected
+                              count: (NSInteger) count
+                            enabled: (BOOL) enabled
+                            flipped: (BOOL) flipped
+                        controlSize: (NSControlSize) controlSize
+{
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    NSRect interior = [self texturedBezelInteriorForRect: rect square: square];
+    CGFloat x = NSMinX(rect);
+
+    // the bezel is drawn for a view that is not flipped: it is mirrored about the artwork in a flipped view
+    CGContextSaveGState(context);
+    if (flipped) {
+        CGContextTranslateCTM(context, 0, 2 * rect.origin.y + rect.size.height);
+        CGContextScaleCTM(context, 1, -1);
+    }
+    for (NSInteger i = 0; i < count; i++) {
+        CGFloat width = widths[i];
+
+        CGContextSaveGState(context);
+        CGContextClipToRect(context, NSMakeRect(x, NSMinY(rect), width, NSHeight(rect)));
+        [self drawTexturedBezelInRect: rect square: square pressed: NO on: selected[i] enabled: enabled controlSize: controlSize];
+        CGContextRestoreGState(context);
+        if (selected[i]) {
+            if (i > 0)
+                [self drawTexturedSegmentSeparatorInRect: NSMakeRect(x, NSMinY(interior), 1, NSHeight(interior))];
+            if (i < count - 1)
+                [self drawTexturedSegmentSeparatorInRect: NSMakeRect(x + width - 1, NSMinY(interior), 1, NSHeight(interior))];
+        } else if (i > 0 && !selected[i - 1])
+            [self drawTexturedSegmentSeparatorInRect: NSMakeRect(x, NSMinY(interior), 1, NSHeight(interior))];
+        x += width;
+    }
+    CGContextRestoreGState(context);
+}
+
+// centred on the bezel without the point below it
+- (NSRect) texturedSegmentLabelRectForRect: (NSRect) rect flipped: (BOOL) flipped {
+    rect.size.height -= 1;
+    if (!flipped)
+        rect.origin.y += 1;
+    return rect;
+}
+
+- (NSColor *) texturedSegmentColorWhenSelected: (BOOL) selected enabled: (BOOL) enabled {
+    BOOL dark = NSAquaDrawsDark();
+
+    if (selected)
+        // the selected segment of the dark look is a light bezel, with dark text
+        return [NSColor colorWithCalibratedWhite: dark ? 0 : 1 alpha: dark ? (enabled ? 0.75 : 0.35) : (enabled ? 1 : 0.6)];
+    return [NSColor colorWithCalibratedWhite: dark ? 1 : 0 alpha: enabled ? 0.65 : 0.25];
+}
+
+@end
+
+@implementation NSGraphicsStyle (NSFieldLook)
+
+- (void) drawTextFieldBackground: (NSColor *) color
+                         inFrame: (NSRect) frame
+                       bezelRect: (NSRect) bezel
+                         rounded: (BOOL) rounded
+{
+    NSRect inside = NSInsetRect(frame, 2, 2);
+
+    if (rounded || NSIsEmptyRect(inside))
+        return;
+    [color setFill];
+    NSRectFillUsingOperation(inside, NSCompositeSourceOver);
+}
+
+- (NSBezierPath *) textFieldFocusRingPathInRect: (NSRect) bezel {
+    return nil;
+}
+
+- (void) drawDatePickerBezelInRect: (NSRect) rect background: (NSColor *) background enabled: (BOOL) enabled {
+    [background setFill];
+    NSRectFill(rect);
+    [self drawTextFieldOutlineInRect: rect enabled: enabled];
+}
+
+- (NSColor *) boxTitleColor {
+    return nil;
+}
+
+- (NSBezierPath *) colorWellSwatchPathInRect: (NSRect) rect {
+    return nil;
+}
+
+- (void) drawSortIndicatorImage: (NSImage *) image inRect: (NSRect) rect {
+    [image drawInRect: rect
+             fromRect: NSZeroRect
+            operation: NSCompositeSourceOver
+             fraction: 1.0
+       respectFlipped: YES
+                hints: nil];
+}
+
+@end
+
+@implementation NSGraphicsStyle (NSSliderLook)
+
+// QUIRK: see "the geometry of a linear slider" in NSSliderCell.m.
+// Test: test_quirk_slider_geometry in tests/appkit-small-controls-aqua.m
+- (NSAquaSliderGeometry) sliderGeometryForControlSize: (NSControlSize) controlSize
+                                             vertical: (BOOL) vertical
+                                            tickMarks: (NSInteger) tickMarks
+{
+    // index: [vertical][tickMarks][control size]
+    static const CGFloat knobTop[2][3][3] = {{{2, 2, 1}, {2, 2, 2}, {5, 4, 4}}, {{2, 2, 3}, {2, 2, 2}, {5, 4, 4}}};
+    static const CGFloat trackTop[2][3][3] = {{{8, 6, 4}, {8, 5, 4}, {14, 10, 7}}, {{8, 6, 6}, {7, 5, 5}, {14, 10, 8}}};
+    static const CGFloat tickTop[2][3][3] = {{{0, 0, 0}, {18, 13, 10}, {3, 3, 3}}, {{0, 0, 0}, {17, 12, 9}, {2, 2, 2}}};
+    static const CGFloat widths[3] = {15, 11, 9}, pointedLengths[3] = {17, 12, 9};
+    int z = NSAquaSizeIndex(controlSize), v = vertical ? 1 : 0;
+    NSAquaSliderGeometry g;
+
+    g.knobWidth = widths[z];
+    g.knobLength = tickMarks ? pointedLengths[z] : g.knobWidth;
+    g.trackThickness = 3;
+    g.knobTop = knobTop[v][tickMarks][z];
+    g.trackTop = trackTop[v][tickMarks][z];
+    g.tickTop = tickTop[v][tickMarks][z];
+    g.tickLength = z == 0 ? 4 : 3;
+    g.tickWidth = 1;
+    return g;
+}
+
+@end
+
+@implementation NSGraphicsStyle (NSProgressLook)
+
+- (NSInteger) spinningProgressPhaseForAnimation: (double) animation {
+    return lround(animation * 11);
+}
+
+- (double) progressAnimationAfter: (double) animation width: (CGFloat) width spinning: (BOOL) spinning {
+    animation += 1.0 / width;
+    return animation > 1 ? 0 : animation;
+}
+
+@end
+
+@implementation NSGraphicsStyle (Look)
+
+// The look of the controls is a setting, DarlingControlLook: "standard" (the default), the look of Mojave, or "rounded",
+// the look of macOS 27. The application's own value wins; otherwise the user's org.darlinghq.AppKit domain decides, so
+// that it can be set for all applications. A value that is not known means the default. It is read once, when the first
+// control asks for its style: views remember sizes that depend on it.
+static Class styleClassOfSetting(void) {
+    CFStringRef key = CFSTR("DarlingControlLook");
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, kCFPreferencesCurrentApplication);
+
+    if (value == NULL)
+        value = CFPreferencesCopyAppValue(key, CFSTR("org.darlinghq.AppKit"));
+
+    BOOL rounded = value != NULL && CFGetTypeID(value) == CFStringGetTypeID() &&
+                   CFStringCompare((CFStringRef) value, CFSTR("rounded"), 0) == kCFCompareEqualTo;
+
+    if (value != NULL)
+        CFRelease(value);
+    return rounded ? [NSRoundedGraphicsStyle class] : [NSGraphicsStyle class];
+}
+
++ (NSGraphicsStyle *) styleForView: (NSView *) view {
+    static Class styleClass;
+
+    if (styleClass == Nil)
+        styleClass = styleClassOfSetting();
+    return [[[styleClass alloc] initWithView: view] autorelease];
+}
+
+@end
+
 @implementation NSView (NSGraphicsStyle)
 
 - (NSGraphicsStyle *) graphicsStyle {
-    return [[[NSGraphicsStyle alloc] initWithView: self] autorelease];
+    return [NSGraphicsStyle styleForView: self];
 }
 
 @end

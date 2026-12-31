@@ -173,7 +173,7 @@ static char progressIndicatorFontKey;
 
 - (void) drawIndeterminateCircular {
     // the leading spoke moves clockwise as the animation runs; at rest it is at the top
-    NSInteger phase = lround(_animationValue * 11);
+    NSInteger phase = [[self graphicsStyle] spinningProgressPhaseForAnimation: _animationValue];
 
     [[self graphicsStyle] drawSpinningProgressIndicatorInRect: [self _spinnerRect] phase: phase];
 }
@@ -412,10 +412,9 @@ static char progressIndicatorFontKey;
 }
 
 - (void) animate: sender {
-    _animationValue += 1.0 / [self bounds].size.width;
-
-    if (_animationValue > 1)
-        _animationValue = 0;
+    _animationValue = [[self graphicsStyle] progressAnimationAfter: _animationValue
+                                                             width: [self bounds].size.width
+                                                          spinning: _style == NSProgressIndicatorSpinningStyle];
 
     [self setNeedsDisplay: YES];
 }
