@@ -1213,7 +1213,12 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 - (BOOL) isVisuallyHighlighted {
     return ((([self highlightsBy] & NSChangeGrayCellMask) &&
              [self isHighlighted]) ||
-            (([self showsStateBy] & NSChangeGrayCellMask) && [self state]));
+            [self _pushBezelOn]);
+}
+
+// Whether the bezel of a push button shows that the button is on.
+- (BOOL) _pushBezelOn {
+    return ([self showsStateBy] & NSChangeGrayCellMask) && [self state];
 }
 
 // A push button of the rounded style that highlights by pushing in, as the buttons of a nib mostly are.
@@ -1806,14 +1811,13 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
                     drawUnborderedButtonInRect: frame
                                      defaulted: defaulted];
         } else {
-            // pressed push-in buttons and default buttons are blue when drawn by the style
-            BOOL pressed = ([self highlightsBy] & NSPushInCellMask) && [self isHighlighted];
+            BOOL pressed = ([self highlightsBy] & (NSPushInCellMask | NSChangeGrayCellMask)) && [self isHighlighted];
 
             if (![self _drawsPopUpBezelInRect: frame])
                 [[_controlView graphicsStyle] drawPushButtonInRect: frame
                                                          defaulted: defaulted
-                                                           pressed: pressed || [self isVisuallyHighlighted]
-                                                                on: [self _aquaBezelOn]
+                                                           pressed: pressed
+                                                                on: [self _pushBezelOn]
                                                            enabled: [self isEnabled]
                                                             active: [[controlView window] isKeyWindow]
                                                         bezelColor: [self _roundedButtonBezelColorInView: controlView]

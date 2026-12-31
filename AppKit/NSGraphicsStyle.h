@@ -262,8 +262,8 @@ typedef struct _Margins {
 
 @interface NSGraphicsStyle (NSPushButtonAqua)
 /* The bezel of a rounded push button. rect is in an unflipped coordinate system and includes the one
-   point shadow below the bezel. A default button is blue in an active window; a pressed one is blue too. The Mojave look
-   shows neither the on state nor the bezel colour of the button. */
+   point shadow below the bezel. A default button is blue in an active window; a pressed one is blue too. In the
+   Mojave look a button that is on looks like a pressed one, and the bezel colour does not show. */
 - (void) drawPushButtonInRect: (NSRect) rect
                     defaulted: (BOOL) defaulted
                       pressed: (BOOL) pressed

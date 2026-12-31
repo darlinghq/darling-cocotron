@@ -676,7 +676,7 @@ static NSColor *filledButtonInk(NSButtonCell *cell, NSView *view) {
 
         return buttonInkForTint(NSAquaMixInk(color, pressed ? 0.2 : 0, [cell isEnabled] ? 1 : 176 / 255.0));
     }
-    if ([[view window] defaultButtonCell] == cell || [cell _aquaBezelOn])
+    if ([[view window] defaultButtonCell] == cell || [cell _pushBezelOn])
         return [NSColor whiteColor];
     return nil;
 }

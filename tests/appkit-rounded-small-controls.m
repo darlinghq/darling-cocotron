@@ -128,11 +128,13 @@ static void test_quirk_slider_geometry(void) {
     rep = snap(makeSlider(NSMakeRect(0, 0, 160, 24), NSControlSizeRegular, 11, NSTickMarkBelow));
     CHECK(alphaAt(rep, 10, 19) > 35 && alphaAt(rep, 80, 19) > 35 && alphaAt(rep, 149, 19) > 35);
     CHECK(alphaAt(rep, 10, 20) > 35 && alphaAt(rep, 85, 19) < 10 && alphaAt(rep, 80, 22) < 10);
-    // no accent fill with tick marks
+    // the value shows on the track with tick marks, too
     {
         int c[5];
         rgba(rep, 30, 9, c);
-        CHECK(c[3] >= 18 && c[2] - c[0] < 40);
+        CHECK(c[3] >= 235 && c[2] - c[0] > 100);
+        rgba(rep, 120, 9, c);
+        CHECK(c[3] >= 18 && c[3] <= 60 && c[2] - c[0] < 40);
     }
     // capsule knob is rounded, not pointed: row 17 below the 16pt knob is empty, row 9 is full width
     {

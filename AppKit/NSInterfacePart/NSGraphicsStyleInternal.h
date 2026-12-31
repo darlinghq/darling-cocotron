@@ -32,6 +32,7 @@ NS_STYLE_HIDDEN void NSAquaDrawToggleWith(NSAquaToggleDrawer drawer, unsigned va
 @interface NSButtonCell (NSGraphicsStyle)
 - (BOOL) _aquaBezelPressed;
 - (BOOL) _aquaBezelOn;
+- (BOOL) _pushBezelOn;
 - (NSColor *) _roundedButtonBezelColorInView: (NSView *) view;
 @end
 

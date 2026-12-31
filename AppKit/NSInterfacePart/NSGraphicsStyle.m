@@ -1782,6 +1782,8 @@ void NSAquaDrawToggleWith(NSAquaToggleDrawer drawer, unsigned variant, NSRect re
     NSRect body = NSMakeRect(NSMinX(rect), NSMinY(rect) + 1, NSWidth(rect), NSHeight(rect) - 1);
     CGFloat radius = MIN(4.5, NSHeight(body) / 4.5);
     CGFloat alpha = enabled ? 1 : 0.5;
+    // a button that is on looks like a pressed one
+    pressed = pressed || on;
     BOOL blue = pressed || (defaulted && enabled && active);
     BOOL dark = NSAquaDrawsDark();
     NSBezierPath *outline = [NSBezierPath bezierPathWithRoundedRect: NSInsetRect(body, 0.5, 0.5)

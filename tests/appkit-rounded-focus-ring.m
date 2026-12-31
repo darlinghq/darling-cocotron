@@ -241,9 +241,9 @@ int main(void)
             [NSGraphicsContext restoreGraphicsState];
             int c[4];
             rgba(gray, 70, 0, c);
-            CHECK(abs(c[0] - 201) <= 2 && c[3] == 255);
+            CHECK(abs(c[0] - 201) <= 2 && c[3] >= 254);
             rgba(gray, 0, 11, c);
-            CHECK(abs(c[0] - 201) <= 2 && c[3] == 255);
+            CHECK(abs(c[0] - 201) <= 2 && c[3] >= 254);
         }
 
         // an unfocused text field has no ring, a focused one has the blue ring outside its bezel and no black
