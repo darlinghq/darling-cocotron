@@ -2274,8 +2274,14 @@ static NSRect layerContextClipRect(NSView *self) {
 static __thread int layoutPhaseDepth, layoutPhaseSizedDepth;
 // Views currently inside their own -updateConstraints on this thread, innermost first. A stack
 // instead of an ivar keeps NSView's ivar layout unchanged.
-typedef struct UpdatingView { NSView *view; struct UpdatingView *outer; } UpdatingView;
+typedef struct UpdatingView { NSView *view; struct UpdatingView *outer; BOOL reachedNSView; } UpdatingView;
 static __thread UpdatingView *updatingViews;
+static BOOL isUpdatingConstraints(NSView *view) {
+    for (UpdatingView *u = updatingViews; u; u = u->outer)
+        if (u->view == view)
+            return YES;
+    return NO;
+}
 // View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
 // layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
 static __thread NSView *applyFrameNeedsLayoutView;
@@ -6276,8 +6282,13 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     NS_EXTRA(NSView, self)->_hasPreparedContentRect = YES;
 }
 
+// -needsUpdateConstraints stays YES until a subclass calls super (macOS 26.7.3).
+// Test: tests/appkit-view-update-constraints-flag.m
 - (void) updateConstraints {
     NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
+    for (UpdatingView *u = updatingViews; u; u = u->outer)
+        if (u->view == self)
+            u->reachedNSView = YES;
 }
 
 - (void) updateConstraintsForSubtreeIfNeeded {
@@ -6293,15 +6304,18 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     } @finally {
         [children release];
     }
-    if (NS_EXTRA(NSView, self)->_needsUpdateConstraints) {
-        NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
+    // The flag is still set inside -updateConstraints, where a pass over the same view must not start it again.
+    if (NS_EXTRA(NSView, self)->_needsUpdateConstraints && !isUpdatingConstraints(self)) {
         NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
-        UpdatingView entry = {self, updatingViews};
+        UpdatingView entry = {self, updatingViews, NO};
         updatingViews = &entry;
         @try {
             [self updateConstraints];
         } @finally {
             updatingViews = entry.outer;
+            // A subclass that does not call super (macOS raises an exception) is not asked again without end.
+            if (!entry.reachedNSView)
+                NS_EXTRA(NSView, self)->_needsUpdateConstraints = NO;
         }
     }
     // Here, so that fitting and the window fit read current constants too.
@@ -6352,7 +6366,8 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     } @finally {
         [children release];
     }
-    if (!NS_EXTRA(NSView, self)->_needsUpdateConstraints)
+    // The passes of a layout inside -updateConstraints cannot answer the update that is running.
+    if (!NS_EXTRA(NSView, self)->_needsUpdateConstraints || isUpdatingConstraints(self))
         return needs;
     uint64_t invalidatedAt = NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt;
     if (NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize && invalidatedAt > passStart &&
