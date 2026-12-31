@@ -101,6 +101,8 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // layer's own coordinates. A CALayerHost draws the hosted context's frame
 // instead, at that frame's size, where the hosted tree lies.
 - (id) _contentsForRendering: (CGRect *) rect;
+// -contents with a reference for the caller, for code that is not part of a frame. AppKit uses it too.
+- (id) _copyContents;
 // The rectangle, in the layer's own coordinates, that -display fills with content
 // and CARenderer draws it over. The default is the bounds. A shape layer is not
 // clipped to its bounds, so its extent is where its path lies.

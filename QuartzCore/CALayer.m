@@ -748,6 +748,15 @@ static BOOL valuesEqual(id a, id b) {
     return NS_EXTRA(CALayer, self)->_contents;
 }
 
+// Another thread may replace the contents at any time. What a frame reads stays until the frame has ended, so the caller
+// gets its reference inside one.
+- (id) _copyContents {
+    const uint64_t frame = CAFrameBegin();
+    id contents = [[self contents] retain];
+    CAFrameEnd(frame);
+    return contents;
+}
+
 #ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API): contents are images
 static BOOL isIOSurface(id value) {
     return value != nil && CFGetTypeID((CFTypeRef) value) == IOSurfaceGetTypeID();
@@ -1137,7 +1146,13 @@ static char CALayerModelLayerKey;
 
     [CATransaction begin];
     [CATransaction setDisableActions: YES];
-    CALayer *snapshot = [self _snapshotLayer];
+    CALayer *snapshot;
+    const uint64_t frame = CAFrameBegin(); // as in -presentationLayer
+    @try {
+        snapshot = [self _snapshotLayer];
+    } @finally {
+        CAFrameEnd(frame);
+    }
     // Its layers need the context for their textures.
     [snapshot _setContext: NS_EXTRA(CALayer, self)->_context];
     [CATransaction commit];
@@ -1182,6 +1197,16 @@ static char CALayerModelLayerKey;
     if (NS_EXTRA(CALayer, self)->_context == nil && ![self _hasAnyAnimations])
         return nil;
 
+    // What the copy is given stays alive while other threads set new values.
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        return [self _makePresentationLayer];
+    } @finally {
+        CAFrameEnd(frame);
+    }
+}
+
+- (instancetype) _makePresentationLayer {
     // It has these values before -initWithLayer: of a subclass runs, unlike other copies.
     CALayer *copy = [[self class] alloc];
     NSDictionary *values = _CALayerValues(self);
