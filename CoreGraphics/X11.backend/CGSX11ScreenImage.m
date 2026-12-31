@@ -56,6 +56,9 @@ typedef struct {
 	BOOL leftovers; // the pixmap can still have such pixels: the window is in no picture
 	BOOL answered; // the owner has drawn something since it was asked, not only the server the background
 	BOOL waited; // in vain
+	// A compositing window manager had the server keep its pixels before the reader did: they are what that one shows,
+	// so the window is in a picture as it is. Blanking it would lose what its owner does not draw again, such as OpenGL.
+	BOOL composited;
 } ReaderWindow;
 #endif
 
@@ -717,6 +720,15 @@ static BOOL hasPixmap(CGSX11ScreenReader *reader, Window window) {
 // then, because the screen shows it. A window that is hidden again has none, and starts over when it is shown.
 static void startOver(CGSX11ScreenReader *reader, ReaderWindow *window) {
 	XWindowAttributes attributes;
+	if (window->composited && CGSX11ScreenReaderIsComposited(reader)) {
+		if (window->damage != None) {
+			reader->destroyDamage(reader->display, window->damage);
+			reader->destroyRegion(reader->display, window->missing);
+			window->damage = window->missing = None;
+		}
+		window->leftovers = NO;
+		return;
+	}
 	if (!isViewable(reader->display, window->window, &attributes))
 		return;
 	if (window->damage == None)
@@ -797,9 +809,12 @@ static BOOL redirect(CGSX11ScreenReader *reader, Window id) {
 		.border = attributes.border_width, .blended = format->direct.alphaMask != 0 };
 	XRenderPictureAttributes inferiors = { .subwindow_mode = IncludeInferiors };
 	window->picture = reader->createPicture(display, id, format, CPSubwindowMode, &inferiors);
+	// A compositing window manager can leave a window that fills the screen to draw on the screen itself.
+	window->composited = CGSX11ScreenReaderIsComposited(reader) && hasPixmap(reader, id);
 	reader->redirectWindow(display, id, CompositeRedirectAutomatic);
 	if (hasPixmap(reader, id)) {
-		startOver(reader, window);
+		if (!window->composited)
+			startOver(reader, window);
 		return YES;
 	}
 	reader->freePicture(display, window->picture);

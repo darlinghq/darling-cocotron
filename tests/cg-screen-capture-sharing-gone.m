@@ -67,7 +67,9 @@ static int child(const char *role) {
                 window.sharingType = NSWindowSharingNone;
             window.level = NSScreenSaverWindowLevel;
             [window orderFrontRegardless];
-            run(0.06);
+            // The shared window stays longer: a 32-bit process can take more than 60 ms to get one onto a composited
+            // screen, and it is only there to show that pictures can have the window.
+            run(strcmp(role, "shared") == 0 ? 0.4 : 0.06);
             if (strcmp(role, "ended") == 0)
                 raise(SIGKILL);
             if (strcmp(role, "hidden") == 0)
