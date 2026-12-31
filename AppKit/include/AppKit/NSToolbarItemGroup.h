@@ -61,6 +61,14 @@ NS_ASSUME_NONNULL_BEGIN
                                   target: (nullable id) target
                                   action: (nullable SEL) action API_AVAILABLE(macos(10.15));
 
+// Makes a group with one subitem per title, taking the title and optional label at the same position.
++ (instancetype) groupWithItemIdentifier: (NSToolbarItemIdentifier) itemIdentifier
+                                  titles: (NSArray<NSString *> *) titles
+                           selectionMode: (NSToolbarItemGroupSelectionMode) selectionMode
+                                  labels: (nullable NSArray<NSString *> *) labels
+                                  target: (nullable id) target
+                                  action: (nullable SEL) action API_AVAILABLE(macos(10.15));
+
 @property(nonatomic) NSToolbarItemGroupSelectionMode selectionMode API_AVAILABLE(macos(10.15));
 // How the toolbar displays the group; stored only (a factory-made group is always shown as a segmented control). The
 // default is automatic.
@@ -72,7 +80,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSInteger selectedIndex API_AVAILABLE(macos(10.15));
 
 // A group made by a factory, with subitems, is shown by the toolbar as a segmented control, with a segment for each
-// subitem showing its image, or its label for a subitem without one; a click on a segment sets the selected index
+// subitem showing its image, else its title when non-empty, else its label; a click on a segment sets the selected index
 // and sends the group's action to its target. The control is the toolbar's own: the group's -view stays nil, and its
 // image, tag and enabled state are the item's own (a factory group's tag is always -1; disabling it dims the
 // control, not the subitems).
