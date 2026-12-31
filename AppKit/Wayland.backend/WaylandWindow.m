@@ -220,7 +220,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         [self setAlphaValue: [_delegate alphaValue]];
     if ([_delegate ignoresMouseEvents] != _ignoresMouse || [_delegate _takesMouseWhereDrawn] != _mouseWhereDrawn) {
         [self updateIgnoresMouse];
-        if (_surfaceCommitted)
+        // Another thread has asked the main thread for the commit (see -updateIgnoresMouse).
+        if (_surfaceCommitted && [NSThread isMainThread])
             [self commitSurface];
     } else if (![NSThread isMainThread]) {
         [self askMainThread: @selector(mouseCallOfOtherThread) pending: &_mouseCallPending];
@@ -1758,7 +1759,12 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (_isOpaque != value && _context != nil)
         _pendingDamageFull = YES;
     _isOpaque = value;
-    [self syncDelegateProperties];
+    // Whether the window takes the mouse only where it draws can change with this. Another thread must not commit the
+    // surface for it: that can fall between the main thread attaching a buffer and naming its acquire point.
+    if ([NSThread isMainThread])
+        [self syncDelegateProperties];
+    else
+        [self askMainThread: @selector(mouseCallOfOtherThread) pending: &_mouseCallPending];
 }
 
 - (void) setAlphaValue: (CGFloat) value {
