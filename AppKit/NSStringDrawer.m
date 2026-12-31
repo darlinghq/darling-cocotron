@@ -174,6 +174,28 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
     return changed;
 }
 
+// One line has the same size at any alignment. In the middle or at the right of the large container it would lose the
+// fraction of its width where CGFloat is a float, so it is measured at the left.
+// Test: appkit-centered-text-size.m
+static NSAttributedString *stringToMeasure(NSAttributedString *string) {
+    NSUInteger length = [string length];
+    if (length == 0)
+        return string;
+    NSRange range;
+    NSParagraphStyle *style = [string attribute: NSParagraphStyleAttributeName
+                                        atIndex: 0
+                          longestEffectiveRange: &range
+                                        inRange: NSMakeRange(0, length)];
+    if (range.length < length || ([style alignment] != NSCenterTextAlignment && [style alignment] != NSRightTextAlignment) ||
+        [[string string] rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]].location != NSNotFound)
+        return string;
+    NSMutableParagraphStyle *left = [[style mutableCopy] autorelease];
+    [left setAlignment: NSLeftTextAlignment];
+    NSMutableAttributedString *changed = [[string mutableCopy] autorelease];
+    [changed addAttribute: NSParagraphStyleAttributeName value: left range: NSMakeRange(0, length)];
+    return changed;
+}
+
 @implementation NSStringDrawer
 
 + (NSStringDrawer *) sharedStringDrawer {
@@ -345,8 +367,8 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
 - (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
                            inSize: (NSSize) maxSize
 {
-    if (maxSize.width == NSZeroSize.width &&
-        maxSize.height == NSZeroSize.height)
+    BOOL unlimited = maxSize.width == NSZeroSize.width && maxSize.height == NSZeroSize.height;
+    if (unlimited)
     {
         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
                              NSStringDrawerLargeDimension);
@@ -366,8 +388,9 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
     }
 
     [_textContainer setContainerSize: maxSize];
-    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: astring];
-    [_textStorage setAttributedString: astring];
+    NSAttributedString *measured = unlimited ? stringToMeasure(astring) : astring;
+    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: measured];
+    [_textStorage setAttributedString: measured];
     NSSize result = [_layoutManager usedRectForTextContainer: _textContainer].size;
 
     NSStringDrawer_CacheItem* realCacheKey = [[NSStringDrawer_CacheItem alloc]
