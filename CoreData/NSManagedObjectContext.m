@@ -2251,17 +2251,17 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     for (NSAtomicStore *store in found != nil ? [NSArray array] : affectedStores) {
         NSArray *nodes;
 
-        // A copy: a save of another queue changes the set. The nodes of a SQLite store do not change: a save reads
-        // new ones, so these are the store as it was at one moment.
+        // Saves of other contexts wait, so that the rows are read as the store is at one moment.
         @synchronized (store) {
-            nodes = [[store cacheNodes] allObjects];
-        }
+        nodes = [[store cacheNodes] allObjects];
 
         NSUInteger count = [nodes count];
 
         for (NSUInteger start = 0; start < count; start += 1024) {
             NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
 
+            [(NSSQLitePersistentStore *) store
+                    _loadNodes: [nodes subarrayWithRange: NSMakeRange(start, MIN((NSUInteger) 1024, count - start))]];
             for (NSUInteger i = start; i < count && i < start + 1024; i++) {
                 NSAtomicStoreCacheNode *node = [nodes objectAtIndex: i];
                 NSManagedObjectID *objectID = [node objectID];
@@ -2280,6 +2280,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                 [row release];
             }
             [pool drain];
+        }
         }
     }
 
