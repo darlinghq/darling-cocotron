@@ -125,6 +125,12 @@ __attribute__((visibility("hidden")))
     return YES;
 }
 
+// UIFoundation's typesetter asks. A drawn string's last line needs no room for the spacing after it: it is drawn into a
+// container as tall as the lines that are kept (macOS 26.7.3; test: appkit-draw-trailing-spacing.m).
+- (BOOL) _paragraphSpacingAfterLastLineFits {
+    return YES;
+}
+
 // UIFoundation's typesetter asks. As on macOS 26.7.3 (black-box), a drawn string with natural alignment is at the left also
 // when its paragraph style says right to left.
 - (BOOL) _naturalAlignmentIsLeft {
@@ -594,6 +600,13 @@ static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
         // macOS 26.7.3). What is wider without it stays as wide.
         // Test: appkit-string-wrapped-trailing-space.m
         NSUInteger end = NSMaxRange(chars);
+        // A used rect ends with the container: what the line would take without it is measured by itself.
+        if (maxSize.width > 0 && end > chars.location &&
+            (lineWidth >= maxSize.width - 0.01 || [spaces characterIsMember: [plain characterAtIndex: end - 1]])) {
+            CGFloat natural = [self sizeOfAttributedString: [astring attributedSubstringFromRange: chars]
+                                                    inSize: NSZeroSize].width;
+            lineWidth = MAX(lineWidth, natural);
+        }
         if (maxSize.width > 0 && lineWidth > maxSize.width && end > chars.location &&
             [spaces characterIsMember: [plain characterAtIndex: end - 1]]) {
             while (end > chars.location && [spaces characterIsMember: [plain characterAtIndex: end - 1]])
