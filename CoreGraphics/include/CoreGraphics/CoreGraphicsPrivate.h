@@ -650,6 +650,17 @@ COREGRAPHICS_EXPORT void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID di
 // screen's size. kCGErrorIllegalArgument without a screen window on the display, kCGErrorRangeCheck for a scale out of range or
 // one at which the screen is larger than the display.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
+// The same with a scale of its own in each direction, for a screen whose pixels were not square: each pixel is a rectangle of
+// across by down pixels of the window.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t across, uint32_t down);
+// The layer above makes the rows that the screen window shows, for a screen whose hardware showed its memory in another way than
+// through one palette (a palette or a pixel size of its own for each line). The converter gets the row y of the block, as it was when
+// it was compared, and fills in count pixels (in memory blue, green, red and an alpha of 0xFF), which is the width of the screen times
+// its scale across. It is called on the thread of the main run loop, for each row that changed, and must not call back into this
+// framework. A change of what it looks at besides the row (its palettes) needs this call again, with the same converter: the screen is
+// then shown again as a whole. NULL removes it. kCGErrorNoneAvailable for a program without a live block.
+typedef void (*CGSFramebufferRowConverter)(void *info, const void *row, uint32_t y, uint32_t *pixels, uint32_t count);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferRowConverter(CGDirectDisplayID display, CGSFramebufferRowConverter converter, void *info);
 
 // Gives this process a display of its own size, as a screen smaller than the real one: the active displays are that display alone,
 // of `size` points at (0, 0) of the global space, with one mode of that size, a framebuffer block (CGDisplayBaseAddress, whatever SDK

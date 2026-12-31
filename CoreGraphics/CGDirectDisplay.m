@@ -104,13 +104,18 @@ __attribute__((visibility("default"))) uint32_t _CGSDisplayFramebufferGeneration
 // that of the display itself. The screen can be shown at an integer scale (_CGSDisplaySetScreenWindowScale): each of its
 // pixels is then a square of scale by scale pixels of the window (nearest neighbour), and the pointer's position in the
 // window is divided by the scale; the display, its framebuffer and the pointer keep the screen's own size and coordinates.
+// The scales across and down can differ (_CGSDisplaySetScreenWindowScales), for a screen whose pixels were not square.
+typedef struct {
+    unsigned across, down;
+} CGSScreenScale;
+
 static pthread_mutex_t gScreenWindowLock = PTHREAD_MUTEX_INITIALIZER;
 static CGSWindow *gScreenWindow;            // retained; nil while the displays are the window system's
 static CGDirectDisplayID gScreenDisplay;
 static CGSize gScreenSize;
-static unsigned gScreenScale = 1;
+static CGSScreenScale gScreenScale = {1, 1};
 
-static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, unsigned *scale);
+static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, CGSScreenScale *scale);
 
 // The logical screen (_CGSDisplaySetLogicalSize): a screen of the process that is not a window of its own. The display is
 // of the size given at (0, 0) of the global space of the process, and the windows of the process stay windows of the
@@ -139,7 +144,7 @@ static CGSWindow *copyScreenWindow(CGDirectDisplayID *display, CGSize *size) {
     return copyScreenWindowScaled(display, size, NULL);
 }
 
-static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, unsigned *scale) {
+static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, CGSScreenScale *scale) {
     pthread_mutex_lock(&gScreenWindowLock);
     if (scale != NULL)
         *scale = gScreenScale;
@@ -192,10 +197,10 @@ static NSArray<CGSScreen *> *activeScreens(BOOL *connected) {
 
 // The top left of the screen window's content in the window system's global space and the scale it shows the screen at, or NO
 // when there is no screen window.
-static BOOL screenWindowOrigin(CGPoint *origin, unsigned *scale) {
+static BOOL screenWindowOrigin(CGPoint *origin, CGSScreenScale *scale) {
     CGSWindow *window = copyScreenWindowScaled(NULL, NULL, scale);
     if (window == nil && copyLogicalScreen(NULL, NULL, origin)) {
-        *scale = 1;
+        *scale = (CGSScreenScale) {1, 1};
         return YES;
     }
     CGRect frame;
@@ -210,20 +215,20 @@ static BOOL screenWindowOrigin(CGPoint *origin, unsigned *scale) {
 // screen window's content while there is one). NO, and the point as it is, when there is no screen window.
 __attribute__((visibility("hidden"))) BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint *point) {
     CGPoint origin;
-    unsigned scale;
+    CGSScreenScale scale;
     *point = global;
     if (!screenWindowOrigin(&origin, &scale))
         return NO;
-    *point = CGPointMake(floor((global.x - origin.x) / scale), floor((global.y - origin.y) / scale));
+    *point = CGPointMake(floor((global.x - origin.x) / scale.across), floor((global.y - origin.y) / scale.down));
     return YES;
 }
 
 static CGPoint globalFromScreenWindowPoint(CGPoint point) {
     CGPoint origin;
-    unsigned scale;
+    CGSScreenScale scale;
     if (!screenWindowOrigin(&origin, &scale))
         return point;
-    return CGPointMake(point.x * scale + origin.x, point.y * scale + origin.y);
+    return CGPointMake(point.x * scale.across + origin.x, point.y * scale.down + origin.y);
 }
 
 static void framebufferScreenWindowChanged(CGDirectDisplayID display);
@@ -268,7 +273,7 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
     gScreenWindow = window;
     gScreenDisplay = display;
     gScreenSize = size;
-    gScreenScale = 1;
+    gScreenScale = (CGSScreenScale) {1, 1};
     pthread_mutex_unlock(&gScreenWindowLock);
     [old release];
     // A screen as large as the display is the display: the window covers it, without a frame of the window system.
@@ -286,7 +291,11 @@ void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID display, boolean_t sho
 }
 
 CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale) {
-    if (scale < 1 || scale > 8)
+    return _CGSDisplaySetScreenWindowScales(display, scale, scale);
+}
+
+CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t across, uint32_t down) {
+    if (across < 1 || across > 8 || down < 1 || down > 8)
         return kCGErrorRangeCheck;
     BOOL connected;
     NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
@@ -299,14 +308,14 @@ CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scal
         return kCGErrorIllegalArgument;
     }
     CGSize available = [real bounds].size;
-    if (size.width * scale > available.width || size.height * scale > available.height) {
+    if (size.width * across > available.width || size.height * down > available.height) {
         [window release];
         return kCGErrorRangeCheck;
     }
     pthread_mutex_lock(&gScreenWindowLock);
-    gScreenScale = scale;
+    gScreenScale = (CGSScreenScale) {across, down};
     pthread_mutex_unlock(&gScreenWindowLock);
-    if (size.width * scale == available.width && size.height * scale == available.height)
+    if (size.width * across == available.width && size.height * down == available.height)
         [window setToplevelFullscreen: YES force: YES];
     [window release];
     framebufferScreenWindowChanged(display);
@@ -2041,6 +2050,9 @@ typedef struct {
     uint64_t shownWrites;
     uint64_t reportedWrites;
     unsigned modeWidth, modeHeight; // the size of the display that the last frame saw
+    CGSFramebufferRowConverter converter; // makes the rows shown in the screen window (_CGSDisplaySetFramebufferRowConverter)
+    void *converterInfo;
+    NSMutableData *expanded; // the picture for the screen window when its rows are not those of backing at one scale
 } DisplayFramebuffer;
 
 static DisplayFramebuffer gFramebuffers[16];
@@ -2469,6 +2481,53 @@ CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32
     return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
 }
 
+CGError _CGSDisplaySetFramebufferRowConverter(CGDirectDisplayID display, CGSFramebufferRowConverter converter, void *info) {
+    if (!framebufferIsLive())
+        return kCGErrorNoneAvailable;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, YES);
+    if (entry != NULL) {
+        entry->converter = converter;
+        entry->converterInfo = info;
+        entry->repaint = YES;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    _CGSDisplayFramebufferTouched();
+    return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
+}
+
+// With the lock held: the rows from top to bottom (exclusive) of the block, as the screen window shows them, in the picture that has
+// each pixel of the screen scale.across times across and scale.down times down. The rows come from the converter of the layer above
+// when there is one, else from the backing. NO without memory.
+static BOOL framebufferExpand(DisplayFramebuffer *entry, unsigned width, unsigned height, CGSScreenScale scale, unsigned top,
+                              unsigned bottom) {
+    size_t across = (size_t) width * scale.across, length = across * 4 * height * scale.down;
+    BOOL fresh = [entry->expanded length] != length;
+    if (fresh) {
+        [entry->expanded release];
+        entry->expanded = [[NSMutableData alloc] initWithLength: length];
+        top = 0;
+        bottom = height;
+    }
+    uint32_t *picture = [entry->expanded mutableBytes];
+    if (picture == NULL)
+        return NO;
+    const uint32_t *backing = [entry->backing bytes];
+    for (unsigned y = top; y < bottom; y++) {
+        uint32_t *row = picture + (size_t) y * scale.down * across;
+        if (entry->converter != NULL) {
+            entry->converter(entry->converterInfo, entry->shadow + (size_t) y * entry->shownRowBytes, y, row, (uint32_t) across);
+        } else {
+            const uint32_t *from = backing + (size_t) y * width;
+            for (size_t x = 0; x < across; x++)
+                row[x] = from[x / scale.across];
+        }
+        for (unsigned k = 1; k < scale.down; k++)
+            memcpy(row + k * across, row, across * 4);
+    }
+    return YES;
+}
+
 // With the lock held: the palette of an 8-bit block that has none yet is the standard 8-bit table of the Macs of that time.
 static void framebufferDefaultPalette(DisplayFramebuffer *entry) {
     if (entry->paletteSet)
@@ -2831,7 +2890,7 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
         if (last > right) right = last;
     }
     entry->repaint = NO;
-    unsigned scale = 1;
+    CGSScreenScale scale = {1, 1};
     CGSWindow *screenWindow = copyScreenWindowScaled(NULL, NULL, &scale);
     if (screenWindow != nil) {
         // The screen in a window (see _CGSDisplaySetScreenWindow) is one retained surface: only what changed is copied into the
@@ -2842,16 +2901,36 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
         entry->window = nil;
         entry->windowShown = NO;
         NSMutableData *pixels = bottom > top && right > left ? [entry->backing retain] : nil;
+        CGRect changed = CGRectMake(left, top, right - left, bottom - top);
+        unsigned shownWidth = width, shownHeight = height, shownScale = scale.across;
+        if (pixels != nil && (scale.across != scale.down || entry->converter != NULL)) {
+            // The rows of the converter depend on more than the pixels that changed, so all of a changed row is drawn again.
+            if (!framebufferExpand(entry, width, height, scale, top, bottom)) {
+                entry->repaint = YES;
+                pthread_mutex_unlock(&gFramebufferLock);
+                [pixels release];
+                [screenWindow release];
+                [own release];
+                [pool release];
+                return NO;
+            }
+            [pixels release];
+            pixels = [entry->expanded retain];
+            shownWidth = width * scale.across;
+            shownHeight = height * scale.down;
+            shownScale = 1;
+            changed = CGRectMake(0, top * scale.down, shownWidth, (bottom - top) * scale.down);
+        }
         pthread_mutex_unlock(&gFramebufferLock);
         if (own != nil) {
             [own orderWindow: kCGSOrderOut relativeTo: nil];
             [own release];
         }
         if (pixels != nil && [screenWindow drawPixels: [pixels bytes]
-                                                width: width
-                                               height: height
-                                                scale: scale
-                                              changed: CGRectMake(left, top, right - left, bottom - top)] != kCGErrorSuccess) {
+                                                width: shownWidth
+                                               height: shownHeight
+                                                scale: shownScale
+                                              changed: changed] != kCGErrorSuccess) {
             // Not drawn: the next pass gives the window all of it
             pthread_mutex_lock(&gFramebufferLock);
             entry = framebufferEntry(display, NO);
