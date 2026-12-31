@@ -6,14 +6,18 @@
 // it has asked the user. Driven by cg-event-post-portal/run.py, which stands in for the portal. Modes:
 //   preflight 0|1  only asks whether posting is possible
 //   other          posts while no window of this process is there, and exits with a key and a button held
+//   order          posts capitals in each way there is, and a click after them, while no window of this process is there
+//   fast           posts small letters, which takes no time to speak of
 //   points X Y...  posts a movement of the pointer to each of these places, a click and a scroll event at the first
 //                  one, and a scroll event that names no place
 //   many           posts thousands of movements to the window of another program: the memory in use does not grow
 //   window         that other program, which waits for a click
+//   warp 0|1       warps the pointer without and with the permission, over no window of this process and over one
 //   user           clicks in the window of another program, opens a window there, and the user clicks at the same place
 //   mouse          posts to a window of its own, allowed: each mouse event is seen once, as the keys are in "own"
 //   own            posts to a window of its own, allowed: each key is seen once at the event tap and in the application
 //   late           the same with many keys, read more than two seconds later
+//   strings        posts strings to a window of its own, allowed: each comes once, down and up in turn
 //   picky          posts to a window of its own, and the desktop does not take the second of the two keys
 //   ended          posts to a window of its own before the answer, and after the session was refused, has ended, or does not
 //                  have the keyboard
@@ -35,12 +39,23 @@ static int failures;
 enum { kKeyA = 0, kKeyS = 1, kKeyCommand = 55, kKeyShift = 56, kUserData = 0x5151 };
 
 static int tapped[32], arrived[32], marked;
-static char characters[64];
+static char characters[64], order[64];
 static CGFloat scrolledX, scrolledY;
 
 static void key(CGKeyCode code, bool down, CGEventFlags flags) {
 	CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
 	CGEventSetFlags(event, flags);
+	CGEventSetIntegerValueField(event, kCGEventSourceUserData, kUserData);
+	CGEventPost(kCGHIDEventTap, event);
+	CFRelease(event);
+}
+
+static void string(CGKeyCode code, bool down, NSString *text, CGEventFlags flags) {
+	UniChar buffer[32];
+	[text getCharacters: buffer range: NSMakeRange(0, text.length)];
+	CGEventRef event = CGEventCreateKeyboardEvent(NULL, code, down);
+	CGEventSetFlags(event, flags);
+	CGEventKeyboardSetUnicodeString(event, text.length, buffer);
 	CGEventSetIntegerValueField(event, kCGEventSourceUserData, kUserData);
 	CGEventPost(kCGHIDEventTap, event);
 	CFRelease(event);
@@ -82,6 +97,8 @@ static void run(NSTimeInterval seconds) {
 				arrived[event.type]++;
 			if (event.CGEvent != NULL && CGEventGetIntegerValueField(event.CGEvent, kCGEventSourceUserData) == kUserData)
 				marked++;
+			if (event.type == NSEventTypeKeyDown || event.type == NSEventTypeKeyUp)
+				strlcat(order, event.type == NSEventTypeKeyDown ? "d" : "u", sizeof(order));
 			if (event.type == NSEventTypeKeyDown)
 				strlcat(characters, event.characters.UTF8String, sizeof(characters));
 			if (event.type == NSEventTypeScrollWheel) {
@@ -99,7 +116,7 @@ static void run(NSTimeInterval seconds) {
 static void forget(void) {
 	memset(tapped, 0, sizeof(tapped));
 	memset(arrived, 0, sizeof(arrived));
-	characters[0] = '\0';
+	characters[0] = order[0] = '\0';
 	marked = 0;
 }
 
@@ -187,6 +204,16 @@ static bool closeOther(pid_t child) {
 	return waitpid(child, &status, 0) == child && status == 0;
 }
 
+static bool pointerIsAt(CGFloat x, CGFloat y) {
+	CGEventRef event = CGEventCreate(NULL);
+	CGPoint location = CGEventGetLocation(event);
+	CFRelease(event);
+	bool there = fabs(location.x - x) <= 1 && fabs(location.y - y) <= 1;
+	if (!there)
+		printf("the pointer is at %g, %g and not at %g, %g\n", location.x, location.y, x, y);
+	return there;
+}
+
 static int compare(const void *a, const void *b) {
 	return *(const double *) a < *(const double *) b ? -1 : 1;
 }
@@ -236,6 +263,13 @@ int main(int argc, char **argv) {
 		key(kKeyS, false, kCGEventFlagMaskCommand);
 		key(kKeyCommand, false, 0);
 		CHECK(CGPreflightPostEventAccess());
+		string(kKeyA, true, @"Q\u00e9\u6f22\U0001f600\r", 0);
+		string(kKeyA, false, @"Q\u00e9\u6f22\U0001f600\r", 0);
+		// What the keys type by themselves, as in an event that is posted again.
+		string(kKeyA, true, @"a", 0);
+		string(kKeyA, false, @"a", 0);
+		string(kKeyS, true, @"s", kCGEventFlagMaskCommand);
+		string(kKeyS, false, @"s", kCGEventFlagMaskCommand);
 		mouse(kCGEventMouseMoved, 200, 100, 0);
 		mouse(kCGEventLeftMouseDown, 210.5, 110, 0);
 		mouse(kCGEventLeftMouseDragged, 220, 120, 0);
@@ -250,6 +284,29 @@ int main(int argc, char **argv) {
 		CHECK(CGPreflightPostEventAccess());
 		mouse(kCGEventLeftMouseDown, 30, 40, 0);
 		key(kKeyShift, true, kCGEventFlagMaskShift);
+	} else if (strcmp(mode, "order") == 0) {
+		CHECK(CGRequestPostEventAccess());
+		sleep(2);
+		stroke(0);
+		stroke(kCGEventFlagMaskShift);
+		stroke(0);
+		key(kKeyShift, true, kCGEventFlagMaskShift);
+		stroke(kCGEventFlagMaskShift);
+		key(kKeyShift, false, 0);
+		string(kKeyA, true, @"qRsT", 0);
+		string(kKeyA, false, @"qRsT", 0);
+		stroke(0);
+		mouse(kCGEventLeftMouseDown, 200, 100, 0);
+		mouse(kCGEventLeftMouseUp, 200, 100, 0);
+	} else if (strcmp(mode, "fast") == 0) {
+		CHECK(CGRequestPostEventAccess());
+		sleep(2);
+		uint64_t start = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+		for (int i = 0; i < 100; i++)
+			stroke(0);
+		for (int i = 0; i < 100; i++)
+			string(kKeyA, true, @"q", 0);
+		CHECK(clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - start < 2000000000);
 	} else if (strcmp(mode, "points") == 0) {
 		CHECK(CGRequestPostEventAccess());
 		sleep(2);
@@ -308,6 +365,40 @@ int main(int argc, char **argv) {
 		CHECK(tapped[kCGEventMouseMoved] == 2 && arrived[kCGEventMouseMoved] == 2);
 		CHECK(marked == 0);
 		CHECK(closeOther(other));
+	} else if (strcmp(mode, "warp") == 0) {
+		CHECK(CGWarpMouseCursorPosition(CGPointMake(300, 200)) != kCGErrorSuccess);
+		if (argc > 2 && argv[2][0] == '1') {
+			CHECK(CGRequestPostEventAccess());
+			sleep(2);
+			CHECK(CGWarpMouseCursorPosition(CGPointMake(300, 200)) == kCGErrorSuccess);
+			CHECK(pointerIsAt(300, 200));
+			mouse(kCGEventLeftMouseDown, 300, 200, 0);
+			mouse(kCGEventLeftMouseUp, 300, 200, 0);
+			// The user may have moved the pointer since: an event with a place goes there.
+			scroll(kCGScrollEventUnitLine, 1, 0, 300, 200);
+			// The main thread waits for the one that warps.
+			dispatch_semaphore_t warped = dispatch_semaphore_create(0);
+			dispatch_async(dispatch_get_global_queue(0, 0), ^{
+				CHECK(CGWarpMouseCursorPosition(CGPointMake(310, 210)) == kCGErrorSuccess);
+				CHECK(pointerIsAt(310, 210));
+				dispatch_semaphore_signal(warped);
+			});
+			CHECK(dispatch_semaphore_wait(warped, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0);
+			openWindow();
+			mouse(kCGEventMouseMoved, 200, 500, 0);
+			run(0.5);
+			CHECK(pointerIsAt(200, 500));
+			// In the window it is the program's own warp, and out of it right after that the desktop's again.
+			CHECK(CGWarpMouseCursorPosition(CGPointMake(220, 520)) == kCGErrorSuccess);
+			CHECK(pointerIsAt(220, 520));
+			CHECK(CGWarpMouseCursorPosition(CGPointMake(600, 300)) == kCGErrorSuccess);
+			CHECK(pointerIsAt(600, 300));
+			run(0.5);
+			CHECK(pointerIsAt(600, 300));
+			mouse(kCGEventMouseMoved, 210, 510, 0);
+			run(0.5);
+			CHECK(pointerIsAt(210, 510));
+		}
 	} else if (strcmp(mode, "mouse") == 0) {
 		openWindow();
 		CHECK(CGRequestPostEventAccess());
@@ -348,6 +439,33 @@ int main(int argc, char **argv) {
 		stroke(0);
 		run(1);
 		expect("the main thread", 1, 1, 0, "a");
+	} else if (strcmp(mode, "strings") == 0) {
+		openWindow();
+		CHECK(CGRequestPostEventAccess());
+		run(2);
+		forget();
+		dispatch_async(dispatch_get_global_queue(0, 0), ^{
+			for (int i = 0; i < 2; i++) {
+				string(kKeyA, true, @";", 0);
+				string(kKeyA, false, @";", 0);
+			}
+			string(kKeyA, true, @"q;", 0);
+			// Late enough for all of it to be back.
+			usleep(300000);
+			string(kKeyA, false, @"q;", 0);
+			stroke(0);
+		});
+		run(2);
+		CHECK(strcmp(order, "dudududu") == 0);
+		expect("strings", 4, 4, 0, ";;q;a");
+		// Nothing is read while these are posted.
+		for (int i = 0; i < 10; i++) {
+			string(kKeyA, true, @"q", 0);
+			string(kKeyA, false, @"q", 0);
+		}
+		run(1);
+		CHECK(strcmp(order, "dudududududududududu") == 0);
+		expect("many strings", 10, 10, 0, "qqqqqqqqqq");
 	} else if (strcmp(mode, "picky") == 0) {
 		openWindow();
 		CHECK(CGRequestPostEventAccess());
@@ -380,6 +498,10 @@ int main(int argc, char **argv) {
 		expect("the first after it", 1, 1, 0, "a");
 		CHECK(!CGPreflightPostEventAccess());
 		CHECK(!CGRequestPostEventAccess());
+		string(kKeyA, true, @"q;", 0);
+		string(kKeyA, false, @"q;", 0);
+		run(1);
+		expect("a string", 1, 1, 0, "q;");
 		mouse(kCGEventLeftMouseDown, 200, 500, 0);
 		mouse(kCGEventLeftMouseUp, 200, 500, 0);
 		run(1);

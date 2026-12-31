@@ -66,7 +66,7 @@ static NSArray *images(NSUInteger count) {
 
 @implementation GroupDelegate
 - (NSArray *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar {
-    return [NSArray arrayWithObjects: @"one", @"any", @"momentary", @"labelled", @"empty", @"plain", @"mine", nil];
+    return [NSArray arrayWithObjects: @"one", @"any", @"momentary", @"labelled", @"titled", @"empty", @"plain", @"mine", nil];
 }
 - (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar {
     return [self toolbarAllowedItemIdentifiers: toolbar];
@@ -86,6 +86,13 @@ static NSArray *images(NSUInteger count) {
     else if ([identifier isEqual: @"labelled"]) {
         labels = [NSArray arrayWithObjects: @"One", @"Two", nil];
         count = 2;
+    } else if ([identifier isEqual: @"titled"]) {
+        return [NSToolbarItemGroup groupWithItemIdentifier: identifier
+                                                    titles: [NSArray arrayWithObjects: @"First", @"Second", nil]
+                                             selectionMode: NSToolbarItemGroupSelectionModeSelectOne
+                                                    labels: [NSArray arrayWithObjects: @"LabelOne", nil]
+                                                    target: receiver
+                                                    action: @selector(groupAction:)];
     } else if ([identifier isEqual: @"empty"])
         count = 0;
     else if ([identifier isEqual: @"plain"]) {
@@ -219,6 +226,27 @@ int main(void) {
         [labelled setSubitems: [NSArray arrayWithObjects: bare, [[labelled subitems] objectAtIndex: 1], nil]];
         expect([[controlOf(labelled) labelForSegment: 0] isEqualToString: @"Bare"], "a subitem without an image shows its label");
         expect([controlOf(labelled) imageForSegment: 1] != nil, "a subitem with an image shows it");
+
+        // a group made with the titles: factory shows each subitem's title on its segment
+        NSToolbarItemGroup *titled = (NSToolbarItemGroup *) itemNamed(toolbar, @"titled");
+        NSSegmentedControl *titledControl = controlOf(titled);
+        expect(titledControl != nil && [titledControl segmentCount] == 2, "a titles group shows one segment per title");
+        expect([[titledControl labelForSegment: 0] isEqualToString: @"First"],
+               "a titled subitem shows its title rather than its label");
+        expect([[titledControl labelForSegment: 1] isEqualToString: @"Second"],
+               "a titled subitem without a label shows its title");
+        NSToolbarItem *imgAndTitle = [[[NSToolbarItem alloc] initWithItemIdentifier: @"it"] autorelease];
+        [imgAndTitle setImage: image()];
+        [imgAndTitle setTitle: @"IgnoredTitle"];
+        NSToolbarItem *emptyTitle = [[[NSToolbarItem alloc] initWithItemIdentifier: @"et"] autorelease];
+        [emptyTitle setTitle: @""];
+        [emptyTitle setLabel: @"FallbackLabel"];
+        [titled setSubitems: [NSArray arrayWithObjects: imgAndTitle, emptyTitle, nil]];
+        titledControl = controlOf(titled);
+        expect([titledControl imageForSegment: 0] != nil,
+               "a subitem with both image and title shows its image");
+        expect([[titledControl labelForSegment: 1] isEqualToString: @"FallbackLabel"],
+               "a subitem with empty title falls back to its label");
 
         // a group without subitems, a plain group and an application's view
         NSToolbarItemGroup *empty = (NSToolbarItemGroup *) itemNamed(toolbar, @"empty");

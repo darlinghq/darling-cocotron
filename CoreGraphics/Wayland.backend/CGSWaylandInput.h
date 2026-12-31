@@ -36,13 +36,23 @@ extern BOOL CGSWaylandInputAvailable(void);
 extern void CGSWaylandInputRequest(NSArray<CGSScreen *> *screens);
 // Gives the event to the desktop. NO: it was not taken, also while the user has not answered yet; the first event
 // that could be taken opens the dialog. `echo`: a window of this process has the keyboard, so a key comes back.
-// `placed`: the event says where it is to happen. If that place is not certain to be found, it is not taken.
-extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL placed, BOOL echo);
+// An event that was given a place that is not certain to be found is not taken.
+extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL echo);
 
-// Whether a key of wl_keyboard (an evdev code) is the return of one that was posted. `posted` gets the event, owned
-// by the caller, or NULL for a key that was only pressed for its modifier. `milliseconds` is the time that
-// wl_keyboard gave.
-extern BOOL CGSWaylandInputTakeEcho(uint32_t key, BOOL pressed, uint32_t milliseconds, CGEventRef *posted);
+// Whether the user has given the pointer to this process. Never opens the dialog, and does not wait for the portal.
+extern BOOL CGSWaylandInputHasPointer(void);
+// Moves the pointer without an event of the program. NO: it was not taken. Never opens the dialog.
+extern BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens);
+// Where the desktop took the last movement to and when that was, of the clock below.
+extern BOOL CGSWaylandInputGetLastMotion(CGPoint *location, uint64_t *time);
+// When something happened that wl_pointer or wl_keyboard gives this time, in nanoseconds of CLOCK_UPTIME_RAW.
+extern uint64_t CGSWaylandInputTimeOfEvent(uint32_t milliseconds);
+
+// Whether a key of wl_keyboard (an evdev code, and the keysym it gives) is the return of one that was posted. `posted`
+// gets the event, owned by the caller, or NULL for a key that was only pressed for its modifier or for a string.
+// `milliseconds` is the time that wl_keyboard gave.
+extern BOOL CGSWaylandInputTakeEcho(uint32_t key, uint32_t keysym, BOOL pressed, uint32_t milliseconds,
+                                    CGEventRef *posted);
 // The keyboard has left the windows of this process: no key comes back any more.
 extern void CGSWaylandInputForgetKeyEchoes(void);
 // The same for the mouse or scroll event that was made of what wl_pointer said. It has to be where one was posted.

@@ -197,6 +197,7 @@ struct X11WatchedWindow;
 -(void) _readWatchEventsInto:(NSMutableArray<NSNumber*>*)notifications;
 -(void) _postWatchNotifications;
 -(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result;
+-(BOOL) _foreignWindowIgnoresMouse:(NSInteger) number;
 // The toplevel windows of the UI layer.
 -(NSArray<CGSWindowX11*>*) _toplevelWindows;
 // The toplevel window that has this X window, nil when none.

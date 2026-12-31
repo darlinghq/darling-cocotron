@@ -291,4 +291,20 @@ static int compareForeignWindows(const void* a, const void* b)
 	free(found);
 }
 
+-(BOOL) sharedWindowIgnoresMouse:(CGSWindowID)windowID
+{
+	int descriptor;
+	CGSSharedWindowList* list = _CGSSharedWindowList(&descriptor);
+
+	for (int i = 0; list != NULL && i < kCGSSharedWindowCount; i++)
+	{
+		if (__atomic_load_n(&list->windowIDs[i], __ATOMIC_ACQUIRE) != windowID)
+			continue;
+		CGSSharedWindow entry;
+		readEntry(&list->windows[i], &entry);
+		return entry.layout == kCGSSharedWindowLayout && entry.listing.ignoresMouse != 0;
+	}
+	return NO;
+}
+
 @end

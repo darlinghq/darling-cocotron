@@ -6,7 +6,7 @@
  * bounding region, which needs no compositor: what is outside the region is not part of the window and
  * shows what is behind it.
  *
- * X11RoundedCornerInset gives the number of pixels cut from the left edge (and, mirrored, from the right
+ * CGSRoundedCornerInset gives the number of pixels cut from the left edge (and, mirrored, from the right
  * edge) of a row of the corner, counted from the top or bottom edge of the window.
  *
  * Only Xlib and Xext, so tests/x11-rounded-shape.c can drive it against Xvfb. */
@@ -15,20 +15,9 @@
 
 #include <X11/Xlib.h>
 #include <X11/extensions/shape.h>
-#include <math.h>
 #include <stdbool.h>
 #include <stdlib.h>
-
-/* Pixels of row `row` (0 is the outermost row) cut away by a corner of the given radius: the row's
- * centre is compared with a circle through the corner's inner edges. */
-static inline int X11RoundedCornerInset(int radius, int row) {
-    if (radius <= 0 || row < 0 || row >= radius)
-        return 0;
-    double dy = radius - (row + 0.5);
-    double dx = sqrt((double) radius * radius - dy * dy);
-    int inset = (int) ceil(radius - dx);
-    return inset < 0 ? 0 : inset;
-}
+#include "../include/CoreGraphics/CGSRoundedCorner.h"
 
 /* Cuts the corners of the window's bounding region; a radius of 0 restores the whole rectangle. Returns
  * whether the request could be made (the server has SHAPE). */
@@ -46,12 +35,12 @@ static inline bool X11WindowSetRoundedCorners(Display *display, Window window, i
         return false;
     int count = 0;
     for (int row = 0; row < radius; row++) {
-        int inset = X11RoundedCornerInset(radius, row);
+        int inset = CGSRoundedCornerInset(radius, row);
         rectangles[count++] = (XRectangle){(short) inset, (short) row, (unsigned short) (width - 2 * inset), 1};
     }
     rectangles[count++] = (XRectangle){0, (short) radius, (unsigned short) width, (unsigned short) (height - 2 * radius)};
     for (int row = radius - 1; row >= 0; row--) {
-        int inset = X11RoundedCornerInset(radius, row);
+        int inset = CGSRoundedCornerInset(radius, row);
         rectangles[count++] = (XRectangle){(short) inset, (short) (height - 1 - row),
                                            (unsigned short) (width - 2 * inset), 1};
     }

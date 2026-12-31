@@ -1909,6 +1909,8 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
     initDisplayState();
     @synchronized(gDisplayStateLock) {
         [stateForDisplay(display) setObject: [NSNumber numberWithBool: YES] forKey: @"captured"];
+        // The frameworks take the menu bar off the display on the next pass of the main run loop
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     return kCGErrorSuccess;
 }
@@ -1929,6 +1931,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
         NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: display]];
         known = [state objectForKey: @"captured"] != nil || [state objectForKey: @"original"] != nil;
         [state removeObjectForKey: @"captured"];
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     if (!known)
         return kCGErrorIllegalArgument;
@@ -1960,6 +1963,7 @@ CGError CGReleaseAllDisplays(void) {
             if ([state objectForKey: @"captured"] || [state objectForKey: @"original"])
                 any = YES;
             [state removeObjectForKey: @"captured"];
+            CFRunLoopWakeUp(CFRunLoopGetMain());
         }
     }
     for (NSNumber *key in ids)
@@ -3069,13 +3073,69 @@ __attribute__((visibility("hidden"))) CGRect CGSCaptureFrameRect(const struct da
     return CGRectMake(left, top, right - left, bottom - top);
 }
 
+static bool nearSize(CGSize a, CGSize b) {
+    return fabs(a.width - b.width) <= 1 && fabs(a.height - b.height) <= 1; // fractional scales are rounded
+}
+
+static bool nearPoint(CGPoint a, CGPoint b) {
+    return fabs(a.x - b.x) <= 1 && fabs(a.y - b.y) <= 1;
+}
+
+static CGRect wholeDesktop(void) {
+    CGDisplayGeometryRect desktop = desktopBounds(windowSystemScreens(NULL));
+    return CGRectMake(desktop.x, desktop.y, desktop.width, desktop.height);
+}
+
+// The user can share the whole desktop instead of the display with these bounds. *shown is then the desktop's rectangle, of
+// which the display is a part, else CGRectNull. False when it is not certain what the picture shows. A portal need not tell a
+// position. It should tell the size in points, but there are some that tell it in pixels, with 0, 0 as the position of
+// everything. So a stream with the size of another display is never taken for the desktop, and a part of the desktop is not used.
+__attribute__((visibility("hidden"))) bool CGSCaptureShownRect(struct darling_screen_capture_stream *stream, CGRect bounds,
+        CGRect *shown) {
+    NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
+    int32_t x, y;
+    uint32_t width, height;
+    bool placed = darling_screen_capture_place(stream, &x, &y, &width, &height) != 0;
+    *shown = CGRectNull;
+    if ([screens count] <= 1)
+        return true;
+
+    CGPoint origin = [[screens firstObject] desktopOrigin];
+    CGRect told = CGRectMake(x - origin.x, y - origin.y, width, height), desktop = wholeDesktop();
+    bool same = false, other = false;
+    for (CGSScreen *screen in screens) {
+        CGRect rect = [screen bounds];
+        NSDictionary *mode = [screen currentModeDictionary];
+        CGFloat wide = [[mode objectForKey: @"PixelWidth"] doubleValue], high = [[mode objectForKey: @"PixelHeight"] doubleValue];
+        bool points = nearSize(told.size, rect.size);
+        bool pixels = nearSize(told.size, CGSizeMake(wide, high)) || nearSize(told.size, CGSizeMake(high, wide));
+        if (CGRectEqualToRect(rect, bounds) && (placed ? nearPoint(told.origin, rect.origin) && (points || pixels) : points))
+            same = true;
+        else if (points || pixels)
+            other = true;
+    }
+    bool whole = nearSize(told.size, desktop.size) && (!placed || nearPoint(told.origin, desktop.origin));
+    if (same)
+        return !whole || CGRectEqualToRect(desktop, bounds);
+    if (!whole || other)
+        return false;
+    *shown = desktop;
+    return true;
+}
+
+// Whether a frame is a picture of the desktop with the bounds `shown`: not when the displays have changed since then.
+__attribute__((visibility("hidden"))) bool CGSCaptureFrameFits(const struct darling_screen_capture_frame *frame, CGRect shown) {
+    CGFloat x = frame->width / shown.size.width, y = frame->height / shown.size.height;
+    return CGRectEqualToRect(shown, wholeDesktop()) && fabs(x - y) * MIN(shown.size.width, shown.size.height) <= 1 + 2 * MAX(x, y);
+}
+
 // One captured frame, converted into the caller's pixels by the stream's frame callback.
 typedef struct {
     pthread_mutex_t lock;
     pthread_cond_t cond;
     uint8_t *pixels;
     size_t width, height, bytesPerRow;
-    CGRect captureRect, bounds;
+    CGRect captureRect, bounds, shown;
     int done, converted;
 } CGDisplayImageGrab;
 
@@ -3084,8 +3144,10 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 
     pthread_mutex_lock(&grab->lock);
     if (!grab->done) {
-        CGRect source = CGSCaptureFrameRect(frame, grab->captureRect, grab->bounds);
-        grab->converted = darling_screen_capture_convert_bgra_rect(frame, grab->pixels, (uint32_t) grab->bytesPerRow,
+        bool whole = !CGRectIsNull(grab->shown);
+        CGRect source = CGSCaptureFrameRect(frame, grab->captureRect, whole ? grab->shown : grab->bounds);
+        grab->converted = (!whole || CGSCaptureFrameFits(frame, grab->shown)) &&
+            darling_screen_capture_convert_bgra_rect(frame, grab->pixels, (uint32_t) grab->bytesPerRow,
             (uint32_t) grab->width, (uint32_t) grab->height,
             (int32_t) source.origin.x, (int32_t) source.origin.y,
             (uint32_t) source.size.width, (uint32_t) source.size.height,
@@ -3097,7 +3159,8 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 }
 #endif
 
-CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
+// The part of `rect` that is on the display, NULL when the display cannot be read.
+__attribute__((visibility("hidden"))) CGImageRef CGSCopyDisplayImage(CGDirectDisplayID display, CGRect rect, bool showsCursor) {
     CGRect bounds = CGDisplayBounds(display);
     CGRect captureRect = CGRectIntersection(rect, bounds);
     if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect))
@@ -3134,11 +3197,12 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
         callbacks.frame = CGDisplayImageGrabFrame;
         // Where the portal tells where its streams are and none is this display's, there is no picture of it.
         result = darling_screen_capture_open_display((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
-            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, 1,
+            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, showsCursor,
             darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, &grab, &stream);
     }
     if (result == 0 && stream != NULL) {
-        if (darling_screen_capture_start(stream, 1) == 0 && darling_screen_capture_wait(stream, 5000) == 0) {
+        if (CGSCaptureShownRect(stream, bounds, &grab.shown) && darling_screen_capture_start(stream, 1) == 0 &&
+            darling_screen_capture_wait(stream, 5000) == 0) {
             // The stream is streaming before its first frame arrives; give the compositor a few seconds.
             struct timespec deadline;
             clock_gettime(CLOCK_REALTIME, &deadline);
@@ -3169,6 +3233,10 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
 #else
     return NULL;
 #endif
+}
+
+CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
+    return CGSCopyDisplayImage(display, rect, true);
 }
 
 CGImageRef CGDisplayCreateImage(CGDirectDisplayID displayID) {

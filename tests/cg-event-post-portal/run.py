@@ -132,7 +132,17 @@ def keys(calls):
 
 a, s, shift, command = 30, 31, 42, 125
 other = [(a, 1), (a, 0), (shift, 1), (a, 1), (shift, 0), (shift, 1), (a, 0), (shift, 0),
-         (command, 1), (s, 1), (s, 0), (command, 0), (command, 1), (command, 0), (shift, 1), (shift, 0)]
+         (command, 1), (s, 1), (s, 0), (command, 0), (a, 1), (a, 0),
+         (command, 1), (s, 1), (command, 0), (command, 1), (s, 0), (command, 0), (command, 1), (command, 0),
+         (shift, 1), (shift, 0)]
+
+
+def symbols(calls):
+    return [call.split()[1] for call in calls if call.startswith("SYMBOL")]
+
+
+# Each pressed and released, whether the layout has it or not.
+typed = [symbol for symbol in ("0x51", "0xe9", "0x1006f22", "0x101f600", "0xff0d") for _ in range(2)]
 
 
 def pointer(calls):
@@ -150,12 +160,17 @@ case("no portal", None, ["preflight", "0"], lambda calls: True)
 case("no keyboard to be had", "pointer", ["preflight", "0"], lambda calls: calls == ["Get"])
 case("keyboard only, preflight", "keyboard", ["preflight", "1"], lambda calls: calls == ["Get"])
 # Without a pointer no mouse event is posted, so neither is the Command key that one of them is posted with.
-case("keyboard only", "keyboard", ["other"], lambda calls: keys(calls) == other[:12] + other[14:] and pointer(calls) == [])
+case("keyboard only", "keyboard", ["other"],
+     lambda calls: keys(calls) == other[:20] + other[22:] and pointer(calls) == [] and symbols(calls) == typed)
 case("other programs", "allow", ["other"],
-     lambda calls: calls[:8] == asked and keys(calls) == other and pointer(calls) == clicks)
+     lambda calls: calls[:8] == asked and keys(calls) == other and pointer(calls) == clicks and symbols(calls) == typed)
+case("nothing overtakes a key", "allow", ["order"],
+     lambda calls: len(keys(calls)) == 16 and len(symbols(calls)) == 8 and "OVERTAKES A KEY" not in calls)
+case("small letters", "allow", ["fast"], lambda calls: len(keys(calls)) == 200 and len(symbols(calls)) == 200)
 # The keys went out and came back: the program got them from the compositor.
 case("own window", "allow", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)
 case("keys with an older time", "stale", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)
+case("strings", "allow", ["strings"], lambda calls: len(symbols(calls)) == 28)
 case("a key refused", "picky", ["picky"], lambda calls: len(keys(calls)) == 4)
 case("read late", "allow", ["late"], lambda calls: len(keys(calls)) == 60)
 case("refused", "deny", ["ended"], lambda calls: calls == asked)
@@ -167,6 +182,12 @@ case("portal gone", "leaves", ["ended"], lambda calls: calls == asked + ["KEY 30
 case("own window, mouse", "allow", ["mouse"],
      lambda calls: sum(not call.startswith("MOVE") for call in pointer(calls)) == 10)
 
+case("a warp does not ask", "allow", ["warp", "0"], lambda calls: calls == [])
+warped = "MOVE 1 300 200"
+case("warps", "allow", ["warp", "1"],
+     lambda calls: calls[:8] == asked and pointer(calls) == [warped, warped, left + "1", warped, left + "0", warped,
+                                                             "WHEEL 0 -1", "MOVE 1 310 210", "MOVE 1 200 500",
+                                                             "MOVE 1 600 300", "MOVE 1 210 510"])
 case("thousands to another program", "allow", ["many"], lambda calls: len(pointer(calls)) == 9108)
 case("the user clicks there too", "user", ["user"], lambda calls: len(pointer(calls)) == 4)
 

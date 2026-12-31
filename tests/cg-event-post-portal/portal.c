@@ -44,6 +44,7 @@ static struct wl_display *display;
 static struct wl_seat *seat;
 static struct zwp_virtual_keyboard_manager_v1 *manager;
 static struct zwp_virtual_keyboard_v1 *keyboard;
+static struct xkb_keymap *keymap;
 static struct zwlr_virtual_pointer_manager_v1 *pointer_manager;
 static struct zwlr_virtual_pointer_v1 *pointer;
 
@@ -83,8 +84,7 @@ static void openDevices(void) {
     if (seat == NULL || manager == NULL || pointer_manager == NULL)
         exit(2);
     struct xkb_rule_names names = {.layout = "us"};
-    struct xkb_keymap *keymap = xkb_keymap_new_from_names(xkb_context_new(XKB_CONTEXT_NO_FLAGS), &names,
-                                                          XKB_KEYMAP_COMPILE_NO_FLAGS);
+    keymap = xkb_keymap_new_from_names(xkb_context_new(XKB_CONTEXT_NO_FLAGS), &names, XKB_KEYMAP_COMPILE_NO_FLAGS);
     char *text = xkb_keymap_get_as_string(keymap, XKB_KEYMAP_FORMAT_TEXT_V1);
     size_t size = strlen(text) + 1;
     int fd = memfd_create("keymap", MFD_CLOEXEC);
@@ -135,16 +135,46 @@ static void actAsUser(void) {
     }
 }
 
+// With an input method, the compositor gives modifiers and buttons to programs at once and keys later: logs one that
+// follows a key too closely.
+static uint32_t last_key;
+
+static void checkOrder(void) {
+    if (milliseconds() - last_key < 20)
+        say("OVERTAKES A KEY");
+}
+
 static void type(int code, unsigned state) {
     static uint32_t depressed;
     zwp_virtual_keyboard_v1_key(keyboard, milliseconds() - (!strcmp(mode, "stale") ? 1000 : 0), code, state);
     // The client of the protocol tells the modifiers: bits of the "us" keymap.
     uint32_t bit = code == 42 ? 1 : code == 29 ? 4 : code == 56 ? 8 : code == 125 ? 64 : 0;
+    if (bit == 0 && state)
+        last_key = milliseconds();
     if (bit != 0) {
+        checkOrder();
         depressed = state ? depressed | bit : depressed & ~bit;
         zwp_virtual_keyboard_v1_modifiers(keyboard, depressed, 0, 0, 0);
     }
     wl_display_roundtrip(display);
+}
+
+// Types a keysym with the key that has it, and shift where it needs that. One that no key has is not typed, and nobody is
+// told, as portals do it.
+static void typeSymbol(xkb_keysym_t symbol, unsigned state) {
+    for (xkb_keycode_t code = 9; code < 128; code++) {
+        for (int level = 0; level < 2 && level < (int) xkb_keymap_num_levels_for_key(keymap, code, 0); level++) {
+            const xkb_keysym_t *found;
+            if (xkb_keymap_key_get_syms_by_level(keymap, code, 0, level, &found) != 1 || found[0] != symbol)
+                continue;
+            if (level == 1 && state)
+                type(42, 1);
+            type(code - 8, state);
+            if (level == 1 && !state)
+                type(42, 0);
+            return;
+        }
+    }
 }
 
 static void appendValue(DBusMessageIter *options, const char *key, int kind, const void *value) {
@@ -269,6 +299,19 @@ static DBusHandlerResult answer(DBusConnection *bus, DBusMessage *message, void 
         }
         type(code, state);
         dbus_connection_send(bus, reply, NULL);
+    } else if (!strcmp(member, "NotifyKeyboardKeysym")) {
+        DBusMessageIter arguments;
+        dbus_int32_t symbol;
+        dbus_uint32_t state;
+        dbus_message_iter_init(message, &arguments);
+        dbus_message_iter_next(&arguments);
+        dbus_message_iter_next(&arguments);
+        dbus_message_iter_get_basic(&arguments, &symbol);
+        dbus_message_iter_next(&arguments);
+        dbus_message_iter_get_basic(&arguments, &state);
+        say("SYMBOL %#x %u", symbol, state);
+        typeSymbol(symbol, state);
+        dbus_connection_send(bus, reply, NULL);
     } else if (!strncmp(member, "NotifyPointer", 13)) {
         DBusMessageIter arguments;
         dbus_uint32_t node = 0, state = 0;
@@ -291,6 +334,8 @@ static DBusHandlerResult answer(DBusConnection *bus, DBusMessage *message, void 
             dbus_message_iter_next(&arguments);
             dbus_message_iter_get_basic(&arguments, &state);
             say("BUTTON %#x %u", code, state);
+            if (state)
+                checkOrder();
             zwlr_virtual_pointer_v1_button(pointer, milliseconds(), code, state);
             frame();
             if (!strcmp(mode, "user") && state == 0)

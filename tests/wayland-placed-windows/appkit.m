@@ -7,16 +7,31 @@
 // the standard input say. Reports the mouse and key events of its windows and the state it is asked for.
 //   new RRGGBB KIND LEVEL X Y W H [OPTION...]   KIND: window, panel (nonactivating) or titled; OPTION: through, key (it can
 //                                               become the key window), spaces (joins all of them), hides (on deactivation),
-//                                               drag (a click moves it)
+//                                               drag (a click moves it),
+//                                               sayskey (it answers -isKeyWindow itself: YES while it is ordered in)
 //   show|hide|key|below|above RRGGBB [RRGGBB]   orders it
 //   frame RRGGBB X Y W H, level RRGGBB N, alpha RRGGBB N, behavior RRGGBB N (collection behavior), child RRGGBB PARENT, state,
 //   stop MILLISECONDS (stops the process itself), crash
+//   sayskey RRGGBB 0|1, cankey RRGGBB 0|1       what a panel answers to -isKeyWindow (1: as above) and -canBecomeKeyWindow
+//   become RRGGBB                               sends it -becomeKeyWindow
+//   onpress MILLISECONDS COMMAND[,COMMAND...]   what is done that long after each press on a panel
+//   stall MILLISECONDS                          the main thread is busy
+//   reorder COUNT RRGGBB RRGGBB                 orders the two by turns, every 10 ms, and says REORDERED at the end
 // What semicolons separate is done in one pass of the run loop.
 #import <AppKit/AppKit.h>
 #include <pthread.h>
 #include <signal.h>
 
 static NSMutableDictionary *windows;
+static NSString *onPress;
+static double pressDelay;
+static id commands; // runs them
+
+@interface TestPanel : NSPanel {
+    @public
+    BOOL takesKey, saysKey;
+}
+@end
 
 @interface ColorView : NSView {
     NSColor *_color;
@@ -42,6 +57,12 @@ static NSMutableDictionary *windows;
 - (void) mouseDown: (NSEvent *) event {
     printf("MOUSE %s %.0f %.0f\n", [[[self window] title] UTF8String], [event locationInWindow].x, [event locationInWindow].y);
     fflush(stdout);
+    if (onPress != nil && [[self window] isKindOfClass: [TestPanel class]]) {
+        if (pressDelay > 0)
+            [commands performSelector: @selector(runCommands:) withObject: onPress afterDelay: pressDelay];
+        else
+            [commands performSelector: @selector(runCommands:) withObject: onPress];
+    }
     if ([[self window] isMovableByWindowBackground])
         [[self window] performWindowDragWithEvent: event];
 }
@@ -51,23 +72,24 @@ static NSMutableDictionary *windows;
 }
 @end
 
-@interface TestPanel : NSPanel {
-    @public
-    BOOL takesKey;
-}
-@end
 @implementation TestPanel
 - (BOOL) canBecomeKeyWindow {
     return takesKey;
+}
+- (BOOL) isKeyWindow {
+    return saysKey ? [self isVisible] : [super isKeyWindow];
 }
 @end
 
 @interface Commands : NSObject
 @end
 @implementation Commands
-- (void) run: (NSString *) line {
+- (void) runCommands: (NSString *) line {
     for (NSString *command in [line componentsSeparatedByString: @";"])
         [self runCommand: command];
+}
+- (void) run: (NSString *) line {
+    [self runCommands: line];
     puts("DONE");
     fflush(stdout);
 }
@@ -87,8 +109,10 @@ static NSMutableDictionary *windows;
                                                                                  styleMask: style
                                                                                    backing: NSBackingStoreBuffered
                                                                                      defer: NO];
-        if (panel)
+        if (panel) {
             ((TestPanel *) window)->takesKey = [word containsObject: @"key"];
+            ((TestPanel *) window)->saysKey = [word containsObject: @"sayskey"];
+        }
         [window setLevel: n[1]];
         [window setTitle: name];
         [window setHidesOnDeactivate: [word containsObject: @"hides"]];
@@ -127,11 +151,45 @@ static NSMutableDictionary *windows;
                    frame.size.height, [[windows objectForKey: each] backingScaleFactor]);
         }
         puts("");
+    } else if ([command isEqual: @"onpress"]) {
+        pressDelay = [name doubleValue] / 1000;
+        [onPress release];
+        onPress = [[[[word subarrayWithRange: NSMakeRange(2, [word count] - 2)] componentsJoinedByString: @" "]
+                stringByReplacingOccurrencesOfString: @"," withString: @";"] retain];
+    } else if ([command isEqual: @"sayskey"]) {
+        ((TestPanel *) window)->saysKey = [[word objectAtIndex: 2] intValue];
+    } else if ([command isEqual: @"cankey"]) {
+        ((TestPanel *) window)->takesKey = [[word objectAtIndex: 2] intValue];
+    } else if ([command isEqual: @"become"]) {
+        [window becomeKeyWindow];
+    } else if ([command isEqual: @"stall"]) {
+        usleep([name intValue] * 1000);
+    } else if ([command isEqual: @"reorder"]) {
+        [self reorder: word];
     } else if ([command isEqual: @"stop"]) {
         [self performSelector: @selector(stop) withObject: nil afterDelay: [name doubleValue] / 1000];
     } else if ([command isEqual: @"crash"]) {
         kill(getpid(), SIGKILL);
     }
+}
+
+- (void) reorder: (NSArray *) word {
+    int left = [[word objectAtIndex: 1] intValue];
+    if (left == 0) {
+        puts("REORDERED");
+        fflush(stdout);
+        return;
+    }
+    NSWindow *one = [windows objectForKey: [word objectAtIndex: 2]], *other = [windows objectForKey: [word objectAtIndex: 3]];
+    switch (left % 4) {
+    case 0: [one orderFrontRegardless]; break;
+    case 1: [other orderFrontRegardless]; break;
+    case 2: [one orderWindow: NSWindowAbove relativeTo: [other windowNumber]]; break;
+    case 3: [other orderWindow: NSWindowAbove relativeTo: [one windowNumber]]; break;
+    }
+    NSArray *next = [NSArray arrayWithObjects: @"reorder", [NSString stringWithFormat: @"%d", left - 1], [word objectAtIndex: 2],
+                                               [word objectAtIndex: 3], nil];
+    [self performSelector: @selector(reorder:) withObject: next afterDelay: 0.01];
 }
 
 - (void) stop {
@@ -157,7 +215,7 @@ int main(void) {
     [NSApplication sharedApplication];
     [NSApp setActivationPolicy: NSApplicationActivationPolicyAccessory];
     pthread_t thread;
-    pthread_create(&thread, NULL, readCommands, [Commands new]);
+    pthread_create(&thread, NULL, readCommands, commands = [Commands new]);
     puts("READY");
     fflush(stdout);
     [NSApp run];

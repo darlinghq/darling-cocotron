@@ -148,6 +148,7 @@ typedef enum {
     // A Unix domain socket, not a Mach port, so CFRunLoop is used directly.
     CFSocketRef _cfSocket;
     CFRunLoopSourceRef _source;
+    CFRunLoopSourceRef _queuedSource; // runs what was queued outside a dispatch (see -signalQueuedPass)
     NSMutableArray *_outputs;
     // Color management and representation, when the compositor offers them (WaylandColorManager).
     id _color;
@@ -227,7 +228,7 @@ typedef enum {
     // part of the displays the first look finds, not a change.
     BOOL _setupDone;
     // The displays changed in this pass over the events; the observer is told when it is over.
-    BOOL _layoutChangedForObserver;
+    BOOL _layoutChanged, _layoutChangedForObserver;
     // libnotify registration for requests to activate this process' windows.
     BOOL _activationRegistered;
     int _activationNotifyToken;
@@ -345,6 +346,8 @@ typedef enum {
 - (CGError) orderToplevel: (CGSWindowWayland *) window nextTo: (CGSWindowWayland *) sibling above: (BOOL) above;
 // The window of this connection whose toplevel surface is the wl_surface, 0 when none is.
 - (uint32_t) windowIDForSurface: (struct wl_proxy *) surface;
+// The frame of a window may be another one. Any thread.
+- (void) frameChangedOfSurface: (struct wl_proxy *) surface;
 // The serial of the left pointer button press that is held down on a surface of this connection, 0 when the button is not
 // down or the pointer is not in that surface.
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface;

@@ -74,6 +74,29 @@ int main(void) {
             CHECK([last secondItem] == b && [last constant] == 0 && [last priority] == 999);
         }
 
+        // QUIRK test (bare relation): one relation without parentheses, also before a metric, a sign and a priority;
+        // expected values observed on macOS 26.7.3 and 10.14.4
+        NSArray *rs = nil;
+        @try { rs = [NSLayoutConstraint constraintsWithVisualFormat: @"H:|->=8-[a]-<=low@600-[b]-==-3-|"
+                                                            options: 0 metrics: @{ @"low": @250 } views: views]; }
+        @catch (NSException *e) { printf("bare relation raised %s\n", [[e name] UTF8String]); }
+        CHECK([rs count] == 3);
+        if ([rs count] == 3) {
+            NSLayoutConstraint *first = [rs objectAtIndex: 0], *middle = [rs objectAtIndex: 1], *last = [rs objectAtIndex: 2];
+            CHECK([first firstItem] == a && [first relation] == NSLayoutRelationGreaterThanOrEqual && [first constant] == 8);
+            CHECK([first secondItem] == superview && [first priority] == NSLayoutPriorityRequired);
+            CHECK([middle firstItem] == b && [middle relation] == NSLayoutRelationLessThanOrEqual && [middle constant] == 250);
+            CHECK([middle priority] == 600);
+            CHECK([last firstItem] == superview && [last relation] == NSLayoutRelationEqual && [last constant] == -3);
+        }
+        for (NSString *bad in @[ @"H:[a]->=8,<=20-[b]", @"H:[a]->8-[b]", @"H:[a]-=8-[b]", @"H:[a]->=b-[b]", @"H:[a]->=8[b]", @"H:[a]--8-[b]" ]) {
+            BOOL threw = NO;
+            @try { [NSLayoutConstraint constraintsWithVisualFormat: bad options: 0 metrics: nil views: views]; }
+            @catch (NSException *e) { threw = [[e name] isEqualToString: NSInvalidArgumentException]; }
+            if (!threw) printf("accepted %s\n", [bad UTF8String]);
+            CHECK(threw);
+        }
+
         // Malformed formats and unknown names raise
         BOOL raised = NO;
         @try { [NSLayoutConstraint constraintsWithVisualFormat: @"H:[nope]" options: 0 metrics: nil views: views]; }

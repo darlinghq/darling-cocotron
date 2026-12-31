@@ -28,7 +28,6 @@
 #import <Foundation/NSValue.h>
 #include <stdbool.h>
 #include <stdlib.h>
-#include <time.h>
 #include <string.h>
 
 const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
@@ -435,6 +434,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 @synthesize styleFlags = _styleFlags;
 
+- (BOOL) ignoresMouse {
+    return (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0;
+}
+
 - (CGError) setStyle: (uint32_t) styleFlags {
     _styleFlags = styleFlags;
     return kCGSErrorSuccess;
@@ -789,116 +792,50 @@ CFArrayRef __nullable CGWindowListCreateDescriptionFromArray(CFArrayRef windowAr
     return (CFArrayRef) descriptions;
 }
 
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-#include <screen_capture_backend.h>
-
-struct darling_cg_window_capture_state {
-    pthread_mutex_t mutex;
-    pthread_cond_t cond;
-    bool done;
-    bool gotFrame;
-    uint8_t *bytes;
-    uint32_t width;
-    uint32_t height;
-    uint32_t stride;
-};
-
-static void darlingCGWindowCaptureFrame(const struct darling_screen_capture_frame *frame, void *userData)
-{
-    struct darling_cg_window_capture_state *state = userData;
-    pthread_mutex_lock(&state->mutex);
-    if (!state->done && frame && frame->width && frame->height) {
-        state->bytes = calloc((size_t) state->height * state->stride, 1);
-        if (state->bytes && darling_screen_capture_convert_bgra(frame, state->bytes, state->stride, state->width, state->height) == 0)
-            state->gotFrame = true;
-        else {
-            free(state->bytes);
-            state->bytes = NULL;
-        }
-    }
-    state->done = true;
-    pthread_cond_broadcast(&state->cond);
-    pthread_mutex_unlock(&state->mutex);
-}
-
-static void darlingCGWindowCaptureError(int error, void *userData)
-{
-    struct darling_cg_window_capture_state *state = userData;
-    (void) error;
-    pthread_mutex_lock(&state->mutex);
-    state->done = true;
-    pthread_cond_broadcast(&state->cond);
-    pthread_mutex_unlock(&state->mutex);
-}
-#endif
-
 extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor);
-extern CGRect CGSDesktopRect(CGRect rect);
+extern CGImageRef CGSCopyDisplayImage(CGDirectDisplayID display, CGRect rect, bool showsCursor);
 
 // The screen under `bounds` as 32 bit little endian premultiplied ARGB, width x height pixels, NULL when
 // the screen cannot be read. The caller frees it.
 static uint8_t *darlingCopyScreenPixels(CGRect bounds, uint32_t width, uint32_t height, uint32_t stride)
 {
-    CGImageRef screen = CGSCopyScreenImage(bounds, false);
-    if (screen != NULL) {
-        uint8_t *bytes = calloc((size_t) height * stride, 1);
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGContextRef context = bytes == NULL ? NULL : CGBitmapContextCreate(bytes, width, height, 8, stride, space,
-            kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
-        CGColorSpaceRelease(space);
-        if (context != NULL) {
+    uint8_t *bytes = calloc((size_t) height * stride, 1);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = bytes == NULL ? NULL : CGBitmapContextCreate(bytes, width, height, 8, stride, space,
+        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    bool read = false;
+    CGColorSpaceRelease(space);
+    if (context != NULL) {
+        CGImageRef screen = CGSCopyScreenImage(bounds, false);
+        if (screen != NULL) {
             CGContextDrawImage(context, CGRectMake(0, 0, width, height), screen);
-            CGContextRelease(context);
+            CGImageRelease(screen);
+            read = true;
         } else {
-            free(bytes);
-            bytes = NULL;
+            // Each display on its own. One that the user did not share has no picture, and then there is none at all.
+            CGDirectDisplayID displays[16];
+            uint32_t count = 0;
+            CGGetActiveDisplayList(16, displays, &count);
+            for (uint32_t i = 0; i < count; i++) {
+                CGRect part = CGRectIntersection(bounds, CGDisplayBounds(displays[i]));
+                if (CGRectIsEmpty(part))
+                    continue;
+                screen = CGSCopyDisplayImage(displays[i], part, false);
+                read = screen != NULL;
+                if (!read)
+                    break;
+                CGContextDrawImage(context, CGRectMake(part.origin.x - bounds.origin.x,
+                    height - (CGRectGetMaxY(part) - bounds.origin.y), part.size.width, part.size.height), screen);
+                CGImageRelease(screen);
+            }
         }
-        CGImageRelease(screen);
-        return bytes;
+        CGContextRelease(context);
     }
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    struct darling_cg_window_capture_state state;
-    struct darling_screen_capture_callbacks callbacks = {
-        .frame = darlingCGWindowCaptureFrame,
-        .error = darlingCGWindowCaptureError,
-    };
-    struct darling_screen_capture_stream *stream = NULL;
-
-    pthread_mutex_init(&state.mutex, NULL);
-    pthread_cond_init(&state.cond, NULL);
-    state.done = false;
-    state.gotFrame = false;
-    state.width = width;
-    state.height = height;
-    state.stride = stride;
-    state.bytes = NULL;
-
-    bounds = CGSDesktopRect(bounds);
-    if (darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y,
-            width, height, 0, darling_screen_capture_supports_hdr() ? 1 : 0,
-            &callbacks, &state, &stream) == 0) {
-        darling_screen_capture_start(stream, 1);
-        pthread_mutex_lock(&state.mutex);
-        for (int i = 0; i < 100 && !state.done; i++) {
-            struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += 20 * 1000 * 1000;
-            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-            pthread_cond_timedwait(&state.cond, &state.mutex, &ts);
-            pthread_mutex_unlock(&state.mutex);
-            darling_screen_capture_wait(stream, 20);
-            pthread_mutex_lock(&state.mutex);
-        }
-        pthread_mutex_unlock(&state.mutex);
-        darling_screen_capture_close(stream);
+    if (!read) {
+        free(bytes);
+        bytes = NULL;
     }
-    pthread_cond_destroy(&state.cond);
-    pthread_mutex_destroy(&state.mutex);
-    if (state.gotFrame)
-        return state.bytes;
-    free(state.bytes);
-#endif
-    return NULL;
+    return bytes;
 }
 
 static CGRect darlingWindowBoundsFromDescription(NSDictionary *description)
@@ -1147,6 +1084,12 @@ CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
     if (window == nil)
         return kCGErrorIllegalArgument;
     return [window beginToplevelMoveByWindowSystem];
+}
+
+bool _CGSWindowIgnoresMouse(CGSConnectionID cid, CGSWindowID wid)
+{
+    CGS_SCOPED_POOL;
+    return [_CGSConnectionForID(cid) windowIgnoresMouse: wid];
 }
 
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)

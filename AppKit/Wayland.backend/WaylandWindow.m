@@ -705,6 +705,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) keyboardFocusOnSurface: (BOOL) focused {
+    _keyboardWanted = _keyboardOffered = 0;
     if (_layerSurface == NULL || [self isMenuBar])
         return;
     _pendingActivated = focused;
@@ -733,12 +734,48 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self syncHeldBack];
 }
 
+// Whether the keyboard is with this window. What AppKit knows can be old, and to ask for the keyboard then would take it
+// from another client in the middle of the user's typing, so the compositor is asked.
+- (BOOL) hasKeyboard {
+    BOOL key = [(NSWindow *) _delegate isKeyWindow];
+    if (!_mapped || !(_pendingActivated || _keyRequested || key))
+        return NO;
+    struct wl_proxy *focus = [_display askKeyboardFocus];
+    return focus != NULL && (focus == [self surface] || [NSApp keyWindow] == _delegate);
+}
+
+static BOOL isRecent(uint64_t since) {
+    return since != 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - since < 2 * NSEC_PER_SEC;
+}
+
+- (void) pressed {
+    if (_layerSurface == NULL || [self isMenuBar] || _pendingActivated)
+        return;
+    _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    // The program may say that the window is key only once it has handled the press.
+    [_display performAfterRunLoopPassTarget: self action: @selector(takeOfferedKeyboard) object: nil other: nil];
+}
+
+- (void) takeOfferedKeyboard {
+    if (_layerSurface != NULL && !_pendingActivated && isRecent(_keyboardOffered) && [(NSWindow *) _delegate isKeyWindow])
+        [_cgsWindow requestToplevelKeyboardFocus];
+}
+
+// The surface goes away for another one, which gets the keyboard if this one has it.
+- (void) unmapForAnotherSurface {
+    BOOL keyRequested = _keyRequested;
+    uint64_t wanted = [self hasKeyboard] ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : _keyboardWanted;
+    uint64_t offered = _keyboardOffered;
+    [self unmapUnsynced];
+    _keyRequested = keyRequested;
+    _keyboardWanted = wanted;
+    _keyboardOffered = offered;
+}
+
 // Shown anew: as another kind of surface, or above the surfaces shown since. That is no new window to take the focus.
 - (void) mapAgain {
     _staysLayerSurface = _layerSurface != NULL;
-    BOOL keyRequested = _keyRequested;
-    [self unmapUnsynced];
-    _keyRequested = keyRequested;
+    [self unmapForAnotherSurface];
     _remappingForRole = YES;
     [self ensureMappedUnsynced];
     _remappingForRole = _staysLayerSurface = NO;
@@ -826,7 +863,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         .owned = owner != nil,
         .ownedRect = owner != nil ? [self surfaceRectForAttachment] : CGRectNull,
         .aboveFullscreen = _mappedAboveFullscreen,
-        .acceptsKeyboardInput = layerRole && ![self isMenuBar] && [_delegate canBecomeKeyWindow],
+        .acceptsKeyboardInput = layerRole && ![self isMenuBar] &&
+                                ([_delegate canBecomeKeyWindow] || [(NSWindow *) _delegate isKeyWindow]),
     };
     [_cgsWindow setToplevelHints: &hints];
     [self syncCGFrame];
@@ -849,9 +887,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _surfaceCommitted = YES;
     if (layerRole && ![self isMenuBar]) {
         [_display layerWindowMapped: self];
-        // The new surface does not have the keyboard, whatever the one before had, nor does a window that was made key
-        // while it had none.
-        if (_keyRequested || [(NSWindow *) _delegate isKeyWindow])
+        // The new surface does not have the keyboard even if the one before had it, and neither has a window that was made
+        // key a moment ago without a surface (it fades in). One that was made key longer ago does not take the keyboard
+        // from where the user has gone on meanwhile.
+        if (isRecent(_keyboardWanted) || (isRecent(_keyboardOffered) && [(NSWindow *) _delegate isKeyWindow]))
             [_cgsWindow requestToplevelKeyboardFocus];
     }
     _pendingWidth = _pendingHeight = 0;
@@ -947,11 +986,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     _staysLayerSurface = _layerSurface != NULL;
     // A window that gets a layer surface, or one in another layer, is mapped anew by the ordering.
-    if ([self wantsLayerSurface] && (_layerSurface == NULL || [self isShownAboveFullscreen] != _mappedAboveFullscreen)) {
-        BOOL keyRequested = _keyRequested;
-        [self unmapUnsynced];
-        _keyRequested = keyRequested;
-    }
+    if ([self wantsLayerSurface] && (_layerSurface == NULL || [self isShownAboveFullscreen] != _mappedAboveFullscreen))
+        [self unmapForAnotherSurface];
     if ([self wantsLayerSurface])
         [_display orderLayerWindow: self above: YES other: nil];
     else if (_layerSurface != NULL)
@@ -994,6 +1030,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _popupDismissed = NO;
     _keyRequested = NO;
     _pendingActivationReports = 0;
+    _keyboardWanted = _keyboardOffered = 0;
     if (!_mapped)
         return;
 
@@ -1051,6 +1088,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) showWindowWithoutActivation {
+    if (!_shouldBeMapped)
+        _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     [self ensureMapped];
 }
 
@@ -1108,6 +1147,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) mapOrderedAbove: (BOOL) above other: (WaylandWindow *) other {
+    if (!_shouldBeMapped)
+        _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     if (_unmapPending)
         [self ensureMapped];
     if (_invalidated || [self isMenuBar] || ![self wantsLayerSurface]) {
@@ -1151,6 +1192,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     _keyRequested = YES;
     [self ensureMapped];
+    if (!_mapped || !_configured)
+        _keyboardWanted = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     // A window attached to its owner has the keys by the owner's keyboard focus: the window system window hands them to it
     // and reports its activation. Any other window takes them back.
     if (_subsurfaceOwner != nil && _mapped) {
@@ -1640,8 +1683,12 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
             for (WaylandWindow *child in children)
                 if ([[[child delegate] parentWindow] _platformWindow] == self)
                     [child waitForParent];
-        } else if (_shouldBeMapped)
+        } else if (_shouldBeMapped) {
+            // AppKit's own key window was made key earlier (see _keyboardWanted), and may have lost the keyboard since.
+            if ([NSApp keyWindow] != _delegate)
+                _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
             [self ensureMapped];
+        }
     }
     if (_mapped) {
         [self updateAlphaModifier];

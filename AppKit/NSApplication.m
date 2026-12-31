@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
 #import <AppKit/NSAlert.h>
@@ -243,6 +244,10 @@ static void _installStandardAppleEventHandler(id application, SEL selector, AEEv
 static CFRunLoopObserverRef launchRunObserver = NULL;
 static void watchRunBeforeLaunch(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info);
 
+@interface NSWindow (NSMenuStripVisibility)
++ (void) _updateMenuStripsForMenuBarVisibility;
+@end
+
 @implementation NSApplication
 
 NS_EXTRA_DEALLOC(NSApplication)
@@ -374,15 +379,14 @@ static NSInteger cachedLayoutDirection = -1;
 
 // Another process (NSRunningApplication -hide, -unhide, -terminate) asks this application for the
 // command with a libnotify notification named after this process, see _CGSSendProcessCommand().
-// The requests are handled on the main queue, which the application's run loop serves.
-#if !__BLOCKS__
+// The requests are handled by the run loop, not in a block of the main dispatch queue: they run the application's
+// handlers, whose exceptions -run reports, where libdispatch ends the process.
 static NSApplication *processCommandsApplication;
 static SEL processCommandActions[3];
 
 static void processCommandPosted(void *context) {
     [processCommandsApplication performSelector: *(SEL *) context withObject: nil];
 }
-#endif
 
 static void observeProcessCommands(NSApplication *application) {
     const struct {
@@ -397,19 +401,12 @@ static void observeProcessCommands(NSApplication *application) {
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
         char name[96];
         int token;
-        SEL action = commands[i].action;
 
         snprintf(name, sizeof(name), "%s%d", commands[i].prefix, (int) getpid());
         // The token stays registered for the life of the process.
-#if __BLOCKS__
-        notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int ignored) {
-            [application performSelector: action withObject: nil];
-        });
-#else
         processCommandsApplication = application;
-        processCommandActions[i] = action;
+        processCommandActions[i] = commands[i].action;
         _NSObserveNotifyNameOnMainRunLoop(name, processCommandPosted, &processCommandActions[i], &token);
-#endif
     }
 }
 
@@ -541,7 +538,33 @@ static void followMenuBarOwnership(void) {
     }
 }
 
-#if !__BLOCKS__
+#if __BLOCKS__
+// Exceptions caught in a block of the main queue, until the run loop raises them again. Only the main thread uses these.
+static NSMutableArray *caughtExceptions;
+static CFRunLoopSourceRef caughtExceptionSource;
+
+static void raiseCaughtException(void *info) {
+    id exception = [[[caughtExceptions objectAtIndex: 0] retain] autorelease];
+
+    [caughtExceptions removeObjectAtIndex: 0];
+    if ([caughtExceptions count] != 0)
+        CFRunLoopSourceSignal(caughtExceptionSource);
+    @throw exception;
+}
+
+// libdispatch ends the process for an exception that leaves a block; -run reports one that comes from the run loop.
+static void raiseLaterFromRunLoop(id exception) {
+    if (caughtExceptionSource == NULL) {
+        CFRunLoopSourceContext context = {.version = 0, .perform = raiseCaughtException};
+        caughtExceptions = [NSMutableArray new];
+        caughtExceptionSource = CFRunLoopSourceCreate(NULL, 0, &context);
+        CFRunLoopAddSource(CFRunLoopGetMain(), caughtExceptionSource, kCFRunLoopCommonModes);
+    }
+    [caughtExceptions addObject: exception];
+    CFRunLoopSourceSignal(caughtExceptionSource);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+#else
 static void menuBarOwnershipChanged(void *context) {
     followMenuBarOwnership();
 }
@@ -552,9 +575,15 @@ static void observeMenuBarOwnership(void) {
 
     // The token stays registered for the life of the process.
 #if __BLOCKS__
+    // On the main queue, not from a run loop source as the commands: that changes the order to the window system's
+    // events, and so whether the application resigns for a process that is in front for some milliseconds only.
     notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
                              ^(int ignored) {
-                                 followMenuBarOwnership();
+                                 @try {
+                                     followMenuBarOwnership(); // can resign, which runs the application's handlers
+                                 } @catch (id exception) {
+                                     raiseLaterFromRunLoop(exception);
+                                 }
                              });
 #else
     _NSObserveNotifyNameOnMainRunLoop(kCGSFrontProcessNotificationName, menuBarOwnershipChanged, NULL, &token);
@@ -588,12 +617,14 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
+    // sent before this process listens is lost.
+    observeProcessCommands(self);
     NS_EXTRA(NSApplication, self)->_display = [[NSDisplay currentDisplay] retain];
     // An application connects to the window system as it starts, which is also what makes it
     // known as an application to other processes.
     (void) CGSMainConnectionID();
     _CGSSetProcessActivationPolicy((int) [self activationPolicy]);
-    observeProcessCommands(self);
     observeMenuBarOwnership();
     registerApplicationBundle();
 
@@ -2098,8 +2129,12 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
             waitingForInitialEvent = !(noServer != NULL && atoi(noServer) != 0);
             startNotingInitialEvent();
             while (waitingForInitialEvent && !initialEventHandled && dispatchedInitialEvent == 0 &&
-                   [deadline timeIntervalSinceNow] > 0)
-                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+                   [deadline timeIntervalSinceNow] > 0) {
+                // The first events of the windows arrive here, and timers fire.
+                NS_DURING CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+                NS_HANDLER [self reportException: localException];
+                NS_ENDHANDLER
+            }
             waitingForInitialEvent = NO;
             stopNotingInitialEvent();
             if (!initialEventHandled && dispatchedInitialEvent != 0) {
@@ -2113,6 +2148,7 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
         finishLaunchingDeferred = NO;
         [self _finishLaunchingIsDefault: NO];
     }
+    _NSAccessibilityStartServer();
 
     [pool release];
 }
@@ -2438,13 +2474,20 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
             updatePending = YES;
         }
 
-        if (updatePending && [[NSProcessInfo processInfo] systemUptime] - lastUpdate >= updateInterval) {
+        BOOL update = updatePending && [[NSProcessInfo processInfo] systemUptime] - lastUpdate >= updateInterval;
+        if (update) {
             lastUpdate = [[NSProcessInfo processInfo] systemUptime];
             updatePending = NO;
-            [self updateWindows];
         }
+        // Observers of the updates and window delegates run here: what they raise is reported like what an event's
+        // handler raises.
+        NS_DURING
+        if (update)
+            [self updateWindows];
         [self _checkForReleasedWindows];
         [self _checkForTerminate];
+        NS_HANDLER [self reportException: localException];
+        NS_ENDHANDLER
 
         [pool release];
     } while (_running);
@@ -3878,7 +3921,8 @@ static NSTimeInterval lastActivationTime;
 }
 
 - (NSApplicationPresentationOptions) presentationOptions {
-    return NS_EXTRA(NSApplication, self)->_presentationOptions;
+    // Kept in CoreGraphics, where HIToolbox's SetSystemUIMode() and HideMenuBar() change the same state
+    return _CGSPresentationOptions();
 }
 
 - (void) setPresentationOptions: (NSApplicationPresentationOptions) options {
@@ -3909,8 +3953,8 @@ static NSTimeInterval lastActivationTime;
          options & NSApplicationPresentationDisableMenuBarTransparency ||
          options & NSApplicationPresentationDisableProcessSwitching ||
          options & NSApplicationPresentationDisableSessionTermination) &&
-        ((options & NSApplicationPresentationHideDock) == 0 ||
-         (options & NSApplicationPresentationAutoHideDock) == 0)) {
+        (options & (NSApplicationPresentationHideDock |
+                    NSApplicationPresentationAutoHideDock)) == 0) {
         [NSException
                  raise: NSInvalidArgumentException
                 format: @"One of NSApplicationPresentationDisableForceQuit, "
@@ -3936,7 +3980,8 @@ static NSTimeInterval lastActivationTime;
     }
 #endif
 
-    NS_EXTRA(NSApplication, self)->_presentationOptions = options;
+    _CGSSetPresentationOptions(options);
+    [NSWindow _updateMenuStripsForMenuBarVisibility];
 }
 
 @end

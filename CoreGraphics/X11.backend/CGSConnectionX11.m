@@ -27,6 +27,7 @@
 #define CGS_CHOSEN_WINDOWS 1
 #endif
 #import "CGSWindowX11.h"
+#import "X11InputShape.h"
 #import "X11DockSupport.h"
 #import "CGSX11Keyboard.h"
 #import "CGSX11Pointer.h"
@@ -831,6 +832,59 @@ static void queryWindowList(void* context)
 	struct WindowListQuery query = { self, [[NSMutableArray alloc] init] };
 	withBadWindowIgnored(_display, YES, queryWindowList, &query); // YES: errors of earlier requests are still reported
 	return query.descriptions;
+}
+
+struct IgnoresMouseQuery {
+	CGSConnectionX11* connection;
+	NSInteger number;
+	BOOL ignores;
+};
+
+static void queryIgnoresMouse(void* context)
+{
+	struct IgnoresMouseQuery* query = (struct IgnoresMouseQuery*) context;
+	query->ignores = [query->connection _foreignWindowIgnoresMouse: query->number];
+}
+
+-(BOOL) windowIgnoresMouse:(CGSWindowID) winId
+{
+	CGS_SCOPED_WINDOW window = [self copyWindowForId: winId];
+	if (window != nil)
+		return [window ignoresMouse];
+	struct IgnoresMouseQuery query = { self, (NSInteger) winId, NO };
+	withBadWindowIgnored(_display, YES, queryIgnoresMouse, &query);
+	return query.ignores;
+}
+
+// A window of another process is one if its input region is empty (see X11InputShape.h).
+-(BOOL) _foreignWindowIgnoresMouse:(NSInteger) number
+{
+	Window rootReturn, parentReturn, *children = NULL;
+	unsigned int count = 0;
+	Atom wmState = XInternAtom(_display, "WM_STATE", True);
+	Atom netWmPid = XInternAtom(_display, "_NET_WM_PID", True);
+	int eventBase, errorBase, major, minor;
+	BOOL ignores = NO;
+
+	if (!XShapeQueryExtension(_display, &eventBase, &errorBase) || !XShapeQueryVersion(_display, &major, &minor) ||
+		!X11ShapeVersionHasInput(major, minor) ||
+		!XQueryTree(_display, DefaultRootWindow(_display), &rootReturn, &parentReturn, &children, &count))
+		return NO;
+	for (unsigned int i = 0; i < count; i++)
+	{
+		Window client = clientWindow(_display, children[i], wmState, netWmPid, 2);
+		if (client == None || [self _numberOfWindow: client own: NO display: _display] != number)
+			continue;
+		int rectangles = 1, ordering;
+		XRectangle* region = XShapeGetRectangles(_display, client, ShapeInput, &rectangles, &ordering);
+		ignores = rectangles == 0;
+		if (region != NULL)
+			XFree(region);
+		break;
+	}
+	if (children != NULL)
+		XFree(children);
+	return ignores;
 }
 
 // A window of a Darling process is listed under its CGS window id, which is the number its owner gives the

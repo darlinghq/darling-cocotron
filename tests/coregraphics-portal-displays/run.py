@@ -7,7 +7,7 @@
 # stand-in for the ScreenCast portal that shares a red picture as the main monitor and a blue one as the other. KWin only
 # provides the monitors, nothing is captured from it.
 #
-#   run.py GUEST-BINARY [both|main|other|scaled|nopos|refused|rate]...
+#   run.py GUEST-BINARY [both|main|other|scaled|nopos|refused|rate|desktop|placed|part|small]...
 #
 # As a real portal, the stand-in shares one monitor only unless the program asks to let the user choose several; every case
 # fails when it does not ask. `both` (the default) shares both monitors. With `main` and `other` the user shares only that
@@ -15,6 +15,12 @@
 # `nopos` the user shares the main one and the portal tells no positions, so both displays have its picture. With
 # `refused` the user says no. `rate` is for ../cg-display-stream-frame-time.m: the main monitor sends 100 pictures, about
 # 30 in a second, and then is still.
+#
+# In `desktop`, `placed`, `part` and `small` the other monitor is smaller, with two pixels for each point, and stands lower on
+# the left of the main one. `desktop` shares the whole desktop, whose position is not told, and each display has its own part
+# of the picture. `placed` does too, with a position and two pixels for each point. With `part` a part of the desktop is
+# shared, of which it is not known where it is, so no display has a picture. With `small` the other monitor is shared without a
+# position, so the main display has no picture.
 #
 # Needs a Darling with ENABLE_PIPEWIRE_CAPTURE (DARLING names the launcher, default: darling), kwin_wayland,
 # kscreen-doctor, dbus-daemon, pipewire, wireplumber, python3-gi and a C compiler with the PipeWire headers.
@@ -30,6 +36,7 @@ import time
 WIDTH, HEIGHT = 1280, 800
 PICTURES = "100"  # of the case `rate`
 MONITORS = {"main": ("ff0000", WIDTH), "other": ("0000ff", 0)}  # colour and x of the place on the desktop
+SMALL = 200  # y of the smaller other monitor
 
 PORTAL = """<node><interface name="org.freedesktop.portal.ScreenCast">
 <method name="CreateSession"><arg type="a{sv}" direction="in"/><arg type="o" direction="out"/></method>
@@ -42,7 +49,7 @@ PORTAL = """<node><interface name="org.freedesktop.portal.ScreenCast">
 
 
 def portal(streams):
-    """The stand-in portal, which grants every request: NODE:X for each stream, X empty when its place is not told."""
+    """The stand-in portal, which grants every request: NODE:X:WIDTH:HEIGHT for each stream, X empty when its place is not told."""
     multiple = {}  # by session, what SelectSources asked for
     from gi.repository import Gio, GLib
 
@@ -65,8 +72,8 @@ def portal(streams):
         elif method == "Start":
             found = []
             chosen = streams if multiple.get(arguments[0]) else streams[:1]
-            for node, x in (stream.split(":") for stream in chosen):
-                properties = {"size": GLib.Variant("(ii)", (WIDTH, HEIGHT)), "source_type": GLib.Variant("u", 1)}
+            for node, x, width, height in (stream.split(":") for stream in chosen):
+                properties = {"size": GLib.Variant("(ii)", (int(width), int(height))), "source_type": GLib.Variant("u", 1)}
                 if x:
                     properties["position"] = GLib.Variant("(ii)", (int(x), 0))
                 found.append((int(node), properties))
@@ -134,7 +141,11 @@ def run(case, program, source, work):
         # By name: the guest's main display is the output KWin announces first, Virtual-0, while kscreen-doctor lists the
         # outputs by priority.
         first, second = sorted(wait_for(lambda: len(outputs()) == 2 and outputs(), "no two monitors"))
-        outputs("output.%s.position.%d,0" % (first, WIDTH), "output.%s.position.0,0" % second)
+        if case in ("desktop", "placed", "part", "small"):
+            outputs("output.%s.scale.2" % second, "output.%s.position.%d,0" % (first, WIDTH // 2),
+                    "output.%s.position.0,%d" % (second, SMALL))
+        else:
+            outputs("output.%s.position.%d,0" % (first, WIDTH), "output.%s.position.0,0" % second)
         start("pipewire")
         wait_for(lambda: os.path.exists(runtime + "/pipewire-0"), "no PipeWire")
         start("wireplumber")
@@ -145,7 +156,19 @@ def run(case, program, source, work):
             pixels = 2 if case == "scaled" else 1
             picture = ["0", PICTURES] if case == "rate" else [MONITORS[name][0]]
             node = start(source, str(WIDTH * pixels), str(HEIGHT * pixels), *picture).stdout.readline().strip()
-            streams.append("%s:%s" % (node, "" if case == "nopos" else MONITORS[name][1]))
+            streams.append("%s:%s:%d:%d" % (node, "" if case == "nopos" else MONITORS[name][1], WIDTH, HEIGHT))
+        if case in ("desktop", "placed", "part", "small"):
+            pixels = 2 if case == "placed" else 1
+            width, height = {"part": (1500, 700), "small": (WIDTH // 2, HEIGHT // 2)}.get(case, (WIDTH * 3 // 2, HEIGHT))
+            picture = [width * pixels, height * pixels, MONITORS["other"][0] if case == "small" else "00ff00", 0]
+            if case in ("desktop", "placed"):
+                picture += [WIDTH // 2 * pixels, 0, WIDTH * pixels, HEIGHT * pixels, MONITORS["main"][0]]
+                picture += [0, SMALL * pixels, WIDTH // 2 * pixels, HEIGHT // 2 * pixels, MONITORS["other"][0]]
+                shared = list(MONITORS)
+            elif case == "small":
+                shared = ["other"]
+            node = start(source, *map(str, picture)).stdout.readline().strip()
+            streams = ["%s:%s:%d:%d" % (node, "0" if case == "placed" else "", width, height)]
         start(sys.executable, os.path.abspath(__file__), "--portal", *streams)
         time.sleep(1)
         guest = ["WAYLAND_DISPLAY=" + runtime + "/displays", "XDG_RUNTIME_DIR=" + runtime, "DARLING_APPKIT_BACKEND=wayland",
