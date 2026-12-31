@@ -106,6 +106,22 @@ NS_EXTRA_SYNTHESIZE_COPY(CABackdropLayer, groupName, _groupName, NSString *, gro
     return 0;
 }
 
+- (CGFloat) _darlingSaturation {
+    for (id object in self.backgroundFilters) {
+        if (![object isKindOfClass: [CAFilter class]])
+            continue;
+        CAFilter *filter = object;
+        if (![filter isEnabled] || ![filter.type isEqualToString: kCAFilterColorSaturate])
+            continue;
+        id input = [filter valueForKey: kCAFilterInputAmount];
+        if ([input isKindOfClass: [NSNumber class]]) {
+            CGFloat amount = [input doubleValue];
+            return amount >= 0 && isfinite(amount) ? amount : 1;
+        }
+    }
+    return 1;
+}
+
 - (BOOL) _darlingReplacesSuperlayerBackground {
     CGColorRef parent = self.superlayer.backgroundColor;
     CGColorRef fallback = self.darlingFallbackColor;

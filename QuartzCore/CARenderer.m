@@ -3526,13 +3526,18 @@ static const char kBackdropPaintFragmentShader[] =
         "uniform vec2 origin;\n"
         "uniform vec2 pixelStep;\n"
         "uniform bool sampled;\n"
+        "uniform float saturation;\n"
         "uniform vec4 tint;\n"
         "uniform float opacity;\n"
         CA_ROUNDED_COVERAGE
         "void main() {\n"
         "    vec4 color = tint;\n"
-        "    if (sampled)\n"
-        "        color += texture2D(backdrop, (gl_FragCoord.xy - origin) * pixelStep) * (1.0 - tint.a);\n"
+        "    if (sampled) {\n"
+        "        vec4 behind = texture2D(backdrop, (gl_FragCoord.xy - origin) * pixelStep);\n"
+        "        vec3 gray = vec3(dot(behind.rgb, vec3(0.2126, 0.7152, 0.0722)));\n"
+        "        behind.rgb = clamp(mix(gray, behind.rgb, saturation), 0.0, behind.a);\n"
+        "        color += behind * (1.0 - tint.a);\n"
+        "    }\n"
         "    gl_FragColor = color * (opacity * cornerCoverage());\n"
         "}\n";
 
@@ -3898,6 +3903,7 @@ static GLuint backdropPaintProgram(CARendererBackdropCache *cache) {
     glUniform1i(glGetUniformLocation(shader, "sampled"), entry != nil);
     if (entry != nil) {
         glBindTexture(GL_TEXTURE_2D, entry->image.texture);
+        glUniform1f(glGetUniformLocation(shader, "saturation"), [(CABackdropLayer *) layer _darlingSaturation]);
         glUniform2f(glGetUniformLocation(shader, "origin"), entry->filterRect.origin.x, entry->filterRect.origin.y);
         int factor = backdropReduction(entry->sigma);
         glUniform2f(glGetUniformLocation(shader, "pixelStep"), 1.0f / (factor * entry->image.width),
