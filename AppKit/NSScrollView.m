@@ -1872,8 +1872,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         break;
 
     case NSLineBorder:
-        [[NSColor blackColor] set];
-        NSFrameRect(_bounds);
+        [[self graphicsStyle] drawTextFieldBorderInRect: _bounds bezeledNotLine: NO];
         break;
 
     case NSBezelBorder:
