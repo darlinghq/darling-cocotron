@@ -58,9 +58,96 @@ static BOOL sameBitmap(NSBitmapImageRep *a, NSBitmapImageRep *b) {
     return a != nil && b != nil && memcmp([a bitmapData], [b bitmapData], 32 * [a bytesPerRow]) == 0;
 }
 
+// Every one of these names has a picture of its own kind, in a circle or with a badge where the name says so.
+static const char *const kNames[] = {
+    "alarm", "arrow.down", "arrow.left", "arrow.right", "arrow.up", "arrowshape.down", "arrowshape.down.circle",
+    "arrowshape.down.circle.fill", "arrowshape.down.fill", "arrowshape.up", "arrowshape.up.circle",
+    "arrowshape.up.circle.fill", "arrowshape.up.fill", "at", "at.circle", "at.circle.fill", "backward.fill",
+    "bag", "battery.0", "battery.100", "bell", "bell.circle", "bell.circle.fill", "bell.fill", "bell.slash",
+    "bell.slash.fill", "bolt.fill", "camera.fill", "cart", "cart.fill", "checkmark.circle.fill",
+    "checkmark.square.fill", "cloud", "cloud.fill", "desktopcomputer", "display", "envelope.fill",
+    "exclamationmark.circle", "face.smiling", "flag.fill", "flame", "flame.fill", "forward.fill",
+    "gamecontroller", "gear.badge", "gift", "gift.fill", "hand.raised", "hand.raised.circle",
+    "hand.raised.circle.fill", "hand.raised.fill", "hand.thumbsdown", "hand.thumbsdown.fill", "hand.thumbsup",
+    "hand.thumbsup.fill", "heart", "heart.circle", "heart.circle.fill", "house.fill", "ipad", "iphone",
+    "keyboard", "leaf", "lightbulb", "location.fill", "map", "map.fill", "mappin", "mic", "mic.circle",
+    "mic.circle.fill", "mic.fill", "mic.slash", "mic.slash.fill", "microphone", "microphone.circle",
+    "microphone.circle.fill", "microphone.fill", "microphone.slash", "microphone.slash.fill",
+    "minus.circle.fill", "moon", "moon.fill", "paperplane", "paperplane.fill", "person", "person.2",
+    "person.2.fill", "person.3", "person.3.fill", "person.badge.plus", "person.circle", "person.circle.fill",
+    "person.fill", "phone", "phone.circle", "phone.circle.fill", "phone.down", "phone.down.circle",
+    "phone.down.circle.fill", "phone.down.fill", "phone.fill", "photo.fill", "photo.stack", "photo.stack.fill",
+    "pin.fill", "pin.slash", "plus.circle.fill", "power", "qrcode", "questionmark", "repeat", "repeat.1",
+    "scissors", "speaker.slash", "speaker.slash.fill", "speaker.wave.1", "speaker.wave.1.fill",
+    "speaker.wave.2", "speaker.wave.2.circle", "speaker.wave.2.circle.fill", "speaker.wave.2.fill",
+    "speaker.wave.3", "speaker.wave.3.fill", "sun.max", "sun.max.fill", "trash.slash", "tv", "video",
+    "video.circle", "video.circle.fill", "video.fill", "video.slash", "video.slash.fill", "wifi", "wifi.slash",
+};
+
+// The number of pixels with alpha above 100.
+static int ink(NSBitmapImageRep *rep) {
+    int count = 0;
+    for (int y = 0; y < 32; y++)
+        for (int x = 0; x < 32; x++)
+            if ([rep bitmapData][y * [rep bytesPerRow] + x * 4 + 3] > 100)
+                count++;
+    return count;
+}
+
+static void checkSymbolNames(void) {
+    for (size_t i = 0; i < sizeof(kNames) / sizeof(kNames[0]); i++) {
+        NSString *name = [NSString stringWithUTF8String: kNames[i]];
+        NSBitmapImageRep *rep = render(name);
+        int count = rep != nil ? ink(rep) : 0;
+        // Neither empty nor a filled square.
+        if (count < 20 || count > 900) {
+            fprintf(stderr, "FAIL symbol %s: %d inked pixels\n", kNames[i], count);
+            failures++;
+        }
+    }
+    CHECK(render(@"no.such.symbol") == nil);
+    CHECK(render(@"phone.circle.no.such") == nil);
+
+    // Partners that share a picture, and names that must not.
+    CHECK(sameBitmap(render(@"mic"), render(@"microphone")));
+    CHECK(sameBitmap(render(@"mic.slash"), render(@"microphone.slash.fill")));
+    CHECK(sameBitmap(render(@"phone"), render(@"phone.fill")));
+    CHECK(!sameBitmap(render(@"phone"), render(@"phone.down")));
+    CHECK(!sameBitmap(render(@"video"), render(@"video.slash")));
+    CHECK(!sameBitmap(render(@"bell"), render(@"bell.slash")));
+    CHECK(!sameBitmap(render(@"heart"), render(@"heart.fill")));
+    CHECK(!sameBitmap(render(@"arrowshape.up"), render(@"arrowshape.down")));
+
+    // In a circle: ink at the middle of each side of the ring, clear corners.
+    NSBitmapImageRep *ring = render(@"phone.circle");
+    if (ring != nil) {
+        CHECK(!clearAt(ring, 16, 2) && !clearAt(ring, 16, 29) && !clearAt(ring, 2, 16) && !clearAt(ring, 29, 16));
+        CHECK(clearAround(ring, 3, 3) && clearAround(ring, 28, 28));
+        CHECK(!sameBitmap(ring, render(@"phone.circle.fill")));
+    }
+    // A filled circle with the icon cut out of it.
+    NSBitmapImageRep *disc = render(@"plus.circle.fill");
+    if (disc != nil) {
+        CHECK(!clearAt(disc, 16, 3) && !clearAt(disc, 10, 10) && !clearAt(disc, 22, 22));
+        CHECK(clearAt(disc, 16, 16) && clearAround(disc, 2, 2));
+    }
+    // The gear with a dot on its top right.
+    NSBitmapImageRep *badge = render(@"gear.badge");
+    if (badge != nil) {
+        CHECK(!clearAt(badge, 25, 6) && !sameBitmap(badge, render(@"gear")));
+    }
+    // The block arrows point the way they say: narrow at the tip, wide behind it.
+    NSBitmapImageRep *up = render(@"arrowshape.up.fill");
+    if (up != nil) {
+        CHECK(!clearAt(up, 16, 6) && clearAt(up, 6, 6) && clearAt(up, 26, 6));
+    }
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
+
+    checkSymbolNames();
 
     NSBitmapImageRep *plus = render(@"plus");
     CHECK(plus != nil);
