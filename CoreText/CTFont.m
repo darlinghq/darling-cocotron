@@ -1634,6 +1634,9 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
 
     O2Font_freetype *freeType = copyFreeTypeFont(font);
     if (freeType != nil) {
+        // The stand-in for a fixed-pitch font of macOS has the trait of that font.
+        if (!(traits & kCTFontTraitMonoSpace) && O2FontFileIsFixedPitch((O2FontRef) freeType))
+            traits |= kCTFontTraitMonoSpace;
         @synchronized(freeType) {
             FT_Face face = [freeType face];
             if (face != NULL && FT_HAS_COLOR(face))
