@@ -975,7 +975,9 @@ BOOL _NSAccessibilityPerformAction(id element, NSString *action) {
     if (element == nil || action == nil)
         return NO;
     SEL modernSel = modernActionSelectorForName(action);
-    // A program that overrides only the old method of an AppKit class has that one called, as on macOS 26.7.3.
+    // QUIRK: a program that overrides only the old method of an AppKit class has that one called, not AppKit's method of the
+    // protocol. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test:
+    // tests/appkit-accessibility-server.m
     BOOL overridesOld = [element respondsToSelector: @selector(accessibilityPerformAction:)] &&
                         !_NSAccessibilityIsImplementedByAppKit(element, @selector(accessibilityPerformAction:));
     // The method of NSResponder calls the old one itself, and answers NO also when that did something.

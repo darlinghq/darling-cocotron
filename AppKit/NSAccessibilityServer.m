@@ -376,8 +376,9 @@ BOOL _NSAccessibilityIsImplementedByAppKit(id element, SEL selector) {
            method.dli_fbase == appKit.dli_fbase;
 }
 
-// AppKit's classes have all setters of the protocol, for their owner's use. A client may use the ones that a program
-// overrides, as on macOS 26.7.3.
+// AppKit's classes have all setters of the protocol, for their owner's use.
+// QUIRK: a client may use the ones that a program overrides. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-accessibility-server.m
 static BOOL isSettable(id element, NSString *attribute) {
     if ([element respondsToSelector: @selector(accessibilityIsAttributeSettable:)] &&
         [element accessibilityIsAttributeSettable: attribute])
