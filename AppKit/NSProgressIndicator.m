@@ -312,8 +312,11 @@ static char progressIndicatorFontKey;
 
 - (void) setAnimationDelay: (double) delay {
     _animationDelay = delay;
-    [self _invalidateTimer];
-    [self _buildTimer];
+    // a stopped indicator stays stopped
+    if (_animationTimer != nil) {
+        [self _invalidateTimer];
+        [self _buildTimer];
+    }
 }
 
 - (void) setIndeterminate: (BOOL) flag {
