@@ -1,6 +1,7 @@
 #import "CARetire.h"
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSDate.h>
 #import <Foundation/NSString.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
@@ -259,6 +260,7 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     _cglWindow = CGLGetWindowForContext(_glContext, [_subwindow nativeWindow]);
     _ownsCglWindow = _cglWindow != NULL;
     _swapInterval = -1;
+    _drawnSinceSwap = NO;
 
     [_subwindow setClipRect: _clipRect];
     [_subwindow show];
@@ -333,8 +335,9 @@ static GLint metalLayerSwapInterval(CALayer *layer);
         _cglWindow = CGLGetWindowForContext(_glContext, [_subwindow nativeWindow]);
         _ownsCglWindow = _cglWindow != NULL;
     }
-    // The swap interval belongs to the drawable.
+    // The swap interval and what was drawn belong to the drawable.
     _swapInterval = -1;
+    _drawnSinceSwap = NO;
 }
 
 // The largest drawable dimension, in pixels, that the layer context renders.
@@ -382,16 +385,38 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 // A pass runs app code (presented handlers, layout, delegates). If that code asks
 // for another pass, for example through -[CAMetalLayer nextDrawable] on the main
 // thread, a nested composite and buffer swap in the middle of this one would
-// corrupt the frame. Every entry point (timer, NSView display, nextDrawable) goes
-// through here, so the guard lives here.
+// corrupt the frame. Another thread that draws the view can come here at any time too,
+// and OpenGL does not allow two threads to use one context at the same time. So every use
+// of the context is a pass: drawing (timer, NSView display, nextDrawable), changing the
+// drawable, and the swap. Nothing waits for a pass, as that could wait for the program.
+// What is refused is drawn and shown by the timer, except inside a drawing pass of the same
+// thread: its frame is still to come, and a layer that displays its view would never stop.
+- (BOOL) _beginPassThatDraws: (BOOL) draws {
+    pthread_t holder = NULL;
+    if (__atomic_compare_exchange_n(&_passThread, &holder, pthread_self(), NO, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        _passDraws = draws;
+        return YES;
+    }
+    if (holder != pthread_self() || !_passDraws)
+        [self startTimerIfNeeded];
+    return NO;
+}
+
+- (void) _endPass {
+    __atomic_store_n(&_passThread, NULL, __ATOMIC_RELEASE);
+}
+
+- (BOOL) _isInPass {
+    return __atomic_load_n(&_passThread, __ATOMIC_RELAXED) != NULL;
+}
+
 - (void) renderLayer: (CALayer *) layer {
-    if (_renderInProgress)
+    if (![self _beginPassThatDraws: YES])
         return;
-    _renderInProgress = YES;
     @try {
         [self renderLayerTree: layer];
     } @finally {
-        _renderInProgress = NO;
+        [self _endPass];
     }
 }
 
@@ -432,6 +457,7 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
                  pixelsWidth: pixelWidth
                 pixelsHeight: pixelHeight
                  topRowFirst: NO];
+        _drawnSinceSwap = YES;
         [self _captureBackdropPixelsWithHeight: pixelHeight];
     } @finally {
         if (previous != _glContext)
@@ -555,7 +581,13 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 }
 
 - (void) _renderFrame {
-    [self updateDrawable];
+    if (![self _beginPassThatDraws: NO])
+        return;
+    @try {
+        [self updateDrawable];
+    } @finally {
+        [self _endPass];
+    }
     // Without a window surface, attaching would leave the context without a
     // drawable and the tree would be drawn into nothing.
     if (_layer == nil)
@@ -585,6 +617,8 @@ BOOL CALayerWantsEveryFrame(CALayer *layer) {
            [(CAOpenGLLayer *) layer isAsynchronous];
 }
 
+static const CFTimeInterval kFrameInterval = 1.0 / 60.0;
+
 static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     if (layer == nil)
         return NO;
@@ -606,7 +640,7 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 // composites the tree as it is; the layers that need display are displayed by the next
 // regular pass.
 - (BOOL) renderPendingPresents {
-    if (_renderInProgress || _hidden || ![NSThread isMainThread])
+    if ([self _isInPass] || _hidden || ![NSThread isMainThread])
         return NO;
 
     [_renderer _setCompositesOnly: YES];
@@ -646,10 +680,14 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     }
     // Consume requests for this frame before callbacks can request another.
     _renderRequested = NO;
+    _timerWaits = NO;
     [_renderer beginFrameAtTime: CACurrentMediaTime() timeStamp: NULL];
 
+    CFTimeInterval next = 0;
     @try {
         [self render];
+        if (!_renderRequested)
+            next = [_renderer _nextStepTime];
     } @finally {
         [_renderer endFrame];
     }
@@ -665,6 +703,15 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         [_timer invalidate];
         [_timer release];
         _timer = nil;
+        return;
+    }
+
+    // An animation that jumps from value to value (a blinking cursor) shows nothing new before its next
+    // jump. The timer waits for it unless something else asks for a frame.
+    CFTimeInterval wait = next - CACurrentMediaTime();
+    if (!_renderRequested && isfinite(next) && wait > kFrameInterval) {
+        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: wait + 0.001]];
+        _timerWaits = YES;
     }
 }
 
@@ -680,8 +727,12 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         return;
     }
     _renderRequested = YES;
+    if (_timerWaits) {
+        _timerWaits = NO;
+        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: kFrameInterval]];
+    }
     if (_timer == nil) {
-        _timer = [[NSTimer timerWithTimeInterval: 1.0 / 60.0
+        _timer = [[NSTimer timerWithTimeInterval: kFrameInterval
                                           target: self
                                         selector: @selector(timer:)
                                         userInfo: nil
@@ -722,6 +773,39 @@ static GLint metalLayerSwapInterval(CALayer *layer) {
     return interval;
 }
 
+- (BOOL) _swapBuffers {
+    // The swap applies to the current context's surface. Code run during the
+    // frame, such as a Metal layer's present, may have made another context
+    // current, so make this one current on its window first.
+    CGLContextObj previous = CGLGetCurrentContext();
+    if (CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) != kCGLNoError)
+        return NO;
+
+    @try {
+        // A Metal layer's frames are synchronized with the display refresh unless
+        // its displaySyncEnabled is NO, and they reach the screen through this
+        // swap. Other trees keep the context's own setting.
+        GLint interval = metalLayerSwapInterval(_layer);
+        if (interval >= 0 && interval != _swapInterval &&
+            CGLSetParameter(_glContext, kCGLCPSwapInterval, &interval) == kCGLNoError)
+            _swapInterval = interval;
+
+        // The swap and whatever the backend does to present it happen together on
+        // the thread the backend requires. First pace it to the refresh rate of the
+        // output the window is on; 0 means unknown.
+        CGLSetDrawableRefreshRate(_glContext,
+            [_subwindow respondsToSelector: @selector(refreshMillihertz)]
+            ? [_subwindow refreshMillihertz] : 0);
+        if (CGLFlushDrawable(_glContext) != kCGLNoError)
+            return NO;
+        [_subwindow flush];
+        return YES;
+    } @finally {
+        if (previous != _glContext)
+            CGLSetCurrentContext(previous);
+    }
+}
+
 - (void) flush {
     if (_cglWindow == NULL || _hidden) {
 #ifndef __ppc__
@@ -734,36 +818,18 @@ static GLint metalLayerSwapInterval(CALayer *layer) {
     if ([_subwindow requiresMainThreadPresentation] && ![NSThread isMainThread])
         return;
 
-    // The swap applies to the current context's surface. Code run during the
-    // frame, such as a Metal layer's present, may have made another context
-    // current, so make this one current on its window first.
-    CGLContextObj previous = CGLGetCurrentContext();
-    if (CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) != kCGLNoError) {
-#ifndef __ppc__
-        finishMetalPresents(_layer, NO, NO);
-#endif
+    if (![self _beginPassThatDraws: NO])
         return;
+    BOOL displayed = NO;
+    @try {
+        // Another thread's swap may have shown this thread's frame too. The back buffer is undefined after a swap.
+        if (!_drawnSinceSwap)
+            return;
+        _drawnSinceSwap = NO;
+        displayed = [self _swapBuffers];
+    } @finally {
+        [self _endPass];
     }
-
-    // A Metal layer's frames are synchronized with the display refresh unless
-    // its displaySyncEnabled is NO, and they reach the screen through this
-    // swap. Other trees keep the context's own setting.
-    GLint interval = metalLayerSwapInterval(_layer);
-    if (interval >= 0 && interval != _swapInterval &&
-        CGLSetParameter(_glContext, kCGLCPSwapInterval, &interval) == kCGLNoError)
-        _swapInterval = interval;
-
-    // The swap and whatever the backend does to present it happen together on
-    // the thread the backend requires. First pace it to the refresh rate of the
-    // output the window is on; 0 means unknown.
-    CGLSetDrawableRefreshRate(_glContext,
-        [_subwindow respondsToSelector: @selector(refreshMillihertz)]
-        ? [_subwindow refreshMillihertz] : 0);
-    BOOL displayed = CGLFlushDrawable(_glContext) == kCGLNoError;
-    if (displayed)
-        [_subwindow flush];
-    if (previous != _glContext)
-        CGLSetCurrentContext(previous);
 #ifndef __ppc__
     finishMetalPresents(_layer, displayed, NO);
 #endif

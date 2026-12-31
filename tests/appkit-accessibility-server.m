@@ -1,9 +1,13 @@
 // Copyright (C) 2026 Darling contributors
 // appkit-accessibility-server: an application answers the accessibility requests of another process (AXUIElement.h).
 // This program is both: it starts itself with the argument "server" as an application with a window, and asks it.
-// - Attributes, their types and coordinates arrive as the elements answer them; exceptions, unknown names and elements
-//   that are gone give the documented errors.
-// - Setting, actions, parameterized attributes and hit testing are not implemented, and the client is told so.
+// - Attributes, their types and coordinates, parameterized attributes, actions and hit testing arrive as the elements
+//   answer them; exceptions, unknown names and elements that are gone give the documented errors.
+// - Setting an attribute AppKit does not know reaches -accessibilitySetValue:forAttribute: of the program; an
+//   attribute that the element does not let be set gives another error than one it does not have.
+// - Setting the value of a text view, text field or slider to one of the wrong type changes nothing and gives an error.
+// - Negative ranges are refused, as on macOS, and so are ranges that end after the largest integer, NaN and infinity,
+//   which macOS 26.7.3 passes on.
 // - The text of a secure text field is in no answer.
 // - AppKit is only called on the main thread, also for a request of the process to itself.
 // Run with no arguments. Prints OK, or "FAIL: ..." for each check that does not hold and exits 1. Link with -framework
@@ -12,6 +16,7 @@
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
 #include <mach-o/dyld.h>
+#include <math.h>
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
@@ -32,10 +37,11 @@ static void expect(BOOL ok, NSString *what) {
 // --- The application that is asked ---
 
 static NSWindow *window;
-static NSView *legacy, *modern, *removable;
+static NSView *legacy, *modern, *oldSwitch, *removable;
 static NSSecureTextField *secure;
+static NSArray *typed; // elements whose value has to be of one type
 static NSString *last = @"";   // what the last set or action did
-static BOOL offMainThread;
+static BOOL offMainThread, stopModal;
 
 static void note(NSString *what) {
     [last release];
@@ -56,17 +62,26 @@ static void *askSelf(void *result) {
 @end
 
 @implementation TestApplication
-- (id) accessibilityAttributeValue: (NSString *) attribute {
-    offMainThread |= ![NSThread isMainThread];
-    if ([attribute isEqualToString: @"TestLast"])
-        return last;
+- (void) accessibilitySetValue: (id) value forAttribute: (NSString *) attribute {
+    note([NSString stringWithFormat: @"%@=%@", attribute, value]);
     if ([attribute isEqualToString: @"TestRemove"]) {
         [removable removeFromSuperview];
         [removable release];
         removable = nil;
-    }
+    } else if ([attribute isEqualToString: @"TestStop"])
+        stopModal = YES;
+    else if (![attribute isEqualToString: @"AXManualAccessibility"])
+        [super accessibilitySetValue: value forAttribute: attribute];
+}
+
+- (id) accessibilityAttributeValue: (NSString *) attribute {
+    offMainThread |= ![NSThread isMainThread];
+    if ([attribute isEqualToString: @"TestLast"])
+        return last;
     if ([attribute isEqualToString: @"TestElements"])
-        return [NSArray arrayWithObjects: legacy, modern, removable, nil];
+        return [NSArray arrayWithObjects: legacy, modern, oldSwitch, removable, nil];
+    if ([attribute isEqualToString: @"TestTyped"])
+        return typed;
     if ([attribute isEqualToString: @"TestSecure"]) { // the field, its cell, its editor and one of a program's own
         static NSTextView *editor;
         if (editor == nil) {
@@ -146,7 +161,7 @@ static void *askSelf(void *result) {
                                            ? NSStringFromPoint([value pointValue]) : [value description]);
 }
 - (NSArray *) accessibilityActionNames {
-    return [NSArray arrayWithObjects: @"AXPress", @"raise", @"modal", nil];
+    return [NSArray arrayWithObjects: @"AXPress", @"raise", @"modal", @"track", nil];
 }
 - (NSString *) accessibilityActionDescription: (NSString *) action {
     return [@"does " stringByAppendingString: action];
@@ -155,12 +170,19 @@ static void *askSelf(void *result) {
     if ([action isEqualToString: @"raise"])
         [NSException raise: @"TestException" format: @"test"];
     note(action);
+    stopModal = NO;
+    while (!stopModal && ([action isEqualToString: @"modal"] || [action isEqualToString: @"track"]))
+        [[NSRunLoop currentRunLoop] runMode: [action isEqualToString: @"modal"] ? NSModalPanelRunLoopMode
+                                                                               : NSEventTrackingRunLoopMode
+                                 beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
 }
 - (NSArray *) accessibilityParameterizedAttributeNames {
-    return [NSArray arrayWithObject: @"double"];
+    return [NSArray arrayWithObjects: @"double", @"location", nil];
 }
 - (id) accessibilityAttributeValue: (NSString *) attribute forParameter: (id) parameter {
     NSRange range = [parameter rangeValue];
+    if ([attribute isEqualToString: @"location"])
+        return [NSNumber numberWithBool: range.location == NSNotFound && range.length == 0];
     return [NSValue valueWithRange: NSMakeRange(range.location * 2, range.length * 2)];
 }
 - (id) accessibilityHitTest: (NSPoint) point {
@@ -193,6 +215,22 @@ static void *askSelf(void *result) {
     note(@"modern press");
     return YES;
 }
+- (BOOL) accessibilityPerformCancel {
+    return NO;
+}
+@end
+
+// Overrides the old method of a class of AppKit that has the one of the protocol
+@interface OldSwitch : NSSwitch
+@end
+
+@implementation OldSwitch
+- (NSArray *) accessibilityActionNames {
+    return [NSArray arrayWithObject: @"AXPress"];
+}
+- (void) accessibilityPerformAction: (NSString *) action {
+    note(@"overridden action");
+}
 @end
 
 static int serve(void) {
@@ -203,13 +241,20 @@ static int serve(void) {
                                              defer: NO];
     legacy = [[Legacy alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
     modern = [[Modern alloc] initWithFrame: NSMakeRect(20, 0, 10, 10)];
+    oldSwitch = [[OldSwitch alloc] initWithFrame: NSMakeRect(60, 0, 40, 20)];
     removable = [[Modern alloc] initWithFrame: NSMakeRect(40, 0, 10, 10)];
     secure = [[NSSecureTextField alloc] initWithFrame: NSMakeRect(10, 50, 100, 22)];
     [secure setStringValue: @"hunter2"];
     NSTextField *plain = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 100, 22)];
     [plain setStringValue: @"visible text"];
+    NSTextView *text = [[NSTextView alloc] initWithFrame: NSMakeRect(120, 50, 100, 22)];
+    NSSlider *slider = [[NSSlider alloc] initWithFrame: NSMakeRect(120, 100, 100, 22)];
+    [text setString: @"visible text"];
+    [slider setMaxValue: 10];
+    [slider setDoubleValue: 1];
+    typed = [[NSArray alloc] initWithObjects: text, [plain cell], [slider cell], nil];
     @autoreleasepool { // nothing but the window may keep the removable view
-        for (NSView *view in [NSArray arrayWithObjects: legacy, modern, removable, secure, plain, nil])
+        for (NSView *view in [NSArray arrayWithObjects: legacy, modern, oldSwitch, removable, secure, plain, text, slider, nil])
             [[window contentView] addSubview: view];
     }
     [window makeKeyAndOrderFront: nil];
@@ -343,35 +388,168 @@ static void checkSecure(void) {
     expect([text rangeOfString: @"hunter"].length == 0, @"the text of the secure text field was sent");
 }
 
+// A value of the wrong type changes nothing, and the client is told.
+static void checkTypes(void) {
+    id elements, string = @"new text", number = [NSNumber numberWithInt: 5];
+    expectError(get(app, @"TestTyped", &elements), kAXErrorSuccess, @"elements with a value");
+    id others[] = {[[[NSAttributedString alloc] initWithString: @"attributed"] autorelease], [NSArray arrayWithObject: string],
+                   [NSURL URLWithString: @"http://localhost/"]};
+    for (int i = 0; i < 3; i++) {
+        AXUIElementRef element = (AXUIElementRef) [elements objectAtIndex: i];
+        BOOL isSlider = i == 2;
+        id value;
+        expectError(get(element, @"AXValue", &value), kAXErrorSuccess, @"value");
+        for (int j = 0; j < 4; j++) {
+            id wrong = j < 3 ? others[j] : isSlider ? string : number;
+            expectError(AXUIElementSetAttributeValue(element, CFSTR("AXValue"), (CFTypeRef) wrong), kAXErrorIllegalArgument,
+                        [NSString stringWithFormat: @"element %d, value %@", i, wrong]);
+            expectValue(element, @"AXValue", value);
+        }
+        expectError(AXUIElementSetAttributeValue(element, CFSTR("AXValue"), (CFTypeRef) (isSlider ? number : string)),
+                    kAXErrorSuccess, @"value of the right type");
+        expectValue(element, @"AXValue", isSlider ? number : string);
+    }
+}
+
 static void checkGone(AXUIElementRef element) {
     id value;
 
     expectError(get(element, @"AXRole", &value), kAXErrorSuccess, @"element that will go away");
-    get(app, @"TestRemove", &value);
+    AXUIElementSetAttributeValue(app, CFSTR("TestRemove"), kCFBooleanTrue);
     expectError(get(element, @"AXRole", &value), kAXErrorInvalidUIElement, @"element that went away");
 }
 
-// Requests that AppKit does not serve yet say so, and nothing happens.
-static void checkNotImplemented(AXUIElementRef old) {
-    CFRange range = {5, 6};
-    CFTypeRef parameter = (CFTypeRef) structure(kAXValueCFRangeType, &range), value = NULL;
-    CFArrayRef names = NULL;
-    CFStringRef description = NULL;
-    AXUIElementRef hit = NULL;
-    Boolean settable = 9;
+// Values that a hostile client can send: they do not reach the element, alone or in an array, set or as a parameter.
+static void checkHostileValues(AXUIElementRef old) {
+    CFRange ranges[] = {{-1, 5}, {5, -1}, {LONG_MAX, 1}, {LONG_MAX, 0}};
+    CGPoint points[] = {{NAN, 1}, {1, INFINITY}};
+    CGSize sizes[] = {{NAN, 1}, {1, -INFINITY}};
+    CGRect rects[] = {{{NAN, 0}, {1, 1}}, {{0, INFINITY}, {1, 1}}, {{0, 0}, {INFINITY, 1}}, {{0, 0}, {1, NAN}}};
+    struct { NSString *name; id value; } values[] = {
+        {@"a range before the start", structure(kAXValueCFRangeType, &ranges[0])},
+        {@"a range of negative length", structure(kAXValueCFRangeType, &ranges[1])},
+        {@"a range after the largest integer", structure(kAXValueCFRangeType, &ranges[2])},
+        {@"a point with NaN", structure(kAXValueCGPointType, &points[0])},
+        {@"a point with infinity", structure(kAXValueCGPointType, &points[1])},
+        {@"a size with NaN", structure(kAXValueCGSizeType, &sizes[0])},
+        {@"a size with infinity", structure(kAXValueCGSizeType, &sizes[1])},
+        {@"a rectangle with x NaN", structure(kAXValueCGRectType, &rects[0])},
+        {@"a rectangle with y infinity", structure(kAXValueCGRectType, &rects[1])},
+        {@"a rectangle with infinite width", structure(kAXValueCGRectType, &rects[2])},
+        {@"a rectangle with height NaN", structure(kAXValueCGRectType, &rects[3])},
+        {@"the number NaN", [NSNumber numberWithDouble: NAN]},
+        {@"the number infinity", [NSNumber numberWithDouble: INFINITY]},
+        {@"the date NaN", [NSDate dateWithTimeIntervalSinceReferenceDate: NAN]},
+    };
+    CFTypeRef result = NULL;
 
-    expectError(AXUIElementIsAttributeSettable(old, CFSTR("settable"), &settable), kAXErrorNotImplemented, @"settable");
-    expectError(AXUIElementSetAttributeValue(old, CFSTR("settable"), CFSTR("x")), kAXErrorNotImplemented, @"setting");
-    expectError(AXUIElementCopyParameterizedAttributeNames(old, &names), kAXErrorNotImplemented,
+    AXUIElementSetAttributeValue(old, CFSTR("settable"), CFSTR("nothing arrived"));
+    for (int i = 0; i < sizeof(values) / sizeof(*values); i++) {
+        CFTypeRef value = (CFTypeRef) values[i].value;
+        expectError(AXUIElementSetAttributeValue(old, CFSTR("settable"), value), kAXErrorIllegalArgument,
+                    values[i].name);
+        CFTypeRef array = (CFTypeRef) [NSArray arrayWithObject: (id) value];
+        expectError(AXUIElementSetAttributeValue(old, CFSTR("settable"), array), kAXErrorIllegalArgument,
+                    [values[i].name stringByAppendingString: @" in an array"]);
+        expectError(AXUIElementCopyParameterizedAttributeValue(old, CFSTR("double"), value, &result),
+                    kAXErrorIllegalArgument, [values[i].name stringByAppendingString: @" as a parameter"]);
+    }
+    expectLast(@"nothing arrived");
+    // NSNotFound without a length is a usual range
+    expectError(AXUIElementCopyParameterizedAttributeValue(old, CFSTR("location"),
+                    (CFTypeRef) structure(kAXValueCFRangeType, &ranges[3]), &result), kAXErrorSuccess, @"NSNotFound");
+    expect([(id) result isEqual: [NSNumber numberWithBool: YES]], @"NSNotFound");
+    expectError(AXUIElementSetAttributeValue(old, CFSTR("settable"), (CFTypeRef) [NSNumber numberWithDouble: 1.5]),
+                kAXErrorSuccess, @"a number");
+    expectLast(@"1.5");
+}
+
+static void checkActing(AXUIElementRef old, AXUIElementRef new, AXUIElementRef pressed) {
+    CGFloat height = CGDisplayBounds(CGMainDisplayID()).size.height;
+    CGPoint point = {5, 100};
+    CFRange range = {5, 6}, twice = {10, 12};
+    Boolean settable = 9;
+    NSArray *names = nil;
+    NSString *description = nil;
+    CFTypeRef value = NULL;
+    AXUIElementRef hit = NULL;
+
+    // Unknown to AppKit
+    expectError(AXUIElementSetAttributeValue(app, CFSTR("AXManualAccessibility"), kCFBooleanTrue), kAXErrorSuccess,
+                @"attribute the application handles");
+    expectLast(@"AXManualAccessibility=1");
+    expectError(AXUIElementSetAttributeValue(app, CFSTR("TestUnknown"), CFSTR("x")), kAXErrorAttributeUnsupported,
+                @"attribute the application passes on to AppKit");
+    expectLast(@"TestUnknown=x");
+    expectError(AXUIElementSetAttributeValue(new, CFSTR("TestUnknown"), CFSTR("x")), kAXErrorAttributeUnsupported,
+                @"unknown attribute of a view");
+
+    // Known, but not to be set
+    expectError(AXUIElementSetAttributeValue(new, CFSTR("AXRole"), CFSTR("x")), kAXErrorIllegalArgument,
+                @"read-only attribute of a view");
+    expectError(AXUIElementSetAttributeValue(app, CFSTR("AXRole"), CFSTR("x")), kAXErrorIllegalArgument,
+                @"read-only attribute the application passes on to AppKit");
+    expectValue(new, @"AXRole", @"AXButton");
+
+    expectError(AXUIElementIsAttributeSettable(old, CFSTR("settable"), &settable), kAXErrorSuccess, @"settable");
+    expect(settable == 1, @"settable");
+    expectError(AXUIElementIsAttributeSettable(old, CFSTR("AXRole"), &settable), kAXErrorSuccess, @"not settable");
+    expect(settable == 0, @"not settable");
+    expectError(AXUIElementIsAttributeSettable(old, CFSTR("TestUnknown"), &settable), kAXErrorAttributeUnsupported,
+                @"settable, unknown attribute");
+    CFTypeRef place = (CFTypeRef) structure(kAXValueCGPointType, &point);
+    expectError(AXUIElementSetAttributeValue(old, CFSTR("settable"), place), kAXErrorSuccess, @"setting a point");
+    expectLast(NSStringFromPoint(NSMakePoint(5, height - 100)));
+    expectError(AXUIElementSetAttributeValue(old, CFSTR("settable"), old), kAXErrorSuccess, @"setting an element");
+    expectLast(@"self");
+    expectError(AXUIElementSetAttributeValue(old, CFSTR("raise"), CFSTR("x")), kAXErrorFailure, @"setter that raises");
+    expectError(AXUIElementIsAttributeSettable(new, CFSTR("AXValue"), &settable), kAXErrorSuccess,
+                @"overridden setter");
+    expect(settable == 1, @"overridden setter");
+    expectError(AXUIElementSetAttributeValue(new, CFSTR("AXValue"), CFSTR("new value")), kAXErrorSuccess,
+                @"overridden setter");
+    expectLast(@"new value");
+    expectError(AXUIElementSetAttributeValue(new, CFSTR("AXSelected"), kCFBooleanTrue), kAXErrorAttributeUnsupported,
+                @"setter that is not overridden");
+
+    expectError(AXUIElementCopyParameterizedAttributeNames(old, (CFArrayRef *) &names), kAXErrorSuccess,
                 @"parameterized names");
-    expectError(AXUIElementCopyParameterizedAttributeValue(old, CFSTR("double"), parameter, &value),
-                kAXErrorNotImplemented, @"parameterized attribute");
-    expectError(AXUIElementCopyActionNames(old, &names), kAXErrorNotImplemented, @"action names");
-    expectError(AXUIElementCopyActionDescription(old, CFSTR("AXPress"), &description), kAXErrorNotImplemented,
+    expect([names containsObject: @"double"], @"parameterized names");
+    CFTypeRef parameter = (CFTypeRef) structure(kAXValueCFRangeType, &range);
+    expectError(AXUIElementCopyParameterizedAttributeValue(old, CFSTR("double"), parameter, &value), kAXErrorSuccess,
+                @"parameterized attribute");
+    expect([(id) value isEqual: structure(kAXValueCFRangeType, &twice)], @"parameterized attribute");
+    expectError(AXUIElementCopyParameterizedAttributeValue(old, CFSTR("TestUnknown"), parameter, &value),
+                kAXErrorParameterizedAttributeUnsupported, @"unknown parameterized attribute");
+
+    expectError(AXUIElementCopyActionNames(old, (CFArrayRef *) &names), kAXErrorSuccess, @"action names");
+    expect([names containsObject: @"AXPress"] && [names containsObject: @"modal"], @"action names");
+    expectError(AXUIElementCopyActionDescription(old, CFSTR("AXPress"), (CFStringRef *) &description), kAXErrorSuccess,
                 @"action description");
-    expectError(AXUIElementPerformAction(old, CFSTR("AXPress")), kAXErrorNotImplemented, @"action");
-    expectError(AXUIElementCopyElementAtPosition(old, 7, 100, &hit), kAXErrorNotImplemented, @"hit test");
-    expectLast(@"");
+    expect([description isEqual: @"does AXPress"], @"action description");
+    expectError(AXUIElementPerformAction(old, CFSTR("AXPress")), kAXErrorSuccess, @"action");
+    expectLast(@"AXPress");
+    expectError(AXUIElementPerformAction(new, CFSTR("AXPress")), kAXErrorSuccess, @"action of the protocol");
+    expectLast(@"modern press");
+    expectError(AXUIElementPerformAction(pressed, CFSTR("AXPress")), kAXErrorSuccess, @"overridden action");
+    expectLast(@"overridden action");
+    expectError(AXUIElementPerformAction(new, CFSTR("AXCancel")), kAXErrorFailure, @"action that answers NO");
+    expectError(AXUIElementPerformAction(new, CFSTR("TestUnknown")), kAXErrorActionUnsupported, @"unknown action");
+    expectError(AXUIElementPerformAction(old, CFSTR("raise")), kAXErrorFailure, @"action that raises");
+
+    expectError(AXUIElementCopyElementAtPosition(old, 7, 100, &hit), kAXErrorSuccess, @"hit test");
+    expect(hit != NULL && CFEqual(hit, old), @"hit test");
+    expectLast(NSStringFromPoint(NSMakePoint(7, height - 100)));
+
+    // An action that runs a loop, as an alert or a menu does: the client gives up, and the loop answers requests.
+    for (NSString *action in [NSArray arrayWithObjects: @"modal", @"track", nil]) {
+        AXUIElementSetMessagingTimeout(old, 0.5);
+        expectError(AXUIElementPerformAction(old, (CFStringRef) action), kAXErrorCannotComplete, action);
+        AXUIElementSetMessagingTimeout(old, 0);
+        expectLast(action);
+        expectError(AXUIElementSetAttributeValue(app, CFSTR("TestStop"), kCFBooleanTrue), kAXErrorSuccess, action);
+    }
+    expectValue(app, @"AXRole", @"AXApplication");
 }
 
 int main(int argc, char **argv) {
@@ -406,8 +584,10 @@ int main(int argc, char **argv) {
             AXUIElementRef new = (AXUIElementRef) [elements objectAtIndex: 1];
             checkReading(old, new);
             checkSecure();
-            checkGone((AXUIElementRef) [elements objectAtIndex: 2]);
-            checkNotImplemented(old);
+            checkTypes();
+            checkGone((AXUIElementRef) [elements lastObject]);
+            checkActing(old, new, (AXUIElementRef) [elements objectAtIndex: 2]);
+            checkHostileValues(old);
             // On another thread, and on the main thread
             NSArray *answers = [NSArray arrayWithObjects: [NSNumber numberWithInt: kAXErrorCannotComplete],
                                                           [NSNumber numberWithInt: kAXErrorSuccess], nil];

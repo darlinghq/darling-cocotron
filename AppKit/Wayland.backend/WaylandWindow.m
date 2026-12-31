@@ -175,8 +175,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (_invalidated) return;
     _invalidated = YES;
     [_cgsWindow setToplevelHeldBack: NO];
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
 
@@ -493,6 +492,33 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         below = [child stackMetalSurfacesAbove: below];
     }
 }
+// The subwindows in the order they are drawn, the lowest first (see -orderSubWindows:).
+- (NSArray *) orderedSubWindows {
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [_subwindows count]];
+    for (NSValue *value in _subwindows)
+        [result addObject: (WaylandSubWindow *) [value pointerValue]];
+    return result;
+}
+// Subwindows are added in the order of their creation. One that is not in the given list stays above those that are.
+// Test: tests/appkit-layer-backed-subview-order.m
+- (void) orderSubWindows: (NSArray *) subwindows {
+    NSMutableArray *ordered = [NSMutableArray arrayWithCapacity: [_subwindows count]];
+    for (CGSubWindow *child in subwindows) {
+        NSValue *value = [NSValue valueWithPointer: child];
+        if ([_subwindows containsObject: value])
+            [ordered addObject: value];
+    }
+    for (NSValue *value in _subwindows)
+        if (![ordered containsObject: value])
+            [ordered addObject: value];
+    if ([ordered isEqualToArray: _subwindows])
+        return;
+    [_subwindows setArray: ordered];
+    if (_mapped && !_invalidated) {
+        [self commitParentSurface: [self ensureSurface]];
+        [_display flush];
+    }
+}
 // Drain any subwindow whose off-thread swap left a pending flush or unset viewport crop
 // before committing the parent surface, then re-arm trailing unsets afterward.
 - (NSArray *) preparePendingSubwindowsFlushingStackIfNeeded: (BOOL) restack {
@@ -759,6 +785,13 @@ static BOOL isRecent(uint64_t since) {
 - (void) takeOfferedKeyboard {
     if (_layerSurface != NULL && !_pendingActivated && isRecent(_keyboardOffered) && [(NSWindow *) _delegate isKeyWindow])
         [_cgsWindow requestToplevelKeyboardFocus];
+}
+
+- (BOOL) raiseWithKeyboard {
+    if (_layerSurface == NULL || ![self hasKeyboard])
+        return NO;
+    [_cgsWindow requestToplevelKeyboardFocus];
+    return YES;
 }
 
 // The surface goes away for another one, which gets the keyboard if this one has it.
@@ -1909,8 +1942,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     _bufferScale = scale;
     _renderScale120 = render;
     [self updateSubwindows];
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
     [_delegate platformWindowDidInvalidateCGContext: self];
@@ -1923,6 +1955,17 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     // Expose only posts a notification in Cocotron. A new backing surface
     // needs a full redraw, even when no view has invalidated its contents.
     [_delegate display];
+}
+
+// Another thread may be taking the context to draw into it (-cgContext).
+- (void) dropCGContext {
+    O2Context *old;
+
+    @synchronized(self) {
+        old = _context;
+        _context = nil;
+    }
+    [old release];
 }
 
 - (O2Context *) createCGContextIfNeeded {
@@ -1961,9 +2004,11 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (O2Context *) cgContext {
-    if (_context != nil)
-        _pendingDamageFull = YES;
-    return [self createCGContextIfNeeded];
+    @synchronized(self) {
+        if (_context != nil)
+            _pendingDamageFull = YES;
+        return [[[self createCGContextIfNeeded] retain] autorelease];
+    }
 }
 
 // A toplevel maps only once its surface has a buffer. A window whose content is an opaque OpenGL view is never flushed
@@ -1981,7 +2026,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         return;
     if (_context != nil && _presentedCurrentContext)
         return;
-    if (_context == nil && [self createCGContextIfNeeded] == nil)
+    if (_context == nil && [self cgContext] == nil)
         return;
     _presentingOwnBacking = YES;
     @try {
@@ -2009,8 +2054,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (!NSEqualSizes(_frame.size, size)) {
         _frame.size = size;
         [self updateClientDecorationLayout];
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
@@ -2029,13 +2073,14 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     }
     if (rect.size.width <= 0 || rect.size.height <= 0)
         return;
-    O2Surface *surface = [_context surface];
-    if (surface == nil) {
-        _pendingDamageFull = YES;
-        return;
+    size_t width = 0, height = 0;
+    @synchronized(self) {
+        O2Surface *surface = [_context surface];
+        if (surface != nil) {
+            width = O2SurfaceGetWidth(surface);
+            height = O2SurfaceGetHeight(surface);
+        }
     }
-    size_t width = O2SurfaceGetWidth(surface);
-    size_t height = O2SurfaceGetHeight(surface);
     NSSize logical = [self logicalSurfaceSize];
     if (width == 0 || height == 0 || logical.width <= 0 || logical.height <= 0) {
         _pendingDamageFull = YES;
@@ -2452,8 +2497,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (!_pendingTiled && !_pendingMaximized)
         _refusedSize = _refusedAgainst = NSZeroSize;
     if (decorationChanged) {
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
@@ -2480,6 +2524,24 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         width = WaylandFullscreenRound(keep.width);
         height = WaylandFullscreenRound(keep.height);
     }
+    // The configure that ends a resize carries the compositor's size, which is not the adjusted one if its last
+    // changes did not change what the window made of them (seen with sway): that one is adjusted too.
+    BOOL resizeEnds = !_pendingResizing && _resizeStartSize.width > 0;
+    if (_pendingResizing && _resizeStartSize.width == 0)
+        _resizeStartSize = _frame.size;
+    // The size the user drags a floating window to is a proposal: xdg-shell lets the client commit another one,
+    // so the window's aspect ratio and its delegate get to adjust it (see -platformWindow:frameSizeWillChange:).
+    if ((_pendingResizing || resizeEnds) && _configured && _popupParent == nil && !_pendingFullscreen && !_pendingMaximized &&
+        !_pendingTiled && (_styleMask & NSWindowStyleMaskResizable) && width > 0 && height > 0)
+    {
+        NSSize adjusted = [_delegate platformWindow: self frameSizeWillChange: NSMakeSize(width, height)];
+        if (adjusted.width >= 1 && adjusted.height >= 1) {
+            width = (int32_t) floor(adjusted.width + 0.5);
+            height = (int32_t) floor(adjusted.height + 0.5);
+        }
+    }
+    if (!_pendingResizing)
+        _resizeStartSize = NSZeroSize;
     BOOL firstConfigure = !_configured;
     _configured = YES;
     if (firstConfigure) {
@@ -2685,6 +2747,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 
 // Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
 // binding), as the configure it comes from had it; only true while -configureReportDeferred:sizeSerial: or -sizeGivenBackDeferred reports it.
+- (NSSize) resizeStartFrameSize {
+    return _resizeStartSize.width > 0 ? _resizeStartSize : _frame.size;
+}
+
 - (BOOL) frameSizeIsForced {
     return _reportForced;
 }

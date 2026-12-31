@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2DataProvider.h>
+#import <Onyx2D/O2EXIFDecoder.h>
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_PNG.h>
 #import <Onyx2D/O2zlib.h>
@@ -784,6 +785,52 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
     return pixels;
 }
 
+/* The resolution of the pHYs chunk and the metadata of the eXIf chunk (PNG 1.5,
+ * sections 11.3.5.3 and 11.3.3.5), whose resolution wins. */
+static NSMutableDictionary *O2PNGMetadata(const unsigned char *bytes, NSUInteger length) {
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    NSDictionary *exif = nil;
+    double dpiWidth = 0, dpiHeight = 0;
+    NSUInteger offset = 8;
+
+    while (offset + 12 <= length) {
+        uint32_t chunkLength = O2PNGReadBE32(bytes + offset);
+        const unsigned char *data = bytes + offset + 8;
+
+        if (chunkLength > length - offset - 12)
+            break;
+        if (memcmp(bytes + offset + 4, "pHYs", 4) == 0 && chunkLength == 9 && data[8] == 1) {
+            dpiWidth = O2PNGReadBE32(data) * 0.0254;
+            dpiHeight = O2PNGReadBE32(data + 4) * 0.0254;
+        } else if (memcmp(bytes + offset + 4, "eXIf", 4) == 0 && exif == nil) {
+            O2EXIFDecoder *decoder =
+                    [[[O2EXIFDecoder alloc] initWithTIFFBytes: data length: chunkLength ifdOffset: 0] autorelease];
+            exif = [decoder tags];
+        } else if (memcmp(bytes + offset + 4, "IEND", 4) == 0) {
+            break;
+        }
+        offset += 12 + chunkLength;
+    }
+
+    if (dpiWidth > 0 && dpiHeight > 0) {
+        // Whole numbers of dots per inch do not come out whole from pixels per metre
+        if (fabs(dpiWidth - floor(dpiWidth + 0.5)) < 0.02)
+            dpiWidth = floor(dpiWidth + 0.5);
+        if (fabs(dpiHeight - floor(dpiHeight + 0.5)) < 0.02)
+            dpiHeight = floor(dpiHeight + 0.5);
+        [result setObject: [NSNumber numberWithDouble: dpiWidth] forKey: kO2ImagePropertyDPIWidth];
+        [result setObject: [NSNumber numberWithDouble: dpiHeight] forKey: kO2ImagePropertyDPIHeight];
+    }
+    NSArray *keys = [NSArray arrayWithObjects: @"{TIFF}", @"{Exif}", @"{GPS}", kO2ImagePropertyOrientation,
+                                              kO2ImagePropertyDPIWidth, kO2ImagePropertyDPIHeight, nil];
+    for (NSUInteger i = 0; i < [keys count]; i++) {
+        id value = [exif objectForKey: [keys objectAtIndex: i]];
+        if (value != nil)
+            [result setObject: value forKey: [keys objectAtIndex: i]];
+    }
+    return result;
+}
+
 @implementation O2ImageSource_PNG
 
 + (BOOL) isPresentInDataProvider: (O2DataProvider *) provider {
@@ -839,10 +886,10 @@ static unsigned char *O2PNGLoadCgBI(const unsigned char *buffer, NSUInteger leng
             uint32_t width = O2PNGReadBE32(bytes + offset + 8), height = O2PNGReadBE32(bytes + offset + 12);
             if (width == 0 || height == 0)
                 break;
-            return (CFDictionaryRef)[[NSDictionary dictionaryWithObjectsAndKeys:
-                [NSNumber numberWithUnsignedInt: width], kO2ImagePropertyPixelWidth,
-                [NSNumber numberWithUnsignedInt: height], kO2ImagePropertyPixelHeight,
-                nil] retain];
+            NSMutableDictionary *properties = O2PNGMetadata(bytes, length);
+            [properties setObject: [NSNumber numberWithUnsignedInt: width] forKey: kO2ImagePropertyPixelWidth];
+            [properties setObject: [NSNumber numberWithUnsignedInt: height] forKey: kO2ImagePropertyPixelHeight];
+            return (CFDictionaryRef)[properties retain];
         }
         if (memcmp(bytes + offset + 4, "CgBI", 4) != 0 || chunkLength > length - offset - 12)
             break;

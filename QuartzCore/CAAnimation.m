@@ -46,6 +46,10 @@ NSString *const kCAAnimationRotateAutoReverse = @"autoReverse";
 
 @implementation CAAnimation
 
+- (CFTimeInterval) _nextStepFrom: (CFTimeInterval) time {
+    return time;
+}
+
 + (instancetype) animation {
     return [[[self alloc] init] autorelease];
 }

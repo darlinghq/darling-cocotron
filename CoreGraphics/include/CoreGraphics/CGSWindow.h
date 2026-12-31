@@ -268,6 +268,9 @@ typedef struct {
 // resizes it. A zero or very large extent is no limit in that dimension; limits that are both absent
 // leave the size free.
 -(CGError) setToplevelMinimumSize:(CGSize) minimum maximumSize:(CGSize) maximum;
+// The ratio of width to height the window system's manager keeps when the user resizes the window, of the size
+// less `base` (in points); a zero ratio is none. It takes effect with the next -setToplevelMinimumSize:maximumSize:.
+-(CGError) setToplevelAspectRatio:(CGSize) ratio baseSize:(CGSize) base;
 // The window's opacity, 0 to 1, for a window system that composites windows. Also for the windows of
 // CGSNewWindow (CGSSetWindowAlpha).
 -(CGError) setToplevelAlpha:(CGFloat) alpha;

@@ -221,6 +221,7 @@ struct _NSManagedObjectState {
     BOOL hadContext;                       // it has one, or had one that was deallocated; NO after a reset
     NSMutableSet *unfiredSets;             // to-many keys whose set was given out but not used
     NSUInteger takingOldValue;             // key-value observing asks what an ordered relationship holds before a change
+    NSMutableDictionary *openChanges;      // of modeled properties: key to a stack, see -_willChangeModeledKey:
     NSMutableDictionary *orderBefore;      // ordered relationships before their last change, for undo
 };
 
@@ -348,6 +349,7 @@ struct _NSManagedObjectState {
     [_changedValues release];
     [_state->openPairs release];
     [_state->primitiveBefore release];
+    [_state->openChanges release];
     [_state->droppedReferences release];
     [_state->accessedRelationships release];
     [_state->unfiredSets release];
@@ -441,8 +443,8 @@ struct _NSManagedObjectState {
     return ids;
 }
 
+// For subclasses; sent when a fault has been filled from its store.
 - (void) awakeFromFetch {
-    NSUnimplementedMethod();
 }
 
 - (void) prepareForDeletion {
@@ -834,7 +836,11 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
             || (property != nil && [_changedValues objectForKey: [property name]] != nil))
         return YES;
     if ([self _readCurrentRow]) {
-        _isFault = NO;
+        if (_isFault) {
+            _isFault = NO;
+            if (!_isInserted)
+                [_context _sendAwakeFromFetch: self];
+        }
         return YES;
     }
     return [self _handleGone: property];
@@ -1348,6 +1354,50 @@ static NSSet *relatedIDs(id value) {
 - (void) _forgetOpenPairs {
     [_state->openPairs removeAllObjects];
     [_state->primitiveBefore removeAllObjects];
+    [_state->openChanges removeAllObjects];
+}
+
+// The context learns of the changes of the modeled properties from the -willChange... and -didChange... methods: there
+// is no observer of each object. As with key-value observing a change counts when its -willChange... was sent: the
+// stack of a key holds one entry for each that is open, the value from before it when the context's undo will record it
+// (an ordered relationship keeps that itself).
+static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
+
+- (void) _willChangeModeledKey: (NSString *) key {
+    NSPropertyDescription *property = [[self entity] _propertyNamed: key];
+
+    if (property == nil || _context == nil)
+        return;
+    id value = DarlingValueNotRead;
+    BOOL toMany = [property isKindOfClass: [NSRelationshipDescription class]]
+            && [(NSRelationshipDescription *) property isToMany];
+
+    if ([_context _wantsValuesBeforeChanges] && !(toMany && [(NSRelationshipDescription *) property isOrdered])) {
+        value = [self valueForKey: key];
+        if (toMany) // the set the value gives follows the change
+            value = value != nil ? [NSSet setWithSet: value] : [NSSet set];
+    }
+    if (_state->openChanges == nil)
+        _state->openChanges = [[NSMutableDictionary alloc] init];
+    NSMutableArray *values = [_state->openChanges objectForKey: key];
+
+    if (values == nil) {
+        values = [NSMutableArray array];
+        [_state->openChanges setObject: values forKey: key];
+    }
+    [values addObject: value ?: [NSNull null]];
+}
+
+- (void) _didChangeModeledKey: (NSString *) key {
+    NSMutableArray *values = [_state->openChanges objectForKey: key];
+
+    if ([values count] == 0)
+        return;
+    id old = [[[values lastObject] retain] autorelease];
+
+    [values removeLastObject];
+    [_context _object: self didChangeProperty: [[self entity] _propertyNamed: key]
+                 from: old != DarlingValueNotRead ? old : nil];
 }
 
 - (NSManagedObject *) _applyPrimitiveCapture: (id) before forKey: (NSString *) key {
@@ -1363,6 +1413,7 @@ static NSSet *relatedIDs(id value) {
         [self _use: key];
     [self _relationshipWillChange: key];
     _state->takingOldValue++;
+    [self _willChangeModeledKey: key];
     [super willChangeValueForKey: key];
     _state->takingOldValue--;
 }
@@ -1372,6 +1423,7 @@ static NSSet *relatedIDs(id value) {
         [self _use: key];
     [self _relationshipWillChange: key];
     _state->takingOldValue++;
+    [self _willChangeModeledKey: key];
     [super willChange: kind valuesAtIndexes: indexes forKey: key];
     _state->takingOldValue--;
 }
@@ -1380,6 +1432,7 @@ static NSSet *relatedIDs(id value) {
     NSUndoManager *ownGroup = [self _undoGroupForPrimitiveChange: key];
     id before = [self _takePrimitiveCapture: key];
 
+    [self _didChangeModeledKey: key];
     [super didChange: kind valuesAtIndexes: indexes forKey: key];
     NSManagedObject *refused = [self _applyPrimitiveCapture: before forKey: key];
     [ownGroup endUndoGrouping];
@@ -1396,6 +1449,7 @@ static NSSet *relatedIDs(id value) {
 
     if (![[self class] contextShouldIgnoreUnmodeledPropertyChanges] && [[self entity] _propertyNamed: key] == nil)
         [_context _noteUnmodeledChange: self];
+    [self _didChangeModeledKey: key];
     [super didChangeValueForKey: key];
     NSManagedObject *refused = [self _applyPrimitiveCapture: before forKey: key];
     [ownGroup endUndoGrouping];
@@ -1408,6 +1462,7 @@ static NSSet *relatedIDs(id value) {
     if (_isFault)
         [self _use: key];
     [self _relationshipWillChange: key];
+    [self _willChangeModeledKey: key];
     [super willChangeValueForKey: key withSetMutation: kind usingObjects: objects];
 }
 
@@ -1419,6 +1474,7 @@ static NSSet *relatedIDs(id value) {
 
     if (![[self class] contextShouldIgnoreUnmodeledPropertyChanges] && [[self entity] _propertyNamed: key] == nil)
         [_context _noteUnmodeledChange: self];
+    [self _didChangeModeledKey: key];
     [super didChangeValueForKey: key withSetMutation: kind usingObjects: objects];
     NSManagedObject *refused = [self _applyPrimitiveCapture: before forKey: key];
     [ownGroup endUndoGrouping];

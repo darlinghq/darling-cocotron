@@ -209,6 +209,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelAspectRatio: (CGSize) ratio baseSize: (CGSize) base {
+    return kCGErrorNotImplemented;
+}
+
 - (CGError) setToplevelAlpha: (CGFloat) alpha {
     return kCGErrorNotImplemented;
 }

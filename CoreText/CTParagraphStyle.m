@@ -5,6 +5,7 @@
 #include "CTFontSPI.h"
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFRuntime.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <string.h>
 #include <math.h>
@@ -31,8 +32,40 @@ static void finalizeParagraph(CFTypeRef value) {
     if (style->tabs != NULL) CFRelease(style->tabs);
 }
 
+static CFHashCode hashNumber(double value) {
+    union { double number; uint64_t bits; } raw = { value == 0 ? 0 : value }; // 0 and -0 are equal
+    return (CFHashCode)(raw.bits ^ (raw.bits >> 32));
+}
+
+static bool equalValues(CTParagraphStyleSpecifier spec, const union ParagraphValue *a, const union ParagraphValue *b) {
+    switch (spec) {
+    case kCTParagraphStyleSpecifierAlignment: return a->alignment == b->alignment;
+    case kCTParagraphStyleSpecifierLineBreakMode: return a->breakMode == b->breakMode;
+    case kCTParagraphStyleSpecifierBaseWritingDirection: return a->direction == b->direction;
+    case kCTParagraphStyleSpecifierLineBoundsOptions: return a->bounds == b->bounds;
+    case kCTParagraphStyleSpecifierTabStops: return true; // not among the values
+    default: return a->number == b->number;
+    }
+}
+
+static Boolean equalParagraphs(CFTypeRef one, CFTypeRef other) {
+    CTParagraphStyleRef a = one, b = other;
+    for (CTParagraphStyleSpecifier spec = 0; spec < kCTParagraphStyleSpecifierCount; ++spec)
+        if (!equalValues(spec, &a->values[spec], &b->values[spec])) return false;
+    return a->compositionLanguage == b->compositionLanguage && CFEqual(a->tabs, b->tabs);
+}
+
+static CFHashCode hashParagraph(CFTypeRef value) {
+    CTParagraphStyleRef style = value;
+    CFHashCode hash = style->values[kCTParagraphStyleSpecifierAlignment].alignment;
+    hash = hash * 31 + style->values[kCTParagraphStyleSpecifierLineBreakMode].breakMode;
+    hash = hash * 31 + hashNumber(style->values[kCTParagraphStyleSpecifierFirstLineHeadIndent].number);
+    hash = hash * 31 + hashNumber(style->values[kCTParagraphStyleSpecifierHeadIndent].number);
+    return hash * 31 + hashNumber(style->values[kCTParagraphStyleSpecifierLineSpacingAdjustment].number);
+}
+
 static const CFRuntimeClass paragraphClass = {
-    0, "CTParagraphStyle", NULL, NULL, finalizeParagraph, NULL, NULL, NULL, NULL,
+    0, "CTParagraphStyle", NULL, NULL, finalizeParagraph, equalParagraphs, hashParagraph, NULL, NULL,
 };
 static CFTypeID paragraphType;
 static pthread_once_t registerParagraphOnce = PTHREAD_ONCE_INIT;
@@ -54,11 +87,6 @@ static size_t valueSize(CTParagraphStyleSpecifier spec) {
     }
 }
 
-static bool supported(CTParagraphStyleSpecifier spec) {
-    return spec <= kCTParagraphStyleSpecifierBaseWritingDirection ||
-           spec == kCTParagraphStyleSpecifierLineBoundsOptions;
-}
-
 static CFArrayRef defaultTabs(void) {
     CTTextTabRef tabs[12];
     size_t count = 0;
@@ -78,11 +106,14 @@ CTParagraphStyleRef CTParagraphStyleCreate(const CTParagraphStyleSetting *settin
     bool seen[kCTParagraphStyleSpecifierCount] = {0};
     values[kCTParagraphStyleSpecifierAlignment].alignment = kCTTextAlignmentNatural;
     values[kCTParagraphStyleSpecifierBaseWritingDirection].direction = kCTWritingDirectionNatural;
+    // QUIRK: a style without a maximum line spacing reports 10000000. Not documented. Black-box observation on macOS
+    // 26.7.3 (tier 2). Test: tests/coretext-paragraph-style.m
+    values[kCTParagraphStyleSpecifierMaximumLineSpacing].number = 10000000;
     CFArrayRef tabs = NULL;
     for (size_t index = 0; index < settingCount; ++index) {
         CTParagraphStyleSpecifier spec = settings[index].spec;
         if (spec >= kCTParagraphStyleSpecifierCount) continue;
-        if (!supported(spec) || seen[spec] || settings[index].value == NULL ||
+        if (seen[spec] || settings[index].value == NULL ||
             settings[index].valueSize != valueSize(spec)) goto invalid;
         seen[spec] = true;
         if (spec == kCTParagraphStyleSpecifierTabStops) {
@@ -146,7 +177,7 @@ bool CTParagraphStyleGetValueForSpecifier(CTParagraphStyleRef style, CTParagraph
         return false;
     }
     if (style == NULL || CFGetTypeID(style) != CTParagraphStyleGetTypeID() ||
-        !supported(spec) || bufferSize < valueSize(spec)) return false;
+        bufferSize < valueSize(spec)) return false;
     if (spec == kCTParagraphStyleSpecifierTabStops) memcpy(buffer, &style->tabs, sizeof(style->tabs));
     else memcpy(buffer, &style->values[spec], valueSize(spec));
     return true;

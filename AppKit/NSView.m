@@ -117,6 +117,10 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeSetting =
 const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel =
         @"NSFullScreenModeWindowLevel";
 
+@interface CALayer (AppKitPrivate)
+- (id) _copyContents; // QuartzCore/CALayer.m
+@end
+
 static CGFloat backingScaleFactor(NSView *view);
 
 @interface NSView (NSView_forward)
@@ -1748,6 +1752,16 @@ static void drawSubviewTextOverhangs(NSView *view, CGContextRef port, NSRect rec
     }
 }
 
+// The image that is the contents of the view's layer, with a reference for the caller: another thread may give the layer
+// other contents while this one is drawn. NULL if there are none or they are something else.
+static CGImageRef copyLayerImage(CALayer *layer) {
+    id contents = [layer _copyContents];
+    if (contents == nil || CFGetTypeID((CFTypeRef) contents) == CGImageGetTypeID())
+        return (CGImageRef) contents;
+    [contents release];
+    return NULL;
+}
+
 // Draws the view and its visible subviews, in their own coordinates, into the
 // current CGContext. The context's origin is the view's bounds origin.
 static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) {
@@ -1759,10 +1773,11 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     CGContextClipToRect(port, rect);
     NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
     @try {
-        id layerImg = (view->_layer != nil && ![view->_layer isHidden] && viewUsesDefaultNoOpDrawRect(view))
-                ? [view->_layer contents] : nil;
-        if (layerImg != nil && CFGetTypeID((CFTypeRef) layerImg) == CGImageGetTypeID()) {
-            CGContextDrawImage(port, [view bounds], (CGImageRef) layerImg);
+        CGImageRef layerImg = (view->_layer != nil && ![view->_layer isHidden] && viewUsesDefaultNoOpDrawRect(view))
+                ? copyLayerImage(view->_layer) : NULL;
+        if (layerImg != NULL) {
+            CGContextDrawImage(port, [view bounds], layerImg);
+            CGImageRelease(layerImg);
         } else {
             [view drawRect: rect];
         }
@@ -2655,6 +2670,16 @@ static int setWindowDepth;
         [self setNextResponder: superview];
 }
 
+// Whether the layers of a view or of a view in it have a native window of their own.
+static BOOL hasNativeSubwindow(NSView *view) {
+    if (view->_layer != nil)
+        return [view _layerContextSubWindow] != nil;
+    for (NSView *subview in view->_subviews)
+        if (hasNativeSubwindow(subview))
+            return YES;
+    return NO;
+}
+
 - (void) _insertSubview: (NSView *) view atIndex: (NSInteger) index {
     if (view == nil)
         return;
@@ -2738,6 +2763,11 @@ static int setWindowDepth;
     // A layer added to the superlayer goes to the end, and the layer of a view
     // that was only moved within its superview does not move at all.
     [self _synchronizeSublayerOrder];
+
+    // The same goes for native windows; those made in -_setWindow: came before the view was in the list of subviews.
+    // Test: tests/appkit-layer-backed-subview-order.m
+    if (_layer == nil && _window != nil && hasNativeSubwindow(view))
+        [_window _restackSubWindows];
 }
 
 // used when a nib's custom view hands its subviews to the view of the custom class
@@ -2813,6 +2843,8 @@ static int setWindowDepth;
     if (![_subviews isEqualToArray: ordered]) {
         [_subviews setArray: ordered];
         [self _synchronizeSublayerOrder];
+        if (_layer == nil && _window != nil && hasNativeSubwindow(self))
+            [_window _restackSubWindows];
     }
 }
 
@@ -2825,6 +2857,8 @@ static int setWindowDepth;
 
     [_subviews sortUsingFunction: compareFunction context: context];
     [self _synchronizeSublayerOrder];
+    if (_layer == nil && _window != nil && hasNativeSubwindow(self))
+        [_window _restackSubWindows];
     [self setNeedsDisplay: YES];
 }
 
@@ -3262,7 +3296,7 @@ static char inputContextKey;
 static void layersInheritContentsScale(CALayer *layer, CGFloat scale, NSWindow *window) {
     id delegate = [layer delegate];
     if ([delegate respondsToSelector: @selector(layer:shouldInheritContentsScale:fromWindow:)] &&
-        ![[layer contents] isKindOfClass: [NSImage class]] &&
+        ![[[layer _copyContents] autorelease] isKindOfClass: [NSImage class]] &&
         [delegate layer: layer shouldInheritContentsScale: scale fromWindow: window])
         [layer setContentsScale: scale];
     for (CALayer *sublayer in [[[layer sublayers] copy] autorelease])
@@ -4337,10 +4371,8 @@ static BOOL isBeingPrinted(NSView *view) {
             if (graphicsPort != NULL && currentLayerFullRedraw.view == self) {
                 currentLayerFullRedraw.skippedCopy = YES;
             } else {
-                id previous = [_layer contents];
-                if (graphicsPort != NULL && previous != nil &&
-                    CFGetTypeID((CFTypeRef) previous) == CGImageGetTypeID()) {
-                    CGImageRef image = (CGImageRef) previous;
+                CGImageRef image = graphicsPort != NULL ? copyLayerImage(_layer) : NULL;
+                if (image != NULL) {
                     size_t pixelsWide = CGBitmapContextGetWidth(graphicsPort);
                     size_t pixelsHigh = CGBitmapContextGetHeight(graphicsPort);
                     if (CGImageGetWidth(image) == pixelsWide &&
@@ -4353,6 +4385,7 @@ static BOOL isBeingPrinted(NSView *view) {
                                            image);
                         CGContextRestoreGState(graphicsPort);
                     }
+                    CGImageRelease(image);
                 }
             }
             context = [NSGraphicsContext
@@ -4848,24 +4881,24 @@ display_subviews:
                 }
             }
         }
-        id directLayerContents = (canSkipBitmapContext && !hasNativeSubwindow && ![_layer isHidden])
-                ? [_layer contents] : nil;
-        if (directLayerContents != nil &&
-            CFGetTypeID((CFTypeRef) directLayerContents) == CGImageGetTypeID() &&
-            viewUsesDefaultNoOpDrawRect(self)) {
+        CGImageRef directLayerContents = (canSkipBitmapContext && !hasNativeSubwindow && ![_layer isHidden] &&
+                                          viewUsesDefaultNoOpDrawRect(self))
+                ? copyLayerImage(_layer) : NULL;
+        if (directLayerContents != NULL) {
             NSGraphicsContext *winCtx = [_window graphicsContext];
             CGContextRef winPort = [winCtx graphicsPort];
             if (winPort != NULL) {
                 CGContextSaveGState(winPort);
                 CGContextSetCTM(winPort, [self transformToWindow]);
                 CGContextClipToRect(winPort, rect);
-                CGContextDrawImage(winPort, [self bounds], (CGImageRef) directLayerContents);
+                CGContextDrawImage(winPort, [self bounds], directLayerContents);
                 CGContextRestoreGState(winPort);
                 NSRect windowDirty = [self convertRect: rect toView: nil];
                 if (!NSIsEmptyRect(windowDirty))
                     [_window dirtyRect: windowDirty];
                 shouldFlush = YES;
             }
+            CGImageRelease(directLayerContents);
         } else if (canSkipBitmapContext && [self _displaysThroughDisplayLayer]) {
             // The view sets its layer's contents itself. A layer of its own with the Never redraw policy (the default
             // for one) is not redisplayed when the view is.

@@ -41,10 +41,14 @@ static BOOL near(NSPoint p, double x, double y)
 }
 
 @interface PanView : NSView
+{
+	BOOL _flippedView;
+}
 @property BOOL flippedView;
 @end
 
 @implementation PanView
+@synthesize flippedView = _flippedView;
 - (BOOL) acceptsFirstMouse: (NSEvent *) event { return YES; }
 - (BOOL) isFlipped { return self.flippedView; }
 @end

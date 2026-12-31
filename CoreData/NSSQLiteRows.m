@@ -46,6 +46,56 @@ id DarlingTransform(NSAttributeDescription *attribute, id value, BOOL toData) {
     }
 }
 
+// "OR REPLACE " and "OR IGNORE " are what a merge policy can ask of a row with the unique values of another.
+static const char *conflictClauseOf(NSManagedObject *object) {
+    id policy = [[object managedObjectContext] mergePolicy];
+    if (![policy isKindOfClass:[NSMergePolicy class]]) return "";
+    NSMergePolicyType type = [policy mergeType];
+    return type == NSMergeByPropertyObjectTrumpMergePolicyType || type == NSOverwriteMergePolicyType ? "OR REPLACE " : "";
+}
+
+@implementation DarlingSQLNode
+
+- initWithObjectID:(NSManagedObjectID *)objectID store:(NSSQLitePersistentStore *)store {
+    self = [super initWithObjectID:objectID];
+    _store = store;
+    return self;
+}
+
+// The values may be dropped by another thread at any time: the caller gets them retained.
+- (NSMutableDictionary *)propertyCache {
+    @synchronized(_store) {
+        if (!_loaded)
+            [_store _loadNode:self];
+        return [[[super propertyCache] retain] autorelease];
+    }
+}
+
+- valueForKey:(NSString *)key {
+    return [[self propertyCache] objectForKey:key];
+}
+
+- (void)setValue:value forKey:(NSString *)key {
+    [self propertyCache];
+    [super setValue:value forKey:key];
+}
+
+- (void)setPropertyCache:(NSMutableDictionary *)values {
+    _loaded = YES;
+    [super setPropertyCache:values];
+}
+
+- (void)_unload {
+    _loaded = NO;
+    [super setPropertyCache:nil];
+}
+
+- (void)_leaveStore {
+    _store = nil;
+}
+
+@end
+
 @implementation NSSQLitePersistentStore (DarlingRows)
 
 - (NSString *)_externalDataDirectory {
@@ -60,6 +110,17 @@ static NSString *externalName(const unsigned char *bytes, int length) {
     if (length < 3 || bytes[0] != 2 || bytes[length - 1] != 0 || memchr(bytes + 1, '/', length - 2) || bytes[1] == '.')
         return nil;
     return [NSString stringWithUTF8String:(const char *)bytes + 1];
+}
+
+// The data of a value of an attribute that allows external storage, as the column has it: with a byte before it, or
+// the name of the file holding it, or bare.
+- (NSData *)_dataOfExternalColumn:(const unsigned char *)bytes length:(int)length {
+    if (length > 0 && bytes[0] == 1)
+        return [NSData dataWithBytes:bytes + 1 length:length - 1];
+    NSString *name = externalName(bytes, length);
+    if (name != nil)
+        return [NSData dataWithContentsOfFile:[[self _externalDataDirectory] stringByAppendingPathComponent:name]];
+    return [NSData dataWithBytes:bytes length:length];
 }
 
 // Binds what the column has for a value that is not nil; NO for a value the attribute cannot take.
@@ -175,16 +236,11 @@ static NSString *externalName(const unsigned char *bytes, int length) {
     }
     const unsigned char *bytes = sqlite3_column_blob(statement, index);
     int length = sqlite3_column_bytes(statement, index);
+    if ([attribute attributeType] != NSTransformableAttributeType && [attribute allowsExternalBinaryDataStorage])
+        return [self _dataOfExternalColumn:bytes length:length];
     NSData *data = [NSData dataWithBytes:bytes length:length];
     if ([attribute attributeType] == NSTransformableAttributeType)
         return DarlingTransform(attribute, data, NO);
-    if ([attribute allowsExternalBinaryDataStorage] && length > 0) {
-        if (bytes[0] == 1)
-            return [NSData dataWithBytes:bytes + 1 length:length - 1];
-        NSString *name = externalName(bytes, length);
-        if (name != nil)
-            return [NSData dataWithContentsOfFile:[[self _externalDataDirectory] stringByAppendingPathComponent:name]];
-    }
     return data;
 }
 
@@ -206,6 +262,18 @@ static NSAtomicStoreCacheNode *nodeOf(NSDictionary *tables, DarlingSQLEntity *en
     return node && [[[node objectID] entity] _isKindOfEntity:entity->entity] ? node : nil;
 }
 
+// The attributes of an entity and where the statement has their columns: found once, not for each row.
+static NSArray *layoutOf(DarlingSQLEntity *entity, NSDictionary *columns) {
+    NSMutableArray *layout = [NSMutableArray array];
+    for (NSString *name in entity->attributes) {
+        DarlingSQLColumn *column = [entity->attributes objectForKey:name];
+        int index = columnIndex(columns, column->name);
+        if (index >= 0)
+            [layout addObject:[NSArray arrayWithObjects:name, [NSNumber numberWithInt:index], column->attribute, nil]];
+    }
+    return layout;
+}
+
 static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreCacheNode *target, BOOL ordered) {
     NSMutableSet *set = [cache objectForKey:name];
     if (set == nil) {
@@ -215,7 +283,22 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
     [set addObject:target];
 }
 
-- (NSDictionary *)_readNodes:(NSError **)error {
+// The node the store has of a row of the entity's table, or nil.
+- (NSAtomicStoreCacheNode *)_cachedNodeInTable:(NSString *)table number:(NSNumber *)number {
+    for (DarlingSQLEntity *entity in [_schema entities]) {
+        if (!entity->selected || ![entity->table isEqual:table])
+            continue;
+        NSManagedObjectID *objectID = [[_objectIDTable objectForKey:[entity->entity name]] objectForKey:number];
+        NSAtomicStoreCacheNode *node = objectID ? [_objectIDToCacheNode objectForKey:objectID] : nil;
+        if (node != nil)
+            return node;
+    }
+    return nil;
+}
+
+// New nodes with the values of the rows whose numbers wanted has by table, as nodes by object ID. A row points to rows
+// that were not read by the nodes the store already has.
+- (NSDictionary *)_readNodesOfRows:(NSDictionary *)wanted error:(NSError **)error {
     NSMutableDictionary *tables = [NSMutableDictionary dictionary]; // table -> number -> node
     NSMutableDictionary *nodes = [NSMutableDictionary dictionary], *caches = [NSMutableDictionary dictionary];
     NSMutableArray *references = [NSMutableArray array]; // relation, owner's table, owner's number, target's number
@@ -226,10 +309,21 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
     for (DarlingSQLEntity *root in [_schema roots]) {
         NSMutableDictionary *rows = [NSMutableDictionary dictionary];
         [tables setObject:rows forKey:root->table];
-        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT * FROM %@", DarlingSQLQuote(root->table)] UTF8String]];
+        NSSet *only = [wanted objectForKey:root->table];
+        if ([only count] == 0)
+            continue;
+        NSString *where = [NSString stringWithFormat:@" WHERE Z_PK IN (%@)", [[only allObjects] componentsJoinedByString:@","]];
+        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT * FROM %@%@",
+            DarlingSQLQuote(root->table), where] UTF8String]];
         if (!statement) { failed = YES; break; }
         NSDictionary *columns = columnsByName(statement);
         int key = columnIndex(columns, @"Z_PK"), type = columnIndex(columns, @"Z_ENT"), status;
+        NSMutableDictionary *layouts = [NSMutableDictionary dictionary]; // entity name -> [name, index, attribute]...
+        int indexes[[relations count] + 1]; // where the statement has the column of each relation
+        for (NSUInteger i = 0; i < [relations count]; i++) {
+            NSString *column = ((DarlingSQLRelation *)[relations objectAtIndex:i])->column;
+            indexes[i] = column ? columnIndex(columns, column) : -1;
+        }
         while (key >= 0 && type >= 0 && (status = sqlite3_step(statement)) == SQLITE_ROW) {
             NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
             DarlingSQLEntity *entity = [_schema entityNumbered:sqlite3_column_int(statement, type)];
@@ -243,32 +337,35 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
             NSAtomicStoreCacheNode *node = [[[NSAtomicStoreCacheNode alloc] initWithObjectID:objectID] autorelease];
             NSMutableDictionary *cache = [NSMutableDictionary dictionary];
             [rows setObject:node forKey:reference];
-            NSString *identifier = [NSString stringWithFormat:@"%@/%lld", root->table, number];
-            [nodes setObject:node forKey:identifier];
-            [caches setObject:cache forKey:identifier];
-            for (NSString *name in entity->attributes) {
-                DarlingSQLColumn *column = [entity->attributes objectForKey:name];
-                int index = columnIndex(columns, column->name);
-                if (index < 0 || sqlite3_column_type(statement, index) == SQLITE_NULL)
+            [nodes setObject:node forKey:objectID];
+            [caches setObject:cache forKey:objectID];
+            NSArray *layout = [layouts objectForKey:[entity->entity name]];
+            if (layout == nil) {
+                layout = layoutOf(entity, columns);
+                [layouts setObject:layout forKey:[entity->entity name]];
+            }
+            for (NSArray *item in layout) {
+                int index = [[item objectAtIndex:1] intValue];
+                if (sqlite3_column_type(statement, index) == SQLITE_NULL)
                     continue;
                 // nil for data that cannot be read any more, or a class a transformer does not allow
-                id value = [self _value:statement at:index attribute:column->attribute];
+                id value = [self _value:statement at:index attribute:[item objectAtIndex:2]];
                 if (value != nil)
-                    [cache setObject:value forKey:name];
+                    [cache setObject:value forKey:[item objectAtIndex:0]];
             }
-            for (DarlingSQLRelation *relation in relations) {
-                if (relation->kind == DarlingSQLJoin || ![relation->table isEqual:root->table]
-                        || relation->orderColumn != nil && relation->kind == DarlingSQLForeign) // read by their keys below
+            NSUInteger relationNumber = 0;
+            for (NSUInteger next = 0; next < [relations count]; next++) {
+                DarlingSQLRelation *relation = [relations objectAtIndex:next];
+                relationNumber = next;
+                // to-many relationships are read by their keys below
+                if (relation->kind != DarlingSQLToOne || ![relation->table isEqual:root->table])
                     continue;
-                int index = columnIndex(columns, relation->column);
+                int index = indexes[relationNumber];
                 if (index < 0 || sqlite3_column_type(statement, index) == SQLITE_NULL)
                     continue;
                 NSNumber *other = [NSNumber numberWithLongLong:sqlite3_column_int64(statement, index)];
-                if (relation->kind == DarlingSQLToOne) {
-                    if ([entity->entity _isKindOfEntity:relation->source->entity])
-                        [references addObject:[NSArray arrayWithObjects:relation, reference, other, nil]];
-                } else if ([entity->entity _isKindOfEntity:relation->destination->entity])
-                    [references addObject:[NSArray arrayWithObjects:relation, other, reference, nil]];
+                if ([entity->entity _isKindOfEntity:relation->source->entity])
+                    [references addObject:[NSArray arrayWithObjects:relation, reference, other, nil]];
             }
             [pool drain];
         }
@@ -279,16 +376,20 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
     }
     for (DarlingSQLRelation *relation in relations) {
         BOOL join = relation->kind == DarlingSQLJoin;
-        if (failed || !join && (relation->kind != DarlingSQLForeign || relation->orderColumn == nil))
+        if (failed || !join && relation->kind != DarlingSQLForeign)
+            continue;
+        NSSet *owners = [wanted objectForKey:relation->source->table];
+        if ([owners count] == 0)
             continue;
         NSString *ownerColumn = join ? relation->ownerColumn : relation->column;
         NSString *targetColumn = join ? relation->targetColumn : @"Z_PK";
         // equal or missing keys, which another writer may leave, go by the object's number
         NSString *order = relation->orderColumn ? [NSString stringWithFormat:@" ORDER BY %@,%@",
             DarlingSQLQuote(relation->orderColumn), DarlingSQLQuote(targetColumn)] : @"";
-        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT %@,%@ FROM %@ WHERE %@ IS NOT NULL%@",
+        NSString *which = [NSString stringWithFormat:@"IN (%@)", [[owners allObjects] componentsJoinedByString:@","]];
+        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT %@,%@ FROM %@ WHERE %@ %@%@",
             DarlingSQLQuote(ownerColumn), DarlingSQLQuote(targetColumn), DarlingSQLQuote(relation->table),
-            DarlingSQLQuote(ownerColumn), order] UTF8String]];
+            DarlingSQLQuote(ownerColumn), which, order] UTF8String]];
         if (!statement) { failed = YES; break; }
         int status;
         while ((status = sqlite3_step(statement)) == SQLITE_ROW)
@@ -309,18 +410,211 @@ static void addTarget(NSMutableDictionary *cache, NSString *name, NSAtomicStoreC
         DarlingSQLRelation *relation = [reference objectAtIndex:0];
         long long owner = [[reference objectAtIndex:1] longLongValue], target = [[reference objectAtIndex:2] longLongValue];
         NSAtomicStoreCacheNode *from = nodeOf(tables, relation->source, owner), *to = nodeOf(tables, relation->destination, target);
+        if (from != nil && to == nil) {
+            NSNumber *number = [NSNumber numberWithLongLong:target];
+            if (![[wanted objectForKey:relation->destination->table] containsObject:number]) {
+                to = [self _cachedNodeInTable:relation->destination->table number:number];
+                if (to != nil && ![[[to objectID] entity] _isKindOfEntity:relation->destination->entity])
+                    to = nil;
+            }
+        }
         if (from == nil || to == nil)
             continue;
-        NSMutableDictionary *cache = [caches objectForKey:[NSString stringWithFormat:@"%@/%lld", relation->source->table, owner]];
+        NSMutableDictionary *cache = [caches objectForKey:[from objectID]];
         NSString *name = [relation->relationship name];
         if ([relation->relationship isToMany])
             addTarget(cache, name, to, [relation->relationship isOrdered]);
         else
             [cache setObject:to forKey:name];
     }
-    for (NSString *identifier in nodes)
-        [[nodes objectForKey:identifier] setPropertyCache:[caches objectForKey:identifier]];
+    for (NSManagedObjectID *objectID in nodes)
+        [[nodes objectForKey:objectID] setPropertyCache:[caches objectForKey:objectID]];
     return nodes;
+}
+
+// Adds the rows a node's relationships lead to.
+- (void)_addRowsRelatedTo:(NSAtomicStoreCacheNode *)node to:(NSMutableDictionary *)rows {
+    for (id value in [[node propertyCache] allValues]) {
+        if ([value isKindOfClass:[NSAtomicStoreCacheNode class]])
+            [self _addRow:[value objectID] to:rows];
+        else if ([value isKindOfClass:[NSSet class]])
+            for (NSAtomicStoreCacheNode *member in value)
+                [self _addRow:[member objectID] to:rows];
+    }
+}
+
+- (void)_addRow:(NSManagedObjectID *)objectID to:(NSMutableDictionary *)rows {
+    NSString *table = [_schema entityNamed:[[objectID entity] name]]->table;
+    NSMutableSet *numbers = [rows objectForKey:table];
+    if (numbers == nil) {
+        numbers = [NSMutableSet set];
+        [rows setObject:numbers forKey:table];
+    }
+    [numbers addObject:[NSNumber numberWithLongLong:[[objectID referenceObject] longLongValue]]];
+}
+
+- (NSAtomicStoreCacheNode *)_cachedNodeOfID:(NSManagedObjectID *)objectID {
+    return [_objectIDToCacheNode objectForKey:objectID];
+}
+
+// The rows whose nodes a save of the object changes, noted before it writes: its own, those it is related to, and
+// those it is to be related to with what they are related to now.
+- (void)_addRowsChangedBy:(NSManagedObject *)object values:(NSDictionary *)values to:(NSMutableDictionary *)rows {
+    NSManagedObjectID *objectID = [object objectID];
+    [self _addRow:objectID to:rows];
+    [self _addRowsRelatedTo:[self _cachedNodeOfID:objectID] to:rows];
+    for (id value in [values allValues]) {
+        NSArray *targets = [value isKindOfClass:[NSManagedObjectID class]] ? [NSArray arrayWithObject:value]
+            : [value isKindOfClass:[NSSet class]] ? [value allObjects] : nil;
+        for (id target in targets) {
+            if (![target isKindOfClass:[NSManagedObjectID class]])
+                break;
+            NSString *table = [_schema entityNamed:[[target entity] name]]->table;
+            if ([[rows objectForKey:table] containsObject:[NSNumber numberWithLongLong:[[target referenceObject] longLongValue]]])
+                continue;
+            [self _addRow:target to:rows];
+            [self _addRowsRelatedTo:[self _cachedNodeOfID:target] to:rows];
+        }
+    }
+}
+
+// Whether a save of these objects can change rows they do not lead to: through a relationship without an inverse, or
+// by replacing a row with the same unique values.
+- (BOOL)_savingMayChangeAnyRow:(NSArray *)objects {
+    for (NSManagedObject *object in objects) {
+        NSEntityDescription *entity = [object entity];
+        if (*conflictClauseOf(object) != 0)
+            for (NSEntityDescription *each = entity; each != nil; each = [each superentity])
+                if ([[each uniquenessConstraints] count] != 0)
+                    return YES;
+        for (DarlingSQLRelation *relation in [_schema relations])
+            if ([relation->relationship inverseRelationship] == nil
+                    && ([entity _isKindOfEntity:relation->source->entity] || [entity _isKindOfEntity:relation->destination->entity]))
+                return YES;
+    }
+    return NO;
+}
+
+// The nodes of the rows forget their values, deleted objects' go, and inserted ones get theirs.
+- (void)_updateNodesOfRows:(NSDictionary *)rows inserted:(NSSet *)inserted deleted:(NSSet *)deleted {
+    for (NSString *table in rows)
+        for (NSNumber *number in [rows objectForKey:table])
+            [self _unloadNode:[self _cachedNodeInTable:table number:number]];
+    for (NSManagedObject *object in deleted) {
+        NSAtomicStoreCacheNode *node = [self _cachedNodeOfID:[object objectID]];
+        if (node != nil) {
+            [_cacheNodes removeObject:node];
+            [_objectIDToCacheNode removeObjectForKey:[object objectID]];
+        }
+    }
+    NSMutableSet *nodes = [NSMutableSet set];
+    for (NSManagedObject *object in inserted)
+        if (![deleted containsObject:object] && [self _cachedNodeOfID:[object objectID]] == nil)
+            [nodes addObject:[[[DarlingSQLNode alloc] initWithObjectID:[object objectID] store:self] autorelease]];
+    [self addCacheNodes:nodes];
+}
+
+// A node without values for every row, keeping those the store has.
+- (NSDictionary *)_readNodes:(NSError **)error {
+    NSMutableDictionary *nodes = [NSMutableDictionary dictionary];
+    for (DarlingSQLEntity *root in [_schema roots]) {
+        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT Z_PK, Z_ENT FROM %@",
+            DarlingSQLQuote(root->table)] UTF8String]];
+        int status = SQLITE_ERROR;
+        while (statement && (status = sqlite3_step(statement)) == SQLITE_ROW) {
+            DarlingSQLEntity *entity = [_schema entityNumbered:sqlite3_column_int(statement, 1)];
+            if (entity == nil || !entity->selected || entity->root != root)
+                continue;
+            NSManagedObjectID *objectID = [self objectIDForEntity:entity->entity
+                                                  referenceObject:[NSNumber numberWithLongLong:sqlite3_column_int64(statement, 0)]];
+            NSAtomicStoreCacheNode *node = [self _cachedNodeOfID:objectID];
+            if (node == nil)
+                node = [[[DarlingSQLNode alloc] initWithObjectID:objectID store:self] autorelease];
+            [nodes setObject:node forKey:objectID];
+        }
+        sqlite3_finalize(statement);
+        if (status != SQLITE_DONE) {
+            DarlingStoreError(error, NSPersistentStoreOpenError);
+            return nil;
+        }
+    }
+    return nodes;
+}
+
+- (void)_unloadNode:(NSAtomicStoreCacheNode *)node {
+    if ([node isKindOfClass:[DarlingSQLNode class]])
+        [(DarlingSQLNode *)node _unload];
+}
+
+- (void)_unloadAll {
+    for (DarlingSQLNode *node in _loadedNodes)
+        [node _unload];
+    [_loadedNodes removeAllObjects];
+}
+
+// Reads the values of those of the nodes that have none. Of the rows read, the store keeps a number; the ones read
+// longest ago forget their values again, so that memory does not grow with the database.
+- (void)_loadNodes:(NSArray *)nodes {
+    @synchronized(self) {
+        NSMutableDictionary *wanted = [NSMutableDictionary dictionary];
+        NSMutableArray *empty = [NSMutableArray array];
+        for (DarlingSQLNode *node in nodes)
+            if ([node isKindOfClass:[DarlingSQLNode class]] && !node->_loaded) {
+                [empty addObject:node];
+                [self _addRow:[node objectID] to:wanted];
+            }
+        if ([empty count] == 0 || _database == NULL)
+            return;
+        NSDictionary *read = [self _readNodesOfRows:wanted error:NULL];
+        if (read == nil)
+            return;
+        for (DarlingSQLNode *node in empty) {
+            NSAtomicStoreCacheNode *fresh = [read objectForKey:[node objectID]];
+            NSMutableDictionary *values = [NSMutableDictionary dictionary];
+            NSDictionary *cache = [fresh propertyCache];
+            // related rows are the store's nodes, not those just read with them
+            for (NSString *name in cache) {
+                id value = [cache objectForKey:name];
+                if ([value isKindOfClass:[NSAtomicStoreCacheNode class]])
+                    value = [self _cachedNodeOfID:[value objectID]];
+                else if ([value isKindOfClass:[NSSet class]] && [[value anyObject] isKindOfClass:[NSAtomicStoreCacheNode class]]) {
+                    NSMutableSet *members = DarlingMembers([value isKindOfClass:[DarlingOrderedMembers class]]);
+                    for (NSAtomicStoreCacheNode *member in value) {
+                        NSAtomicStoreCacheNode *known = [self _cachedNodeOfID:[member objectID]];
+                        if (known != nil)
+                            [members addObject:known];
+                    }
+                    value = members;
+                }
+                if (value != nil)
+                    [values setObject:value forKey:name];
+            }
+            [node setPropertyCache:values];
+            [_loadedNodes addObject:node];
+        }
+        // the nodes just read refer to each other
+        for (NSAtomicStoreCacheNode *fresh in [read allValues])
+            [fresh setPropertyCache:nil];
+        while ([_loadedNodes count] > DarlingLoadedRows) {
+            [(DarlingSQLNode *)[_loadedNodes objectAtIndex:0] _unload];
+            [_loadedNodes removeObjectAtIndex:0];
+        }
+    }
+}
+
+// Reads a node asked for, with the ones of the rows that follow it, which are likely to be asked for next.
+- (void)_loadNode:(DarlingSQLNode *)node {
+    @synchronized(self) {
+        NSString *table = [_schema entityNamed:[[[node objectID] entity] name]]->table;
+        long long number = [[[node objectID] referenceObject] longLongValue];
+        NSMutableArray *nodes = [NSMutableArray arrayWithObject:node];
+        for (long long next = number + 1; next < number + DarlingReadAhead; next++) {
+            NSAtomicStoreCacheNode *following = [self _cachedNodeInTable:table number:[NSNumber numberWithLongLong:next]];
+            if (following != nil)
+                [nodes addObject:following];
+        }
+        [self _loadNodes:nodes];
+    }
 }
 
 - (BOOL)_createTables {

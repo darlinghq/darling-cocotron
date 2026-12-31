@@ -38,6 +38,7 @@ set(CoreData_sources
     NSFetchedResultsController.m
     NSFetchRequest.m
     NSFetchRequestExpression.m
+    NSFetchRows.m
     NSInMemoryPersistentStore.m
     NSManagedObjectContext.m
     NSManagedObjectID.m
@@ -57,6 +58,7 @@ set(CoreData_sources
     NSOrderedRelationship.m
     NSRelationshipDescription.m
     NSSQLitePersistentStore.m
+    NSSQLiteFetch.m
     NSSQLiteLegacy.m
     NSSQLiteRows.m
     NSSQLiteSchema.m

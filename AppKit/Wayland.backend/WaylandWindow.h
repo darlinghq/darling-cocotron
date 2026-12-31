@@ -103,6 +103,7 @@ typedef enum {
     // The size of the surface the compositor last saw committed (0 before the first commit): what it knows of the size.
     // The configure that is pending has the toplevel tiled or being resized, or answers a request for the decoration mode.
     BOOL _pendingTiled, _pendingResizing, _pendingAnswersDecoration;
+    NSSize _resizeStartSize; // the frame size when the user's resize began, NSZeroSize outside one
     // The application changed the size of the frame (-setFrame:) and no commit of that size has been made yet (see
     // -configured:), and whether the configure being applied was received before it was.
     BOOL _appSizeUncommitted, _pendingOlderThanAppSize;
@@ -232,6 +233,8 @@ typedef enum {
 - (void) keyboardFocusOnSurface: (BOOL) focused;
 - (void) mapAgain;
 - (void) pressed;
+// Asks for the keyboard anew for a layer surface that has it; NO for any other window.
+- (BOOL) raiseWithKeyboard;
 - (BOOL) isUnmapPending;
 - (void) pointerReleased;
 // Where a window that is a layer surface of its own is on the screen (see -[CGSWindowWayland getPlacedLayerOrigin:]).

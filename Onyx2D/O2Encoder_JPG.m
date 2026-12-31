@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Encoder_JPG.h>
 #import <Onyx2D/O2ImageDestination.h>
+#import <Onyx2D/O2ImageMetadata.h>
 
 #ifdef LIBJPEG_PRESENT
 #import <jpeglib.h>
@@ -62,6 +63,15 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
         cinfo.Y_density = dpiValue; /* Vertical pixel density */
     }
 
+    double xResolution, yResolution;
+    uint16_t unit;
+    if (O2ImageMetadataResolution(properties, YES, &xResolution, &yResolution, &unit) &&
+        xResolution < 65535 && yResolution < 65535) {
+        cinfo.density_unit = 0;
+        cinfo.X_density = xResolution + 0.5;
+        cinfo.Y_density = yResolution + 0.5;
+    }
+
     NSNumber *compression = [properties
             objectForKey: (NSString *)
                                   kO2ImageDestinationLossyCompressionQuality];
@@ -82,6 +92,14 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
     }
 
     jpeg_start_compress(&cinfo, TRUE);
+
+    // Exif goes in an APP1 segment (Exif 2.3, section 4.7.2), which holds 65533 bytes
+    NSData *exif = O2ImageMetadataExifData(properties, width, height);
+    if (exif != nil && [exif length] <= 65533 - 6) {
+        NSMutableData *segment = [NSMutableData dataWithBytes: "Exif\0\0" length: 6];
+        [segment appendData: exif];
+        jpeg_write_marker(&cinfo, JPEG_APP0 + 1, [segment bytes], [segment length]);
+    }
 
     O2argb8u imageRowBuffer[width];                  // a ARGB pixel row
     uint8_t rgbdata[width * cinfo.input_components]; // a RGB pixel row

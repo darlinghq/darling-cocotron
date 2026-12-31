@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSWindow.h>
 #import "NSViewLayoutInternal.h"
+#import "../NSWindowFullSizeContent.h"
 
 @interface NSToolbarItem (private)
 - (void) drawInRect: (NSRect) bounds highlighted: (BOOL) highlighted;
@@ -385,7 +386,17 @@ const CGFloat kEdgeThickness = 2.f;
     [_toolbarItem drawInRect: [self bounds] highlighted: _isHighlighted];
 }
 
+- (NSToolbarItem *) toolbarItem {
+    return _toolbarItem;
+}
+
 - (void) mouseDown: (NSEvent *) event {
+    // A space over a full-size content view is an empty part of the title bar.
+    if ([[self window] _hasFullSizeContentView] && [_toolbarItem view] == nil && [_toolbarItem action] == NULL &&
+        [_toolbarItem image] == nil && ![[_toolbarItem toolbar] customizationPaletteIsRunning]) {
+        [super mouseDown: event];
+        return;
+    }
     if (![_toolbarItem isEnabled])
         return;
 

@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSExpression.h>
 #import "NSManagedObject-Private.h"
 #import "NSOrderedRelationship.h"
+#import "NSFetchRows.h"
+#import "NSSQLiteFetch.h"
 #import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSPersistentStoreCoordinator-Private.h"
@@ -117,7 +119,7 @@ static NSDictionary *_DarlingChangeNotificationInfo(NSSet *inserted, NSSet *upda
     return info;
 }
 
-// Evaluates fetch predicates in memory against the managed objects. Stores that run fetches as
+// Evaluates fetch predicates in memory against managed objects, or the rows of a store. Stores that run fetches as
 // SQL treat a comparison with a missing (nil) value as unknown, so a row whose value is nil
 // matches neither the predicate nor its negation; that is reproduced here for SQLite stores.
 //
@@ -128,7 +130,57 @@ static NSDictionary *_DarlingChangeNotificationInfo(NSSet *inserted, NSSet *upda
 // Test: tests/coredata-fetch-predicates.m (the nil-title and nil-writer cases)
 typedef enum { DarlingPredicateFalse = 0, DarlingPredicateTrue = 1, DarlingPredicateUnknown = 2 } DarlingPredicateResult;
 
-static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, NSManagedObject *object, BOOL sqlNulls) {
+// Whether the value is an object that no row of the store of the object matched could be: it has a temporary ID, or
+// belongs to another store.
+static BOOL namesNoRow(id value, id object) {
+    if ([value isKindOfClass: [NSManagedObject class]] || [value isKindOfClass: [DarlingRow class]])
+        value = [value objectID];
+    return [value isKindOfClass: [NSManagedObjectID class]]
+            && ([value isTemporaryID] || [value persistentStore] != [[object objectID] persistentStore]);
+}
+
+static BOOL isNil(id value) {
+    return value == nil || value == [NSNull null];
+}
+
+// The comparisons of a SQLite store that nil, or a collection, decides otherwise than evaluating the predicate does.
+// QUIRK: observed with SQLite stores of macOS 10.14.4 and 26.7.3 through public fetches (tier 2): a missing value
+// compared with a value is unknown, so that NOT of it matches nothing either; so is a value not found IN a collection
+// that holds nil. Nothing is IN an empty collection, a missing value included. An object with a temporary ID, or of
+// another store, is unequal to every row and to a missing relationship. macOS raises for <, <=, > and >= with nil;
+// those are matched here, only a missing value being <= or >= nil. Test: coredata-fetch-nil.
+static DarlingPredicateResult comparisonMatches(NSComparisonPredicate *comparison, id object) {
+    NSPredicateOperatorType type = [comparison predicateOperatorType];
+    NSExpression *leftExpression = [comparison leftExpression];
+    id left = [leftExpression expressionValueWithObject: object context: nil];
+    id right = [[comparison rightExpression] expressionValueWithObject: object context: nil];
+
+    if (type == NSInPredicateOperatorType && ([right isKindOfClass: [NSArray class]] || [right isKindOfClass: [NSSet class]]
+            || [right isKindOfClass: [NSOrderedSet class]])) {
+        BOOL rows = NO, holdsNil = NO;
+
+        for (id member in right) {
+            if (isNil(member))
+                holdsNil = YES;
+            else if (!namesNoRow(member, object))
+                rows = YES;
+        }
+        if (!rows && !holdsNil)
+            return DarlingPredicateFalse;
+        if (isNil(left))
+            return DarlingPredicateUnknown;
+        if ([comparison evaluateWithObject: object])
+            return DarlingPredicateTrue;
+        return holdsNil ? DarlingPredicateUnknown : DarlingPredicateFalse;
+    }
+    // a nil that the predicate spells out asks for a missing value
+    if (isNil(left) && !isNil(right) && !namesNoRow(right, object)
+            && !([leftExpression expressionType] == NSConstantValueExpressionType))
+        return DarlingPredicateUnknown;
+    return [comparison evaluateWithObject: object] ? DarlingPredicateTrue : DarlingPredicateFalse;
+}
+
+static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, id object, BOOL sqlNulls) {
     if (!sqlNulls)
         return [predicate evaluateWithObject: object] ? DarlingPredicateTrue : DarlingPredicateFalse;
 
@@ -171,13 +223,8 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
         case NSGreaterThanOrEqualToPredicateOperatorType:
         case NSInPredicateOperatorType:
         case NSBetweenPredicateOperatorType:
-            if ([comparison comparisonPredicateModifier] == NSDirectPredicateModifier) {
-                id left = [[comparison leftExpression] expressionValueWithObject: object context: nil];
-                id right = [[comparison rightExpression] expressionValueWithObject: object context: nil];
-
-                if ((left == nil || left == [NSNull null]) && right != nil && right != [NSNull null])
-                    return DarlingPredicateUnknown;
-            }
+            if ([comparison comparisonPredicateModifier] == NSDirectPredicateModifier)
+                return comparisonMatches(comparison, object);
             break;
         default:
             break;
@@ -199,6 +246,14 @@ static DarlingPredicateResult _DarlingPredicateMatches(NSPredicate *predicate, N
 - (void) redoInsert: (NSManagedObject *) object;
 - (void) undoDelete: (NSManagedObject *) object;
 - (void) redoDelete: (NSManagedObject *) object;
+@end
+
+@interface NSManagedObjectContext (DarlingFetching)
+- (void) _prefetchFor: (NSFetchRequest *) fetchRequest objects: (NSArray *) result;
+- (void) _applyWindowOf: (NSFetchRequest *) fetchRequest to: (NSMutableArray *) result;
+- (NSArray *) _rowMatchesOfFetchRequest: (NSFetchRequest *) fetchRequest entity: (NSEntityDescription *) requestedEntity
+                                 stores: (NSArray *) affectedStores objectIDs: (BOOL) ids handled: (BOOL *) handled
+                                  error: (NSError **) error;
 @end
 
 @interface NSManagedObjectContext (DarlingUndo)
@@ -264,7 +319,7 @@ static NSMutableSet *relatedObjects(id value) {
 }
 
 // Undo and redo take back what one side of a relationship gained and lost, so what it got since by other means stays
-// (macOS 26.7.3, after a merge). Every side has a record of its own and the observer records the step back. An object
+// (macOS 26.7.3, after a merge). Every side has a record of its own, which records the step back. An object
 // that is gone (its deletion saved, its insertion undone) is left out.
 - (void) undoRelationship: (NSDictionary *) change {
     NSManagedObject *object = [change objectForKey: @"object"];
@@ -340,6 +395,19 @@ static void addUnsavedIDs(void *argument) {
     struct UnsavedIDs *unsaved = argument;
 
     [unsaved->context _addUnsavedIDsTo: unsaved->ids];
+}
+
+struct PendingChanges {
+    NSManagedObjectContext *context;
+    NSSet *entities;
+    BOOL found; // there or in a context above
+};
+
+static void findPendingChanges(void *argument) {
+    struct PendingChanges *request = argument;
+
+    if ([request->context _hasPendingChangesOfEntities: request->entities])
+        request->found = YES;
 }
 
 static void fetchInParent(void *argument) {
@@ -1063,11 +1131,9 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
 }
 
 // Objects may outlive the context. Their pointer to it is weak, so those it dropped earlier need nothing here; those it
-// still holds lose their values and its observer.
+// still holds lose their values.
 - (void) _detachObjectsForDealloc {
     for (NSManagedObject *object in _registeredObjects) {
-        for (NSString *key in [[[object entity] propertiesByName] allKeys])
-            [object removeObserver: self forKeyPath: key];
         [object _detachFromGoneContext: self];
     }
 }
@@ -1354,6 +1420,18 @@ static void callInPool(void *argument) {
     return [_state->preparedForDeletion containsObject: object];
 }
 
+// As documented, what -awakeFromFetch writes is not tracked as a change.
+- (void) _sendAwakeFromFetch: (NSManagedObject *) object {
+    BOOL wasMerging = _mergingChanges;
+
+    _mergingChanges = YES;
+    @try {
+        [object awakeFromFetch];
+    } @finally {
+        _mergingChanges = wasMerging;
+    }
+}
+
 - (BOOL) _isReadingInternally {
     return _state->internalReads > 0;
 }
@@ -1377,19 +1455,22 @@ static void callInPool(void *argument) {
         [self refreshObject: object mergeChanges: YES];
 }
 
-// The registered object for the ID, or the object if the store has it. An ID the store does not know fails with
-// NSManagedObjectReferentialIntegrityError, as does a temporary ID of an object this context does not have.
+// The object for the ID, never a fault, if this context has it or the store has its row; one deleted here and not yet
+// saved too. An ID the store does not know fails with NSManagedObjectReferentialIntegrityError, as does a temporary ID
+// of an object this context does not have.
 - (id) existingObjectWithID: (NSManagedObjectID *) objectID error: (NSError **) error {
     NSManagedObject *object = [self objectRegisteredForID: objectID];
-    if (object != nil && !([object _isUnused] && [object _isRowGone])
-            && (![_deletedObjects containsObject: object] || [object _isRowFoundGone]))
-        return object;
     if (object == nil && ![objectID isTemporaryID]) {
-        if (_parentContext != nil && [_parentContext objectRegisteredForID: objectID] != nil)
-            return [self objectWithID: objectID];
         id store = [[self _coordinator] _persistentStoreForObjectID: objectID];
-        if ([store respondsToSelector: @selector(cacheNodeForObjectID:)] && [store cacheNodeForObjectID: objectID] != nil)
-            return [self objectWithID: objectID];
+
+        if ((_parentContext != nil && [_parentContext objectRegisteredForID: objectID] != nil)
+                || ([store respondsToSelector: @selector(cacheNodeForObjectID:)]
+                        && [store cacheNodeForObjectID: objectID] != nil))
+            object = [self objectWithID: objectID];
+    }
+    if (object != nil && !([object _isUnused] && [object _isRowGone])) {
+        [object willAccessValueForKey: nil];
+        return object;
     }
     if (error != NULL)
         *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSManagedObjectReferentialIntegrityError userInfo: nil];
@@ -1514,11 +1595,6 @@ static void takeRelated(void *argument) {
 
             if ([objectID persistentStore] == store) {
 
-                NSEntityDescription *entity = [check entity];
-                NSArray *properties = [[entity propertiesByName] allKeys];
-
-                for (NSString *key in properties)
-                    [check removeObserver: self forKeyPath: key];
                 [check _detach];
 
                 [_registeredObjects removeObject: check];
@@ -1659,7 +1735,7 @@ static void takeRelated(void *argument) {
 }
 
 // Documented: sends undo to the context's undo manager. The context records there the changes of
-// attribute values (see observeValueForKeyPath:ofObject:change:context:), insertions and deletions
+// attribute values (see -_object:didChangeProperty:from:), insertions and deletions
 // of objects; an undo sets the previous value again, drops an insertion or restores a deleted
 // object, and records the inverse, which redo applies. Observed on macOS 10.14.4 and 26.7.3 (probe
 // und1.m of batch11b): a save does not end the history, a rollback does; undoing every change of
@@ -1699,8 +1775,6 @@ static void takeRelated(void *argument) {
     for (NSManagedObject *object in [_registeredObjects allObjects]) {
         [invalidated addObject: [object objectID]];
         [object _forgetOpenPairs];
-        for (NSString *key in [[[object entity] propertiesByName] allKeys])
-            [object removeObserver: self forKeyPath: key];
         [object _detach];
     }
     [_registeredObjects removeAllObjects];
@@ -1733,7 +1807,6 @@ static void takeRelated(void *argument) {
     [changed unionSet: _deletedObjects];
     for (NSManagedObject *object in _registeredObjects) [object _discardPendingValues];
     for (NSManagedObject *object in _insertedObjects) {
-        for (NSString *key in [[[object entity] propertiesByName] allKeys]) [object removeObserver:self forKeyPath:key];
         [_registeredObjects removeObject:object];
         NSMapRemove(_objectIdToObject, [object objectID]);
     }
@@ -1765,18 +1838,6 @@ static void takeRelated(void *argument) {
 - (void) _registerObject: (NSManagedObject *) object {
     [_registeredObjects addObject: object];
     NSMapInsert(_objectIdToObject, [object objectID], object);
-
-    NSEntityDescription *entity = [object entity];
-    NSDictionary *propsByName = [entity propertiesByName];
-    NSArray *properties = [propsByName allKeys];
-
-    for (NSString *key in properties) {
-        [object addObserver: self
-                 forKeyPath: key
-                    options: NSKeyValueObservingOptionNew |
-                             NSKeyValueObservingOptionOld
-                    context: nil];
-    }
 }
 
 - (NSManagedObject *) objectWithID: (NSManagedObjectID *) objectID {
@@ -1829,6 +1890,9 @@ static void takeRelated(void *argument) {
         BOOL changed = NO;
 
         for (int i = 0; i < 2; i++) {
+            // the key path objectID gives IDs, which stay IDs
+            if (DarlingExpressionGivesObjectIDs(sides[1 - i]))
+                continue;
             if ([sides[i] expressionType] == NSConstantValueExpressionType) {
                 id value = [sides[i] constantValue];
                 id resolved = [self _valueByResolvingObjectIDs: value];
@@ -1895,8 +1959,14 @@ static NSArray *rowSortDescriptors(NSFetchRequest *request, NSEntityDescription 
             && (resultType != NSDictionaryResultType || ![[fetchRequest propertiesToFetch] count]))
         [NSException raise: NSInvalidArgumentException
                     format: @"A grouped fetch takes dictionary results and the grouped or aggregated propertiesToFetch"];
-    if (resultType == NSManagedObjectResultType)
-        return [self _executeObjectFetchRequest: fetchRequest error: error];
+    if (resultType == NSManagedObjectResultType) {
+        NSArray *found = [self _executeObjectFetchRequest: fetchRequest error: error];
+
+        if (![fetchRequest returnsObjectsAsFaults])
+            for (NSManagedObject *object in found)
+                [object willAccessValueForKey: nil];
+        return found;
+    }
     if (resultType != NSManagedObjectIDResultType && resultType != NSDictionaryResultType && resultType != NSCountResultType) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
         return nil;
@@ -1936,14 +2006,16 @@ static NSArray *rowSortDescriptors(NSFetchRequest *request, NSEntityDescription 
     // a count does not depend on the order, and must not fail on it
     if (resultType == NSCountResultType)
         [objectRequest setSortDescriptors: nil];
-    NSArray *objects = [source _executeObjectFetchRequest: objectRequest error: error];
+    // counts and object IDs need no objects
+    BOOL ids = resultType != NSDictionaryResultType;
+    NSArray *objects = [source _matchesOfFetchRequest: objectRequest objectIDs: ids error: error];
     if (objects == nil)
         return nil;
 
     if (resultType == NSCountResultType)
         return [NSArray arrayWithObject: [NSNumber numberWithUnsignedInteger: [objects count]]];
     if (resultType == NSManagedObjectIDResultType)
-        return [objects valueForKey: @"objectID"];
+        return objects;
 
     NSArray *rows = [fetchRequest _dictionaryRowsForObjects: objects];
     if (rows == nil) {
@@ -2065,6 +2137,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 // parent context with changes of its own. The objects are those of this context, with their changes, also deleted ones.
 - (NSArray *) _objectsStoredForFetchRequest: (NSFetchRequest *) fetchRequest
                                      entity: (NSEntityDescription *) entity
+                                  objectIDs: (BOOL) ids
                                       error: (NSError **) error
 {
     NSManagedObjectContext *stored = [[[NSManagedObjectContext alloc] init] autorelease];
@@ -2076,26 +2149,252 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     [storedFetch setShouldRefreshRefetchedObjects: NO];
     [storedFetch setRelationshipKeyPathsForPrefetching: nil];
 
-    NSArray *found = [stored _executeObjectFetchRequest: storedFetch error: error];
+    NSArray *found = [stored _matchesOfFetchRequest: storedFetch
+                                          objectIDs: ids && ![fetchRequest shouldRefreshRefetchedObjects] error: error];
     if (found == nil)
         return nil;
+    if (ids && ![fetchRequest shouldRefreshRefetchedObjects])
+        return found;
 
     NSMutableArray *result = [NSMutableArray arrayWithCapacity: [found count]];
     for (NSManagedObject *object in found) {
         NSManagedObject *own = [self objectWithID: [object objectID]];
 
         if ([fetchRequest shouldRefreshRefetchedObjects] && ![_deletedObjects containsObject: own])
-            [self refreshObject: own mergeChanges: YES];
+            [self _refreshRefetched: own];
         [result addObject: own];
     }
+    if (ids)
+        return [result valueForKey: @"objectID"];
+    [self _prefetchFor: fetchRequest objects: result];
+    return result;
+}
+
+- (void) _prefetchFor: (NSFetchRequest *) fetchRequest objects: (NSArray *) result {
+    // the sets named here are no faults, as on macOS; later steps of a key path are left to their first use
     for (NSString *path in [fetchRequest relationshipKeyPathsForPrefetching])
         [result makeObjectsPerformSelector: @selector(_usedIDsForKey:)
                                 withObject: [[path componentsSeparatedByString: @"."] objectAtIndex: 0]];
+}
+
+// Whether this context or one above it has unsaved changes of objects of these entities, or of ones above or below.
+- (BOOL) _hasPendingChangesOfEntities: (NSSet *) entities {
+    NSMutableSet *changed = [NSMutableSet setWithSet: _insertedObjects];
+
+    [changed unionSet: _updatedObjects];
+    [changed unionSet: _deletedObjects];
+    for (NSManagedObject *object in _registeredObjects)
+        if ([[object _changedIDs] count] != 0)
+            [changed addObject: object];
+    for (NSManagedObject *object in changed)
+        for (NSEntityDescription *entity in entities)
+            if ([[object entity] _isKindOfEntity: entity] || [entity _isKindOfEntity: [object entity]])
+                return YES;
+    if (_parentContext == nil)
+        return NO;
+    struct PendingChanges request = { _parentContext, entities, NO };
+
+    [_parentContext _performSync: findPendingChanges context: &request];
+    return request.found;
+}
+
+// The fetch over SQLite stores, on the values of their rows: managed objects are made for the
+// results only, and for none when IDs are asked for. Objects with unsaved changes are matched as objects. *handled is
+// NO when the request asks for something the rows do not tell.
+- (NSArray *) _rowMatchesOfFetchRequest: (NSFetchRequest *) fetchRequest
+                                 entity: (NSEntityDescription *) requestedEntity
+                                 stores: (NSArray *) affectedStores
+                              objectIDs: (BOOL) ids
+                                handled: (BOOL *) handled
+                                  error: (NSError **) error
+{
+    *handled = NO;
+    if ([affectedStores count] == 0)
+        return nil;
+    for (NSPersistentStore *store in affectedStores)
+        if (![store isKindOfClass: [NSSQLitePersistentStore class]])
+            return nil;
+
+    NSPredicate *predicate = [fetchRequest predicate];
+    NSMutableSet *reached = [NSMutableSet set];
+
+    if (predicate != nil && !DarlingRowsCanMatch(predicate, requestedEntity, reached))
+        return nil;
+    for (NSSortDescriptor *descriptor in [fetchRequest sortDescriptors])
+        if (!DarlingRowsCanSort(descriptor, requestedEntity, reached))
+            return nil;
+
+    // A context with a parent sees the stores as they are only if no context above has changes of its own of what the
+    // fetch looks at.
+    if (_parentContext != nil) {
+        NSMutableSet *looked = [NSMutableSet setWithSet: reached];
+        struct PendingChanges request = { _parentContext, looked, NO };
+
+        [looked addObject: requestedEntity];
+        [_parentContext _performSync: findPendingChanges context: &request];
+        if (request.found)
+            return nil;
+    }
+
+    NSMutableSet *changed = [NSMutableSet setWithSet: _insertedObjects];
+    NSMutableSet *unsaved = [NSMutableSet set]; // the IDs of those matched in memory
+
+    [changed unionSet: _updatedObjects];
+    for (NSManagedObject *object in changed)
+        [unsaved addObject: [object objectID]];
+    [changed unionSet: _deletedObjects];
+    // setPrimitiveValue:forKey: alone changes an object without telling the context
+    for (NSManagedObject *object in _registeredObjects)
+        if ([[object _changedIDs] count] != 0)
+            [changed addObject: object];
+
+    NSMutableSet *changedIDs = [NSMutableSet set];
+
+    for (NSManagedObject *object in changed) {
+        // a row reached through a relationship is looked at as the store has it
+        for (NSEntityDescription *entity in reached)
+            if ([[object entity] _isKindOfEntity: entity] || [entity _isKindOfEntity: [object entity]])
+                return nil;
+        [changedIDs addObject: [object objectID]];
+    }
+    *handled = YES;
+
+    BOOL distinctEntity = ![fetchRequest includesSubentities];
+    NSMutableArray *result = [NSMutableArray array];
+    // SQL answers what it can: the rows it names are looked at no further
+    BOOL window = [changed count] == 0 && [affectedStores count] == 1;
+    NSArray *found = [affectedStores count] != 1 ? nil
+            : [[affectedStores objectAtIndex: 0] _objectIDsOfEntity: requestedEntity
+                    subentities: [fetchRequest includesSubentities] predicate: predicate
+                    sortDescriptors: window ? [fetchRequest sortDescriptors] : nil
+                    offset: window ? [fetchRequest fetchOffset] : 0 limit: window ? [fetchRequest fetchLimit] : 0];
+
+    if (found != nil && window) {
+        NSMutableArray *matched = [NSMutableArray arrayWithArray: found];
+
+        if (!ids) {
+            for (NSUInteger i = 0; i < [matched count]; i++)
+                [matched replaceObjectAtIndex: i withObject: [self objectWithID: [matched objectAtIndex: i]]];
+            [self _prefetchFor: fetchRequest objects: matched];
+        }
+        return matched;
+    }
+    if (found != nil)
+        for (NSManagedObjectID *objectID in found) {
+            if ([changedIDs containsObject: objectID])
+                continue;
+            NSAtomicStoreCacheNode *node = [(NSAtomicStore *) [affectedStores objectAtIndex: 0]
+                    cacheNodeForObjectID: objectID];
+            DarlingRow *row = [[DarlingRow alloc] initWithNode: node objectID: objectID];
+
+            [result addObject: row];
+            [row release];
+        }
+
+    NSPredicate *rowPredicate = predicate != nil && found == nil ? DarlingRowPredicate(predicate) : nil;
+
+    for (NSAtomicStore *store in found != nil ? [NSArray array] : affectedStores) {
+        NSArray *nodes;
+
+        // Saves of other contexts wait, so that the rows are read as the store is at one moment.
+        @synchronized (store) {
+        nodes = [[store cacheNodes] allObjects];
+
+        NSUInteger count = [nodes count];
+
+        for (NSUInteger start = 0; start < count; start += 1024) {
+            NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+
+            [(NSSQLitePersistentStore *) store
+                    _loadNodes: [nodes subarrayWithRange: NSMakeRange(start, MIN((NSUInteger) 1024, count - start))]];
+            for (NSUInteger i = start; i < count && i < start + 1024; i++) {
+                NSAtomicStoreCacheNode *node = [nodes objectAtIndex: i];
+                NSManagedObjectID *objectID = [node objectID];
+                NSEntityDescription *entity = [objectID entity];
+
+                if (distinctEntity ? ![[entity name] isEqual: [requestedEntity name]]
+                                   : ![entity _isKindOfEntity: requestedEntity])
+                    continue;
+                if ([changedIDs containsObject: objectID])
+                    continue;
+                DarlingRow *row = [[DarlingRow alloc] initWithNode: node objectID: objectID];
+
+                if (rowPredicate == nil
+                        || _DarlingPredicateMatches(rowPredicate, row, YES) == DarlingPredicateTrue)
+                    [result addObject: row];
+                [row release];
+            }
+            [pool drain];
+        }
+        }
+    }
+
+    BOOL sorted = YES;
+
+    _state->internalReads++;
+    @try {
+        NSPredicate *objectPredicate = nil;
+
+        for (NSManagedObject *object in changed) {
+            NSPersistentStore *store = [[object objectID] persistentStore];
+
+            if ([_deletedObjects containsObject: object]
+                    || !fetchCovers(fetchRequest, requestedEntity, [object entity])
+                    || (store != nil && ![affectedStores containsObject: store]))
+                continue;
+            if (predicate != nil && objectPredicate == nil)
+                objectPredicate = [self _predicateByResolvingObjectIDs: predicate];
+            if (predicate == nil || _DarlingPredicateMatches(objectPredicate, object,
+                    ![unsaved containsObject: [object objectID]]) == DarlingPredicateTrue)
+                [result addObject: object];
+        }
+        sorted = sortObjects(result, [fetchRequest sortDescriptors]);
+    } @finally {
+        _state->internalReads--;
+    }
+    if (!sorted) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSPersistentStoreOperationError userInfo:nil];
+        return nil;
+    }
+    [self _applyWindowOf: fetchRequest to: result];
+
+    NSUInteger count = [result count];
+
+    for (NSUInteger i = 0; i < count; i++) {
+        id match = [result objectAtIndex: i];
+
+        if ([match isKindOfClass: [DarlingRow class]])
+            [result replaceObjectAtIndex: i
+                              withObject: ids ? (id) [match objectID] : (id) [self objectWithID: [match objectID]]];
+        else if (ids)
+            [result replaceObjectAtIndex: i withObject: [match objectID]];
+    }
+    if (!ids)
+        [self _prefetchFor: fetchRequest objects: result];
     return result;
+}
+
+- (void) _applyWindowOf: (NSFetchRequest *) fetchRequest to: (NSMutableArray *) result {
+    NSUInteger fetchOffset = [fetchRequest fetchOffset];
+    if (fetchOffset > 0)
+        [result removeObjectsInRange: NSMakeRange(0, MIN(fetchOffset, [result count]))];
+
+    NSUInteger fetchLimit = [fetchRequest fetchLimit];
+    if (fetchLimit > 0 && [result count] > fetchLimit) {
+        [result removeObjectsInRange: NSMakeRange(fetchLimit, [result count] - fetchLimit)];
+    }
 }
 
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest
                                    error: (NSError **) error
+{
+    return [self _matchesOfFetchRequest: fetchRequest objectIDs: NO error: error];
+}
+
+// The managed objects the request matches, or their IDs.
+- (NSArray *) _matchesOfFetchRequest: (NSFetchRequest *) fetchRequest
+                           objectIDs: (BOOL) ids
+                               error: (NSError **) error
 {
     NSEntityDescription *requestedEntity = [fetchRequest _entityIfKnown];
     if (!requestedEntity) requestedEntity = [[[[self _coordinator] managedObjectModel] entitiesByName] objectForKey:[fetchRequest entityName]];
@@ -2119,7 +2418,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     }
 
     if (![fetchRequest includesPendingChanges])
-        return [self _objectsStoredForFetchRequest: fetchRequest entity: requestedEntity error: error];
+        return [self _objectsStoredForFetchRequest: fetchRequest entity: requestedEntity objectIDs: ids error: error];
 
     NSMutableSet *resultSet = [NSMutableSet set];
 
@@ -2128,7 +2427,14 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         for (NSManagedObject *object in [_registeredObjects allObjects])
             if (![[object objectID] isTemporaryID] && ![_deletedObjects containsObject: object]
                     && fetchCovers(fetchRequest, requestedEntity, [object entity]))
-                [self refreshObject: object mergeChanges: YES];
+                [self _refreshRefetched: object];
+
+    BOOL handled = NO;
+    NSArray *matches = [self _rowMatchesOfFetchRequest: fetchRequest entity: requestedEntity stores: affectedStores
+                                             objectIDs: ids handled: &handled error: error];
+
+    if (handled)
+        return matches;
 
     // Pending changes only: the store and the parent, asked below, have the rest.
     for (NSManagedObject *check in [_updatedObjects setByAddingObjectsFromSet: _insertedObjects]) {
@@ -2234,19 +2540,10 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         return nil;
     }
 
-    NSUInteger fetchOffset = [fetchRequest fetchOffset];
-    if (fetchOffset > 0)
-        [result removeObjectsInRange: NSMakeRange(0, MIN(fetchOffset, [result count]))];
-
-    NSUInteger fetchLimit = [fetchRequest fetchLimit];
-    if (fetchLimit > 0 && [result count] > fetchLimit) {
-        [result removeObjectsInRange: NSMakeRange(fetchLimit, [result count] - fetchLimit)];
-    }
-
-    // the sets named here are no faults, as on macOS; later steps of a key path are left to their first use
-    for (NSString *path in [fetchRequest relationshipKeyPathsForPrefetching])
-        [result makeObjectsPerformSelector: @selector(_usedIDsForKey:)
-                                withObject: [[path componentsSeparatedByString: @"."] objectAtIndex: 0]];
+    [self _applyWindowOf: fetchRequest to: result];
+    if (ids)
+        return [result valueForKey: @"objectID"];
+    [self _prefetchFor: fetchRequest objects: result];
     return result;
 }
 
@@ -2261,7 +2558,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     [unsorted setSortDescriptors: nil];
     NSArray *result = [unsorted resultType] == NSDictionaryResultType
             ? [self executeFetchRequest:unsorted error:error]
-            : [self _executeObjectFetchRequest:unsorted error:error];
+            : [self _matchesOfFetchRequest:unsorted objectIDs:YES error:error];
     return result ? [result count] : NSNotFound;
 }
 
@@ -2676,8 +2973,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     // one deleted without an undo step has been told already
     if (![_deletedObjects containsObject: object])
         [object prepareForDeletion];
-    for (NSString *key in [[[object entity] propertiesByName] allKeys])
-        [object removeObserver: self forKeyPath: key];
     [_registeredObjects removeObject: object];
     NSMapRemove(_objectIdToObject, [object objectID]);
     [_insertedObjects removeObject: object];
@@ -2752,8 +3047,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         // A read of a reference to the saved deletion registered a new object under its ID: that one gives way.
         if (known != nil && known != object && ![_insertedObjects containsObject: known]
                 && ![_deletedObjects containsObject: known] && [[known _changedIDs] count] == 0) {
-            for (NSString *key in [[[known entity] propertiesByName] allKeys])
-                [known removeObserver: self forKeyPath: key];
             [known _detach]; // before its owners release it
             [_registeredObjects removeObject: known];
             NSMapRemove(_objectIdToObject, [known objectID]);
@@ -2846,6 +3139,15 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 // registered with this context, or nil, is ignored (macOS 26.7.3 raises for another context's
 // object, 10.14.4 does not: the widest behaviour is kept). Not done: the object does not become a
 // fault again (the tree does not track that state reliably).
+// A fetch that refreshes what it finds again leaves a loaded object loaded (black-box, macOS 26.7.3).
+- (void) _refreshRefetched: (NSManagedObject *) object {
+    BOOL loaded = ![object isFault];
+
+    [self refreshObject: object mergeChanges: YES];
+    if (loaded)
+        [object _setUnused: NO];
+}
+
 - (void) refreshObject: (NSManagedObject *) object mergeChanges: (BOOL) flag {
     if (object == nil || [self objectRegisteredForID: [object objectID]] != object)
         return;
@@ -2978,14 +3280,19 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         [self _processPendingChanges];
 }
 
-- (void) observeValueForKeyPath: (NSString *) keyPath
-                       ofObject: (id) object
-                         change: (NSDictionary *) change
-                        context: (void *) context
+- (BOOL) _wantsValuesBeforeChanges {
+    return _undoManager != nil && !_mergingChanges;
+}
+
+// What NSManagedObject's -didChange... methods tell. old is the value before the change, NSNull for none, or nil if it
+// was not asked for.
+- (void) _object: (NSManagedObject *) object didChangeProperty: (NSPropertyDescription *) property from: (id) old
 {
+    NSString *keyPath = [property name];
+
     if (!_mergingChanges && NSMapGet(_objectIdToObject, [object objectID]) == object) {
         BOOL deleted = [_deletedObjects containsObject: object];
-        BOOL relationship = [[[object entity] relationshipsByName] objectForKey: keyPath] != nil;
+        BOOL relationship = [property isKindOfClass: [NSRelationshipDescription class]];
 
         // A pending deletion keeps its state; only its relationships are still recorded for undo.
         if (deleted && !relationship)
@@ -2996,15 +3303,14 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         }
         if (!deleted && ![_pendingInserted containsObject:object])
             [_pendingUpdated addObject:object];
-        if (_undoManager != nil && [[[object entity] attributesByName] objectForKey: keyPath] != nil) {
-            id old = [change objectForKey: NSKeyValueChangeOldKey];
-
-            [self _registerUndoWithSelector: @selector(undoChange:)
+        if (_undoManager != nil && !relationship) {
+            if (old != nil)
+                [self _registerUndoWithSelector: @selector(undoChange:)
                                      object: [NSDictionary dictionaryWithObjectsAndKeys:
                                                                    object, @"object", keyPath, @"key",
-                                                                   old ?: [NSNull null], @"value", nil]];
+                                                                   old, @"value", nil]];
         } else if (_undoManager != nil && relationship
-                && [[[[object entity] relationshipsByName] objectForKey: keyPath] isOrdered]) {
+                && [(NSRelationshipDescription *) property isOrdered]) {
             NSSet *before = [object _takeOrderBefore: keyPath];
 
             if (before != nil)
@@ -3014,11 +3320,11 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                                                                        before, @"members", nil]];
             if (deleted && ![_undoManager isUndoing] && ![_undoManager isRedoing])
                 [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
-        } else if (_undoManager != nil && relationship) {
+        } else if (_undoManager != nil && relationship && old != nil) {
             // Copies: the old and new values may be live views. Both are empty when the same value was set again,
             // which is an undo step too (macOS 26.7.3).
-            NSMutableSet *removed = relatedObjects([change objectForKey: NSKeyValueChangeOldKey]);
-            NSMutableSet *added = relatedObjects([change objectForKey: NSKeyValueChangeNewKey]);
+            NSMutableSet *removed = relatedObjects(old);
+            NSMutableSet *added = relatedObjects([object valueForKey: keyPath]);
             NSSet *before = [NSSet setWithSet: removed];
 
             [removed minusSet: added];
@@ -3203,8 +3509,6 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
             [object _didCommit];
     }
     for (NSManagedObject *object in _deletedObjects) {
-        for (NSString *key in [[[object entity] propertiesByName] allKeys])
-            [object removeObserver: self forKeyPath: key];
         NSMapRemove(_objectIdToObject, [object objectID]);
         [_registeredObjects removeObject: object];
         if ([object _isRowFoundGone]) [object _detach];
@@ -3699,9 +4003,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                 else if ([referrers containsObject:object]) [object _dropCommittedValues];
             }
             for (NSManagedObject *object in _deletedObjects) {
-                // undoing the deletion registers, and observes, the object again
-                for (NSString *key in [[[object entity] propertiesByName] allKeys])
-                    [object removeObserver: self forKeyPath: key];
+                // undoing the deletion registers the object again
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
                 if ([object _isRowFoundGone]) [object _detach];

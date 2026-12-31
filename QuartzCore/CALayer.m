@@ -421,7 +421,7 @@ static void markChanged(CALayer *self) {
         return;
     NS_EXTRA(CALayer, self)->_anchorPoint = value;
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (CGPoint) position {
@@ -468,7 +468,7 @@ static void markChanged(CALayer *self) {
 
     NS_EXTRA(CALayer, self)->_position = value;
     [self _markShadowPlacementChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (CGRect) bounds {
@@ -493,7 +493,7 @@ static void markChanged(CALayer *self) {
     BOOL sizeChanged = !CGSizeEqualToSize(oldBounds.size, value.size);
     NS_EXTRA(CALayer, self)->_bounds = value;
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
     // QUIRK: a change of the bounds (an origin-only one included) marks the layer as
     // needing layout when needsLayoutOnGeometryChange is YES (the default), and
     // not when it is NO, a size change included. Position, anchorPoint,
@@ -509,6 +509,16 @@ static void markChanged(CALayer *self) {
     // the sublayers; the sublayers apply their autoresizing masks synchronously.
     if (!CGRectEqualToRect(oldBounds, value))
         [self resizeSublayersWithOldSize: oldBounds.size];
+}
+
+// SPI. GUESS: returns the layer's bounds size. Not documented; -size was
+// observed via unrecognized-selector dispatch on a CALayer subclass; whether
+// it lives on CALayer vs a category, reads bounds.size vs frame.size under a
+// transform, or suppresses @dynamic size synthesis in subclasses has not been
+// measured on real macOS yet.
+// Test: tests/quartzcore-layer-size.m.
+- (CGSize) size {
+    return [self bounds].size;
 }
 
 // Splits the change of a superlayer's extent along one axis between the parts of
@@ -697,7 +707,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
 
     NS_EXTRA(CALayer, self)->_opacity = value;
     [self _markShadowPlacementChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (BOOL) isOpaque {
@@ -721,7 +731,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
         return;
     NS_EXTRA(CALayer, self)->_opaque = value;
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 // Setting a property to the value it already has changes nothing on screen,
@@ -736,6 +746,15 @@ static BOOL valuesEqual(id a, id b) {
 
 - (id) contents {
     return NS_EXTRA(CALayer, self)->_contents;
+}
+
+// Another thread may replace the contents at any time. What a frame reads stays until the frame has ended, so the caller
+// gets its reference inside one.
+- (id) _copyContents {
+    const uint64_t frame = CAFrameBegin();
+    id contents = [[self contents] retain];
+    CAFrameEnd(frame);
+    return contents;
 }
 
 #ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API): contents are images
@@ -786,15 +805,13 @@ static void unuseSurfaceContents(id contents) {
     if (contentsUnchanged(self, value))
         return;
     NS_EXTRA(CALayer, self)->_reducedScale = 0;
-    id old = NS_EXTRA(CALayer, self)->_contents;
     value = [value retain];
-    // The same object again (a surface written to since it was uploaded) keeps its count.
-    // Publish _contents before releasing old so any re-entrant dealloc sees the new value.
-    if (value != old)
-        useSurfaceContents(value);
-    NS_EXTRA(CALayer, self)->_contents = value;
-    if (value != old)
-        unuseSurfaceContents(old);
+    useSurfaceContents(value);
+    // Another thread may set the contents at the same time, so the old ones are taken out in one step: each value is
+    // given up once. The new ones are in place before that, for a dealloc that comes back here.
+    // Test: tests/quartzcore-layer-contents-threads.m
+    id old = (id) __atomic_exchange_n((void **) &NS_EXTRA(CALayer, self)->_contents, (void *) value, __ATOMIC_ACQ_REL);
+    unuseSurfaceContents(old);
     CARetireObject(old);
     [self _markShadowChanged];
     [self _startContextTimer];
@@ -1037,6 +1054,7 @@ void _CALayerSetValue(CALayer *self, NSString *key, id value) {
     NS_EXTRA(CALayer, self)->_shadowPathIsBounds = NO;
     NS_EXTRA(CALayer, self)->_hasBeenCommitted = NO;
     NS_EXTRA(CALayer, self)->_punchoutShadow = NO;
+    NS_EXTRA(CALayer, self)->_margin = CGSizeZero;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
     NS_EXTRA(CALayer, self)->_shadowRadius = 3;
@@ -1128,7 +1146,13 @@ static char CALayerModelLayerKey;
 
     [CATransaction begin];
     [CATransaction setDisableActions: YES];
-    CALayer *snapshot = [self _snapshotLayer];
+    CALayer *snapshot;
+    const uint64_t frame = CAFrameBegin(); // as in -presentationLayer
+    @try {
+        snapshot = [self _snapshotLayer];
+    } @finally {
+        CAFrameEnd(frame);
+    }
     // Its layers need the context for their textures.
     [snapshot _setContext: NS_EXTRA(CALayer, self)->_context];
     [CATransaction commit];
@@ -1173,6 +1197,16 @@ static char CALayerModelLayerKey;
     if (NS_EXTRA(CALayer, self)->_context == nil && ![self _hasAnyAnimations])
         return nil;
 
+    // What the copy is given stays alive while other threads set new values.
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        return [self _makePresentationLayer];
+    } @finally {
+        CAFrameEnd(frame);
+    }
+}
+
+- (instancetype) _makePresentationLayer {
     // It has these values before -initWithLayer: of a subclass runs, unlike other copies.
     CALayer *copy = [[self class] alloc];
     NSDictionary *values = _CALayerValues(self);
@@ -1742,12 +1776,17 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [value retain];
     if ([value superlayer] != nil)
         [value removeFromSuperlayer];
-    CALayer *old = NS_EXTRA(CALayer, self)->_mask;
-    [old _setContext: nil];
-    [old _setSuperLayer: nil];
-    NS_EXTRA(CALayer, self)->_mask = value;
     [value _setSuperLayer: self];
     [value _setContext: NS_EXTRA(CALayer, self)->_context];
+    // In one step, as in -setContents:: from here on another thread may take the new mask out and give it up.
+    // Test: tests/quartzcore-layer-contents-threads.m
+    CALayer *old = (CALayer *) __atomic_exchange_n((void **) &NS_EXTRA(CALayer, self)->_mask, (void *) value,
+                                                   __ATOMIC_ACQ_REL);
+    // Two threads may set the same mask: it stays then, and only the second reference to it is given up.
+    if (old != value) {
+        [old _setContext: nil];
+        [old _setSuperLayer: nil];
+    }
     CARetireObject(old);
     [self _markShadowChanged];
     [self _startContextTimer];
@@ -1932,6 +1971,20 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     return NS_EXTRA(CALayer, self)->_hasBeenCommitted;
 }
 
+// SPI. GUESS: store-only margin geometry on CALayer (CGSizeZero by default,
+// storing width and height without layout or implicit-animation side effects).
+// Not documented; -setMargin: was observed via unrecognized-selector dispatch
+// on a CATextLayer subclass; the CGSize type, getter, default value, KVC and
+// layout effects have not been measured on real macOS yet.
+// Test: tests/quartzcore-layer-margin.m.
+- (CGSize) margin {
+    return NS_EXTRA(CALayer, self)->_margin;
+}
+
+- (void) setMargin: (CGSize) value {
+    NS_EXTRA(CALayer, self)->_margin = value;
+}
+
 - (BOOL) isHidden {
     return NS_EXTRA(CALayer, self)->_hidden;
 }
@@ -2007,7 +2060,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setBackgroundFilters: (NSArray *) value {
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_backgroundFilters, value);
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (BOOL) isDoubleSided {
@@ -2694,7 +2747,7 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
     }
 }
 
-- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time {
+- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time steps: (BOOL) steps {
     CFTimeInterval next = INFINITY;
     if (![self _hasAnyAnimations])
         return next;
@@ -2702,10 +2755,19 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
         NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
         for (_CALayerAnimationEntry *entry in [entries allValues]) {
             if (!entry->_didStop)
-                next = MIN(next, MAX(time, [entry->_animation beginTime]));
+                next = MIN(next, MAX(steps ? [entry->_animation _nextStepFrom: time] : time,
+                                     [entry->_animation beginTime]));
         }
     }
     return next;
+}
+
+- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time {
+    return [self _nextAnimationTimeFrom: time steps: NO];
+}
+
+- (CFTimeInterval) _nextAnimationStepFrom: (CFTimeInterval) time {
+    return [self _nextAnimationTimeFrom: time steps: YES];
 }
 
 - (void) _stepAnimationForKey: (NSString *) key
@@ -2950,6 +3012,8 @@ static BOOL getCGObjectProperty(id self, NSString *key, id *value) {
         return [NSValue valueWithRect: NS_EXTRA(CALayer, self)->_bounds];
     if ([key isEqualToString: @"frame"])
         return [NSValue valueWithRect: [self frame]];
+    if ([key isEqualToString: @"size"])
+        return [NSValue valueWithSize: NSSizeFromCGSize([self size])];
     // Colours are objects to key-value coding, transforms NSValues.
     if ([key isEqualToString: @"backgroundColor"])
         return (id) NS_EXTRA(CALayer, self)->_backgroundColor;
@@ -3609,7 +3673,7 @@ static void makeLayerDefaults(void) {
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_contentsSwizzle, value);
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (NSString *) contentsScaling {

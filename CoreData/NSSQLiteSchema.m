@@ -367,6 +367,10 @@ static BOOL namesJoin(DarlingSQLRelation *a, DarlingSQLRelation *b) {
     return self;
 }
 
+- (NSArray *) indexStatements {
+    return _indexes;
+}
+
 - (void) dealloc {
     [_entities release];
     [_byName release];

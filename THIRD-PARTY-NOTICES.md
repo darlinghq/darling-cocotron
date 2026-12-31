@@ -233,8 +233,9 @@ and the licence.
 ## Tabler Icons
 
 - Location: `AppKit/SystemSymbols/tabler-*.svg`, licence text in `AppKit/SystemSymbols/LICENSE.Tabler`
-- Source: https://github.com/tabler/tabler-icons (`icons/outline/*.svg`)
-- Commit: a1422751964ae9c7d9acb5c8d9a7a9c1ff0f8192
+- Source: https://github.com/tabler/tabler-icons (`icons/outline/*.svg`, and `icons/filled/*.svg` as `tabler-*-filled.svg`)
+- Commit: a1422751964ae9c7d9acb5c8d9a7a9c1ff0f8192; icons added later are from release v3.65.0
+  (5e857c2525514e289636932beeb0efb4f3024259)
 - Copyright: 2020-2026 Paweł Kuna
 - Licence: MIT (also in `AppKit/SystemSymbols/LICENSE.Tabler`). Permission is hereby granted, free of charge, to any
   person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software
@@ -246,5 +247,6 @@ and the licence.
   AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- Files: `tabler-alert-circle.svg`, `tabler-arrow-big-down-filled.svg`, `tabler-arrow-big-down.svg`, `tabler-arrow-big-up-filled.svg`, `tabler-arrow-big-up.svg`, `tabler-arrow-down.svg`, `tabler-arrow-left.svg`, `tabler-arrow-right.svg`, `tabler-arrow-up.svg`, `tabler-at.svg`, `tabler-atom.svg`, `tabler-battery.svg`, `tabler-bell-filled.svg`, `tabler-cloud-filled.svg`, `tabler-filter.svg`, `tabler-flame-filled.svg`, `tabler-flame.svg`, `tabler-gift-filled.svg`, `tabler-gift.svg`, `tabler-hand-stop.svg`, `tabler-heart.svg`, `tabler-leaf.svg`, `tabler-library-photo-filled.svg`, `tabler-library-photo.svg`, `tabler-location-filled.svg`, `tabler-map-filled.svg`, `tabler-map.svg`, `tabler-moon-filled.svg`, `tabler-pinned-off.svg`, `tabler-qrcode.svg`, `tabler-question-mark.svg`, `tabler-ruler-2.svg`, `tabler-send-filled.svg`, `tabler-send.svg`, `tabler-shopping-bag.svg`, `tabler-shopping-cart-filled.svg`, `tabler-shopping-cart.svg`, `tabler-stack-2.svg`, `tabler-text-scan-2.svg`, `tabler-thumb-down-filled.svg`, `tabler-thumb-down.svg`, `tabler-thumb-up-filled.svg`, `tabler-thumb-up.svg`, `tabler-trash-off.svg`, `tabler-users-group.svg`, `tabler-video-off.svg`
 - Use: unmodified SVG icons rendered for documented SF Symbols that have no Adwaita symbolic icon in
   `AppKit/SystemSymbols/`.
