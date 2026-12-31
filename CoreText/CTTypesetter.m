@@ -326,7 +326,7 @@ static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double wid
         }
         if (count <= 0) break;
         // A line this long may well take all there is; measuring it batch by batch would take quadratic time.
-        if (limit && !triedLimit && cursor != start) {
+        if (limit && !triedLimit && cursor - start >= 2048) {
             triedLimit = YES;
             int32_t last[KT_TYPESETTER_BREAK_BATCH];
             BOOL lastIsHard = NO;
@@ -402,7 +402,7 @@ static double measureOffsetBreak(_CTTypesetter *typesetter, CFIndex start, int32
     KTBreakLayout *layout = context;
     // The next place to break can be far behind the margin, as in a long text without spaces. Measuring all of it for
     // each of its lines would take quadratic time, so start with a part of it, which cannot be wider than the whole.
-    for (CFIndex length = 256; length < end - start; length *= 2) {
+    for (CFIndex length = 1024; length < end - start; length *= 2) {
         CTLineRef part = KTTypesetterCreateLine((CTTypesetterRef)typesetter, CFRangeMake(start, length),
                                               layout->offset, layout->style);
         if (!part) break;
