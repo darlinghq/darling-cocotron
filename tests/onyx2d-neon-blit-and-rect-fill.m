@@ -254,7 +254,7 @@ static uint32_t scalar_draw_pixel(uint32_t src, uint32_t dst, int swap, int opaq
         return src;
     uint32_t a = src >> 24;
     if (a == 255) return src;
-    if (src == 0) return dst;
+    if (a == 0) return dst;
     uint32_t result = 0;
     for (int shift = 0; shift < 32; shift += 8) {
         uint32_t product = ((dst >> shift) & 255u) * (255u - a) + 0x80u;

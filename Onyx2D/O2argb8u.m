@@ -1,6 +1,8 @@
 #import <Onyx2D/O2argb8u.h>
 #include <string.h>
 
+#include "O2SourceOverSSE2.h"
+
 #if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
 #include <arm_neon.h>
 #endif
@@ -50,10 +52,14 @@ void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
 {
 #if 1
     // Passes Visual Test
-    int i;
+    int i = 0;
 
     if (coverage == 256) {
-        for (i = 0; i < length; i++, src++, dst++) {
+#ifdef __SSE2__
+        for (; i + 4 <= length; i += 4, src += 4, dst += 4)
+            O2SourceOver4(_mm_loadu_si128((const __m128i *) src), (uint32_t *) dst);
+#endif
+        for (; i < length; i++, src++, dst++) {
             uint32_t srb = *(uint32_t *) src;
 
             if ((srb & 0xFF000000) == 0xFF000000)
@@ -84,8 +90,10 @@ void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
     } else {
         uint32_t oneMinusCoverage = inverseCoverage(coverage);
 
-        for (i = 0; i < length; i++, src++, dst++) {
+        for (; i < length; i++, src++, dst++) {
             uint32_t srb = *(uint32_t *) src;
+            if ((srb & 0xFF000000) == 0)
+                continue;
             uint32_t sag = srb >> 8;
             uint32_t drb = *(uint32_t *) dst;
             uint32_t dag = drb >> 8;
@@ -479,6 +487,10 @@ void O2BlendSpanNormal_8888(O2argb8u *src, O2argb8u *dst, int length) {
 
     for (i = 0; i < length; i++, src++, dst++) {
         uint32_t srb = *(uint32_t *) src;
+        if ((srb & 0xFF000000) == 0) {
+            *src = *dst;
+            continue;
+        }
         uint32_t sag = srb >> 8;
         uint32_t drb = *(uint32_t *) dst;
         uint32_t dag = drb >> 8;

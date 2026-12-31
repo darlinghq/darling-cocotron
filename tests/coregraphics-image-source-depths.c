@@ -562,6 +562,30 @@ static void testColorsAboveAlpha(void) {
     }
 }
 
+// QUIRK: a premultiplied color of alpha 0 is not drawn. Evidence: black-box observation, macOS 10.14.4 and 26.7.3.
+// macOS 27.3 does the same, but adds the color when it scales with high quality into a BGRA bitmap, so it fails here.
+static void testColorsWithoutAlpha(void) {
+    static const uint8_t row[8] = {200, 100, 50, 0, 200, 100, 50, 0}, background[4] = {51, 51, 51, 255};
+    CFDataRef data = CFDataCreate(NULL, row, sizeof(row));
+    CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+    CFRelease(data);
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGImageRef image = CGImageCreate(2, 1, 8, 32, 8, space, kCGImageAlphaPremultipliedLast, provider, NULL, true,
+                                     kCGRenderingIntentDefault);
+    CGColorSpaceRelease(space);
+    CGDataProviderRelease(provider);
+    check(image != NULL, "color of alpha 0", "no image");
+    for (int mode = 0; image != NULL && mode < 4; mode++) {
+        uint8_t pixels[40];
+        int bgra = mode & 1, scaled = mode >> 1;
+        CGRect rect = scaled ? CGRectMake(0, 0, 5, 2) : CGRectMake(0, 0, 2, 1);
+        check(drawOn(image, rect, scaled ? kCGInterpolationHigh : kCGInterpolationNone, 0.2, bgra, 0, pixels) &&
+                      matches(pixels + 20, background, 4, 1) && matches(pixels + 24, background, 4, 1),
+              "color of alpha 0", scaled ? "scaled" : "at its size");
+    }
+    CGImageRelease(image);
+}
+
 static void testPDF(void) {
     const DepthFixture *spec = findFixture("rgba16.png");
     CGImageRef image = sourceImage(spec);
@@ -639,6 +663,7 @@ int main(void) {
     testConsumers();
     testDestinationOrders();
     testColorsAboveAlpha();
+    testColorsWithoutAlpha();
     testWordOrders();
     testPDF();
     if (failures == 0)

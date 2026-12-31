@@ -40,9 +40,7 @@
 #include <limits.h>
 #include <math.h>
 #include <string.h>
-#ifdef __SSE2__
-#include <emmintrin.h>
-#endif
+#include "O2SourceOverSSE2.h"
 #include "O2PixelSamples.h"
 
 #if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
@@ -1153,7 +1151,7 @@ ONYX2D_STATIC_INLINE void O2BlendPixelSpan_PRE(const uint32_t *from,
                     to[i + j] = pixel;
                     continue;
                 }
-                if (pixel == 0)
+                if (a == 0)
                     continue;
                 to[i + j] = O2PixelOver_PRE(pixel, to[i + j]);
             }
@@ -1168,29 +1166,15 @@ ONYX2D_STATIC_INLINE void O2BlendPixelSpan_PRE(const uint32_t *from,
         vst1q_u8((uint8_t *)(to + i), vqaddq_u8(s8, vcombine_u8(sl, sh)));
     }
 #elif defined(__SSE2__)
-    const __m128i zero = _mm_setzero_si128(), low = _mm_set1_epi32(0xFF), half = _mm_set1_epi16(0x80);
-    const __m128i pair = _mm_set1_epi32(0x00FF00FF);
+    const __m128i pair = _mm_set1_epi32(0x00FF00FF), low = _mm_set1_epi32(0xFF);
 
     for (; i + 4 <= count; i += 4) {
         __m128i s = _mm_loadu_si128((const __m128i *) (from + i));
-        if (_mm_movemask_epi8(_mm_cmpeq_epi32(s, zero)) == 0xFFFF)
-            continue;
         if (swap)
             s = _mm_or_si128(_mm_andnot_si128(pair, s),
                              _mm_or_si128(_mm_slli_epi32(_mm_and_si128(s, low), 16),
                                           _mm_and_si128(_mm_srli_epi32(s, 16), low)));
-        __m128i keep = _mm_sub_epi32(low, _mm_srli_epi32(s, 24));
-        if (_mm_movemask_epi8(_mm_cmpeq_epi32(keep, zero)) == 0xFFFF) {
-            _mm_storeu_si128((__m128i *) (to + i), s);
-            continue;
-        }
-        keep = _mm_or_si128(keep, _mm_slli_epi32(keep, 16));
-        __m128i under = _mm_loadu_si128((const __m128i *) (to + i));
-        __m128i rb = _mm_add_epi16(_mm_mullo_epi16(_mm_and_si128(under, pair), keep), half);
-        __m128i ag = _mm_add_epi16(_mm_mullo_epi16(_mm_srli_epi16(under, 8), keep), half);
-        rb = _mm_srli_epi16(_mm_add_epi16(rb, _mm_srli_epi16(rb, 8)), 8);
-        ag = _mm_andnot_si128(pair, _mm_add_epi16(ag, _mm_srli_epi16(ag, 8)));
-        _mm_storeu_si128((__m128i *) (to + i), _mm_adds_epu8(s, _mm_or_si128(rb, ag)));
+        O2SourceOver4(s, to + i);
     }
 #endif
     for (; i < count; i++) {
@@ -1203,7 +1187,7 @@ ONYX2D_STATIC_INLINE void O2BlendPixelSpan_PRE(const uint32_t *from,
             to[i] = pixel;
             continue;
         }
-        if (pixel == 0)
+        if (a == 0)
             continue;
         to[i] = O2PixelOver_PRE(pixel, to[i]);
     }
