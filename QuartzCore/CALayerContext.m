@@ -1,6 +1,7 @@
 #import "CARetire.h"
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSDate.h>
 #import <Foundation/NSString.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
@@ -585,6 +586,8 @@ BOOL CALayerWantsEveryFrame(CALayer *layer) {
            [(CAOpenGLLayer *) layer isAsynchronous];
 }
 
+static const CFTimeInterval kFrameInterval = 1.0 / 60.0;
+
 static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     if (layer == nil)
         return NO;
@@ -646,10 +649,14 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     }
     // Consume requests for this frame before callbacks can request another.
     _renderRequested = NO;
+    _timerWaits = NO;
     [_renderer beginFrameAtTime: CACurrentMediaTime() timeStamp: NULL];
 
+    CFTimeInterval next = 0;
     @try {
         [self render];
+        if (!_renderRequested)
+            next = [_renderer _nextStepTime];
     } @finally {
         [_renderer endFrame];
     }
@@ -665,6 +672,15 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         [_timer invalidate];
         [_timer release];
         _timer = nil;
+        return;
+    }
+
+    // An animation that jumps from value to value (a blinking cursor) shows nothing new before its next
+    // jump. The timer waits for it unless something else asks for a frame.
+    CFTimeInterval wait = next - CACurrentMediaTime();
+    if (!_renderRequested && isfinite(next) && wait > kFrameInterval) {
+        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: wait + 0.001]];
+        _timerWaits = YES;
     }
 }
 
@@ -680,8 +696,12 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         return;
     }
     _renderRequested = YES;
+    if (_timerWaits) {
+        _timerWaits = NO;
+        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: kFrameInterval]];
+    }
     if (_timer == nil) {
-        _timer = [[NSTimer timerWithTimeInterval: 1.0 / 60.0
+        _timer = [[NSTimer timerWithTimeInterval: kFrameInterval
                                           target: self
                                         selector: @selector(timer:)
                                         userInfo: nil

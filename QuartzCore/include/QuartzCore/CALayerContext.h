@@ -22,6 +22,7 @@
     void* _cglWindow;
     BOOL _ownsCglWindow;
     BOOL _renderRequested;
+    BOOL _timerWaits;
     BOOL _hidden;
     uint32_t _hiddenMetalRefreshRate;
     // The swap interval last set for the Metal layers in the tree, or -1.

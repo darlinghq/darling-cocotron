@@ -188,6 +188,8 @@ __attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect,
 // While set, -render draws the tree as it is: it neither lays out the layers nor has them
 // display, so no delegate or layer subclass code runs in the pass.
 - (void) _setCompositesOnly: (BOOL) value;
+// As -nextFrameTime, but an animation that jumps from value to value only counts with its next jump.
+- (CFTimeInterval) _nextStepTime;
 // The time -render draws the layers at: the one the frame began with, or now outside a frame.
 - (CFTimeInterval) _renderTime;
 // The area -render draws the tree into at the given time, in the coordinates

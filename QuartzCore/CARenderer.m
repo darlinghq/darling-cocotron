@@ -264,6 +264,9 @@ static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
     return compareShadowLayerState(layer, YES, [state bytes], count, &index) && index == count;
 }
 
+// Nested passes need one each.
+enum { kOffscreenPoolSize = 8 };
+
 @implementation CARenderer
 
 + (void) initialize {
@@ -325,8 +328,31 @@ static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
     NS_EXTRA(CARenderer, self)->_shadowSpareSize[1] = height;
 }
 
+- (BOOL) _keepsOffscreens {
+    for (int i = 0; i < kOffscreenPoolSize; i++)
+        if (NS_EXTRA(CARenderer, self)->_offscreens[i].texture != 0)
+            return YES;
+    return NO;
+}
+
+- (void) _deleteOffscreens {
+    CGLContextObj context = (CGLContextObj) NS_EXTRA(CARenderer, self)->_shadowCacheContext;
+    if (context == NULL || ![self _keepsOffscreens])
+        return;
+    CGLContextObj previous = CGLGetCurrentContext();
+    if (previous != context)
+        CGLSetCurrentContext(context);
+    for (int i = 0; i < kOffscreenPoolSize; i++) {
+        glDeleteFramebuffers(1, &NS_EXTRA(CARenderer, self)->_offscreens[i].framebuffer);
+        glDeleteTextures(1, &NS_EXTRA(CARenderer, self)->_offscreens[i].texture);
+    }
+    if (previous != context)
+        CGLSetCurrentContext(previous);
+    memset(NS_EXTRA(CARenderer, self)->_offscreens, 0, sizeof(NS_EXTRA(CARenderer, self)->_offscreens));
+}
+
 - (void) _releaseShadowCacheContextIfUnused {
-    if ([NS_EXTRA(CARenderer, self)->_shadowCache count] != 0 ||
+    if ([NS_EXTRA(CARenderer, self)->_shadowCache count] != 0 || [self _keepsOffscreens] ||
         NS_EXTRA(CARenderer, self)->_shadowFramebuffer != 0 || NS_EXTRA(CARenderer, self)->_shadowSpare != 0)
         return;
     CGLContextObj context = (CGLContextObj) NS_EXTRA(CARenderer, self)->_shadowCacheContext;
@@ -351,6 +377,7 @@ static BOOL shadowLayerStateMatches(CALayer *layer, NSData *state) {
     while ([cache count] != 0)
         [self _removeShadowCacheEntryAtIndex: [cache count] - 1];
     [self _deleteShadowScratch];
+    [self _deleteOffscreens];
     [self _releaseShadowCacheContextIfUnused];
 }
 
@@ -2981,20 +3008,24 @@ static CGFloat pixelsPerUnit(const GLdouble *m, const CARendererFrameState *fram
     return program;
 }
 
-// Redirects drawing to a transparent texture that covers the drawable's
-// window coordinates. Returns NO, drawing unchanged, when that isn't possible.
-- (BOOL) _beginOffscreen: (CARendererOffscreen *) pass {
-    GLint viewport[4], previousTexture;
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    pass->width = viewport[0] + viewport[2];
-    pass->height = viewport[1] + viewport[3];
-    if (pass->width <= 0 || pass->height <= 0 || [self _roundedClipProgram] == 0)
-        return NO;
+// Takes a texture of at least the size of the pass, and its framebuffer, from the ones earlier passes
+// left, or makes them. The pass has the size of the texture then.
+- (BOOL) _takeOffscreen: (CARendererOffscreen *) pass {
+    for (int i = 0; i < kOffscreenPoolSize; i++) {
+        if (NS_EXTRA(CARenderer, self)->_offscreens[i].texture == 0 ||
+            NS_EXTRA(CARenderer, self)->_offscreens[i].width < pass->width ||
+            NS_EXTRA(CARenderer, self)->_offscreens[i].height < pass->height)
+            continue;
+        pass->width = NS_EXTRA(CARenderer, self)->_offscreens[i].width;
+        pass->height = NS_EXTRA(CARenderer, self)->_offscreens[i].height;
+        pass->texture = NS_EXTRA(CARenderer, self)->_offscreens[i].texture;
+        pass->framebuffer = NS_EXTRA(CARenderer, self)->_offscreens[i].framebuffer;
+        memset(&NS_EXTRA(CARenderer, self)->_offscreens[i], 0, sizeof(NS_EXTRA(CARenderer, self)->_offscreens[i]));
+        return YES;
+    }
 
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &pass->drawFramebuffer);
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &pass->readFramebuffer);
+    GLint previousTexture;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
-
     glGenTextures(1, &pass->texture);
     glBindTexture(GL_TEXTURE_2D, pass->texture);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pass->width, pass->height, 0, GL_RGBA,
@@ -3009,19 +3040,82 @@ static CGFloat pixelsPerUnit(const GLdouble *m, const CARendererFrameState *fram
     glBindFramebuffer(GL_FRAMEBUFFER, pass->framebuffer);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
                            pass->texture, 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pass->drawFramebuffer);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, pass->readFramebuffer);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+        return YES;
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pass->drawFramebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, pass->readFramebuffer);
+    glDeleteFramebuffers(1, &pass->framebuffer);
+    glDeleteTextures(1, &pass->texture);
+    return NO;
+}
+
+// Keeps the texture for later passes. The oldest one gives way.
+- (void) _keepOffscreen: (CARendererOffscreen *) pass {
+    if (![self _retainShadowCacheContext]) {
         glDeleteFramebuffers(1, &pass->framebuffer);
         glDeleteTextures(1, &pass->texture);
-        return NO;
+        return;
     }
+    int last = kOffscreenPoolSize - 1;
+    if (NS_EXTRA(CARenderer, self)->_offscreens[last].texture != 0) {
+        glDeleteFramebuffers(1, &NS_EXTRA(CARenderer, self)->_offscreens[last].framebuffer);
+        glDeleteTextures(1, &NS_EXTRA(CARenderer, self)->_offscreens[last].texture);
+    }
+    memmove(&NS_EXTRA(CARenderer, self)->_offscreens[1], &NS_EXTRA(CARenderer, self)->_offscreens[0],
+            last * sizeof(NS_EXTRA(CARenderer, self)->_offscreens[0]));
+    NS_EXTRA(CARenderer, self)->_offscreens[0].texture = pass->texture;
+    NS_EXTRA(CARenderer, self)->_offscreens[0].framebuffer = pass->framebuffer;
+    NS_EXTRA(CARenderer, self)->_offscreens[0].width = pass->width;
+    NS_EXTRA(CARenderer, self)->_offscreens[0].height = pass->height;
+    NS_EXTRA(CARenderer, self)->_offscreenFrame = NS_EXTRA(CARenderer, self)->_shadowCacheFrame;
+}
 
-    GLfloat clearColor[4];
-    glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
-    glClearColor(0, 0, 0, 0);
-    glClear(GL_COLOR_BUFFER_BIT);
-    glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+// Redirects drawing to a texture that covers the drawable's window coordinates.
+// It is transparent inside the clip and, when that is given, the window box
+// {min x, min y, max x, max y}; the rest has old pixels and must not be used.
+// Returns NO, drawing unchanged, when that isn't possible.
+- (BOOL) _beginOffscreen: (CARendererOffscreen *) pass clip: (const CARendererClip *) clip
+                     box: (const GLdouble *) minMax {
+    GLint viewport[4];
+    glGetIntegerv(GL_VIEWPORT, viewport);
+    pass->width = viewport[0] + viewport[2];
+    pass->height = viewport[1] + viewport[3];
+    if (pass->width <= 0 || pass->height <= 0 || [self _roundedClipProgram] == 0)
+        return NO;
+
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &pass->drawFramebuffer);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &pass->readFramebuffer);
+    if (![self _takeOffscreen: pass])
+        return NO;
+    glBindFramebuffer(GL_FRAMEBUFFER, pass->framebuffer);
+
+    GLint left = 0, bottom = 0, right = pass->width, top = pass->height;
+    if (clip->scissor) {
+        left = MAX(left, clip->box[0]);
+        bottom = MAX(bottom, clip->box[1]);
+        right = MIN(right, clip->box[0] + clip->box[2]);
+        top = MIN(top, clip->box[1] + clip->box[3]);
+    }
+    if (minMax != NULL) {
+        // One pixel more on each side: a pixel on the edge may be drawn.
+        left = MAX((GLdouble) left, floor(MIN(minMax[0], right)) - 1);
+        bottom = MAX((GLdouble) bottom, floor(MIN(minMax[1], top)) - 1);
+        right = MIN((GLdouble) right, ceil(MAX(minMax[2], left)) + 1);
+        top = MIN((GLdouble) top, ceil(MAX(minMax[3], bottom)) + 1);
+    }
+    if (right > left && top > bottom) {
+        GLfloat clearColor[4];
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, clearColor);
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(left, bottom, right - left, top - bottom);
+        glClearColor(0, 0, 0, 0);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glClearColor(clearColor[0], clearColor[1], clearColor[2], clearColor[3]);
+        if (clip->scissor)
+            glScissor(clip->box[0], clip->box[1], clip->box[2], clip->box[3]);
+        else
+            glDisable(GL_SCISSOR_TEST);
+    }
     return YES;
 }
 
@@ -3071,8 +3165,7 @@ static CGFloat pixelsPerUnit(const GLdouble *m, const CARendererFrameState *fram
     glUseProgram(previousProgram);
     glBindTexture(GL_TEXTURE_2D, previousTexture);
     glActiveTexture(previousUnit);
-    glDeleteFramebuffers(1, &pass->framebuffer);
-    glDeleteTextures(1, &pass->texture);
+    [self _keepOffscreen: pass];
 }
 
 static const char kBackdropVertexShader[] =
@@ -3151,8 +3244,7 @@ static const char kMaskFragmentShader[] =
     glPopAttrib();
     glBindTexture(GL_TEXTURE_2D, previousTexture);
     glActiveTexture(previousUnit);
-    glDeleteFramebuffers(1, &pass->framebuffer);
-    glDeleteTextures(1, &pass->texture);
+    [self _keepOffscreen: pass];
 }
 
 static CGFloat backdropBlurRadius(CALayer *layer) {
@@ -3668,11 +3760,11 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     // A layer with a mask is drawn into a texture, border included, which then takes the alpha of the mask.
     CALayer *mask = isTransformLayer || isFilterInput ? nil : layer.mask;
     if (mask != nil)
-        masked = [self _maskProgram] != 0 && [self _beginOffscreen: &maskOffscreen];
+        masked = [self _maskProgram] != 0 && [self _beginOffscreen: &maskOffscreen clip: clip box: NULL];
     if (masks) {
         // A rounded clip is drawn through a texture (see -_endOffscreen:...).
         if (cornerRadius > 0 && layer.maskedCorners != 0)
-            rounded = [self _beginOffscreen: &offscreen];
+            rounded = [self _beginOffscreen: &offscreen clip: clip box: inFront ? maskMinMax : NULL];
         pushBoundsClip(clip, frame, localMatrix, bounds.size.width, bounds.size.height,
                        inFront, maskMinMax, maskAligned);
     }
@@ -3772,7 +3864,7 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
         // Evidence: black-box observation on macOS 26.7.3 (tier 2), with CARenderer and -renderInContext:.
         // Test: quartzcore-layer-mask (sublayer-transform)
         CARendererOffscreen alpha;
-        if ([self _beginOffscreen: &alpha]) {
+        if ([self _beginOffscreen: &alpha clip: clip box: NULL]) {
             [self _renderLayer: mask
                     currentTime: currentTime
                   parentOpacity: 1
@@ -3880,14 +3972,15 @@ static void addToUpdate(const CARendererComparison *comparison, CGRect rect) {
     *comparison->update = unionOfRects(*comparison->update, visiblePart(rect, comparison->bounds));
 }
 
-// When the layer alone shows something new, in absolute time. rate is that of the layer's time.
+// When the layer alone shows something new, in absolute time. rate is that of the layer's time. With
+// steps, an animation that jumps from value to value waits for its next jump; without, it runs all the time.
 static CFTimeInterval nextChangeOfLayer(CALayer *layer, CFTimeInterval localTime, double rate,
-                                        CFTimeInterval frameTime) {
+                                        CFTimeInterval frameTime, BOOL steps) {
     if (CALayerWantsEveryFrame(layer))
         return frameTime;
     if (rate == 0)
         return INFINITY;
-    CFTimeInterval next = [layer _nextAnimationTimeFrom: localTime];
+    CFTimeInterval next = steps ? [layer _nextAnimationStepFrom: localTime] : [layer _nextAnimationTimeFrom: localTime];
     if (next == localTime)
         return frameTime;
     // One that waits is never reached when the time runs backwards
@@ -3895,23 +3988,24 @@ static CFTimeInterval nextChangeOfLayer(CALayer *layer, CFTimeInterval localTime
 }
 
 static CFTimeInterval nextChangeOfTree(CALayer *layer, CFTimeInterval parentTime, double parentRate,
-                                       CFTimeInterval frameTime) {
+                                       CFTimeInterval frameTime, BOOL steps) {
     if (layer == nil)
         return INFINITY;
 
     CFTimeInterval localTime = [layer _localTimeForParentTime: parentTime];
     double rate = parentRate * layer.speed;
-    CFTimeInterval next = nextChangeOfLayer(layer, localTime, rate, frameTime);
+    CFTimeInterval next = nextChangeOfLayer(layer, localTime, rate, frameTime, steps);
+    // Not MIN(), which evaluates the smaller argument twice: the time would double with every level.
     CALayer *mask = layer.mask;
     if (mask != nil && mask != layer)
-        next = MIN(next, nextChangeOfTree(mask, localTime, rate, frameTime));
+        next = fmin(next, nextChangeOfTree(mask, localTime, rate, frameTime, steps));
     for (CALayer *child in layer.sublayers)
-        next = MIN(next, nextChangeOfTree(child, localTime, rate, frameTime));
+        next = fmin(next, nextChangeOfTree(child, localTime, rate, frameTime, steps));
     return next;
 }
 
 static BOOL treeAnimates(CALayer *layer, CFTimeInterval parentTime, double parentRate, CFTimeInterval frameTime) {
-    return nextChangeOfTree(layer, parentTime, parentRate, frameTime) <= frameTime;
+    return nextChangeOfTree(layer, parentTime, parentRate, frameTime, NO) <= frameTime;
 }
 
 // Differs from an earlier one if the layer or its mask changed, or with sublayers any layer below it.
@@ -4189,7 +4283,7 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
     if (comparison != NULL) {
         CFTimeInterval now = comparison->frameTime;
         double rate = comparison->rate * layer.speed;
-        BOOL animating = nextChangeOfLayer(layer, currentTime, rate, now) <= now ||
+        BOOL animating = nextChangeOfLayer(layer, currentTime, rate, now, NO) <= now ||
                          (layer.mask != layer && treeAnimates(layer.mask, currentTime, rate, now));
         if (followsSublayers)
             for (CALayer *child in layer.sublayers)
@@ -5186,7 +5280,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
                 unionOfRects(NS_EXTRA(CARenderer, self)->_updateBounds, CGRectIntegral(rect));
 }
 
-- (CFTimeInterval) nextFrameTime {
+- (CFTimeInterval) _nextChangeWithSteps: (BOOL) steps {
     if (!NS_EXTRA(CARenderer, self)->_inFrame)
         return INFINITY;
     CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
@@ -5195,12 +5289,20 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     const uint64_t frame = CAFrameBegin();
     @try {
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
-        next = nextChangeOfTree(root, timeOfSuperlayer(root, time), rateOfSuperlayer(root), time);
+        next = nextChangeOfTree(root, timeOfSuperlayer(root, time), rateOfSuperlayer(root), time, steps);
         [pool drain];
     } @finally {
         CAFrameEnd(frame);
     }
     return next;
+}
+
+- (CFTimeInterval) nextFrameTime {
+    return [self _nextChangeWithSteps: NO];
+}
+
+- (CFTimeInterval) _nextStepTime {
+    return [self _nextChangeWithSteps: YES];
 }
 
 - (void) render {
@@ -5289,6 +5391,11 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     if (NS_EXTRA(CARenderer, self)->_shadowCacheFrame - NS_EXTRA(CARenderer, self)->_shadowScratchFrame >
         kShadowCacheUnusedFrames) {
         [self _deleteShadowScratch];
+        [self _releaseShadowCacheContextIfUnused];
+    }
+    if (NS_EXTRA(CARenderer, self)->_shadowCacheFrame - NS_EXTRA(CARenderer, self)->_offscreenFrame >
+        kShadowCacheUnusedFrames) {
+        [self _deleteOffscreens];
         [self _releaseShadowCacheContextIfUnused];
     }
 
