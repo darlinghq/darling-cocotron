@@ -1290,6 +1290,23 @@ static Class _rulerViewClass = nil;
     [self _updateTransientOverlayScrollers];
 }
 
+// SPI. GUESS: hides overlay scrollers immediately and cancels any pending
+// flash-hide timer when the scroll view uses NSScrollerStyleOverlay, leaving
+// legacy scrollers untouched. Not documented; -_hideOverlayScrollers was
+// observed via unrecognized-selector dispatch on an NSScrollView subclass;
+// exact behavior under legacy style or NSScrollerImpPair has not been
+// measured on real macOS yet.
+// Test: tests/appkit-scrollview-hide-overlay-scrollers.m.
+- (void) _hideOverlayScrollers {
+    if ([self scrollerStyle] != NSScrollerStyleOverlay)
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_hideFlashedScrollers) object: nil];
+    NS_EXTRA(NSScrollView, self)->_usesTransientOverlayScrollers = YES;
+    NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = NO;
+    NS_EXTRA(NSScrollView, self)->_lastFlashedScrollOrigin = [_clipView bounds].origin;
+    [self _updateTransientOverlayScrollers];
+}
+
 - (void) _showTransientOverlayScrollers {
     NS_EXTRA(NSScrollView, self)->_usesTransientOverlayScrollers = YES;
     NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = YES;
