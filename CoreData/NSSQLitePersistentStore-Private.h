@@ -24,6 +24,9 @@ int DarlingBindString(sqlite3_stmt *statement, int column, NSString *string);
 // The rows of the tables macOS's layout has.
 @interface NSSQLitePersistentStore (DarlingRows)
 - (NSDictionary *)_readNodes:(NSError **)error;
+- (NSMutableDictionary *)_rowsToReadAfterSaving:(NSArray *)objects;
+- (NSDictionary *)_readRowsAfterSaving:(NSMutableDictionary *)rows error:(NSError **)error;
+- (void)_installNodes:(NSDictionary *)nodes ofRows:(NSDictionary *)rows;
 - (BOOL)_createTables;
 // values: property name -> value of an attribute, NSManagedObjectID of a to-one destination, or a set of them.
 - (BOOL)_writeRow:(DarlingSQLEntity *)entity number:(long long)number version:(long long)version

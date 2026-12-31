@@ -751,6 +751,11 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     return [super cacheNodes];
 }
 
+// Without looking for what other connections wrote: for following the relationships of rows just read.
+- (NSAtomicStoreCacheNode *)_currentNodeForObjectID:(NSManagedObjectID *)objectID {
+    return [super cacheNodeForObjectID:objectID];
+}
+
 - (NSAtomicStoreCacheNode *)cacheNodeForObjectID:(NSManagedObjectID *)objectID {
     [self _refresh];
     return [super cacheNodeForObjectID:objectID];
@@ -929,6 +934,10 @@ static const char *conflictClause(NSManagedObject *object) {
         if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return DarlingStoreError(error, NSPersistentStoreSaveError);
         NSMutableArray *newFiles = [NSMutableArray array], *oldFiles = [NSMutableArray array], *written = [NSMutableArray array];
         BOOL success = YES;
+        // Only what the save changes is read again, unless another connection wrote since the rows were read.
+        NSMutableDictionary *rows = [self _readDataVersion] == _dataVersion
+            ? [self _rowsToReadAfterSaving:[[[inserted setByAddingObjectsFromSet:updated] setByAddingObjectsFromSet:deleted] allObjects]]
+            : nil;
         for (int pass = 0; pass < 2; pass++) {
             NSSet *objects = pass == 0 ? inserted : updated;
             for (NSManagedObject *object in objects) {
@@ -958,7 +967,8 @@ static const char *conflictClause(NSManagedObject *object) {
         int code = success ? SQLITE_OK : sqlite3_errcode(_database);
         // Metadata set on the store since it was opened is saved with the objects.
         if (success && _metadataChanged) success = writeMetadata(_database, _openedMetadata, [self metadata]);
-        NSDictionary *nodes = success ? [self _readNodes:error] : nil;
+        NSDictionary *nodes = !success ? nil
+            : rows != nil ? [self _readRowsAfterSaving:rows error:error] : [self _readNodes:error];
         if (!nodes || ![self _execute:"COMMIT"]) {
             [self _execute:"ROLLBACK"];
             for (NSString *file in newFiles)
@@ -975,7 +985,12 @@ static const char *conflictClause(NSManagedObject *object) {
             _openedMetadata = [[self metadata] copy];
             _metadataChanged = NO;
         }
-        [self _installNodes:nodes];
+        if (rows != nil) {
+            [self _installNodes:nodes ofRows:rows];
+        } else {
+            _dataVersion = [self _readDataVersion];
+            [self _installNodes:nodes];
+        }
         return YES;
     }
 }

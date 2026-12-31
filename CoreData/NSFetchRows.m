@@ -17,6 +17,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #import "NSFetchRows.h"
+#import "NSSQLitePersistentStore.h"
 
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSAtomicStoreCacheNode.h>
@@ -24,6 +25,10 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectID.h>
 #import <CoreData/NSRelationshipDescription.h>
+
+@interface NSSQLitePersistentStore (DarlingCurrentNodes)
+- (NSAtomicStoreCacheNode *) _currentNodeForObjectID: (NSManagedObjectID *) objectID;
+@end
 
 @implementation DarlingRow
 
@@ -57,8 +62,12 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
     return other == self || ([other isKindOfClass: [DarlingRow class]] && [_objectID isEqual: [other objectID]]);
 }
 
+// The row a relationship leads to, as the store has it: the node at the other end may be one a save has replaced.
 static DarlingRow *rowOfNode(NSAtomicStoreCacheNode *node) {
-    return [[[DarlingRow alloc] initWithNode: node objectID: [node objectID]] autorelease];
+    NSManagedObjectID *objectID = [node objectID];
+    NSAtomicStoreCacheNode *current = [(NSSQLitePersistentStore *) [objectID persistentStore] _currentNodeForObjectID: objectID];
+
+    return [[[DarlingRow alloc] initWithNode: current ?: node objectID: objectID] autorelease];
 }
 
 - (id) valueForKey: (NSString *) key {
