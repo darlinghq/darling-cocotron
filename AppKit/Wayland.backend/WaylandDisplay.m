@@ -51,6 +51,7 @@
 #import <objc/message.h>
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/mman.h>
@@ -512,9 +513,17 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     [_toplevelIcons applicationIconChanged];
 }
 
+// Protects _afterDispatch, which any thread that orders or resizes a window adds to and the main thread empties. Held for
+// the change of the array only, never while a queued call runs or is released.
+static pthread_mutex_t afterDispatchLock = PTHREAD_MUTEX_INITIALIZER;
+
 #if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block {
-    [_afterDispatch addObject: [[block copy] autorelease]];
+    block = [block copy];
+    pthread_mutex_lock(&afterDispatchLock);
+    [_afterDispatch addObject: block];
+    pthread_mutex_unlock(&afterDispatchLock);
+    [block release];
 }
 
 - (void) performAfterRunLoopPass: (void (^)(void)) block {
@@ -528,7 +537,9 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
                                                                      action: action
                                                                      object: object
                                                                       other: other];
+    pthread_mutex_lock(&afterDispatchLock);
     [_afterDispatch addObject: call];
+    pthread_mutex_unlock(&afterDispatchLock);
     [call release];
 }
 
@@ -543,10 +554,12 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 // thread here and starve the run loop, as events and timers are only serviced
 // between iterations.
 - (void) runAfterDispatchBlocks {
-    if ([_afterDispatch count] == 0)
+    pthread_mutex_lock(&afterDispatchLock);
+    NSArray *blocks = [_afterDispatch count] > 0 ? [_afterDispatch copy] : nil;
+    [_afterDispatch removeAllObjects]; // the copy keeps them
+    pthread_mutex_unlock(&afterDispatchLock);
+    if (blocks == nil)
         return;
-    NSArray *blocks = [_afterDispatch copy];
-    [_afterDispatch removeAllObjects];
     _pendingCursorMotionWindow = nil;
     NSUInteger next = 0, count = [blocks count];
     @try {
@@ -562,26 +575,28 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
         }
     } @finally {
         // After a call that raised, the ones behind it still have to run: a window's configure may be among them.
+        pthread_mutex_lock(&afterDispatchLock);
         if (next < count)
             [_afterDispatch replaceObjectsInRange: NSMakeRange(0, 0)
                              withObjectsFromArray: blocks
                                             range: NSMakeRange(next, count - next)];
+        BOOL more = [_afterDispatch count] > 0;
+        pthread_mutex_unlock(&afterDispatchLock);
         [blocks release];
-        if ([_afterDispatch count] > 0)
+        if (more)
             [self scheduleAfterDispatchRun];
     }
 }
 
 // Wakes the main run loop to run the blocks that were queued during a pass.
 - (void) scheduleAfterDispatchRun {
-    if (_afterDispatchRunQueued)
+    if (__atomic_exchange_n(&_afterDispatchRunQueued, YES, __ATOMIC_ACQ_REL))
         return;
-    _afterDispatchRunQueued = YES;
     [self retain];
     CFRunLoopRef loop = CFRunLoopGetMain();
 #if __BLOCKS__
     CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{
-        _afterDispatchRunQueued = NO;
+        __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
         [self runAfterDispatchBlocks];
         if (_wlDisplay != NULL)
             WL.wl_display_flush(_wlDisplay);
@@ -599,7 +614,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 #if !__BLOCKS__
 // The run loop pass -scheduleAfterDispatchRun asked for.
 - (void) afterDispatchRunFired {
-    _afterDispatchRunQueued = NO;
+    __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
     [self runAfterDispatchBlocks];
     if (_wlDisplay != NULL)
         WL.wl_display_flush(_wlDisplay);
