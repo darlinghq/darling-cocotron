@@ -277,6 +277,7 @@ NSAppearance *NSAppearanceBeginCurrentDrawing(NSAppearance *appearance);
 void NSAppearanceEndCurrentDrawing(NSAppearance *previous);
 static void layoutInputsChanged(NSView *self);
 static void viewLayoutChanged(NSView *self);
+static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create);
 
 @interface NSView ()
 - (BOOL) _isDetachedLayoutItem: (id) item;
@@ -2326,15 +2327,16 @@ static BOOL frameIsGivenBySolverSizedLayout(NSView *self) {
     return layoutPhaseDepth > 0 && !NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints;
 }
 
-// The geometry of a view that is in no view tree (no window, superview or subviews) takes part in
-// no other view's layout; a scroll view resizes its removed scrollers, for one. Its own -layout
+// The geometry of a view that is in no view tree (no window, superview or subviews) and has no guide takes part in
+// no other layout; a scroll view resizes its removed scrollers, for one. Its own -layout
 // still runs when it is laid out, as its needsLayout is set.
 static BOOL geometryIsLayoutInput(NSView *self) {
     if (DarlingLayoutIsPlacing(self))
         return NO;
     if (layoutPhaseSizedDepth > 0)
         return NO;
-    return self->_window != nil || self->_superview != nil || [self->_subviews count] != 0;
+    return self->_window != nil || self->_superview != nil || [self->_subviews count] != 0 ||
+           [installedViewLayoutGuides(self, NO) count] != 0;
 }
 
 // Moves the native windows of the root layers in a view's subtree after the view moved or resized, since their
