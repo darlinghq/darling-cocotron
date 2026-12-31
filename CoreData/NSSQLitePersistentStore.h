@@ -3,8 +3,14 @@
 
 @class DarlingSQLSchema;
 
+@class NSAttributeDescription;
+
+// Runs the value transformer of a transformable attribute; nil if it refuses.
+id DarlingTransform(NSAttributeDescription *attribute, id value, BOOL toData);
+
 @interface NSSQLitePersistentStore : NSAtomicStore {
     sqlite3 *_database;
+    BOOL _transformerRefused; // while saving
     DarlingSQLSchema *_schema;
     NSData *_modelDescription; // what stores of the earlier layout were written with
     NSData *_oldModelDescription; // as written while a relationship was not optional by default

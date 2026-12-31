@@ -5,6 +5,7 @@
 // Reading the layout Darling's SQLite store had before it took macOS's: one table of objects and one of values.
 
 #import "NSSQLitePersistentStore-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSEntityDescription-Private.h"
 #include <limits.h>
@@ -23,14 +24,6 @@ static NSDecimalNumber *decimalFromBytes(const unsigned char *bytes, int length)
     return [NSDecimalNumber decimalNumberWithDecimal:decimal];
 }
 
-static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
-    NSString *name = [attribute valueTransformerName];
-    NSValueTransformer *transformer = [NSValueTransformer valueTransformerForName:name ? name : NSKeyedUnarchiveFromDataTransformerName];
-    BOOL reversed = name == nil || [name isEqual:NSKeyedUnarchiveFromDataTransformerName] ||
-        [name isEqual:NSSecureUnarchiveFromDataTransformerName] || [name isEqual:NSUnarchiveFromDataTransformerName];
-    return reversed ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
-}
-
 // The number part of a row identifier of the given entity, or nil if it is not of that form.
 static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
     NSString *prefix = [entityName stringByAppendingString:@"/"];
@@ -42,6 +35,10 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
         value = value * 10 + (c - '0');
     }
     return value > 0 ? [NSNumber numberWithLongLong:value] : nil;
+}
+
+static NSInteger compareReferences(id a, id b, void *context) {
+    return [[[a objectID] referenceObject] compare:[[b objectID] referenceObject]];
 }
 
 @implementation NSSQLitePersistentStore (DarlingLegacy)
@@ -162,7 +159,7 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
                 break;
             }
             case NSTransformableAttributeType:
-                value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
+                value = DarlingTransform(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)], NO);
                 break;
             default: break;
         }
@@ -183,7 +180,7 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
         NSMutableDictionary *cache = [caches objectForKey:source];
         if ([relationship isToMany]) {
             NSMutableSet *set = [cache objectForKey:key];
-            if (!set) { set = [NSMutableSet set]; [cache setObject:set forKey:key]; }
+            if (!set) { set = DarlingMembers([relationship isOrdered]); [cache setObject:set forKey:key]; }
             [set addObject:target];
         } else {
             if ([cache objectForKey:key]) { status = SQLITE_CORRUPT; break; }
@@ -192,6 +189,17 @@ static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
     }
     sqlite3_finalize(statement);
     if (status != SQLITE_DONE) { DarlingStoreError(error, NSPersistentStoreOpenError); return nil; }
+    // the earlier layout kept no order: an ordered relationship gets its objects by their numbers, the oldest first
+    for (NSString *reference in caches)
+        for (id value in [[caches objectForKey:reference] allValues])
+            if ([value isKindOfClass:[DarlingOrderedMembers class]])
+            {
+                NSMutableOrderedSet *members = [value orderedMembers];
+                NSArray *sorted = [[members array] sortedArrayUsingFunction:compareReferences context:NULL];
+
+                [members removeAllObjects];
+                [members addObjectsFromArray:sorted];
+            }
     for (NSString *reference in nodes) [[nodes objectForKey:reference] setPropertyCache:[caches objectForKey:reference]];
     return nodes;
 }

@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSExpression.h>
 #import "NSManagedObject-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSPersistentStoreCoordinator-Private.h"
@@ -239,6 +240,27 @@ static NSMutableSet *relatedObjects(id value) {
     // reported also when it equals the saved state again, as macOS 26.7.3 sends objectWillChange
     if ([[object managedObjectContext] objectRegisteredForID: [object objectID]] == object)
         [[object managedObjectContext] _reportUpdatedByUndo: [NSSet setWithObject: object]];
+}
+
+// An ordered relationship is taken back to what it held, in its order; each side has a record of its own.
+- (void) undoOrder: (NSDictionary *) change {
+    NSManagedObject *object = [change objectForKey: @"object"];
+    NSManagedObjectContext *context = [object managedObjectContext];
+    NSString *key = [change objectForKey: @"key"];
+    NSMutableSet *members = DarlingMembers(YES);
+
+    if ([context objectRegisteredForID: [object objectID]] != object)
+        return;
+    [context _noteSnapshotEvents: NSSnapshotEventUndoUpdate of: object];
+    for (NSManagedObjectID *objectID in [change objectForKey: @"members"])
+        if ([objectID isTemporaryID] == NO || [context objectRegisteredForID: objectID] != nil)
+            [members addObject: objectID];
+    [object willChangeValueForKey: key];
+    [object _setPrimitiveIDs: members forKey: key];
+    [object didChangeValueForKey: key];
+    if (![[context undoManager] isRedoing])
+        [context _objectDidChangeThroughUndo: object];
+    [context _reportUpdatedByUndo: [NSSet setWithObject: object]];
 }
 
 // Undo and redo take back what one side of a relationship gained and lost, so what it got since by other means stays
@@ -734,7 +756,7 @@ static BOOL writtenSince(NSArray *conflicts, NSDictionary *handed) {
 static NSSet *merged(NSSet *ids, NSSet *on, NSSet *off, BOOL toMany) {
     if (!toMany && [on count] > 0)
         return on;
-    NSMutableSet *result = [NSMutableSet setWithSet: ids];
+    NSMutableSet *result = [[ids mutableCopy] autorelease]; // an ordered relationship's keeps its order
 
     if (off != nil)
         [result minusSet: off];
@@ -832,6 +854,85 @@ extern id objc_loadWeak(id *location);
     [super dealloc];
 }
 @end
+
+@implementation NSPersistentStoreRequest (DarlingExecution)
+- (void) _wasUsedWithModel: (NSManagedObjectModel *) model {
+}
+@end
+
+static NSError *batchInsertError(NSInteger code, NSDictionary *info) {
+    return [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: info];
+}
+
+// Adds values to a tree of dictionaries, a level for each; NO if they are in it already.
+static BOOL batchInsertMark(NSMutableDictionary *tree, NSArray *values) {
+    BOOL added = NO;
+
+    for (id value in values) {
+        NSMutableDictionary *next = [tree objectForKey: value];
+
+        if (next == nil) {
+            [tree setObject: (next = [NSMutableDictionary dictionary]) forKey: value];
+            added = YES;
+        }
+        tree = next;
+    }
+    return added;
+}
+
+// The object's values for a constraint; nil if one is missing: as in SQL, no value is not equal to another one.
+static NSArray *batchInsertValues(NSManagedObject *object, NSArray *constraint) {
+    NSMutableArray *values = [NSMutableArray array];
+
+    for (NSString *name in constraint) {
+        id value = [object valueForKey: name];
+
+        if (value == nil)
+            return nil;
+        [values addObject: value];
+    }
+    return values;
+}
+
+// Whether a unique value of the object is taken by a stored object or by an earlier one of the batch. trees holds what
+// is taken for each constraint, read from the store once.
+static BOOL batchInsertIsTaken(NSManagedObject *object, NSManagedObjectContext *context, NSMutableDictionary *trees) {
+    NSMutableArray *own = [NSMutableArray array];
+
+    for (NSEntityDescription *entity = [object entity]; entity != nil; entity = [entity superentity]) {
+        for (NSArray *constraint in [entity uniquenessConstraints]) {
+            NSArray *values = batchInsertValues(object, constraint);
+
+            if (values == nil)
+                continue;
+
+            NSArray *key = [NSArray arrayWithObjects: [entity name], [constraint componentsJoinedByString: @","], nil];
+            NSMutableDictionary *tree = [trees objectForKey: key];
+
+            if (tree == nil) {
+                NSFetchRequest *stored = [NSFetchRequest fetchRequestWithEntityName: [entity name]];
+                [stored setIncludesPendingChanges: NO];
+                [trees setObject: (tree = [NSMutableDictionary dictionary]) forKey: key];
+                for (NSManagedObject *other in [context executeFetchRequest: stored error: NULL]) {
+                    NSArray *taken = batchInsertValues(other, constraint);
+
+                    if (taken != nil)
+                        batchInsertMark(tree, taken);
+                }
+            }
+
+            NSDictionary *level = tree;
+            for (id value in values)
+                level = [level objectForKey: value];
+            if (level != nil)
+                return YES;
+            [own addObject: [NSArray arrayWithObjects: tree, values, nil]];
+        }
+    }
+    for (NSArray *mark in own)
+        batchInsertMark([mark objectAtIndex: 0], [mark objectAtIndex: 1]);
+    return NO;
+}
 
 @implementation NSManagedObjectContext
 
@@ -1788,6 +1889,7 @@ static NSArray *rowSortDescriptors(NSFetchRequest *request, NSEntityDescription 
                             error: (NSError **) error
 {
     [self _outliveCaller];
+    [fetchRequest _wasUsedWithModel: [[self _coordinator] managedObjectModel]];
     NSFetchRequestResultType resultType = [fetchRequest resultType];
     if ([[fetchRequest propertiesToGroupBy] count]
             && (resultType != NSDictionaryResultType || ![[fetchRequest propertiesToFetch] count]))
@@ -2153,6 +2255,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 {
     if ([[request propertiesToGroupBy] count])
         [NSException raise: NSInvalidArgumentException format: @"A grouped fetch takes dictionary results, not a count"];
+    [request _wasUsedWithModel: [[self _coordinator] managedObjectModel]];
     // dictionary results can be aggregated or distinct rows, which are not the objects
     NSFetchRequest *unsorted = [[request copy] autorelease];
     [unsorted setSortDescriptors: nil];
@@ -2162,15 +2265,148 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     return result ? [result count] : NSNotFound;
 }
 
+// Batch inserts run no validation methods and send the objects no messages, but the values have to fit the attributes.
+// QUIRK: one value that doesn't fit refuses the whole batch, with the error codes below; without objects there is neither a
+// result nor an error; an object whose unique value is taken is left out, whatever the merge policy, and isn't counted.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/coredata-execute-request.m
+- (id) _executeBatchInsert: (NSBatchInsertRequest *) insert error: (NSError **) error {
+    NSManagedObjectModel *model = [[self _coordinator] managedObjectModel];
+    NSEntityDescription *entity = [[model entitiesByName] objectForKey: [insert entityName]];
+
+    if (entity == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"a batch insert for an entity the model does not have: %@", [insert entityName]];
+
+    NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] init] autorelease];
+    [context setPersistentStoreCoordinator: [self _coordinator]];
+    context->_state->bypassesSaveHooks = YES;
+
+    Class objectClass = NSClassFromString([entity managedObjectClassName]) ?: [NSManagedObject class];
+    NSDictionary *attributes = [entity attributesByName];
+    NSMutableArray *inserted = [NSMutableArray array];
+    NSMutableDictionary *taken = [NSMutableDictionary dictionary];
+    NSArray *given = [insert objectsToInsert];
+    NSUInteger handled = 0;
+
+    for (;;) {
+        NSManagedObject *object = [[[objectClass alloc] initWithEntity: entity insertIntoManagedObjectContext: nil] autorelease];
+        NSDictionary *values = nil;
+
+        if (given != nil) {
+            if (handled == [given count])
+                break;
+            values = [given objectAtIndex: handled];
+        }
+#if __BLOCKS__
+        else if ([insert dictionaryHandler] != nil) {
+            NSMutableDictionary *filled = [NSMutableDictionary dictionary];
+
+            if ([insert dictionaryHandler](filled))
+                break;
+            values = filled;
+        } else if ([insert managedObjectHandler] != nil) {
+            if ([insert managedObjectHandler](object))
+                break;
+        }
+#endif /* __BLOCKS__ */
+        else {
+            break;
+        }
+        handled++;
+
+        NSError *refusal = nil;
+        for (NSString *key in values) {
+            NSAttributeDescription *attribute = [attributes objectForKey: key];
+            id value = [values objectForKey: key];
+
+            if (attribute == nil) {
+                refusal = batchInsertError(1605, [NSDictionary dictionaryWithObjectsAndKeys: key, NSValidationKeyErrorKey,
+                        [entity name], NSValidationObjectErrorKey, nil]); // NSManagedObjectUnknownKeyError
+                break;
+            }
+            if (value == [NSNull null])
+                continue; // the default value stays
+            Class valueClass = [attribute attributeValueClassName] ? NSClassFromString([attribute attributeValueClassName]) : Nil;
+            if ([attribute attributeType] == NSDecimalAttributeType)
+                valueClass = [NSNumber class]; // any number will do
+            if (valueClass != Nil && [attribute attributeType] != NSTransformableAttributeType && ![value isKindOfClass: valueClass]) {
+                NSString *reason = [NSString stringWithFormat: @"Unacceptable type of value for attribute: property = "
+                        @"\"%@\"; desired type = %@; given type = %@; value = %@.", key, valueClass, [value class], value];
+                refusal = batchInsertError(NSManagedObjectValidationError, [NSDictionary dictionaryWithObjectsAndKeys:
+                        key, NSValidationKeyErrorKey, value, NSValidationValueErrorKey, entity, NSValidationObjectErrorKey,
+                        key, @"key", value, @"value", reason, @"reason", nil]);
+                break;
+            }
+            [object setValue: value forKey: key];
+        }
+        for (NSString *key in attributes)
+            if (refusal == nil && ![[attributes objectForKey: key] isOptional] && [object valueForKey: key] == nil)
+                refusal = batchInsertError(NSValidationMissingMandatoryPropertyError, [NSDictionary
+                        dictionaryWithObjectsAndKeys: key, NSValidationKeyErrorKey, [NSNull null], NSValidationValueErrorKey,
+                        entity, NSValidationObjectErrorKey, @"mandatory property not set", @"reason", nil]);
+        if (refusal != nil) {
+            if (error != NULL)
+                *error = refusal;
+            return nil;
+        }
+        if (!batchInsertIsTaken(object, context, taken)) {
+            [context _insertObject: object];
+            [inserted addObject: object];
+        }
+    }
+    if (handled == 0)
+        return nil;
+    if ([inserted count] > 0 && ![context save: error])
+        return nil;
+
+    id value;
+    switch ([insert resultType]) {
+    case NSBatchInsertRequestResultTypeObjectIDs:
+        value = [inserted valueForKey: @"objectID"];
+        break;
+    case NSBatchInsertRequestResultTypeCount:
+        value = [NSNumber numberWithUnsignedInteger: [inserted count]];
+        break;
+    default:
+        value = [NSNumber numberWithBool: YES];
+        break;
+    }
+    return [[[NSBatchInsertResult alloc] _initWithResult: value type: [insert resultType]] autorelease];
+}
+
 // The documented contract: the changes of a batch request go to the stores directly, so the
 // calling context's pending changes are neither saved nor affected. They run through a context
 // of their own that is saved before the result is returned.
 - (id) executeRequest: (NSPersistentStoreRequest *) request
                 error: (NSError **) error
 {
+    [request _wasUsedWithModel: [[self _coordinator] managedObjectModel]];
+    return [self _executeRequest: request error: error];
+}
+
+- (id) _executeRequest: (NSPersistentStoreRequest *) request error: (NSError **) error {
     NSBatchUpdateRequest *update = nil;
     NSBatchDeleteRequest *delete = nil;
 
+#if __BLOCKS__ // the ppc slice has no save requests
+    // QUIRK: a save request is refused with NSCoreDataError, whatever it holds. Not documented. Evidence: black-box
+    // observation on macOS 26.7.3 (tier 2). Test: tests/coredata-execute-request.m
+    if ([request isKindOfClass: [NSSaveChangesRequest class]]) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain code: 134060 userInfo: nil];
+        return nil;
+    }
+#endif
+#if __BLOCKS__ // NSAsynchronousFetchRequest takes a block
+    // QUIRK: a fetch gives an asynchronous fetch result too, already filled in. Not documented. Evidence: black-box
+    // observation on macOS 26.7.3 (tier 2). Test: tests/coredata-execute-request.m
+    if ([request isKindOfClass: [NSFetchRequest class]])
+        return [NSAsynchronousFetchRequest _resultOfFetch: (NSFetchRequest *) request inContext: self error: error];
+    if ([request isKindOfClass: [NSAsynchronousFetchRequest class]])
+        return [(NSAsynchronousFetchRequest *) request _executeInContext: self error: error];
+#endif /* __BLOCKS__ */
+    if ([request isKindOfClass: [NSBatchInsertRequest class]] && [self _coordinator] != nil)
+        return [self _executeBatchInsert: (NSBatchInsertRequest *) request error: error];
     if ([request isKindOfClass: [NSBatchUpdateRequest class]])
         update = (NSBatchUpdateRequest *) request;
     else if ([request isKindOfClass: [NSBatchDeleteRequest class]])
@@ -2482,8 +2718,10 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         return;
     [referrer _setUnused: NO];
     [referrer willChangeValueForKey: key];
-    [referrer _setPrimitiveIDs: (toMany ? [(current ?: [NSSet set]) setByAddingObject: [object objectID]]
-            : (id) [object objectID]) forKey: key];
+    NSMutableSet *members = [[(current ?: [NSSet set]) mutableCopy] autorelease];
+    if (toMany)
+        [members addObject: [object objectID]];
+    [referrer _setPrimitiveIDs: (toMany ? (id) members : (id) [object objectID]) forKey: key];
     [referrer didChangeValueForKey: key];
 }
 
@@ -2765,6 +3003,17 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                                      object: [NSDictionary dictionaryWithObjectsAndKeys:
                                                                    object, @"object", keyPath, @"key",
                                                                    old ?: [NSNull null], @"value", nil]];
+        } else if (_undoManager != nil && relationship
+                && [[[[object entity] relationshipsByName] objectForKey: keyPath] isOrdered]) {
+            NSSet *before = [object _takeOrderBefore: keyPath];
+
+            if (before != nil)
+                [self _registerUndoWithSelector: @selector(undoOrder:)
+                                         object: [NSDictionary dictionaryWithObjectsAndKeys:
+                                                                       object, @"object", keyPath, @"key",
+                                                                       before, @"members", nil]];
+            if (deleted && ![_undoManager isUndoing] && ![_undoManager isRedoing])
+                [self _registerUndoWithSelector: @selector(undoDelete:) object: object];
         } else if (_undoManager != nil && relationship) {
             // Copies: the old and new values may be live views. Both are empty when the same value was set again,
             // which is an undo step too (macOS 26.7.3).
@@ -3073,11 +3322,11 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 // of an inserted object (an undone insertion has no row). Memory keeps what it has.
 - (id) _storableIDs: (id) value {
     if ([value isKindOfClass: [NSSet class]]) {
-        NSMutableSet *kept = [NSMutableSet set];
+        NSMutableSet *kept = [[value mutableCopy] autorelease]; // in its order, where it has one
 
-        for (NSManagedObjectID *objectID in value)
-            if ([self _storableIDs: objectID] != nil)
-                [kept addObject: objectID];
+        for (NSManagedObjectID *objectID in [value allObjects])
+            if ([self _storableIDs: objectID] == nil)
+                [kept removeObject: objectID];
         return kept;
     }
     if (![value isKindOfClass: [NSManagedObjectID class]])

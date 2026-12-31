@@ -1,4 +1,5 @@
 #import "NSSQLitePersistentStore-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSManagedObjectContext-Private.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSManagedObject-Private.h"
@@ -487,9 +488,19 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 }
 
 // Whether the database's tables are those of the model: the entities with their numbers, the columns and join tables.
+// The statement that drops the keys of a relationship that is ordered no more, so that they do not come back should it
+// be ordered again; nothing for a column without keys.
+- (void)_dropKeys:(NSString *)column of:(NSString *)table into:(NSMutableArray *)statements {
+    NSString *name = DarlingSQLQuote(column), *from = DarlingSQLQuote(table);
+
+    if ([self _integer:[NSString stringWithFormat:@"SELECT EXISTS(SELECT 1 FROM %@ WHERE %@ IS NOT NULL)", from, name]
+             otherwise:0])
+        [statements addObject:[NSString stringWithFormat:@"UPDATE %@ SET %@=NULL", from, name]];
+}
+
 // The statements that add the columns the database lacks; nil when it is not this model's otherwise: the entities with
-// their numbers and the join tables have to be there, and no column too many.
-- (NSArray *)_missingColumns {
+// their numbers and the join tables have to be there, and no column too many but the keys of an order.
+- (NSArray *)_missingColumnsAndOrderColumns:(NSMutableArray *)orderColumns {
     NSMutableSet *expected = [NSMutableSet set];
     for (DarlingSQLEntity *entity in [_schema entities])
         [expected addObject:[NSString stringWithFormat:@"%d %@", entity->number, [[entity->entity name] uppercaseString]]];
@@ -512,10 +523,33 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 [missing addObject:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ %s",
                     DarlingSQLQuote(root->table), DarlingSQLQuote(column->name), column->type]];
         }
-        if ([columns count]) return nil;
+        for (NSString *name in columns) {
+            if (![name hasPrefix:@"Z_FOK_"]) return nil;
+            [self _dropKeys:name of:root->table into:missing];
+        }
     }
-    for (DarlingSQLRelation *relation in [_schema relations])
-        if (relation->kind == DarlingSQLJoin && ![tables containsObject:[relation->table uppercaseString]]) return nil;
+    NSMutableDictionary *joins = [NSMutableDictionary dictionary]; // table to the order columns it should have
+    for (DarlingSQLRelation *relation in [_schema relations]) {
+        if (relation->kind != DarlingSQLJoin) continue;
+        if (![tables containsObject:[relation->table uppercaseString]]) return nil;
+        NSMutableSet *orders = [joins objectForKey:relation->table];
+        if (!orders)
+            [joins setObject:(orders = [NSMutableSet set]) forKey:relation->table];
+        if (relation->orderColumn)
+            [orders addObject:[relation->orderColumn uppercaseString]];
+    }
+    for (NSString *table in joins) {
+        NSString *sql = [NSString stringWithFormat:@"SELECT name FROM pragma_table_info('%@')",
+            [table stringByReplacingOccurrencesOfString:@"'" withString:@"''"]];
+        NSSet *columns = [self _names:[sql UTF8String]], *orders = [joins objectForKey:table];
+        for (NSString *name in orders)
+            if (![columns containsObject:name])
+                [orderColumns addObject:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ INTEGER",
+                    DarlingSQLQuote(table), DarlingSQLQuote(name)]];
+        for (NSString *name in columns)
+            if ([name hasPrefix:@"Z_FOK_"] && ![orders containsObject:name])
+                [self _dropKeys:name of:table into:missing];
+    }
     return missing;
 }
 
@@ -523,13 +557,18 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
 // tables decide. Columns the model adds are added when the options ask for an inferred migration.
 - (BOOL)_isCompatible {
     [_schema adoptJoinTables:[self _names:"SELECT name FROM sqlite_master WHERE type='table'"]];
-    NSArray *missing = [self _missingColumns];
-    if (![missing count]) return missing != nil;
-    if (_isReadOnly || ![[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue] ||
-        ![[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue] ||
-        ![self _execute:"BEGIN IMMEDIATE"])
+    // the keys' column of a join table holds nothing the store has to have yet, so it is added without being asked for
+    NSMutableArray *statements = [NSMutableArray array];
+    NSArray *missing = [self _missingColumnsAndOrderColumns:statements];
+    if (!missing) return NO;
+    if ([missing count] && (![[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue] ||
+        ![[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue]))
         return NO;
-    for (NSString *statement in missing)
+    [statements addObjectsFromArray:missing];
+    if (![statements count]) return YES;
+    if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"])
+        return NO;
+    for (NSString *statement in statements)
         if (![self _run:statement]) {
             [self _execute:"ROLLBACK"];
             return NO;
@@ -635,7 +674,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                 if ([value isKindOfClass:[NSAtomicStoreCacheNode class]])
                     value = [value objectID];
                 else if ([value isKindOfClass:[NSSet class]] && [entity->relations objectForKey:key]) {
-                    NSMutableSet *targets = [NSMutableSet set];
+                    NSMutableSet *targets = DarlingMembers([value isKindOfClass:[DarlingOrderedMembers class]]);
                     for (NSAtomicStoreCacheNode *target in value)
                         [targets addObject:[target objectID]];
                     value = targets;
@@ -884,6 +923,7 @@ static const char *conflictClause(NSManagedObject *object) {
 
 - (BOOL)_commitInserted:(NSSet *)inserted updated:(NSSet *)updated deleted:(NSSet *)deleted error:(NSError **)error {
     @synchronized(self) {
+        _transformerRefused = NO;
         if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return DarlingStoreError(error, NSPersistentStoreSaveError);
         NSMutableArray *newFiles = [NSMutableArray array], *oldFiles = [NSMutableArray array], *written = [NSMutableArray array];
         BOOL success = YES;
@@ -922,7 +962,9 @@ static const char *conflictClause(NSManagedObject *object) {
             for (NSString *file in newFiles)
                 [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
             // NSManagedObjectConstraintMergeError
-            return DarlingStoreError(error, code == SQLITE_CONSTRAINT ? 133021 : NSPersistentStoreSaveError);
+            // NSCoreDataError for a value its transformer refused
+            return DarlingStoreError(error, _transformerRefused ? 134060
+                    : code == SQLITE_CONSTRAINT ? 133021 : NSPersistentStoreSaveError);
         }
         for (NSString *file in oldFiles)
             [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
