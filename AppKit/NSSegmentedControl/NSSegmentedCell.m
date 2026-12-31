@@ -34,6 +34,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSSegmentedCell (Private)
 - (void) _recomputeSegmentWidths;
 - (void) _updateAccessibilityLabelForSegment: (NSInteger) segment;
+// Used before its definition: GCC, which builds the PowerPC slice, has to know the return type.
+- (NSRect) rectForSegment: (NSInteger) segment inFrame: (NSRect) frame;
 @end
 
 @implementation NSSegmentedCell
