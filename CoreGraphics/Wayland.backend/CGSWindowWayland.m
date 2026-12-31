@@ -203,6 +203,8 @@ static uint64_t sOrderCounter;
     free(_uiDrawnMask);
     free(_uiDrawnRects);
     free(_uiDrawnChildRects);
+    if (_ui)
+        pthread_mutex_destroy(&_uiFrameLock);
     [_uiInputRegion release];
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [[_waylandConnection renderManager] destroySurface: _surface];
@@ -1873,6 +1875,11 @@ static const CGFloat kTitleStripHeight = 22;
     if (self == nil)
         return nil;
     _ui = YES;
+    pthread_mutexattr_t recursive;
+    pthread_mutexattr_init(&recursive);
+    pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&_uiFrameLock, &recursive);
+    pthread_mutexattr_destroy(&recursive);
     _uiFrame = attributes->frame;
     [self listingChanged];
     return self;
@@ -2004,7 +2011,16 @@ static const CGFloat kTitleStripHeight = 22;
     if (_uiMouseWhereDrawn && onMainThread)
         [self updateInputRegion];
     union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    // While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
+    // one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
+    // presents may itself wait for something of the caller.
+    if (pthread_mutex_trylock(&_uiFrameLock) == 0) {
+        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+        pthread_mutex_unlock(&_uiFrameLock);
+    } else if (_uiMouseWhereDrawn) {
+        // Its commit may be out already: ask for another one.
+        [self frameOfOtherThreadCommitted];
+    }
     [_surfaceCommitObserver didCommitParentSurface: token];
     if (_uiMouseWhereDrawn && !onMainThread)
         [self frameOfOtherThreadCommitted];

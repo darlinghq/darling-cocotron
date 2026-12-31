@@ -787,6 +787,7 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
         WaylandMarshal(_uiViewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
     }
     union wl_argument attach[3] = {{.o = (struct wl_object *) buffer->buffer}, {.i = 0}, {.i = 0}};
+    pthread_mutex_lock(&_uiFrameLock);
     WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
 
     union wl_argument damage[4] = {{.i = 0}, {.i = 0}, {.i = logicalWidth}, {.i = logicalHeight}};
@@ -827,6 +828,7 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
     // Before the commit: the main thread can read the release while another thread is still in here.
     buffer->busy = YES;
     [self commitUISurface];
+    pthread_mutex_unlock(&_uiFrameLock);
     if (first && _role == CGSWaylandRoleSubsurface) {
         // The window now takes the pointer, which may be over it.
         [self commitSubsurfaceParent];

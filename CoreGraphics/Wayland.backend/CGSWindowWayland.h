@@ -220,6 +220,9 @@ typedef enum {
     CGRect _uiDrawnElsewhere;     // the part of the backing that another thread presented since
     int _uiDrawnElsewherePending; // the main thread was asked to look at it (atomic)
     // The input region the surface has: the rectangles, or nil for all of it. Read by any thread.
+    // Recursive. Held by the thread that presents a frame from the attach to the commit, so that the main thread's commit
+    // of other state does not fall in between.
+    pthread_mutex_t _uiFrameLock;
     NSData *_uiInputRegion;
     // The compositor's first configure of the role was acknowledged: content may be attached.
     BOOL _uiConfigured;
