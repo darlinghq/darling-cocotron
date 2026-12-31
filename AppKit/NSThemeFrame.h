@@ -29,6 +29,7 @@ typedef enum {
     NSWindowBorderType _borderType;
     NSView *_titlebarContainer;
     BOOL _updatingStandardButtons;
+    CGFloat _buttonsToolbarHeight; // of the toolbar over the content, when the buttons were last placed
 }
 - (NSWindowBorderType) windowBorderType;
 - (void) setWindowBorderType: (NSWindowBorderType) borderType;

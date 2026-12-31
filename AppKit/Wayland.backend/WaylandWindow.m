@@ -493,6 +493,33 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         below = [child stackMetalSurfacesAbove: below];
     }
 }
+// The subwindows in the order they are drawn, the lowest first (see -orderSubWindows:).
+- (NSArray *) orderedSubWindows {
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [_subwindows count]];
+    for (NSValue *value in _subwindows)
+        [result addObject: (WaylandSubWindow *) [value pointerValue]];
+    return result;
+}
+// Subwindows are added in the order of their creation. One that is not in the given list stays above those that are.
+// Test: tests/appkit-layer-backed-subview-order.m
+- (void) orderSubWindows: (NSArray *) subwindows {
+    NSMutableArray *ordered = [NSMutableArray arrayWithCapacity: [_subwindows count]];
+    for (CGSubWindow *child in subwindows) {
+        NSValue *value = [NSValue valueWithPointer: child];
+        if ([_subwindows containsObject: value])
+            [ordered addObject: value];
+    }
+    for (NSValue *value in _subwindows)
+        if (![ordered containsObject: value])
+            [ordered addObject: value];
+    if ([ordered isEqualToArray: _subwindows])
+        return;
+    [_subwindows setArray: ordered];
+    if (_mapped && !_invalidated) {
+        [self commitParentSurface: [self ensureSurface]];
+        [_display flush];
+    }
+}
 // Drain any subwindow whose off-thread swap left a pending flush or unset viewport crop
 // before committing the parent surface, then re-arm trailing unsets afterward.
 - (NSArray *) preparePendingSubwindowsFlushingStackIfNeeded: (BOOL) restack {

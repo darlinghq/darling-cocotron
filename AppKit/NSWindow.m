@@ -58,6 +58,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Context.h>
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSLinkedOnOrAfter.h>
+#import "NSWindowFullSizeContent.h"
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSWindow.h>
@@ -215,6 +216,7 @@ const NSNotificationName NSWindowDidExitVersionBrowserNotification =
 - (void) _updateMenuViewForFullScreen;
 - (BOOL) _participatesInTabbing;
 - (void) _titlebarVisibilityChanged;
+- (void) _toolbarStyleMayHaveChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
 - (void) _establishFirstResponder;
@@ -597,7 +599,6 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 
 @end
 
-// The SPI protocol of views that register with -registerScrollViewSeparatorTrackingAdapter:.
 // What a platform window can be asked, once it says it can answer (-respondsToSelector:); the replies are BOOLs, and a
 // call that the compiler cannot see the declaration of reads them as pointers
 @protocol NSWindowPlatformWindowQueries <NSObject>
@@ -608,11 +609,6 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 - (BOOL) awaitsActivation;
 - (BOOL) isFullyTransparent;
 - (void) presentationChanged;
-@end
-
-@protocol NSScrollViewSeparatorTrackingAdapter
-- (NSRect) scrollViewFrame;
-- (BOOL) hasScrolledContentsUnderTitlebar;
 @end
 
 @interface NSApplication (DarlingTerminateCheck)
@@ -704,8 +700,9 @@ static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
         result.size.height -= [NSMainMenuView menuHeight];
     }
 
+    // A full-size content view reaches under the toolbar.
     NSToolbar *toolbar = window->_toolbar;
-    if ([toolbar _view] != nil && ![[toolbar _view] isHidden]) {
+    if ([toolbar _view] != nil && ![[toolbar _view] isHidden] && ![window _hasFullSizeContentView]) {
         result.size.height -= [[toolbar _view] frame].size.height;
     }
 
@@ -1359,6 +1356,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_tabGroup _windowWillDeallocate];
     [NS_EXTRA(NSWindow, self)->_tabGroup release];
     [NS_EXTRA(NSWindow, self)->_separatorTrackingAdapters release];
+    [NS_EXTRA(NSWindow, self)->_scrollViewsUnderTitlebar release];
+    NS_EXTRA(NSWindow, self)->_scrollViewsUnderTitlebar = nil;
     [NS_EXTRA(NSWindow, self)->_tabbingIdentifier release];
     [NS_EXTRA(NSWindow, self)->_sessionToplevelName release];
     [NS_EXTRA(NSWindow, self)->_subtitle release];
@@ -1489,7 +1488,13 @@ static NSArray *onScreenWindowDescriptions(void) {
     // What the frame adds around the content, and so the frame size limits, depend on the style.
     [self _sizeLimitsChanged];
 
+    if ((changed & NSWindowStyleMaskFullSizeContentView) && _toolbar != nil) {
+        [_toolbar layoutFrameSizeWithWidth: NSWidth([_backgroundView bounds])];
+        // The content view goes under the toolbar or beside it.
+        [_backgroundView addSubview: [_toolbar _view]];
+    }
     [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
+    [self _contentLayoutRectMayHaveChanged];
     [_backgroundView setNeedsDisplay: YES]; // FIXME: verify this is done
 }
 
@@ -2001,6 +2006,7 @@ static NSArray *onScreenWindowDescriptions(void) {
         // from its own height; place them again now that it has the new size.
         [_backgroundView _updateLayerContextFrames];
         [self resetCursorRects];
+        [self _contentLayoutRectMayHaveChanged];
         [self postNotificationName: NSWindowDidResizeNotification];
     }
 
@@ -2299,6 +2305,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     [_backgroundView addSubview: _contentView];
     // A split view that arrives after the toolbar may not report a resize.
     [(NSView *) [_toolbar _view] _layoutForTrackingSeparators];
+    [self _contentLayoutRectMayHaveChanged];
 }
 
 - (void) setInitialFirstResponder: (NSView *) view {
@@ -2340,6 +2347,16 @@ static NSArray *onScreenWindowDescriptions(void) {
 
     [_toolbar
             layoutFrameSizeWithWidth: NSWidth([[self _backgroundView] bounds])];
+    // The frame and a full-size content view keep their sizes.
+    if ([self _hasFullSizeContentView]) {
+        [_backgroundView resizeSubviewsWithOldSize: [_backgroundView bounds].size];
+        [_backgroundView setNeedsDisplay: YES];
+        if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+            [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
+        [self _contentLayoutRectMayHaveChanged];
+        return;
+    }
+
     CGFloat newHeight = [_toolbar visibleHeight];
     CGFloat contentHeightDelta = newHeight - oldHeight;
 
@@ -2356,6 +2373,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self setFrame: frame display: NO animate: NO];
 
     [[self contentView] setAutoresizingMask: mask];
+    [self _contentLayoutRectMayHaveChanged];
 }
 
 - (void) setToolbar: (NSToolbar *) toolbar {
@@ -3135,6 +3153,8 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) setTitleVisibility: (NSWindowTitleVisibility) value {
     NS_EXTRA(NSWindow, self)->_titleVisibility = value;
     [self _titlebarVisibilityChanged];
+    // The automatic toolbar style depends on it.
+    [self _toolbarStyleMayHaveChanged];
 }
 
 // A titled window shows nothing of a title bar of its own when the title bar
@@ -3169,6 +3189,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
     if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
         [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
+    if (_toolbar != nil && [self _hasFullSizeContentView]) {
+        // It leaves room for the buttons that are shown over the content.
+        [[_toolbar _view] layoutViews];
+        [(NSView *) [_toolbar _view] setNeedsDisplay: YES];
+    }
+    [self _contentLayoutRectMayHaveChanged];
 }
 
 - (BOOL) titlebarAppearsTransparent {
@@ -3186,6 +3212,7 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) setTitlebarSeparatorStyle: (NSTitlebarSeparatorStyle) value {
     NS_EXTRA(NSWindow, self)->_titlebarSeparatorStyle = value;
+    [(NSView *) [_toolbar _view] setNeedsDisplay: YES];
 }
 
 - (NSWindowToolbarStyle) toolbarStyle {
@@ -3193,7 +3220,16 @@ static NSArray *onScreenWindowDescriptions(void) {
 }
 
 - (void) setToolbarStyle: (NSWindowToolbarStyle) value {
+    if (NS_EXTRA(NSWindow, self)->_toolbarStyle == value)
+        return;
     NS_EXTRA(NSWindow, self)->_toolbarStyle = value;
+    [self _toolbarStyleMayHaveChanged];
+}
+
+// The style decides the height of a toolbar over a full-size content view.
+- (void) _toolbarStyleMayHaveChanged {
+    if (_toolbar != nil && [self _hasFullSizeContentView])
+        [self _toolbarSizeDidChangeFromOldHeight: [_toolbar visibleHeight]];
 }
 
 - (NSPoint) convertBaseToScreen: (NSPoint) point {
@@ -3225,7 +3261,7 @@ static NSArray *onScreenWindowDescriptions(void) {
         result.size.height += [NSMainMenuView menuHeight];
     }
 
-    if ([_toolbar _view] != nil && ![[_toolbar _view] isHidden]) {
+    if ([_toolbar _view] != nil && ![[_toolbar _view] isHidden] && ![self _hasFullSizeContentView]) {
         result.size.height += [[_toolbar _view] frame].size.height;
     }
 
@@ -4122,6 +4158,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self updateConstraintsIfNeeded];
     }
     [root layoutSubtreeIfNeeded];
+    // Views may have come under the title bar or left it.
+    [self _updateAutomaticScrollViewInsets];
 }
 
 - (void) display {
@@ -5940,6 +5978,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         [menuView setHidden: NO];
         [self _resizeWithOldMenuViewSize: NSZeroSize];
     }
+    [self _contentLayoutRectMayHaveChanged];
     // With the strip in the main window only, whether the window can carry it may have changed (a menu to show, room
     // for it), and the strip goes where it belongs now
     [NSWindow _updateMainWindowMenuStrips];
@@ -6463,6 +6502,7 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         [_backgroundView setNeedsDisplay: YES];
         [self resetCursorRects];
         [self saveFrameUsingName: _autosaveFrameName];
+        [self _contentLayoutRectMayHaveChanged];
         [self postNotificationName: NSWindowDidResizeNotification];
         if (NS_EXTRA(NSWindow, self)->_fullScreenTransition != FullScreenIdle) {
             NS_EXTRA(NSWindow, self)->_fullScreenSized = YES;
@@ -7040,19 +7080,20 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
 // Observed on macOS 26.7.3: registering asks the adapter for its frame at once (an object
 // without -scrollViewFrame raises), keeps it in a set (nil raises), and returns YES, also for a
 // repeated registration or a view in another window; unregistering an adapter that is not
-// registered does nothing. Darling's title bars have no separator, so the window only keeps the
-// set. Test: tests/appkit-scroll-view-separator-tracking.m.
+// registered does nothing. Here only a toolbar over a full-size content view has a separator. Test: tests/appkit-scroll-view-separator-tracking.m.
 - (BOOL) registerScrollViewSeparatorTrackingAdapter: (id<NSScrollViewSeparatorTrackingAdapter>) adapter {
     [adapter scrollViewFrame];
     if (NS_EXTRA(NSWindow, self)->_separatorTrackingAdapters == nil)
         NS_EXTRA(NSWindow, self)->_separatorTrackingAdapters = [[NSMutableSet alloc] init];
     [NS_EXTRA(NSWindow, self)->_separatorTrackingAdapters addObject: adapter];
+    [self _scrolledContentUnderTitlebarMayHaveChanged];
     return YES;
 }
 
 - (void) unregisterScrollViewSeparatorTrackingAdapter: (id<NSScrollViewSeparatorTrackingAdapter>) adapter {
     if (adapter != nil)
         [NS_EXTRA(NSWindow, self)->_separatorTrackingAdapters removeObject: adapter];
+    [self _scrolledContentUnderTitlebarMayHaveChanged];
 }
 
 // The part of the content area that is not under the title bar or the
@@ -7060,21 +7101,14 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
 // full-size has the content rect itself; a full-size content view extends
 // under the title bar, which is then still excluded here.
 - (NSRect) contentLayoutRect {
-    NSRect frame = [self frame];
-    NSRect result;
+    if (NS_EXTRA(NSWindow, self)->_answersReportedContentLayoutRect)
+        return NS_EXTRA(NSWindow, self)->_reportedContentLayoutRect;
 
-    if (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullSizeContentView) {
-        result = [[NSDisplay currentDisplay]
-                         insetRect: frame
-                forNativeWindowBorderWithStyle: NS_EXTRA(NSWindow, self)->_styleMask & ~NSWindowStyleMaskFullSizeContentView];
-        NSToolbar *toolbar = _toolbar;
-        if ([toolbar _view] != nil && ![[toolbar _view] isHidden])
-            result.size.height -= [[toolbar _view] frame].size.height;
-        if ([self hasMainMenu])
-            result.size.height -= [NSMainMenuView menuHeight];
-    } else {
-        result = [self contentRectForFrameRect: frame];
-    }
+    NSRect frame = [self frame];
+    NSRect result = [self contentRectForFrameRect: frame];
+
+    // A subclass may answer a content rectangle of its own; a window with a full-size content view covers part of it.
+    result.size.height -= [self _contentCoverHeight];
     result.origin.x -= frame.origin.x;
     result.origin.y -= frame.origin.y;
     return result;
@@ -7430,9 +7464,30 @@ static char windowContentLayoutGuideKey;
             [NSLayoutConstraint activateConstraints: state->_constraints];
         }
     }
-    if (host != nil && state->_constraints == nil)
-        [state->_guide setFrame: [host bounds]];
+    [self _updateContentLayoutGuide];
     return state->_guide;
+}
+
+// The guide leaves out what the title bar and the toolbar cover of a full-size content view.
+- (void) _updateContentLayoutGuide {
+    _NSWindowContentLayoutGuideState *state = objc_getAssociatedObject(self, &windowContentLayoutGuideKey);
+    NSView *host = _contentView != nil ? _contentView : _backgroundView;
+
+    if (state == nil || host == nil || objc_loadWeak(&state->_weakHost) != host)
+        return;
+
+    CGFloat cover = [self _contentCoverHeight];
+
+    if (state->_constraints != nil) {
+        [[state->_constraints objectAtIndex: 2] setConstant: cover]; // the top
+    } else {
+        NSRect frame = [host bounds];
+
+        frame.size.height -= cover;
+        if ([host isFlipped])
+            frame.origin.y += cover;
+        [state->_guide setFrame: frame];
+    }
 }
 
 @end
