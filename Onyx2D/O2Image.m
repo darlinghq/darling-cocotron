@@ -250,6 +250,11 @@ static O2argb32f *readWide_argb32f(O2Image *self, int x, int y, O2argb32f *span,
     return NULL;
 }
 
+// An opaque gray pixel as the word an O2argb8u is on either byte order; compilers turn loops of it into vector code.
+static inline uint32_t grayWord(unsigned gray) {
+    return 0xFF000000u | gray * 0x00010101u;
+}
+
 static O2argb8u *readWide_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
     if (length <= 0)
         return NULL;
@@ -269,6 +274,23 @@ static O2argb8u *readWide_argb8u(O2Image *self, int x, int y, O2argb8u *span, in
             return NULL;
         size_t stride = 2 * (layout.components + layout.hasAlphaComponent);
         const uint8_t *pixel = row + x * stride;
+        if (layout.components == 1 && !layout.hasAlphaComponent) {
+            // whole samples, unlike O2ReadSample16(): this loop turns into vector code
+#ifdef __BIG_ENDIAN__
+            BOOL swap = layout.littleEndian;
+#else
+            BOOL swap = !layout.littleEndian;
+#endif
+            for (int i = 0; i < count; i++) {
+                uint16_t sample;
+                memcpy(&sample, pixel + i * 2, sizeof(sample));
+                if (swap)
+                    sample = (uint16_t) (sample << 8 | sample >> 8);
+                uint32_t word = grayWord(O2Sample16To8(sample));
+                memcpy(span + i, &word, sizeof(word));
+            }
+            return NULL;
+        }
         for (int i = 0; i < count; i++, pixel += stride) {
             O2SampleRGBA8 result = O2ReadInteger16Pixel8(pixel, layout.components, layout.littleEndian,
                                                         layout.alphaFirst, layout.hasAlphaComponent && !layout.skipsAlpha,
@@ -1345,14 +1367,8 @@ O2argb8u *O2ImageRead_G8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
 
     scanline += x;
     for (i = 0; i < length; i++) {
-        O2argb8u result;
-
-        result.r = *scanline++;
-        result.g = result.r;
-        result.b = result.r;
-        result.a = 0xFF;
-
-        *span++ = result;
+        uint32_t word = grayWord(scanline[i]);
+        memcpy(span + i, &word, sizeof(word));
     }
     return NULL;
 }
@@ -1525,8 +1541,10 @@ O2argb8u *O2ImageRead_RGB888_to_argb8u(O2Image *self, int x, int y,
     const uint8_t *scanline = scanlineAtY(self, y);
     int i;
 
-    if (scanline == NULL)
+    if (scanline == NULL) {
+        memset(span, 0, length * sizeof(*span));
         return NULL;
+    }
 
     scanline += x * 3;
 

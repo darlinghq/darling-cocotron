@@ -56,7 +56,7 @@ static inline unsigned O2UnpremultiplySample(unsigned component, unsigned alpha,
 }
 
 static inline unsigned O2Sample16To8(unsigned component) {
-    return (component + 128) / 257;
+    return (component * 255 + 32895) >> 16; // component / 257, rounded
 }
 
 static inline unsigned O2PremultipliedSample16To8(unsigned component, unsigned alpha) {

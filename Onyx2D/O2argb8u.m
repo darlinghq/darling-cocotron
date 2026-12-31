@@ -73,7 +73,8 @@ void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
                 dag &= 0x00FF00FF;
                 sag += Mul8x2(dag, sa);
 
-                *(uint32_t *) dst = (sag << 8) | srb;
+                // a premultiplied color above its alpha saturates, as on macOS
+                *(uint32_t *) dst = (O2SaturatePair(sag) << 8) | O2SaturatePair(srb);
             }
         }
     } else {
@@ -96,8 +97,8 @@ void O2argb8u_sover_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
             dag &= 0x00FF00FF;
             sag += Mul8x2(dag, sa);
 
-            sag = ((sag * coverage) >> 8) & 0x00FF00FF;
-            srb = ((srb * coverage) >> 8) & 0x00FF00FF;
+            sag = ((O2SaturatePair(sag) * coverage) >> 8) & 0x00FF00FF;
+            srb = ((O2SaturatePair(srb) * coverage) >> 8) & 0x00FF00FF;
             dag = ((dag * oneMinusCoverage) >> 8) & 0x00FF00FF;
             drb = ((drb * oneMinusCoverage) >> 8) & 0x00FF00FF;
 
@@ -374,8 +375,8 @@ void O2argb8u_copy_by_coverage(O2argb8u *src, O2argb8u *dst, unsigned coverage,
             sag &= 0x00FF00FF;
             dag &= 0x00FF00FF;
 
-            sag = ((sag * coverage) >> 8) & 0x00FF00FF;
-            srb = ((srb * coverage) >> 8) & 0x00FF00FF;
+            sag = ((O2SaturatePair(sag) * coverage) >> 8) & 0x00FF00FF;
+            srb = ((O2SaturatePair(srb) * coverage) >> 8) & 0x00FF00FF;
             dag = ((dag * oneMinusCoverage) >> 8) & 0x00FF00FF;
             drb = ((drb * oneMinusCoverage) >> 8) & 0x00FF00FF;
 

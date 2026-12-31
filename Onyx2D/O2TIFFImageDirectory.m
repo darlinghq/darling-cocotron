@@ -257,11 +257,12 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
         O2TIFFDefaultShort(tif, TIFFTAG_ORIENTATION, &storedOrientation);
         if (storedOrientation < ORIENTATION_TOPLEFT || storedOrientation > ORIENTATION_LEFTBOT)
             storedOrientation = ORIENTATION_TOPLEFT;
-        if (TIFFReadRGBAImageOriented(tif, width, height, pixelBytes,
-                                      storedOrientation, 1) == 0) {
-            decoded = TIFFSetDirectory(tif, directory) && O2TIFFReadFallback(tif, width, height, pixelBytes);
-            if (!decoded)
-                NSLog(@"Couldn't decode TIFF Image at index %d", directory);
+        // The layouts libtiff makes no RGBA raster of go first: it prints an error for each.
+        if (O2TIFFReadFallback(tif, width, height, pixelBytes)) {
+            decoded = YES;
+        } else if (TIFFReadRGBAImageOriented(tif, width, height, pixelBytes,
+                                             storedOrientation, 1) == 0) {
+            NSLog(@"Couldn't decode TIFF Image at index %d", directory);
         } else {
             decoded = YES;
 #ifdef __BIG_ENDIAN__

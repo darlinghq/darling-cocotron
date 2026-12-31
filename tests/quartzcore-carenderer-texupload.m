@@ -378,8 +378,11 @@ int main(void) {
         uint8_t badFmtPx[16];
         memset(badFmtPx, 0xFF, sizeof(badFmtPx));
         CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+        // A row too short for its pixels never becomes an image (black-box observation, macOS 26.7.3).
+        CGImageRef shortRows = makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf));
+        CHECK(shortRows == NULL, "an image was made of rows shorter than its pixels");
+        CGImageRelease(shortRows);
         struct { CGImageRef img; CGFloat w, h; const char *name; } rejects[] = {
-            {makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf)), 13, 2, "undersized bpr"},
             {makeImageWithSpace(0, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, sizeof(onePx)), 4, 4, "zero width"},
             {makeImageWithSpace(4, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, 0), 4, 4, "empty CFData"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGBitmapByteOrder16Little | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "16Little byteOrder on 32bpp"},

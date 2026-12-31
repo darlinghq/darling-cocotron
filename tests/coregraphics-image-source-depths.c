@@ -17,13 +17,13 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-// clang tests/coregraphics-image-source-depths.m -framework ImageIO -framework CoreGraphics -framework Foundation
-#import <Foundation/Foundation.h>
-#import <CoreGraphics/CGBitmapContext.h>
-#import <CoreGraphics/CGImage.h>
-#import <CoreGraphics/CGPDFContext.h>
-#import <CoreGraphics/CGPDFDocument.h>
-#import <ImageIO/ImageIO.h>
+// clang tests/coregraphics-image-source-depths.c -framework ImageIO -framework CoreGraphics -framework CoreFoundation
+#include <CoreFoundation/CoreFoundation.h>
+#include <CoreGraphics/CGBitmapContext.h>
+#include <CoreGraphics/CGImage.h>
+#include <CoreGraphics/CGPDFContext.h>
+#include <CoreGraphics/CGPDFDocument.h>
+#include <ImageIO/ImageIO.h>
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -482,6 +482,86 @@ static void testWordOrders(void) {
     }
 }
 
+static int drawOn(CGImageRef image, CGRect rect, CGInterpolationQuality quality, CGFloat background, int bgra, int flip,
+                  uint8_t pixels[5 * 4 * 2]) {
+    CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+    CGBitmapInfo info = bgra ? kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst : kCGImageAlphaPremultipliedLast;
+    CGContextRef context = CGBitmapContextCreate(pixels, 5, 2, 8, 20, rgb, info);
+    CGColorSpaceRelease(rgb);
+    if (context == NULL)
+        return 0;
+    CGContextSetRGBFillColor(context, background, background, background, 1);
+    CGContextFillRect(context, CGRectMake(0, 0, 5, 2));
+    if (flip) {
+        CGContextTranslateCTM(context, 0, 2);
+        CGContextScaleCTM(context, 1, -1);
+    }
+    CGContextSetInterpolationQuality(context, quality);
+    CGContextDrawImage(context, rect, image);
+    CGContextRelease(context);
+    for (int i = 0; bgra && i < 10; i++) {
+        uint8_t blue = pixels[i * 4];
+        pixels[i * 4] = pixels[i * 4 + 2];
+        pixels[i * 4 + 2] = blue;
+    }
+    return 1;
+}
+
+// The pixels do not depend on the channel order of the bitmap drawn into, moved, clipped at its edge or flipped.
+static void testDestinationOrders(void) {
+    const size_t count = sizeof(depthFixtures) / sizeof(*depthFixtures);
+    for (size_t i = 0; i < count; i++) {
+        CGImageRef image = sourceImage(depthFixtures + i);
+        if (image == NULL)
+            continue;
+        for (int x = -1; x <= 1; x++) {
+            for (int flip = 0; flip <= 1; flip++) {
+                uint8_t rgba[40], bgra[40];
+                CGRect rect = CGRectMake(x, 1, CGImageGetWidth(image), CGImageGetHeight(image));
+                check(drawOn(image, rect, kCGInterpolationNone, 0.5, 0, flip, rgba) &&
+                              drawOn(image, rect, kCGInterpolationNone, 0.5, 1, flip, bgra) && matches(rgba, bgra, 40, 1),
+                      depthFixtures[i].name, "RGBA and BGRA bitmaps differ");
+            }
+        }
+        CGImageRelease(image);
+    }
+}
+
+// QUIRK: a premultiplied RGB color above its alpha is kept, and saturates when it is drawn over something; gray is
+// limited to the alpha. Evidence: black-box observation, macOS 26.7.3 and 27.3. macOS 10.14.4 does the same with an
+// image drawn at its size, but overflows when it scales one, so it fails here and with rgba16_pre.tif above.
+static void testColorsAboveAlpha(void) {
+    static const uint8_t color[2][4] = {{200, 100, 64, 64}, {200, 64}};
+    static const uint8_t overBlack[2][4] = {{200, 100, 64, 255}, {64, 64, 64, 255}};
+    static const uint8_t overWhite[4] = {255, 255, 255, 255};
+    for (int gray = 0; gray <= 1; gray++) {
+        for (int bytes = 1; bytes <= 2; bytes++) {
+            int channels = gray ? 2 : 4;
+            uint8_t row[16];
+            for (int i = 0; i < 2 * channels * bytes; i++)
+                row[i] = color[gray][i / bytes % channels];
+            CFDataRef data = CFDataCreate(NULL, row, 2 * channels * bytes);
+            CGDataProviderRef provider = CGDataProviderCreateWithCFData(data);
+            CFRelease(data);
+            CGColorSpaceRef space = CGColorSpaceCreateWithName(gray ? kCGColorSpaceGenericGrayGamma2_2 : kCGColorSpaceSRGB);
+            CGImageRef image = CGImageCreate(2, 1, 8 * bytes, 8 * bytes * channels, 2 * channels * bytes, space,
+                                             kCGImageAlphaPremultipliedLast, provider, NULL, true, kCGRenderingIntentDefault);
+            CGColorSpaceRelease(space);
+            CGDataProviderRelease(provider);
+            for (int mode = 0; image != NULL && mode < 8; mode++) {
+                uint8_t pixels[40];
+                int white = mode & 1, bgra = (mode >> 1) & 1, scaled = mode >> 2;
+                CGRect rect = scaled ? CGRectMake(0, 0, 5, 2) : CGRectMake(0, 0, 2, 1);
+                check(drawOn(image, rect, scaled ? kCGInterpolationHigh : kCGInterpolationNone, white, bgra, 0, pixels) &&
+                              matches(pixels + 20, white ? overWhite : overBlack[gray], 4, 2),
+                      gray ? "gray above alpha" : "color above alpha", white ? "over white" : "over black");
+            }
+            check(image != NULL, "color above alpha", "no image");
+            CGImageRelease(image);
+        }
+    }
+}
+
 static void testPDF(void) {
     const DepthFixture *spec = findFixture("rgba16.png");
     CGImageRef image = sourceImage(spec);
@@ -524,7 +604,6 @@ static void testPDF(void) {
 }
 
 int main(void) {
-    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     const size_t count = sizeof(depthFixtures) / sizeof(*depthFixtures);
     for (size_t i = 0; i < count; i++) {
         testFixture(depthFixtures + i, 0);
@@ -558,10 +637,11 @@ int main(void) {
     testGrayJPEG();
     testProfile();
     testConsumers();
+    testDestinationOrders();
+    testColorsAboveAlpha();
     testWordOrders();
     testPDF();
     if (failures == 0)
         puts("PASS image source depths, rows, drawing and destinations");
-    [pool drain];
     return failures != 0;
 }
