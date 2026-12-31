@@ -341,18 +341,14 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
                           [self name], name, NSStringFromClass(managedClass), typeEncoding, missing);
             }
             SEL selector;
-            // The primitive accessors are generated for objects, as their declaration says if there is one: a scalar
-            // property may have an object primitive.
-            NSString *primitiveGetter = [@"primitive" stringByAppendingString:upper];
-            objc_property_t primitive = class_getProperty(managedClass, [primitiveGetter UTF8String]);
-            if (primitive ? strncmp(property_getAttributes(primitive), "T@", 2) == 0 : type == '@') {
-                SEL primitiveSelector = NSSelectorFromString(primitiveGetter);
-                SEL primitiveSetter = NSSelectorFromString([NSString stringWithFormat:@"setPrimitive%@:", upper]);
-                if (!class_getInstanceMethod(managedClass, primitiveSelector))
-                    class_addMethod(managedClass, primitiveSelector, (IMP)getPrimitive, "@@:");
-                if (!class_getInstanceMethod(managedClass, primitiveSetter))
-                    class_addMethod(managedClass, primitiveSetter, (IMP)setPrimitive, "v@:@");
-            }
+            // The primitive accessors are for objects, also of a scalar property and whatever type the class
+            // declares for them.
+            SEL primitiveSelector = NSSelectorFromString([@"primitive" stringByAppendingString:upper]);
+            SEL primitiveSetter = NSSelectorFromString([NSString stringWithFormat:@"setPrimitive%@:", upper]);
+            if (!class_getInstanceMethod(managedClass, primitiveSelector))
+                class_addMethod(managedClass, primitiveSelector, (IMP)getPrimitive, "@@:");
+            if (!class_getInstanceMethod(managedClass, primitiveSetter))
+                class_addMethod(managedClass, primitiveSetter, (IMP)setPrimitive, "v@:@");
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [self _mapSelector:selector toProperty:property];
             // As on macOS, also for a property the class declares readonly or with another setter name, and never for a
