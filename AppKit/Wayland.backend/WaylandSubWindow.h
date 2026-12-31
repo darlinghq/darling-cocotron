@@ -36,6 +36,7 @@ struct wl_egl_window;
     WaylandSwapchainViewportTracker _viewportTracker;
     BOOL _surfaceStatePending;
     CGRect _frame, _clipRect, _fullRect, _pendingRect, _presentedRect;
+    CGRect _shownRect; // what of the parent's surface this subwindow may cover
     BOOL _visible, _clipped, _opaque;
     int _flushPending; // a flush hop to the main thread is queued (atomic)
     // Color-management objects for this subwindow's EGL surface.
@@ -51,6 +52,7 @@ struct wl_egl_window;
 - (id) initWithParentWindow: (WaylandWindow *) parent frame: (CGRect) frame;
 - (void) updateGeometry;
 - (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset;
+- (void) cropBeforeParentCommitOfSize: (CGSize) size;
 - (void) parentSurfaceCommitted;
 - (void) completeAfterParentCommit: (BOOL) needsTrailingUnset;
 - (void) setOpaque: (BOOL) opaque;
