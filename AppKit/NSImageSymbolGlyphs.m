@@ -623,6 +623,37 @@ static void drawCircleFill(NSRect box, CGFloat line) {
     [[NSBezierPath bezierPathWithOvalInRect: squareOf(box)] fill];
 }
 
+// A filled clock face: the two hands are cut out of the disc.
+static void drawClockFill(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    NSBezierPath *face = [NSBezierPath bezierPathWithOvalInRect: sq];
+    static const CGFloat hands[6][2] = {{0.45, 0.8}, {0.55, 0.8}, {0.55, 0.55}, {0.74, 0.55}, {0.74, 0.45}, {0.45, 0.45}};
+    [face appendBezierPath: polyline(sq, line, hands, 6, YES)];
+    [face setWindingRule: NSEvenOddWindingRule];
+    [face fill];
+}
+
+// A circle with a plus over a minus.
+static void drawPlusMinusCircle(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(sq, line);
+    strokeLine(sq, line, 0.33, 0.62, 0.67, 0.62);
+    strokeLine(sq, line, 0.5, 0.45, 0.5, 0.79);
+    strokeLine(sq, line, 0.33, 0.3, 0.67, 0.3);
+}
+
+// The same, filled: the plus and the minus are cut out of the disc.
+static void drawPlusMinusCircleFill(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    NSBezierPath *disc = [NSBezierPath bezierPathWithOvalInRect: sq];
+    static const CGFloat plus[12][2] = {{0.46, 0.81}, {0.54, 0.81}, {0.54, 0.66}, {0.69, 0.66}, {0.69, 0.58}, {0.54, 0.58},
+                                        {0.54, 0.43}, {0.46, 0.43}, {0.46, 0.58}, {0.31, 0.58}, {0.31, 0.66}, {0.46, 0.66}};
+    [disc appendBezierPath: polyline(sq, line, plus, 12, YES)];
+    [disc appendBezierPathWithRect: part(sq, 0.31, 0.26, 0.69, 0.34)];
+    [disc setWindingRule: NSEvenOddWindingRule];
+    [disc fill];
+}
+
 // A circle with its right half filled.
 static void drawAppearance(NSRect box, CGFloat line) {
     NSRect circle = squareOf(box);
@@ -1215,6 +1246,9 @@ static const struct {
     GlyphDrawer draw;
 } glyphs[] = {
     { "1.magnifyingglass", drawOneMagnifier },
+    { "clock.fill", drawClockFill },
+    { "plusminus.circle", drawPlusMinusCircle },
+    { "plusminus.circle.fill", drawPlusMinusCircleFill },
     { "align.horizontal.left", drawAlignHorizontalLeft },
     { "appearance", drawAppearance },
     { "applewatch", drawWatch },
