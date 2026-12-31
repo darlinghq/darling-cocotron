@@ -20,7 +20,7 @@ static int alphaAt(NSString *name, double x, double y) {
     [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithBitmapImageRep: rep]];
     [image drawInRect: NSMakeRect(0, 0, 64, 64) fromRect: NSZeroRect operation: NSCompositingOperationSourceOver fraction: 1];
     [NSGraphicsContext restoreGraphicsState];
-    // the fourth byte of a pixel is its alpha; Example (#bybylang): alpha = data[y * row + x * 4 + 3]
+    // the fourth byte of a pixel is its alpha
     return [rep bitmapData][(int)(y * 64) * [rep bytesPerRow] + (int)(x * 64) * 4 + 3];
 }
 
