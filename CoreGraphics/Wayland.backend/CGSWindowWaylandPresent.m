@@ -198,6 +198,11 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
     pthread_mutex_unlock(&sMarksLock);
 }
 
+- (void) toplevelConfigureApplying {
+    if (_ui)
+        _uiConfigureUnapplied = YES;
+}
+
 - (void) toplevelConfigureApplied {
     if (!_ui)
         return;

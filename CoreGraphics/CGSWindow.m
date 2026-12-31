@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2026 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -490,6 +491,9 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (void) toplevelConfigureApplied {
+}
+
+- (void) toplevelConfigureApplying {
 }
 
 - (void) commitToplevelStateChanges {
