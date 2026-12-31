@@ -9,6 +9,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <png.h>
 
 #define NSLog(...)
 // The host test calls the host libpng itself, so callbacks need no wrapper.
@@ -64,6 +65,11 @@ static uint8_t *O2ImageCreateStraightRGBA8(O2ImageRef image, bool *hasAlpha) {
 
 static void *NSZoneMalloc(void *zone, size_t size) { return malloc(size ? size : 1); }
 static void NSZoneFree(void *zone, void *pointer) { free(pointer); }
+
+// The encoder's png_write_info, without metadata
+static void O2PNGWriteInfo(void *png, void *info, CFDictionaryRef properties, size_t width, size_t height) {
+    png_write_info(png, info);
+}
 
 #include ENCODER_INC
 
