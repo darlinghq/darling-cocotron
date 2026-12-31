@@ -6,7 +6,7 @@
 // (500) that contradict required constraints, a cell height (600), a cell width that the priority above it already
 // fixes (250). Layout meets a priority only after the ones above it, so a priority that is unmet is not an
 // obstacle to keeping the solver from one pass to the next.
-//   - 50 passes that change nothing: the frames stay as they were and the solver is not rebuilt;
+//   - 50 layouts asked for when nothing changed: the frames stay as they were and no pass reaches the solver;
 //   - 10 passes that move the constant of an optional constraint of the lowest priority between two values, and a
 //     few that move one of the priority 750: each frame equals what a view tree built with those values and laid out
 //     once gets, and the solver is rebuilt at most once;
@@ -170,7 +170,7 @@ int main(void) {
                        NSMakeRect((Cells - 1) * (CellWidth + Gap), 0, 1200 - (Cells - 1) * (CellWidth + Gap), RowHeight)));
     CHECK(counts(tree->host).rebuilds == 1);
 
-    // Passes that change nothing.
+    // Layouts that are asked for when nothing changed do not reach the solver.
     SolveCounts before = counts(tree->host);
     for (int pass = 0; pass < 50; ++pass) {
         settle(tree);
@@ -178,10 +178,10 @@ int main(void) {
     }
     SolveCounts after = counts(tree->host);
     STEP("50 unchanged passes");
-    CHECK(after.passes - before.passes == 50);
+    CHECK(after.passes - before.passes == 0);
     CHECK(after.rebuilds - before.rebuilds == 0);
     CHECK(after.tierSolves - before.tierSolves == 0);
-    CHECK(after.unchanged - before.unchanged == 50);
+    CHECK(after.unchanged - before.unchanged == 0);
 
     // Passes that move the constant of the lowest priority: one priority is solved again each time. A solver that
     // is rebuilt on each of them is too slow to run many of them here.
