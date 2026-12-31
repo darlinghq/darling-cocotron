@@ -2810,6 +2810,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     } @finally {
         [self sizeReported: mask serial: serial];
     }
+    // The window was ordered out since: the focus it had went away with it, and must not make it key now.
+    if (activationChanged && activated && !_shouldBeMapped)
+        return;
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)
