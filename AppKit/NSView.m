@@ -276,6 +276,8 @@ static void postViewMovedInWindow(NSView *view) {
 NSAppearance *NSAppearanceBeginCurrentDrawing(NSAppearance *appearance);
 void NSAppearanceEndCurrentDrawing(NSAppearance *previous);
 static void layoutInputsChanged(NSView *self);
+static void viewLayoutChanged(NSView *self);
+static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create);
 
 @interface NSView ()
 - (BOOL) _isDetachedLayoutItem: (id) item;
@@ -316,6 +318,8 @@ static char cornerRadiusKey;
 static void markNewViewNeedsLayout(NSView *self) {
     NS_EXTRA(NSView, self)->_needsUpdateConstraints = YES;
     NS_EXTRA(NSView, self)->_needsLayout = YES;
+    // A layout engine may still know a view that was at the same address.
+    viewLayoutChanged(self);
 }
 
 // A view that has an identifier and invalidated its restorable state is asked to encode it
@@ -2283,8 +2287,8 @@ static BOOL isUpdatingConstraints(NSView *view) {
             return YES;
     return NO;
 }
-// View currently calling -setNeedsLayout:YES from applyFrame so -setNeedsLayout: does not re-trigger
-// layoutInputsChanged for that view (applyFrame itself decides whether the resize is a layout input).
+// View currently calling -setNeedsLayout:YES from applyFrame, which has asked for a display cycle itself if the resize is a
+// layout input.
 static __thread NSView *applyFrameNeedsLayoutView;
 // Tracks whether displayRectIgnoringOpacity: already recorded narrow damage so -_lockFocusInContext: only marks
 // visibleRect dirty for direct lockFocus callers.
@@ -2295,9 +2299,18 @@ static __thread BOOL lockFocusDamageTracked;
 static __thread NSView *applyFrameNeedsDisplayView;
 static __thread BOOL applyFrameNeedsDisplaySizeChanged;
 
+// Something that a layout engine keeps of the view changed (-_layoutChangedAt): the next pass that is made reads it again.
+static void viewLayoutChanged(NSView *self) {
+    uint64_t stamp = DarlingLayoutNextStamp();
+    NS_EXTRA(NSView, self)->_layoutChangedAt = stamp;
+    for (NSView *view = self; view != nil; view = view->_superview)
+        NS_EXTRA(NSView, view)->_layoutSubtreeChangedAt = stamp;
+}
+
 // Something a layout pass reads changed (a frame, a constraint, an intrinsic size, the view tree): the
 // next display cycle lays the window out again.
 static void layoutInputsChanged(NSView *self) {
+    viewLayoutChanged(self);
     DarlingLayoutInputsChangedInWindow(self->_window);
     [self->_window setViewsNeedDisplay: YES];
 }
@@ -2314,15 +2327,16 @@ static BOOL frameIsGivenBySolverSizedLayout(NSView *self) {
     return layoutPhaseDepth > 0 && !NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints;
 }
 
-// The geometry of a view that is in no view tree (no window, superview or subviews) takes part in
-// no other view's layout; a scroll view resizes its removed scrollers, for one. Its own -layout
+// The geometry of a view that is in no view tree (no window, superview or subviews) and has no guide takes part in
+// no other layout; a scroll view resizes its removed scrollers, for one. Its own -layout
 // still runs when it is laid out, as its needsLayout is set.
 static BOOL geometryIsLayoutInput(NSView *self) {
     if (DarlingLayoutIsPlacing(self))
         return NO;
     if (layoutPhaseSizedDepth > 0)
         return NO;
-    return self->_window != nil || self->_superview != nil || [self->_subviews count] != 0;
+    return self->_window != nil || self->_superview != nil || [self->_subviews count] != 0 ||
+           [installedViewLayoutGuides(self, NO) count] != 0;
 }
 
 // Moves the native windows of the root layers in a view's subtree after the view moved or resized, since their
@@ -2358,6 +2372,7 @@ static void frameInputChanged(NSView *self) {
         readAsIntrinsicSize = !NS_EXTRA(NSView, subview)->_translatesAutoresizingMaskIntoConstraints;
     }
     if (readAsIntrinsicSize) {
+        viewLayoutChanged(self);
         NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutFrameChanged();
         [self->_window setViewsNeedDisplay: YES];
     } else
@@ -2646,14 +2661,18 @@ static int setWindowDepth;
         noteSafeAreaGuideInSubtree(superview);
     if (_superview == superview)
         return;
-    // The window the view leaves and the one it joins both change.
+    // The window the view leaves and the one it joins both change, and both superviews.
     layoutInputsChanged(self);
+    if (_superview != nil)
+        viewLayoutChanged(_superview);
     if ([superview window] != nil && [superview window] != _window)
         DarlingLayoutInputsChangedInWindow([superview window]);
     [[superview window] setViewsNeedDisplay: YES];
     if (_layer != nil)
         [self _removeLayerFromSuperlayer];
     _superview = superview;
+    if (superview != nil)
+        viewLayoutChanged(superview);
     if (superview != nil && (NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout)) {
         for (NSView *p = superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
             NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
@@ -2746,6 +2765,7 @@ static BOOL hasNativeSubwindow(NSView *view) {
         [_subviews addObject: view];
     else
         [_subviews insertObject: view atIndex: index];
+    viewLayoutChanged(self);
     [view release];
 
     invalidateTransform(view);
@@ -2783,6 +2803,7 @@ static BOOL hasNativeSubwindow(NSView *view) {
 // used when a nib's custom view hands its subviews to the view of the custom class
 - (void) _adoptArchivedSubviews: (NSArray *) views {
     [_subviews addObjectsFromArray: views];
+    viewLayoutChanged(self);
     [views makeObjectsPerformSelector: @selector(_setSuperview:) withObject: self];
 }
 
@@ -2852,6 +2873,7 @@ static BOOL hasNativeSubwindow(NSView *view) {
     // hooks (macOS runs none for a reorder done through this method).
     if (![_subviews isEqualToArray: ordered]) {
         [_subviews setArray: ordered];
+        viewLayoutChanged(self);
         [self _synchronizeSublayerOrder];
         if (_layer == nil && _window != nil && hasNativeSubwindow(self))
             [_window _restackSubWindows];
@@ -2866,6 +2888,7 @@ static BOOL hasNativeSubwindow(NSView *view) {
         return;
 
     [_subviews sortUsingFunction: compareFunction context: context];
+    viewLayoutChanged(self);
     [self _synchronizeSublayerOrder];
     if (_layer == nil && _window != nil && hasNativeSubwindow(self))
         [_window _restackSubWindows];
@@ -3220,6 +3243,7 @@ static char inputContextKey;
 
 - (void) _removeViewWithoutDisplay: (NSView *) view {
     [_subviews removeObjectIdenticalTo: view];
+    viewLayoutChanged(self);
 }
 
 - (void) removeFromSuperviewWithoutNeedingDisplay {
@@ -5799,6 +5823,7 @@ static CGFloat backingScaleFactor(NSView *view) {
     }
     // Not an input change of its own: the next pass over the tree reads the size again and is skipped when it
     // is what the last pass used, as it is for a label that gets a text of the same width.
+    viewLayoutChanged(self);
     NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt = DarlingLayoutIntrinsicSizeInvalidated();
     [self->_window setViewsNeedDisplay: YES];
     NSView *superview = [self superview];
@@ -5811,6 +5836,14 @@ static CGFloat backingScaleFactor(NSView *view) {
 
 - (uint64_t) _intrinsicInvalidatedAt {
     return NS_EXTRA(NSView, self)->_intrinsicInvalidatedAt;
+}
+
+- (uint64_t) _layoutChangedAt {
+    return NS_EXTRA(NSView, self)->_layoutChangedAt;
+}
+
+- (uint64_t) _layoutSubtreeChangedAt {
+    return NS_EXTRA(NSView, self)->_layoutSubtreeChangedAt;
 }
 
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview {
@@ -5841,6 +5874,7 @@ static CGFloat backingScaleFactor(NSView *view) {
         NS_EXTRA(NSView, self)->_constraints = [[NSMutableArray alloc] init];
     [NS_EXTRA(NSView, self)->_constraints addObject: constraint];
     [constraint _attachToOwner: self];
+    layoutInputsChanged(self);
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
     [self _subtreeConstraintsDidChange];
@@ -5858,14 +5892,16 @@ static CGFloat backingScaleFactor(NSView *view) {
     [[constraint retain] autorelease];
     [NS_EXTRA(NSView, self)->_constraints removeObject: constraint];
     [constraint _detachFromOwner: self];
+    layoutInputsChanged(self);
     [self setNeedsUpdateConstraints: YES];
     [self _noteItemsOfConstraint: constraint];
     [self _subtreeConstraintsDidChange];
 }
 
-// Sent by an installed constraint whose constant or priority changed.
+// Sent by an installed constraint whose constant or priority changed. The view lists the same constraints as before.
 - (void) _layoutConstraintDidChange: (NSLayoutConstraint *) constraint {
-    layoutInputsChanged(self);
+    DarlingLayoutInputsChangedInWindow(self->_window);
+    [self->_window setViewsNeedDisplay: YES];
     [self _subtreeConstraintsDidChange];
 }
 
@@ -6230,13 +6266,19 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     return NS_EXTRA(NSView, self)->_needsLayout;
 }
 
+static void ancestorsHaveLayout(NSView *self) {
+    for (NSView *p = self->_superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
+        NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
+}
+
+// Asks for the -layout of the view, which changes nothing that the constraints are solved from: the pass that calls it
+// solves nothing for it. Test: tests/appkit-layout-passes-by-change.m
 - (void) setNeedsLayout: (BOOL) flag {
     NS_EXTRA(NSView, self)->_needsLayout = flag;
     if (flag) {
-        for (NSView *p = self->_superview; p != nil && !NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout; p = p->_superview)
-            NS_EXTRA(NSView, p)->_hasDescendantNeedsLayout = YES;
+        ancestorsHaveLayout(self);
         if (self != applyFrameNeedsLayoutView)
-            layoutInputsChanged(self);
+            [self->_window setViewsNeedDisplay: YES];
     }
 }
 
@@ -6249,7 +6291,11 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     NS_EXTRA(NSView, self)->_updateOnlyForIntrinsicSize = NO;
     if (flag) {
         NS_EXTRA(NSView, self)->_needsLayout = YES;
-        layoutInputsChanged(self);
+        ancestorsHaveLayout(self);
+        // -updateConstraints may change what is solved, and tells of it then. Until it has run no pass or window fit is up to
+        // date; both ask it before they decide.
+        DarlingLayoutIntrinsicSizeInvalidated();
+        [self->_window setViewsNeedDisplay: YES];
     }
 }
 
@@ -6350,12 +6396,17 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     }
     NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout = NO;
     NSArray *children = [_subviews copy];
+    BOOL completed = NO;
     @try {
         for (NSView *child in children) {
             if ([child superview] == self)
                 [child _layoutSubtreeAfterUpdatingConstraints];
         }
+        completed = YES;
     } @finally {
+        // An exception leaves views that were not reached. Test: tests/appkit-layout-wakeup.m
+        if (!completed)
+            NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout = YES;
         [children release];
     }
 }
@@ -6415,7 +6466,9 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
         // Changes made while the pass runs (by -layout, by observers of the new frames) are
         // laid out by the next one.
         generation = DarlingLayoutGeneration();
-        DarlingLayoutSubtree(self);
+        // The -layout calls that are due need no solving when nothing changed that it reads.
+        if (DarlingLayoutPassNeeded(self, DarlingLayoutKindLayout))
+            DarlingLayoutSubtree(self);
         ++layoutPhaseDepth;
         @try {
             [self _layoutSubtreeAfterUpdatingConstraints];
