@@ -421,7 +421,7 @@ static void markChanged(CALayer *self) {
         return;
     NS_EXTRA(CALayer, self)->_anchorPoint = value;
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (CGPoint) position {
@@ -468,7 +468,7 @@ static void markChanged(CALayer *self) {
 
     NS_EXTRA(CALayer, self)->_position = value;
     [self _markShadowPlacementChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (CGRect) bounds {
@@ -493,7 +493,7 @@ static void markChanged(CALayer *self) {
     BOOL sizeChanged = !CGSizeEqualToSize(oldBounds.size, value.size);
     NS_EXTRA(CALayer, self)->_bounds = value;
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
     // QUIRK: a change of the bounds (an origin-only one included) marks the layer as
     // needing layout when needsLayoutOnGeometryChange is YES (the default), and
     // not when it is NO, a size change included. Position, anchorPoint,
@@ -707,7 +707,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
 
     NS_EXTRA(CALayer, self)->_opacity = value;
     [self _markShadowPlacementChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (BOOL) isOpaque {
@@ -731,7 +731,7 @@ static BOOL CALayerTransformIsAffine(CATransform3D t) {
         return;
     NS_EXTRA(CALayer, self)->_opaque = value;
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 // Setting a property to the value it already has changes nothing on screen,
@@ -2032,7 +2032,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 - (void) setBackgroundFilters: (NSArray *) value {
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_backgroundFilters, value);
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (BOOL) isDoubleSided {
@@ -2719,7 +2719,7 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
     }
 }
 
-- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time {
+- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time steps: (BOOL) steps {
     CFTimeInterval next = INFINITY;
     if (![self _hasAnyAnimations])
         return next;
@@ -2727,10 +2727,19 @@ static void removeAnimationLocked(CALayer *self, NSString *key) {
         NSMutableDictionary *entries = objc_getAssociatedObject(self, &CALayerAnimationEntriesKey);
         for (_CALayerAnimationEntry *entry in [entries allValues]) {
             if (!entry->_didStop)
-                next = MIN(next, MAX(time, [entry->_animation beginTime]));
+                next = MIN(next, MAX(steps ? [entry->_animation _nextStepFrom: time] : time,
+                                     [entry->_animation beginTime]));
         }
     }
     return next;
+}
+
+- (CFTimeInterval) _nextAnimationTimeFrom: (CFTimeInterval) time {
+    return [self _nextAnimationTimeFrom: time steps: NO];
+}
+
+- (CFTimeInterval) _nextAnimationStepFrom: (CFTimeInterval) time {
+    return [self _nextAnimationTimeFrom: time steps: YES];
 }
 
 - (void) _stepAnimationForKey: (NSString *) key
@@ -3636,7 +3645,7 @@ static void makeLayerDefaults(void) {
     value = [value copy];
     CAReplaceObject((id *) &NS_EXTRA(CALayer, self)->_contentsSwizzle, value);
     [self _markShadowChanged];
-    markChanged(self);
+    [self _startContextTimer];
 }
 
 - (NSString *) contentsScaling {

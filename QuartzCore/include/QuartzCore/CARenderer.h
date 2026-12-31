@@ -49,6 +49,9 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         int _shadowSpareSize[2];
         BOOL _makingShadow;
         uint64_t _shadowScratchFrame;
+        // Textures that rounded and masked layers are drawn through, newest first
+        struct { unsigned int texture, framebuffer; int width, height; } _offscreens[8];
+        uint64_t _offscreenFrame;
     NS_EXTRA_IVARS_END(CARenderer)
 }
 
