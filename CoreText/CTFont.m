@@ -1032,9 +1032,8 @@ static BOOL fontHasPostScriptName(CTFontRef font, CFStringRef name) {
 
 // A new font of `family` whose style traits, over the bits in `compared`, are those of `wanted`,
 // or NULL when the family has no such face. A size of 0 keeps the size of the original and (with keepMatrix) a NULL
-// matrix keeps the original's matrix. The cascade list of the original is carried over to
-// the copy (observed on macOS 26.7.3 and Mac OS X 10.14.4, together with the feature settings, which fonts here do
-// not have); the variation is not.
+// matrix keeps the original's matrix. The cascade list, the feature settings and the variation of the original are not
+// carried over.
 // GUESS: when several faces have the wanted traits (a family with Light, Regular and Medium
 // has three non-bold faces) the one whose weight trait is nearest to `targetWeight` is taken,
 // the first listed among equals. The documentation names no rule.
@@ -1103,8 +1102,7 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
     CFRelease(faces);
     if (originalName != NULL)
         CFRelease(originalName);
-    fontWithFeatureSettings(best, fontFeatureSettings(font));
-    return fontWithCascade(best, fontCascade(font));
+    return best;
 }
 
 CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
@@ -1156,6 +1154,9 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
     CFStringRef family = CTFontCopyFamilyName(font);
     CTFontRef result = copyFontInFamily(font, size, matrix, YES, family, wanted,
                                         sameFamilyStyleTraits, targetWeight, symTraitMask == 0);
+    // The copy keeps the cascade list and the feature settings (observed on macOS 26.7.3 and 10.14.4).
+    fontWithFeatureSettings(result, fontFeatureSettings(font));
+    fontWithCascade(result, fontCascade(font));
     // QUIRK: the vertical-orientation bit is not compared when looking for a face, but a request
     // that sets it under the mask is carried into the copy's symbolic traits, and once a font has it no
     // copy loses it: a request that clears it, an empty mask, a new size, a changed bold trait and
@@ -1178,6 +1179,10 @@ CTFontRef CTFontCreateCopyWithFamily(CTFontRef font, CGFloat size,
     // CTFontCreateCopyWithSymbolicTraits and CTFontCreateCopyWithAttributes, which keep it).
     // Evidence: black-box observation on macOS 10.14.4 (x86_64, i386) and 26.7.3 (tier 2); the
     // documentation says NULL keeps the original's matrix. Test: coretext-font-matrix.
+    // QUIRK: the copy has neither the cascade list nor the feature settings of the original, even in the original's own
+    // family; CTFontCreateCopyWithSymbolicTraits keeps both. Not documented. Evidence: black-box observation on macOS 26.7.3
+    // and 10.14.4 (tier 2) of the cascade list with every installed family and of a feature setting with three.
+    // Test: coretext-font-copy-with-traits-and-family.
     CTFontSymbolicTraits original = CTFontGetSymbolicTraits(font);
     CTFontRef result = copyFontInFamily(font, size, matrix, NO, family, original,
                                         crossFamilyStyleTraits, weightOfFont(font), NO);
