@@ -51,6 +51,7 @@ static void checkEditing(NSTextField *field) {
     [window orderFront: nil];
     NSString *commands[] = {@"insertNewline:", @"unknownCommand:"};
     for (int i = 0; i < 2; i++) {
+        [window makeFirstResponder: nil]; // Return ends the editing of the command before
         [window makeFirstResponder: field];
         NSTextView *editor = (NSTextView *) [field currentEditor];
         CHECK(editor != nil, "the field has an editor");
