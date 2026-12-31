@@ -8,6 +8,7 @@
 // - disabled switch draws track at half strength and a translucent knob
 // - compact/mini frame (32 x 16) uses the 1.5 pt inset capsule knob
 #import <AppKit/AppKit.h>
+#include "appkit-rounded-look.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>

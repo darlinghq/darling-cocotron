@@ -10,6 +10,7 @@
 // - live NSRunLoop timers advance at the same width-independent rate and honor
 //   setAnimationDelay: both before and after startAnimation:
 #import <AppKit/AppKit.h>
+#include "appkit-rounded-look.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -21,6 +22,15 @@ static int failures;
         failures++; \
     } \
 } while (0)
+
+// the private interface of AppKit that the control asks for its look
+@interface NSObject (GraphicsStyle)
+- (NSInteger) spinningProgressPhaseForAnimation: (double) value;
+- (double) progressAnimationAfter: (double) value width: (CGFloat) width spinning: (BOOL) spinning;
+@end
+@interface NSProgressIndicator (GraphicsStyle)
+- (id) graphicsStyle;
+@end
 
 @interface TimingIndicator : NSProgressIndicator {
 @public
@@ -37,6 +47,12 @@ static int failures;
 }
 - (id) graphicsStyle {
     return self;
+}
+- (NSInteger) spinningProgressPhaseForAnimation: (double) value {
+    return [[super graphicsStyle] spinningProgressPhaseForAnimation: value];
+}
+- (double) progressAnimationAfter: (double) value width: (CGFloat) width spinning: (BOOL) spinning {
+    return [[super graphicsStyle] progressAnimationAfter: value width: width spinning: spinning];
 }
 - (void) drawSpinningProgressIndicatorInRect: (NSRect) r phase: (NSInteger) p {
     spoke = p;
