@@ -64,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSWindowOutline.h"
 #import "NSDelegateNotifications.h"
@@ -2227,6 +2228,8 @@ static pthread_mutex_t threadContextsLock = PTHREAD_MUTEX_INITIALIZER;
 }
 
 - (void) setTitle: (NSString *) title {
+    BOOL changed = ![title isEqualToString: NS_EXTRA(NSWindow, self)->_title];
+
     title = [title copy];
     [NS_EXTRA(NSWindow, self)->_title release];
     NS_EXTRA(NSWindow, self)->_title = title;
@@ -2238,6 +2241,8 @@ static pthread_mutex_t threadContextsLock = PTHREAD_MUTEX_INITIALIZER;
 
     if ([self _isApplicationWindow])
         [NSApp changeWindowsItem: self title: title filename: NO];
+    if (changed)
+        NSAccessibilityPostNotification(self, NSAccessibilityTitleChangedNotification);
 }
 
 - (void) setTitleWithRepresentedFilename: (NSString *) filename {
@@ -3548,6 +3553,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
     if (notify) {
         [self didChangeValueForKey: @"firstResponder"];
+        _NSAccessibilityFirstResponderChanged(self);
     }
 
     [self textInputFirstResponderChanged];

@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSNotification.h>
 #import <objc/runtime.h>
+#import "NSAccessibilityServer.h"
 
 NSNotificationName NSPopUpButtonCellWillPopUpNotification =
         @"NSPopUpButtonCellWillPopUpNotification";
@@ -476,7 +477,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 
 - (void) selectItem: (NSMenuItem *) item {
 
-    NSInteger selectedIndex = _selectedIndex;
+    NSInteger selectedIndex = _selectedIndex, previousIndex = _selectedIndex;
     if (item == nil)
         selectedIndex = -1;
     else {
@@ -493,6 +494,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     }
     [self _setStateOfItemAtIndex: _selectedIndex to: NSControlStateValueOn];
     [self synchronizeTitleAndSelectedItem];
+    if (_selectedIndex != previousIndex)
+        _NSAccessibilityCellValueChanged(self);
 }
 
 // An index that names no item selects nothing and raises nothing, while -itemAtIndex: raises for it. A table gives its

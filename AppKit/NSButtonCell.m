@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSAccessibilityServer.h"
 #import "NSImage+TemplateDrawing.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
@@ -952,6 +953,8 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 }
 
 - (void) setObjectValue: (id<NSCopying>) value {
+    NSControlStateValue previous = [super state];
+
     if ([(id) value respondsToSelector: @selector(intValue)])
         [super setState: [(NSNumber *) value intValue]];
     else
@@ -964,6 +967,8 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 
     if ([[self controlView] respondsToSelector: @selector(updateCell:)])
         [(NSControl *) [self controlView] updateCell: self];
+    if ([super state] != previous)
+        _NSAccessibilityCellValueChanged(self);
 
     [self _turnOffRadioSiblings];
 }
