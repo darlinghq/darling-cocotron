@@ -76,6 +76,17 @@ static void checkWindow(NSWindow *window, int edge, int material, BOOL rounded, 
             // outside the rounded corner nothing is drawn: not the line, and not the material
             int corner = grayAt(b, 0, 0, f);
             CHECK(abs(corner - edge) > 8 && abs(corner - material) > 8, "%s: corner pixel %d is drawn", what, corner);
+            if (edge >= 0) {
+                // the line is one pixel wide in the corner too: the steps of a circle of 5 pixels in radius
+                static const char *const steps[6] = {"...###", ".##+++", ".#++++", "#+++++", "#+++++", "#+++++"};
+                for (int y = 0; y < 6; y++)
+                    for (int x = 0; x < 6; x++) {
+                        int left = grayAt(b, x, y, f), right = grayAt(b, b.w - 1 - x, y, f);
+                        int wanted = steps[y][x] == '#' ? edge : steps[y][x] == '+' ? material : 0;
+                        CHECK(abs(left - wanted) <= 3, "%s: corner pixel %d,%d is %d, expected %d", what, x, y, left, wanted);
+                        CHECK(abs(right - wanted) <= 3, "%s: right corner pixel %d,%d is %d, expected %d", what, x, y, right, wanted);
+                    }
+            }
         }
     }
 }
