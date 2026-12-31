@@ -329,6 +329,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _excludedFromWindowsMenu;
         BOOL _isDeferred;
         BOOL _dynamicDepthLimit;
+        NSWindowDepth _depthLimit;
         BOOL _canStoreColor;
         BOOL _isOneShot;
         BOOL _useOptimizedDrawing;

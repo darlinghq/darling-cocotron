@@ -379,7 +379,7 @@ static void markChanged(CALayer *self) {
         [layer _setContext: context];
     [changed release];
     [self _markShadowChanged];
-    [self setNeedsLayout];
+    [self _setNeedsLayoutForChange];
 }
 
 - (id<CALayerDelegate>) delegate {
@@ -502,13 +502,23 @@ static void markChanged(CALayer *self) {
     // counting -layoutSublayers calls after each change.
     // Test: tests/quartzcore-custom-layer-display.m (needsLayoutOnGeometryChange).
     if (NS_EXTRA(CALayer, self)->_needsLayoutOnGeometryChange)
-        [self setNeedsLayout];
+        [self _setNeedsLayoutForChange];
     if (sizeChanged && NS_EXTRA(CALayer, self)->_needsDisplayOnBoundsChange)
         [self setNeedsDisplay];
     // Any change of the bounds rectangle, an origin-only one included, informs
     // the sublayers; the sublayers apply their autoresizing masks synchronously.
     if (!CGRectEqualToRect(oldBounds, value))
         [self resizeSublayersWithOldSize: oldBounds.size];
+}
+
+// SPI. GUESS: returns the layer's bounds size. Not documented; -size was
+// observed via unrecognized-selector dispatch on a CALayer subclass; whether
+// it lives on CALayer vs a category, reads bounds.size vs frame.size under a
+// transform, or suppresses @dynamic size synthesis in subclasses has not been
+// measured on real macOS yet.
+// Test: tests/quartzcore-layer-size.m.
+- (CGSize) size {
+    return [self bounds].size;
 }
 
 // Splits the change of a superlayer's extent along one axis between the parts of
@@ -1037,6 +1047,7 @@ void _CALayerSetValue(CALayer *self, NSString *key, id value) {
     NS_EXTRA(CALayer, self)->_shadowPathIsBounds = NO;
     NS_EXTRA(CALayer, self)->_hasBeenCommitted = NO;
     NS_EXTRA(CALayer, self)->_punchoutShadow = NO;
+    NS_EXTRA(CALayer, self)->_margin = CGSizeZero;
     NS_EXTRA(CALayer, self)->_shadowColor = CGColorCreateGenericRGB(0, 0, 0, 1);
     NS_EXTRA(CALayer, self)->_shadowOpacity = 0;
     NS_EXTRA(CALayer, self)->_shadowRadius = 3;
@@ -1932,6 +1943,20 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     return NS_EXTRA(CALayer, self)->_hasBeenCommitted;
 }
 
+// SPI. GUESS: store-only margin geometry on CALayer (CGSizeZero by default,
+// storing width and height without layout or implicit-animation side effects).
+// Not documented; -setMargin: was observed via unrecognized-selector dispatch
+// on a CATextLayer subclass; the CGSize type, getter, default value, KVC and
+// layout effects have not been measured on real macOS yet.
+// Test: tests/quartzcore-layer-margin.m.
+- (CGSize) margin {
+    return NS_EXTRA(CALayer, self)->_margin;
+}
+
+- (void) setMargin: (CGSize) value {
+    NS_EXTRA(CALayer, self)->_margin = value;
+}
+
 - (BOOL) isHidden {
     return NS_EXTRA(CALayer, self)->_hidden;
 }
@@ -2298,13 +2323,28 @@ static size_t pixelsForLength(CGFloat length, CGFloat scale) {
 - (void) layoutIfNeeded {
     if (NS_EXTRA(CALayer, self)->_needsLayout) {
         NS_EXTRA(CALayer, self)->_needsLayout = NO;
-        [self layoutSublayers];
+        BOOL wasLayingOut = NS_EXTRA(CALayer, self)->_isLayingOut;
+        NS_EXTRA(CALayer, self)->_isLayingOut = YES;
+        @try {
+            [self layoutSublayers];
+        } @finally {
+            NS_EXTRA(CALayer, self)->_isLayingOut = wasLayingOut;
+        }
     }
     NSArray *children = [NS_EXTRA(CALayer, self)->_sublayers copy];
     for (CALayer *child in children)
         [child layoutIfNeeded];
     [children release];
     [NS_EXTRA(CALayer, self)->_mask layoutIfNeeded];
+}
+
+// A change of the sublayers or of the bounds asks for a layout.
+// QUIRK: not when it is made inside the layer's own -layoutSublayers, where only -setNeedsLayout itself asks for
+// another one. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2), counting the
+// -layoutSublayers calls after each kind of change. Test: tests/quartzcore-change-inside-layout.m
+- (void) _setNeedsLayoutForChange {
+    if (!NS_EXTRA(CALayer, self)->_isLayingOut)
+        [self setNeedsLayout];
 }
 
 - (void) setNeedsLayout {
@@ -2935,6 +2975,8 @@ static BOOL getCGObjectProperty(id self, NSString *key, id *value) {
         return [NSValue valueWithRect: NS_EXTRA(CALayer, self)->_bounds];
     if ([key isEqualToString: @"frame"])
         return [NSValue valueWithRect: [self frame]];
+    if ([key isEqualToString: @"size"])
+        return [NSValue valueWithSize: NSSizeFromCGSize([self size])];
     // Colours are objects to key-value coding, transforms NSValues.
     if ([key isEqualToString: @"backgroundColor"])
         return (id) NS_EXTRA(CALayer, self)->_backgroundColor;

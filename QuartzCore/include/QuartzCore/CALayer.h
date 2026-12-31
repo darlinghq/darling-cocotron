@@ -197,6 +197,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _shadowPathIsBounds;
         BOOL _hasBeenCommitted;
         BOOL _punchoutShadow;
+        CGSize _margin;
         uint32_t _shadowIdentity;
         uint32_t _shadowGeneration;
         uint32_t _shadowRootGeneration;
@@ -204,6 +205,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _showsAnimation; // displayed last for an animation of a key it draws from
         BOOL _showsFinalValue; // the animation had ended, but shows on because of its fillMode
         unsigned long _changeStamp;
+        BOOL _isLayingOut; // inside its own -layoutSublayers
     NS_EXTRA_IVARS_END(CALayer)
 }
 
@@ -283,7 +285,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 @property(getter=isHidden) BOOL hidden;
 @property BOOL allowsGroupOpacity;
 // allowsGroupBlending, allowsDisplayCompositing, needsLayoutOnGeometryChange, disableUpdateMask,
-// allowsHitTesting, shadowPathIsBounds, hasBeenCommitted and punchoutShadow are implemented
+// allowsHitTesting, shadowPathIsBounds, hasBeenCommitted, punchoutShadow and margin are implemented
 // (CALayer.m), but not declared here: they are private on macOS, not in the SDK's CALayer.h,
 // and clients that use them declare them themselves (WebKit's QuartzCoreSPI.h redeclares them
 // in a class extension, which a public declaration makes an error).

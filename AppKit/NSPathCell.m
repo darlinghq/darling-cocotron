@@ -85,14 +85,17 @@
 - (void) setObjectValue: (id<NSCopying>) valueX {
     id value = (id) valueX;
 
-    if ([(id) value isKindOfClass: [NSURL class]])
-        [self setURL: (id) value];
-    else if ([(id) value isKindOfClass: [NSString class]])
-        [self setURL: [NSURL fileURLWithPath: (id) value]];
-
-    [NSException raise: NSInvalidArgumentException
-                format: @"-[%@ %s] only accepts URL's and strings, class=%@",
-                        [self class], _cmd, [(id) value class]];
+    // nil clears the URL, and another class raises NSInternalInconsistencyException (observed on
+    // macOS 26.7.3; test: tests/appkit-pathcell-set-object-value.m).
+    if (value == nil || [value isKindOfClass: [NSURL class]])
+        [self setURL: value];
+    else if ([value isKindOfClass: [NSString class]])
+        [self setURL: [NSURL fileURLWithPath: value]];
+    else
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[%@ %@] only accepts URL's and strings, class=%@",
+                            [self class], NSStringFromSelector(_cmd),
+                            [value class]];
 }
 
 // A cell has one placeholder, a plain string or an attributed string: setting either replaces what was there (a

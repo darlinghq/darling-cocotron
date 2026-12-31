@@ -81,3 +81,6 @@
 // The constraints the owner lists; one it owns but does not list is held privately (NSView -_layoutEngineConstraints).
 - (NSArray *) constraints;
 @end
+// The largest constant a constraint takes, and the largest size the root of a layout has in it.
+#define DarlingLayoutConstantLimit 1e10
+

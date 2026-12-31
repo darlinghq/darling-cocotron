@@ -19,6 +19,7 @@
 
 #import <CoreData/NSBatchUpdateRequest.h>
 #import <CoreData/NSEntityDescription.h>
+#import <CoreData/NSManagedObjectModel.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSPredicate.h>
@@ -91,6 +92,11 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSBatchUpdateRequest, includesSubentities, _includesS
 // The execution path reads the entity without the exception raised for name-only requests.
 - (NSEntityDescription *) _entityIfKnown {
     return _entity;
+}
+
+- (void) _wasUsedWithModel: (NSManagedObjectModel *) model {
+    if (_entity == nil)
+        _entity = [[[model entitiesByName] objectForKey: _entityName] retain];
 }
 
 @end

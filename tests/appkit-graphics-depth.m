@@ -5,8 +5,8 @@
 */
 // Compositing operation values, window levels and priorities, the window depth helpers, the NSOpenGL global
 // options and the *UsingOperation fill functions. Values are the public ones. The depth negotiation
-// (NSBestDepth) and the NSOpenGL option and version functions are checked only for what the documentation
-// states; their results on macOS were not compared.
+// (NSBestDepth) answers what macOS 10.14.4 and 26.7.3 (x86_64) were observed to answer. The NSOpenGL option
+// and version functions are checked only for what the documentation states.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -65,8 +65,15 @@ static void checkDepths(void)
     expect(NSBitsPerPixelFromDepth(NSWindowDepthSixtyfourBitRGB) == 64, "64 bit RGB has 64 bits per pixel");
     expect(!NSPlanarFromDepth(NSWindowDepthTwentyfourBitRGB), "depths are not planar");
     expect(NSColorSpaceFromDepth(NSWindowDepthTwentyfourBitRGB) != nil, "a known depth has a colour space");
-    expect(NSColorSpaceFromDepth((NSWindowDepth)0) == nil && NSBitsPerSampleFromDepth((NSWindowDepth)0) == 0,
-           "the zero depth is unknown");
+    expect([NSColorSpaceFromDepth((NSWindowDepth)0) isEqual: NSCalibratedBlackColorSpace] &&
+                   NSBitsPerSampleFromDepth((NSWindowDepth)0) == 0,
+           "the zero depth is black, with no samples");
+    expect(NSColorSpaceFromDepth((NSWindowDepth)0x999) == nil && NSBitsPerSampleFromDepth((NSWindowDepth)0x999) == 0x99,
+           "an unknown colour model has no colour space, and the low byte is still the samples");
+    expect([NSColorSpaceFromDepth((NSWindowDepth)0x008) isEqual: NSCalibratedBlackColorSpace] &&
+                   [NSColorSpaceFromDepth((NSWindowDepth)0x508) isEqual: NSDeviceCMYKColorSpace] &&
+                   [NSColorSpaceFromDepth((NSWindowDepth)0x608) isEqual: NSDeviceRGBColorSpace],
+           "the black, CMYK and device RGB colour models");
 
     BOOL exact = NO;
     NSWindowDepth depth = NSBestDepth(NSCalibratedRGBColorSpace, 8, 24, NO, &exact);
@@ -76,10 +83,43 @@ static void checkDepths(void)
     expect(depth == NSWindowDepthSixtyfourBitRGB && exact, "NSBestDepth: 16 bit RGB matches exactly");
     exact = YES;
     depth = NSBestDepth(NSCalibratedRGBColorSpace, 8, 24, YES, &exact);
-    expect(!exact, "NSBestDepth: a planar request is not an exact match");
+    expect(depth == NSWindowDepthTwentyfourBitRGB && exact, "NSBestDepth: a planar request changes nothing");
     exact = YES;
     depth = NSBestDepth(NSCalibratedRGBColorSpace, 64, 256, NO, &exact);
-    expect(depth == NSWindowDepthOnehundredtwentyeightBitRGB && !exact, "NSBestDepth: too deep falls back to the deepest depth");
+    expect(depth == NSWindowDepthTwentyfourBitRGB && !exact, "NSBestDepth: too deep gives 24 bit RGB, inexactly");
+    // bits per sample, then what RGB and gray requests give and whether that counts as exact
+    static const struct { int bits, rgb; BOOL rgbExact; int gray; BOOL grayExact; } best[] = {
+        {0, 0x208, YES, 0x108, YES}, {1, 0x204, YES, 0x102, YES}, {2, 0x204, YES, 0x102, YES},
+        {3, 0x204, YES, 0x108, YES}, {4, 0x204, YES, 0x108, YES}, {5, 0x208, YES, 0x108, YES},
+        {8, 0x208, YES, 0x108, YES}, {9, 0x208, YES, 0x108, NO}, {12, 0x208, YES, 0x108, NO},
+        {15, 0x208, YES, 0x108, NO}, {16, 0x210, YES, 0x108, NO}, {17, 0x208, YES, 0x108, NO},
+        {31, 0x208, YES, 0x108, NO}, {32, 0x220, YES, 0x108, NO}, {33, 0x208, NO, 0x108, NO},
+    };
+    BOOL table = YES, cmyk = YES;
+    for (size_t i = 0; i < sizeof(best) / sizeof(best[0]); i++) {
+        BOOL rgbExact, grayExact, cmykExact;
+        NSWindowDepth rgb = NSBestDepth(NSDeviceRGBColorSpace, best[i].bits, 0, NO, &rgbExact);
+        NSWindowDepth gray = NSBestDepth(NSDeviceWhiteColorSpace, best[i].bits, best[i].bits, NO, &grayExact);
+        NSWindowDepth four = NSBestDepth(NSDeviceCMYKColorSpace, best[i].bits, 0, NO, &cmykExact);
+        if ((int)rgb != best[i].rgb || rgbExact != best[i].rgbExact || (int)gray != best[i].gray ||
+            grayExact != best[i].grayExact) {
+            fprintf(stderr, "%d bits: rgb %x/%d gray %x/%d\n", best[i].bits, (int)rgb, rgbExact, (int)gray, grayExact);
+            table = NO;
+        }
+        cmyk &= four == rgb && !cmykExact;
+    }
+    expect(table, "NSBestDepth by bits per sample");
+    expect(cmyk, "NSBestDepth: CMYK gets the RGB depths, never exactly");
+
+    expect(NSBitsPerPixelFromDepth((NSWindowDepth)0x108) == 8 && NSBitsPerSampleFromDepth((NSWindowDepth)0x108) == 8 &&
+                   NSPlanarFromDepth((NSWindowDepth)0x108) &&
+                   [NSColorSpaceFromDepth((NSWindowDepth)0x108) isEqual: NSCalibratedWhiteColorSpace],
+           "the gray depth");
+    expect(NSBitsPerPixelFromDepth((NSWindowDepth)0x204) == 12 && NSBitsPerSampleFromDepth((NSWindowDepth)0x204) == 4 &&
+                   !NSPlanarFromDepth((NSWindowDepth)0x204) &&
+                   [NSColorSpaceFromDepth((NSWindowDepth)0x204) isEqual: NSCalibratedRGBColorSpace],
+           "the 4 bit RGB depth");
+
     depth = NSBestDepth(NSCalibratedRGBColorSpace, 8, 24, NO, NULL);
     expect(depth == NSWindowDepthTwentyfourBitRGB, "NSBestDepth accepts a NULL exactMatch");
 }

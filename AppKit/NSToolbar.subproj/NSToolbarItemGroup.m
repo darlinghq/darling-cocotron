@@ -36,6 +36,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
++ (NSToolbarItemGroup *) _groupWithItemIdentifier: (NSToolbarItemIdentifier) itemIdentifier
+                                         subitems: (NSArray<NSToolbarItem *> *) subitems
+                                    selectionMode: (NSToolbarItemGroupSelectionMode) selectionMode
+                                           target: (id) target
+                                           action: (SEL) action
+{
+    NSToolbarItemGroup *group = [[[NSToolbarItemGroup alloc] initWithItemIdentifier: itemIdentifier] autorelease];
+
+    NS_EXTRA(NSToolbarItemGroup, group)->_hasSegmentedControl = YES;
+    [group setSelectionMode: selectionMode];
+    [group setSubitems: subitems];
+    [group setTarget: target];
+    [group setAction: action];
+    return group;
+}
+
 // The documentation does not say how the subitems are identified, what happens when there are fewer labels than
 // images or more, or where the target and action go.
 // QUIRK: the subitems get unique identifiers of their own (UUID strings, not derived from the group's),
@@ -51,7 +67,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                   target: (id) target
                                   action: (SEL) action
 {
-    NSToolbarItemGroup *group = [[[NSToolbarItemGroup alloc] initWithItemIdentifier: itemIdentifier] autorelease];
     NSMutableArray *subitems = [NSMutableArray arrayWithCapacity: [images count]];
     NSUInteger index;
 
@@ -66,12 +81,41 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
         [subitems addObject: subitem];
     }
-    NS_EXTRA(NSToolbarItemGroup, group)->_hasSegmentedControl = YES;
-    [group setSelectionMode: selectionMode];
-    [group setSubitems: subitems];
-    [group setTarget: target];
-    [group setAction: action];
-    return group;
+    return [self _groupWithItemIdentifier: itemIdentifier
+                                 subitems: subitems
+                            selectionMode: selectionMode
+                                   target: target
+                                   action: action];
+}
+
+// Mirrors the images: factory quirks (UUID identifiers, paletteLabel, mismatched labels, plain group class);
+// those edge cases are unmeasured on macOS for the titles: overload. Test: appkit-toolbaritemgroup-titles.
++ (instancetype) groupWithItemIdentifier: (NSToolbarItemIdentifier) itemIdentifier
+                                  titles: (NSArray<NSString *> *) titles
+                           selectionMode: (NSToolbarItemGroupSelectionMode) selectionMode
+                                  labels: (NSArray<NSString *> *) labels
+                                  target: (id) target
+                                  action: (SEL) action
+{
+    NSMutableArray *subitems = [NSMutableArray arrayWithCapacity: [titles count]];
+    NSUInteger index;
+
+    for (index = 0; index < [titles count]; index++) {
+        NSString *identifier = [[NSUUID UUID] UUIDString];
+        NSToolbarItem *subitem = [[[NSToolbarItem alloc] initWithItemIdentifier: identifier] autorelease];
+
+        [subitem setTitle: [titles objectAtIndex: index]];
+        if (index < [labels count]) {
+            [subitem setLabel: [labels objectAtIndex: index]];
+            [subitem setPaletteLabel: [labels objectAtIndex: index]];
+        }
+        [subitems addObject: subitem];
+    }
+    return [self _groupWithItemIdentifier: itemIdentifier
+                                 subitems: subitems
+                            selectionMode: selectionMode
+                                   target: target
+                                   action: action];
 }
 
 - (NSToolbarItemGroupSelectionMode) selectionMode {
@@ -124,7 +168,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // A group made by a factory is shown as a segmented control with a segment for each subitem, as the
 // NSToolbarItemGroup documentation describes a group of subitems; with no subitems it has none. The segment shows the
-// subitem's image, or its label when it has no image, and is disabled with the subitem. The control is dimmed with
+// subitem's image, else its title when non-empty, else its label, and is disabled with the subitem. The control is dimmed with
 // the group (not with the subitems). It sends -_segmentClicked: to the group, which sends the group's action.
 - (void) _rebuildSegments {
     NSUInteger count = [_subitems count];
@@ -142,6 +186,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
             if ([subitem image] != nil)
                 [control setImage: [subitem image] forSegment: index];
+            else if ([[subitem title] length] > 0)
+                [control setLabel: [subitem title] forSegment: index];
             else
                 [control setLabel: [subitem label] forSegment: index];
             [control setEnabled: [subitem isEnabled] forSegment: index];

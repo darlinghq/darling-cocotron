@@ -83,6 +83,32 @@ struct ViewReads {
     bool keptX = false, keptY = false;
 };
 
+NSRect placedFrame(LayoutView view) {
+    return [view respondsToSelector:@selector(_layoutPlacedFrame)] ? [view _layoutPlacedFrame] : [view frame];
+}
+
+void placeAt(LayoutView view, NSRect frame) {
+    if ([view respondsToSelector:@selector(_layoutPlaceAt:)])
+        [view _layoutPlaceAt:frame];
+    else
+        [view setFrame:frame];
+}
+
+// QUIRK: a frame enters the layout with each of its numbers no further from zero than this; the view keeps the frame it was
+// given. Larger ones, such as a width of FLT_MAX for text on one line, would leave the solver no digits for the other views.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-layout-huge-sizes.m
+const double frameLimit = 2777777;
+
+double limited(double value, double limit) {
+    return std::min(std::max(value, -limit), limit);
+}
+
+NSRect frameForLayout(LayoutView view) {
+    NSRect frame = placedFrame(view);
+    return NSMakeRect(limited(frame.origin.x, frameLimit), limited(frame.origin.y, frameLimit),
+                      limited(frame.size.width, frameLimit), limited(frame.size.height, frameLimit));
+}
+
 struct Geometry {
     kiwi::Variable x, y, width, height;
     ViewReads reads;
@@ -153,12 +179,23 @@ public:
 
     // Solves with the root held at its bounds and sets the frames of the views laid out with
     // constraints, and of layout guides.
-    void layout(LayoutView view) {
+    // Without setFrames the result is only there to be asked for with solvedSize.
+    void layout(LayoutView view, bool setFrames = true) {
         Pass pass(*this, view);
         if ([constraints count] == 0) { pass.done = true; return; }
         solve();
-        applyResults();
+        if (setFrames)
+            applyResults();
         pass.done = true;
+    }
+
+    // The size the last layout solve gave the view. False if that solve did not size it.
+    bool solvedSize(LayoutView view, NSSize *size) const {
+        auto found = geometry.find(view);
+        if (busy || !solved || found == geometry.end())
+            return false;
+        *size = NSMakeSize(found->second.width.value(), found->second.height.value());
+        return true;
     }
 
     // The root's size when it is pulled towards target at the given priority instead of being
@@ -385,7 +422,7 @@ private:
             if (solverSized && !read.placed)
                 return false;
             if (solverSized) {
-                NSRect now = [view frame];
+                NSRect now = placedFrame(view);
                 if ((!read.keptX && now.origin.x != read.applied.origin.x) || (!read.keptY && now.origin.y != read.applied.origin.y) ||
                     now.size.width != read.applied.size.width || now.size.height != read.applied.size.height)
                     return false;
@@ -418,12 +455,19 @@ private:
         }
     }
 
+    // Whether a view inside another's subtree has a pass of its own for its contents.
+    static bool isAlone(LayoutView view) {
+        return [view respondsToSelector:@selector(_layoutIsAlone)] && [view _layoutIsAlone];
+    }
+
     void collect(LayoutView view) {
         geometry[view].isGuide = false;
         seen.insert(view);
         size_t myIndex = traversal.size();
         traversal.push_back(view);
-        subtreeEnd.push_back(0);
+        subtreeEnd.push_back((int)myIndex + 1);
+        if (view != root && isAlone(view))
+            return; // only its frame counts here
         [constraints addObjectsFromArray:[view constraints]];
         [constraints addObjectsFromArray:[view _layoutEngineConstraints]];
         collectGuides([view layoutGuides]);
@@ -548,7 +592,7 @@ private:
             CGFloat wrap = found == wrapWidths.end() ? 0 : found->second;
             // A frame that holds the natural width answered the unwrapped size already.
             if (wrap > 0 || size.width == noIntrinsicMetric ||
-                    [view frame].size.width - insets.left - insets.right < size.width)
+                    placedFrame(view).size.width - insets.left - insets.right < size.width)
                 size = [view _intrinsicContentSizeForLayoutWidth:wrap];
         }
         for (int axis = 0; axis < 2; ++axis) {
@@ -562,9 +606,12 @@ private:
                                          g.height - (insets.top + insets.bottom)};
         double values[] = {size.width, size.height};
         for (int axis = 0; axis < 2; ++axis) {
-            if (values[axis] == noIntrinsicMetric) continue;
-            if (!std::isfinite(values[axis]) || values[axis] < 0)
-                [NSException raise:NSInvalidArgumentException format:@"Invalid intrinsic size for %@", view];
+            // QUIRK: an intrinsic size counts up to 25000000, also an infinite one: a view that takes all the room it gets
+            // answers CGFLOAT_MAX, and that would leave the solver no digits for the other views. NaN counts as no intrinsic
+            // size, a negative one as 0. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+            // Test: tests/appkit-layout-huge-intrinsic-size.m
+            if (values[axis] == noIntrinsicMetric || std::isnan(values[axis])) continue;
+            values[axis] = std::min(std::max(values[axis], 0.0), 25000000.0);
             double hugging = [view _layoutHuggingPriorityForAxis:axis];
             double compression = [view _layoutCompressionPriorityForAxis:axis];
             add((dimensions[axis] <= values[axis]) | hugging);
@@ -608,7 +655,7 @@ private:
     void autoresizing(LayoutView view, Geometry &g) {
         LayoutView parent = (LayoutView)[view superview];
         Geometry &p = geometry.at(parent);
-        NSRect frame = [view frame];
+        NSRect frame = frameForLayout(view);
         NSRect bounds = [parent bounds];
         NSUInteger mask = [view autoresizingMask];
         double lowX = frame.origin.x - bounds.origin.x;
@@ -847,7 +894,8 @@ private:
             int parentIdx = itemIndex.at(parent);
             // The inverse of applyResults: the frame less the parent's bounds origin, which a clip view does not add.
             NSPoint offset = [parent _layoutIgnoresBoundsOrigin] ? NSZeroPoint : [parent bounds].origin;
-            NSPoint origin = NSMakePoint([view frame].origin.x - offset.x, [view frame].origin.y - offset.y);
+            NSPoint origin = frameForLayout(view).origin;
+            origin = NSMakePoint(origin.x - offset.x, origin.y - offset.y);
             generatedOwner = view;
             generatedOrdinal = 500;
             if (keepX) {
@@ -862,9 +910,9 @@ private:
                 unite(ufY, viewIdx, parentIdx);
             }
             if (keepWidth)
-                add(g.width == std::max<double>(0, [view frame].size.width));
+                add(g.width == std::max<double>(0, frameForLayout(view).size.width));
             if (keepHeight)
-                add(g.height == std::max<double>(0, [view frame].size.height));
+                add(g.height == std::max<double>(0, frameForLayout(view).size.height));
             g.reads.keptX = keepX && selfContainedX; g.reads.keptY = keepY && selfContainedY;
         }
         generatedOwner = nil;
@@ -901,8 +949,8 @@ private:
                         if ([own firstAttribute] == NSLayoutAttributeWidth) widthYields = true;
                         if ([own firstAttribute] == NSLayoutAttributeHeight) heightYields = true;
                     }
-                    rootSize.push_back((g.width == bounds.size.width) | (widthYields ? kiwi::strength::strong : kiwi::strength::required));
-                    rootSize.push_back((g.height == bounds.size.height) | (heightYields ? kiwi::strength::strong : kiwi::strength::required));
+                    rootSize.push_back((g.width == limited(bounds.size.width, DarlingLayoutConstantLimit)) | (widthYields ? kiwi::strength::strong : kiwi::strength::required));
+                    rootSize.push_back((g.height == limited(bounds.size.height, DarlingLayoutConstantLimit)) | (heightYields ? kiwi::strength::strong : kiwi::strength::required));
                 }
             } else if ([view translatesAutoresizingMaskIntoConstraints] && [view superview] &&
                        seen.count([view superview])) {
@@ -979,12 +1027,22 @@ private:
     void solve() {
         build();
         ++counts.passes;
-        if (solved && sameRequired())
-            solveChangedTiers();
-        else if (solved && broken.empty() && solveIncrementalRequired())
-            return;
-        else
+        // Rounding errors add up in a solver that is changed in place. When that makes it fail, the pass is solved with a
+        // new one: leaving the views at the frames of an earlier pass would last until something else changes.
+        bool updated = false;
+        if (solved && !DarlingLayoutUnlessException([&] { updated = updateInPlace(); }, nullptr))
+            updated = false;
+        if (!updated)
             solveFromScratch();
+    }
+
+    // Returns false when the solver is to be made again.
+    bool updateInPlace() {
+        if (sameRequired()) {
+            solveChangedTiers();
+            return true;
+        }
+        return broken.empty() && solveIncrementalRequired();
     }
 
     // Whether this pass's required constraints are those of the last full rebuild.
@@ -1105,11 +1163,27 @@ private:
     // Adds every constraint to an empty solver in order. A required constraint that conflicts
     // with the ones added before it is broken: the layout goes on without it and the conflict is
     // logged, rather than the whole layout being abandoned.
+    //
+    // When rounding errors make the solver fail at a priority, the pass keeps what the ones above it give.
     void solveFromScratch() {
-        reset();
-        ++counts.rebuilds;
         std::map<Key, kiwi::Constraint> previouslyBroken;
         previouslyBroken.swap(broken);
+        addAllRequired(previouslyBroken);
+        std::string message;
+        if (!DarlingLayoutUnlessException([&] { solvePriorities(optional.begin()); }, &message)) {
+            auto end = optional.find(tiers.back().priority);
+            NSLog(@"Unable to simultaneously satisfy the constraints of priority %g and below: %s", end->first, message.c_str());
+            previouslyBroken.swap(broken);
+            broken.clear();
+            addAllRequired(previouslyBroken);
+            solvePriorities(optional.begin(), end);
+        }
+        solved = true;
+    }
+
+    void addAllRequired(const std::map<Key, kiwi::Constraint> &previouslyBroken) {
+        reset();
+        ++counts.rebuilds;
         scratchRequired.clear();
         scratchRootSize = [root bounds].size;
         scratchRootSizeConstraints = rootSize;
@@ -1128,15 +1202,16 @@ private:
             solver.addConstraint(constraint);
         for (const Item &item : required)
             addRequired(item.constraint, &item);
-        solvePriorities(optional.begin());
-        solved = true;
     }
 
     // Solves the optional constraints from the given priority down. Each priority is solved with
     // the higher ones fixed at what they reached: satisfied ones become required, and unsatisfied
     // ones keep the residual they were left with. Those fixes stay in the solver with their tier.
-    void solvePriorities(std::map<double, std::vector<Soft>, std::greater<double>>::const_iterator from) {
-        for (; from != optional.end(); ++from) {
+    using Priority = std::map<double, std::vector<Soft>, std::greater<double>>::const_iterator;
+    void solvePriorities(Priority from) { solvePriorities(from, optional.end()); }
+
+    void solvePriorities(Priority from, Priority end) {
+        for (; from != end; ++from) {
             ++counts.tierSolves;
             tiers.push_back(Tier{from->first, from->second, {}});
             Tier &tier = tiers.back();
@@ -1147,14 +1222,20 @@ private:
                 solver.addConstraint(soft.back());
             }
             solver.updateVariables();
+            std::vector<kiwi::Constraint> reached;
+            reached.reserve(tier.items.size());
             for (const Soft &item : tier.items) {
                 if (satisfied(item.constraint))
-                    tier.frozen.push_back(item.constraint | kiwi::strength::required);
+                    reached.push_back(item.constraint | kiwi::strength::required);
                 else
-                    tier.frozen.push_back(item.constraint.expression() == item.constraint.expression().value());
+                    reached.push_back(item.constraint.expression() == item.constraint.expression().value());
             }
             for (const auto &constraint : soft) solver.removeConstraint(constraint);
-            for (const auto &constraint : tier.frozen) solver.addConstraint(constraint);
+            // All of them hold at the solution just found. One that the solver still rejects contradicts the others by a
+            // rounding error, and those already fix what it would.
+            for (const auto &constraint : reached)
+                if (DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(constraint); }))
+                    tier.frozen.push_back(constraint);
         }
         solver.updateVariables();
     }
@@ -1186,15 +1267,15 @@ private:
             // The frames set here are the result of this pass, not new input to the next one.
             LayoutView previous = viewBeingPlaced;
             viewBeingPlaced = entry.first;
-            NSRect before = [entry.first frame];
+            NSRect before = placedFrame(entry.first);
             @try {
-                [entry.first setFrame:entry.second];
+                placeAt(entry.first, entry.second);
             } @finally {
                 viewBeingPlaced = previous;
             }
             ViewReads &reads = geometry.at(entry.first).reads;
             reads.placed = true;
-            reads.applied = [entry.first frame];
+            reads.applied = placedFrame(entry.first);
             // QUIRK: the superview's -layout runs after a pass gave a view that translates no autoresizing mask a
             // new frame, also when nothing else marked the superview. Not documented. Evidence (tier 2): black-box
             // observation on macOS 26.1, P22 prints only frames: a document view with only minimum-size constraints
@@ -1203,7 +1284,7 @@ private:
             // -layout is what runs after each pass is inferred from those frames, not counted. The test passes on
             // macOS 26.7.3 and Mac OS X 10.14.4 (x86_64).
             // Test: tests/appkit-layout-superview-layout-after-solve.m
-            if (!NSEqualRects(before, [entry.first frame]))
+            if (!NSEqualRects(before, placedFrame(entry.first)))
                 [(LayoutView)[entry.first superview] _solverMovedSubview];
         }
         for (LayoutGuide guide : guides) {
@@ -1362,13 +1443,26 @@ NSSize DarlingLayoutMaxFittingSize(id root) {
     return result;
 }
 
-void DarlingLayoutSubtree(id root) {
+static void layoutSubtree(id root, bool setFrames) {
     bool temporary;
     Engine *engine = engineFor(root, Engine::LayoutMode, &temporary);
     std::string message;
-    if (!DarlingLayoutUnlessException([&] { engine->layout(root); }, &message))
+    if (!DarlingLayoutUnlessException([&] { engine->layout(root, setFrames); }, &message))
         NSLog(@"Unable to simultaneously satisfy constraints: %s", message.c_str());
     if (temporary) delete engine;
+}
+
+void DarlingLayoutSubtree(id root) {
+    layoutSubtree(root, true);
+}
+
+void DarlingLayoutSolveSubtree(id root) {
+    layoutSubtree(root, false);
+}
+
+BOOL DarlingLayoutSolvedSize(id view, id root, NSSize *size) {
+    _DarlingLayoutEngines *engines = layoutEngines(root, false);
+    return engines != nil && engines->layout != nullptr && engines->layout->solvedSize(view, size);
 }
 
 NSSize DarlingLayoutPreferredSize(id root, NSSize currentSize) {

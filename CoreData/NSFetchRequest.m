@@ -33,6 +33,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSLegacyIvarAccess.h>
+#import "NSBatchRequests-Private.h"
+#import <CoreData/NSManagedObjectModel.h>
 
 /* Keyed flags observed in macOS 26.7.3 archives of ordinary fetch requests. */
 enum {
@@ -338,7 +340,7 @@ static NSString *nameOfProperty(id property) {
     if (![coder allowsKeyedCoding])
         [NSException raise: NSInvalidArgumentException format: @"%@ requires keyed coding", [self class]];
 
-    [coder encodeObject: (_entity ? (id) _entity : _entityName) forKey: @"NSEntity"];
+    [coder encodeObject: (_entityName ? (id) _entityName : _entity) forKey: @"NSEntity"];
     [coder encodeObject: _predicate forKey: @"NSPredicate"];
     [coder encodeObject: _sortDescriptors forKey: @"NSSortDescriptors"];
     [coder encodeObject: NS_EXTRA(NSFetchRequest, self)->_propertiesToFetch forKey: @"NSValuesToFetch"];
@@ -403,7 +405,7 @@ static NSString *nameOfProperty(id property) {
 // QUIRK: -entity on a request created from an entity name raises NSObjectInaccessibleException
 // until the request is used by a context. Not documented. Evidence: black-box observation on
 // macOS 26.7.3 (tier 2).
-// Test: tests/coredata-batch-requests.m (fetchRaised check)
+// Test: tests/coredata-batch-requests.m (fetchRaised check), tests/coredata-request-entity-after-use.m
 - (NSEntityDescription *) entity {
     if (_entity == nil && _entityName != nil)
         [NSException raise: @"NSObjectInaccessibleException"
@@ -415,6 +417,17 @@ static NSString *nameOfProperty(id property) {
 
 - (NSEntityDescription *) _entityIfKnown {
     return _entity;
+}
+
+// A request keeps its name, so another context with another model finds its own entity.
+- (void) _wasUsedWithModel: (NSManagedObjectModel *) model {
+    if (_entityName == nil)
+        return;
+    NSEntityDescription *entity = [[model entitiesByName] objectForKey: _entityName];
+    if (entity != nil && entity != _entity) {
+        [_entity release];
+        _entity = [entity retain];
+    }
 }
 
 - (NSPredicate *) predicate {
@@ -473,6 +486,10 @@ static NSString *nameOfProperty(id property) {
     value = [value retain];
     [_entity release];
     _entity = value;
+    if (value != nil) {
+        [_entityName release];
+        _entityName = nil;
+    }
 }
 
 - (void) setPredicate: (NSPredicate *) value {

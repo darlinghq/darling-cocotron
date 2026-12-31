@@ -18,7 +18,12 @@
 */
 
 #import <CoreData/NSBatchDeleteRequest.h>
+#import <CoreData/NSBatchInsertRequest.h>
 #import <CoreData/NSBatchUpdateRequest.h>
+#import <CoreData/NSCoreDataAdditions.h>
+#import <CoreData/NSFetchRequest.h>
+
+@class NSManagedObjectModel;
 
 @interface NSBatchDeleteRequest (DarlingExecution)
 - (NSArray *) _objectIDs;
@@ -34,4 +39,25 @@
 
 @interface NSBatchUpdateResult (DarlingExecution)
 - (instancetype) _initWithResult: (id) result type: (NSBatchUpdateRequestResultType) type;
+@end
+
+@interface NSBatchInsertRequest (DarlingExecution)
+- (NSEntityDescription *) _entityIfKnown;
+@end
+
+@interface NSBatchInsertResult (DarlingExecution)
+- (instancetype) _initWithResult: (id) result type: (NSBatchInsertRequestResultType) type;
+@end
+
+@interface NSPersistentStoreRequest (DarlingExecution)
+// A context with this model executes the request: one made from an entity name knows its entity from now on.
+- (void) _wasUsedWithModel: (NSManagedObjectModel *) model;
+@end
+
+@interface NSAsynchronousFetchRequest (DarlingExecution)
+// The result comes filled in, or is filled in on the queue of the context, which then calls the completion block.
+- (NSAsynchronousFetchResult *) _executeInContext: (NSManagedObjectContext *) context error: (NSError **) error;
++ (NSAsynchronousFetchResult *) _resultOfFetch: (NSFetchRequest *) fetch
+                                     inContext: (NSManagedObjectContext *) context
+                                         error: (NSError **) error;
 @end

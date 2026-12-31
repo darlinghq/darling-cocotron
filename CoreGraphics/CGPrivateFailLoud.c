@@ -183,7 +183,6 @@ CG_FAIL_LOUD(shape_union)
 
 // Private CGS/CPS functions imported by Terminal at launch.
 CG_FAIL_LOUD(CGSSetSecureEventInput)
-CG_FAIL_LOUD(CGSSetWindowBackgroundBlurRadiusWithOpacityHint)
 CG_FAIL_LOUD(CPSStealKeyFocus)
 CG_FAIL_LOUD(CPSReleaseKeyFocus)
 

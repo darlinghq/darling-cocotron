@@ -119,9 +119,32 @@ enum {
 }
 
 - (NSString *) attributeValueClassName {
-    if (_valueClassName == nil && _attributeType == NSUUIDAttributeType)
+    if (_valueClassName != nil)
+        return _valueClassName;
+    // As observed through the public API on macOS 26.7.3: the class of values that the type stands for.
+    switch (_attributeType) {
+    case NSInteger16AttributeType:
+    case NSInteger32AttributeType:
+    case NSInteger64AttributeType:
+    case NSDoubleAttributeType:
+    case NSFloatAttributeType:
+    case NSBooleanAttributeType:
+        return @"NSNumber";
+    case NSDecimalAttributeType:
+        return @"NSDecimalNumber";
+    case NSStringAttributeType:
+        return @"NSString";
+    case NSDateAttributeType:
+        return @"NSDate";
+    case NSBinaryDataAttributeType:
+        return @"NSData";
+    case NSUUIDAttributeType:
         return @"NSUUID";
-    return _valueClassName;
+    case NSURIAttributeType:
+        return @"NSURL";
+    default:
+        return nil;
+    }
 }
 
 - (NSAttributeType) attributeType {

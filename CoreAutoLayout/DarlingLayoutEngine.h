@@ -28,6 +28,10 @@ extern "C" {
 // not solve again, and one that changed only optional constraints solves the priorities from the
 // first changed one down.
 void DarlingLayoutSubtree(id root);
+// Solves the subtree without setting any frame, for a first pass that only finds the widths of wrapping text.
+void DarlingLayoutSolveSubtree(id root);
+// The size that the last solve of root's subtree gave the view. NO if there was none or it did not size the view.
+BOOL DarlingLayoutSolvedSize(id view, id root, NSSize *size);
 // The smallest frame size of root that satisfies the constraints of its subtree;
 // no frame is changed.
 NSSize DarlingLayoutFittingSize(id root);

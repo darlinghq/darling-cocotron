@@ -42,5 +42,7 @@ enum { DarlingVersionUnread = -2 };
 - (BOOL) _isReadingInternally;
 - (BOOL) _isDeleting: (NSManagedObject *) object; // a deleteObject: under way has reached it
 - (void) _adoptChangesInserted: (NSSet *) inserted updated: (NSSet *) updated deleted: (NSSet *) deleted;
+// as -executeRequest:error:, leaving a request made from an entity name without its entity
+- (id) _executeRequest: (NSPersistentStoreRequest *) request error: (NSError **) error;
 - (NSArray *) _executeObjectFetchRequest: (NSFetchRequest *) fetchRequest error: (NSError **) error;
 @end

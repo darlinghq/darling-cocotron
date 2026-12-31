@@ -539,6 +539,25 @@ int main(void) {
         }
     }
 
+    // A circle outline has ink around its rim and is clear at the centre and corners; circle.fill is solid inside.
+    NSBitmapImageRep *circleOutline = render(@"circle");
+    CHECK(circleOutline != nil);
+    if (circleOutline != nil) {
+        CHECK(clearAround(circleOutline, 16, 16));
+        CHECK(inkAround(circleOutline, 16, 5) && inkAround(circleOutline, 16, 27));
+        CHECK(inkAround(circleOutline, 5, 16) && inkAround(circleOutline, 27, 16));
+        CHECK(clearAround(circleOutline, 4, 4) && clearAround(circleOutline, 27, 27));
+    }
+    NSBitmapImageRep *circleFill = render(@"circle.fill");
+    CHECK(circleFill != nil);
+    if (circleFill != nil) {
+        CHECK(inkAround(circleFill, 16, 16));
+        CHECK(inkAround(circleFill, 16, 8) && inkAround(circleFill, 16, 24));
+        CHECK(inkAround(circleFill, 8, 16) && inkAround(circleFill, 24, 16));
+        CHECK(clearAround(circleFill, 4, 4) && clearAround(circleFill, 27, 27));
+    }
+    CHECK(!sameBitmap(circleOutline, circleFill));
+
     // A search field of an application shows magnifyingglass.circle (a public SF Symbols name) and the Swift initializer
     // is failable, so nil would be fatal in an application that unwraps it: it is an image, a template one.
     NSImage *circle = [NSImage imageWithSystemSymbolName: @"magnifyingglass.circle" accessibilityDescription: @"search"];
