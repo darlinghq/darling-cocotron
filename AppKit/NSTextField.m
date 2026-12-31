@@ -936,18 +936,13 @@ static void storeInteger(NSCell *cell, const void *value) { [cell setIntegerValu
     [_cell setRefusesFirstResponder: flag];
 }
 
-- (void) doCommandBySelector: (SEL) selector {
-    BOOL didSelector = NO;
+// The field is its field editor's delegate, and asks its own delegate about each command. Only here: the delegate is not
+// asked again when a command the text view does not handle comes up the responder chain (macOS 26.7.3).
+- (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector {
     id delegate = objc_loadWeak(&_delegate);
-
-    if ([delegate respondsToSelector: @selector(control:
-                                                textView:doCommandBySelector:)])
-        didSelector = [delegate control: self
-                                textView: (NSTextView *) NS_EXTRA(NSControl, self)->_currentEditor
-                     doCommandBySelector: selector];
-
-    if (!didSelector)
-        [super doCommandBySelector: selector];
+    if ([delegate respondsToSelector: @selector(control:textView:doCommandBySelector:)])
+        return [delegate control: self textView: textView doCommandBySelector: selector];
+    return NO;
 }
 
 - (void) setTitleWithMnemonic: (NSString *) value {
