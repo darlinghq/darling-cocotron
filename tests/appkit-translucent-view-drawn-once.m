@@ -7,7 +7,7 @@
  * does not stay in the window's backing store under that layer, where its translucent parts would show twice.
  *
  * A view fills itself with black at 20/255 over a parent of (236,236,236): (217,217,217) once, (200,200,200) twice.
- * It is drawn, redrawn, given a layer of its own, redrawn in it, has the layer taken away, and gets one because a sibling
+ * It is drawn, redrawn, drawn in passes for two separate areas of the parent, given a layer of its own, redrawn in it, has the layer taken away, and gets one because a sibling
  * below it has one, also when only a part of the parent is redrawn then. After each step the window is read with
  * CGWindowListCreateImage; -drawRect: of the parent records whether it repaints what is behind the view.
  *
@@ -131,6 +131,23 @@ int main(void) {
         [view display];
         settle(window);
         checkOnce(window, view, "drawn again");
+
+        // Two areas of the parent, drawn in one pass. What the view has between them is not repainted behind it.
+        [backdrop setNeedsDisplayInRect: NSMakeRect(0, 0, 50, 120)];
+        [backdrop setNeedsDisplayInRect: NSMakeRect(100, 0, 200, 120)];
+        settle(window);
+        checkOnce(window, view, "one of two areas reaches into the view");
+        [backdrop setNeedsDisplayInRect: NSMakeRect(0, 0, 14, 120)];
+        [backdrop setNeedsDisplayInRect: NSMakeRect(82, 0, 218, 120)];
+        settle(window);
+        checkOnce(window, view, "the view is between two areas");
+        [backdrop setNeedsDisplayInRect: NSMakeRect(0, 0, 14, 120)];
+        [backdrop setNeedsDisplayInRect: NSMakeRect(82, 0, 218, 120)];
+        repainted = NSZeroRect;
+        [view display];
+        checkRepainted(view, "displayed while two other areas wait");
+        settle(window);
+        checkOnce(window, view, "displayed while two other areas wait");
 
         repainted = NSZeroRect;
         [view setWantsLayer: YES];

@@ -3819,12 +3819,25 @@ static inline void clearOwnedBackingLayerDelegate(NSView *self) {
 // Test: tests/appkit-translucent-view-drawn-once.m
 static NSView *viewBeingPrinted;
 
+// A display pass draws the rectangles it is for (`rects`, in the coordinates of `root`, the view it starts at) and nothing
+// else: a view that drew more than what the views behind it draw again would be drawn over its own old pixels.
+typedef struct {
+    NSView *root;
+    NSRect *rects;
+    NSInteger count;
+} DisplayPass;
+
+static __thread DisplayPass displayPass;
+// The view whose invalid rectangles the next pass is for, not all of the rectangle it is given.
+static __thread NSView *displaysInvalidRectsOf;
+// The subview the running pass continues with, to tell it from a display that a view asks for while it draws.
+static __thread NSView *displayPassContinuesIn;
+
 typedef struct RepaintRequest {
     struct RepaintRequest *next;
     NSView *view;
 } RepaintRequest;
 
-static __thread BOOL displayPassRuns;
 static __thread RepaintRequest *repaintRequests;
 
 static void repaintBackingStoreBehind(NSView *view) {
@@ -3832,7 +3845,7 @@ static void repaintBackingStoreBehind(NSView *view) {
 
     if (view->_window == nil || superview == nil || superview->_layer != nil)
         return;
-    if (!displayPassRuns || viewBeingPrinted != nil) {
+    if (displayPass.root == nil || viewBeingPrinted != nil) {
         [superview setNeedsDisplayInRect: [view frame]];
         return;
     }
@@ -4618,12 +4631,28 @@ static BOOL isBeingPrinted(NSView *view) {
     return needsToDrawRect;
 }
 
+// The view whose rectangles being drawn are also those of `view`, as displayRootView(), but no higher than where the
+// running pass started.
+static NSView *drawnRectsRoot(NSView *view) {
+    for (NSView *v = view; v != nil && displayPass.root != nil; v = v->_superview)
+        if (v == displayPass.root)
+            return v;
+        else if (v->_layer != nil || [v isOpaque])
+            break;
+    return displayRootView(view);
+}
+
 - (void) getRectsBeingDrawn: (const NSRect **) rects
                       count: (NSInteger *) count
 {
     if (isBeingPrinted(self)) {
         *rects = &printedRect;
         *count = 1;
+        return;
+    }
+    if (self == displayPass.root) {
+        *rects = displayPass.rects;
+        *count = displayPass.count;
         return;
     }
 
@@ -4636,7 +4665,7 @@ static BOOL isBeingPrinted(NSView *view) {
     *count = NS_EXTRA(NSView, self)->_rectsBeingRedrawnCount;
 
     if (NS_EXTRA(NSView, self)->_rectsBeingRedrawn == NULL) {
-        NSView *opaqueAncestor = displayRootView(self);
+        NSView *opaqueAncestor = drawnRectsRoot(self);
         if (opaqueAncestor != self) {
             // Ask our display root what to draw.
             const NSRect *ancestorRects = NULL;
@@ -4656,6 +4685,7 @@ static BOOL isBeingPrinted(NSView *view) {
                         NS_EXTRA(NSView, self)->_rectsBeingRedrawn[rectsCount++] = r;
                     }
                 }
+                NS_EXTRA(NSView, self)->_rectsBeingRedrawnCount = rectsCount;
                 *rects = NS_EXTRA(NSView, self)->_rectsBeingRedrawn;
                 *count = rectsCount;
             }
@@ -4664,16 +4694,18 @@ static BOOL isBeingPrinted(NSView *view) {
             // ancestor display root view.
             NSView *view = [self superview];
             if (view) {
-                NSView *opaqueAncestor = displayRootView(view);
+                NSView *opaqueAncestor = drawnRectsRoot(view);
                 const NSRect *ancestorRects = NULL;
                 NSInteger ancestorRectsCount = 0;
                 [opaqueAncestor getRectsBeingDrawn: &ancestorRects
                                              count: &ancestorRectsCount];
                 if (ancestorRects == NULL)
                     ancestorRectsCount = 0;
+                // No invalid rectangle, but in need of display: all of it is drawn.
+                BOOL whole = NS_EXTRA(NSView, self)->_needsDisplay && NS_EXTRA(NSView, self)->_invalidRectCount == 0;
                 if (ancestorRectsCount || NS_EXTRA(NSView, self)->_invalidRectCount) {
                     NS_EXTRA(NSView, self)->_rectsBeingRedrawn = NSZoneCalloc(
-                            NULL, NS_EXTRA(NSView, self)->_invalidRectCount + ancestorRectsCount,
+                            NULL, NS_EXTRA(NSView, self)->_invalidRectCount + ancestorRectsCount + whole,
                             sizeof(NSRect));
                     NSInteger rectsCount = 0;
                     for (int i = 0; i < ancestorRectsCount; ++i) {
@@ -4685,6 +4717,8 @@ static BOOL isBeingPrinted(NSView *view) {
                             NS_EXTRA(NSView, self)->_rectsBeingRedrawn[rectsCount++] = r;
                         }
                     }
+                    if (whole)
+                        NS_EXTRA(NSView, self)->_rectsBeingRedrawn[rectsCount++] = NS_EXTRA(NSView, self)->_visibleRect;
                     for (int i = 0; i < NS_EXTRA(NSView, self)->_invalidRectCount; ++i) {
                         NS_EXTRA(NSView, self)->_rectsBeingRedrawn[rectsCount++] = NS_EXTRA(NSView, self)->_invalidRects[i];
                     }
@@ -4760,6 +4794,15 @@ static void releaseSubviewSnapshot(SubviewSnapshot *snapshot) {
         free(snapshot->views);
 }
 
+- (void) _displayInvalidRect: (NSRect) rect {
+    displaysInvalidRectsOf = self;
+    @try {
+        [self displayRect: rect];
+    } @finally {
+        displaysInvalidRectsOf = nil;
+    }
+}
+
 - (void) _displayIfNeededWithoutViewWillDraw {
     BOOL selfNeedsDisplay = [self needsDisplay];
     if (!selfNeedsDisplay && !NS_EXTRA(NSView, self)->_hasDescendantNeedsDisplay)
@@ -4794,13 +4837,13 @@ static void releaseSubviewSnapshot(SubviewSnapshot *snapshot) {
                 CGFloat uniArea = uni.size.width * uni.size.height;
                 if (uniArea > sumArea * 1.5) {
                     for (int i = 0; i < count; i++)
-                        [self displayRect: rects[i]];
+                        [self _displayInvalidRect: rects[i]];
                     clearNeedsDisplay(self);
                     goto display_subviews;
                 }
             }
         }
-        [self displayRect: unionOfInvalidRects(self)];
+        [self _displayInvalidRect: unionOfInvalidRects(self)];
         clearNeedsDisplay(self);
     }
 
@@ -4954,18 +4997,65 @@ display_subviews:
     [target displayRectIgnoringOpacity: rect];
 }
 
+static BOOL rectsCover(const NSRect *rects, NSInteger count, NSRect rect) {
+    if (rects == NULL)
+        return YES;
+    for (NSInteger i = 0; i < count; i++)
+        if (NSContainsRect(rects[i], rect))
+            return YES;
+    return NO;
+}
+
+// Clips to the part of `rect` that the pass draws. NO if there is none.
+static BOOL clipToRectsBeingDrawn(NSView *view, CGContextRef port, NSRect rect) {
+    const NSRect *rects = NULL;
+    NSInteger count = 0;
+
+    CGContextClipToRect(port, rect);
+    [view getRectsBeingDrawn: &rects count: &count];
+    if (rectsCover(rects, count, rect))
+        return YES;
+    if (count > 0)
+        CGContextClipToRects(port, rects, count);
+    return count > 0;
+}
+
+static void beginDisplayPass(NSView *self, NSRect rect) {
+    NSView *dirty = displaysInvalidRectsOf;
+    NSInteger count = dirty != nil ? NS_EXTRA(NSView, dirty)->_invalidRectCount : 0;
+
+    displaysInvalidRectsOf = nil;
+    displayPass.root = self;
+    displayPass.count = count > 0 ? count : 1;
+    displayPass.rects = NSZoneMalloc(NULL, displayPass.count * sizeof(NSRect));
+    displayPass.rects[0] = rect;
+    for (NSInteger i = 0; i < count; i++) {
+        NSRect invalid = NS_EXTRA(NSView, dirty)->_invalidRects[i];
+        displayPass.rects[i] = dirty == self ? invalid : [dirty convertRect: invalid toView: self];
+    }
+}
+
 - (void) displayRectIgnoringOpacity: (NSRect) rect {
-    if (displayPassRuns) {
+    if (displayPassContinuesIn == self) {
+        displayPassContinuesIn = nil;
         [self _drawRectAndSubviews: rect];
         return;
     }
-    displayPassRuns = YES;
+
+    DisplayPass outer = displayPass;
+    NSView *outerContinuesIn = displayPassContinuesIn;
+
+    displayPassContinuesIn = nil;
+    beginDisplayPass(self, rect);
     @try {
         [self _drawRectAndSubviews: rect];
     } @finally {
-        displayPassRuns = NO;
+        NSZoneFree(NULL, displayPass.rects);
+        displayPass = outer;
+        displayPassContinuesIn = outerContinuesIn;
     }
-    performRepaintRequests();
+    if (outer.root == nil)
+        performRepaintRequests();
 }
 
 - (void) _drawRectAndSubviews: (NSRect) rect {
@@ -4981,6 +5071,10 @@ display_subviews:
 
     if (NSIsEmptyRect(rect) || (printing && [self isHidden]))
         return;
+
+    // They may be from a question asked outside of a pass.
+    if (!printing)
+        clearRectsBeingRedrawn(self);
 
     [self _layerBackSubviewsOverLayerBackedSiblings];
 
@@ -5066,7 +5160,7 @@ display_subviews:
             NSRect bounds = [self bounds];
             Class viewClass = object_getClass(self);
             BOOL canSkipPreviousCopy = (_layer != nil && viewBeingPrinted == nil &&
-                                        rectsCount <= 1 &&
+                                        rectsCover(rects, rectsCount, rect) &&
                                         NSContainsRect(rect, bounds) &&
                                         bounds.size.width >= _frame.size.width &&
                                         bounds.size.height >= _frame.size.height &&
@@ -5107,25 +5201,22 @@ display_subviews:
                     [_window dirtyRect: windowDirty];
             }
 
-            CGContextClipToRect(graphicsPort, rect);
+            BOOL drawsAnything = clipToRectsBeingDrawn(self, graphicsPort, rect);
 
             // Round the corners of what this view draws (-_setCornerRadius:).
             CGFloat radius = [objc_getAssociatedObject(self, &cornerRadiusKey) doubleValue];
             if (radius > 0)
                 [[NSBezierPath bezierPathWithRoundedRect: [self bounds] xRadius: radius yRadius: radius] addClip];
 
-            // If there is only one rect, it's the visible rect - it's already
-            // clipped
-            if (rectsCount > 1 && !getenv("TOD_NOCLIP"))
-                CGContextClipToRects(graphicsPort, rects, rectsCount);
-
             // A layer keeps its earlier contents (see -_lockFocusInContext:), so
             // the part being redrawn starts out clear, as a new layer does.
-            if (_layer != nil && viewBeingPrinted == nil && !skippedPreviousCopy)
+            if (drawsAnything && _layer != nil && viewBeingPrinted == nil && !skippedPreviousCopy)
                 CGContextClearRect(graphicsPort, rect);
 
             // [_window dirtyRect:[self convertRect:rect toView:nil]];
-            if (graphicsPort == NULL) {
+            if (!drawsAnything) {
+                // The pass draws other parts only.
+            } else if (graphicsPort == NULL) {
                 // No bitmap for the layer (see -_lockFocusInContext:), so nothing is drawn, as in a layer of that size.
             } else if ([NSGraphicsContext inQuartzDebugMode]) {
                 [[NSColor yellowColor] set];
@@ -5158,8 +5249,11 @@ display_subviews:
 
             check = NSIntersectionRect(check, [child bounds]);
 
-            if (!NSIsEmptyRect(check))
+            if (!NSIsEmptyRect(check)) {
+                displayPassContinuesIn = child;
                 [child displayRectIgnoringOpacity: check];
+                displayPassContinuesIn = nil;
+            }
         }
         releaseSubviewSnapshot(&snapshot);
 
@@ -5173,8 +5267,8 @@ display_subviews:
             }
             CGContextRef port = [[NSGraphicsContext currentContext] graphicsPort];
 
-            CGContextClipToRect(port, rect);
-            drawSubviewTextOverhangs(self, port, rect);
+            if (clipToRectsBeingDrawn(self, port, rect))
+                drawSubviewTextOverhangs(self, port, rect);
             [self unlockFocus];
         }
 
@@ -5188,8 +5282,8 @@ display_subviews:
             }
             CGContextRef port = [[NSGraphicsContext currentContext] graphicsPort];
 
-            CGContextClipToRect(port, rect);
-            drawSubviewFocusRings(self, port);
+            if (clipToRectsBeingDrawn(self, port, rect))
+                drawSubviewFocusRings(self, port);
             [self unlockFocus];
         }
     }
