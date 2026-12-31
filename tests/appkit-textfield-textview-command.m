@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Lubos Dolezel
+// Copyright (C) 2026 Lê Đình Quốc Hưng (@bobbyshop-vui)
 //
 // An NSTextField is its field editor's delegate: it answers textView:doCommandBySelector: by asking its own
 // delegate through control:textView:doCommandBySelector:, and answers NO when there is none.
