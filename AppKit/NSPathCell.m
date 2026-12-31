@@ -85,7 +85,9 @@
 - (void) setObjectValue: (id<NSCopying>) valueX {
     id value = (id) valueX;
 
-    if ([value isKindOfClass: [NSURL class]])
+    // nil clears the URL, and another class raises NSInternalInconsistencyException (observed on
+    // macOS 26.7.3; test: tests/appkit-pathcell-set-object-value.m).
+    if (value == nil || [value isKindOfClass: [NSURL class]])
         [self setURL: value];
     else if ([value isKindOfClass: [NSString class]])
         [self setURL: [NSURL fileURLWithPath: value]];
