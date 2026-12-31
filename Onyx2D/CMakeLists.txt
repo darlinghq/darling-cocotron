@@ -79,6 +79,7 @@ set(Onyx2D_sources
 	O2ImageDecoder_JPEG_libjpeg.m
 	O2ImageDecoder.m
 	O2ImageDestination.m
+	O2ImageMetadata.m
 	O2Image.m
 	O2Image+PDF.m
 	O2ImageSource_BMP.m

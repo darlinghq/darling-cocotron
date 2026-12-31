@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Encoder_PNG.h>
 #import <Onyx2D/O2EncoderPixels.h>
+#import <Onyx2D/O2ImageMetadata.h>
 
 #if !defined(__APPLE__) || defined(DARLING)
 #import <Onyx2D/O2Defines_libpng.h>
@@ -106,7 +107,8 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
                  hasAlpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB,
                  PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,
                  PNG_FILTER_TYPE_BASE);
-    png_write_info(png_ptr, info_ptr);
+    // png_write_info and the metadata of the properties
+    O2PNGWriteInfo(png_ptr, info_ptr, props, width, height);
     png_write_image(png_ptr, row_pointers);
     png_write_end(png_ptr, NULL);
     goto out;

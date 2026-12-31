@@ -20,9 +20,35 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Decoder_TIFF.h>
+#import <Onyx2D/O2EXIFDecoder.h>
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_TIFF.h>
 #import <Onyx2D/O2TIFFImageDirectory.h>
+
+/* The offset of the image file directory number index (TIFF 6.0, section 2),
+ * 0 when the file has no such directory. */
+static size_t directoryOffset(CFDataRef data, NSUInteger index) {
+    if (data == NULL || CFDataGetLength(data) < 8)
+        return 0;
+    const uint8_t *bytes = CFDataGetBytePtr(data);
+    size_t length = CFDataGetLength(data);
+    BOOL big = bytes[0] == 'M';
+    size_t at = 4, offset = 0;
+
+    for (NSUInteger i = 0; i <= index; i++) {
+        if (length < 4 || at > length - 4)
+            return 0;
+        uint32_t value = 0;
+        for (int b = 0; b < 4; b++)
+            value = value << 8 | bytes[at + (big ? b : 3 - b)];
+        offset = value;
+        if (offset == 0 || offset > length - 2)
+            return 0;
+        size_t entries = big ? bytes[offset] << 8 | bytes[offset + 1] : bytes[offset + 1] << 8 | bytes[offset];
+        at = offset + 2 + entries * 12;
+    }
+    return offset;
+}
 
 @implementation O2ImageSource_TIFF
 
@@ -88,7 +114,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     O2TIFFImageDirectory *directory = [entries objectAtIndex: index];
 
-    return (CFDictionaryRef)[[directory properties] copy];
+    NSMutableDictionary *properties = [NSMutableDictionary dictionaryWithDictionary: [directory properties]];
+
+    // The {TIFF}, {Exif} and {GPS} dictionaries of this image's directory
+    CFDataRef data = O2DataProviderCopyData(_provider);
+    size_t offset = directoryOffset(data, index);
+    if (offset != 0) {
+        O2EXIFDecoder *exif = [[O2EXIFDecoder alloc] initWithTIFFBytes: CFDataGetBytePtr(data)
+                                                                length: CFDataGetLength(data)
+                                                             ifdOffset: offset];
+        NSArray *keys = [NSArray arrayWithObjects: @"{TIFF}", @"{Exif}", @"{GPS}", nil];
+        for (NSUInteger i = 0; i < [keys count]; i++) {
+            id value = [[exif tags] objectForKey: [keys objectAtIndex: i]];
+            if (value != nil)
+                [properties setObject: value forKey: [keys objectAtIndex: i]];
+        }
+        [exif release];
+    }
+    if (data != NULL)
+        CFRelease(data);
+
+    return (CFDictionaryRef)[properties copy];
 }
 
 - (O2ImageRef) createImageAtIndex: (NSUInteger) index
