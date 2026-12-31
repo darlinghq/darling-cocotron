@@ -220,6 +220,7 @@ typedef enum {
     size_t _uiBackingWidth, _uiBackingHeight, _uiBackingRowBytes;
     CGRect _uiBackingDamage; // in backing pixels; CGRectNull while there is none
     BOOL _uiBackingPending, _uiBackingOpaque;
+    unsigned _uiBackingMarks; // counts what was marked, to tell a frame marked during a present
     struct CGSWaylandPresentBuffer _uiBuffers[2];
     struct wl_proxy *_uiFrameCallback;
     BOOL _uiReleasePollPending; // a look at the release points of the buffers is scheduled
