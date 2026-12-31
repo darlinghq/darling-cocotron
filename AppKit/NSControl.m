@@ -897,7 +897,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (NSSize) intrinsicContentSize {
-    NSSize size = [[self cell] cellSize];
+    NSCell *cell = [self cell];
+
+    if (cell == nil)
+        return [super intrinsicContentSize];
+
+    NSSize size = [cell cellSize];
     NSEdgeInsets insets = [self alignmentRectInsets];
 
     size.width = MAX(size.width - insets.left - insets.right, 0);
