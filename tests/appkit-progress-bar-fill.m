@@ -65,8 +65,7 @@ static int blueColumns(int width, double min, double max, double value) {
                 n++;
             }
         }
-        // The 8 pt capsule end has antialiased coverage ~0.89 at row 6 on column 1.
-        if (n > 0 && (b / n) * 255 > 150 && (r / n) < 0.5 && (a / n) > 0.5)
+        if (n > 0 && (b / n) * 255 > 150 && (r / n) < 0.5 && (a / n) > 0.9)
             blue++;
     }
     return blue;

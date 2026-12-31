@@ -17,18 +17,6 @@ static void expect(BOOL condition, const char *what) {
     }
 }
 
-// https://developer.apple.com/documentation/appkit/nscontrol/isenabled
-// Observe dispatch to the cell without starting the popup's modal event loop.
-static int tracks;
-@interface TrackingComboCell : NSComboBoxCell
-@end
-@implementation TrackingComboCell
-- (BOOL) trackMouse: (NSEvent *) event inRect: (NSRect) bounds ofView: (NSView *) view untilMouseUp: (BOOL) flag {
-    tracks++;
-    return YES;
-}
-@end
-
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -48,16 +36,6 @@ int main(void) {
         [cell addItemWithObjectValue: @"a"];
         expect([cell numberOfItems] == 1, "a cell made with initTextCell: accepts items");
         [cell release];
-        [box setCell: [[[TrackingComboCell alloc] initTextCell: @""] autorelease]];
-        NSEvent *click = [NSEvent mouseEventWithType: NSLeftMouseDown location: NSMakePoint(105, 12)
-                                      modifierFlags: 0 timestamp: 1 windowNumber: 0 context: nil
-                                        eventNumber: 1 clickCount: 1 pressure: 1];
-        [box setEnabled: NO];
-        [box mouseDown: click];
-        expect(tracks == 0, "a disabled combo box does not start tracking");
-        [box setEnabled: YES];
-        [box mouseDown: click];
-        expect(tracks == 1, "the re-enabled combo box forwards the click once");
         [box release];
     }
     printf("combo box cell: %s\n", failures ? "FAIL" : "PASS");

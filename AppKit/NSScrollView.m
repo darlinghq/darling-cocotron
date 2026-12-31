@@ -1872,11 +1872,13 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         break;
 
     case NSLineBorder:
-        [[self graphicsStyle] drawTextFieldBorderInRect: _bounds bezeledNotLine: NO];
+        [[NSColor blackColor] set];
+        NSFrameRect(_bounds);
         break;
 
     case NSBezelBorder:
-        [[self graphicsStyle] drawTextFieldOutlineInRect: _bounds];
+        [[self graphicsStyle] drawTextFieldOutlineInRect: _bounds
+                                                 enabled: YES];
         break;
 
     case NSGrooveBorder:

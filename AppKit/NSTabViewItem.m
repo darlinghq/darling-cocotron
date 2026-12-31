@@ -266,8 +266,21 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 
 // This is private Apple API, BGHUDAppKit uses it, override for custom color
 - _labelColor {
-    // macOS 27 draws the selected tab in translucent ink instead of accent blue, so labels keep controlTextColor.
-    return [NSColor controlTextColor];
+    // QUIRK: the selected tab of an active window is drawn on a blue segment, so its label is white.
+    // Evidence: black-box renders on macOS 10.14.4 (tier 2). Test: appkit-tabview-aqua.m
+    BOOL selected = [_tabView selectedTabViewItem] == self;
+    BOOL active = [[_tabView window] isKeyWindow];
+
+    if (selected && active)
+        return [NSColor whiteColor];
+    // QUIRK: under DarkAqua the labels are light on the translucent strip, and the label of the selected tab of an
+    // inactive window is dark on its light segment. Not documented. Evidence: black-box renders of NSTabView on
+    // macOS 10.14.4 (tier 2). Test: appkit-dark-segmented-tabs.m
+    if ([[[NSAppearance currentDrawingAppearance]
+            bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]]
+            isEqualToString: NSAppearanceNameDarkAqua])
+        return selected ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor colorWithCalibratedWhite: 1 alpha: 0.85];
+    return [NSColor blackColor];
 }
 
 - (NSDictionary *) labelAttributes {

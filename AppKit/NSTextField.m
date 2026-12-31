@@ -29,8 +29,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSStringDrawer.h>
-#import <AppKit/NSBezierPath.h>
-#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextStorage.h>
@@ -39,10 +37,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSLinkedOnOrAfter.h>
 #import <objc/runtime.h>
-
-@interface NSTextFieldCell (BezelGeometry)
-- (NSRect) _textFieldBezelRectForFrame: (NSRect) frame inView: (NSView *) control;
-@end
 
 @interface NSTextView (TypingAttributesPrivate)
 - (void) _updateTypingAttributes;
@@ -533,12 +527,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) drawFocusRingMask {
-    if ([_cell isBezeled] && [_cell isKindOfClass: [NSTextFieldCell class]]) {
-        NSRect bezel = [(NSTextFieldCell *)_cell _textFieldBezelRectForFrame: [self bounds] inView: self];
-        [[[self graphicsStyle] textFieldBezelPathInRect: bezel inset: 0] fill];
-    } else {
-        NSRectFill([self bounds]);
-    }
+    NSRectFill([self bounds]);
 }
 
 - (BOOL) becomeFirstResponder {

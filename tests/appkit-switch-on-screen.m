@@ -29,12 +29,6 @@ static int failures;
 }
 @end
 
-@interface SwitchWindow : NSWindow
-@end
-@implementation SwitchWindow
-- (BOOL)canBecomeKeyWindow { return YES; }
-@end
-
 static unsigned pixelAt(const char *grab, int x, int y)
 {
 	char command[1024];
@@ -90,16 +84,15 @@ int main(void)
 			printf("SKIP PIXEL_GRAB is not set\n");
 			return 0;
 		}
-		NSWindow *window = [[SwitchWindow alloc] initWithContentRect:NSMakeRect(100, 100, 120, 60)
-		                                                   styleMask:NSWindowStyleMaskBorderless
-		                                                     backing:NSBackingStoreBuffered
-		                                                       defer:NO];
+		NSWindow *window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 120, 60)
+		                                               styleMask:NSWindowStyleMaskBorderless
+		                                                 backing:NSBackingStoreBuffered
+		                                                   defer:NO];
 		[window setTitle:@TITLE];
 		[window setContentView:[[[GrayView alloc] initWithFrame:NSMakeRect(0, 0, 120, 60)] autorelease]];
 		NSSwitch *control = [[[NSSwitch alloc] initWithFrame:NSMakeRect(41, 19, 38, 22)] autorelease];
 		[[window contentView] addSubview:control];
-		[window makeKeyAndOrderFront:nil];
-		[NSApp activateIgnoringOtherApps:YES];
+		[window orderFront:nil];
 		settle(window);
 
 		// The track fills the 38 x 22 frame minus a point at the bottom: x 41...79, from the top y 19...40 (frame top is at y 19).

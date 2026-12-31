@@ -501,8 +501,10 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
         // Not documented. Evidence: black-box observation of the rendered picker on both versions (tier 2).
         // Test: tests/appkit-recessed-pulldown-aqua-controls.m (date picker bezel fill, section 3)
         NSColor *bg = (_drawsBackground && _backgroundColor != nil) ? _backgroundColor : [NSColor textBackgroundColor];
-        // GUESS: the text-style picker shares the macOS 27 text field bezel.
-        [[view graphicsStyle] drawTextFieldBezelInRect: bezel background: bg];
+        [bg setFill];
+        NSRectFill(bezel);
+        [[view graphicsStyle] drawTextFieldOutlineInRect: bezel
+                                                 enabled: [self isEnabled]];
 
         NSRect clipRect = NSInsetRect(bezel, 1, 1);
         if (NSWidth(clipRect) > 0 && NSHeight(clipRect) > 0) {

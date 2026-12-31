@@ -114,9 +114,6 @@ int main(void) {
         [dp setBackgroundColor:[NSColor colorWithCalibratedRed:1.0 green:0.0 blue:0.0 alpha:1.0]];
         [[win contentView] addSubview:dp];
         NSBitmapImageRep *dpRep = renderBitmap(dp);
-        // GUESS: a text-style date picker shares the macOS 27 field outline.
-        EXPECT([samplePoint(dpRep, dp, 0, 1) alphaComponent] < 0.02);
-        EXPECT(fabs([samplePoint(dpRep, dp, 60, 1) alphaComponent] * 255 - 38) <= 2);
         // Sample the right side of the date bezel (away from the digits and the stepper).
         NSColor *dpBg = samplePoint(dpRep, dp, 100, 12);
         EXPECT(dpBg != nil && [dpBg redComponent] > 0.8 && [dpBg greenComponent] < 0.2);
@@ -158,22 +155,6 @@ int main(void) {
         NSBitmapImageRep *svTransRep = renderBitmap(blueHost);
         NSColor *svTransPx = samplePoint(svTransRep, blueHost, 80, 35);
         EXPECT(svTransPx != nil && [svTransPx blueComponent] > 0.8 && [svTransPx redComponent] < 0.2);
-
-        // GUESS: scroll views keep square corners, with the same bezel ink
-        // as fields. A plain line uses secondary ink in either appearance.
-        for (int dark = 0; dark <= 1; dark++) {
-            [svTrans setAppearance:[NSAppearance appearanceNamed:dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
-            for (int line = 0; line <= 1; line++) {
-                [svTrans setBorderType:line ? NSLineBorder : NSBezelBorder];
-                NSBitmapImageRep *rep = renderBitmap(svTrans);
-                NSColor *edge = samplePoint(rep, svTrans, 70, 0);
-                int ink = line ? 128 : (dark ? 23 : 38);
-                EXPECT(fabs([edge alphaComponent] * 255 - ink) <= 2);
-                EXPECT(dark ? [edge redComponent] > 0.95 : [edge redComponent] < 0.05);
-                EXPECT(fabs([samplePoint(rep, svTrans, 0, 0) alphaComponent] * 255 - ink) <= 2);
-                EXPECT([samplePoint(rep, svTrans, 70, 1) alphaComponent] == 0);
-            }
-        }
 
         // 5. setShowsToolbarButton: does not throw and has no effect; the getter keeps answering NO (macOS 10.14.4 and 26.7.3).
         [win setShowsToolbarButton:YES];

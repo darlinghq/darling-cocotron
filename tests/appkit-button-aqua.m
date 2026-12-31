@@ -1,10 +1,11 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Check boxes and radio buttons look like the macOS 27 ones in both light and dark appearances: a flat
-// translucent ink box when off (black in light, white in dark), the accent colour with a white mark when
-// on or mixed (also in an inactive window), and translucent ink when disabled. Rounded push button checks
-// below continue to test the current rounded push button behaviour.
-// Expected values come from the public macOS 27.0.1 renders referenced in NSGraphicsStyle.m (NSButtonAqua).
+// Check boxes and radio buttons look like the Aqua ones of macOS 10.14 in the light appearance: a white box
+// with a gray outline when off, a blue box with a white mark when on or mixed in an active window, a
+// darker blue while pressed, and a white box with a dark mark in a window that is not active. Rounded push
+// buttons have a white bezel, and a blue one when default or pressed.
+// Expected values were sampled from renders of title-less buttons in 60x18 frames on Mac OS X 10.14.4
+// (black-box observation; QUIRK-tagged drawing in NSGraphicsStyle (NSButtonAqua)).
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -74,104 +75,21 @@ static BOOL near(int *c, int r, int g, int b, int tolerance) {
     return c[3] == 255 && abs(c[0] - r) <= tolerance && abs(c[1] - g) <= tolerance && abs(c[2] - b) <= tolerance;
 }
 
-// number of pixels in the row with at least minAlpha alpha
-static int inkCoverage(NSBitmapImageRep *rep, int y, int minAlpha) {
+// number of pixels in the row that are mostly opaque
+static int coverage(NSBitmapImageRep *rep, int y) {
     int n = 0, c[4];
     for (int x = 0; x < (int) [rep pixelsWide]; x++) {
         rgba(rep, x, y, c);
-        if (c[3] >= minAlpha)
+        if (c[3] >= 128)
             n++;
     }
     return n;
 }
 
-static void expectedToggleAccent(BOOL dark, CGFloat mixAmount, int *out) {
-    NSColor *rgb = [[NSColor controlAccentColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
-    CGFloat ink = dark ? 1.0 : 0.0;
-    out[0] = (int) lround(([rgb redComponent] + (ink - [rgb redComponent]) * mixAmount) * 255);
-    out[1] = (int) lround(([rgb greenComponent] + (ink - [rgb greenComponent]) * mixAmount) * 255);
-    out[2] = (int) lround(([rgb blueComponent] + (ink - [rgb blueComponent]) * mixAmount) * 255);
-    out[3] = 255;
-}
-
-// https://developer.apple.com/documentation/appkit/nsbutton/bezelcolor
-// A custom bezel changes the drawing, not just the property. Sample the fill away from the title.
-static NSBitmapImageRep *drawTinted(NSButton *button, int *fill) {
-    NSBitmapImageRep *rep = bitmapRepOnePixelPerPoint([button bounds]);
-    [button cacheDisplayInRect: [button bounds] toBitmapImageRep: rep];
-    rgba(rep, 16, 15, fill);
-    return rep;
-}
-
-static int contrastingPixels(NSBitmapImageRep *rep, BOOL lightText) {
-    int count = 0, c[4];
-    for (int y = 8; y < 22; y++)
-        for (int x = 25; x < 65; x++) {
-            rgba(rep, x, y, c);
-            if (c[3] > 240 && (lightText ? MIN(c[0], MIN(c[1], c[2])) > 200
-                                         : MAX(c[0], MAX(c[1], c[2])) < 55))
-                count++;
-        }
-    return count;
-}
-
-static void testRoundedBezelColor(void) {
-    NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 90, 32)];
-    [button setButtonType: NSButtonTypeMomentaryPushIn];
-    [button setBezelStyle: NSBezelStyleRounded];
-    [button setTitle: @"Test"];
-    [[window contentView] addSubview: button];
-    NSImage *glyph = [[NSImage alloc] initWithSize: NSMakeSize(12, 12)];
-    [glyph lockFocus];
-    [[NSColor redColor] setFill];
-    NSRectFill(NSMakeRect(0, 0, 12, 12));
-    [glyph unlockFocus];
-    [glyph setTemplate: YES];
-    int c[4], original[4];
-    for (int dark = 0; dark < 2; dark++) {
-        [button setAppearance: [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
-        drawTinted(button, original);
-        [button setBezelColor: [NSColor blueColor]];
-        NSBitmapImageRep *rep = drawTinted(button, c);
-        CHECK(near(c, 0, 0, 255, 3));
-        CHECK(contrastingPixels(rep, YES) > 8);
-        [button setBezelColor: [NSColor greenColor]];
-        [[button cell] setHighlighted: YES];
-        drawTinted(button, c);
-        CHECK(c[1] > 140 && c[1] > c[2] + 120 && (c[0] > 10 || c[1] < 245));
-        [[button cell] setHighlighted: NO];
-        [button setBezelColor: [NSColor blueColor]];
-        [button setEnabled: NO];
-        drawTinted(button, c);
-        CHECK(c[2] > 245 && c[0] < 10 && c[3] > 165 && c[3] < 185);
-        [button setEnabled: YES];
-        [button setBezelColor: [NSColor yellowColor]];
-        rep = drawTinted(button, c);
-        CHECK(near(c, 255, 255, 0, 3));
-        CHECK(contrastingPixels(rep, NO) > 8);
-        [button setImage: glyph];
-        [button setImagePosition: NSImageOnly];
-        rgba(drawTinted(button, c), 45, 15, c);
-        CHECK(near(c, 0, 0, 0, 3));
-        [button setBezelColor: [NSColor blueColor]];
-        rgba(drawTinted(button, c), 45, 15, c);
-        CHECK(near(c, 255, 255, 255, 3));
-        [button setImage: nil];
-        [button setImagePosition: NSNoImage];
-        [button setBezelColor: nil];
-        drawTinted(button, c);
-        for (int i = 0; i < 4; i++)
-            CHECK(c[i] == original[i]);
-    }
-    [button removeFromSuperview];
-}
-
-static NSBitmapImageRep *renderPushState(BOOL defaulted, BOOL pressed, BOOL enabled, BOOL on) {
+static NSBitmapImageRep *renderPush(BOOL defaulted, BOOL pressed, BOOL enabled) {
     NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 80, 32)];
     [[window contentView] addSubview: button];
     [button setBezelStyle: NSBezelStyleRounded];
-    [button setButtonType: on ? NSButtonTypePushOnPushOff : NSButtonTypeMomentaryPushIn];
-    [button setState: on ? NSControlStateValueOn : NSControlStateValueOff];
     [button setTitle: @"Button"];
     [button sizeToFit];
     [button setFrameSize: NSMakeSize(80, [button frame].size.height)];
@@ -188,21 +106,16 @@ static NSBitmapImageRep *renderPushState(BOOL defaulted, BOOL pressed, BOOL enab
     return rep;
 }
 
-static NSBitmapImageRep *renderPush(BOOL defaulted, BOOL pressed, BOOL enabled) {
-    return renderPushState(defaulted, pressed, enabled, NO);
-}
-
-// first and last row with alpha of at least 12 in the column
+// first row with alpha of at least 25 and last fully opaque row in the column
 static void pushRows(NSBitmapImageRep *rep, int x, int *top, int *bottom) {
     int c[4];
     *top = *bottom = -1;
     for (int y = 0; y < (int) [rep pixelsHigh]; y++) {
         rgba(rep, x, y, c);
-        if (c[3] >= 12) {
-            if (*top < 0)
-                *top = y;
+        if (c[3] >= 25 && *top < 0)
+            *top = y;
+        if (c[3] == 255)
             *bottom = y;
-        }
     }
 }
 
@@ -222,95 +135,53 @@ int main(void)
                                                          defer: NO];
         int c[4];
 
-        testRoundedBezelColor();
+        // check box, off: white inside, gray outline, 14 points wide
+        NSBitmapImageRep *rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOff, NO, YES);
+        CHECK([rep pixelsWide] == 60 && [rep pixelsHigh] == 18); // the 60 x 18 point button, one pixel per point
+        rgba(rep, 8, 9, c);
+        CHECK(near(c, 255, 255, 255, 4));
+        rgba(rep, 2, 9, c);
+        CHECK(near(c, 184, 184, 184, 14));
+        rgba(rep, 8, 2, c);
+        CHECK(near(c, 165, 165, 165, 14));
+        CHECK(coverage(rep, 9) == 14);
 
-        // Check boxes and radio buttons in both light and dark appearances (macOS 27 flat look).
-        for (int dark = 0; dark < 2; dark++) {
-            NSAppearance *appearance = [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-            int accent[4], pressedAccent[4];
-            expectedToggleAccent(dark, 0.024, accent);
-            expectedToggleAccent(dark, 0.2, pressedAccent);
-            [window setAppearance: appearance];
-            [inactiveWindow setAppearance: appearance];
+        // on: blue, white mark at the centre; the pressed box is a deeper blue
+        rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, NO, YES);
+        rgba(rep, 4, 4, c);
+        CHECK(near(c, 61, 130, 253, 12));
+        rgba(rep, 2, 9, c);
+        CHECK(c[3] == 255 && c[2] > 220 && c[0] < 90);
+        rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, YES, YES);
+        rgba(rep, 4, 4, c);
+        CHECK(near(c, 15, 98, 253, 14));
 
-            // check box, off: translucent ink (25/255), 14 points wide; pressed off uses stronger ink (50/255)
-            NSBitmapImageRep *rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOff, NO, YES);
-            CHECK([rep pixelsWide] == 60 && [rep pixelsHigh] == 18);
-            rgba(rep, 8, 9, c);
-            CHECK(c[3] >= 20 && c[3] <= 30 && (dark ? (c[0] >= 250 && c[1] >= 250 && c[2] >= 250) : (c[0] <= 5 && c[1] <= 5 && c[2] <= 5)));
-            rgba(rep, 2, 9, c);
-            CHECK(c[3] >= 20 && c[3] <= 30);
-            CHECK(inkCoverage(rep, 9, 15) == 14);
-            rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOff, YES, YES);
-            rgba(rep, 8, 9, c);
-            CHECK(c[3] >= 44 && c[3] <= 56 && (dark ? (c[0] >= 250 && c[1] >= 250 && c[2] >= 250) : (c[0] <= 5 && c[1] <= 5 && c[2] <= 5)));
+        // mixed: blue with a white bar
+        rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueMixed, NO, YES);
+        rgba(rep, 4, 4, c);
+        CHECK(near(c, 61, 130, 253, 12));
+        rgba(rep, 8, 9, c);
+        CHECK(c[0] > 200 && c[1] > 200 && c[2] > 220);
 
-            // on: accent mixed 2.4% toward ink, white checkmark; pressed shifts 20% toward ink
-            rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, NO, YES);
-            rgba(rep, 4, 4, c);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
-            int whiteMarks = 0;
-            for (int y = 4; y <= 14; y++)
-                for (int x = 4; x <= 12; x++) {
-                    rgba(rep, x, y, c);
-                    if (c[3] > 240 && c[0] > 220 && c[1] > 220 && c[2] > 220)
-                        whiteMarks++;
-                }
-            CHECK(whiteMarks >= 4);
-            rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, YES, YES);
-            rgba(rep, 4, 4, c);
-            CHECK(near(c, pressedAccent[0], pressedAccent[1], pressedAccent[2], 10));
+        // control sizes: 12 and 10 points
+        CHECK(coverage(render(NSButtonTypeSwitch, NSControlSizeSmall, NSControlStateValueOff, NO, YES), 9) == 12);
+        CHECK(coverage(render(NSButtonTypeSwitch, NSControlSizeMini, NSControlStateValueOff, NO, YES), 9) == 10);
 
-            // mixed: accent with a white bar
-            rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueMixed, NO, YES);
-            rgba(rep, 4, 4, c);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
-            rgba(rep, 8, 9, c);
-            CHECK(c[3] > 240 && c[0] > 220 && c[1] > 220 && c[2] > 220);
-
-            // control sizes: 12 and 10 points
-            CHECK(inkCoverage(render(NSButtonTypeSwitch, NSControlSizeSmall, NSControlStateValueOff, NO, YES), 9, 15) == 12);
-            CHECK(inkCoverage(render(NSButtonTypeSwitch, NSControlSizeMini, NSControlStateValueOff, NO, YES), 9, 15) == 10);
-
-            // radio button: 16 point circle (14/10 for small/mini), accent with white dot when on, ink 25 when off
-            rep = render(NSButtonTypeRadio, NSControlSizeRegular, NSControlStateValueOn, NO, YES);
-            rgba(rep, 4, 9, c);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
-            rgba(rep, 8, 9, c);
-            CHECK(near(c, 255, 255, 255, 12));
-            CHECK(inkCoverage(rep, 9, 128) == 16);
-            rep = render(NSButtonTypeRadio, NSControlSizeRegular, NSControlStateValueOff, NO, YES);
-            rgba(rep, 8, 9, c);
-            CHECK(c[3] >= 20 && c[3] <= 30 && (dark ? (c[0] >= 250 && c[1] >= 250 && c[2] >= 250) : (c[0] <= 5 && c[1] <= 5 && c[2] <= 5)));
-            CHECK(inkCoverage(rep, 9, 15) == 16);
-            CHECK(inkCoverage(render(NSButtonTypeRadio, NSControlSizeSmall, NSControlStateValueOff, NO, YES), 9, 15) == 14);
-            CHECK(inkCoverage(render(NSButtonTypeRadio, NSControlSizeMini, NSControlStateValueOff, NO, YES), 9, 15) == 10);
-
-            // disabled: off uses ink 13, on uses ink 18 beside the mark
-            rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOff, NO, NO);
-            rgba(rep, 8, 9, c);
-            CHECK(c[3] >= 9 && c[3] <= 17);
-            rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, NO, NO);
-            rgba(rep, 4, 4, c);
-            CHECK(c[3] >= 14 && c[3] <= 23);
-            int disabledMark = 0;
-            for (int y = 4; y <= 14; y++)
-                for (int x = 4; x <= 12; x++) {
-                    rgba(rep, x, y, c);
-                    if (c[3] >= 50)
-                        disabledMark++;
-                }
-            CHECK(disabledMark >= 4);
-
-            // macOS 27 keeps the accent colour on an on-state check box in an inactive window
-            gActive = NO;
-            rep = renderIn(inactiveWindow, NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, NO, YES);
-            rgba(rep, 4, 4, c);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
-            gActive = YES;
-        }
-        [window setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
-        [inactiveWindow setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
+        // radio button: a 16 point circle, blue with a white dot in the middle when on
+        rep = render(NSButtonTypeRadio, NSControlSizeRegular, NSControlStateValueOn, NO, YES);
+        rgba(rep, 4, 9, c);
+        CHECK(near(c, 61, 130, 253, 12));
+        rgba(rep, 8, 9, c);
+        CHECK(near(c, 255, 255, 255, 12));
+        CHECK(coverage(rep, 9) == 16);
+        rep = render(NSButtonTypeRadio, NSControlSizeRegular, NSControlStateValueOff, NO, YES);
+        rgba(rep, 8, 9, c);
+        CHECK(near(c, 255, 255, 255, 4));
+        rgba(rep, 8, 5, c);
+        CHECK(near(c, 255, 255, 255, 12));
+        CHECK(coverage(rep, 9) == 16);
+        CHECK(coverage(render(NSButtonTypeRadio, NSControlSizeSmall, NSControlStateValueOff, NO, YES), 9) == 14);
+        CHECK(coverage(render(NSButtonTypeRadio, NSControlSizeMini, NSControlStateValueOff, NO, YES), 9) == 10);
 
         // the title starts clear of the box: column 17 (the box ends at 15 or 16, the title and its ink start at 18 or later) are empty
         for (int radio = 0; radio < 2; radio++) {
@@ -336,6 +207,20 @@ int main(void)
                 }
             CHECK(firstInk >= 18 && firstInk <= 22);
         }
+
+        // disabled: the box is fainter than the enabled one
+        rep = render(NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOff, NO, NO);
+        rgba(rep, 2, 9, c);
+        CHECK(c[3] > 0 && c[3] < 200);
+
+        // a window that is not active draws the on state without blue
+        gActive = NO;
+        rep = renderIn(inactiveWindow, NSButtonTypeSwitch, NSControlSizeRegular, NSControlStateValueOn, NO, YES);
+        rgba(rep, 4, 4, c);
+        CHECK(near(c, 255, 255, 255, 12));
+        rgba(rep, 5, 9, c);
+        CHECK(c[0] < 110);
+        gActive = YES;
 
         // a button with the Return key equivalent becomes the window's default button on its own (observed on
         // Mac OS X 10.14.4 and macOS 26.7.3); one added to the window later does not take over, one given the key equivalent in the window does
@@ -367,80 +252,40 @@ int main(void)
             CHECK([second defaultButtonCell] == [late cell]);
         }
 
-        // rounded push button (macOS 27): flat translucent ink (20 normal, 50 pressed, 10 disabled),
-        // flat accent color when default in a key window or when toggled on (alpha ~176/255 when disabled),
-        // no outline and no shadow row.
-        for (int dark = 0; dark < 2; dark++) {
-            NSAppearance *appearance = [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua];
-            int ink = dark ? 255 : 0;
-            int accent[4];
-            expectedToggleAccent(dark, 0.0, accent);
-            [window setAppearance: appearance];
-            [inactiveWindow setAppearance: appearance];
-
-            int top, bottom;
-            NSBitmapImageRep *rep = renderPush(NO, NO, YES);
-            pushRows(rep, 10, &top, &bottom);
-            CHECK(top >= 0 && bottom - top >= 18 && bottom - top <= 22);
-            // Flat fill: edge row matches interior row (no outline or shadow row)
-            rgba(rep, 10, top + 5, c);
-            CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
-            rgba(rep, 10, top + 1, c);
-            CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
-
-            // Default button in key window: flat accent fill + white title contrast
-            rep = renderPush(YES, NO, YES);
-            pushRows(rep, 10, &top, &bottom);
-            rgba(rep, 10, top + 2, c);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
-            rgba(rep, 10, bottom - 2, c);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
-            int whiteTitle = 0;
-            for (int y = top + 2; y < bottom - 2; y++)
-                for (int x = 20; x < 60; x++) {
-                    rgba(rep, x, y, c);
-                    if (c[3] > 200 && c[0] > 220 && c[1] > 220 && c[2] > 220)
-                        whiteTitle++;
-                }
-            CHECK(whiteTitle >= 8);
-
-            // Pressed plain push button: translucent ink 50/255 (NOT blue)
-            rep = renderPush(NO, YES, YES);
-            pushRows(rep, 10, &top, &bottom);
-            rgba(rep, 10, top + 5, c);
-            CHECK(abs(c[0] - ink) <= 6 && abs(c[2] - ink) <= 6 && c[3] >= 42 && c[3] <= 58);
-
-            // Disabled plain push button: translucent ink 10/255
-            rep = renderPush(NO, NO, NO);
-            pushRows(rep, 10, &top, &bottom);
-            rgba(rep, 10, top + 5, c);
-            CHECK(abs(c[0] - ink) <= 10 && c[3] >= 5 && c[3] <= 16);
-
-            // On-state push button: accent fill; disabled on-state: accent at alpha ~176/255
-            rep = renderPushState(NO, NO, YES, YES);
-            pushRows(rep, 10, &top, &bottom);
-            rgba(rep, 10, top + 5, c);
-            if (!near(c, accent[0], accent[1], accent[2], 8))
-                fprintf(stderr, "  dark=%d on-push got (%d,%d,%d,%d) want (%d,%d,%d,255)\n", dark, c[0], c[1], c[2], c[3], accent[0], accent[1], accent[2]);
-            CHECK(near(c, accent[0], accent[1], accent[2], 8));
-            rep = renderPushState(NO, NO, NO, YES);
-            pushRows(rep, 10, &top, &bottom);
-            rgba(rep, 10, top + 5, c);
-            CHECK(c[3] >= 165 && c[3] <= 188 && abs(c[2] - accent[2]) <= 12);
-
-            // Default button in inactive window: plain translucent ink 20/255
-            gActive = NO;
-            NSWindow *saved = window;
-            window = inactiveWindow;
-            rep = renderPush(YES, NO, YES);
-            pushRows(rep, 10, &top, &bottom);
-            rgba(rep, 10, top + 5, c);
-            CHECK(abs(c[0] - ink) <= 5 && c[3] >= 14 && c[3] <= 26);
-            window = saved;
-            gActive = YES;
-        }
-        [window setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
-        [inactiveWindow setAppearance: [NSAppearance appearanceNamed: NSAppearanceNameAqua]];
+        // rounded push button: white bezel; blue gradient when default or pressed; fainter when disabled.
+        // Columns are sampled away from the title and from the rounded corners (the bezel starts 6 points in); rows are relative to the bezel's top and bottom edge.
+        int top, bottom;
+        rep = renderPush(NO, NO, YES);
+        pushRows(rep, 10, &top, &bottom);
+        CHECK(top >= 0 && bottom - top >= 17 && bottom - top <= 21);
+        rgba(rep, 10, top + 5, c);
+        CHECK(near(c, 255, 255, 255, 4));
+        rgba(rep, 10, top, c);
+        CHECK(c[3] > 0 && c[3] < 140 && c[0] < 40);
+        rep = renderPush(YES, NO, YES);
+        pushRows(rep, 16, &top, &bottom);
+        rgba(rep, 16, top + 1, c);
+        CHECK(near(c, 107, 161, 250, 28));
+        rgba(rep, 16, bottom - 1, c);
+        CHECK(near(c, 17, 100, 255, 28));
+        rep = renderPush(NO, YES, YES);
+        pushRows(rep, 16, &top, &bottom);
+        rgba(rep, 16, top + 1, c);
+        CHECK(near(c, 76, 139, 253, 28));
+        rgba(rep, 16, bottom - 1, c);
+        CHECK(near(c, 15, 88, 231, 28));
+        rep = renderPush(NO, NO, NO);
+        pushRows(rep, 10, &top, &bottom);
+        rgba(rep, 10, top + 8, c);
+        CHECK(c[3] > 90 && c[3] < 200);
+        // a default button is not blue in a window that is not active
+        gActive = NO;
+        window = inactiveWindow;
+        rep = renderPush(YES, NO, YES);
+        pushRows(rep, 10, &top, &bottom);
+        rgba(rep, 10, top + 5, c);
+        CHECK(near(c, 255, 255, 255, 4));
+        gActive = YES;
     }
     if (failures)
         return 1;

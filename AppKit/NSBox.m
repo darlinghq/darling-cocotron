@@ -155,7 +155,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // Evidence: black-box observation on macOS 10.14.4 (tier 2) of -[NSBox titleFont] and -titleRect.
     // Test: appkit-box-aqua.m
     [_titleCell setFont: [NSFont systemFontOfSize: 11]];
-    [_titleCell setTextColor: [NSColor controlTextColor]];
     NS_EXTRA(NSBox, self)->_borderType = NSGrooveBorder;
     NS_EXTRA(NSBox, self)->_titlePosition = NSAtTop;
     _contentViewMargins = NSMakeSize(5, 5);

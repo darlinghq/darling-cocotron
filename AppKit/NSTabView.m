@@ -694,20 +694,23 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     case NSRightTabsBezelBorder: {
         NSInteger i, count = [_items count];
         NSRect strip = [self _stripRect];
+        BOOL active = [[self window] isKeyWindow];
 
         [style drawTabViewBoxInRect: [self rectForBorder]];
         if (count > 0) {
             NSInteger selected = [_items indexOfObjectIdenticalTo: _selectedItem];
 
-            [style drawTabStripInRect: strip enabled: YES];
+            [style drawTabStripInRect: strip];
             if (selected != (NSInteger) NSNotFound)
-                [style drawSelectedTabInRect: [self rectForItemBorderAtIndex: selected] enabled: YES];
+                [style drawSelectedTabInRect: [self rectForItemBorderAtIndex: selected]
+                                   stripRect: strip
+                                      active: active];
             for (i = 1; i < count; i++) {
                 // no divider next to the selected tab
                 if (i == selected || i - 1 == selected)
                     continue;
                 NSRect tab = [self rectForItemBorderAtIndex: i];
-                [style drawTabDividerInRect: NSMakeRect(NSMinX(tab), NSMinY(tab), 1, tab.size.height)];
+                [style drawTabDividerInRect: NSMakeRect(NSMinX(tab), NSMinY(tab) + 1, 1, tab.size.height - 2)];
             }
             for (i = 0; i < count; i++)
                 [[_items objectAtIndex: i] drawLabel: _allowsTruncatedLabels

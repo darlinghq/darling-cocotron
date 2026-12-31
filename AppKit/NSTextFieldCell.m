@@ -20,7 +20,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
-#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
@@ -632,34 +631,53 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
     return frame;
 }
 
-- (NSRect) _textFieldBezelRectForFrame: (NSRect) frame inView: (NSView *) control {
-    return [self bezelStyle] == NSTextFieldRoundedBezel ? [self _aquaRoundedBezelRectForFrame: frame inView: control] : frame;
+- (void) _drawSquareBezelInRect: (NSRect) frame inView: (NSView *) control {
+    [[control graphicsStyle] drawTextFieldBorderInRect: frame bezeledNotLine: YES enabled: [self isEnabled]];
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
+    // What the background fills inside the border.
+    NSRect backRect = frame;
+
     _controlView = control;
 
     if ([self isBezeled]) {
-        NSRect bezel = [self _textFieldBezelRectForFrame: frame inView: control];
-        NSGraphicsStyle *style = [control graphicsStyle];
-        [style drawTextFieldBorderInRect: bezel bezeledNotLine: YES];
-        // Keep the one-point inner margin around a custom background. A
-        // rectangular second fill would cover the corners and, for search
-        // fields, extend beyond the centered bezel in a tall frame.
-        if ([self drawsBackground] && ![_backgroundColor isEqual: [NSColor textBackgroundColor]]) {
-            [(_backgroundColor ?: [NSColor controlColor]) setFill];
-            [[style textFieldBezelPathInRect: bezel inset: 2] fill];
+        switch ([self bezelStyle]) {
+        default:
+        case NSTextFieldSquareBezel:
+            [self _drawSquareBezelInRect: frame inView: control];
+            backRect = NSInsetRect(frame, 2, 2);
+            break;
+
+        case NSTextFieldRoundedBezel:
+            // QUIRK: the rounded bezel has a 4 point radius on macOS 10.14, not that of a capsule; see
+            // -drawRoundedTextFieldBezelInRect:radius:enabled:
+            [[control graphicsStyle] drawRoundedTextFieldBezelInRect: [self _aquaRoundedBezelRectForFrame: frame
+                                                                                                  inView: control]
+                                                              radius: 4
+                                                             enabled: [self isEnabled]];
+            break;
         }
+
     } else {
-        NSRect backRect;
         if ([self isBordered]) {
-            [[control graphicsStyle] drawTextFieldBorderInRect: frame bezeledNotLine: NO];
+            [[control graphicsStyle] drawTextFieldBorderInRect: frame
+                                                bezeledNotLine: NO
+                                                       enabled: [self isEnabled]];
             backRect = NSInsetRect(frame, 1, 1);
         } else {
             backRect = [self _valueRectForBounds: frame];
         }
-        if ([self drawsBackground] && !NSIsEmptyRect(backRect)) {
-            [(_backgroundColor ?: [NSColor controlColor]) setFill];
+    }
+
+    if ([self drawsBackground]) {
+        if (!([self isBezeled] &&
+              [self bezelStyle] == NSTextFieldRoundedBezel) &&
+            !NSIsEmptyRect(backRect)) {
+            NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor]
+                                                       : _backgroundColor;
+
+            [color setFill];
             NSRectFillUsingOperation(backRect, NSCompositeSourceOver);
         }
     }

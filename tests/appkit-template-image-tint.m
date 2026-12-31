@@ -87,8 +87,7 @@ static void test_quirk_template_image_colours(NSView *content) {
     b = button(content, tmpl, YES, NSTexturedRoundedBezelStyle, 1);
     p = sample(b, middle(b));
     print("textured, on", p);
-    // macOS 27 textured bezel is translucent ink 50 in light mode, so template glyph stays dark gray
-    CHECK(fabs(p.r - p.g) < 0.1 && fabs(p.g - p.b) < 0.1 && p.r < 0.6);
+    CHECK(p.r > 0.9 && p.g > 0.9 && p.b > 0.9);
     [b removeFromSuperview];
 
     NSBezelStyle styles[3] = {NSRoundedBezelStyle, NSRegularSquareBezelStyle, NSTexturedRoundedBezelStyle};

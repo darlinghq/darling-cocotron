@@ -196,13 +196,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
             if (indicator != nil && [cell respondsToSelector: @selector(sortIndicatorRectForBounds:)])
                 [[self graphicsStyle] drawTableViewHeaderIndicatorImage: indicator
-                                                                  inRect: [cell sortIndicatorRectForBounds: columnRect]
-                                                         templateOpacity: 0.5];
+                                                                  inRect: [cell sortIndicatorRectForBounds: columnRect]];
         }
         columnRect.origin.x += [column width] + spacing.width;
     }
 
-    // Right of the last column the bottom rule continues without a separator
+    // Right of the last column the header continues, with its lines but without a separator (macOS 10.14.4)
     if (NSMinX(columnRect) < NSMaxX(_bounds)) {
         columnRect.size.width = NSMaxX(_bounds) - NSMinX(columnRect);
         [[self graphicsStyle] drawTableViewCornerInRect: columnRect];

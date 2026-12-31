@@ -207,11 +207,6 @@ NSString *const NSComboBoxWillPopUpNotification =
 }
 
 - (void) mouseDown: (NSEvent *) event {
-    // The popup starts tracking before the inherited control handles the click.
-    // https://developer.apple.com/documentation/appkit/nscontrol/isenabled
-    if (![self isEnabled])
-        return;
-
     if (![[self cell] trackMouse: event
                           inRect: [self bounds]
                           ofView: self

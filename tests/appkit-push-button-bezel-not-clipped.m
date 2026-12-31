@@ -17,7 +17,7 @@ static BOOL inkRows(NSBitmapImageRep *rep, NSInteger *first, NSInteger *last) {
     for (NSInteger y = 0; y < [rep pixelsHigh]; y++)
         for (NSInteger x = 0; x < [rep pixelsWide]; x++) {
             NSColor *c = [[rep colorAtX:x y:y] colorUsingColorSpace:[NSColorSpace deviceRGBColorSpace]];
-            if ([c alphaComponent] > 0.05 && ([c redComponent] < 0.9 || [c greenComponent] < 0.9 || [c blueComponent] < 0.9)) {
+            if ([c alphaComponent] > 0.1 && ([c redComponent] < 0.9 || [c greenComponent] < 0.9 || [c blueComponent] < 0.9)) {
                 if (*first < 0) *first = y;
                 *last = y;
                 break;

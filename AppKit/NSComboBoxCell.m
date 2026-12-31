@@ -584,7 +584,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     [[controlView graphicsStyle]
             drawComboBoxButtonInRect: [self buttonRectForBounds: frame]
-                             enabled: [self isEnabled] && _buttonEnabled
+                             enabled: _buttonEnabled
                             bordered: _isButtonBordered
                              pressed: _buttonPressed];
 }

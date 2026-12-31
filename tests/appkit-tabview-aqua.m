@@ -54,14 +54,14 @@ static void rgba(NSBitmapImageRep *rep, int x, int y, int *c) {
     c[3] = lround([color alphaComponent] * 255);
 }
 
-// first and last coordinate of pixels with alpha >= threshold in a row (vertical == 0) or a column
-static void inkSpan(NSBitmapImageRep *rep, int fixed, int vertical, int threshold, int *first, int *last) {
+// first and last coordinate of fully opaque pixels in a row (vertical == 0) or a column
+static void opaqueSpan(NSBitmapImageRep *rep, int fixed, int vertical, int *first, int *last) {
     int n = vertical ? (int) [rep pixelsHigh] : (int) [rep pixelsWide];
     *first = *last = -1;
     for (int i = 0; i < n; i++) {
         int c[4];
         rgba(rep, vertical ? fixed : i, vertical ? i : fixed, c);
-        if (c[3] >= threshold) {
+        if (c[3] == 255) {
             if (*first < 0)
                 *first = i;
             *last = i;
@@ -93,70 +93,69 @@ int main(void)
                                                                 defer: NO];
         [window makeKeyAndOrderFront: nil];
         NSArray *labels = @[ @"Archive Formats", @"Extraction", @"Advanced" ];
-        for (int dark = 0; dark < 2; dark++) {
-            int ink = dark ? 255 : 0;
-            [window setAppearance: [NSAppearance appearanceNamed: dark ? NSAppearanceNameDarkAqua : NSAppearanceNameAqua]];
-            NSTabView *tabView = makeTabView(window, NSControlSizeRegular, labels, 0);
-            NSBitmapImageRep *rep = snapshot(tabView);
-            int c[4];
+        NSTabView *tabView = makeTabView(window, NSControlSizeRegular, labels, 0);
+        NSBitmapImageRep *rep = snapshot(tabView);
+        int c[4];
 
-            CHECK([rep pixelsWide] == 320 && [rep pixelsHigh] == 160);
+        CHECK([rep pixelsWide] == 320 && [rep pixelsHigh] == 160); // the 320 x 160 point view, one pixel per point
 
-            // Strip is centred and straddles the box's top edge (macOS 27 flat translucent ink 20/255, selected ~50/255)
-            // Full un-inset strip spans down to x=7 (vs x=8 with the old 0.5pt outline inset).
-            int first, last;
-            inkSpan(rep, 14, 0, 14, &first, &last);
-            CHECK(first >= 7 && first <= 17);
-            CHECK(abs(first - (319 - last)) <= 1);
-            inkSpan(rep, 160, 1, 14, &first, &last);
-            CHECK(abs(first - 7) <= 1 && abs(last - 25) <= 1);
-            CHECK(first < 16 && last > 16);
-            CHECK(NSEqualRects([tabView contentRect], NSMakeRect(10, 33, 300, 114)));
+        // the strip is centred and straddles the box's top edge (the view is flipped, y grows downward).
+        // Mojave: opaque from x 15 to 304 at the middle of the strip, from y 7 to 25 at x 160.
+        int first, last;
+        opaqueSpan(rep, 16, 0, &first, &last);
+        // (the width depends on the label font, so only the position range is pinned)
+        CHECK(first >= 8 && first <= 17);
+        CHECK(abs(first - (319 - last)) <= 1);
+        opaqueSpan(rep, 160, 1, &first, &last);
+        CHECK(abs(first - 7) <= 1 && abs(last - 25) <= 1);
+        CHECK(first < 16 && last > 16);
+        CHECK(NSEqualRects([tabView contentRect], NSMakeRect(10, 33, 300, 114)));
 
-            // Selected tab: neutral ink ~50/255 (no blue); unselected tab: strip ink 20/255
-            rgba(rep, 20, 8, c);
-            CHECK(abs(c[0] - ink) <= 8 && abs(c[2] - ink) <= 8 && c[3] >= 40 && c[3] <= 62);
-            rgba(rep, 20, 24, c);
-            CHECK(abs(c[0] - ink) <= 8 && abs(c[2] - ink) <= 8 && c[3] >= 40 && c[3] <= 62);
-            rgba(rep, 200, 9, c);
-            CHECK(abs(c[0] - ink) <= 6 && abs(c[2] - ink) <= 6 && c[3] >= 14 && c[3] <= 26);
+        // selected tab: blue, darker towards the bottom
+        rgba(rep, 20, 8, c);
+        CHECK(c[3] == 255 && c[2] > 220 && c[0] > 60 && c[0] < 160 && c[1] > 120);
+        rgba(rep, 20, 24, c);
+        CHECK(c[3] == 255 && c[2] > 220 && c[0] < 60 && c[1] < 130);
+        // an unselected tab is white
+        rgba(rep, 200, 9, c);
+        CHECK(c[0] > 245 && c[1] > 245 && c[2] > 245 && c[3] == 255);
+        // outside the box and the strip nothing is drawn; inside the box the tint is about 4% black
+        rgba(rep, 3, 100, c);
+        CHECK(c[3] == 0);
+        rgba(rep, 20, 100, c);
+        CHECK(c[3] >= 6 && c[3] <= 16 && c[0] < 20);
+        rgba(rep, 160, 4, c);
+        CHECK(c[3] == 0);
+        // the box spans 7 points from each side and stops 10 points above the bottom
+        rgba(rep, 6, 100, c);
+        CHECK(c[3] < 5);
+        rgba(rep, 7, 100, c);
+        CHECK(c[3] > 10);
+        rgba(rep, 160, 148, c);
+        CHECK(c[3] >= 6);
+        rgba(rep, 160, 155, c);
+        CHECK(c[3] == 0);
 
-            // Box tint is ink 8/255 (with 0.5pt ring of 10/255); outside box and strip nothing is drawn
-            rgba(rep, 3, 100, c);
-            CHECK(c[3] == 0);
-            rgba(rep, 20, 100, c);
-            CHECK(c[3] >= 5 && c[3] <= 14 && abs(c[0] - ink) <= 15);
-            rgba(rep, 160, 4, c);
-            CHECK(c[3] == 0);
-            rgba(rep, 6, 100, c);
-            CHECK(c[3] < 5);
-            rgba(rep, 7, 100, c);
-            CHECK(c[3] >= 5);
-            rgba(rep, 160, 148, c);
-            CHECK(c[3] >= 5);
-            rgba(rep, 160, 155, c);
-            CHECK(c[3] == 0);
+        // the selected tab is the one in the second position after selecting it: the first is white and
+        // the second blue (it starts at x 137 in Mojave)
+        [tabView selectTabViewItemAtIndex: 1];
+        rep = snapshot(tabView);
+        rgba(rep, 20, 9, c);
+        CHECK(c[0] > 245 && c[1] > 245 && c[2] > 245);
+        rgba(rep, 143, 9, c);
+        CHECK(c[2] > 220 && c[0] < 160);
+        [tabView removeFromSuperview];
 
-            // Selecting the second tab moves the ~50/255 ink to the middle tab
-            [tabView selectTabViewItemAtIndex: 1];
+        // control sizes: strip height and box top follow the size (view y of the strip's top edge)
+        static const struct { NSControlSize size; int top, bottom; } sizes[] = {
+            { NSControlSizeSmall, 5, 20 }, { NSControlSizeMini, 3, 15 }
+        };
+        for (int i = 0; i < 2; i++) {
+            tabView = makeTabView(window, sizes[i].size, @[ @"One", @"Two", @"Three" ], 0);
             rep = snapshot(tabView);
-            rgba(rep, 20, 9, c);
-            CHECK(abs(c[0] - ink) <= 6 && c[3] >= 14 && c[3] <= 26);
-            rgba(rep, 143, 9, c);
-            CHECK(abs(c[0] - ink) <= 8 && abs(c[2] - ink) <= 8 && c[3] >= 40 && c[3] <= 62);
+            opaqueSpan(rep, 160, 1, &first, &last);
+            CHECK(abs(first - sizes[i].top) <= 1 && abs(last - sizes[i].bottom) <= 1);
             [tabView removeFromSuperview];
-
-            // Control sizes: strip height and box top follow the size
-            static const struct { NSControlSize size; int top, bottom; } sizes[] = {
-                { NSControlSizeSmall, 5, 20 }, { NSControlSizeMini, 3, 15 }
-            };
-            for (int i = 0; i < 2; i++) {
-                tabView = makeTabView(window, sizes[i].size, @[ @"One", @"Two", @"Three" ], 0);
-                rep = snapshot(tabView);
-                inkSpan(rep, 160, 1, 14, &first, &last);
-                CHECK(abs(first - sizes[i].top) <= 1 && abs(last - sizes[i].bottom) <= 1);
-                [tabView removeFromSuperview];
-            }
         }
     }
     if (failures)
