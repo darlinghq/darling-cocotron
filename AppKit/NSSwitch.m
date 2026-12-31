@@ -1,14 +1,13 @@
 #import <AppKit/NSSwitch.h>
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSApplication.h>
-#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSEvent.h>
+#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSWindow.h>
 
-// The look of a regular switch (observed on macOS 26.7.3 for an application linked against the macOS 10.15 SDK, where it is 38 x 22
-// points): a 38 x 21 track, the accent color when on and 10 percent black when off, with a white knob 2 points smaller than the track
-// 1 point in from its end; everything at half opacity when disabled. The knob's shadow is not drawn.
+// A regular switch is 38 x 22 points (observed on macOS 26.7.3 for an application linked against the macOS 10.15 SDK) and has a
+// 38 x 21 track. How it looks is up to -[NSGraphicsStyle drawSwitchInRect:on:enabled:active:flipped:].
 static const CGFloat NSSwitchWidth = 38, NSSwitchTrackHeight = 21, NSSwitchIntrinsicHeight = 22;
 
 @implementation NSSwitch
@@ -40,18 +39,11 @@ static const CGFloat NSSwitchWidth = 38, NSSwitchTrackHeight = 21, NSSwitchIntri
 }
 
 - (void) drawRect: (NSRect) rect {
-    NSRect track = [self _trackRect];
-    BOOL on = _state != NSControlStateValueOff;
-    CGFloat alpha = [self isEnabled] ? 1 : 0.5;
-    NSColor *fill = on ? [[NSColor controlAccentColor] colorUsingColorSpaceName: NSCalibratedRGBColorSpace]
-                       : [NSColor colorWithCalibratedWhite: 0 alpha: 0.1];
-    [[fill colorWithAlphaComponent: [fill alphaComponent] * alpha] setFill];
-    [[NSBezierPath bezierPathWithRoundedRect: track xRadius: NSHeight(track) / 2 yRadius: NSHeight(track) / 2] fill];
-
-    CGFloat knobSize = NSHeight(track) - 2;
-    CGFloat knobX = on ? NSMaxX(track) - 1 - knobSize : NSMinX(track) + 1;
-    [[NSColor colorWithCalibratedWhite: 1 alpha: alpha] setFill];
-    [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(knobX, track.origin.y + 1, knobSize, knobSize)] fill];
+    [[self graphicsStyle] drawSwitchInRect: [self _trackRect]
+                                        on: _state != NSControlStateValueOff
+                                   enabled: [self isEnabled]
+                                    active: [self window] == nil || [[self window] isKeyWindow]
+                                   flipped: [self isFlipped]];
 }
 
 - (void) _toggle {
