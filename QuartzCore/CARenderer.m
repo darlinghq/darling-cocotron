@@ -17,7 +17,6 @@
 #import "CADynamicProperties.h"
 #import "CAPathSegments.h"
 #import "CABackdropLayer.h"
-#import "CAFilter.h"
 #import <QuartzCore/CAMediaTimingFunction.h>
 #import <QuartzCore/CARenderer.h>
 #import <QuartzCore/CATransformLayer.h>
@@ -79,6 +78,47 @@ void CATexImage2DCGImage(CGImageRef image);
 
 static IMP defaultDrawLayerContentsIMP = NULL;
 static IMP defaultDrawLayerContentsFlippedIMP = NULL;
+
+typedef struct {
+    GLuint texture;
+    GLint width, height;
+} CARendererBackdropTexture;
+
+@interface CARendererBackdropEntry : NSObject {
+@public
+    CARendererBackdropTexture image;
+    CGRect capture, filterRect, bounds;
+    GLdouble matrix[16];
+    CGFloat sigma;
+    uint64_t frame;
+    NSUInteger prefixCount;
+    BOOL valid;
+}
+@end
+
+@implementation CARendererBackdropEntry
+@end
+
+typedef struct {
+    uint32_t identity;
+    unsigned long stamp;
+    CGFloat radius;
+    CGRect extent;
+} CARendererBackdropInput;
+
+typedef struct CARendererBackdropCache {
+    CGLContextObj context;
+    NSMutableDictionary *entries;
+    NSMutableData *inputs;
+    CARendererBackdropTexture scratch[3];
+    CARendererBackdropTexture filter[3];
+    GLuint framebuffer, blurProgram, reduceProgram, paintProgram, mergeProgram;
+    GLint viewport[4], destination;
+    GLdouble projection[16];
+    NSUInteger inputCount;
+    CGRect damage;
+    BOOL changed, uncacheable, attempted, paintAttempted, clearsToTransparent;
+} CARendererBackdropCache;
 
 @interface CARendererShadowCacheEntry : NSObject {
 @public
@@ -381,11 +421,43 @@ enum { kOffscreenPoolSize = 8 };
     [self _releaseShadowCacheContextIfUnused];
 }
 
+- (void) _clearBackdropCache {
+    CARendererBackdropCache *cache = NS_EXTRA(CARenderer, self)->_backdropCache;
+    if (cache == NULL)
+        return;
+
+    [self _deleteOffscreens];
+    [self _releaseShadowCacheContextIfUnused];
+    CGLContextObj previous = CGLGetCurrentContext();
+    if (previous == cache->context || CGLSetCurrentContext(cache->context) == kCGLNoError) {
+        for (CARendererBackdropEntry *entry in [cache->entries objectEnumerator])
+            glDeleteTextures(1, &entry->image.texture);
+        for (int i = 0; i < 3; i++) {
+            glDeleteTextures(1, &cache->scratch[i].texture);
+            glDeleteTextures(1, &cache->filter[i].texture);
+        }
+        glDeleteFramebuffers(1, &cache->framebuffer);
+        glDeleteProgram(cache->blurProgram);
+        glDeleteProgram(cache->reduceProgram);
+        glDeleteProgram(cache->paintProgram);
+        glDeleteProgram(cache->mergeProgram);
+        if (previous != cache->context)
+            CGLSetCurrentContext(previous);
+    }
+    CGLReleaseContext(cache->context);
+    [cache->entries release];
+    [cache->inputs release];
+    free(cache);
+    NS_EXTRA(CARenderer, self)->_backdropCache = NULL;
+}
+
 - (CGRect) bounds {
     return NS_EXTRA(CARenderer, self)->_bounds;
 }
 
 - (void) setBounds: (CGRect) value {
+    if (!CGSizeEqualToSize(value.size, NS_EXTRA(CARenderer, self)->_bounds.size))
+        [self _clearBackdropCache];
     NS_EXTRA(CARenderer, self)->_bounds = value;
 }
 
@@ -397,6 +469,7 @@ enum { kOffscreenPoolSize = 8 };
     if (layer == NS_EXTRA(CARenderer, self)->_rootLayer)
         return;
     [self _clearShadowCache];
+    [self _clearBackdropCache];
     [layer retain];
     CAReplaceObject((id *) &NS_EXTRA(CARenderer, self)->_rootLayer, layer);
 }
@@ -424,6 +497,7 @@ enum { kOffscreenPoolSize = 8 };
 }
 
 - (void) dealloc {
+    [self _clearBackdropCache];
     [self _clearShadowCache];
     [NS_EXTRA(CARenderer, self)->_shadowCache release];
     // The backdrop texture goes with the GL context, which may not be current here.
@@ -472,6 +546,7 @@ enum { kOffscreenPoolSize = 8 };
 
 - initWithCGLContext: (void *) cglContext options: (NSDictionary *) options {
     if (NS_EXTRA(CARenderer, self)->_shadowCache != nil) {
+        [self _clearBackdropCache];
         [self _clearShadowCache];
         [NS_EXTRA(CARenderer, self)->_shadowCache release];
         [NS_EXTRA(CARenderer, self)->_rootLayer release];
@@ -583,6 +658,7 @@ static void startAnimationsInLayer(CALayer *layer, CFTimeInterval parentTime) {
     NS_EXTRA(CARenderer, self)->_inFrame = YES;
 
     NS_EXTRA(CARenderer, self)->_updateBounds = CGRectNull;
+    NS_EXTRA(CARenderer, self)->_externalDamage = NO;
     NS_EXTRA(CARenderer, self)->_updateComputed = NO;
     // Only a program that asks for the update region pays for comparing the frames
     if (NS_EXTRA(CARenderer, self)->_tracksUpdates)
@@ -1849,6 +1925,33 @@ static GLint interpolationFromName(NSString *name) {
         return GL_LINEAR;
 }
 
+typedef struct {
+    CALayer *layer;
+    CGRect bounds;
+    CGFloat radius;
+    BOOL rounded;
+} CARendererBackdropGeometry;
+
+static BOOL backdropFillsSuperlayer(CALayer *layer) {
+    return [layer isKindOfClass: [CABackdropLayer class]] &&
+           [(CABackdropLayer *) layer darlingFillsSuperlayerBounds];
+}
+
+static BOOL backdropReplacesBackground(CALayer *layer) {
+    for (CALayer *child in layer.sublayers) {
+        if (!child.hidden && [child isKindOfClass: [CABackdropLayer class]] &&
+            [(CABackdropLayer *) child _darlingReplacesSuperlayerBackground])
+            return YES;
+    }
+    return NO;
+}
+
+static void fitBackdrop(CGRect parentBounds, CGPoint anchor, CGRect *bounds, CGPoint *position) {
+    bounds->size = parentBounds.size;
+    position->x = parentBounds.origin.x + anchor.x * bounds->size.width;
+    position->y = parentBounds.origin.y + anchor.y * bounds->size.height;
+}
+
 // Column-major 4x4 matrix helpers mirroring OpenGL modelview state on the CPU
 // so clean/empty layers issue zero glGetDoublev or redundant glLoadMatrixd calls.
 typedef struct {
@@ -1860,6 +1963,13 @@ typedef struct {
     CALayer *silhouette;
     // Whether it is drawn as the input of its filters instead: without them, its clip and its mask.
     BOOL isFilterInput;
+    CARendererBackdropCache *backdrop;
+    struct CARendererOffscreen *group;
+    GLint backdropDestination;
+    BOOL backdropReadable;
+    CALayer *windowFilterInput;
+    const GLdouble *windowFilterMatrix;
+    const CARendererBackdropGeometry *parentGeometry;
 } CARendererFrameState;
 
 static void mat4Identity(GLdouble *m) {
@@ -2922,29 +3032,35 @@ static const char kRoundedClipVertexShader[] =
         "    gl_Position = ftransform();\n"
         "}\n";
 
+#define CA_ROUNDED_COVERAGE \
+        "uniform vec2 layerSize;\n" \
+        "uniform float extent;\n" \
+        "uniform float exponent;\n" \
+        "uniform float pixelsPerUnit;\n" \
+        "uniform vec4 rounded;\n" \
+        "varying vec2 layerPosition;\n" \
+        "float cornerCoverage() {\n" \
+        "    vec2 edge = min(layerPosition, layerSize - layerPosition);\n" \
+        "    bool right = layerPosition.x > layerSize.x * 0.5;\n" \
+        "    bool top = layerPosition.y > layerSize.y * 0.5;\n" \
+        "    float corner = top ? (right ? rounded.w : rounded.z)\n" \
+        "                       : (right ? rounded.y : rounded.x);\n" \
+        "    float coverage = 1.0;\n" \
+        "    if (corner > 0.5 && edge.x < extent && edge.y < extent) {\n" \
+        "        vec2 u = max((vec2(extent) - edge) / extent, vec2(0.0));\n" \
+        "        float f = pow(pow(u.x, exponent) + pow(u.y, exponent), 1.0 / exponent);\n" \
+        "        coverage = clamp(0.5 - (f - 1.0) * extent * pixelsPerUnit, 0.0, 1.0);\n" \
+        "    }\n" \
+        "    return coverage;\n" \
+        "}\n"
+
 static const char kRoundedClipFragmentShader[] =
         "#version 120\n"
         "uniform sampler2D content;\n"
         "uniform vec2 inverseTextureSize;\n"
-        "uniform vec2 layerSize;\n"
-        "uniform float extent;\n"
-        "uniform float exponent;\n"
-        "uniform float pixelsPerUnit;\n"
-        "uniform vec4 rounded;\n" // bottom left, bottom right, top left, top right
-        "varying vec2 layerPosition;\n"
+        CA_ROUNDED_COVERAGE
         "void main() {\n"
-        "    vec2 edge = min(layerPosition, layerSize - layerPosition);\n"
-        "    bool right = layerPosition.x > layerSize.x * 0.5;\n"
-        "    bool top = layerPosition.y > layerSize.y * 0.5;\n"
-        "    float corner = top ? (right ? rounded.w : rounded.z)\n"
-        "                       : (right ? rounded.y : rounded.x);\n"
-        "    float coverage = 1.0;\n"
-        "    if (corner > 0.5 && edge.x < extent && edge.y < extent) {\n"
-        "        vec2 u = max((vec2(extent) - edge) / extent, vec2(0.0));\n"
-        "        float f = pow(pow(u.x, exponent) + pow(u.y, exponent), 1.0 / exponent);\n"
-        "        coverage = clamp(0.5 - (f - 1.0) * extent * pixelsPerUnit, 0.0, 1.0);\n"
-        "    }\n"
-        "    gl_FragColor = texture2D(content, gl_FragCoord.xy * inverseTextureSize) * coverage;\n"
+        "    gl_FragColor = texture2D(content, gl_FragCoord.xy * inverseTextureSize) * cornerCoverage();\n"
         "}\n";
 
 static GLuint compileShader(GLenum type, const char *source) {
@@ -2983,10 +3099,12 @@ static GLuint linkShaders(const char *vertexSource, const char *fragmentSource) 
     return program;
 }
 
-typedef struct {
+typedef struct CARendererOffscreen {
     GLuint texture, framebuffer;
     GLint drawFramebuffer, readFramebuffer;
     GLint width, height;
+    struct CARendererOffscreen *parent;
+    BOOL backdropPass;
 } CARendererOffscreen;
 
 // Window pixels per unit of the given modelview coordinates.
@@ -3081,10 +3199,11 @@ static CGFloat pixelsPerUnit(const GLdouble *m, const CARendererFrameState *fram
 - (BOOL) _beginOffscreen: (CARendererOffscreen *) pass clip: (const CARendererClip *) clip
                      box: (const GLdouble *) minMax {
     GLint viewport[4];
+    pass->backdropPass = NO;
     glGetIntegerv(GL_VIEWPORT, viewport);
     pass->width = viewport[0] + viewport[2];
     pass->height = viewport[1] + viewport[3];
-    if (pass->width <= 0 || pass->height <= 0 || [self _roundedClipProgram] == 0)
+    if (pass->width <= 0 || pass->height <= 0)
         return NO;
 
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &pass->drawFramebuffer);
@@ -3121,6 +3240,35 @@ static CGFloat pixelsPerUnit(const GLdouble *m, const CARendererFrameState *fram
             glDisable(GL_SCISSOR_TEST);
     }
     return YES;
+}
+
+// A sampled group must be clear outside the clip too: its texture may have
+// been used before, and the next blur can reach beyond the current clip.
+- (BOOL) _beginBackdropGroup: (CARendererOffscreen *) pass frame: (CARendererFrameState *) frame
+                         clip: (const CARendererClip *) clip box: (const GLdouble *) box {
+    if (frame->backdrop == NULL)
+        return [self _beginOffscreen: pass clip: clip box: box];
+    CARendererClip whole = *clip;
+    whole.scissor = NO;
+    glPushAttrib(GL_COLOR_BUFFER_BIT);
+    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    BOOL made = [self _beginOffscreen: pass clip: &whole box: NULL];
+    glPopAttrib();
+    if (!made)
+        return NO;
+    if (clip->scissor) {
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(clip->box[0], clip->box[1], clip->box[2], clip->box[3]);
+    }
+    pass->backdropPass = YES;
+    pass->parent = frame->group;
+    frame->group = pass;
+    return YES;
+}
+
+static void endBackdropGroup(const CARendererOffscreen *pass, CARendererFrameState *frame) {
+    if (frame->group == pass)
+        frame->group = pass->parent;
 }
 
 // Returns to the previous drawing destination and draws the texture over
@@ -3177,25 +3325,32 @@ static const char kBackdropVertexShader[] =
         "varying vec2 uv;\n"
         "void main() { gl_Position = gl_Vertex; uv = gl_MultiTexCoord0.xy; }\n";
 
+#define CA_GAUSSIAN_SHADER(loop) \
+        "#version 120\n" \
+        "uniform sampler2D backdrop;\n" \
+        "uniform vec2 pixelStep;\n" \
+        "uniform float sigma;\n" \
+        "uniform int samples;\n" \
+        "varying vec2 uv;\n" \
+        "void main() {\n" \
+        "    vec4 sum = texture2D(backdrop, uv);\n" \
+        "    float total = 1.0;\n" \
+        loop \
+        "        float distance = float(i) / sigma;\n" \
+        "        float weight = exp(-0.5 * distance * distance);\n" \
+        "        vec2 shift = pixelStep * float(i);\n" \
+        "        sum += weight * (texture2D(backdrop, uv - shift) + texture2D(backdrop, uv + shift));\n" \
+        "        total += 2.0 * weight;\n" \
+        "    }\n" \
+        "    gl_FragColor = sum / total;\n" \
+        "}\n"
+
 static const char kBackdropFragmentShader[] =
-        "#version 120\n"
-        "uniform sampler2D backdrop;\n"
-        "uniform vec2 pixelStep;\n"
-        "uniform float sigma;\n"
-        "uniform int samples;\n"
-        "varying vec2 uv;\n"
-        "void main() {\n"
-        "    vec4 sum = texture2D(backdrop, uv);\n"
-        "    float total = 1.0;\n"
-        "    for (int i = 1; i <= samples; ++i) {\n"
-        "        float distance = float(i) / sigma;\n"
-        "        float weight = exp(-0.5 * distance * distance);\n"
-        "        vec2 shift = pixelStep * float(i);\n"
-        "        sum += weight * (texture2D(backdrop, uv - shift) + texture2D(backdrop, uv + shift));\n"
-        "        total += 2.0 * weight;\n"
-        "    }\n"
-        "    gl_FragColor = sum / total;\n"
-        "}\n";
+        CA_GAUSSIAN_SHADER("    for (int i = 1; i <= 24; ++i) {\n"
+                           "        if (i > samples) break;\n");
+
+static const char kShadowBlurFragmentShader[] =
+        CA_GAUSSIAN_SHADER("    for (int i = 1; i <= samples; ++i) {\n");
 
 static const char kMaskVertexShader[] =
         "#version 120\n"
@@ -3205,7 +3360,8 @@ static const char kMaskFragmentShader[] =
         "#version 120\n"
         "uniform sampler2D content;\n"
         "uniform vec2 inverseTextureSize;\n"
-        "void main() { gl_FragColor = texture2D(content, gl_FragCoord.xy * inverseTextureSize); }\n";
+        "uniform float opacity;\n"
+        "void main() { gl_FragColor = texture2D(content, gl_FragCoord.xy * inverseTextureSize) * (opacity == 0.0 ? 1.0 : opacity); }\n";
 
 - (GLuint) _maskProgram {
     if (NS_EXTRA(CARenderer, self)->_maskProgram == 0 && !NS_EXTRA(CARenderer, self)->_maskUnavailable) {
@@ -3218,8 +3374,10 @@ static const char kMaskFragmentShader[] =
 
 // Returns to the previous drawing destination and draws the whole texture over it, pixel by pixel. Clip
 // planes have already cut what is in the texture; the scissor box still applies.
-- (void) _drawOffscreen: (CARendererOffscreen *) pass sourceFactor: (GLenum) source
-     destinationFactor: (GLenum) destination clip: (const CARendererClip *) clip {
+static void drawBackdropQuad(CGRect position, CGRect coordinates);
+
+- (void) _compositeOffscreen: (CARendererOffscreen *) pass sourceFactor: (GLenum) source
+          destinationFactor: (GLenum) destination opacity: (CGFloat) opacity clip: (const CARendererClip *) clip {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, pass->drawFramebuffer);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, pass->readFramebuffer);
 
@@ -3230,6 +3388,16 @@ static const char kMaskFragmentShader[] =
     glActiveTexture(GL_TEXTURE0);
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
     glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT);
+    if (pass->backdropPass) {
+        glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+        glEnable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glBlendEquation(GL_FUNC_ADD);
+        if (program != 0) {
+            glUseProgram(program);
+            glUniform1f(glGetUniformLocation(program, "opacity"), opacity == 1 ? 0 : opacity);
+        }
+    }
     for (GLint i = 0; i < clip->planes; i++)
         glDisable(GL_CLIP_PLANE0 + i);
     // A transparent pixel of a mask has to reach the destination.
@@ -3238,63 +3406,58 @@ static const char kMaskFragmentShader[] =
 
     glUseProgram(program);
     glBindTexture(GL_TEXTURE_2D, pass->texture);
-    glUniform1i(glGetUniformLocation(program, "content"), 0);
-    glUniform2f(glGetUniformLocation(program, "inverseTextureSize"), 1.0f / pass->width, 1.0f / pass->height);
-    static const GLfloat vertices[4 * 2] = {-1, -1, 1, -1, -1, 1, 1, 1};
-    glVertexPointer(2, GL_FLOAT, 0, vertices);
-    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    if (program != 0) {
+        glUniform1i(glGetUniformLocation(program, "content"), 0);
+        glUniform2f(glGetUniformLocation(program, "inverseTextureSize"), 1.0f / pass->width, 1.0f / pass->height);
+        static const GLfloat vertices[] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        glVertexPointer(2, GL_FLOAT, 0, vertices);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    } else {
+        GLint viewport[4], mode;
+        glGetIntegerv(GL_VIEWPORT, viewport);
+        glGetIntegerv(GL_MATRIX_MODE, &mode);
+        glPushAttrib(GL_TEXTURE_BIT | GL_CURRENT_BIT);
+        glEnable(GL_TEXTURE_2D);
+        glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_MODULATE);
+        glColor4f(opacity, opacity, opacity, opacity);
+        glClientActiveTexture(GL_TEXTURE0);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        glMatrixMode(GL_TEXTURE);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(GL_PROJECTION);
+        glPushMatrix();
+        glLoadIdentity();
+        glMatrixMode(GL_MODELVIEW);
+        glPushMatrix();
+        glLoadIdentity();
+        CGRect uv = CGRectMake((CGFloat) viewport[0] / pass->width, (CGFloat) viewport[1] / pass->height,
+                               (CGFloat) viewport[2] / pass->width, (CGFloat) viewport[3] / pass->height);
+        drawBackdropQuad(CGRectMake(-1, -1, 2, 2), uv);
+        glPopMatrix();
+        glMatrixMode(GL_PROJECTION);
+        glPopMatrix();
+        glMatrixMode(GL_TEXTURE);
+        glPopMatrix();
+        glMatrixMode(mode);
+        glPopAttrib();
+    }
 
+    if (pass->backdropPass) {
+        if (program != 0 && opacity != 1)
+            glUniform1f(glGetUniformLocation(program, "opacity"), 0);
+        glPopClientAttrib();
+    }
     glUseProgram(previousProgram);
     glPopAttrib();
     glBindTexture(GL_TEXTURE_2D, previousTexture);
     glActiveTexture(previousUnit);
+}
+
+- (void) _drawOffscreen: (CARendererOffscreen *) pass sourceFactor: (GLenum) source
+     destinationFactor: (GLenum) destination opacity: (CGFloat) opacity clip: (const CARendererClip *) clip {
+    [self _compositeOffscreen: pass sourceFactor: source destinationFactor: destination opacity: opacity clip: clip];
     [self _keepOffscreen: pass];
-}
-
-static CGFloat backdropBlurRadius(CALayer *layer) {
-    for (id object in layer.backgroundFilters) {
-        if (![object isKindOfClass: [CAFilter class]])
-            continue;
-        CAFilter *filter = object;
-        if (![filter isEnabled] || ![filter.type isEqualToString: kCAFilterGaussianBlur])
-            continue;
-        id radius = [filter valueForKey: kCAFilterInputRadius];
-        if ([radius isKindOfClass: [NSNumber class]])
-            return [radius doubleValue];
-    }
-    return 0;
-}
-
-// The first backdrop path supports rectangles aligned with the drawable.
-// Restrict the capture to this application framebuffer and draw the result
-// only where the layer intersects the inherited clip.
-static CGRect backdropRectangle(CGSize size, const GLint viewport[4],
-                                 const CARendererClip *clip) {
-    GLdouble model[16], projection[16], origin[2], right[2], top[2], corner[2];
-    glGetDoublev(GL_MODELVIEW_MATRIX, model);
-    glGetDoublev(GL_PROJECTION_MATRIX, projection);
-    if (!windowPoint(model, projection, viewport, 0, 0, origin) ||
-        !windowPoint(model, projection, viewport, size.width, 0, right) ||
-        !windowPoint(model, projection, viewport, 0, size.height, top) ||
-        !windowPoint(model, projection, viewport, size.width, size.height, corner))
-        return CGRectZero;
-
-    const GLdouble tolerance = 1.0 / 64;
-    if (!(fabs(right[1] - origin[1]) < tolerance &&
-          fabs(top[0] - origin[0]) < tolerance &&
-          fabs(corner[0] - right[0]) < tolerance &&
-          fabs(corner[1] - top[1]) < tolerance))
-        return CGRectZero;
-
-    CGRect rect = CGRectMake(fmin(origin[0], right[0]), fmin(origin[1], top[1]),
-                             fabs(right[0] - origin[0]), fabs(top[1] - origin[1]));
-    if (CGRectIsEmpty(rect))
-        return CGRectZero;
-    CGRect drawable = CGRectMake(viewport[0], viewport[1], viewport[2], viewport[3]);
-    rect = CGRectIntersection(CGRectIntegral(rect), drawable);
-    if (clip->scissor)
-        rect = CGRectIntersection(rect, CGRectMake(clip->box[0], clip->box[1], clip->box[2], clip->box[3]));
-    return rect;
 }
 
 static void drawBackdropQuad(CGRect position, CGRect coordinates) {
@@ -3320,90 +3483,238 @@ static void configureBackdropTexture(GLuint texture) {
 - (GLuint) _backdropBlurProgram {
     if (NS_EXTRA(CARenderer, self)->_backdropBlurProgram == 0 &&
         !NS_EXTRA(CARenderer, self)->_backdropBlurUnavailable) {
-        GLuint program = linkShaders(kBackdropVertexShader, kBackdropFragmentShader);
+        GLuint program = linkShaders(kBackdropVertexShader, kShadowBlurFragmentShader);
         NS_EXTRA(CARenderer, self)->_backdropBlurProgram = program;
         NS_EXTRA(CARenderer, self)->_backdropBlurUnavailable = program == 0;
     }
     return NS_EXTRA(CARenderer, self)->_backdropBlurProgram;
 }
 
-- (void) _blurBackdropOfLayer: (CALayer *) layer
-                         bounds: (CGRect) bounds
-                        opacity: (CGFloat) opacity
-                           clip: (const CARendererClip *) clip
-                         matrix: (const GLdouble *) matrix
-                          frame: (CARendererFrameState *) frame {
-    CGFloat radius = backdropBlurRadius(layer);
-    if (!(radius > 0) || !isfinite(radius) || clip->planes != 0 ||
-        layer.mask != nil || layer.cornerRadius > 0)
-        return;
+static const char kBackdropReduceFragmentShader[] =
+        "#version 120\n"
+        "uniform sampler2D backdrop;\n"
+        "uniform vec2 pixelStep;\n"
+        "uniform vec2 offset;\n"
+        "uniform int pairs;\n"
+        "uniform float factor;\n"
+        "void main() {\n"
+        "    vec2 corner = floor(gl_FragCoord.xy) * factor + offset;\n"
+        "    vec4 sum = vec4(0.0);\n"
+        "    for (int y = 0; y < 4; ++y) {\n"
+        "        if (y >= pairs) break;\n"
+        "        for (int x = 0; x < 4; ++x) {\n"
+        "            if (x >= pairs) break;\n"
+        "            vec2 at = corner + vec2(float(x), float(y)) * 2.0 + vec2(1.0);\n"
+        "            sum += texture2D(backdrop, at * pixelStep);\n"
+        "        }\n"
+        "    }\n"
+        "    gl_FragColor = sum / float(pairs * pairs);\n"
+        "}\n";
 
-    GLint drawFramebuffer, readFramebuffer, viewport[4];
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &drawFramebuffer);
-    // Offscreen groups start transparent and cannot provide their parents'
-    // already-composited scenes. Leave them to their ordinary layer drawing.
-    if (drawFramebuffer != NS_EXTRA(CARenderer, self)->_backdropDestination)
-        return;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &readFramebuffer);
-    glGetIntegerv(GL_VIEWPORT, viewport);
-    // backdropRectangle() reads the GL modelview matrix, which drawing loads lazily.
-    ensureModelviewLoaded(frame, matrix);
-    CGRect target = backdropRectangle(bounds.size, viewport, clip);
-    if (CGRectIsEmpty(target))
-        return;
+static const char kBackdropMergeFragmentShader[] =
+        "#version 120\n"
+        "uniform sampler2D backdrop;\n"
+        "uniform vec2 origin;\n"
+        "uniform vec2 pixelStep;\n"
+        "void main() {\n"
+        "    gl_FragColor = texture2D(backdrop, (gl_FragCoord.xy + origin) * pixelStep);\n"
+        "}\n";
 
-    CGFloat sigma = radius * pixelsPerUnit(matrix, frame);
-    if (!(sigma > 0) || !isfinite(sigma))
+static const char kBackdropPaintFragmentShader[] =
+        "#version 120\n"
+        "uniform sampler2D backdrop;\n"
+        "uniform vec2 origin;\n"
+        "uniform vec2 pixelStep;\n"
+        "uniform bool sampled;\n"
+        "uniform vec4 tint;\n"
+        "uniform float opacity;\n"
+        CA_ROUNDED_COVERAGE
+        "void main() {\n"
+        "    vec4 color = tint;\n"
+        "    if (sampled)\n"
+        "        color += texture2D(backdrop, (gl_FragCoord.xy - origin) * pixelStep) * (1.0 - tint.a);\n"
+        "    gl_FragColor = color * (opacity * cornerCoverage());\n"
+        "}\n";
+
+static BOOL treeHasBackdrop(CALayer *layer) {
+    if (layer.hidden)
+        return NO;
+    if ([layer isKindOfClass: [CABackdropLayer class]])
+        return YES;
+    for (CALayer *child in layer.sublayers)
+        if (treeHasBackdrop(child))
+            return YES;
+    return layer.mask != nil && layer.mask != layer && treeHasBackdrop(layer.mask);
+}
+
+static unsigned long changeStampOfTree(CALayer *layer, BOOL sublayers);
+static BOOL treeAnimates(CALayer *layer, CFTimeInterval parentTime, double rate, CFTimeInterval frameTime);
+
+// Compare the same change stamps as damage tracking, in actual drawing order.
+// A plain color leaf has a provable extent, including both sides of a move.
+static void recordBackdropInput(CARendererFrameState *frame, CALayer *layer, CGRect bounds,
+                                const GLdouble *matrix, BOOL animating) {
+    CARendererBackdropCache *cache = frame->backdrop;
+    NSUInteger offset = cache->inputCount++ * sizeof(CARendererBackdropInput);
+    CARendererBackdropInput input = {[layer _shadowIdentity], changeStampOfTree(layer, layer.shadowOpacity > 0),
+                                     [layer isKindOfClass: [CABackdropLayer class]] ? [(CABackdropLayer *) layer _darlingBlurRadius] : 0,
+                                     CGRectInfinite};
+    GLdouble box[4];
+    if ([layer class] == [CALayer class] && layer.sublayers.count == 0 && layer.mask == nil &&
+        layer.shadowOpacity == 0 && layer.contents == nil && layer.filters.count == 0 &&
+        computeBoundsWindowBox(matrix, frame, bounds.size.width, bounds.size.height, box, NULL))
+        input.extent = CGRectIntegral(CGRectInset(CGRectMake(box[0], box[1], box[2] - box[0], box[3] - box[1]), -1, -1));
+
+    if (offset >= [cache->inputs length])
+        [cache->inputs increaseLengthBy: sizeof(input)];
+    CARendererBackdropInput *old = (CARendererBackdropInput *) ((char *) [cache->inputs mutableBytes] + offset);
+    if (old->identity != input.identity)
+        cache->changed = YES;
+    else if (old->stamp != input.stamp || old->radius != input.radius || !CGRectEqualToRect(old->extent, input.extent)) {
+        if (CGRectIsInfinite(old->extent) || CGRectIsInfinite(input.extent))
+            cache->changed = YES;
+        else
+            cache->damage = CGRectUnion(cache->damage, CGRectUnion(old->extent, input.extent));
+    }
+    *old = input;
+    // A renderer cannot prove the contents of an external surface or a mutable
+    // filter from the layer's stamp alone.
+    cache->uncacheable |= animating || CALayerWantsEveryFrame(layer) || layer.filters.count != 0 ||
+                          [layer isKindOfClass: [CALayerHost class]] ||
+                          [layer methodForSelector: @selector(_drawLayerContents:opacity:)] != defaultDrawLayerContentsIMP ||
+                          [layer methodForSelector: @selector(_drawLayerContents:opacity:flipped:)] !=
+                                  defaultDrawLayerContentsFlippedIMP;
+}
+
+- (CARendererBackdropCache *) _beginBackdropFrame: (CARendererFrameState *) frame {
+    CGLContextObj context = CGLGetCurrentContext();
+    if (context == NULL)
+        return NULL;
+    GLint destination;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &destination);
+    CARendererBackdropCache *cache = NS_EXTRA(CARenderer, self)->_backdropCache;
+    if (cache != NULL && cache->context != context) {
+        [self _clearShadowCache];
+        NS_EXTRA(CARenderer, self)->_roundedClipProgram = 0;
+        NS_EXTRA(CARenderer, self)->_roundedClipUnavailable = NO;
+        NS_EXTRA(CARenderer, self)->_backdropBlurProgram = 0;
+        NS_EXTRA(CARenderer, self)->_backdropBlurUnavailable = NO;
+        NS_EXTRA(CARenderer, self)->_maskProgram = 0;
+        NS_EXTRA(CARenderer, self)->_maskUnavailable = NO;
+        NS_EXTRA(CARenderer, self)->_filterProgram = 0;
+        NS_EXTRA(CARenderer, self)->_filterUnavailable = NO;
+        NS_EXTRA(CARenderer, self)->_backdropTexture = 0;
+    }
+    if (cache != NULL && (cache->context != context ||
+                          memcmp(cache->viewport, frame->viewport, sizeof(cache->viewport)) != 0)) {
+        [self _clearBackdropCache];
+        cache = NULL;
+    }
+    if (cache == NULL) {
+        cache = calloc(1, sizeof(*cache));
+        if (cache == NULL)
+            return NULL;
+        cache->context = CGLRetainContext(context);
+        cache->entries = [[NSMutableDictionary alloc] init];
+        cache->inputs = [[NSMutableData alloc] init];
+        memcpy(cache->viewport, frame->viewport, sizeof(cache->viewport));
+        NS_EXTRA(CARenderer, self)->_backdropCache = cache;
+    }
+    cache->inputCount = 0;
+    cache->damage = CGRectNull;
+    BOOL transparent = NS_EXTRA(CARenderer, self)->_clearsToTransparent;
+    cache->changed = destination != cache->destination || transparent != cache->clearsToTransparent ||
+                     memcmp(cache->projection, frame->projection, sizeof(cache->projection)) != 0;
+    cache->clearsToTransparent = transparent;
+    GLboolean channels[4];
+    glGetBooleanv(GL_COLOR_WRITEMASK, channels);
+    cache->uncacheable = NS_EXTRA(CARenderer, self)->_backdropImage != NULL ||
+                         NS_EXTRA(CARenderer, self)->_externalDamage || glIsEnabled(GL_STENCIL_TEST) ||
+                         !channels[0] || !channels[1] || !channels[2] || !channels[3];
+    cache->destination = destination;
+    memcpy(cache->projection, frame->projection, sizeof(cache->projection));
+    return cache;
+}
+
+static BOOL sizeBackdropTexture(CARendererBackdropTexture *image, GLint width, GLint height, GLenum format) {
+    if (image->texture == 0) {
+        glGenTextures(1, &image->texture);
+        configureBackdropTexture(image->texture);
+    } else {
+        glBindTexture(GL_TEXTURE_2D, image->texture);
+    }
+    if (image->width != width || image->height != height) {
+        glTexImage2D(GL_TEXTURE_2D, 0, format, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+        GLint actualWidth, actualHeight;
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &actualWidth);
+        glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &actualHeight);
+        image->width = actualWidth;
+        image->height = actualHeight;
+        if (actualWidth != width || actualHeight != height)
+            return NO;
+    }
+    return YES;
+}
+
+static BOOL bindBackdropTarget(CARendererBackdropTexture *image, GLint width, GLint height) {
+    if (!sizeBackdropTexture(image, width, height, GL_RGBA8))
+        return NO;
+    glFramebufferTexture2D(GL_DRAW_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, image->texture, 0);
+    return glCheckFramebufferStatus(GL_DRAW_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+}
+
+static void mergeBackdropGroups(const CARendererOffscreen *group, GLuint program, CGRect capture) {
+    if (group == NULL)
         return;
-    // Bound the cost of the full-resolution passes for oversized radii.
-    sigma = fmin(sigma, 64.0);
-    GLint samples = (GLint) ceil(fmin(3 * sigma, MAX(viewport[2], viewport[3])));
-    CGRect drawable = CGRectMake(viewport[0], viewport[1], viewport[2], viewport[3]);
-    CGRect capture = CGRectIntersection(CGRectInset(target, -samples, -samples), drawable);
+    mergeBackdropGroups(group->parent, program, capture);
+    glUseProgram(program);
+    glUniform2f(glGetUniformLocation(program, "origin"), capture.origin.x, capture.origin.y);
+    glUniform2f(glGetUniformLocation(program, "pixelStep"), 1.0f / group->width, 1.0f / group->height);
+    glBindTexture(GL_TEXTURE_2D, group->texture);
+    drawBackdropQuad(CGRectMake(-1, -1, 2, 2), CGRectMake(0, 0, 1, 1));
+}
+
+// Rebuild the scene at this point in painter's order. Each group contributes
+// its unattenuated pixels, over the earlier groups and the window.
+static BOOL captureBackdrop(CARendererBackdropEntry *entry, int factor,
+                            CARendererFrameState *frame, const CARendererClip *clip) {
+    CARendererBackdropCache *cache = frame->backdrop;
+    CGRect capture = entry->capture;
     GLint width = capture.size.width, height = capture.size.height;
-    GLint maximumTextureSize;
-    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximumTextureSize);
-    if (width <= 0 || height <= 0 || width > maximumTextureSize || height > maximumTextureSize)
-        return;
+    GLint limit;
+    glGetIntegerv(GL_MAX_TEXTURE_SIZE, &limit);
+    if (width > limit || height > limit)
+        return NO;
+    GLuint blur = cache->blurProgram;
+    if (blur == 0 || cache->paintProgram == 0 || (factor > 1 && cache->reduceProgram == 0) ||
+        (frame->group != NULL && cache->mergeProgram == 0))
+        return NO;
 
-    GLuint program = [self _backdropBlurProgram];
-    if (program == 0)
-        return;
-
-    GLint previousProgram, previousUnit, previousTexture;
-    GLboolean colorMask[4], stencil = glIsEnabled(GL_STENCIL_TEST);
-    glGetBooleanv(GL_COLOR_WRITEMASK, colorMask);
-    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
-    glGetIntegerv(GL_ACTIVE_TEXTURE, &previousUnit);
+    GLint draw, read, program, unit, texture;
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &draw);
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
     glActiveTexture(GL_TEXTURE0);
-    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
     glPushAttrib(GL_ENABLE_BIT | GL_SCISSOR_BIT | GL_VIEWPORT_BIT | GL_COLOR_BUFFER_BIT);
     glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
 
-    GLuint textures[2] = {0, 0}, framebuffer = 0;
-    glGenTextures(2, textures);
-    configureBackdropTexture(textures[0]);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, drawFramebuffer);
-    glCopyTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLint) capture.origin.x, (GLint) capture.origin.y,
-                     width, height, 0);
-    GLint copiedWidth = 0;
-    glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &copiedWidth);
-    if (copiedWidth != width)
+    if (cache->framebuffer == 0)
+        glGenFramebuffers(1, &cache->framebuffer);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, cache->framebuffer);
+    CARendererBackdropTexture *source = &cache->scratch[0];
+    CGRect quad = CGRectMake(-1, -1, 2, 2), uv = CGRectMake(0, 0, 1, 1);
+    BOOL made = NO;
+    if (!bindBackdropTarget(source, width, height))
         goto restore;
 
-    configureBackdropTexture(textures[1]);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
-    glGenFramebuffers(1, &framebuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, framebuffer);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, textures[1], 0);
-    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, frame->backdropDestination);
+    GLint readBuffer;
+    glGetIntegerv(GL_READ_BUFFER, &readBuffer);
+    if (readBuffer == GL_NONE || glCheckFramebufferStatus(GL_READ_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         goto restore;
-
-    glUseProgram(program);
-    glUniform1i(glGetUniformLocation(program, "backdrop"), 0);
-    glUniform1f(glGetUniformLocation(program, "sigma"), sigma);
-    glUniform1i(glGetUniformLocation(program, "samples"), samples);
-    GLint step = glGetUniformLocation(program, "pixelStep");
+    glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, capture.origin.x, capture.origin.y, width, height);
     glClientActiveTexture(GL_TEXTURE0);
     glEnableClientState(GL_VERTEX_ARRAY);
     glEnableClientState(GL_TEXTURE_COORD_ARRAY);
@@ -3411,45 +3722,209 @@ static void configureBackdropTexture(GLuint texture) {
     glDisable(GL_SCISSOR_TEST);
     glDisable(GL_STENCIL_TEST);
     glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
     glDisable(GL_BLEND);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    for (GLint i = 0; i < clip->planes; i++)
+        glDisable(GL_CLIP_PLANE0 + i);
 
+    if (frame->group != NULL) {
+        glViewport(0, 0, width, height);
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        mergeBackdropGroups(frame->group, cache->mergeProgram, capture);
+        glDisable(GL_BLEND);
+    }
+
+    width = ((GLint) entry->filterRect.size.width + factor - 1) / factor;
+    height = ((GLint) entry->filterRect.size.height + factor - 1) / factor;
     glViewport(0, 0, width, height);
-    glBindTexture(GL_TEXTURE_2D, textures[0]);
-    glUniform2f(step, 1.0f / width, 0);
-    drawBackdropQuad(CGRectMake(-1, -1, 2, 2), CGRectMake(0, 0, 1, 1));
+    if (factor > 1) {
+        if (!bindBackdropTarget(&cache->scratch[1], width, height))
+            goto restore;
+        glUseProgram(cache->reduceProgram);
+        glUniform1i(glGetUniformLocation(cache->reduceProgram, "pairs"), factor / 2);
+        glUniform1f(glGetUniformLocation(cache->reduceProgram, "factor"), factor);
+        glUniform2f(glGetUniformLocation(cache->reduceProgram, "offset"),
+                    entry->filterRect.origin.x - capture.origin.x, entry->filterRect.origin.y - capture.origin.y);
+        glUniform2f(glGetUniformLocation(cache->reduceProgram, "pixelStep"),
+                    1.0f / source->width, 1.0f / source->height);
+        glBindTexture(GL_TEXTURE_2D, source->texture);
+        drawBackdropQuad(quad, uv);
+        source = &cache->scratch[1];
+    }
 
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer);
-    glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
-    glColorMask(colorMask[0], colorMask[1], colorMask[2], colorMask[3]);
-    if (stencil)
-        glEnable(GL_STENCIL_TEST);
-    glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendColor(0, 0, 0, opacity);
-    glBlendFunc(GL_CONSTANT_ALPHA, GL_ONE_MINUS_CONSTANT_ALPHA);
-    glBindTexture(GL_TEXTURE_2D, textures[1]);
-    glUniform2f(step, 0, 1.0f / height);
-    CGRect positions = CGRectMake(2 * (target.origin.x - viewport[0]) / viewport[2] - 1,
-                                  2 * (target.origin.y - viewport[1]) / viewport[3] - 1,
-                                  2 * target.size.width / viewport[2], 2 * target.size.height / viewport[3]);
-    CGRect coordinates = CGRectMake((target.origin.x - capture.origin.x) / width,
-                                    (target.origin.y - capture.origin.y) / height,
-                                    target.size.width / width, target.size.height / height);
-    drawBackdropQuad(positions, coordinates);
+    glUseProgram(blur);
+    glUniform1i(glGetUniformLocation(blur, "backdrop"), 0);
+    // Box reduction and linear enlargement contribute to the variance.
+    CGFloat sigma = sqrt(entry->sigma * entry->sigma - (factor * factor - 1) / 4.0) / factor;
+    glUniform1f(glGetUniformLocation(blur, "sigma"), sigma);
+    glUniform1i(glGetUniformLocation(blur, "samples"), ceil(3 * sigma));
+    GLint step = glGetUniformLocation(blur, "pixelStep");
+    for (int pass = 0; pass < 2; pass++) {
+        CARendererBackdropTexture *target = pass == 0 ? &cache->scratch[2] : &entry->image;
+        if (!bindBackdropTarget(target, width, height))
+            goto restore;
+        glUniform2f(step, pass == 0 ? 1.0f / width : 0, pass == 0 ? 0 : 1.0f / height);
+        glBindTexture(GL_TEXTURE_2D, source->texture);
+        drawBackdropQuad(quad, uv);
+        source = target;
+    }
+    made = YES;
 
 restore:
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, drawFramebuffer);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, readFramebuffer);
-    glUseProgram(previousProgram);
-    glBindTexture(GL_TEXTURE_2D, previousTexture);
-    glActiveTexture(previousUnit);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, draw);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+    glUseProgram(program);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glActiveTexture(unit);
     glPopClientAttrib();
     glPopAttrib();
-    if (framebuffer != 0)
-        glDeleteFramebuffers(1, &framebuffer);
-    glDeleteTextures(2, textures);
+    return made;
+}
+
+static int backdropReduction(CGFloat sigma) {
+    // Leave at least two texels of deviation after the variance adjustment.
+    return sigma >= 16.5 ? 8 : sigma >= 8.25 ? 4 : sigma >= 4.1 ? 2 : 1;
+}
+
+// Continue the drawable's edge pixels before box filtering. Otherwise a
+// reduced corner averages away the edge on both axes at once.
+static CGRect backdropFilterRect(CGRect capture, CGRect drawable, CGFloat sigma, int factor) {
+    if (factor == 1)
+        return capture;
+    CGFloat padding = ceil((3 * sigma + factor) / factor) * factor;
+    CGFloat left = CGRectGetMinX(capture) == CGRectGetMinX(drawable) ? padding : 0;
+    CGFloat right = CGRectGetMaxX(capture) == CGRectGetMaxX(drawable) ? padding : 0;
+    CGFloat bottom = CGRectGetMinY(capture) == CGRectGetMinY(drawable) ? padding : 0;
+    CGFloat top = CGRectGetMaxY(capture) == CGRectGetMaxY(drawable) ? padding : 0;
+    return CGRectMake(capture.origin.x - left, capture.origin.y - bottom,
+                      capture.size.width + left + right, capture.size.height + bottom + top);
+}
+
+static GLuint backdropPaintProgram(CARendererBackdropCache *cache) {
+    if (!cache->paintAttempted) {
+        cache->paintAttempted = YES;
+        cache->paintProgram = linkShaders(kRoundedClipVertexShader, kBackdropPaintFragmentShader);
+    }
+    return cache->paintProgram;
+}
+
+- (CARendererBackdropEntry *) _prepareBackdrop: (CALayer *) layer bounds: (CGRect) bounds
+                                          radius: (CGFloat) radius matrix: (const GLdouble *) matrix
+                                           frame: (CARendererFrameState *) frame clip: (const CARendererClip *) clip {
+    CARendererBackdropCache *cache = frame->backdrop;
+    if (cache == NULL || !(bounds.size.width > 0 && bounds.size.height > 0))
+        return nil;
+    if (!frame->backdropReadable) {
+        cache->changed = YES;
+        return nil;
+    }
+
+    GLdouble box[4];
+    if (!computeBoundsWindowBox(matrix, frame, bounds.size.width, bounds.size.height, box, NULL) ||
+        !windowBoxIntersectsClip(box, clip, frame->viewport))
+        return nil;
+    if (!cache->attempted) {
+        cache->blurProgram = linkShaders(kBackdropVertexShader, kBackdropFragmentShader);
+        backdropPaintProgram(cache);
+        cache->reduceProgram = linkShaders(kBackdropVertexShader, kBackdropReduceFragmentShader);
+        cache->mergeProgram = linkShaders(kBackdropVertexShader, kBackdropMergeFragmentShader);
+        cache->attempted = YES;
+    }
+
+    CGFloat sigma = fmin(radius * pixelsPerUnit(matrix, frame), 64);
+    if (!(sigma > 0))
+        return nil;
+    int factor = backdropReduction(sigma);
+    CGFloat padding = ceil(3 * sigma) + 2 * factor;
+    CGRect drawable = CGRectMake(frame->viewport[0], frame->viewport[1], frame->viewport[2], frame->viewport[3]);
+    CGFloat x = drawable.origin.x, y = drawable.origin.y;
+    CGFloat left = x + floor((box[0] - x - padding) / factor) * factor;
+    CGFloat bottom = y + floor((box[1] - y - padding) / factor) * factor;
+    CGFloat right = x + ceil((box[2] - x + padding) / factor) * factor;
+    CGFloat top = y + ceil((box[3] - y + padding) / factor) * factor;
+    CGRect capture = CGRectIntersection(drawable, CGRectMake(left, bottom, right - left, top - bottom));
+    if (CGRectIsEmpty(capture))
+        return nil;
+
+    NSNumber *key = [NSNumber numberWithUnsignedInt: [layer _shadowIdentity]];
+    CARendererBackdropEntry *entry = [cache->entries objectForKey: key];
+    if (entry == nil) {
+        entry = [[[CARendererBackdropEntry alloc] init] autorelease];
+        [cache->entries setObject: entry forKey: key];
+    }
+    uint64_t now = NS_EXTRA(CARenderer, self)->_shadowCacheFrame;
+    BOOL reusable = !cache->changed && !cache->uncacheable && entry->valid && entry->frame + 1 == now &&
+                    entry->prefixCount == cache->inputCount && !CGRectIntersectsRect(cache->damage, capture) &&
+                    entry->sigma == sigma && CGRectEqualToRect(entry->bounds, bounds) &&
+                    CGRectEqualToRect(entry->capture, capture) && memcmp(entry->matrix, matrix, sizeof(entry->matrix)) == 0;
+    entry->frame = now;
+    entry->prefixCount = cache->inputCount;
+    if (!reusable) {
+        entry->capture = capture;
+        entry->filterRect = backdropFilterRect(capture, drawable, sigma, factor);
+        entry->bounds = bounds;
+        entry->sigma = sigma;
+        memcpy(entry->matrix, matrix, sizeof(entry->matrix));
+        entry->valid = captureBackdrop(entry, factor, frame, clip);
+        // Later backdrops may sample this one.
+        cache->changed = YES;
+    }
+    BOOL made = entry->valid;
+    entry->valid &= !cache->uncacheable;
+    return made ? entry : nil;
+}
+
+- (void) _paintBackdrop: (CARendererBackdropEntry *) entry layer: (CALayer *) layer
+                   tint: (CGColorRef) tint cornerRadius: (CGFloat) radius bounds: (CGRect) bounds
+                opacity: (CGFloat) opacity matrix: (const GLdouble *) matrix frame: (CARendererFrameState *) frame {
+    GLuint shader = frame->backdrop->paintProgram;
+    GLint previousProgram, unit, previousTexture;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previousProgram);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+    glActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &previousTexture);
+    glPushAttrib(GL_CURRENT_BIT | GL_COLOR_BUFFER_BIT);
+    glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+
+    GLfloat color[4] = {0, 0, 0, 0};
+    if (setPremultipliedColor(tint, 1))
+        glGetFloatv(GL_CURRENT_COLOR, color);
+    glUseProgram(shader);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glUniform1i(glGetUniformLocation(shader, "sampled"), entry != nil);
+    if (entry != nil) {
+        glBindTexture(GL_TEXTURE_2D, entry->image.texture);
+        glUniform2f(glGetUniformLocation(shader, "origin"), entry->filterRect.origin.x, entry->filterRect.origin.y);
+        int factor = backdropReduction(entry->sigma);
+        glUniform2f(glGetUniformLocation(shader, "pixelStep"), 1.0f / (factor * entry->image.width),
+                    1.0f / (factor * entry->image.height));
+    }
+    glUniform4fv(glGetUniformLocation(shader, "tint"), 1, color);
+    glUniform1f(glGetUniformLocation(shader, "opacity"), opacity);
+
+    BOOL continuous = hasContinuousCorners(layer);
+    CACornerMask corners = layer.maskedCorners;
+    glUniform2f(glGetUniformLocation(shader, "layerSize"), bounds.size.width, bounds.size.height);
+    glUniform1f(glGetUniformLocation(shader, "extent"), cornerExtent(radius, bounds.size, continuous));
+    glUniform1f(glGetUniformLocation(shader, "exponent"), continuous ? kContinuousCornerExponent : 2);
+    glUniform1f(glGetUniformLocation(shader, "pixelsPerUnit"), pixelsPerUnit(matrix, frame));
+    glUniform4f(glGetUniformLocation(shader, "rounded"),
+                (corners & kCALayerMinXMinYCorner) != 0, (corners & kCALayerMaxXMinYCorner) != 0,
+                (corners & kCALayerMinXMaxYCorner) != 0, (corners & kCALayerMaxXMaxYCorner) != 0);
+    ensureModelviewLoaded(frame, matrix);
+    const GLfloat vertices[] = {0, 0, bounds.size.width, 0, 0, bounds.size.height, bounds.size.width, bounds.size.height};
+    glVertexPointer(2, GL_FLOAT, 0, vertices);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+    glUseProgram(previousProgram);
+    glBindTexture(GL_TEXTURE_2D, previousTexture);
+    glActiveTexture(unit);
+    glPopClientAttrib();
+    glPopAttrib();
 }
 
 // A layer's shadow with the values its animations give now.
@@ -3720,12 +4195,24 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     if (opacity <= 0)
         return;
 
+    const CARendererBackdropGeometry *geometry = frame->parentGeometry;
+    CALayer *cornerLayer = layer;
+    BOOL followsParent = geometry != NULL && backdropFillsSuperlayer(layer);
+    if (followsParent) {
+        fitBackdrop(geometry->bounds, anchorPoint, &bounds, &position);
+        cornerLayer = geometry->layer;
+    }
+
     GLdouble localMatrix[16];
     memcpy(localMatrix, parentMatrix, sizeof(localMatrix));
     BOOL flipped = parentFlipped != layer.geometryFlipped;
     // A silhouette is drawn where the layer's own coordinates are and at full opacity.
     BOOL silhouette = frame->silhouette == layer;
-    if (silhouette) {
+    BOOL windowFilterInput = frame->windowFilterInput == layer;
+    if (windowFilterInput) {
+        memcpy(localMatrix, frame->windowFilterMatrix, sizeof(localMatrix));
+        opacity = 1;
+    } else if (silhouette) {
         opacity = 1;
     } else {
         // Position is the anchor in parent coordinates. Apply the layer transform
@@ -3744,13 +4231,16 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
     // A masking layer clips its contents and its sublayers to its bounds. A
     // transform layer renders only its sublayers and does not mask.
     BOOL isTransformLayer = [layer isKindOfClass: [CATransformLayer class]];
-    BOOL isFilterInput = silhouette && frame->isFilterInput;
+    BOOL isFilterInput = windowFilterInput || (silhouette && frame->isFilterInput);
     BOOL masks = [layer _clipsContents] && !isTransformLayer && !isFilterInput;
     CGFloat cornerRadius = interpolateFloatInLayerKey(layer, @"cornerRadius", hasAnims,
                                                       [layer _renderedCornerRadius], currentTime);
+    if (followsParent)
+        cornerRadius = geometry->rounded ? 0 : geometry->radius;
     CARendererClip saved = *clip;
-    CARendererOffscreen offscreen, maskOffscreen;
-    BOOL rounded = NO, masked = NO, inFront = NO, maskAligned = NO;
+    CARendererOffscreen offscreen, maskOffscreen, opacityOffscreen;
+    CGFloat groupOpacity = opacity;
+    BOOL grouped = NO, rounded = NO, masked = NO, inFront = NO, maskAligned = NO;
     GLdouble maskMinMax[4];
     if (masks) {
         if (!(bounds.size.width > 0 && bounds.size.height > 0))
@@ -3761,23 +4251,49 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
         if (inFront && !windowBoxIntersectsClip(maskMinMax, clip, frame->viewport))
             return;
     }
+    // Draw the members at full opacity, then apply opacity once to the whole
+    // group. At opacity 1 this is the same composition as drawing directly.
+    if (frame->backdrop != NULL && opacity < 1 && layer.allowsGroupOpacity && treeHasBackdrop(layer) &&
+        [self _beginBackdropGroup: &opacityOffscreen frame: frame clip: clip box: NULL]) {
+        grouped = YES;
+        opacity = 1;
+    }
+
     // A layer with a mask is drawn into a texture, border included, which then takes the alpha of the mask.
     CALayer *mask = isTransformLayer || isFilterInput ? nil : layer.mask;
     if (mask != nil)
-        masked = [self _maskProgram] != 0 && [self _beginOffscreen: &maskOffscreen clip: clip box: NULL];
+        masked = (frame->backdrop != NULL || [self _maskProgram] != 0) &&
+                 [self _beginBackdropGroup: &maskOffscreen frame: frame clip: clip box: NULL];
     if (masks) {
         // A rounded clip is drawn through a texture (see -_endOffscreen:...).
-        if (cornerRadius > 0 && layer.maskedCorners != 0)
-            rounded = [self _beginOffscreen: &offscreen clip: clip box: inFront ? maskMinMax : NULL];
+        if (cornerRadius > 0 && layer.maskedCorners != 0 && [self _roundedClipProgram] != 0)
+            rounded = [self _beginBackdropGroup: &offscreen frame: frame clip: clip box: inFront ? maskMinMax : NULL];
         pushBoundsClip(clip, frame, localMatrix, bounds.size.width, bounds.size.height,
                        inFront, maskMinMax, maskAligned);
     }
 
-    // Inside the clip of a masking layer, which cuts off its shadow as well. The opacity is looked at
-    // first because most layers have no shadow.
+    CABackdropLayer *backdrop = [layer isKindOfClass: [CABackdropLayer class]] ? (CABackdropLayer *) layer : nil;
+    CGFloat blurRadius = [backdrop _darlingBlurRadius];
+    CARendererBackdropEntry *blurred = nil;
+    // Take the sample before drawing the shadow from this same surface.
+    if (blurRadius > 0 && !silhouette && (isFilterInput || !(filterBlurRadius(layer, currentTime) > 0)))
+        blurred = [self _prepareBackdrop: layer bounds: bounds radius: blurRadius
+                                   matrix: localMatrix frame: frame clip: clip];
+
+    if (frame->backdrop != NULL) {
+        BOOL changingMask = layer.mask != nil && layer.mask != layer &&
+                            treeAnimates(layer.mask, currentTime, 1, currentTime);
+        BOOL changingShadow = layer.shadowOpacity > 0 && layer.shadowPath == NULL &&
+                              treeAnimates(layer, currentTime, 1, currentTime);
+        recordBackdropInput(frame, layer, bounds, localMatrix, hasAnims || changingMask || changingShadow);
+    }
+
     CARendererShadow shadow;
-    if ((hasAnims || layer.shadowOpacity > 0) && !silhouette &&
-        currentShadow(layer, hasAnims, currentTime, &shadow))
+    BOOL drawsShadow = (hasAnims || layer.shadowOpacity > 0) && !silhouette && !isFilterInput &&
+                       currentShadow(layer, hasAnims, currentTime, &shadow);
+    // An explicit shadow path outlines the backdrop's mask from the outside.
+    BOOL outerShadow = drawsShadow && blurRadius > 0 && masked && !masks && shadow.path != NULL;
+    if (drawsShadow && !outerShadow)
         [self _drawShadow: &shadow ofLayer: layer bounds: bounds anchorPoint: anchorPoint
                   opacity: opacity parentFlipped: parentFlipped atTime: currentTime
                    matrix: localMatrix frame: frame clip: clip];
@@ -3790,15 +4306,28 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
                                       matrix: localMatrix frame: frame clip: clip];
 
     if (!isTransformLayer && !filtered) {
-        if ([layer isKindOfClass: [CABackdropLayer class]])
-            [self _blurBackdropOfLayer: layer bounds: bounds opacity: opacity clip: clip
-                                matrix: localMatrix frame: frame];
         CGColorRef background = interpolateColorInLayerKey(
                 layer, @"backgroundColor", hasAnims, layer.backgroundColor, currentTime);
-        if (background != NULL)
-            [self _drawBackgroundOfLayer: layer color: background cornerRadius: cornerRadius
-                                  bounds: bounds opacity: opacity
-                                  matrix: localMatrix frame: frame];
+        if (background != NULL && layer.backgroundColor != NULL && frame->backdrop != NULL &&
+            backdropReplacesBackground(layer))
+            background = NULL;
+        if (blurred != nil) {
+            // Tint and blur take the same coverage, once, at the edge.
+            [self _paintBackdrop: blurred layer: cornerLayer tint: background cornerRadius: rounded ? 0 : cornerRadius
+                          bounds: bounds opacity: opacity matrix: localMatrix frame: frame];
+        } else {
+            CGColorRef fallback = blurRadius > 0 ? backdrop.darlingFallbackColor : NULL;
+            if (fallback != NULL)
+                background = fallback;
+            CGFloat radius = rounded && backdrop != nil ? 0 : cornerRadius;
+            if (background != NULL && backdrop != nil && radius > 0 && frame->backdrop != NULL &&
+                backdropPaintProgram(frame->backdrop) != 0)
+                [self _paintBackdrop: nil layer: cornerLayer tint: background cornerRadius: radius
+                              bounds: bounds opacity: opacity matrix: localMatrix frame: frame];
+            else if (background != NULL)
+                [self _drawBackgroundOfLayer: cornerLayer color: background cornerRadius: radius
+                                      bounds: bounds opacity: opacity matrix: localMatrix frame: frame];
+        }
 
         // A layer that draws its own content (CAMetalLayer draws the texture the GPU
         // filled in) opts out of the contents path, which would otherwise upload
@@ -3834,6 +4363,8 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
         memcpy(sublayerMatrix, localMatrix, sizeof(sublayerMatrix));
         mat4ApplySublayerTransform(sublayerMatrix, layer.sublayerTransform, anchorPoint, bounds);
         mat4Translate(sublayerMatrix, -bounds.origin.x, -bounds.origin.y, 0.0);
+        CARendererBackdropGeometry childGeometry = {layer, bounds, cornerRadius, rounded};
+        frame->parentGeometry = &childGeometry;
         for (CALayer *child in children)
             [self _renderLayer: child
                     currentTime: currentTime
@@ -3842,13 +4373,16 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
                    parentMatrix: sublayerMatrix
                           frame: frame
                            clip: clip];
+        frame->parentGeometry = geometry;
     }
 
     if (masks)
         popClip(clip, &saved);
-    if (rounded)
+    if (rounded) {
+        endBackdropGroup(&offscreen, frame);
         [self _endOffscreen: &offscreen layer: layer cornerRadius: cornerRadius size: bounds.size
                      matrix: localMatrix frame: frame];
+    }
 
     // The border covers the sublayers.
     if (!isTransformLayer && !filtered) {
@@ -3868,7 +4402,8 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
         // Evidence: black-box observation on macOS 26.7.3 (tier 2), with CARenderer and -renderInContext:.
         // Test: quartzcore-layer-mask (sublayer-transform)
         CARendererOffscreen alpha;
-        if ([self _beginOffscreen: &alpha clip: clip box: NULL]) {
+        BOOL hasAlpha = [self _beginBackdropGroup: &alpha frame: frame clip: clip box: NULL];
+        if (hasAlpha) {
             [self _renderLayer: mask
                     currentTime: currentTime
                   parentOpacity: 1
@@ -3876,9 +4411,39 @@ static NSArray *sublayersBackToFront(CALayer *layer, CFTimeInterval currentTime)
                    parentMatrix: sublayerMatrix
                           frame: frame
                            clip: clip];
-            [self _drawOffscreen: &alpha sourceFactor: GL_ZERO destinationFactor: GL_SRC_ALPHA clip: clip];
+            endBackdropGroup(&alpha, frame);
+            [self _compositeOffscreen: &alpha sourceFactor: GL_ZERO destinationFactor: GL_SRC_ALPHA
+                            opacity: 1 clip: clip];
         }
-        [self _drawOffscreen: &maskOffscreen sourceFactor: GL_ONE destinationFactor: GL_ONE_MINUS_SRC_ALPHA clip: clip];
+        endBackdropGroup(&maskOffscreen, frame);
+        if (outerShadow) {
+            glBindFramebuffer(GL_DRAW_FRAMEBUFFER, maskOffscreen.drawFramebuffer);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, maskOffscreen.readFramebuffer);
+            CARendererOffscreen exterior;
+            BOOL cutout = hasAlpha && [self _beginBackdropGroup: &exterior frame: frame clip: clip box: NULL];
+            [self _drawShadow: &shadow ofLayer: layer bounds: bounds anchorPoint: anchorPoint
+                      opacity: opacity parentFlipped: parentFlipped atTime: currentTime
+                       matrix: localMatrix frame: frame clip: clip];
+            if (cutout) {
+                // Remove the inside of the shadow even when the sampled window was transparent.
+                alpha.drawFramebuffer = exterior.framebuffer;
+                alpha.readFramebuffer = exterior.framebuffer;
+                [self _compositeOffscreen: &alpha sourceFactor: GL_ZERO destinationFactor: GL_ONE_MINUS_SRC_ALPHA
+                                opacity: 1 clip: clip];
+                endBackdropGroup(&exterior, frame);
+                [self _drawOffscreen: &exterior sourceFactor: GL_ONE destinationFactor: GL_ONE_MINUS_SRC_ALPHA
+                              opacity: 1 clip: clip];
+            }
+        }
+        if (hasAlpha)
+            [self _keepOffscreen: &alpha];
+        [self _drawOffscreen: &maskOffscreen sourceFactor: GL_ONE destinationFactor: GL_ONE_MINUS_SRC_ALPHA
+                      opacity: 1 clip: clip];
+    }
+    if (grouped) {
+        endBackdropGroup(&opacityOffscreen, frame);
+        [self _drawOffscreen: &opacityOffscreen sourceFactor: GL_ONE destinationFactor: GL_ONE_MINUS_SRC_ALPHA
+                      opacity: groupOpacity clip: clip];
     }
 }
 
@@ -3945,6 +4510,7 @@ typedef struct {
     unsigned long stamp;
     BOOL animating;
     CGSize reach; // of the blurs of its superlayers, in which it shows further away
+    CGFloat backdropRadius;
 } CARendererLayerState;
 
 // The comparison of the layer tree with the previous frame.
@@ -4054,14 +4620,17 @@ static BOOL drawsAnywhere(CALayer *layer, CATransform3D toRoot, CFTimeInterval l
 // A change of a layer (its opacity, its transform) is one of its sublayers too.
 static void compareLayer(const CARendererComparison *comparison, CALayer *layer, CGRect extent,
                          unsigned long stamp, BOOL animating, BOOL replayed) {
-    CARendererLayerState state = {extent, stamp, animating, comparison->reach};
+    CGFloat radius = [layer isKindOfClass: [CABackdropLayer class]] ? [(CABackdropLayer *) layer _darlingBlurRadius] : 0;
+    CARendererLayerState state = {extent, stamp, animating, comparison->reach, radius};
 
-    if (backdropBlurRadius(layer) > 0)
+    if (radius > 0)
         *comparison->backdrops = unionOfRects(*comparison->backdrops, extent);
 
     NSData *data = comparison->previous != NULL ? (NSData *) CFDictionaryGetValue(comparison->previous, layer) : nil;
     const CARendererLayerState *old = [data bytes];
-    if (old == NULL || old->stamp != state.stamp || old->animating || state.animating || replayed) {
+    if (old == NULL || old->stamp != state.stamp || old->backdropRadius != radius ||
+        (radius > 0 && !CGRectEqualToRect(old->extent, state.extent)) ||
+        old->animating || state.animating || replayed) {
         addToUpdate(comparison, extent);
         if (old != NULL)
             addToUpdate(comparison, old->extent);
@@ -4079,7 +4648,7 @@ static void addLayerThatWentAway(const void *layer, const void *data, void *cont
 }
 
 static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
-                                 CFTimeInterval parentTime, CGRect *frame,
+                                 CFTimeInterval parentTime, CGRect *frame, const CGRect *parentBounds,
                                  const CARendererComparison *comparison);
 
 // Where the layer and its sublayers draw, apart from the layer's own shadow and filters, in the
@@ -4135,7 +4704,7 @@ static CGRect unfilteredExtentOfLayer(CALayer *layer, CGRect bounds, CGPoint anc
     CATransform3D sublayersToRoot = CATransform3DConcat(sublayers, toRoot);
     for (CALayer *child in layer.sublayers)
         extent = unionOfRects(extent, drawnExtentOfLayer(child, sublayersToRoot,
-                                                         currentTime, NULL,
+                                                         currentTime, NULL, &bounds,
                                                          comparison != NULL ? &inside : NULL));
     return extent;
 }
@@ -4227,7 +4796,7 @@ static CGRect shadowExtent(const CARendererShadow *shadow, CGRect silhouette) {
 // layer's own frame there. With a comparison, the extent is only what shows,
 // and each layer that does is compared with the previous frame.
 static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
-                                 CFTimeInterval parentTime, CGRect *frame,
+                                 CFTimeInterval parentTime, CGRect *frame, const CGRect *parentBounds,
                                  const CARendererComparison *comparison)
 {
     // Before the animations and the geometry, so that a change made meanwhile on another thread counts next time
@@ -4244,6 +4813,8 @@ static CGRect drawnExtentOfLayer(CALayer *layer, CATransform3D superlayerToRoot,
                                        layer.position, currentTime);
     CGRect bounds = interpolateRectInLayerKey(layer, @"bounds", hasAnims,
                                               layer.bounds, currentTime);
+    if (parentBounds != NULL && backdropFillsSuperlayer(layer))
+        fitBackdrop(*parentBounds, anchorPoint, &bounds, &position);
     CATransform3D toRoot = CATransform3DConcat(
             layerToSuperlayer(position, anchorPoint, bounds,
                               interpolateTransformInLayerKey(layer, @"transform", hasAnims,
@@ -4703,11 +5274,17 @@ static void reduceToTexels(const CARendererShadowRaster *raster) {
 // linear ones, and those back.
 static const char kFilterVertexShader[] =
         "#version 120\n"
+        "uniform bool windowCoordinates;\n"
         "varying vec2 uv;\n"
         "void main() {\n"
         "    uv = gl_MultiTexCoord0.xy;\n"
-        "    gl_ClipVertex = gl_ModelViewMatrix * gl_Vertex;\n"
-        "    gl_Position = ftransform();\n"
+        "    if (windowCoordinates) {\n"
+        "        gl_Position = gl_Vertex;\n"
+        "        gl_ClipVertex = gl_ProjectionMatrixInverse * gl_Vertex;\n"
+        "    } else {\n"
+        "        gl_ClipVertex = gl_ModelViewMatrix * gl_Vertex;\n"
+        "        gl_Position = ftransform();\n"
+        "    }\n"
         "}\n";
 
 static const char kFilterFragmentShader[] =
@@ -4750,9 +5327,12 @@ static const char kFilterFragmentShader[] =
 }
 
 // Makes the linear values of the drawn layer in `linear`, with the raster's texels.
-- (BOOL) _linearize: (GLuint) drawn into: (GLuint) linear raster: (const CARendererShadowRaster *) raster {
+- (BOOL) _linearize: (GLuint) drawn into: (GLuint) linear raster: (const CARendererShadowRaster *) raster
+           allocated: (BOOL) allocated {
     glBindTexture(GL_TEXTURE_2D, linear);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F_ARB, raster->size[0], raster->size[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
+    if (!allocated)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F_ARB, raster->size[0], raster->size[1], 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, linear, 0);
     if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         return NO;
@@ -4833,7 +5413,7 @@ static const char kFilterFragmentShader[] =
                                   allocated: blurred ? !ownTextures : allocated];
         // A filter's input is reduced after it is made linear.
         if (made && forFilter)
-            made = [self _linearize: silhouette into: texture raster: raster];
+            made = [self _linearize: silhouette into: texture raster: raster allocated: NO];
         else if (made)
             reduceToTexels(raster);
     }
@@ -5093,6 +5673,95 @@ static CGRect rasterRect(const CARendererShadowRaster *raster) {
     }
 }
 
+- (BOOL) _drawWindowFilteredLayer: (CALayer *) layer radius: (CGFloat) radius
+                        opacity: (CGFloat) opacity parentFlipped: (BOOL) flipped
+                         atTime: (CFTimeInterval) time matrix: (const GLdouble *) matrix
+                          frame: (CARendererFrameState *) frame clip: (const CARendererClip *) clip {
+    CARendererOffscreen input;
+    CARendererClip whole = {NO, {0, 0, 0, 0}, 0, clip->maxPlanes};
+    glPushAttrib(GL_ENABLE_BIT | GL_SCISSOR_BIT | GL_COLOR_BUFFER_BIT | GL_VIEWPORT_BIT);
+    glPushClientAttrib(GL_CLIENT_VERTEX_ARRAY_BIT);
+    GLint program, unit, texture;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &program);
+    glGetIntegerv(GL_ACTIVE_TEXTURE, &unit);
+    glActiveTexture(GL_TEXTURE0);
+    glClientActiveTexture(GL_TEXTURE0);
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &texture);
+
+    BOOL made = NO;
+    if (![self _beginBackdropGroup: &input frame: frame clip: &whole box: NULL]) {
+        glPopAttrib();
+        goto restore;
+    }
+    for (GLint i = 0; i < clip->planes; i++)
+        glDisable(GL_CLIP_PLANE0 + i);
+    glDisable(GL_STENCIL_TEST);
+
+    CALayer *previousInput = frame->windowFilterInput;
+    const GLdouble *previousMatrix = frame->windowFilterMatrix;
+    frame->windowFilterInput = layer;
+    frame->windowFilterMatrix = matrix;
+    [self _renderLayerNow: layer currentTime: time parentOpacity: 1 parentFlipped: flipped
+               parentMatrix: matrix frame: frame clip: &whole];
+    frame->windowFilterInput = previousInput;
+    frame->windowFilterMatrix = previousMatrix;
+    endBackdropGroup(&input, frame);
+
+    CARendererShadowRaster raster = {0};
+    raster.size[0] = input.width;
+    raster.size[1] = input.height;
+    CGFloat sigma = fmin(radius * pixelsPerUnit(matrix, frame), 64);
+    while (sigma > 8 && raster.level < 3 &&
+           (input.width >> raster.level) % 2 == 0 && (input.height >> raster.level) % 2 == 0) {
+        raster.level++;
+        sigma /= 2;
+    }
+    raster.sigma[0] = raster.sigma[1] = sigma;
+
+    CARendererBackdropTexture *textures = frame->backdrop->filter;
+    GLint width = input.width >> raster.level, height = input.height >> raster.level;
+    glViewport(0, 0, input.width, input.height);
+    made = sizeBackdropTexture(&textures[0], input.width, input.height, GL_RGBA16F_ARB) &&
+           sizeBackdropTexture(&textures[1], width, height, GL_RGBA16F_ARB) &&
+           sizeBackdropTexture(&textures[2], width, height, GL_RGBA16F_ARB) &&
+           [self _linearize: input.texture into: textures[0].texture raster: &raster allocated: YES] &&
+           [self _blurShadow: &raster source: textures[0].texture between: textures[1].texture
+                      target: textures[2].texture allocated: YES format: GL_RGBA16F_ARB];
+
+    // The filter replaced the input attachment. Put the pooled texture back.
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, input.texture, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, input.drawFramebuffer);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, input.readFramebuffer);
+    glPopAttrib();
+
+    glMatrixMode(GL_PROJECTION);
+    glLoadMatrixd(frame->projection);
+    glMatrixMode(GL_MODELVIEW);
+    frame->modelviewValid = NO;
+    if (made) {
+        GLuint filter = [self _filterProgram];
+        glUseProgram(filter);
+        glUniform1i(glGetUniformLocation(filter, "encode"), YES);
+        glUniform1i(glGetUniformLocation(filter, "windowCoordinates"), YES);
+        glUniform1f(glGetUniformLocation(filter, "opacity"), opacity);
+        glBindTexture(GL_TEXTURE_2D, textures[2].texture);
+        glEnableClientState(GL_TEXTURE_COORD_ARRAY);
+        const GLint *vp = frame->viewport;
+        CGRect uv = CGRectMake((CGFloat) vp[0] / input.width, (CGFloat) vp[1] / input.height,
+                               (CGFloat) vp[2] / input.width, (CGFloat) vp[3] / input.height);
+        drawBackdropQuad(CGRectMake(-1, -1, 2, 2), uv);
+        glUniform1i(glGetUniformLocation(filter, "windowCoordinates"), NO);
+    }
+    [self _keepOffscreen: &input];
+
+restore:
+    glUseProgram(program);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glActiveTexture(unit);
+    glPopClientAttrib();
+    return made;
+}
+
 // Draws the layer and its sublayers through the blur of its filters. NO if it has none now, or if that cannot
 // be done.
 - (BOOL) _drawFilteredLayer: (CALayer *) layer
@@ -5108,6 +5777,9 @@ static CGRect rasterRect(const CARendererShadowRaster *raster) {
     CGFloat radius = filterBlurRadius(layer, currentTime);
     if (radius <= 0 || [self _filterProgram] == 0)
         return NO;
+    if (frame->backdrop != NULL && treeHasBackdrop(layer))
+        return [self _drawWindowFilteredLayer: layer radius: radius opacity: opacity parentFlipped: parentFlipped
+                                       atTime: currentTime matrix: matrix frame: frame clip: clip];
 
     // A blurred layer is made as a shadow without an offset is, of the colours instead of the alpha.
     CARendererShadow blur = {.opacity = 1, .radius = radius};
@@ -5146,7 +5818,7 @@ static CGRect rasterRect(const CARendererShadowRaster *raster) {
         *rootFrame = CGRectNull;
     if (layer == nil)
         return CGRectNull;
-    return drawnExtentOfLayer(layer, CATransform3DIdentity, timeOfSuperlayer(layer, time), rootFrame, NULL);
+    return drawnExtentOfLayer(layer, CATransform3DIdentity, timeOfSuperlayer(layer, time), rootFrame, NULL, NULL);
 }
 
 // Layers that draw their content (-drawInContext:, CATextLayer, CAShapeLayer,
@@ -5237,7 +5909,7 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
                                        rateOfSuperlayer(root), CGSizeZero, rewound};
 
     if (root != nil)
-        drawnExtentOfLayer(root, CATransform3DIdentity, timeOfSuperlayer(root, time), NULL, &comparison);
+        drawnExtentOfLayer(root, CATransform3DIdentity, timeOfSuperlayer(root, time), NULL, NULL, &comparison);
     if (previous != NULL)
         CFDictionaryApplyFunction(previous, addLayerThatWentAway, &comparison);
     if (!CGRectIsNull(update))
@@ -5267,7 +5939,10 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     } @finally {
         CAFrameEnd(frame);
     }
-    [self addUpdateRect: visiblePart(changed, NS_EXTRA(CARenderer, self)->_bounds)];
+    CGRect visible = visiblePart(changed, NS_EXTRA(CARenderer, self)->_bounds);
+    if (!CGRectIsNull(visible))
+        NS_EXTRA(CARenderer, self)->_updateBounds =
+                unionOfRects(NS_EXTRA(CARenderer, self)->_updateBounds, CGRectIntegral(visible));
 }
 
 - (CGRect) updateBounds {
@@ -5279,9 +5954,13 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
 }
 
 - (void) addUpdateRect: (CGRect) rect {
-    if (NS_EXTRA(CARenderer, self)->_inFrame && !CGRectIsEmpty(rect))
+    if (NS_EXTRA(CARenderer, self)->_inFrame && !CGRectIsEmpty(rect)) {
+        NS_EXTRA(CARenderer, self)->_externalDamage = YES;
+        if (treeHasBackdrop(NS_EXTRA(CARenderer, self)->_rootLayer))
+            rect = unionOfRects(rect, NS_EXTRA(CARenderer, self)->_bounds);
         NS_EXTRA(CARenderer, self)->_updateBounds =
                 unionOfRects(NS_EXTRA(CARenderer, self)->_updateBounds, CGRectIntegral(rect));
+    }
 }
 
 - (CFTimeInterval) _nextChangeWithSteps: (BOOL) steps {
@@ -5334,25 +6013,6 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     glMatrixMode(GL_MODELVIEW);
     glLoadIdentity();
 
-    glClearColor(0, 0, 0, NS_EXTRA(CARenderer, self)->_clearsToTransparent ? 0 : 1);
-    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-    [self _drawBackdrop];
-
-    // Painter's order instead of depth testing: every layer used to get z+1,
-    // which put layers nested two or more deep outside the [-1, 1] depth range
-    // of CALayerContext's glOrtho projection, so they were clipped away.
-    glDisable(GL_DEPTH_TEST);
-
-    glEnableClientState(GL_VERTEX_ARRAY);
-
-    glEnable(GL_BLEND);
-    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
-
-    glAlphaFunc(GL_GREATER, 0);
-    glEnable(GL_ALPHA_TEST);
-
     // Masking layers narrow a scissor box the caller may already have set.
     CARendererClip clip = {NO, {0, 0, 0, 0}, 0, 0};
     GLboolean callerScissor = glIsEnabled(GL_SCISSOR_TEST);
@@ -5362,18 +6022,65 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
     memcpy(clip.box, callerBox, sizeof(callerBox));
     glGetIntegerv(GL_MAX_CLIP_PLANES, &clip.maxPlanes);
 
-    CARendererFrameState frameState;
+    CARendererFrameState frameState = {0};
     glGetDoublev(GL_PROJECTION_MATRIX, frameState.projection);
     glGetIntegerv(GL_VIEWPORT, frameState.viewport);
     mat4Identity(frameState.loadedModelview);
     frameState.modelviewValid = YES;
-    frameState.silhouette = nil;
-    frameState.isFilterInput = NO;
+
+    CALayer *root = NS_EXTRA(CARenderer, self)->_rootLayer;
+    if (treeHasBackdrop(root))
+        frameState.backdrop = [self _beginBackdropFrame: &frameState];
+    else
+        [self _clearBackdropCache];
+
+    CARendererOffscreen staging;
+    BOOL staged = NO;
+    if (frameState.backdrop != NULL) {
+        frameState.backdropDestination = frameState.backdrop->destination;
+        GLint samples, read, readBuffer;
+        glGetIntegerv(GL_SAMPLE_BUFFERS, &samples);
+        glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &read);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, frameState.backdropDestination);
+        glGetIntegerv(GL_READ_BUFFER, &readBuffer);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, read);
+        frameState.backdropReadable = samples == 0 && readBuffer != GL_NONE;
+        const GLint *vp = frameState.viewport;
+        if (callerScissor && (callerBox[0] > vp[0] || callerBox[1] > vp[1] ||
+                             callerBox[0] + (GLdouble) callerBox[2] < vp[0] + (GLdouble) vp[2] ||
+                             callerBox[1] + (GLdouble) callerBox[3] < vp[1] + (GLdouble) vp[3])) {
+            // Replaying the whole scene in a clean buffer gives captures
+            // their halo, including pixels outside the caller's damage.
+            CARendererClip whole = clip;
+            whole.scissor = NO;
+            staged = [self _beginOffscreen: &staging clip: &whole box: NULL];
+            frameState.backdropReadable = staged;
+            if (staged) {
+                frameState.backdropDestination = staging.framebuffer;
+                clip = whole;
+                glPushAttrib(GL_COLOR_BUFFER_BIT | GL_ENABLE_BIT | GL_SCISSOR_BIT);
+                glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+                glDisable(GL_STENCIL_TEST);
+                glDisable(GL_SCISSOR_TEST);
+            }
+        }
+    }
+
+    glClearColor(0, 0, 0, NS_EXTRA(CARenderer, self)->_clearsToTransparent ? 0 : 1);
+    glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    [self _drawBackdrop];
+
+    // The traversal composites in painter's order.
+    glDisable(GL_DEPTH_TEST);
+    glEnableClientState(GL_VERTEX_ARRAY);
+    glAlphaFunc(GL_GREATER, 0);
+    glEnable(GL_ALPHA_TEST);
 
     GLdouble rootMatrix[16];
     mat4Identity(rootMatrix);
 
-    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &NS_EXTRA(CARenderer, self)->_backdropDestination);
     [self _renderLayer: NS_EXTRA(CARenderer, self)->_rootLayer
             currentTime: timeOfSuperlayer(NS_EXTRA(CARenderer, self)->_rootLayer,
                                           [self _renderTime])
@@ -5382,6 +6089,29 @@ static void displayLayerTreeIfNeeded(CALayer *layer, CATransform3D superlayerToR
            parentMatrix: rootMatrix
                   frame: &frameState
                    clip: &clip];
+
+    if (staged) {
+        staging.backdropPass = YES;
+        glPopAttrib();
+        clip.scissor = YES;
+        memcpy(clip.box, callerBox, sizeof(callerBox));
+        glEnable(GL_SCISSOR_TEST);
+        glScissor(callerBox[0], callerBox[1], callerBox[2], callerBox[3]);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, staging.drawFramebuffer);
+        glClear(GL_DEPTH_BUFFER_BIT);
+        [self _drawOffscreen: &staging sourceFactor: GL_ONE destinationFactor: GL_ZERO opacity: 1 clip: &clip];
+    }
+    if (frameState.backdrop != NULL) {
+        CARendererBackdropCache *cache = frameState.backdrop;
+        for (NSNumber *key in [cache->entries allKeys]) {
+            CARendererBackdropEntry *entry = [cache->entries objectForKey: key];
+            if (entry->frame != NS_EXTRA(CARenderer, self)->_shadowCacheFrame) {
+                glDeleteTextures(1, &entry->image.texture);
+                [cache->entries removeObjectForKey: key];
+            }
+        }
+        [cache->inputs setLength: cache->inputCount * sizeof(CARendererBackdropInput)];
+    }
 
     NSMutableArray *shadowCache = NS_EXTRA(CARenderer, self)->_shadowCache;
     for (NSUInteger i = [shadowCache count]; i > 0; i--) {
