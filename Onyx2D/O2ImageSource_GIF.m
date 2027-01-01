@@ -59,6 +59,22 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     }
 
     DGifSlurp(_gif);
+    // Like macOS, a picture has alpha from the first frame with a transparent
+    // color on.
+    for (; _firstAlpha < _gif->ImageCount; _firstAlpha++) {
+        GraphicsControlBlock gcb = {.TransparentColor = NO_TRANSPARENT_COLOR};
+        DGifSavedExtensionToGCB(_gif, _firstAlpha, &gcb);
+        if (gcb.TransparentColor != NO_TRANSPARENT_COLOR)
+            break;
+    }
+    // An empty screen takes the size of the only picture, as on macOS.
+    if (_gif->SWidth == 0 && _gif->SHeight == 0 && _gif->ImageCount == 1) {
+        GifImageDesc *desc = &_gif->SavedImages[0].ImageDesc;
+        if (desc->Left == 0 && desc->Top == 0) {
+            _gif->SWidth = desc->Width;
+            _gif->SHeight = desc->Height;
+        }
+    }
     return self;
 }
 
@@ -77,17 +93,6 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
 
 - (NSUInteger) count {
     return _gif->ImageCount;
-}
-
-// Like macOS, a picture has alpha from the first frame with a transparent color on.
-- (BOOL) hasAlphaAtIndex: (NSUInteger) index {
-    for (NSUInteger i = 0; i <= index; i++) {
-        GraphicsControlBlock gcb = {.TransparentColor = NO_TRANSPARENT_COLOR};
-        DGifSavedExtensionToGCB(_gif, i, &gcb);
-        if (gcb.TransparentColor != NO_TRANSPARENT_COLOR)
-            return YES;
-    }
-    return NO;
 }
 
 - (CFDictionaryRef) copyPropertiesAtIndex: (NSUInteger) index
@@ -117,7 +122,7 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
                                        nil]
                        forKey: @"{GIF}"];
     }
-    if ([self hasAlphaAtIndex: index])
+    if (index >= _firstAlpha)
         [properties setObject: [NSNumber numberWithBool: YES] forKey: @"HasAlpha"];
     return (CFDictionaryRef) properties;
 }
@@ -195,24 +200,29 @@ static void finishFrame(GifFileType *gif, NSUInteger index, O2rgba8u_BE *canvas)
         return nil;
 
     // The canvas before this frame is kept, as the next call mostly asks for the
-    // next frame.
-    @synchronized(self) {
-        if (_canvas == NULL || _canvasIndex > index) {
-            if (_canvas == NULL)
-                _canvas = NSZoneMalloc(NULL, bytesPerRow * height);
-            if (_canvas != NULL)
-                memset(_canvas, 0, bytesPerRow * height);
-            _canvasIndex = 0;
+    // next frame. The first frame needs none: a file with one picture keeps
+    // nothing.
+    if (index == 0) {
+        memset(pixels, 0, bytesPerRow * height);
+    } else {
+        @synchronized(self) {
+            if (_canvas == NULL || _canvasIndex > index) {
+                if (_canvas == NULL)
+                    _canvas = NSZoneMalloc(NULL, bytesPerRow * height);
+                if (_canvas != NULL)
+                    memset(_canvas, 0, bytesPerRow * height);
+                _canvasIndex = 0;
+            }
+            if (_canvas != NULL) {
+                for (; _canvasIndex < index; _canvasIndex++)
+                    finishFrame(_gif, _canvasIndex, _canvas);
+                memcpy(pixels, _canvas, bytesPerRow * height);
+            }
         }
-        if (_canvas != NULL) {
-            for (; _canvasIndex < index; _canvasIndex++)
-                finishFrame(_gif, _canvasIndex, _canvas);
-            memcpy(pixels, _canvas, bytesPerRow * height);
+        if (_canvas == NULL) {
+            NSZoneFree(NULL, pixels);
+            return nil;
         }
-    }
-    if (_canvas == NULL) {
-        NSZoneFree(NULL, pixels);
-        return nil;
     }
     drawFrame(_gif, index, pixels);
 
@@ -223,8 +233,8 @@ static void finishFrame(GifFileType *gif, NSUInteger index, O2rgba8u_BE *canvas)
     O2DataProvider *provider =
             O2DataProviderCreateWithCFData((CFDataRef) bitmap);
     O2BitmapInfo info =
-            kO2BitmapByteOrder32Big | ([self hasAlphaAtIndex: index] ? kO2ImageAlphaPremultipliedLast
-                                                                     : kO2ImageAlphaNoneSkipLast);
+            kO2BitmapByteOrder32Big | (index >= _firstAlpha ? kO2ImageAlphaPremultipliedLast
+                                                          : kO2ImageAlphaNoneSkipLast);
 
     O2Image *result =
             [[O2Image alloc] initWithWidth: width

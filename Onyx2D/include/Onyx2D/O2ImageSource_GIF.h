@@ -27,6 +27,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // The screen as it is before the frame _canvasIndex is drawn, or NULL.
     void *_canvas;
     NSUInteger _canvasIndex;
+    // The first frame with a transparent color, or the number of frames.
+    NSUInteger _firstAlpha;
 }
 
 - (NSUInteger) count;

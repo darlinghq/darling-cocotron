@@ -122,6 +122,8 @@ static void frames(void) {
     check(1, "Bkkk kGGk kGGk");
     check(2, "BkkW kGGk kGGk");
     check(0, "kkkk kGGk kGGk"); // back
+    check(2, "BkkW kGGk kGGk");
+    check(1, "Bkkk kGGk kGGk");
 
     begin("transparent over a frame", 4, 3);
     frame(0, 0, 4, 3, 1, -1, 10, "0");
@@ -169,7 +171,23 @@ static void frames(void) {
     check(1, "kkk kkk kkB");
     check(2, "kkk kkk kkk");
 
-    begin("empty screen", 0, 2);
+    begin("empty screen, one frame", 0, 0);
+    frame(0, 0, 3, 2, 1, -1, 10, "012");
+    end();
+    check(0, "RGB RGB");
+
+    begin("empty screen, one frame that is moved", 0, 0);
+    frame(1, 1, 3, 2, 1, -1, 10, "012");
+    end();
+    check(0, "none");
+
+    begin("empty screen, two frames", 0, 0);
+    frame(0, 0, 3, 2, 1, -1, 10, "012");
+    frame(0, 0, 3, 2, 1, -1, 10, "1");
+    end();
+    check(0, "none");
+
+    begin("screen without width", 0, 2);
     frame(0, 0, 3, 2, 1, -1, 10, "0");
     end();
     check(0, "none");
@@ -206,6 +224,11 @@ static void properties(void) {
     checkProperties(0, 4, 0.5);
     checkProperties(1, 4, -1);
     checkProperties(2, 4, 0.1);
+
+    begin("properties with an empty screen", 0, 0);
+    frame(0, 0, 3, 2, 1, -1, 50, "1");
+    end();
+    checkProperties(0, 3, 0.5);
 }
 
 int main(void) {
