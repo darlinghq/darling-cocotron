@@ -4243,8 +4243,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         (horiz == NSLayoutAttributeLeading && rtl)) {
         frame.origin.x = NSMaxX(_frame) - NSWidth(frame);
     } else if (horiz == NSLayoutAttributeCenterX) {
-        // Rounding the delta, not the origin, lets a resize and its reverse cancel.
-        frame.origin.x = NSMinX(_frame) + round((NSWidth(_frame) - NSWidth(frame)) * 0.5);
+        // Flooring each half makes successive resizes add up to the same origin whatever the path.
+        frame.origin.x = NSMinX(_frame) + floor(NSWidth(_frame) * 0.5) - floor(NSWidth(frame) * 0.5);
     } else {
         frame.origin.x = NSMinX(_frame);
     }
@@ -4253,7 +4253,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (vert == NSLayoutAttributeBottom) {
         frame.origin.y = NSMinY(_frame);
     } else if (vert == NSLayoutAttributeCenterY) {
-        frame.origin.y = NSMinY(_frame) + round((NSHeight(_frame) - NSHeight(frame)) * 0.5);
+        frame.origin.y = NSMinY(_frame) + floor(NSHeight(_frame) * 0.5) - floor(NSHeight(frame) * 0.5);
     } else {
         frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
     }

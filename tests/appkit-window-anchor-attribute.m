@@ -222,6 +222,19 @@ int main(void) {
                                 : "center anchors: odd shrink and back keeps the origin");
         }
 
+        // Nor may a run of 1 pt steps in one direction, as in a live or animated resize.
+        start = [fitWin frame];
+        for (int step = 1; step <= 11; step++) {
+            [cw setConstant: baseW + step];
+            [ch setConstant: baseH + step];
+            [fitWin layoutIfNeeded];
+        }
+        NSRect grown = [fitWin frame];
+        report(exact(NSWidth(grown), baseW + 11) && exact(NSHeight(grown), baseH + 11) &&
+               fabs((double)(NSMidX(grown) - NSMidX(start))) <= 0.5 &&
+               fabs((double)(NSMidY(grown) - NSMidY(start))) <= 0.5,
+               "center anchors: 1 pt steps keep the center");
+
         // 7. Explicit Left + Top and NotAnAttribute + NotAnAttribute resize cleanly.
         NSRect beforeLT = [fitWin frame];
         [fitWin setAnchorAttribute: NSLayoutAttributeLeft forOrientation: NSLayoutConstraintOrientationHorizontal];
