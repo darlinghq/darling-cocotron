@@ -91,13 +91,15 @@
 
 #pragma mark - Keys
 
-- (void) hostMadeKey: (MacOSWindow *) window {
-    _hostKeyWindow = window;
+- (void) hostFocusSettled {
+    id keyPlatform = [[NSApp keyWindow] _platformWindow];
+    _hostKeyWindow = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;
     _programKeyWindow = nil;
 }
 
-// Whether the program made a window key: it is the key window, no report of the host's focus made it, and it is still shown.
-// The mark is kept until the host's focus makes a window key, or the window stops being key, closes or is hidden.
+// Whether the program made a window key: it is the key window, it is not the one that was key when the host's focus arrived (a
+// sheet, a modal session or a hidden window can leave that one key, so "the host did not make it key" is not enough), and it is
+// still shown. The mark is kept until the host's focus arrives again, or the window stops being key, closes or is hidden.
 - (void) noteKeyWindow {
     id keyPlatform = [[NSApp keyWindow] _platformWindow];
     MacOSWindow *key = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;
@@ -112,7 +114,9 @@
 // before the focus went to B are A's, and the keys right after FOCUS 1 are the window's that got it. The exceptions are
 // a key window that the program made key (it keeps the keys, as AppKit does everywhere else) and a window the user cannot
 // type in: where that is a modal session or a sheet the keys go to the modal window or the sheet (-[MacOSWindow
-// keyEventWindow]); a window that is hidden or gone has none, and the key goes to the key window.
+// keyEventWindow]). A key for a window that is hidden or gone goes to the key window, as the display of AppKit does: the
+// key is not dropped, as text typed ahead would be lost, but it can reach a default button there (a second Return for a panel the
+// first one closed). That is the rule, and a known limit.
 - (BOOL) windowNumber: (NSInteger *) windowNumber location: (NSPoint *) location forKeyEvent: (CGEventRef) event {
     NSInteger number = (NSInteger) CGEventGetIntegerValueField(event, kCGSTouchWindowNumber);
     MacOSWindow *named = nil;
@@ -123,7 +127,8 @@
     }
     [named applyPendingFocusGain];
     [self noteKeyWindow];
-    NSWindow *target = _programKeyWindow != nil && _programKeyWindow != named ? nil : [named keyEventWindow];
+    // The program's key window keeps the keys (and where a modal session blocks it they go to the modal window).
+    NSWindow *target = [(_programKeyWindow != nil ? _programKeyWindow : named) keyEventWindow];
     if (target == nil)
         return [super windowNumber: windowNumber location: location forKeyEvent: event];
     *windowNumber = [target windowNumber];

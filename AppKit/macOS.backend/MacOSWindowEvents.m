@@ -76,6 +76,9 @@ static NSArray *DeferredModes(void) {
 // is key gets the keys, which AppKit sends to the key window. The NSWindow decides whether it can become key.
 - (void) hostChangedFocus: (BOOL) focused {
     _keyFocus = focused;
+    // The key window now is the one the host's focus found: only another one, later, is the program's choice.
+    if (focused)
+        [_display hostFocusSettled];
     if (_focusReportPending)
         return;
     _focusReportPending = YES;
@@ -97,8 +100,10 @@ static NSArray *DeferredModes(void) {
         return;
     _focusReported = _keyFocus;
     if (_keyFocus) {
-        [_display hostMadeKey: self];
         [_delegate platformWindowActivated: self displayIfNeeded: YES];
+        // A window with a sheet leaves the key window alone (the sheet is to become key), and a blocked one is not made key:
+        // what is key after the report is what the host's focus found.
+        [_display hostFocusSettled];
     } else {
         [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
     }
@@ -106,9 +111,10 @@ static NSArray *DeferredModes(void) {
 
 // A key event of this window is being read while the report of a focus gain is still to come: the report goes first, so
 // that the keys that follow FOCUS 1 in one drain find the window key. A pending loss waits: the keys that came before it
-// are this window's. Returns whether the host's focus is with this window as AppKit knows it.
+// are this window's. A gain that was left out when it came (a modal session blocked the window, it was hidden) is tried again,
+// as nothing else would report it. Returns whether the host's focus is with this window as AppKit knows it.
 - (BOOL) applyPendingFocusGain {
-    if (_focusReportPending && _keyFocus && !_focusReported)
+    if (_keyFocus && !_focusReported)
         [self reportFocus];
     return _focusReported;
 }
