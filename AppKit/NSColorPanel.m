@@ -250,6 +250,9 @@ static const char sizeLimitsKey;
 }
 
 - (void) setColor: (NSColor *) color {
+    // macOS announces no change for the color it has (hosted run 53091982784).
+    BOOL changed = ![[colorWell color] isEqual: color];
+
     [colorWell setColor: color];
     [self setColorButtonClicked: nil];
 
@@ -260,6 +263,9 @@ static const char sizeLimitsKey;
     CGFloat alpha = [color alphaComponent];
     [opacitySlider setFloatValue: alpha * 100.f];
     [opacityTextField setFloatValue: alpha * 100.f];
+
+    if (!changed)
+        return;
 
     [[NSNotificationQueue defaultQueue]
             enqueueNotification:

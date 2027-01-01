@@ -296,12 +296,6 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
                        coalesceMask: NSNotificationCoalescingOnName
                            forModes: nil];
     }
-    [[NSNotificationCenter defaultCenter]
-            addObserver: self
-               selector: @selector(changeColorWhenActive:)
-                   name: NSColorPanelColorDidChangeNotification
-                 object: [NSColorPanel sharedColorPanel]];
-
     // Update the color panel with our color.
     [[NSColorPanel sharedColorPanel] setShowsAlpha: [self supportsAlpha]];
     [[NSColorPanel sharedColorPanel] setColor: [self color]];
@@ -310,6 +304,13 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
         [NSApp orderFrontColorPanel: self];
     else if (exclusive)
         exclusiveColorPanelOwner = self;
+    // Only now: giving the panel our color is no pick, and macOS sends no action
+    // for it (hosted run 53091982784).
+    [[NSNotificationCenter defaultCenter]
+            addObserver: self
+               selector: @selector(changeColorWhenActive:)
+                   name: NSColorPanelColorDidChangeNotification
+                 object: [NSColorPanel sharedColorPanel]];
     _isActive = YES;
     [self setNeedsDisplay: YES];
 }
