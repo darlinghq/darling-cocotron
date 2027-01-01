@@ -17,16 +17,21 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSComboButton.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSWindow.h>
 #import <Foundation/NSString.h>
 
 // The width of the part of a split button that shows the menu.
 static const CGFloat kMenuSegmentWidth = 20.0;
+// How long a unified button is held before it shows its menu. A guess: NSPressGestureRecognizer's default here,
+// itself a guess.
+static const NSTimeInterval kLongPress = 0.5;
 
 @implementation NSComboButton
 
@@ -165,6 +170,10 @@ static const CGFloat kMenuSegmentWidth = 20.0;
 {
     [super drawRect: rect];
 
+    // The unified style has no menu control.
+    if (_comboStyle == NSComboButtonStyleUnified)
+        return;
+
     // The disclosure triangle of the menu part.
     NSRect bounds = [self bounds];
     NSRect segment = NSMakeRect(NSMaxX(bounds) - kMenuSegmentWidth, NSMinY(bounds),
@@ -186,15 +195,50 @@ static const CGFloat kMenuSegmentWidth = 20.0;
         [self sendAction: [self action] to: [self target]];
 }
 
-// The unified style shows the menu wherever it is clicked; the split style only in its menu part.
+// Whether the button is still pressed after kLongPress. If not, the event that ended the wait is put back for the
+// button's own tracking.
+- (BOOL) _isPressedAndHeld
+{
+    NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: kLongPress];
+    NSEvent *next;
+
+    [self lockFocus];
+    [_cell highlight: YES withFrame: [self bounds] inView: self];
+    [self unlockFocus];
+    [[self window] flushWindow];
+
+    do {
+        next = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask
+                                          untilDate: deadline
+                                             inMode: NSEventTrackingRunLoopMode
+                                            dequeue: YES];
+    } while (next != nil && [next type] == NSLeftMouseDragged &&
+             NSMouseInRect([self convertPoint: [next locationInWindow] fromView: nil], [self bounds],
+                           [self isFlipped]));
+
+    [self lockFocus];
+    [_cell highlight: NO withFrame: [self bounds] inView: self];
+    [self unlockFocus];
+    [[self window] flushWindow];
+
+    if (next != nil)
+        [[self window] postEvent: next atStart: YES];
+    return next == nil;
+}
+
+// The split style shows the menu from its menu part, the unified style on press and hold.
 - (void) mouseDown: (NSEvent *) event
 {
+    // The menu's delegate may release the button.
+    [[self retain] autorelease];
+
     if (![self isEnabled])
         return;
 
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
     BOOL inMenuPart = point.x >= NSMaxX([self bounds]) - kMenuSegmentWidth;
-    if ((_comboStyle == NSComboButtonStyleUnified || inMenuPart) && [_comboMenu numberOfItems] > 0) {
+    if ([_comboMenu numberOfItems] > 0 &&
+        (_comboStyle == NSComboButtonStyleUnified ? [self _isPressedAndHeld] : inMenuPart)) {
         [NSMenu popUpContextMenu: _comboMenu withEvent: event forView: self];
         return;
     }
