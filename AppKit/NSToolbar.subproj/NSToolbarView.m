@@ -37,6 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSWindow.h>
+#import "../NSImage+TemplateDrawing.h"
 #import "NSToolbarItemView.h"
 #import "../NSWindowFullSizeContent.h"
 
@@ -215,16 +216,13 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
 }
 
 - (NSImage *) overflowImage {
-    return [NSImage imageNamed: @"NSToolbarOverflowArrow"];
+    return [NSImage imageWithSystemSymbolName: @"chevron.right.2" accessibilityDescription: nil];
 }
 
+// The room of the overflow button, whatever is drawn in it: 24 x 16 with 4 points on each side. The size and margin
+// on macOS are not measured.
 - (NSSize) overflowImageSizeWithMargins {
-    NSSize size = [[self overflowImage] size];
-
-    size.width += 8;
-    size.height += 8;
-
-    return size;
+    return NSMakeSize(32, 24);
 }
 
 - (NSRect) overflowRect {
@@ -693,10 +691,8 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
         rect.origin.y += (rect.size.height - imageSize.height) / 2;
         rect.size = imageSize;
 
-        [[self overflowImage] drawInRect: rect
-                                fromRect: NSZeroRect
-                               operation: NSCompositeSourceOver
-                                fraction: 1.0];
+        // in the colour of an enabled item's label, so that it follows the appearance
+        [[self overflowImage] _drawTemplateInRect: rect color: [NSColor controlTextColor] fraction: 1.0];
     }
 }
 
