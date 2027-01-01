@@ -46,6 +46,8 @@ CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
     return IOSurfaceGetSeed(surface) != seed || _IOSurfaceHasPendingGPUWrite(surface);
 }
+#endif /* __ppc__ */
+
 @interface CAShapeLayer (CAShapeLayerAnimation)
 // Gives a presentation copy the model's shape properties.
 - (void) _copyShapeValuesTo: (CAShapeLayer *) copy;
@@ -53,8 +55,6 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 - (void) _setDrawnValues: (CAShapeLayer *) values;
 - (CGRect) _pathExtent;
 @end
-
-#endif /* __ppc__ */
 
 @interface CALayer (Internal)
 // The layer stands for a window of its own (UIKit's sheets): nothing in it
@@ -96,6 +96,8 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 - (BOOL) _drawLayerContents: (CGRect) bounds
                     opacity: (CGFloat) opacity
                     flipped: (BOOL) flipped;
+// For a layer that draws its own contents: another number when it draws others, or none, without having been changed.
+- (unsigned long) _drawnContentsState;
 // What CARenderer draws as the layer's contents, and where. The default is
 // -contents across the bounds; *rect comes in as (0, 0, bounds size), in the
 // layer's own coordinates. A CALayerHost draws the hosted context's frame
@@ -186,10 +188,15 @@ __attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect,
 - (void) _setClearsToTransparent: (BOOL) value;
 // An image drawn over the cleared drawable before the layers, for a drawable that cannot
 // blend with what is behind it (nil for none; retained). Fills the drawable.
-- (void) _setBackdropImage: (CGImageRef) image;
+// Returns whether it is another object than the last one; the same one is taken to have the same pixels.
+- (BOOL) _setBackdropImage: (CGImageRef) image;
 // While set, -render draws the tree as it is: it neither lays out the layers nor has them
 // display, so no delegate or layer subclass code runs in the pass.
 - (void) _setCompositesOnly: (BOOL) value;
+- (CGRect) _prepareFrameInRect: (CGRect) rect pixelsPerPoint: (CGFloat) pixelsPerPoint;
+- (CGRect) _spreadThroughBackdrops: (CGRect) rect;
+- (void) _renderPreparedRect: (CGRect) rect;
+- (void) _skipPreparedFrame;
 // As -nextFrameTime, but an animation that jumps from value to value only counts with its next jump.
 - (CFTimeInterval) _nextStepTime;
 // The time -render draws the layers at: the one the frame began with, or now outside a frame.

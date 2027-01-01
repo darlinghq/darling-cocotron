@@ -76,6 +76,8 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     BOOL _chromeless; // no window manager frame and no title bar: rounded corners and an outline (see -setTitlebarKind:)
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
     BOOL _invisibleWithoutCompositor; // alpha 0 made the window invisible by shape (see -updateInvisibility)
+    BOOL _mouseWhereDrawn; // it takes the mouse only where it draws something (see CGSDrawnMask.h)
+    int _mouseCallPending; // another thread changed what that depends on (atomic)
     // The subwindow whose layer tree draws into _cglWindow instead of its
     // own drawable (see -[X11SubWindow sharedCGLWindow]), and whether its
     // frames wait for the display refresh.
@@ -127,6 +129,12 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 // A copy of the window's drawn pixels in a rectangle of device pixels from the top-left
 // corner, or NULL if the window has no backing yet. Release it.
 - (O2ImageRef) createBackingImageInDeviceRect: (O2Rect) rect;
+// The pixels that image is made from, 32 bits each, and its size, without a copy: valid until the window is drawn to or
+// resized. NULL when there are none.
+- (const uint8_t *) backingPixelsInDeviceRect: (O2Rect) rect
+                                  bytesPerRow: (size_t *) bytesPerRow
+                                        width: (size_t *) width
+                                       height: (size_t *) height;
 
 - (Window) windowHandle;
 - (BOOL) isMapped;
@@ -159,6 +167,10 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 
 // What the window system said about the window (see CGSToplevelEvent), passed on to the delegate.
 - (void) toplevelEvent: (const CGSToplevelEvent *) event;
+// Whether the window takes the mouse only where it draws something. The subwindows then tell what they draw with each frame.
+- (BOOL) takesMouseWhereDrawn;
+// On the main thread: what a subwindow draws changed.
+- (void) updateDrawnRects;
 @end
 
 void CGNativeBorderFrameWidthsForStyle(NSUInteger styleMask, CGFloat *top,

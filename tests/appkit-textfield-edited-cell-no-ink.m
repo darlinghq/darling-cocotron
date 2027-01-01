@@ -1,0 +1,158 @@
+/*
+ * Copyright (C) 2027 Lubos Dolezel
+ *
+ * While a field is edited its field editor shows the text and the placeholder; the cell under it adds
+ * nothing. Seen with fields that draw no background, such as a search field, where a second copy
+ * showed a little to the side. Darling's behaviour: not run on macOS.
+ *
+ * Needs a display (X11 or Wayland).
+ */
+// CFLAGS: -framework Foundation -framework AppKit
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+static int failures;
+
+static void expect(BOOL ok, const char *kind, const char *label)
+{
+    printf("%s: %s: %s\n", ok ? "PASS" : "FAIL", kind, label);
+    if (!ok)
+        failures++;
+}
+
+static void spin(double seconds)
+{
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: seconds]];
+}
+
+static NSData *render(NSView *view)
+{
+    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect: [view bounds]];
+    [view cacheDisplayInRect: [view bounds] toBitmapImageRep: rep];
+    return [NSData dataWithBytes: [rep bitmapData] length: [rep bytesPerRow] * [rep pixelsHigh]];
+}
+
+// Starts editing, without the caret: it is drawn into bitmaps too, and blinks.
+static NSTextView *edit(NSWindow *window, NSTextField *field)
+{
+    [window makeFirstResponder: field];
+    spin(0.5);
+    NSTextView *editor = (NSTextView *) [field currentEditor];
+    [editor setInsertionPointColor: [NSColor clearColor]];
+    return editor;
+}
+
+// What the cell alone draws. The editor (in its clip view, if it has one) is moved out of the field for
+// the capture: hiding it would end editing.
+static NSData *renderCell(NSTextField *field, NSView *editor)
+{
+    NSView *view = [editor superview] == field ? editor : [editor superview];
+    NSPoint origin = [view frame].origin;
+    [view setFrameOrigin: NSMakePoint(NSMaxX([field bounds]) + 100, NSMaxY([field bounds]) + 100)];
+    NSData *data = render(field);
+    [view setFrameOrigin: origin];
+    return data;
+}
+
+static void expectEditing(NSTextField *field, NSTextView *editor, const char *kind)
+{
+    expect(editor != nil && [field currentEditor] == editor, kind, "still edited by the same editor");
+}
+
+static void checkField(NSWindow *window, NSTextField *field, NSTextField *other, const char *kind)
+{
+    [[window contentView] addSubview: field];
+    NSTextView *editor = edit(window, field);
+    expect(editor != nil, kind, "the field is being edited");
+
+    expectEditing(field, editor, kind);
+    NSData *cellWith = renderCell(field, editor);
+    [[field cell] setPlaceholderString: nil];
+    expect([renderCell(field, editor) isEqual: cellWith], kind, "the cell draws no placeholder under the field editor");
+
+    expectEditing(field, editor, kind);
+    NSData *none = render(field);
+    [[field cell] setPlaceholderString: @"Search"];
+    NSData *first = render(field);
+    expect(![first isEqual: none], kind, "the field editor shows a placeholder set during editing");
+
+    expectEditing(field, editor, kind);
+    [field setPlaceholderString: @"Filter"];
+    NSData *changed = render(field);
+    expect(![changed isEqual: first], kind, "a placeholder changed during editing is shown");
+    [window makeFirstResponder: other];
+    editor = edit(window, field);
+    // the clear caret leaves a hole while it is on
+    BOOL once = NO;
+    for (int i = 0; !once && i < 30; i++, spin(0.1))
+        once = [render(field) isEqual: changed];
+    expect(once, kind, "the changed placeholder appears once");
+
+    [editor insertText: @"abc" replacementRange: [editor selectedRange]];
+    [editor setSelectedRange: NSMakeRange(0, [[editor string] length])];
+    [editor delete: nil];
+    spin(0.3);
+    // The clear caret still leaves a hole in the bitmap while it is on, so wait for it to blink off.
+    BOOL same = NO;
+    for (int i = 0; !same && i < 30; i++, spin(0.1))
+        same = [render(field) isEqual: changed];
+    expect(same, kind, "typing and deleting leaves one placeholder");
+
+    [window makeFirstResponder: other];
+    spin(0.3);
+    NSData *ended = render(field);
+    [[field cell] setPlaceholderString: nil];
+    expect(![render(field) isEqual: ended], kind, "the cell draws the placeholder after editing ends");
+    [field removeFromSuperview];
+}
+
+static void checkSecureField(NSWindow *window, NSTextField *field)
+{
+    [field setStringValue: @"secret"];
+    [[window contentView] addSubview: field];
+    NSTextView *editor = edit(window, field);
+    expectEditing(field, editor, "secure field");
+    NSData *full = renderCell(field, editor);
+    [field setStringValue: @""];
+    expectEditing(field, editor, "secure field");
+    expect([renderCell(field, editor) isEqual: full], "secure field", "the cell draws no bullets under the field editor");
+    [field removeFromSuperview];
+}
+
+int main(void)
+{
+    @autoreleasepool {
+        [NSApplication sharedApplication];
+        NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(200, 200, 300, 130)
+                                                       styleMask: NSWindowStyleMaskTitled
+                                                         backing: NSBackingStoreBuffered
+                                                           defer: NO];
+        NSTextField *other = [[NSTextField alloc] initWithFrame: NSMakeRect(20, 10, 260, 24)];
+        [[window contentView] addSubview: other];
+        [window makeKeyAndOrderFront: nil];
+        [window makeFirstResponder: other];
+        spin(0.5);
+
+        NSTextField *text = [[NSTextField alloc] initWithFrame: NSMakeRect(20, 90, 260, 24)];
+        // Neither wrapping nor scrolling, as a search field: no clip view paints over the cell.
+        [[text cell] setWraps: NO];
+        [[text cell] setScrollable: NO];
+        [text setDrawsBackground: NO];
+        [text setPlaceholderString: @"Search"];
+        checkField(window, text, other, "text field");
+
+        NSSecureTextField *secure = [[NSSecureTextField alloc] initWithFrame: NSMakeRect(20, 50, 260, 24)];
+        [[secure cell] setWraps: NO];
+        [[secure cell] setScrollable: NO];
+        [secure setDrawsBackground: NO];
+        checkSecureField(window, secure);
+
+        NSSearchField *search = [[NSSearchField alloc] initWithFrame: NSMakeRect(20, 50, 260, 24)];
+        [[search cell] setPlaceholderString: @"Search"];
+        checkField(window, search, other, "search field");
+
+        [window close];
+        printf("%s\n", failures ? "FAIL" : "PASS");
+    }
+    return failures ? 1 : 0;
+}

@@ -538,6 +538,11 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
         STATE_MOUSEUP,
         STATE_EXIT
     } state = STATE_FIRSTMOUSEDOWN;
+
+    // No event can arrive without a screen: dismissed at once.
+    if ([[NSScreen screens] count] == 0)
+        return NSNotFound;
+
     NSPoint firstLocation, point = [event locationInWindow];
     NSInteger initialSelectedIndex = _selectedIndex;
 

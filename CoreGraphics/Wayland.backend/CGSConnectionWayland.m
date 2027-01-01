@@ -154,6 +154,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectFrameCallback:
                 [(CGSWindowWayland *) object frameCallbackDone: (struct wl_proxy *) proxy];
                 break;
+            case CGSWaylandObjectSizeSync:
+                [(CGSWindowWayland *) object sizeSyncDone: (struct wl_proxy *) proxy];
+                break;
             case CGSWaylandObjectWarpSync:
                 [(CGSWaylandPointer *) object warpAnswered];
                 break;
@@ -803,6 +806,10 @@ static const CGEventFlags kHotKeyModifierMask =
 }
 
 - (void) processPendingEvents {
+    // The handlers autorelease the windows they look at. A program that has no pool of its own around its event loop (a
+    // Carbon program) would keep them, and with them the pictures of the windows it disposes of.
+    // Test: darling tests/src/carbon_window_dispose_events.c
+    CGS_SCOPED_POOL;
     if (_wlDisplay == NULL)
         return;
     // Another thread (one that reads the pasteboard, say) sees what the main thread has taken so far: see -newQueueOfThread.
@@ -2601,8 +2608,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (void) pointerTargetsChanged {
-    [(CGSWaylandPointer *) _pointerDecoder performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil
-                                                         waitUntilDone: NO];
+    [(CGSWaylandPointer *) _pointerDecoder targetsChanged];
 }
 
 - (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {

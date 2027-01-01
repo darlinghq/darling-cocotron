@@ -21,6 +21,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSTextContainer.h>
 
+@interface NSTextFieldCell (FieldEditorInView)
+- (NSText *) _fieldEditorInView: (NSView *) view;
+@end
+
 @implementation NSSecureTextFieldCell
 
 - initTextCell: (NSString *) string {
@@ -62,6 +66,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) control {
+    // As in the superclass: the field editor shows the bullets.
+    if ([self _fieldEditorInView: control] != nil)
+        return;
+
     NSRect titleRect = [self drawingRectForBounds: frame];
     NSMutableAttributedString *astring =
             [[self attributedStringValue] mutableCopy];

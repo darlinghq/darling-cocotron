@@ -256,6 +256,7 @@ typedef enum {
     int32_t _uiBufferScale;
     CGSize _uiLogicalSize;
     CGSize _uiCommittedSize; // the logical size of the last committed frame
+    struct wl_proxy *_uiSizeSync; // sent before the commit of that size, until the compositor answers
 
     // Relation, order, focus, minimizing and fullscreen of the window (see CGSWindow.h). What the compositor said of the
     // window is kept as of the configure that said it; what the UI layer asked for is kept as asked.
@@ -423,6 +424,9 @@ typedef enum {
 - (CGSWindowListing) listing;
 - (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
 - (void) commitUISurface;
+// Commits what is pending for the surface. NO if another thread is in the middle of a frame: the commit of that one may
+// apply it, or may be out already, so the caller has to come back. Waits for nothing.
+- (BOOL) commitPendingState;
 
 @end
 
@@ -433,6 +437,7 @@ typedef enum {
 - (void) preferredScaleChanged: (uint32_t) scale120;
 - (void) presentBufferEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy;
 - (void) frameCallbackDone: (struct wl_proxy *) callback;
+- (void) sizeSyncDone: (struct wl_proxy *) sync;
 // Shows the backing if there is one waiting and the window is ready for a frame.
 - (void) presentBackingIfPossible;
 // Where the window takes the mouse (see -setToplevelTakesMouseWhereDrawn: in CGSWindow.h), in points of the surface.

@@ -530,6 +530,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return CGSizeZero;
 }
 
+- (BOOL) presentedBackingSizeReachedWindowSystem {
+    return YES;
+}
+
 - (uint32_t) toplevelPreferredScale120 {
     return 0;
 }

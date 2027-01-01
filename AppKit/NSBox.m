@@ -334,6 +334,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setTitleFont: (NSFont *) font {
     [_titleCell setFont: font];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setContentView: (NSView *) view {

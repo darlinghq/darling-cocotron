@@ -903,6 +903,15 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
         ![subview translatesAutoresizingMaskIntoConstraints] ||
         [self _subviewHasConstraints: subview]) {
         [self setNeedsUpdateConstraints: YES];
+        // A nested split view collapsing/expanding a pane changes its required width; let ancestor
+        // split views re-evaluate auto-collapse/restore on the next layout pass.
+        for (NSView *anc = [self superview]; anc != nil; anc = [anc superview]) {
+            if ([anc isKindOfClass: [NSSplitView class]] &&
+                objc_getAssociatedObject(anc, &arrangedConstraintsKey) != nil) {
+                [anc setNeedsUpdateConstraints: YES];
+                [anc setNeedsLayout: YES];
+            }
+        }
     }
 }
 
@@ -1056,6 +1065,9 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
                 }
             }
         }
+        id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+        if ([delegate respondsToSelector: @selector(_splitView:addItemLimitConstraintsTo:forVisibleSubviews:lengthAttribute:)])
+            [delegate _splitView: self addItemLimitConstraintsTo: created forVisibleSubviews: visible lengthAttribute: length];
         [self addConstraints: created];
         objc_setAssociatedObject(self, &arrangedConstraintsKey, created, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -1078,8 +1090,12 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
 // Tests: tests/appkit-splitview-plain-pane.m, tests/appkit-splitview-layout-adjusts-only-when-changed.m
 - (void) layout {
     [super layout];
-    if (objc_getAssociatedObject(self, &arrangedConstraintsKey) != nil)
+    if (objc_getAssociatedObject(self, &arrangedConstraintsKey) != nil) {
+        id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+        if ([delegate respondsToSelector: @selector(_splitViewDidLayoutWithConstraints:)])
+            [delegate _splitViewDidLayoutWithConstraints: self];
         return;
+    }
     if ([[self _currentArrangement] isEqualToString: NS_EXTRA(NSSplitView, self)->_arrangement])
         return;
     [self adjustSubviews];

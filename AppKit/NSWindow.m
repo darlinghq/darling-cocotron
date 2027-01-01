@@ -607,6 +607,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @optional
 - (BOOL) isFullScreen;
 - (BOOL) frameSizeIsForced;
+- (BOOL) hasCompositorBoundSize;
 // The size of the frame when the user's resize began.
 - (NSSize) resizeStartFrameSize;
 - (BOOL) takeKeyRequest;
@@ -695,10 +696,20 @@ static void updateWindowDelegateNotifications(NSWindow *window, id oldDelegate, 
     NSDelegateNotificationsAdd(newDelegate, window, notes);
 }
 
+// The window system's border, none without a display (a message to nil would give a zero rectangle).
+static NSRect insetForNativeBorder(NSRect rect, NSUInteger styleMask) {
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display insetRect: rect forNativeWindowBorderWithStyle: styleMask] : rect;
+}
+
+static NSRect outsetForNativeBorder(NSRect rect, NSUInteger styleMask) {
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display outsetRect: rect forNativeWindowBorderWithStyle: styleMask] : rect;
+}
+
 // -contentRectForFrameRect:, without sending it to a subclass.
 static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
-    NSRect result = [[NSDisplay currentDisplay] insetRect: frameRect
-                           forNativeWindowBorderWithStyle: NS_EXTRA(NSWindow, window)->_styleMask];
+    NSRect result = insetForNativeBorder(frameRect, NS_EXTRA(NSWindow, window)->_styleMask);
 
     if ([window hasMainMenu]) {
         result.size.height -= [NSMainMenuView menuHeight];
@@ -715,12 +726,12 @@ static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
 
 // Observers of a view's effectiveAppearance are told when the appearance of its window changes, except where a view has an
 // appearance of its own.
-static void propagateAppearanceChangeToView(NSView *view) {
+void propagateAppearanceChangeToView(NSView *view) {
     if (view == nil || [view appearance] != nil)
         return;
     [view viewDidChangeEffectiveAppearance];
     [view setNeedsDisplay: YES];
-    for (NSView *subview in [view subviews])
+    for (NSView *subview in [[[view subviews] copy] autorelease])
         propagateAppearanceChangeToView(subview);
 }
 
@@ -1045,8 +1056,7 @@ static BOOL menuStripMainTouched;
 + (NSRect) frameRectForContentRect: (NSRect) contentRect
                          styleMask: (NSWindowStyleMask) styleMask
 {
-    NSRect result = [[NSDisplay currentDisplay] outsetRect: contentRect
-                            forNativeWindowBorderWithStyle: styleMask];
+    NSRect result = outsetForNativeBorder(contentRect, styleMask);
 
     if ([self _reservesMenuStripForStyleMask: styleMask])
         result.size.height += [NSMainMenuView menuHeight];
@@ -1057,8 +1067,7 @@ static BOOL menuStripMainTouched;
 + (NSRect) contentRectForFrameRect: (NSRect) frameRect
                          styleMask: (NSWindowStyleMask) styleMask
 {
-    NSRect result = [[NSDisplay currentDisplay] insetRect: frameRect
-                           forNativeWindowBorderWithStyle: styleMask];
+    NSRect result = insetForNativeBorder(frameRect, styleMask);
 
     if ([self _reservesMenuStripForStyleMask: styleMask])
         result.size.height -= [NSMainMenuView menuHeight];
@@ -1939,7 +1948,9 @@ static void observeThreads(void) {
 }
 
 - (void) _makeSureIsOnAScreen {
-    if (!NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen || ![self isVisible] || [self isMiniaturized]) {
+    // Without screens there is nowhere to move the window to.
+    if (!NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen || ![self isVisible] || [self isMiniaturized] ||
+        [[NSScreen screens] count] == 0) {
         return;
     }
 
@@ -2690,6 +2701,15 @@ static void observeThreads(void) {
     NS_EXTRA(NSWindow, self)->_isOpaque = value;
     [_platformWindow setOpaque: NS_EXTRA(NSWindow, self)->_isOpaque];
     [_backgroundView setNeedsDisplay: YES];
+    // A drawing that the main thread is in the middle of can still have the old value, and takes this back at its end.
+    // One request is enough, however many calls there are until it comes to it.
+    if (![NSThread isMainThread] && !__atomic_exchange_n(&NS_EXTRA(NSWindow, self)->_redrawPending, 1, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: @selector(_redrawBackground) withObject: nil waitUntilDone: NO];
+}
+
+- (void) _redrawBackground {
+    __atomic_store_n(&NS_EXTRA(NSWindow, self)->_redrawPending, 0, __ATOMIC_RELEASE);
+    [_backgroundView setNeedsDisplay: YES];
 }
 
 - (void) setParentWindow: (NSWindow *) value {
@@ -2945,7 +2965,8 @@ static void observeThreads(void) {
 - (NSInteger) windowNumber {
     // A deferred window has no window device, and so no number, until it is
     // first ordered in; asking for the number must not create the device.
-    if (NS_EXTRA(NSWindow, self)->_isDeferred && _platformWindow == nil)
+    // A shown window without a display has no device either, and number 0.
+    if (NS_EXTRA(NSWindow, self)->_isDeferred && _platformWindow == nil && !NS_EXTRA(NSWindow, self)->_isVisible)
         return -1;
     return [[self _platformWindow] windowNumber];
 }
@@ -3392,8 +3413,7 @@ static void observeThreads(void) {
     // hasMainMenu is an instance method so we can't just use the class method
     //  frameRectForContentRect:styleMask:
 
-    NSRect result = [[NSDisplay currentDisplay] outsetRect: contentRect
-                            forNativeWindowBorderWithStyle: [self styleMask]];
+    NSRect result = outsetForNativeBorder(contentRect, [self styleMask]);
 
     if ([self hasMainMenu]) {
         result.size.height += [NSMainMenuView menuHeight];
@@ -4249,6 +4269,12 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) _fitContentSizeToConstraints {
     if (_contentView == nil || [self isMiniaturized] ||
         (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen))
+        return;
+    // Do not fight a compositor-bound (maximized/tiled/fullscreen) window size; leave the fit
+    // generation untouched so leaving that state can fit constraints again.
+    id<NSWindowPlatformWindowQueries> platform = (id<NSWindowPlatformWindowQueries>) _platformWindow;
+    if ([platform respondsToSelector: @selector(hasCompositorBoundSize)] &&
+        [platform hasCompositorBoundSize])
         return;
     if (DarlingLayoutLastGeneration(_contentView, DarlingLayoutKindWindowFit) == DarlingLayoutGeneration())
         return;

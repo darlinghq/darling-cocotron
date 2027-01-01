@@ -2483,6 +2483,10 @@ static void findTopClient(void* context)
 // observer, which is AppKit's X11 backend for the windows it creates on this display.
 -(void) processPendingEvents
 {
+	// The handlers autorelease the windows they look at. A program that has no pool of its own around its event loop (a
+	// Carbon program) would keep them, and with them the pictures of the windows it disposes of.
+	// Test: darling tests/src/carbon_window_dispose_events.c
+	CGS_SCOPED_POOL;
 	id observer = [CGSConnection nativeObserver];
 	BOOL wasProcessing = _processingEvents;
 	_processingEvents = YES;

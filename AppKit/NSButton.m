@@ -286,6 +286,7 @@ static char bezelColorKey;
 
 - (void) setImageScaling: (NSImageScaling) value {
     [_cell setImageScaling: value];
+    [self setNeedsDisplay: YES];
 }
 
 - (NSString *) title {

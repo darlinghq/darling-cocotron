@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2007 The Khronos Group Inc.
+ * Copyright (C) 2026 Marco Rolappe
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and /or associated documentation files
@@ -54,6 +55,26 @@
 #define EDGES_KEPT 1024
 
 void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
+
+// The viewport and the mask that the first phaseCount phases of a clip state, and its soft mask, give on a surface
+// of width x height. Immutable, so that the saved states that have these phases in common can share it.
+@interface O2ClipRaster : NSObject {
+  @public
+    size_t _width, _height;
+    NSUInteger _phaseCount;
+    O2ClipPhase *_softMask;
+    int _x, _y, _viewportWidth, _viewportHeight;
+    O2Surface *_mask;
+}
+@end
+
+@implementation O2ClipRaster
+- (void) dealloc {
+    [_softMask release];
+    [_mask release];
+    [super dealloc];
+}
+@end
 
 @implementation O2Context_builtin
 
@@ -416,6 +437,58 @@ ONYX2D_STATIC BOOL O2ContextClipMaskToPixelRectangles(O2Path *path, BOOL evenOdd
     return YES;
 }
 
+// Makes _clipMask a mask of width x height that nothing else refers to, holding what the clips so far left in the
+// viewport. Only the viewport is read from a mask (everything outside is clipped away before the mask is looked at),
+// so only the viewport is set.
+ONYX2D_STATIC BOOL O2ContextMakeClipMaskWritable(O2Context_builtin *self, size_t width, size_t height)
+{
+    if (self->_clipMask != nil && [self->_clipMask retainCount] == 1)
+        return YES;
+
+    O2Surface *mask;
+
+    if (self->_clipMaskSpare != nil && O2ImageGetWidth(self->_clipMaskSpare) == width &&
+        O2ImageGetHeight(self->_clipMaskSpare) == height)
+    {
+        mask = self->_clipMaskSpare;
+        self->_clipMaskSpare = nil;
+    } else {
+        O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
+
+        [self->_clipMaskSpare release];
+        self->_clipMaskSpare = nil;
+        mask = [[O2Surface alloc] initWithBytes: NULL
+                                          width: width
+                                         height: height
+                               bitsPerComponent: 8
+                                    bytesPerRow: 0
+                                     colorSpace: gray
+                                     bitmapInfo: kO2ImageAlphaNone];
+        O2ColorSpaceRelease(gray);
+        if (mask == nil)
+            return NO;
+    }
+
+    long x0 = MAX(0, self->_vpx);
+    long x1 = MIN((long) width, self->_vpx + self->_vpwidth);
+    long y1 = MIN((long) height, self->_vpy + self->_vpheight);
+
+    for (long y = MAX(0, self->_vpy); y < y1 && x0 < x1; y++) {
+        uint8_t *line = (uint8_t *) O2SurfaceGetPixelBytes(mask) + y * O2SurfaceGetBytesPerRow(mask) + x0;
+
+        if (self->_clipMask == nil)
+            memset(line, 0xFF, x1 - x0);
+        else
+            memcpy(line,
+                   (uint8_t *) O2SurfaceGetPixelBytes(self->_clipMask) +
+                           y * O2SurfaceGetBytesPerRow(self->_clipMask) + x0,
+                   x1 - x0);
+    }
+    [self->_clipMask release];
+    self->_clipMask = mask;
+    return YES;
+}
+
 /* Clipping to a path keeps the area the path covers, with the coverage of its
    edge pixels, in the per pixel clip mask that masks and earlier paths also
    use. An axis aligned rectangle only narrows the viewport, as before, so
@@ -437,37 +510,8 @@ ONYX2D_STATIC void O2ContextClipToPathShape(O2Context_builtin *self,
     if (width == 0 || height == 0)
         return;
 
-    if (self->_clipMask == nil) {
-        // The mask of an earlier clip is reused when it is the surface's size; only the viewport is read from it
-        // (everything outside is clipped away before the mask is looked at), so only the viewport is set.
-        if (self->_clipMaskSpare != nil && O2ImageGetWidth(self->_clipMaskSpare) == width &&
-            O2ImageGetHeight(self->_clipMaskSpare) == height)
-        {
-            self->_clipMask = self->_clipMaskSpare;
-            self->_clipMaskSpare = nil;
-        } else {
-            O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
-
-            [self->_clipMaskSpare release];
-            self->_clipMaskSpare = nil;
-            self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
-                                                         width: width
-                                                        height: height
-                                              bitsPerComponent: 8
-                                                   bytesPerRow: 0
-                                                    colorSpace: gray
-                                                    bitmapInfo: kO2ImageAlphaNone];
-            O2ColorSpaceRelease(gray);
-            if (self->_clipMask == nil)
-                return;
-        }
-        uint8_t *all = O2SurfaceGetPixelBytes(self->_clipMask);
-        size_t allBytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
-
-        for (long y = MAX(0, self->_vpy); y < MIN((long) height, self->_vpy + self->_vpheight); y++)
-            if (self->_vpwidth > 0 && self->_vpx >= 0)
-                memset(all + y * allBytesPerRow + self->_vpx, 0xFF, MIN((long) width - self->_vpx, self->_vpwidth));
-    }
+    if (!O2ContextMakeClipMaskWritable(self, width, height))
+        return;
 
     uint8_t *bytes = O2SurfaceGetPixelBytes(self->_clipMask);
     size_t bytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
@@ -562,18 +606,40 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
                                               O2ClipPhase *phase);
 
 - (void) clipToState: (O2ClipState *) clipState {
-    O2GState *gState = O2ContextCurrentGState(self);
-    NSArray *phases = [O2GStateClipState(gState) clipPhases];
-    int i, count = [phases count];
+    O2ClipState *state = O2GStateClipState(O2ContextCurrentGState(self));
+    NSArray *phases = [state clipPhases];
+    O2ClipPhase *softMask = [state softMask];
+    NSUInteger i, count = [phases count];
+    size_t width = O2ImageGetWidth(_surface);
+    size_t height = O2ImageGetHeight(_surface);
+    O2ClipRaster *raster = O2ClipStateRaster(state);
 
-    O2ContextDeviceClipReset_builtin(self);
-    if (_clipMask != nil) {
+    // A soft mask applies after the last phase, so a raster with one cannot take further phases
+    BOOL reuse = raster != nil && raster->_width == width && raster->_height == height &&
+                 raster->_softMask == softMask &&
+                 (raster->_phaseCount == count || (raster->_phaseCount < count && softMask == nil));
+
+    if (_clipMask != nil && [_clipMask retainCount] == 1) {
         [_clipMaskSpare release];
         _clipMaskSpare = _clipMask;
-        _clipMask = nil;
-    }
+    } else
+        [_clipMask release];
+    _clipMask = nil;
 
-    for (i = 0; i < count; i++) {
+    if (reuse) {
+        O2RasterizerSetViewport(self, raster->_x, raster->_y, raster->_viewportWidth, raster->_viewportHeight);
+        _clipMask = [raster->_mask retain];
+        i = raster->_phaseCount;
+        if (i == count)
+            return;
+    } else {
+        O2ContextDeviceClipReset_builtin(self);
+        i = 0;
+    }
+    // Dropped first, so that a mask which only this state held is written in place
+    O2ClipStateSetRaster(state, nil);
+
+    for (; i < count; i++) {
         O2ClipPhase *phase = [phases objectAtIndex: i];
         O2Path *path;
 
@@ -595,9 +661,24 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
         }
     }
 
-    O2ClipPhase *softMask = [O2GStateClipState(gState) softMask];
     if (softMask != nil)
         O2ContextDeviceClipToMask_builtin(self, softMask);
+
+    // Without a mask the phases are only rectangles, which cost nothing to apply again
+    if (_clipMask != nil) {
+        raster = [[O2ClipRaster alloc] init];
+        raster->_width = width;
+        raster->_height = height;
+        raster->_phaseCount = count;
+        raster->_softMask = [softMask retain];
+        raster->_x = _vpx;
+        raster->_y = _vpy;
+        raster->_viewportWidth = _vpwidth;
+        raster->_viewportHeight = _vpheight;
+        raster->_mask = [_clipMask retain];
+        O2ClipStateSetRaster(state, raster);
+        [raster release];
+    }
 }
 
 ONYX2D_STATIC O2ColorRef matchColorToSurface(O2Context_builtin *self, O2ColorRef color,
@@ -1443,22 +1524,8 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
     if (width == 0 || height == 0)
         return;
 
-    if (self->_clipMask == nil) {
-        O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
-
-        self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
-                                                     width: width
-                                                    height: height
-                                          bitsPerComponent: 8
-                                               bytesPerRow: 0
-                                                colorSpace: gray
-                                                bitmapInfo: kO2ImageAlphaNone];
-        O2ColorSpaceRelease(gray);
-        if (self->_clipMask == nil)
-            return;
-        memset(O2SurfaceGetPixelBytes(self->_clipMask), 0xFF,
-               O2SurfaceGetBytesPerRow(self->_clipMask) * height);
-    }
+    if (!O2ContextMakeClipMaskWritable(self, width, height))
+        return;
 
     uint8_t *bytes = O2SurfaceGetPixelBytes(self->_clipMask);
     size_t bytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
