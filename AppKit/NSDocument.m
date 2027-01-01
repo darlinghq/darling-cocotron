@@ -129,6 +129,20 @@ static NSError *writeError(int code, NSString *path) {
     return fileError(cocoaCode, reason, path);
 }
 
+// A folder that is no package: replacing it removes everything in it.
+static BOOL isPlainFolder(NSString *path) {
+    struct stat info;
+    NSNumber *isPackage = nil;
+
+    return stat([path fileSystemRepresentation], &info) == 0 &&
+           S_ISDIR(info.st_mode) &&
+           !([[NSURL fileURLWithPath: path isDirectory: YES]
+                     getResourceValue: &isPackage
+                               forKey: NSURLIsPackageKey
+                                error: NULL] &&
+             [isPackage boolValue]);
+}
+
 @implementation NSDocument
 
 static int untitled_document_number = 0;
@@ -981,6 +995,14 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     return status;
 }
 
+// The document's file, or what it was last autosaved to.
+- (BOOL) _isOwnItem: (NSString *) target {
+    return [target isEqualToString:
+                   resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path])] ||
+           [target isEqualToString:
+                   resolvedPath([NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL path])];
+}
+
 // What may not be written is refused before any writer runs. Saving over the
 // document's own file needs write permission on it, as on macOS; another file
 // that is overwritten does not (hosted run 53089321108). A folder that is not a
@@ -993,20 +1015,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     NSString *target = resolvedPath(path);
     BOOL own = [target isEqualToString:
             resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path])];
-    struct stat info;
-    NSNumber *isPackage = nil;
     int failure = 0;
 
-    if (!own &&
-        ![target isEqualToString:
-                 resolvedPath([NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL path])] &&
-        stat([target fileSystemRepresentation], &info) == 0 &&
-        S_ISDIR(info.st_mode) &&
-        !([[NSURL fileURLWithPath: target isDirectory: YES]
-                  getResourceValue: &isPackage
-                            forKey: NSURLIsPackageKey
-                             error: NULL] &&
-          [isPackage boolValue]))
+    if (![self _isOwnItem: target] && isPlainFolder(target))
         failure = EISDIR;
     else if (own &&
              (operation == NSSaveOperation ||
@@ -1108,6 +1119,16 @@ static BOOL writesACopy(NSSaveOperationType operation) {
             if (!own && [attributes count] != 0 &&
                 ![fileManager changeFileAttributes: attributes atPath: item]) {
                 failure = writeError(errno, target);
+                written = NO;
+            } else if (isPlainFolder(target) &&
+                       !([self _isOwnItem: target] &&
+                         lstat([item fileSystemRepresentation], &info) == 0 &&
+                         S_ISDIR(info.st_mode))) {
+                // Looked at again: the writer or another program can have put a
+                // folder there, also where the document's own file was. Only
+                // the document's own folder gives way, to a folder. What appears
+                // between this and the replacement is not noticed.
+                failure = writeError(EISDIR, target);
                 written = NO;
             } else {
                 written = [fileManager
