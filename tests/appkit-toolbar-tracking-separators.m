@@ -7,7 +7,11 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
-@interface Delegate : NSObject <NSToolbarDelegate>
+@interface Delegate : NSObject <NSToolbarDelegate> {
+    NSMutableDictionary<NSString *, NSButton *> *_buttons;
+    NSSplitView *_splitView;
+    BOOL _flexible, _crowded, _filled;
+}
 @property NSMutableDictionary<NSString *, NSButton *> *buttons;
 @property NSSplitView *splitView;
 @property BOOL flexible; // a flexible space in the middle section
@@ -16,6 +20,7 @@ static int failures;
 @end
 
 @implementation Delegate
+@synthesize buttons = _buttons, splitView = _splitView, flexible = _flexible, crowded = _crowded, filled = _filled;
 - (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar {
     NSMutableArray *identifiers = [@[@"first", NSToolbarSidebarTrackingSeparatorItemIdentifier, @"second",
                                      @"third", @"second separator", @"last"] mutableCopy];

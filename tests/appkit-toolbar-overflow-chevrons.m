@@ -20,10 +20,13 @@ static void expect(BOOL ok, NSString *what) {
 
 static const CGFloat kOverflowWidth = 32;
 
-@interface Delegate : NSObject <NSToolbarDelegate>
+@interface Delegate : NSObject <NSToolbarDelegate> {
+    NSMutableArray<NSImageView *> *_views;
+}
 @property(strong) NSMutableArray<NSImageView *> *views;
 @end
 @implementation Delegate
+@synthesize views = _views;
 - (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar {
     return @[ @"0", @"1", @"2", @"3", @"4", @"5", @"6", @"7", @"8", @"9" ];
 }

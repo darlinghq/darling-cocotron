@@ -16,13 +16,18 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
-@interface ProbeView : NSView
+@interface ProbeView : NSView {
+    int _downs, _drags, _ups, _moves;
+    void (^_onDown)(ProbeView *);
+    void (^_onUp)(ProbeView *);
+}
 @property int downs, drags, ups, moves;
 @property(copy) void (^onDown)(ProbeView *);
 @property(copy) void (^onUp)(ProbeView *);
 @end
 
 @implementation ProbeView
+@synthesize downs = _downs, drags = _drags, ups = _ups, moves = _moves, onDown = _onDown, onUp = _onUp;
 - (void) viewDidMoveToWindow { self.moves++; }
 - (void) mouseDown: (NSEvent *) event { self.downs++; if (self.onDown) self.onDown(self); }
 - (void) mouseDragged: (NSEvent *) event { self.drags++; }
