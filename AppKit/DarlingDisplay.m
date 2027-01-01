@@ -157,6 +157,10 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
 }
 
 - (NSColor *) colorWithName: (NSString *) colorName {
+    return [[self class] systemColorWithName: colorName];
+}
+
++ (NSColor *) systemColorWithName: (NSString *) colorName {
     // The disabled text colour and the menu highlight are the values macOS 10.14 returns in the light
     // appearance, converted to sRGB. There is no public menu background or menu text colour to read back; the
     // menu text takes the label colour's value. The menu background and the menu bar colour are the sRGB values

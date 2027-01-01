@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "../private-include/AppKit/DarlingDisplay.h"
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDisplay.h>
@@ -1016,7 +1017,8 @@ void NSColorInitializeDynamicSystemColors(void) {
 static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
     NSColorInitializeDynamicSystemColors();
     if (NSColorGetCatalogColor(@"System", name) == nil) {
-        NSColor *color = [[NSDisplay currentDisplay] colorWithName: name];
+        NSDisplay *display = [NSDisplay currentDisplay];
+        NSColor *color = display != nil ? [display colorWithName: name] : [DarlingDisplay systemColorWithName: name];
         NSColorSetCatalogColor(@"System", name, color ? color : fallback);
     }
     return [NSColor colorWithCatalogName: @"System" colorName: name];

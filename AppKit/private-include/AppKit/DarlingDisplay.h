@@ -40,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 + (BOOL) appKitPreference: (CFStringRef) key;
 // What a display answers without asking its window system, for a process that has no display.
 + (CGFloat) systemScrollerWidth;
++ (NSColor *) systemColorWithName: (NSString *) colorName;
 - (BOOL) controlStandsInForCommand: (NSEventModifierFlags) flags
                        keyEquivalent: (unichar) key;
 // Rewrites Control+C/V/X (without Command or Option) to Command+C/V/X when ControlKeyActsAsCommand is enabled.
