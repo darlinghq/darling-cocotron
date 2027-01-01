@@ -363,6 +363,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _showsToolbarButton;
         BOOL _ignoresMouseEvents;
         BOOL _ignoresMouseEventsSet; // -setIgnoresMouseEvents: was sent
+        int _redrawPending; // -setOpaque: on another thread asked the main thread to draw (atomic)
         BOOL _isMovableByWindowBackground;
         NSWindowAnimationBehavior _animationBehavior;
         NSWindowSharingType _sharingType;
