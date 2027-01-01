@@ -36,8 +36,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSSliderCell
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeInt: _type forKey: @"NSSliderType"];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    [coder encodeObject: NS_EXTRA(NSCell, self)->_objectValue forKey: @"NSValue"];
+    [coder encodeInt: _numberOfTickMarks forKey: @"NSNumberOfTickMarks"];
+    [coder encodeInt: _tickMarkPosition forKey: @"NSTickMarkPosition"];
+    [coder encodeBool: _allowsTickMarkValuesOnly forKey: @"NSAllowsTickMarkValuesOnly"];
 }
 
 - initWithCoder: (NSCoder *) coder {

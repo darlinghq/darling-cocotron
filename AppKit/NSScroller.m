@@ -413,8 +413,15 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
     return NSAppleScrollBarVariantSingle;
 }
 
+// -initWithCoder: takes the orientation from the frame; besides the control's keys only the size is kept
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    // Our key: how an Apple archive holds the size is not known
+    [coder encodeInteger: NS_EXTRA(NSScroller, self)->_controlSize forKey: @"DarlingControlSize"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -424,6 +431,8 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
         NS_EXTRA(NSScroller, self)->sFlags.isHoriz = (_bounds.size.width < _bounds.size.height) ? NO : YES;
         _floatValue = 0;
         _knobProportion = 0;
+        if ([coder containsValueForKey: @"DarlingControlSize"])
+            NS_EXTRA(NSScroller, self)->_controlSize = (NSControlSize) [coder decodeIntegerForKey: @"DarlingControlSize"];
         [self checkSpaceForParts];
     } else {
         // Layout per class version as recorded from Mac archives: the target, the value,

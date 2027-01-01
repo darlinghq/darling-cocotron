@@ -42,6 +42,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScrollView.h>
 #import <AppKit/NSShadow.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSText.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSAnimatorProxy.h>
@@ -505,6 +506,20 @@ typedef struct __VFlags {
 #endif
 } _VFlags;
 
+// A control holds its field editor only while it is edited, and a copy of the control is not. Any other view with a text
+// view in field editor mode keeps it.
+- (NSArray *) _subviewsToArchive {
+    NSMutableArray *views = [NSMutableArray arrayWithArray: _subviews];
+    if (![self isKindOfClass: [NSControl class]])
+        return views;
+    for (NSView *view in _subviews) {
+        id editor = [view isKindOfClass: [NSClipView class]] ? [(NSClipView *) view documentView] : view;
+        if ([editor isKindOfClass: [NSText class]] && [editor isFieldEditor] && [(NSText *) editor delegate] == (id) self)
+            [views removeObjectIdenticalTo: view];
+    }
+    return views;
+}
+
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
 
@@ -520,7 +535,7 @@ typedef struct __VFlags {
         [coder encodeRect: _bounds forKey: @"NSBounds"];
         [coder encodeInt: NS_EXTRA(NSView, self)->_tag forKey: @"NSTag"];
         // TODO: do we need to order the subviews here in back-to-front order ourselves?
-        [coder encodeObject: _subviews forKey: @"NSSubviews"];
+        [coder encodeObject: [self _subviewsToArchive] forKey: @"NSSubviews"];
         [coder encodeObject: _window forKey: @"NSWindow"];
         [coder encodeObject: _superview forKey: @"NSSuperview"];
         [coder encodeObject: [self nextKeyView] forKey: @"NSNextKeyView"];
