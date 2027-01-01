@@ -30,21 +30,104 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFObject_Real.h>
 #import <Onyx2D/O2PDFStream.h>
 #import <stddef.h>
+#import <stdint.h>
+#import <stdlib.h>
 #import <string.h>
+
+// SipHash-2-4, seeded per process: the work per document is limited.
+// Enumeration of a table that uses it has no stable order.
+static uint64_t O2PDFHashSeed[2];
+
+__attribute__((constructor)) static void O2PDFSeedHash(void) {
+    arc4random_buf(O2PDFHashSeed, sizeof(O2PDFHashSeed));
+}
+
+#define O2PDF_ROTATE(x, b) (((x) << (b)) | ((x) >> (64 - (b))))
+#define O2PDF_SIPROUND                                                         \
+    do {                                                                       \
+        v0 += v1;                                                              \
+        v1 = O2PDF_ROTATE(v1, 13);                                             \
+        v1 ^= v0;                                                              \
+        v0 = O2PDF_ROTATE(v0, 32);                                             \
+        v2 += v3;                                                              \
+        v3 = O2PDF_ROTATE(v3, 16);                                             \
+        v3 ^= v2;                                                              \
+        v0 += v3;                                                              \
+        v3 = O2PDF_ROTATE(v3, 21);                                             \
+        v3 ^= v0;                                                              \
+        v2 += v1;                                                              \
+        v1 = O2PDF_ROTATE(v1, 17);                                             \
+        v1 ^= v2;                                                              \
+        v2 = O2PDF_ROTATE(v2, 32);                                             \
+    } while (0)
+
+static uint64_t O2PDFSipHash(const uint64_t key[2], const void *data,
+                             size_t length) {
+    const unsigned char *bytes = data;
+    uint64_t v0 = key[0] ^ 0x736f6d6570736575ULL,
+             v1 = key[1] ^ 0x646f72616e646f6dULL;
+    uint64_t v2 = key[0] ^ 0x6c7967656e657261ULL,
+             v3 = key[1] ^ 0x7465646279746573ULL;
+    uint64_t last = (uint64_t) length << 56;
+    size_t i, j;
+
+    for (i = 0; length - i >= 8; i += 8) {
+        uint64_t word = 0;
+
+        for (j = 0; j < 8; j++)
+            word |= (uint64_t) bytes[i + j] << (8 * j);
+        v3 ^= word;
+        O2PDF_SIPROUND;
+        O2PDF_SIPROUND;
+        v0 ^= word;
+    }
+    for (j = 0; i + j < length; j++)
+        last |= (uint64_t) bytes[i + j] << (8 * j);
+    v3 ^= last;
+    O2PDF_SIPROUND;
+    O2PDF_SIPROUND;
+    v0 ^= last;
+    v2 ^= 0xff;
+    O2PDF_SIPROUND;
+    O2PDF_SIPROUND;
+    O2PDF_SIPROUND;
+    O2PDF_SIPROUND;
+    return v0 ^ v1 ^ v2 ^ v3;
+}
+
+NSUInteger O2PDFHashIntegers(O2PDFInteger first, O2PDFInteger second) {
+    O2PDFInteger pair[2] = {first, second};
+
+    return (NSUInteger) O2PDFSipHash(O2PDFHashSeed, pair, sizeof(pair));
+}
+
+static NSUInteger O2PDFHashIntegerKey(NSMapTable *table, const void *key) {
+    return O2PDFHashIntegers((O2PDFInteger) key, 0);
+}
+
+NSMapTable *
+O2PDFCreateIntegerMapTable(NSMapTableValueCallBacks valueCallBacks) {
+    NSMapTableKeyCallBacks keyCallBacks = NSIntegerMapKeyCallBacks;
+
+    keyCallBacks.hash = O2PDFHashIntegerKey;
+    return NSCreateMapTable(keyCallBacks, valueCallBacks, 0);
+}
+
+// Limits the work per document. Far above the 127 bytes of ISO 32000-1
+// Annex C.
+#define O2PDF_NAME_LIMIT 1023
+
+static BOOL O2PDFNameIsTooLong(const char *name) {
+    return strnlen(name, O2PDF_NAME_LIMIT + 1) > O2PDF_NAME_LIMIT;
+}
 
 NSUInteger O2PDFHashCString(NSMapTable *table, const void *data) {
     const char *s = data;
 
-    if (s != NULL) {
-        NSUInteger i, result = 5381;
-
-        for (i = 0; s[i] != '\0'; i++)
-            result = ((result << 5) + result) + (NSUInteger)(s[i]); // hash*33+c
-
-        return result;
-    }
-
-    return 0;
+    return (s != NULL)
+                   ? (NSUInteger) O2PDFSipHash(O2PDFHashSeed, s,
+                                               strnlen(s, O2PDF_NAME_LIMIT + 1))
+                   : 0;
 }
 
 BOOL O2PDFIsEqualCString(NSMapTable *table, const void *data1,
@@ -76,6 +159,20 @@ NSMapTableKeyCallBacks O2PDFOwnedCStringKeyCallBacks = {O2PDFHashCString,
                                                         NULL,
                                                         NULL};
 
+typedef struct {
+    const char *key;
+    O2PDFObject *value;
+} O2PDFDictionaryEntry;
+
+static int O2PDFCompareEntries(const void *first, const void *second) {
+    return strcmp(((const O2PDFDictionaryEntry *) first)->key,
+                  ((const O2PDFDictionaryEntry *) second)->key);
+}
+
+@interface O2PDFDictionary (O2PDFSortedEntries)
+- (O2PDFDictionaryEntry *) copySortedEntries: (NSUInteger *) countp;
+@end
+
 @implementation O2PDFDictionary
 
 - init {
@@ -106,11 +203,20 @@ NSMapTableKeyCallBacks O2PDFOwnedCStringKeyCallBacks = {O2PDFHashCString,
 }
 
 - (void) setObjectForKey: (const char *) key value: (O2PDFObject *) object {
+    if (O2PDFNameIsTooLong(key)) {
+        _leftOutName = YES;
+        return;
+    }
+
     char *keyCopy = NSZoneMalloc(NULL, strlen(key) + 1);
 
     strcpy(keyCopy, key);
 
     NSMapInsert(_table, keyCopy, object);
+}
+
+- (BOOL) hasLeftOutName {
+    return _leftOutName;
 }
 
 - (void) setBooleanForKey: (const char *) key value: (O2PDFBoolean) value {
@@ -134,6 +240,9 @@ NSMapTableKeyCallBacks O2PDFOwnedCStringKeyCallBacks = {O2PDFHashCString,
 }
 
 - (O2PDFObject *) objectForCStringKey: (const char *) key {
+    if (O2PDFNameIsTooLong(key))
+        return nil;
+
     O2PDFObject *object = NSMapGet(_table, key);
 
     return [object realObject];
@@ -222,46 +331,65 @@ NSMapTableKeyCallBacks O2PDFOwnedCStringKeyCallBacks = {O2PDFHashCString,
     return NSCountMapTable(_table);
 }
 
-- (void) applyFunction: (void (*)(const char *key, O2PDFObject *value,
-                                  void *info)) function
-                  info: (void *) info
-{
+// The entries ordered by name, so that callers and written files see the same
+// order in every process. The caller frees the result.
+- (O2PDFDictionaryEntry *) copySortedEntries: (NSUInteger *) countp {
+    NSUInteger count = 0;
+    O2PDFDictionaryEntry *entries = NSZoneMalloc(
+            NULL, (NSCountMapTable(_table) + 1) * sizeof(*entries));
     NSMapEnumerator state = NSEnumerateMapTable(_table);
     const char *key;
     O2PDFObject *value;
 
     while (NSNextMapEnumeratorPair(&state, (void **) &key, (void **) &value)) {
-        // A reference to a missing object resolves to the shared missing-object marker.
-        function(key, [value realObject], info);
+        entries[count].key = key;
+        entries[count].value = value;
+        count++;
     }
     NSEndMapTableEnumeration(&state);
+    qsort(entries, count, sizeof(*entries), O2PDFCompareEntries);
+    *countp = count;
+    return entries;
+}
+
+- (void) applyFunction: (void (*)(const char *key, O2PDFObject *value,
+                                  void *info)) function
+                  info: (void *) info
+{
+    NSUInteger i, count;
+    O2PDFDictionaryEntry *entries = [self copySortedEntries: &count];
+
+    // A reference to a missing object resolves to the shared missing-object
+    // marker.
+    for (i = 0; i < count; i++)
+        function(entries[i].key, [entries[i].value realObject], info);
+    NSZoneFree(NULL, entries);
 }
 
 - (NSString *) description {
     NSMutableString *result = [NSMutableString string];
-    NSMapEnumerator state = NSEnumerateMapTable(_table);
-    const char *key;
-    id value;
+    NSUInteger i, count;
+    O2PDFDictionaryEntry *entries = [self copySortedEntries: &count];
 
     [result appendString: @"<<\n"];
-    while (NSNextMapEnumeratorPair(&state, (void **) &key, (void **) &value)) {
-        [result appendFormat: @"%s %@\n", key, value];
-    }
+    for (i = 0; i < count; i++)
+        [result appendFormat: @"%s %@\n", entries[i].key, entries[i].value];
+    NSZoneFree(NULL, entries);
     [result appendString: @">>\n"];
 
     return result;
 }
 
 - (void) encodeWithPDFContext: (O2PDFContext *) encoder {
-    NSMapEnumerator state = NSEnumerateMapTable(_table);
-    const char *key;
-    id value;
+    NSUInteger i, count;
+    O2PDFDictionaryEntry *entries = [self copySortedEntries: &count];
 
     [encoder appendString: @"<<\n"];
-    while (NSNextMapEnumeratorPair(&state, (void **) &key, (void **) &value)) {
-        [encoder appendFormat: @"/%s ", key];
-        [encoder encodePDFObject: value];
+    for (i = 0; i < count; i++) {
+        [encoder appendFormat: @"/%s ", entries[i].key];
+        [encoder encodePDFObject: entries[i].value];
     }
+    NSZoneFree(NULL, entries);
     [encoder appendString: @">>\n"];
 }
 
