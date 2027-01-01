@@ -197,7 +197,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         BOOL _shadowPathIsBounds;
         BOOL _hasBeenCommitted;
         BOOL _punchoutShadow;
-        CGSize _margin;
+        CGSize _layerMargin;
         uint32_t _shadowIdentity;
         uint32_t _shadowGeneration;
         uint32_t _shadowRootGeneration;

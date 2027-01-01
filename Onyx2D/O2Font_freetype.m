@@ -471,7 +471,12 @@ FcPattern *O2FontMatchFont(FcPattern *pattern, FcResult *result) {
 }
 
 static NSDictionary *systemFaceForOwnName(NSString *name);
+static O2Font_freetype *copyEmojiStandInFace(void);
+static void addEmojiFaces(NSMutableArray *result, NSString *family, NSString *postScriptName, NSString *style,
+                          NSString *fullName);
 
+// The answer of copyEmojiStandInFace(), NSNull for none; dropped when the registered fonts change.
+static id emojiStandIn = nil;
 // Answers of O2FontCopyInstalledFamilyForStandardFamily, dropped when the registered fonts change.
 static NSMutableDictionary *standardFamilyCache = nil;
 // The font file and face index each name passed to -initWithFontName: resolved to, as an array of
@@ -479,6 +484,8 @@ static NSMutableDictionary *standardFamilyCache = nil;
 static NSMutableDictionary *fontFileCache = nil;
 // The slant and fixed-pitch flag read from each face's 'post' table.
 static NSMutableDictionary *postTraitsCache = nil;
+// The installed families that stand in for the fixed-pitch families macOS ships; see fixedPitchStandInFamilies().
+static NSSet *fixedPitchStandIns = nil;
 // The registered font files: the host path, which every spelling of a path shares, to an array of the guest
 // path, an NSNumber of the scope, an NSNumber that says whether the file is disabled and the set of lower case
 // PostScript names it had when disabled, as a disabled file is not among the fonts.
@@ -497,9 +504,13 @@ static void invalidateFontCaches(void) {
     [standardFamilyCache removeAllObjects];
     [fontFileCache removeAllObjects];
     [postTraitsCache removeAllObjects];
+    [fixedPitchStandIns release];
+    fixedPitchStandIns = nil;
     [installedFontByName removeAllObjects];
     [installedFontByFace removeAllObjects];
     [coveringFontByQuery removeAllObjects];
+    [emojiStandIn release];
+    emojiStandIn = nil;
 }
 
 NSUInteger O2FontRegistryGeneration(void) {
@@ -689,8 +700,11 @@ int O2FontScopeOfFontFile(NSString *path) {
     return scope;
 }
 
+static BOOL faceStandsInForFixedPitch(FT_Face face);
+
 // Slant (kCTFontSlantTrait, -1 to 1, -angle/180 as observed on macOS) and fixed-pitch flag from a face's
-// 'post' table; the italic angle is counter-clockwise from vertical. The files are read once for each face.
+// 'post' table; the italic angle is counter-clockwise from vertical. A face that stands in for a fixed-pitch font of macOS is
+// fixed-pitch as that one is. The files are read once for each face.
 static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *outSlant, BOOL *outFixedPitch) {
     NSUInteger generation;
     double slant = 0;
@@ -723,6 +737,7 @@ static void postTableTraitsOfFace(const char *hostFile, int faceIndex, double *o
             slant = -(post->italicAngle / 65536.0) / 180.0;
             fixedPitch = (post->isFixedPitch != 0);
         }
+        fixedPitch = fixedPitch || faceStandsInForFixedPitch(face);
         doneFace(face);
     }
     if (slant > 1)
@@ -1061,6 +1076,8 @@ out:
         FcObjectSetDestroy(objects);
     if (pattern != NULL)
         FcPatternDestroy(pattern);
+    if (languages == nil)
+        addEmojiFaces(result, family, postScriptName, style, fullName);
     return result;
 }
 
@@ -1123,6 +1140,26 @@ static const struct { const char *family; const char *sameWidths; const char *ge
 #undef COURIER_WIDTHS
 };
 
+// Apple Color Emoji and its variant for the system font: the PostScript and the family name of each.
+static NSString *const emojiNames[] = {@"AppleColorEmoji", @".AppleColorEmojiUI"};
+static NSString *const emojiFamilies[] = {@"Apple Color Emoji", @".Apple Color Emoji UI"};
+
+// The PostScript name of Apple's emoji font that a font name asks for, or nil.
+static NSString *emojiIdentityOfName(NSString *name) {
+    // A fontconfig property suffix (such as ":bold") does not change what is asked for.
+    NSRange colon = [name rangeOfString: @":"];
+    NSString *base = colon.location != NSNotFound ? [name substringToIndex: colon.location] : name;
+    for (int i = 0; i < 2; i++) {
+        if (sameName(base, emojiNames[i]) || sameName(base, emojiFamilies[i]))
+            return emojiNames[i];
+    }
+    return nil;
+}
+
+static NSString *emojiFamilyOfName(NSString *postScriptName) {
+    return emojiFamilies[[postScriptName isEqualToString: emojiNames[1]] ? 1 : 0];
+}
+
 // The fontconfig pattern for a font name that is one of the families macOS ships: the name
 // followed by the families of its widths and its generic class, as "Menlo,monospace". Nil for any other name.
 static NSString *standardFamilyPattern(NSString *name, NSString **canonicalName) {
@@ -1169,6 +1206,93 @@ static NSString *standardFacePattern(NSString *name) {
     return nil;
 }
 
+// The family of fontconfig's best scalable face for a pattern such as "Menlo,monospace", or nil.
+static NSString *bestFamilyForPattern(NSString *patternName) {
+    FcConfig *config = O2FontSharedFontConfig();
+    FcPattern *pattern = FcNameParse((const FcChar8 *) [patternName UTF8String]);
+    NSString *result = nil;
+    if (pattern != NULL) {
+        FcConfigSubstitute(config, pattern, FcMatchPattern);
+        FcDefaultSubstitute(pattern);
+        FcResult fcResult;
+        FcFontSet *set = O2FontSortFonts(pattern, FcFalse, &fcResult);
+        for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
+            FcBool scalable = FcTrue;
+            FcPatternGetBool(set->fonts[i], FC_SCALABLE, 0, &scalable);
+            FcChar8 *name = NULL;
+            if (scalable &&
+                FcPatternGetString(set->fonts[i], FC_FAMILY, 0, &name) == FcResultMatch)
+                result = [NSString stringWithUTF8String: (const char *) name];
+        }
+        if (set != NULL)
+            FcFontSetDestroy(set);
+    }
+    if (pattern != NULL)
+        FcPatternDestroy(pattern);
+    return result;
+}
+
+// The installed families that stand in for the fixed-pitch families macOS ships.
+static NSSet *fixedPitchStandInFamilies(void) {
+    NSUInteger generation;
+    @synchronized([O2Font_freetype class]) {
+        generation = fontGeneration;
+        if (fixedPitchStandIns != nil)
+            return [[fixedPitchStandIns retain] autorelease];
+    }
+    NSMutableSet *families = [NSMutableSet set];
+    for (size_t i = 0; i < sizeof(standardFamilies) / sizeof(standardFamilies[0]); i++) {
+        if (strcmp(standardFamilies[i].generic, "monospace") != 0)
+            continue;
+        NSString *family = [NSString stringWithUTF8String: standardFamilies[i].family];
+        NSString *standIn = bestFamilyForPattern(standardFamilyPattern(family, NULL));
+        // An installed family of the name itself is no stand-in: its own table counts.
+        if (standIn != nil && [standIn caseInsensitiveCompare: family] != NSOrderedSame)
+            [families addObject: [standIn lowercaseString]];
+    }
+    @synchronized([O2Font_freetype class]) {
+        if (generation == fontGeneration && fixedPitchStandIns == nil)
+            fixedPitchStandIns = [families copy];
+    }
+    return families;
+}
+
+// Every fixed-pitch font of macOS says so in its 'post' table, which is where macOS takes the monospace trait from. Some free
+// families that stand in for them (Noto Sans Mono) leave the flag out although their characters all have one width. A
+// program that asks for Menlo or for the user's fixed-pitch font must still get a font with the trait. Fonts that stand in for
+// nothing are left to their tables.
+static BOOL faceStandsInForFixedPitch(FT_Face face) {
+    if (face->family_name == NULL)
+        return NO;
+    NSString *family = [[NSString stringWithUTF8String: face->family_name] lowercaseString];
+    if (family == nil || ![fixedPitchStandInFamilies() containsObject: family])
+        return NO;
+    static const char characters[] = "iMW.0 ";
+    FT_Pos width = 0;
+    for (size_t i = 0; i < sizeof(characters) - 1; i++) {
+        FT_UInt glyph = FT_Get_Char_Index(face, (FT_ULong) characters[i]);
+        if (glyph == 0 || FT_Load_Glyph(face, glyph, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) != 0)
+            return NO;
+        if (i == 0)
+            width = face->glyph->metrics.horiAdvance;
+        else if (face->glyph->metrics.horiAdvance != width)
+            return NO;
+    }
+    return width > 0;
+}
+
+BOOL O2FontFileIsFixedPitch(O2FontRef font) {
+    if (![(id) font isKindOfClass: [O2Font_freetype class]])
+        return NO;
+    O2Font_freetype *freeType = (O2Font_freetype *) font;
+    // A font made from data is the application's own.
+    if (freeType->_sourcePath == nil || freeType->_systemFaceName != nil || freeType->_emojiName != nil)
+        return NO;
+    BOOL fixedPitch;
+    postTableTraitsOfFace([freeType->_sourcePath fileSystemRepresentation], freeType->_sourceFaceIndex, NULL, &fixedPitch);
+    return fixedPitch;
+}
+
 NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
     NSString *canonical = nil;
     NSString *patternName = standardFamilyPattern(family, &canonical);
@@ -1207,27 +1331,7 @@ NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family) {
         return nil;
     }
 
-    FcConfig *config = O2FontSharedFontConfig();
-    FcPattern *pattern = FcNameParse((const FcChar8 *) [patternName UTF8String]);
-    NSString *result = nil;
-    if (pattern != NULL) {
-        FcConfigSubstitute(config, pattern, FcMatchPattern);
-        FcDefaultSubstitute(pattern);
-        FcResult fcResult;
-        FcFontSet *set = O2FontSortFonts(pattern, FcFalse, &fcResult);
-        for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
-            FcBool scalable = FcTrue;
-            FcPatternGetBool(set->fonts[i], FC_SCALABLE, 0, &scalable);
-            FcChar8 *name = NULL;
-            if (scalable &&
-                FcPatternGetString(set->fonts[i], FC_FAMILY, 0, &name) == FcResultMatch)
-                result = [NSString stringWithUTF8String: (const char *) name];
-        }
-        if (set != NULL)
-            FcFontSetDestroy(set);
-    }
-    if (pattern != NULL)
-        FcPatternDestroy(pattern);
+    NSString *result = bestFamilyForPattern(patternName);
     if (result == nil)
         return nil;
     @synchronized([O2Font_freetype class]) {
@@ -1245,6 +1349,12 @@ BOOL O2FontHasFaceForName(NSString *name) {
         return NO;
     if (O2FontIsSystemName(name) || standardFamilyPattern(name, NULL) != nil || standardFacePattern(name) != nil)
         return YES;
+    if (emojiIdentityOfName(name) != nil) {
+        O2Font_freetype *standIn = copyEmojiStandInFace();
+        [standIn release];
+        if (standIn != nil)
+            return YES;
+    }
     O2FontRef registered = copyRegisteredGraphicsFont(name);
     if (registered != NULL) {
         O2FontRelease(registered);
@@ -1551,6 +1661,81 @@ O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
     return font;
 }
 
+// The colour emoji font that stands in for Apple Color Emoji, as an owned font: the one a font fallback takes for an
+// emoji. nil when there is none, or when a font of Apple's name is installed, which is then used as it is.
+static O2Font_freetype *copyEmojiStandInFace(void) {
+    id found;
+    NSUInteger generation;
+    @synchronized([O2Font_freetype class]) {
+        generation = fontGeneration;
+        found = [[emojiStandIn retain] autorelease];
+    }
+    if (found == nil) {
+        int faceIndex;
+        const uint32_t smile = 0x1F600;
+        found = [O2Font_freetype filenameForPostScriptName: emojiNames[0] faceIndex: &faceIndex] != nil
+                ? nil
+                : [(id) O2FontCreateWithCodePointCoverage(&smile, 1, NULL, NULL, true) autorelease];
+        if (found == nil)
+            found = [NSNull null];
+        @synchronized([O2Font_freetype class]) {
+            if (generation == fontGeneration && emojiStandIn == nil)
+                emojiStandIn = [found retain];
+        }
+    }
+    return found == (id) [NSNull null] ? nil : [found retain];
+}
+
+BOOL O2FontIsEmojiStandIn(O2FontRef font) {
+    return [(id) font isKindOfClass: [O2Font_freetype class]] && ((O2Font_freetype *) font)->_emojiName != nil;
+}
+
+O2FontRef O2FontCreateEmojiStandInCovering(const uint32_t *codePoints, size_t count, BOOL ui) {
+    O2Font_freetype *standIn = copyEmojiStandInFace();
+    BOOL covers = standIn != nil;
+    for (size_t i = 0; covers && i < count; i++) {
+        @synchronized(standIn) {
+            covers = FT_Get_Char_Index([standIn face], codePoints[i]) != 0;
+        }
+    }
+    [standIn release];
+    return covers ? O2FontCreateWithFontName(emojiNames[ui ? 1 : 0]) : NULL;
+}
+
+// The faces of the stand-in that the wanted names match; a nil name matches every face. A list of all faces has the
+// family "Apple Color Emoji"; the UI variant, a hidden font, is listed only when asked for.
+static void addEmojiFaces(NSMutableArray *result, NSString *family, NSString *postScriptName, NSString *style,
+                          NSString *fullName) {
+    BOOL all = family == nil && postScriptName == nil && fullName == nil;
+    for (int i = 0; i < (all ? 1 : 2); i++) {
+        if ((family != nil && !sameName(family, emojiFamilies[i])) ||
+            // the family name finds the face as a font name too, as observed on Mac OS X 10.14.4
+            (postScriptName != nil && !sameName(postScriptName, emojiNames[i]) &&
+             !sameName(postScriptName, emojiFamilies[i])) ||
+            (fullName != nil && !sameName(fullName, emojiFamilies[i])) ||
+            (style != nil && !sameName(style, @"Regular")))
+            continue;
+        O2Font_freetype *standIn = copyEmojiStandInFace();
+        if (standIn == nil)
+            return;
+        const char *file = [standIn->_sourcePath fileSystemRepresentation];
+        if (file != NULL) {
+            double slant;
+            BOOL fixedPitch;
+            postTableTraitsOfFace(file, standIn->_sourceFaceIndex, &slant, &fixedPitch);
+            uint32_t traits = symbolicTraitsOfFace(FC_SLANT_ROMAN, NO, FC_WIDTH_NORMAL, fixedPitch, YES) |
+                    (12u << 28); // kCTFontClassSymbolic
+            [result addObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                    emojiFamilies[i], @"family", emojiNames[i], @"postScriptName", @"Regular", @"style",
+                    emojiFamilies[i], @"fullName", guestPathFromHostPath(file), @"path",
+                    [NSNumber numberWithUnsignedInt: traits], @"symbolicTraits",
+                    [NSNumber numberWithDouble: 0], @"weight", [NSNumber numberWithDouble: 0], @"width",
+                    [NSNumber numberWithDouble: slant], @"slant", nil]];
+        }
+        [standIn release];
+    }
+}
+
 /* The installed face whose PostScript name is exactly name: its file and the face index in it
  * (which selects the face within a font collection file and the instance of a variable font). */
 + (NSString *) filenameForPostScriptName: (NSString *) name faceIndex: (int *) faceIndex {
@@ -1781,6 +1966,15 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
             return fileOfSystemFace(face, faceIndex);
     }
     name = O2FontFaceNameOfName(name);
+    if (emojiIdentityOfName(name) != nil) {
+        O2Font_freetype *standIn = copyEmojiStandInFace();
+        if (standIn != nil) {
+            NSString *file = [[standIn->_sourcePath retain] autorelease];
+            *faceIndex = standIn->_sourceFaceIndex;
+            [standIn release];
+            return file;
+        }
+    }
     NSString *filename = [cls filenameForPostScriptName: name faceIndex: faceIndex];
     if (filename == nil)
         filename = [cls filenameForFullName: name faceIndex: faceIndex];
@@ -1862,6 +2056,13 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     _sourcePath = [filename copy];
     _sourceFaceIndex = faceIndex;
     self = [self initWithFace: face];
+    NSString *emoji = emojiIdentityOfName(name);
+    if (emoji != nil) {
+        O2Font_freetype *standIn = copyEmojiStandInFace();
+        if (standIn != nil)
+            _emojiName = [emoji copy];
+        [standIn release];
+    }
     NSArray *bundled = systemFaces();
     for (NSUInteger i = 0; i < [bundled count]; i++) {
         int index = 0;
@@ -2013,6 +2214,7 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     [_sourcePath release];
     [_variation release];
     [_systemFaceName release];
+    [_emojiName release];
     glyphCacheFree(_glyphCache);
     _glyphCache = NULL;
     [_colorGlyphs release];
@@ -2039,7 +2241,8 @@ static BOOL sameObjects(id a, id b) {
            _opticalSize == other->_opticalSize && _explicitOpticalSize == other->_explicitOpticalSize &&
            _tabularDigits == other->_tabularDigits && sameObjects(_name, other->_name) &&
            sameObjects(_systemFaceName, other->_systemFaceName) && sameObjects(_variation, other->_variation) &&
-           sameObjects(_sourcePath, other->_sourcePath) && sameObjects(_faceData, other->_faceData);
+           sameObjects(_sourcePath, other->_sourcePath) && sameObjects(_faceData, other->_faceData) &&
+           sameObjects(_emojiName, other->_emojiName);
 }
 
 - (NSUInteger) faceHash {
@@ -2263,6 +2466,8 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 }
 
 - (NSString *) copyFaceName {
+    if (_emojiName != nil)
+        return [_emojiName copy];
     // The bundled system font keeps the name of its face whatever its optical size.
     if (_systemFaceName != nil)
         return [_systemFaceName copy];
@@ -2275,6 +2480,8 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 }
 
 - (NSString *) copyFamilyName {
+    if (_emojiName != nil)
+        return [emojiFamilyOfName(_emojiName) copy];
     if (_systemFaceName != nil)
         return [SYSTEM_FONT_FAMILY copy];
     if (_face->family_name == NULL)
@@ -2291,6 +2498,8 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 // The full font name of the name table when the font was created with its own PostScript name
 // or has no created name (made from data), else the name the font was created with.
 - (NSString *) copyFullName {
+    if (_emojiName != nil)
+        return [emojiFamilyOfName(_emojiName) copy];
     @synchronized(self) {
         NSString *name = [super copyFullName];
         if (name != nil) {
@@ -2492,6 +2701,17 @@ static int outlineCubicTo(const FT_Vector *control1, const FT_Vector *control2, 
         if (_face == NULL || FT_Load_Glyph(_face, glyph, FT_LOAD_NO_SCALE) != 0 ||
             _face->glyph->format != FT_GLYPH_FORMAT_OUTLINE)
             return NULL;
+        // QUIRK: a glyph that is only a picture (a colour emoji) has no path at all, not an empty one, though a blank
+        // glyph of such a font can have one. The documentation says only that NULL means an error or no outline.
+        // Evidence: black-box observation of CTFontCreatePathForGlyph on the emoji font on macOS 27 and Mac OS X
+        // 10.14.4 (tier 2): NULL. Programs take it to mean that the font draws the glyph itself.
+        // Test: tests/coretext-emoji-font-identity.m
+        if (_face->glyph->outline.n_contours == 0 && FT_HAS_COLOR(_face)) {
+            O2Rect rect;
+            if (loadColorBitmap(self, _face, glyph, INFINITY, FT_LOAD_BITMAP_METRICS_ONLY, &rect) >= 0)
+                return NULL;
+            return O2PathCreateMutable();
+        }
 
         O2FontOutlineBuilder builder = {O2PathCreateMutable(), matrix, NO};
         const FT_Outline_Funcs funcs = {ELFCALLS_STRIP(outlineMoveTo), ELFCALLS_STRIP(outlineLineTo),

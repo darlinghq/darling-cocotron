@@ -44,7 +44,6 @@ typedef struct _NSBaselineOffset {
 - (BOOL) _layoutHeightDependsOnWidth;
 - (_NSBaselineOffset) _baselineOffsetsAtSize: (NSSize) size;
 - (void) _layoutMetricsInvalidatedForHostedView;
-- (void) _intrinsicContentSizeInvalidatedForChildView: (id) view;
 - (void) _setFrameWithAlignmentRect: (NSRect) rect;
 
 @end

@@ -24,6 +24,7 @@
 #import "WaylandColor.h"
 #import <AppKit/NSColorSpace.h>
 #import <QuartzCore/CALayer.h>
+#import <OpenGL/CGLInternal.h>
 #include <math.h>
 #include <string.h>
 #import "WaylandScale.h"
@@ -188,6 +189,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     [surfaces release];
     [_edrLayers release];
+    free(_drawnRects);
     [self destroyColorObjects];
     [_parent removeSubwindow: self];
     if (_eglWindow) WL.wl_egl_window_destroy(_eglWindow);
@@ -329,6 +331,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _scaleRedrawRequested = NO;
     [self removeRole];
     [self detachMetalSubsurfaces];
+    if ([_parent takesMouseWhereDrawn])
+        [_parent commitDrawnRects];
     [[_parent waylandDisplay] flush];
 }
 - (void) show {
@@ -342,6 +346,50 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     WaylandMarshal(_subsurface, WP_SUBSURFACE_PLACE_ABOVE, NULL, 0, args);
 }
 - (BOOL) requiresMainThreadPresentation { return NO; }
+// In the parent's surface.
+- (CGPoint) placeOfMetalSurface: (WaylandMetalSurface *) metal {
+    NSPoint offset = [_parent contentOffset];
+    CGRect inParent = CGRectOffset(metal->frame, _frame.origin.x, _frame.origin.y);
+    return CGPointMake(floor(inParent.origin.x + offset.x),
+                       floor([_parent frame].size.height - CGRectGetMaxY(inParent) + offset.y));
+}
+
+- (BOOL) wantsDrawnMask { return [_parent takesMouseWhereDrawn]; }
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows {
+    // One of a drawable that has another size by now says nothing.
+    if (mask != NULL && !CGSizeEqualToSize(size, _drawablePixelSize))
+        return;
+    free(_drawnRects);
+    _drawnRects = NULL;
+    _drawnRectsSize = size;
+    if (mask != NULL)
+        _drawnRects = CGSDrawnMaskCopyRects(mask, ((size_t) size.width + cell - 1) / cell, ((size_t) size.height + cell - 1) / cell,
+                                            (double) cell * _fullRect.size.width / size.width, &_drawnRectCount);
+    if (!swapFollows)
+        [_parent commitDrawnRects];
+}
+static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
+    if (CGRectIsEmpty(rect))
+        return;
+    CGSDrawnRect drawn = {(int32_t) rect.origin.x, (int32_t) rect.origin.y, (int32_t) rect.size.width, (int32_t) rect.size.height};
+    [rects appendBytes: &drawn length: sizeof(drawn)];
+}
+- (void) appendDrawnRectsTo: (NSMutableData *) rects {
+    const BOOL known = _drawnRects != NULL && CGSizeEqualToSize(_drawnRectsSize, _drawablePixelSize);
+    if (_subsurface != NULL && !known)
+        appendDrawnRect(rects, _presentedRect);
+    for (size_t i = 0; _subsurface != NULL && known && i < _drawnRectCount; i++) {
+        CGSDrawnRect *drawn = &_drawnRects[i];
+        appendDrawnRect(rects, CGRectIntersection(_presentedRect, CGRectMake(_fullRect.origin.x + drawn->x,
+            _fullRect.origin.y + drawn->y, drawn->width, drawn->height)));
+    }
+    // What a Metal layer's surface shows is not known here: all of it counts.
+    for (WaylandMetalSurface *metal in [self metalSurfaces]) {
+        CGPoint origin = [self placeOfMetalSurface: metal];
+        if (metal->subsurface != NULL)
+            appendDrawnRect(rects, CGRectMake(origin.x, origin.y, ceil(metal->frame.size.width), ceil(metal->frame.size.height)));
+    }
+}
 - (uint32_t) refreshMillihertz { return [_parent refreshMillihertz]; }
 
 #pragma mark - Color management
@@ -409,6 +457,40 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     [[_parent waylandDisplay] flush];
 }
 
+// EGL attaches a buffer to the surface and commits it in separate requests, on the thread that swaps. A crop and a commit of
+// this thread that came between them would apply to a buffer whose size is not known here, and a crop that reaches out of
+// the buffer ends the connection. So they are made while no swap is under way. A swap does not wait for the display
+// (OpenGL paces it before), so the wait is short; the limit is for one that hangs all the same.
+// Test: tests/appkit-wayland-opengl-resize-thread.m
+- (BOOL) beginSurfaceChange {
+    return _CGLBeginWindowSurfaceChange(_eglWindow, 100);
+}
+
+- (void) endSurfaceChange {
+    _CGLEndWindowSurfaceChange(_eglWindow);
+}
+
+typedef struct {
+    int width, height; // of the buffer that was attached last
+    int32_t x, y, w, h; // the part of it that is shown, in 1/256 pixel
+    int needsCommit, needsTrailingUnset;
+} WaylandDrawableCrop;
+
+- (BOOL) getCrop: (WaylandDrawableCrop *) crop tracker: (WaylandSwapchainViewportTracker *) tracker {
+    WL.wl_egl_window_get_attached_size(_eglWindow, &crop->width, &crop->height);
+    if (!WaylandScaleCrop((int32_t)_fullRect.size.width, crop->width,
+            (int32_t)(_pendingRect.origin.x - _fullRect.origin.x),
+            (int32_t)(CGRectGetMaxX(_pendingRect) - _fullRect.origin.x), &crop->x, &crop->w) ||
+        !WaylandScaleCrop((int32_t)_fullRect.size.height, crop->height,
+            (int32_t)(_pendingRect.origin.y - _fullRect.origin.y),
+            (int32_t)(CGRectGetMaxY(_pendingRect) - _fullRect.origin.y), &crop->y, &crop->h))
+        return NO;
+    WaylandViewportTrackerOnFlush(tracker, crop->width, crop->height, crop->x, crop->y, crop->w, crop->h,
+        (int32_t)_pendingRect.size.width, (int32_t)_pendingRect.size.height,
+        _surfaceStatePending ? 1 : 0, &crop->needsCommit, &crop->needsTrailingUnset);
+    return YES;
+}
+
 // Rendering and swapping the EGL surface may happen on any thread, as on the other
 // backends: the EGL platform has its own event queue for the surface, and the
 // wl_egl_window is only resized by updateGeometry (main thread), which EGL picks up at the
@@ -416,40 +498,46 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 // state owned by the main thread, so a swap on another thread asks the main thread to do it.
 // Requests made before the main thread gets to it are merged; it presents the latest
 // geometry, and the parent's commit applies the newest cached buffer.
-- (BOOL) prepareForParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
-    if (needsTrailingUnset)
-        *needsTrailingUnset = NO;
+- (BOOL) prepareForParentCommit {
     if (!_visible || _clipped || !_eglWindow || [_parent isInvalidated])
         return NO;
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     if (!parentSurface)
         return NO;
-    int trailingUnset = 0;
     if (_viewport) {
-        int width, height;
-        WL.wl_egl_window_get_attached_size(_eglWindow, &width, &height);
-        int32_t x, y, w, h;
-        if (!WaylandScaleCrop((int32_t)_fullRect.size.width, width,
-                (int32_t)(_pendingRect.origin.x - _fullRect.origin.x),
-                (int32_t)(CGRectGetMaxX(_pendingRect) - _fullRect.origin.x), &x, &w) ||
-            !WaylandScaleCrop((int32_t)_fullRect.size.height, height,
-                (int32_t)(_pendingRect.origin.y - _fullRect.origin.y),
-                (int32_t)(CGRectGetMaxY(_pendingRect) - _fullRect.origin.y), &y, &h)) {
-            NSLog(@"Cannot crop Wayland drawable with attached size %dx%d", width, height);
-            [self removeRole];
+        // The frames that follow each other with the same size and place change nothing here, and wait for nothing.
+        WaylandSwapchainViewportTracker tracker = _viewportTracker;
+        WaylandDrawableCrop crop;
+        BOOL valid = [self getCrop: &crop tracker: &tracker];
+        BOOL changes = !valid || crop.needsCommit || crop.needsTrailingUnset;
+        // Without its turn the crop is left to the flush that follows the swap which is under way.
+        if (changes && ![self beginSurfaceChange])
             return NO;
+        // The swap that was waited for may have attached a buffer of another size.
+        if (changes) {
+            tracker = _viewportTracker;
+            valid = [self getCrop: &crop tracker: &tracker];
         }
-        int needsCommit = 0;
-        WaylandViewportTrackerOnFlush(&_viewportTracker, width, height,
-            x, y, w, h, (int32_t)_pendingRect.size.width, (int32_t)_pendingRect.size.height,
-            _surfaceStatePending ? 1 : 0, &needsCommit, &trailingUnset);
-        if (needsCommit)
+        if (valid)
+            _viewportTracker = tracker;
+        if (valid && crop.needsCommit) {
             [self synchronizeWithParent];
-        if (needsCommit) {
-            union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
+            union wl_argument source[] = {{.f = crop.x}, {.f = crop.y}, {.f = crop.w}, {.f = crop.h}};
             WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
             setViewportDestination(_viewport, _pendingRect.size);
             request(_surface, WP_SURFACE_COMMIT, 0);
+        }
+        if (valid && crop.needsTrailingUnset) {
+            // While a smaller pre-resize backbuffer can still swap, the source is unset for EGL's next commit.
+            unsetViewportSource(_viewport);
+            WaylandViewportTrackerMarkUnset(&_viewportTracker);
+        }
+        if (changes)
+            [self endSurfaceChange];
+        if (!valid) {
+            NSLog(@"Cannot crop Wayland drawable with attached size %dx%d", crop.width, crop.height);
+            [self removeRole];
+            return NO;
         }
     }
     _surfaceStatePending = NO;
@@ -469,8 +557,6 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // preference still needs its geometry/redraw pass; don't consume it here.
     if (!_scaleUpdatePending) _needsScaleRedraw = NO;
     _scaleRedrawRequested = NO;
-    if (needsTrailingUnset)
-        *needsTrailingUnset = trailingUnset != 0;
     return YES;
 }
 
@@ -514,6 +600,10 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         [self removeRole];
         return;
     }
+    if (![self beginSurfaceChange]) {
+        [self removeRole];
+        return;
+    }
     [self synchronizeWithParent];
     union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
     WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
@@ -528,6 +618,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     unsetViewportSource(_viewport);
     WaylandViewportTrackerMarkUnset(t);
     setViewportDestination(_viewport, _pendingRect.size);
+    [self endSurfaceChange];
 }
 
 - (void) parentSurfaceCommitted {
@@ -537,30 +628,19 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _synchronized = NO;
 }
 
-- (void) completeAfterParentCommit: (BOOL) needsTrailingUnset {
-    if (needsTrailingUnset && _viewport) {
-        // While a smaller pre-resize backbuffer can still swap, leave source unset
-        // pending for EGL's implicit child commit after the parent commits this crop.
-        unsetViewportSource(_viewport);
-        WaylandViewportTrackerMarkUnset(&_viewportTracker);
-    }
-}
-
 // Only drains queued off-thread swaps (_flushPending): steady-state swaps keep
 // sourceUnsetPending == 0, while pre-convergence shrinks still arm unset for safety.
-- (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
+- (BOOL) flushPendingBeforeParentCommit {
     if (!__atomic_exchange_n(&_flushPending, 0, __ATOMIC_ACQ_REL))
         return NO;
-    return [self prepareForParentCommitNeedTrailingUnset: needsTrailingUnset];
+    return [self prepareForParentCommit];
 }
 
 - (void) commitOnMainThread {
-    BOOL needsTrailingUnset = NO;
-    if (![self prepareForParentCommitNeedTrailingUnset: &needsTrailingUnset])
+    if (![self prepareForParentCommit])
         return;
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     [_parent commitParentSurface: parentSurface];
-    [self completeAfterParentCommit: needsTrailingUnset];
     [[_parent waylandDisplay] flush];
 }
 
@@ -604,11 +684,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     if ([_parent isInvalidated])
         return;
     if (metal->subsurface) {
-        NSPoint offset = [_parent contentOffset];
-        CGRect inParent = CGRectOffset(frame, _frame.origin.x, _frame.origin.y);
-        int32_t x = (int32_t) floor(inParent.origin.x + offset.x);
-        int32_t y = (int32_t) floor([_parent frame].size.height - CGRectGetMaxY(inParent) + offset.y);
-        union wl_argument position[] = {{.i = x}, {.i = y}};
+        CGPoint place = [self placeOfMetalSurface: metal];
+        union wl_argument position[] = {{.i = (int32_t) place.x}, {.i = (int32_t) place.y}};
         WaylandMarshal(metal->subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     }
 

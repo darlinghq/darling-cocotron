@@ -590,7 +590,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
     NSArray *clipPhases = [O2GStateClipState(gState) clipPhases];
 
-    for (O2ClipPhase *phase in clipPhases) {
+    for (NSUInteger i = 0; i < [clipPhases count]; i++) {
+        O2ClipPhase *phase = [clipPhases objectAtIndex: i];
         switch (O2ClipPhasePhaseType(phase)) {
 
         case O2ClipPhaseNonZeroPath: {
@@ -966,7 +967,8 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
         return;
     NSArray *names = [[_destinations allKeys] sortedArrayUsingFunction: O2PDFDestinationNameOrder context: NULL];
     O2PDFArray *pairs = [O2PDFArray pdfArray];
-    for (NSString *name in names) {
+    for (NSUInteger i = 0; i < [names count]; i++) {
+        NSString *name = [names objectAtIndex: i];
         [pairs addObject: [O2PDFString pdfObjectWithString: name]];
         [pairs addObject: [_destinations objectForKey: name]];
     }
@@ -1009,7 +1011,9 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
     [element setNameForKey: "S" value: type];
     [element setObjectForKey: "P" value: [self referenceForObject: parent]];
     [element setIntegerForKey: "K" value: ++_markCount];
-    for (NSString *key in entries)
+    NSEnumerator *keys = [entries keyEnumerator];
+    NSString *key;
+    while ((key = [keys nextObject]) != nil)
         [element setObjectForKey: [key UTF8String]
                            value: [O2PDFString pdfObjectWithString: [entries objectForKey: key]]];
     if (![parent getArrayForKey: "K" value: &children]) {
@@ -1048,7 +1052,8 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
 {
     NSMutableArray *items = [NSMutableArray array];
 
-    for (id child in children) {
+    for (NSUInteger index = 0; index < [children count]; index++) {
+        id child = [children objectAtIndex: index];
         if (![child isKindOfClass: [NSDictionary class]])
             continue;
         O2PDFDictionary *item = [O2PDFDictionary pdfDictionary];
@@ -1064,7 +1069,8 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
 
     NSUInteger i = 0;
 
-    for (id child in children) {
+    for (NSUInteger index = 0; index < [children count]; index++) {
+        id child = [children objectAtIndex: index];
         if (![child isKindOfClass: [NSDictionary class]])
             continue;
         O2PDFDictionary *item = [items objectAtIndex: i];

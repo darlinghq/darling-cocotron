@@ -33,6 +33,7 @@
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
+#include <pthread.h>
 #import <sys/mman.h>
 #include <unistd.h>
 #include <string.h>
@@ -108,6 +109,10 @@ static uint64_t sOrderCounter;
 
 - (BOOL) ignoresMouse {
     return _ui ? _uiIgnoresMouse : [super ignoresMouse];
+}
+
+- (BOOL) takesMouseAtPoint: (CGPoint) point {
+    return ![self ignoresMouse] && [self inputRegionContainsPoint: CGPointMake(point.x + _uiContentOffset.x, point.y + _uiContentOffset.y)];
 }
 
 // The compositor tells other processes nothing of the window, so what they list of it is told here, at every change.
@@ -196,6 +201,12 @@ static uint64_t sOrderCounter;
     _representationSurface = NULL;
     [self destroyRole];
     [self presentTeardown];
+    free(_uiDrawnMask);
+    free(_uiDrawnRects);
+    free(_uiDrawnChildRects);
+    if (_ui)
+        pthread_mutex_destroy(&_uiFrameLock);
+    [_uiInputRegion release];
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [[_waylandConnection renderManager] destroySurface: _surface];
     if (_surface != NULL)
@@ -301,6 +312,20 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     return CGSWaylandRoleToplevel;
 }
 
+// Called before anything is asked of the new object that the compositor answers. The objects made of it inherit the queue.
+- (void) useRoleQueue: (struct wl_proxy *) object {
+    if (_roleQueue != NULL)
+        WL.wl_proxy_set_queue(object, _roleQueue);
+}
+
+// The main thread takes the events of the role from now on.
+- (void) handOverRole {
+    struct wl_proxy *const objects[] = {_xdgSurface, _toplevel, _popup, _layerSurface};
+    struct wl_event_queue *queue = _roleQueue;
+    _roleQueue = NULL;
+    [_waylandConnection handOverObjects: objects count: 4 ofQueue: queue];
+}
+
 - (void) createToplevelRole {
     union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
     _xdgSurface = [_waylandConnection createObject: _waylandConnection->_wmBase
@@ -311,6 +336,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                                             object: self];
     if (_xdgSurface == NULL)
         return;
+    [self useRoleQueue: _xdgSurface];
     args[0].o = NULL;
     _toplevel = [_waylandConnection createObject: _xdgSurface
                                           opcode: WP_XDG_SURFACE_GET_TOPLEVEL
@@ -347,6 +373,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                                               object: self];
     if (_layerSurface == NULL)
         return;
+    [self useRoleQueue: _layerSurface];
     _role = CGSWaylandRoleLayer;
     CGPoint origin = CGPointZero;
     BOOL logical = _CGSDisplayGetLogicalOrigin(CGMainDisplayID(), &origin) == kCGErrorSuccess;
@@ -453,6 +480,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                                               kind: CGSWaylandObjectXdgSurface
                                             object: self];
     if (_xdgSurface != NULL) {
+        [self useRoleQueue: _xdgSurface];
         BOOL layerParent = parent->_layerSurface != NULL;
         args[0].o = NULL;
         args[1].o = layerParent ? NULL : (struct wl_object *) parent->_xdgSurface;
@@ -500,6 +528,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         // bound to the old one), and stays what it was otherwise.
         if (_surfaceKind != 0 && (wanted == CGSWaylandRoleSubsurface) != (_surfaceKind == 2) && ![self renewRawSurface])
             wanted = _surfaceKind == 2 ? CGSWaylandRoleSubsurface : CGSWaylandRoleToplevel;
+        _roleQueue = [_waylandConnection newQueueOfThread];
         switch (wanted) {
         case CGSWaylandRoleLayer:
             [self createLayerRole];
@@ -522,6 +551,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             [self createToplevelRole];
         if (_role == CGSWaylandRoleNone) {
             [self destroyRole];
+            [self handOverRole];
             return NO;
         }
         _surfaceKind = _role == CGSWaylandRoleSubsurface ? 2 : 1;
@@ -532,7 +562,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         union wl_argument none[1] = {{.o = NULL}};
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
         _popupMaking = YES;
-        int roundtrip = WL.wl_display_roundtrip(_waylandConnection->_wlDisplay);
+        int roundtrip = [_waylandConnection roundtripOnQueue: _roleQueue];
+        [self handOverRole];
         _popupMaking = NO;
         if (roundtrip < 0) {
             NSLog(@"CoreGraphics Wayland backend: the connection failed while "
@@ -589,6 +620,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [self setReservesSpace: NO];
     [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
+    destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
     [self leaveSubsurfaceRole];
     destroyProxy(&_plasmaSurface, WP_PLASMA_SURFACE_DESTROY);
@@ -1405,7 +1437,8 @@ static const CGFloat kTitleStripHeight = 22;
     if (_ui && ![self hasContentsOnSurface])
         return NO;
     CGSize size = _ui ? [self uiSurfaceRect].size : _frame.size;
-    return point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height;
+    return point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height &&
+           [self inputRegionContainsPoint: point];
 }
 
 // The surface of this window's tree at the point of this window's surface, and the point in that surface; NULL when the
@@ -1762,9 +1795,26 @@ static const CGFloat kTitleStripHeight = 22;
         [self handleToplevelEvent: opcode kind: kind arguments: args];
         return;
     }
+    // Another thread may be ordering the window out.
+    @synchronized (self) {
+        [self handleRawEvent: opcode kind: kind arguments: args];
+    }
+}
+
+- (void) handleRawEvent: (uint32_t) opcode
+                   kind: (CGSWaylandObjectKind) kind
+              arguments: (union wl_argument *) args
+{
     if (kind == CGSWaylandObjectXdgSurface) {
-        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE)
+        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE) {
             [self acknowledgeConfigure: args[0].u];
+            // The state takes effect with the next commit of the surface. An overlay draws to a subsurface and may
+            // never commit its own surface again: KWin kept it an ordinary window below the menu bar's place.
+            if (_displayOverlay && !_unmapping) {
+                WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, NULL);
+                [_waylandConnection flush];
+            }
+        }
         return;
     }
 
@@ -1864,6 +1914,11 @@ static const CGFloat kTitleStripHeight = 22;
     if (self == nil)
         return nil;
     _ui = YES;
+    pthread_mutexattr_t recursive;
+    pthread_mutexattr_init(&recursive);
+    pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&_uiFrameLock, &recursive);
+    pthread_mutexattr_destroy(&recursive);
     _uiFrame = attributes->frame;
     [self listingChanged];
     return self;
@@ -1991,9 +2046,23 @@ static const CGFloat kTitleStripHeight = 22;
     if (_surface == NULL)
         return;
     id token = [_surfaceCommitObserver willCommitParentSurface];
+    const BOOL onMainThread = [NSThread isMainThread];
+    if (_uiMouseWhereDrawn && onMainThread)
+        [self updateInputRegion];
     union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    // While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
+    // one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
+    // presents may itself wait for something of the caller.
+    if (pthread_mutex_trylock(&_uiFrameLock) == 0) {
+        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+        pthread_mutex_unlock(&_uiFrameLock);
+    } else if (_uiMouseWhereDrawn) {
+        // Its commit may be out already: ask for another one.
+        [self frameOfOtherThreadCommitted];
+    }
     [_surfaceCommitObserver didCommitParentSurface: token];
+    if (_uiMouseWhereDrawn && !onMainThread)
+        [self frameOfOtherThreadCommitted];
     if (_uiLayerPlaced && !CGPointEqualToPoint(_uiLayerOrigin, _uiLayerCommittedOrigin))
         [self layerPlaceCommitted];
 }
@@ -2100,6 +2169,40 @@ static const CGFloat kTitleStripHeight = 22;
     _uiMenuService = [service copy];
     _uiMenuPath = [path copy];
     [self applyApplicationMenu];
+    return kCGSErrorSuccess;
+}
+
+// The palette is the path of a colour scheme. Releasing the object gives the window the compositor's default again.
+- (void) applyDarkFrame {
+    const char *scheme = _uiDarkFrame ? [[CGSWindow hostDarkColorScheme] UTF8String] : NULL;
+    if (_toplevel == NULL || _waylandConnection->_paletteManager == NULL || scheme == NULL) {
+        if (_uiPalette != NULL) {
+            destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
+            [_waylandConnection flush];
+        }
+        return;
+    }
+    if (_uiPalette != NULL)
+        return;
+    union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
+    _uiPalette = [_waylandConnection createObject: _waylandConnection->_paletteManager
+                                           opcode: WP_DECORATION_PALETTE_MANAGER_CREATE
+                                        interface: &org_kde_kwin_server_decoration_palette_interface
+                                        arguments: args
+                                             kind: CGSWaylandObjectNone
+                                           object: nil];
+    if (_uiPalette == NULL)
+        return;
+    union wl_argument palette[1] = {{.s = scheme}};
+    WaylandMarshal(_uiPalette, WP_DECORATION_PALETTE_SET_PALETTE, NULL, 0, palette);
+    [_waylandConnection flush];
+}
+
+- (CGError) setToplevelDarkFrame: (BOOL) dark {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    _uiDarkFrame = dark;
+    [self applyDarkFrame];
     return kCGSErrorSuccess;
 }
 
@@ -2254,6 +2357,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorNotImplemented;
     _uiIgnoresMouse = ignores;
     [self listingChanged];
+    [self setInputRegion: nil]; // the next commit gives it one again if the window has one
     struct wl_proxy *region = NULL;
     if (ignores) {
         union wl_argument regionArgs[1] = {{.o = NULL}};
@@ -2296,6 +2400,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     _uiFrame = attributes->frame;
     _uiIgnoresMouse = NO;
+    [self forgetDrawnMask];
     [self listingChanged];
     [_waylandConnection flush];
     return kCGSErrorSuccess;
@@ -2574,6 +2679,7 @@ static const CGFloat kTitleStripHeight = 22;
     [self applyUIToplevelLimits];
     [self applyUIDecoration];
     [self applyApplicationMenu];
+    [self applyDarkFrame];
     [self updateUIPlasmaSurface];
 }
 
@@ -3360,9 +3466,18 @@ static const CGFloat kTitleStripHeight = 22;
         }
         if (_role == CGSWaylandRoleToplevel)
             [self rawWindowHidden];
-        if (_role == CGSWaylandRolePopup) {
+        // The events of the role are the main thread's, which may be waiting for this one, so the answer that is needed to
+        // show the same role again cannot be waited for on another thread.
+        BOOL main = pthread_main_np() != 0;
+        if (_role == CGSWaylandRolePopup || !main) {
             // A popup cannot be shown again: its role is made anew when the window is next shown.
-            [self destroyRole];
+            @synchronized (self) {
+                [self destroyRole];
+            }
+            if (!main) {
+                _unmappedToplevel = NO;
+                [self reparentModalChildren];
+            }
             union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
             union wl_argument none[1] = {{.o = NULL}};
             WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);

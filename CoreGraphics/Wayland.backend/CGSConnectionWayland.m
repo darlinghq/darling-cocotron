@@ -310,6 +310,7 @@ static int CGSWaylandDispatch(const void *kind, void *proxy, uint32_t opcode,
 - (CGSWaylandPortalShortcuts *) portalShortcuts;
 - (void) removeHotKeyWithUID: (int) uid notifyPortal: (BOOL) notify;
 - (void) runQueuedPass;
+- (CGSWaylandOutputManager *) newOutputManagerOnQueue: (struct wl_event_queue *) queue;
 @end
 
 static void socketCallback(CFSocketRef socket, CFSocketCallBackType type,
@@ -417,6 +418,7 @@ static const CGEventFlags kHotKeyModifierMask =
     _outputs = [NSMutableArray new];
     // Before the first event: the seat gives the pointer, and with it work to do after the dispatch, during the setup.
     _afterDispatch = [NSMutableArray new];
+    _warpLock = [NSLock new];
     _color = [[WaylandColorManager alloc] initWithDispatcher: CGSWaylandDispatch owner: self];
     _render = [[WaylandRenderManager alloc] initWithDispatcher: CGSWaylandDispatch];
     // The keyboard layout is described from the system default until the compositor's keymap arrives.
@@ -604,6 +606,7 @@ static const CGEventFlags kHotKeyModifierMask =
     }
 
     [_outputManager release];
+    [_kdeOutputManager release];
     [(WaylandColorManager *) _color shutdown];
     [_color release];
     WaylandRenderManager *render = (WaylandRenderManager *) _render;
@@ -612,7 +615,7 @@ static const CGEventFlags kHotKeyModifierMask =
     [_keyboardDecoder release];
     [(CGSWaylandPointer *) _pointerDecoder stop];
     [_pointerDecoder release];
-    free(_pendingWarp);
+    [_warpLock release];
     [(CGSWaylandTouch *) _touchDecoder stop];
     [_touchDecoder release];
     [(CGSWaylandForeignToplevels *) _foreignToplevels stop];
@@ -721,8 +724,7 @@ static const CGEventFlags kHotKeyModifierMask =
     return [[self colorManager] hasExtendedDynamicRange];
 }
 
-// The appmenu manager came or went: every window gives the compositor the address of its menu, or releases it.
-- (void) notifyWindowsApplicationMenuManagerChanged {
+- (NSArray *) waylandWindows {
     NSMutableArray *windows = [NSMutableArray array];
 
     @synchronized (_windows) {
@@ -732,8 +734,19 @@ static const CGEventFlags kHotKeyModifierMask =
                 [windows addObject: window];
         }
     }
-    for (CGSWindowWayland *window in windows)
+    return windows;
+}
+
+// The appmenu manager came or went: every window gives the compositor the address of its menu, or releases it.
+- (void) notifyWindowsApplicationMenuManagerChanged {
+    for (CGSWindowWayland *window in [self waylandWindows])
         [window applyApplicationMenu];
+}
+
+// The palette manager came or went: every dark window asks for its dark frame, or releases the request.
+- (void) notifyWindowsPaletteManagerChanged {
+    for (CGSWindowWayland *window in [self waylandWindows])
+        [window applyDarkFrame];
 }
 
 - (BOOL) carriesApplicationMenuAddress {
@@ -792,6 +805,11 @@ static const CGEventFlags kHotKeyModifierMask =
 - (void) processPendingEvents {
     if (_wlDisplay == NULL)
         return;
+    // Another thread (one that reads the pasteboard, say) sees what the main thread has taken so far: see -newQueueOfThread.
+    if (!pthread_main_np()) {
+        WL.wl_display_flush(_wlDisplay);
+        return;
+    }
 
     // The handlers that run below query the state of the keys and buttons; they see what the dispatch has delivered so far
     // and do not take events themselves (see -refreshHardwareState).
@@ -880,10 +898,38 @@ static const CGEventFlags kHotKeyModifierMask =
 
 // For events that were read outside of the run loop, which nothing on the connection announces to it any more.
 - (void) processPendingEventsLater {
-    if (_refreshFinishQueued)
+    if (__atomic_exchange_n(&_refreshFinishQueued, YES, __ATOMIC_ACQ_REL))
         return;
-    _refreshFinishQueued = YES;
     [self signalQueuedPass];
+}
+
+- (struct wl_event_queue *) newQueueOfThread {
+    return pthread_main_np() ? NULL : WL.wl_display_create_queue(_wlDisplay);
+}
+
+- (int) roundtripOnQueue: (struct wl_event_queue *) queue {
+    if (queue == NULL)
+        return pthread_main_np() ? WL.wl_display_roundtrip(_wlDisplay) : -1;
+    int result = WL.wl_display_roundtrip_queue(_wlDisplay, queue);
+    [self processPendingEventsLater];
+    return result;
+}
+
+- (void) handOverObjects: (struct wl_proxy *const *) objects count: (unsigned) count ofQueue: (struct wl_event_queue *) queue {
+    if (queue == NULL)
+        return;
+    // Between a successful prepare_read and the cancel no thread reads events, and the queue is empty: the main thread
+    // gets what comes later, and nothing of it before what was dispatched here.
+    int prepared;
+    while ((prepared = WL.wl_display_prepare_read_queue(_wlDisplay, queue)) != 0)
+        if (WL.wl_display_dispatch_queue_pending(_wlDisplay, queue) < 0)
+            break;
+    for (unsigned i = 0; i < count; i++)
+        if (objects[i] != NULL)
+            WL.wl_proxy_set_queue(objects[i], NULL);
+    if (prepared == 0)
+        WL.wl_display_cancel_read(_wlDisplay);
+    WL.wl_event_queue_destroy(queue);
 }
 
 // What was queued runs in the framework above and in the program, which may raise. The run loop runs it, as it does for the
@@ -897,9 +943,8 @@ static const CGEventFlags kHotKeyModifierMask =
 }
 
 - (void) runQueuedPass {
-    BOOL events = _refreshFinishQueued;
+    BOOL events = __atomic_exchange_n(&_refreshFinishQueued, NO, __ATOMIC_ACQ_REL);
 
-    _refreshFinishQueued = NO;
     __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
     if (events)
         [self processPendingEvents];
@@ -1292,6 +1337,12 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                    version: _appMenuManagerVersion
                                       kind: CGSWaylandObjectNone object: nil];
         [self notifyWindowsApplicationMenuManagerChanged];
+    } else if (strcmp(interface, "org_kde_kwin_server_decoration_palette_manager") == 0 && _paletteManager == NULL) {
+        _paletteManagerName = name;
+        _paletteManager = [self bindGlobal: name interface: &org_kde_kwin_server_decoration_palette_manager_interface
+                                   version: 1
+                                      kind: CGSWaylandObjectNone object: nil];
+        [self notifyWindowsPaletteManagerChanged];
     } else if (strcmp(interface, "zxdg_decoration_manager_v1") == 0 && _decorationManager == NULL) {
         _decorationManager = [self bindGlobal: name interface: &zxdg_decoration_manager_v1_interface
                                       version: MIN(version, 2u)
@@ -1454,7 +1505,11 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         struct wl_proxy *proxy = [self bindGlobal: name interface: &zwlr_output_manager_v1_interface
                                           version: 1 kind: CGSWaylandObjectOutputManager
                                            object: _outputManager];
-        _outputManager = [_outputManager initWithConnection: self manager: proxy];
+        _outputManager = [_outputManager initWithConnection: self manager: proxy queue: NULL];
+    } else if (strncmp(interface, "kde_output_", strlen("kde_output_")) == 0) {
+        if (_kdeOutputManager == nil)
+            _kdeOutputManager = [[CGSWaylandKDEOutputManager alloc] initWithConnection: self];
+        [(CGSWaylandKDEOutputManager *) _kdeOutputManager globalAdded: name interface: interface version: version];
     } else if (strcmp(interface, "wl_output") == 0) {
         CGSWaylandOutput *output = [CGSWaylandOutput new];
         output->_connection = self;
@@ -1532,6 +1587,14 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                            (union wl_argument[1]) {{.o = NULL}});
         else
             WL.wl_proxy_destroy(manager);
+        return;
+    }
+    if (_paletteManager != NULL && name == _paletteManagerName) {
+        struct wl_proxy *manager = _paletteManager;
+        _paletteManager = NULL;
+        _paletteManagerName = 0;
+        [self notifyWindowsPaletteManagerChanged];
+        WL.wl_proxy_destroy(manager); // version 1 has no request for it
         return;
     }
     if (name == [(CGSWaylandInputMethod *) _inputMethodDecoder managerName]) {
@@ -1637,6 +1700,7 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         _inputTimestampsName = 0;
         return;
     }
+    [(CGSWaylandKDEOutputManager *) _kdeOutputManager globalRemoved: name];
     if (_outputManager != nil && name == _outputManagerName) {
         [_outputManager release];
         _outputManager = nil;
@@ -2237,40 +2301,72 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
         [_pointerDecoder performSelectorOnMainThread: @selector(noteWarpReach) withObject: nil waitUntilDone: NO];
 }
 
+// Where no window of the process has the pointer, only the desktop can move it, once the user has allowed that to the
+// process. A warp does not ask the user: many programs warp and never post an event.
+- (BOOL) desktopWarpsToPoint: (CGPoint) point {
+    return CGSWaylandInputHasPointer() && [(CGSWaylandPointer *) _pointerDecoder warpIsOutOfReach: point];
+}
+
+// Waits for the desktop. Returns YES also when a later warp has taken the place of this one.
+- (BOOL) moveDesktopPointerToPoint: (CGPoint) point warpNumber: (uint32_t) number {
+    NSArray<CGSScreen *> *screens = [self createScreens];
+    BOOL moved = CGSWaylandInputMovePointer(point, screens, &_warpNumber, number);
+    [screens release];
+    return moved;
+}
+
 - (CGError) warpPointerToPoint: (CGPoint) point {
-    BOOL main = [NSThread isMainThread];
-    if (main)
-        [self carryOutPendingWarp];
-    // Where no window of the process has the pointer, only the desktop can move it, once the user has allowed that to
-    // the process. A warp does not ask the user: many programs warp and never post an event.
-    if (CGSWaylandInputHasPointer() && [(CGSWaylandPointer *) _pointerDecoder warpIsOutOfReach: point]) {
-        free(__atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL));
-        NSArray<CGSScreen *> *screens = [self createScreens];
-        BOOL moved = CGSWaylandInputMovePointer(point, screens);
-        [screens release];
-        return moved ? kCGErrorSuccess : kCGErrorCannotComplete;
-    }
+    BOOL desktop = [self desktopWarpsToPoint: point], main = [NSThread isMainThread];
+    [_warpLock lock];
+    uint32_t number = __atomic_add_fetch(&_warpNumber, 1, __ATOMIC_SEQ_CST);
+    _pendingWarp = point;
+    __atomic_store_n(&_warpPending, !desktop && !main, __ATOMIC_RELEASE);
+    [_warpLock unlock];
+    if (desktop)
+        return [self moveDesktopPointerToPoint: point warpNumber: number] ? kCGErrorSuccess : kCGErrorCannotComplete;
     if (main)
         return [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
     // The main thread carries out a warp of another one. It may be waiting for that one, so it is not waited for:
     // success says that the warp was taken, not that the pointer could be moved. Of several, the last one counts.
     // GUESS: what macOS returns for a warp of another thread that cannot be carried out.
-    CGPoint *target = malloc(sizeof(*target));
-    *target = point;
-    free(__atomic_exchange_n(&_pendingWarp, target, __ATOMIC_ACQ_REL));
     [self performSelectorOnMainThread: @selector(carryOutPendingWarp) withObject: nil waitUntilDone: NO];
     return kCGErrorSuccess;
 }
 
+- (BOOL) getPendingWarp: (CGPoint *) point number: (uint32_t *) number {
+    if (!__atomic_load_n(&_warpPending, __ATOMIC_ACQUIRE))
+        return NO;
+    [_warpLock lock];
+    BOOL pending = _warpPending;
+    *point = _pendingWarp;
+    *number = _warpNumber;
+    [_warpLock unlock];
+    return pending;
+}
+
+// The warp waits until it is done, so that what another thread posts or reads meanwhile comes after it.
+- (void) carryOutPendingWarpWithDesktop: (BOOL) withDesktop {
+    CGPoint point;
+    uint32_t number;
+    if (_carryingOutWarp || ![self getPendingWarp: &point number: &number])
+        return;
+    BOOL desktop = [self desktopWarpsToPoint: point];
+    if (desktop && !withDesktop)
+        return;
+    _carryingOutWarp = YES;
+    if (desktop)
+        [self moveDesktopPointerToPoint: point warpNumber: number];
+    else
+        [(CGSWaylandPointer *) _pointerDecoder warpToGlobalPoint: point];
+    _carryingOutWarp = NO;
+    [_warpLock lock];
+    if (_warpNumber == number)
+        __atomic_store_n(&_warpPending, NO, __ATOMIC_RELEASE);
+    [_warpLock unlock];
+}
+
 - (void) carryOutPendingWarp {
-    if (__atomic_load_n(&_pendingWarp, __ATOMIC_RELAXED) == NULL)
-        return;
-    CGPoint *target = __atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL);
-    if (target == NULL)
-        return;
-    CGPoint point = *target;
-    free(target);
-    [self warpPointerToPoint: point];
+    [self carryOutPendingWarpWithDesktop: YES];
 }
 
 // The windows are ordered from any thread; the lock is made on the one that reads the connection.
@@ -2545,9 +2641,14 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (CGPoint) mouseLocation {
-    // The main thread sees where a warp of another thread took the pointer, also if it has not turned its run loop since.
+    // Every thread sees where a warp took the pointer, also if the main thread has not turned its run loop since. Nothing
+    // here waits for the desktop.
+    CGPoint target;
+    uint32_t number;
     if ([NSThread isMainThread])
-        [self carryOutPendingWarp];
+        [self carryOutPendingWarpWithDesktop: NO];
+    else if ([self getPendingWarp: &target number: &number] && ![(CGSWaylandPointer *) _pointerDecoder warpIsOutOfReach: target])
+        return target;
     [self refreshHardwareState];
     // Wayland reports the pointer only through wl_pointer events over a client's
     // own surfaces: where it was last over one is all there is to report (its
@@ -2683,11 +2784,17 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     NSArray<CGSScreen *> *screens = [self createScreens];
     // A warp that the main thread has not carried out yet comes before the event. A mouse event moves the pointer to its
     // own place, so that the warp is over.
-    if (__atomic_load_n(&_pendingWarp, __ATOMIC_RELAXED) != NULL && CGSWaylandInputHasPointer() && [self mouseAssociated]) {
-        CGPoint *target = __atomic_exchange_n(&_pendingWarp, NULL, __ATOMIC_ACQ_REL);
-        if (target != NULL && _CGEventClassOfType(CGEventGetType(event)) != CGEventClassMouse)
-            CGSWaylandInputMovePointer(*target, screens);
-        free(target);
+    CGPoint target;
+    uint32_t number;
+    if (CGSWaylandInputHasPointer() && [self getPendingWarp: &target number: &number] && [self mouseAssociated]) {
+        if (_CGEventClassOfType(CGEventGetType(event)) != CGEventClassMouse)
+            CGSWaylandInputMovePointer(target, screens, &_warpNumber, number);
+        [_warpLock lock];
+        if (_warpNumber == number) {
+            __atomic_add_fetch(&_warpNumber, 1, __ATOMIC_SEQ_CST);
+            __atomic_store_n(&_warpPending, NO, __ATOMIC_RELEASE);
+        }
+        [_warpLock unlock];
     }
     BOOL taken = CGSWaylandInputPost(event, screens, [self keyboardFocus] != NULL);
     [screens release];
@@ -2831,7 +2938,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         // The output-management heads list every mode the output can be set to; wl_output lists only what the
         // compositor chooses to announce.
         NSMutableArray *modes = [NSMutableArray array];
-        NSArray *listed = [_outputManager modesForOutputAtX: output->_current.x y: output->_current.y
+        NSArray *listed = [[self _outputModes] modesForOutputAtX: output->_current.x y: output->_current.y
                                                       width: output->_current.width
                                                      height: output->_current.height];
         if ([listed count] == 0)
@@ -2867,37 +2974,86 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
     return [[screens copy] autorelease];
 }
 
-// Modes can be changed only through wlr-output-management; a compositor without it keeps its
-// output modes (NO).
+- (CGSWaylandOutputManager *) _outputModes {
+    return _outputManager ?: _kdeOutputManager;
+}
+
+// Modes can be changed only through wlr-output-management or KDE's output management; a compositor
+// without either keeps its output modes (NO).
 - (BOOL) setMode: (NSDictionary *) mode forScreen: (int) screenIndex {
     NSArray *outputs;
     @synchronized (self) {
         outputs = [[self _outputsWithModes] retain];
     }
     [outputs autorelease];
-    if (_outputManager == nil || mode == nil || screenIndex < 0 || screenIndex >= (int) [outputs count])
+    if ([self _outputModes] == nil || mode == nil || screenIndex < 0 || screenIndex >= (int) [outputs count])
         return NO;
 
     CGSWaylandOutput *output = [outputs objectAtIndex: screenIndex];
     int width = [[mode objectForKey: @"PixelWidth"] intValue];
     int height = [[mode objectForKey: @"PixelHeight"] intValue];
-    BOOL changed = [_outputManager
+    int refresh = (int) lround([[mode objectForKey: @"RefreshRate"] doubleValue] * 1000.0);
+    // The manager of the connection has its events on the main thread. Another thread gets a manager of its own.
+    CGSWaylandOutputManager *manager = [self _outputModes];
+    struct wl_event_queue *queue = [self newQueueOfThread];
+    if (queue != NULL && (manager = [self newOutputManagerOnQueue: queue]) == nil) {
+        WL.wl_event_queue_destroy(queue);
+        return NO;
+    }
+    BOOL changed = [manager
             setModeWidth: width
                   height: height
-                 refresh: (int) lround([[mode objectForKey: @"RefreshRate"] doubleValue] * 1000.0)
+                 refresh: refresh
             forOutputAtX: output->_current.x y: output->_current.y
             currentWidth: output->_current.width currentHeight: output->_current.height];
     if (changed) {
         // wl_output.done for the new mode normally came with the round trips; if it is still on its way, wait
-        // for it so that the displays are up to date.
-        for (int i = 0; i < 200 && (output->_current.width != width || output->_current.height != height); i++) {
-            if (WL.wl_display_roundtrip(_wlDisplay) < 0)
+        // for it so that the displays are up to date. It is the main thread that takes it, which may be waiting for this one.
+        const int limit = queue != NULL ? 40 : 200;
+        for (int i = 0; i < limit && (output->_current.width != width || output->_current.height != height); i++) {
+            if ([self roundtripOnQueue: queue] < 0)
                 break;
             usleep(5000);
         }
+        // The compositor has confirmed the mode, so it is the one the next question gets, whether the main thread has heard
+        // of it or not.
+        if (queue != NULL) {
+            @synchronized (self) {
+                if (output->_current.width != width || output->_current.height != height) {
+                    output->_current.width = width;
+                    output->_current.height = height;
+                    output->_current.refresh = refresh;
+                }
+            }
+        }
         [self invalidateScreens];
     }
+    if (queue != NULL) {
+        [manager release];
+        WL.wl_event_queue_destroy(queue);
+    }
     return changed;
+}
+
+- (CGSWaylandOutputManager *) newOutputManagerOnQueue: (struct wl_event_queue *) queue {
+    if (_outputManager == nil)
+        return [(CGSWaylandKDEOutputManager *) _kdeOutputManager newManagerOnQueue: queue];
+    CGSWaylandOutputManager *manager = [CGSWaylandOutputManager alloc];
+    // No thread reads events before the queue is set. What the manager announces (its heads and modes) inherits the queue.
+    if (WL.wl_display_prepare_read_queue(_wlDisplay, queue) != 0) {
+        [manager release];
+        return nil;
+    }
+    struct wl_proxy *proxy = [self bindGlobal: _outputManagerName interface: &zwlr_output_manager_v1_interface version: 1
+                                         kind: CGSWaylandObjectOutputManager object: manager];
+    if (proxy != NULL)
+        WL.wl_proxy_set_queue(proxy, queue);
+    WL.wl_display_cancel_read(_wlDisplay);
+    if (proxy == NULL) {
+        [manager release];
+        return nil;
+    }
+    return [manager initWithConnection: self manager: proxy queue: queue];
 }
 
 - (struct wl_proxy *) seat {

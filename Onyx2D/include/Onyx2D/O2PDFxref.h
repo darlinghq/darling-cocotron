@@ -46,7 +46,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSData *) data;
 
 - (O2PDFxref *) previous;
-- (NSArray *) allEntries;
 
 - (O2PDFObject *) objectAtNumber: (O2PDFInteger) number
                       generation: (O2PDFInteger) generation;

@@ -62,3 +62,6 @@ typedef NS_ENUM(NSInteger, NSTableViewEffectiveStyle) {
                            rowSizeStyle: (NSTableViewRowSizeStyle) rowSize
                 wantsSolariumAppearance: (BOOL) solarium;
 @end
+
+// The fill of a selected row of a table or outline view.
+NSColor *_NSTableSelectionColor(NSTableViewSelectionHighlightStyle style, BOOL emphasized);

@@ -18,6 +18,7 @@
 //   leaves    the portal is gone at the first key
 //   stale     as allow, and the keys reach the compositor with a time of a second ago
 //   user      as allow, and 3.5 seconds after a posted click the user clicks there, moves the pointer away and back
+//   slow      as allow, but a movement is answered half a second later, and one to 1000, 100 never
 //   one       as allow, with the first stream only when it is not asked for several
 #define _GNU_SOURCE
 #include <dbus/dbus.h>
@@ -329,6 +330,11 @@ static DBusHandlerResult answer(DBusConnection *bus, DBusMessage *message, void 
             dbus_message_iter_get_basic(&arguments, &y);
             say("MOVE %u %g %g", node, x, y);
             taken = move(node, x, y);
+            if (!strcmp(mode, "slow")) {
+                usleep(500000);
+                if (x == 1000 && y == 100)
+                    return DBUS_HANDLER_RESULT_HANDLED;
+            }
         } else if (!strcmp(member, "NotifyPointerButton")) {
             dbus_message_iter_get_basic(&arguments, &code);
             dbus_message_iter_next(&arguments);

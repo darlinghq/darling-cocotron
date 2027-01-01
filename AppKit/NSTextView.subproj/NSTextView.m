@@ -59,11 +59,14 @@
 
 #import "NSRulerMarker+NSTextExtensions.h"
 #import <AppKit/NSTextView+Placeholder.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
 #import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSOldSelectedCharacterRange = @"NSOldSelectedCharacterRange";
+NSString *const NSAllRomanInputSourcesLocaleIdentifier =
+        @"NSAllRomanInputSourcesLocaleIdentifier";
 NSString *const NSTouchBarItemIdentifierTextStyle =
         @"NSTouchBarItemIdentifierTextStyle";
 NSString *const NSTouchBarItemIdentifierTextAlignment =
@@ -585,12 +588,18 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     NS_EXTRA(NSTextView, self)->_isRichText = YES;
     NS_EXTRA(NSTextView, self)->_usesFontPanel = YES;
-    NS_EXTRA(NSTextView, self)->_backgroundColor = [[NSColor whiteColor] copy];
+    // QUIRK: the background of a new text view follows the appearance in a program built with the 10.14 SDK or a later one
+    // (textBackgroundColor); in an older one it is a fixed white, under DarkAqua too, with black text. Not documented.
+    // Evidence: black-box observation on macOS 10.14.4 (tier 2) of -backgroundColor and of the text drawn, with the same
+    // program stamped 10.6, 10.13, 10.14 and 10.15. Test: tests/appkit-dark-control-parts.m
+    BOOL followsAppearance = NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_14);
+    NS_EXTRA(NSTextView, self)->_backgroundColor =
+            [(followsAppearance ? [NSColor textBackgroundColor] : [NSColor whiteColor]) copy];
     NS_EXTRA(NSTextView, self)->_drawsBackground = YES;
     NS_EXTRA(NSTextView, self)->_font = [[NSFont userFontOfSize: 0] retain];
-    NS_EXTRA(NSTextView, self)->_textColor = [[NSColor textColor] copy];
+    NS_EXTRA(NSTextView, self)->_textColor = [(followsAppearance ? [NSColor textColor] : [NSColor blackColor]) copy];
     NS_EXTRA(NSTextView, self)->_textAlignment = NSLeftTextAlignment;
-    NS_EXTRA(NSTextView, self)->_insertionPointColor = [[NSColor blackColor] copy];
+    NS_EXTRA(NSTextView, self)->_insertionPointColor = [(followsAppearance ? [NSColor textColor] : [NSColor blackColor]) copy];
     NS_EXTRA(NSTextView, self)->_isFieldEditor = NO;
     NS_EXTRA(NSTextView, self)->_maxSize = [self bounds].size;
     NS_EXTRA(NSTextView, self)->_isHorizontallyResizable = NO;

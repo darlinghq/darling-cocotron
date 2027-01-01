@@ -332,34 +332,25 @@ enum { kVerticalSet = 2 };
 //   thicker or thinner view they move by half the difference, rounded down for a horizontal slider and up for a
 //   vertical one.
 // Test: test_quirk_slider_geometry in tests/appkit-small-controls-aqua.m
+// The parts that depend on the look are those of -[NSGraphicsStyle sliderGeometryForControlSize:vertical:tickMarks:]; the
+// positions and the thickness are the same in every look, so that a slider needs the same room.
 typedef struct {
     CGFloat k;          // knob length used for positions
-    CGFloat d;          // knob width along the track
-    CGFloat knobLength; // knob extent across the track
     CGFloat inset;      // track inset from the ends
-    CGFloat thickness;  // the thickness these offsets were measured at
-    CGFloat knobTop, trackTop, tickTop, tickLength; // offsets across, from the top (left for vertical sliders)
-} NSAquaSliderGeometry;
+    CGFloat thickness;  // the thickness the offsets of the look were measured at
+    NSAquaSliderGeometry look;
+} NSSliderCellGeometry;
 
-- (NSAquaSliderGeometry) _aquaGeometry {
-    // index: control size; [vertical][0 no ticks, 1 ticks at bottom or right, 2 ticks at top or left]
-    static const CGFloat knobTop[2][3][3] = {{{2, 2, 1}, {2, 2, 2}, {5, 4, 4}}, {{2, 2, 3}, {2, 2, 2}, {5, 4, 4}}};
-    static const CGFloat trackTop[2][3][3] = {{{8, 6, 4}, {8, 5, 4}, {14, 10, 7}}, {{8, 6, 6}, {7, 5, 5}, {14, 10, 8}}};
-    static const CGFloat tickTop[2][3][3] = {{{0, 0, 0}, {18, 13, 10}, {3, 3, 3}}, {{0, 0, 0}, {17, 12, 9}, {2, 2, 2}}};
+- (NSSliderCellGeometry) _aquaGeometry {
     int z = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
-    int v = [self isVertical] == 1;
     int t = _numberOfTickMarks <= 0 ? 0 : (_tickMarkPosition == NSTickMarkBelow ? 1 : 2);
-    NSAquaSliderGeometry g;
+    NSGraphicsStyle *style = [NSGraphicsStyle styleForView: _controlView];
+    NSSliderCellGeometry g;
 
     g.k = (CGFloat[]){21, 13, 11}[z];
-    g.d = (CGFloat[]){15, 11, 9}[z];
-    g.knobLength = t ? (CGFloat[]){17, 12, 9}[z] : g.d;
     g.inset = z == 0 ? 3 : 1;
     g.thickness = t ? (CGFloat[]){24, 18, 15}[z] : (CGFloat[]){19, 15, 13}[z];
-    g.knobTop = knobTop[v][t][z];
-    g.trackTop = trackTop[v][t][z];
-    g.tickTop = tickTop[v][t][z];
-    g.tickLength = z == 0 ? 4 : 3;
+    g.look = [style sliderGeometryForControlSize: [self controlSize] vertical: [self isVertical] == 1 tickMarks: t];
     return g;
 }
 
@@ -372,7 +363,7 @@ typedef struct {
 - (NSRect) _aquaRectAcross: (CGFloat) across along: (CGFloat) along thickness: (CGFloat) thickness length: (CGFloat) length {
     NSRect frame = _lastRect;
     BOOL vertical = [self isVertical] == 1;
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat crossSize = vertical ? NSWidth(frame) : NSHeight(frame);
     CGFloat x, y, w, h;
 
@@ -401,7 +392,7 @@ typedef struct {
 // The position of a point along the slider, in points from its top (vertical) or left end, for a value fraction
 // or a tick mark position.
 - (CGFloat) _aquaPositionForFraction: (double) fraction {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat length = [self _aquaLength];
     CGFloat p = floor(g.k / 2 + fraction * (length - g.k));
 
@@ -421,34 +412,40 @@ typedef struct {
 }
 
 - (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
 
     if (index < 0 || index >= _numberOfTickMarks)
         return NSZeroRect;
-    return [self _aquaRectAcross: g.tickTop
-                           along: [self _aquaPositionForFraction: [self _tickMarkFractionAtIndex: index]]
-                       thickness: g.tickLength
-                          length: 1];
+    return [self _aquaRectAcross: g.look.tickTop
+                           along: [self _aquaPositionForFraction: [self _tickMarkFractionAtIndex: index]] - (g.look.tickWidth - 1)
+                       thickness: g.look.tickLength
+                          length: g.look.tickWidth];
 }
 
 - (NSRect) _knobBodyRect {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat centre = [self _aquaPositionForFraction: [self _valueFraction]];
 
-    return [self _aquaRectAcross: g.knobTop along: centre - (g.d - 1) / 2 thickness: g.knobLength length: g.d];
+    return [self _aquaRectAcross: g.look.knobTop
+                           along: centre - floor(g.look.knobWidth / 2)
+                       thickness: g.look.knobLength
+                          length: g.look.knobWidth];
 }
 
 - (NSRect) _trackRect {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
 
-    return [self _aquaRectAcross: g.trackTop along: g.inset thickness: 3 length: [self _aquaLength] - 2 * g.inset];
+    return [self _aquaRectAcross: g.look.trackTop
+                           along: g.inset
+                       thickness: g.look.trackThickness
+                          length: [self _aquaLength] - 2 * g.inset];
 }
 
 - (void) drawBarInside: (NSRect) frame flipped: (BOOL) isFlipped {
     NSRect track = [self _trackRect];
     NSRect fill = NSZeroRect;
 
-    if (_numberOfTickMarks <= 0 && [self sliderType] == NSSliderTypeLinear) {
+    if ((_numberOfTickMarks <= 0 || [self _aquaGeometry].look.fillsWithTickMarks) && [self sliderType] == NSSliderTypeLinear) {
         // the blue part runs from the minimum to the middle of the knob
         NSRect body = [self _knobBodyRect];
 
@@ -668,7 +665,7 @@ typedef struct {
 //	3. track knob.
 - (void) _setLinearDoubleValueFromPoint: (NSPoint) point {
     // the inverse of -_aquaPositionForFraction:, so that the knob follows the mouse
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat length = [self _aquaLength] - g.k;
     CGFloat position;
 

@@ -378,6 +378,7 @@ set(AppKit_sources
 	NSInterfacePart/NSInterfacePartAttributedString.m
 	NSInterfacePart/NSInterfacePartDisabledAttributedString.m
 	NSInterfacePart/NSGraphicsStyle.m
+	NSInterfacePart/NSRoundedGraphicsStyle.m
 	NSInterfacePart/NSInterfacePart.m
 
 	NSImageView.m
@@ -472,6 +473,7 @@ set(AppKit_sources
 	NSAccessibility.m
 	NSAccessibilityProtocols.m
 	NSAccessibilityServer.m
+	NSAccessibilityHitTest.m
 	NSAppearance.m
 	NSAdaptiveImageGlyph.m
 	NSAccessibilityCustomAction.m

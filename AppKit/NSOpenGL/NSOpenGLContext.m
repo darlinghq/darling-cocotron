@@ -627,8 +627,25 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
     glViewport(0, 0, (GLsizei) pixels.width, (GLsizei) pixels.height);
 }
 
+// The view, its window and the native child window belong to the main thread, which changes them at any time, for
+// example while the window is resized. So an update from another thread is done there. Nobody waits for it: the main
+// thread may be waiting for that thread. Calls made before the main thread gets to it are one update, which uses the
+// latest geometry. A context that has no child window yet gets it on the calling thread, which draws into it next.
+// Test: tests/appkit-opengl-update-second-thread.m
 - (void) update {
+    if (![NSThread isMainThread] && NS_EXTRA(NSOpenGLContext, self)->_subwindow != nil) {
+        if (!__atomic_exchange_n(&NS_EXTRA(NSOpenGLContext, self)->_updatePending, 1, __ATOMIC_ACQ_REL))
+            [self performSelectorOnMainThread: @selector(_updateForOtherThread) withObject: nil waitUntilDone: NO
+                                        modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        return;
+    }
     [self updateViewParameters];
+    [self _resetViewportToDrawable];
+}
+
+- (void) _updateForOtherThread {
+    __atomic_exchange_n(&NS_EXTRA(NSOpenGLContext, self)->_updatePending, 0, __ATOMIC_ACQ_REL); // before the geometry is read
+    [self _updateViewParametersForMakeCurrent]; // the context may be current on the other thread
     [self _resetViewportToDrawable];
 }
 
@@ -662,6 +679,10 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
     // had the subwindow present the frame.
     if (CGLFlushDrawable(_glContext) == kCGLNoError && !NS_EXTRA(NSOpenGLContext, self)->_presentObserved)
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow flush];
+
+    // An update of this thread that the main thread did meanwhile, when the context stays current here.
+    if (CGLGetCurrentContext() == _glContext)
+        [self _applyPendingViewportReset];
 }
 
 @end

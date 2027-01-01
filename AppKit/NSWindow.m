@@ -712,7 +712,43 @@ static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
     return result;
 }
 
-NS_EXTRA_SYNTHESIZE_RETAIN(NSWindow, appearance, _appearance, NSAppearance *, appearance, setAppearance:)
+// Observers of a view's effectiveAppearance are told when the appearance of its window changes, except where a view has an
+// appearance of its own.
+static void propagateAppearanceChangeToView(NSView *view) {
+    if (view == nil || [view appearance] != nil)
+        return;
+    [view viewDidChangeEffectiveAppearance];
+    [view setNeedsDisplay: YES];
+    for (NSView *subview in [view subviews])
+        propagateAppearanceChangeToView(subview);
+}
+
+// Tells the window system which appearance the frame it draws should have.
+- (void) _updatePlatformDarkFrame {
+    NSAppearanceName name = [[self effectiveAppearance]
+        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    [_platformWindow setDarkFrame: [name isEqualToString: NSAppearanceNameDarkAqua]];
+}
+
+// The frame view holds everything the window draws: the content, the toolbar and the menu strip.
+- (void) _effectiveAppearanceDidChange {
+    [self _updatePlatformDarkFrame];
+    propagateAppearanceChangeToView(_backgroundView);
+}
+
+- (NSAppearance *) appearance {
+    return NS_EXTRA(NSWindow, self)->_appearance;
+}
+
+- (void) setAppearance: (NSAppearance *) appearance {
+    NSAppearance *previous = NS_EXTRA(NSWindow, self)->_appearance;
+    if (appearance == previous)
+        return;
+    NS_EXTRA(NSWindow, self)->_appearance = [appearance retain];
+    [previous release];
+    [self _effectiveAppearanceDidChange];
+}
+
 NS_EXTRA_SYNTHESIZE_COPY(NSWindow, identifier, _identifier, NSUserInterfaceItemIdentifier, identifier, setIdentifier:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSWindow, restorable, _restorable, BOOL, isRestorable, setRestorable:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSWindow, restorationClass, _restorationClass, Class, restorationClass, setRestorationClass:)
@@ -1074,9 +1110,11 @@ static NSArray *onScreenWindowDescriptions(void) {
         if (!CGRectMakeWithDictionaryRepresentation((CFDictionaryRef) [description objectForKey: (NSString *) kCGWindowBounds],
                                                     &bounds))
             continue;
-        // A press goes through a window that ignores the mouse to what is below it.
+        // A press goes through a window that does not take the mouse there to what is below it.
         NSInteger number = [[description objectForKey: (NSString *) kCGWindowNumber] integerValue];
-        if (CGRectContainsPoint(bounds, cgPoint) && !_CGSWindowIgnoresMouse(CGSMainConnectionID(), (CGSWindowID) number))
+        if (CGRectContainsPoint(bounds, cgPoint) &&
+            _CGSWindowTakesMouse(CGSMainConnectionID(), (CGSWindowID) number,
+                                 CGPointMake(cgPoint.x - bounds.origin.x, cgPoint.y - bounds.origin.y)))
             return number;
     }
     return 0;
@@ -1446,6 +1484,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (NS_EXTRA(NSWindow, self)->_sharingType != NSWindowSharingReadOnly) // what a new CGSWindow has
         [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) NS_EXTRA(NSWindow, self)->_sharingType];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    [self _updatePlatformDarkFrame];
     NS_EXTRA(NSWindow, self)->_levelIsLowered = NO;
     [self _updateLevelForActivation];
 
@@ -2547,8 +2586,13 @@ static void observeThreads(void) {
     [_platformWindow setHasShadow: value];
 }
 
+- (BOOL) _takesMouseWhereDrawn {
+    return !NS_EXTRA(NSWindow, self)->_ignoresMouseEventsSet && ![self isOpaque];
+}
+
 - (void) setIgnoresMouseEvents: (BOOL) value {
     NS_EXTRA(NSWindow, self)->_ignoresMouseEvents = value;
+    NS_EXTRA(NSWindow, self)->_ignoresMouseEventsSet = YES;
     [_platformWindow syncDelegateProperties];
 }
 
@@ -7126,6 +7170,8 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
     [self willChangeValueForKey: @"effectiveAppearance"];
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, source);
     [self didChangeValueForKey: @"effectiveAppearance"];
+    if ([self appearance] == nil)
+        [self _effectiveAppearanceDidChange];
 }
 
 // Private AppKit method that applications call on a mouse down to find out
