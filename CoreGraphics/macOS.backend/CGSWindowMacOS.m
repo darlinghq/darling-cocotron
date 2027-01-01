@@ -61,6 +61,19 @@ static int windowEvent(const dh_event *event, void *context) {
 }
 
 
+// The host's style for bits of NSWindowStyleMask. The user cannot resize a window yet, so resizable is not asked for.
+static uint32_t hostStyle(unsigned int mask) {
+    if (!(mask & 1u))
+        return DH_STYLE_BORDERLESS;
+    if (mask & 8u) {
+        static BOOL logged;
+        if (!logged)
+            NSLog(@"macOS.backend: the user cannot resize a window yet");
+        logged = YES;
+    }
+    return DH_STYLE_TITLED | (mask & 2u ? DH_STYLE_CLOSABLE : 0) | (mask & 4u ? DH_STYLE_MINIATURIZABLE : 0);
+}
+
 @implementation CGSWindowMacOS
 
 - (CGSConnectionMacOS *) macConnection {
@@ -75,7 +88,7 @@ static int windowEvent(const dh_event *event, void *context) {
                           doorbell: (CGSMacOSDoorbell **) doorbell {
     CGSConnectionMacOS *connection = [self macConnection];
     // CREATE takes x = y = 0; the position is set by FRAME.
-    dh_window_desc create = {0, 0, width, height, maxW, maxH, DH_STYLE_BORDERLESS, _scalePct, PIXEL_ORDER,
+    dh_window_desc create = {0, 0, width, height, maxW, maxH, _hostStyle, _scalePct, PIXEL_ORDER,
                              DH_ALPHA_OPAQUE_X};
     int32_t status;
     cgs_hwin *hwin = cgs_hwin_create(connection->_host, &create, &status);
@@ -108,6 +121,7 @@ static int windowEvent(const dh_event *event, void *context) {
         return nil;
     }
     _frame = attributes->frame;
+    _hostStyle = hostStyle(attributes->frameStyle);
     _scalePct = _presentScalePct = scale;
     cgs_rect points = {_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
     dh_window_desc desc;

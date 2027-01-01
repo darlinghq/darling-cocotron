@@ -58,7 +58,8 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
         case MAB_PROP_LEVEL:
             [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
         case MAB_PROP_STYLE:
-            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: only borderless windows at G3"];
+            [NSException raise: NSInvalidArgumentException
+                        format: @"macOS.backend: a window with buttons or resizing needs a title bar"];
         case MAB_PROP_OPAQUE:
             [NSException raise: NSInvalidArgumentException
                         format: @"macOS.backend: translucent windows are not supported at G3"];
@@ -79,7 +80,8 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     mab_damage_reset(&_damage);
 
     // The window of the host: its id is this window's number.
-    CGSToplevelAttributes attributes = {.frame = _frame, .unmanaged = NO, .translucent = NO};
+    CGSToplevelAttributes attributes = {.frame = _frame, .unmanaged = NO, .translucent = NO,
+                                        .frameStyle = (unsigned int) (_styleMask & MAB_STYLE_FRAME_BITS)};
     _cgsWindow = [_CGSNewToplevelWindow(&attributes) retain];
     if (_cgsWindow == nil) {
         NSLog(@"macOS.backend: the host made no window");
@@ -169,8 +171,9 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
 - (void) setStyleMask: (NSUInteger) mask {
     [self noteFullScreenStyle: mask];
-    if (!mab_style_ok(mask))
-        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: only borderless windows at G3"];
+    // The host gives a window its frame when it makes it.
+    if ((mask ^ _styleMask) & MAB_STYLE_FRAME_BITS)
+        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the frame of a window cannot be changed yet"];
     _styleMask = mask;
 }
 

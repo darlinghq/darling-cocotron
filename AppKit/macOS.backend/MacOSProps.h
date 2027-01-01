@@ -29,6 +29,7 @@
 // The bits of NSWindowStyleMask that ask for a frame the host draws: Titled, Closable, Miniaturizable, Resizable.
 // MacOSWindow.m asserts that they are the values of NSWindow.h.
 #define MAB_STYLE_FRAME_BITS 0x0Fu
+#define MAB_STYLE_TITLED 0x01u
 
 // The window properties that are sent before the platform window exists, and so are read when it is made.
 typedef struct mab_props {
@@ -50,7 +51,7 @@ typedef enum {
     MAB_PROP_IGNORES_MOUSE
 } mab_prop_problem;
 
-// Whether a style mask is one the host can show: borderless, whatever else is set (AppKit's private window bit among it).
+// Whether a style mask is one the host can show: titled (the host draws the title bar) or borderless, whatever else is set (AppKit's private window bit among it).
 int mab_style_ok(uint64_t style_mask);
 // The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
 mab_prop_problem mab_props_problem(const mab_props *props);

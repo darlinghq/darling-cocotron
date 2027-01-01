@@ -24,15 +24,19 @@ int main(void) {
     p.level = -1;
     CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
 
-    // NSWindowStyleMaskTitled, Closable, Miniaturizable, Resizable.
-    const uint64_t frame_bits[] = {0x01, 0x02, 0x04, 0x08};
-    for (int i = 0; i < 4; i++) {
+    // NSWindowStyleMaskClosable, Miniaturizable, Resizable: only with a title bar (Titled, 0x01), which the host draws.
+    const uint64_t frame_bits[] = {0x02, 0x04, 0x08};
+    for (int i = 0; i < 3; i++) {
         CHECK(!mab_style_ok(frame_bits[i]));
+        CHECK(mab_style_ok(frame_bits[i] | 0x01));
         p = ok;
         p.style_mask = frame_bits[i];
         CHECK(mab_props_problem(&p) == MAB_PROP_STYLE);
+        p.style_mask |= 0x01;
+        CHECK(mab_props_problem(&p) == MAB_PROP_OK);
     }
-    CHECK(!mab_style_ok(0x0F) && !mab_style_ok(0x8000001));
+    CHECK(mab_style_ok(0x01) && mab_style_ok(0x0F) && mab_style_ok(0x8000001));
+    CHECK(!mab_style_ok(0x0E) && !mab_style_ok(0x8000002));
     CHECK(mab_style_ok(0)); // NSWindowStyleMaskBorderless
     CHECK(mab_style_ok(0x8000000)); // NSAppKitPrivateWindow, which AppKit's own windows carry
     p = ok;
@@ -52,12 +56,14 @@ int main(void) {
     p = ok;
     p.has_shadow = 1;
     CHECK(mab_props_problem(&p) == MAB_PROP_SHADOW);
+    p.style_mask = 0x01; // the host gives a titled window its shadow
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
     p = ok;
     p.ignores_mouse = 1;
     CHECK(mab_props_problem(&p) == MAB_PROP_IGNORES_MOUSE);
 
     // The first problem in the order of the list is the one reported.
-    p = (mab_props){2, 0x01, 0, 0.5, 1, 1};
+    p = (mab_props){2, 0x02, 0, 0.5, 1, 1};
     CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
     p.level = 0;
     CHECK(mab_props_problem(&p) == MAB_PROP_STYLE);

@@ -37,6 +37,7 @@
     CGRect _frame; // Cocoa global points
     NSString *_title;
     uint32_t _scalePct;        // what the host was last told
+    uint32_t _hostStyle;
     uint32_t _presentScalePct; // what the UI layer draws at
     BOOL _invalidated, _lostClosePosted;
     BOOL _shown; // what the UI layer asked for last: SHOW or HIDE

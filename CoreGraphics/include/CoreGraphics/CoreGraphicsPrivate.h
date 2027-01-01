@@ -181,6 +181,9 @@ typedef struct {
 	// What is behind the window shows through the alpha of its pixels. Not every window system can do
 	// this (see -[CGSConnection supportsTranslucentToplevels]); then the window is opaque.
 	bool translucent;
+	// The frame the window asks for, as bits of NSWindowStyleMask (0: none). Only a backend whose window system draws
+	// the frame from it reads this (macOS.backend).
+	unsigned int frameStyle;
 } CGSToplevelAttributes;
 
 extern CGError CGSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque);
