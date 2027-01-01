@@ -2361,11 +2361,14 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         NSUInteger masks[] = {NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable,
                                NSWindowStyleMaskResizable};
         NSColor *colors[] = {[NSColor redColor], [NSColor yellowColor], [NSColor greenColor]};
-        for (int i = 0; i < 3; ++i) {
+        // As +[NSWindow standardWindowButton:forStyleMask:]: none of these bits, no buttons. Our sheets have none.
+        BOOL hasButtons = (_styleMask & (masks[0] | masks[1] | masks[2])) != 0;
+        for (int i = 0; hasButtons && i < 3; ++i) {
             [(_styleMask & masks[i] ? colors[i] : [NSColor grayColor]) set];
             [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(7 + i * 20, h + 8, 12, 12)] fill];
         }
-        [_title drawInRect: NSMakeRect(76, h + 6, MAX(0, w - 90), 18)
+        CGFloat titleX = hasButtons ? 76 : 7;
+        [_title drawInRect: NSMakeRect(titleX, h + 6, MAX(0, w - titleX - 14), 18)
            withAttributes: [NSDictionary dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 12],
                                                                        NSFontAttributeName,
                                                                        _darkFrame ? [NSColor whiteColor] : [NSColor blackColor],
