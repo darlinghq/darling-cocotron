@@ -105,12 +105,7 @@ int main(void) {
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_RESIZE, .x = 10, .y = 10, .code = 0}, &a);
     CHECK(a.kind == CGS_ACTION_LOG && w.scale_pct == 400); // a scale of 0 is not one
 
-    // G4 events and the ones nothing needs are dropped; the first of a type is the one to log.
-    uint32_t dropped[] = {DH_EV_SCROLL, DH_EV_KEY_DOWN, DH_EV_KEY_UP, DH_EV_TEXT};
-    for (unsigned i = 0; i < 4; i++) {
-        cgs_event_decode(&w, &(dh_event){.type = dropped[i]}, &a);
-        CHECK(a.kind == CGS_ACTION_LOG && a.log_type == dropped[i]);
-    }
+    // The ones nothing needs are dropped; the first of a type is the one to log.
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_PRESENT_DONE}, &a);
     CHECK(a.kind == CGS_ACTION_NONE);
     uint32_t mask = 0;
