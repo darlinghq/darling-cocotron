@@ -19,6 +19,7 @@
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <Foundation/Foundation.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 
@@ -38,6 +39,9 @@
 @property (assign) NSView *owningView;
 @property (copy) NSString *identifier;
 @property (readonly) NSRect frame;
+@property (readonly) BOOL hasAmbiguousLayout API_AVAILABLE(macos(10.11));
+- (NSArray *) constraintsAffectingLayoutForOrientation: (NSLayoutConstraintOrientation) orientation API_AVAILABLE(macos(10.11));
+
 
 @property (readonly, retain) NSLayoutDimension *widthAnchor;
 @property (readonly, retain) NSLayoutDimension *heightAnchor;
