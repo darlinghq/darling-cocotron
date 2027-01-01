@@ -350,21 +350,9 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 - (void) _discardUndoActions {
     NSUndoManager *undoManager = [self undoManager];
     if ([undoManager isUndoing] || [undoManager isRedoing]) {
-        // The document's own manager is observed already.
-        if (undoManager != NS_EXTRA(NSDocument, self)->_undoManager &&
-            undoManager != NS_EXTRA(NSDocument, self)->_revertedInUndo) {
-            NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-            [center addObserver: self
-                       selector: @selector(_undoManagerDidUndoChange:)
-                           name: NSUndoManagerDidUndoChangeNotification
-                         object: undoManager];
-            [center addObserver: self
-                       selector: @selector(_undoManagerDidRedoChange:)
-                           name: NSUndoManagerDidRedoChangeNotification
-                         object: undoManager];
-        }
-        NS_EXTRA(NSDocument, self)->_revertedInUndo = undoManager;
+        [self _setRevertedInUndoManager: undoManager];
     } else {
+        [self _setRevertedInUndoManager: nil];
         // No more rounds than there are groups now: an observer can open a new
         // one each time one closes.
         NSInteger rounds = [undoManager groupingLevel];
@@ -379,22 +367,43 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     [undoManager removeAllActions];
 }
 
+// The manager that was undoing or redoing at a revert, and the observers that
+// tell when it is done. The document's own manager is observed already.
+- (void) _setRevertedInUndoManager: (NSUndoManager *) undoManager {
+    NSUndoManager *previous = NS_EXTRA(NSDocument, self)->_revertedInUndo;
+    NSUndoManager *own = NS_EXTRA(NSDocument, self)->_undoManager;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    if (undoManager == previous)
+        return;
+
+    if (previous != nil && previous != own) {
+        [center removeObserver: self
+                          name: NSUndoManagerDidUndoChangeNotification
+                        object: previous];
+        [center removeObserver: self
+                          name: NSUndoManagerDidRedoChangeNotification
+                        object: previous];
+    }
+    if (undoManager != nil && undoManager != own) {
+        [center addObserver: self
+                   selector: @selector(_undoManagerDidUndoChange:)
+                       name: NSUndoManagerDidUndoChangeNotification
+                     object: undoManager];
+        [center addObserver: self
+                   selector: @selector(_undoManagerDidRedoChange:)
+                       name: NSUndoManagerDidRedoChangeNotification
+                     object: undoManager];
+    }
+    NS_EXTRA(NSDocument, self)->_revertedInUndo = undoManager;
+}
+
 // The end of an undo or redo during which the document was reverted: nothing of
 // it is kept, and it does not count as a change.
 - (BOOL) _finishRevertInUndoManager: (NSUndoManager *) undoManager {
     if (undoManager != NS_EXTRA(NSDocument, self)->_revertedInUndo)
         return NO;
 
-    NS_EXTRA(NSDocument, self)->_revertedInUndo = nil;
-    if (undoManager != NS_EXTRA(NSDocument, self)->_undoManager) {
-        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
-        [center removeObserver: self
-                          name: NSUndoManagerDidUndoChangeNotification
-                        object: undoManager];
-        [center removeObserver: self
-                          name: NSUndoManagerDidRedoChangeNotification
-                        object: undoManager];
-    }
+    [self _setRevertedInUndoManager: nil];
     [undoManager removeAllActions];
     return YES;
 }
@@ -635,9 +644,16 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
         [self undoManager];
     else if (flag == NO && NS_EXTRA(NSDocument, self)->_undoManager != nil)
         [self setUndoManager: nil];
+    // Also where -undoManager is overridden and there is none of our own.
+    if (flag == NO)
+        [self _setRevertedInUndoManager: nil];
 }
 
 - (void) setUndoManager: (NSUndoManager *) undoManager {
+    // A manager that is replaced may never report that it is done.
+    if (undoManager != NS_EXTRA(NSDocument, self)->_undoManager)
+        [self _setRevertedInUndoManager: nil];
+
     if (NS_EXTRA(NSDocument, self)->_undoManager != nil) {
         [[NSNotificationCenter defaultCenter]
                 removeObserver: self
