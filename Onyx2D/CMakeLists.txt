@@ -132,6 +132,7 @@ set(Onyx2D_sources
 	O2PDFScanner.m
 	O2PDFSecurity.m
 	O2PDFStream.m
+	O2PDFUpdateCheck.m
 	O2PDFString.m
 	O2PDFxrefEntry.m
 	O2PDFxref.m
