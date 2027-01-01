@@ -62,6 +62,33 @@ static void copyText(char* field, size_t size, NSString* string)
 	field[used] = '\0';
 }
 
+static void swapDouble(double* value)
+{
+	uint64_t bits;
+
+	memcpy(&bits, value, sizeof(bits));
+	bits = CFSwapInt64HostToLittle(bits);
+	memcpy(value, &bits, sizeof(bits));
+}
+
+// Between the byte order of the process and that of the file, in either direction.
+static CGSWindowListing swapListing(CGSWindowListing listing)
+{
+	swapDouble(&listing.x);
+	swapDouble(&listing.y);
+	swapDouble(&listing.width);
+	swapDouble(&listing.height);
+	swapDouble(&listing.alpha);
+	listing.place = CFSwapInt64HostToLittle(listing.place);
+	listing.level = (int32_t) CFSwapInt32HostToLittle((uint32_t) listing.level);
+	return listing;
+}
+
+static CGSWindowID windowIDAtIndex(const CGSSharedWindowList* list, int index)
+{
+	return CFSwapInt32LittleToHost(__atomic_load_n(&list->windowIDs[index], __ATOMIC_ACQUIRE));
+}
+
 static NSString* newText(const char* field, size_t size)
 {
 	return [[NSString alloc] initWithBytes: field length: strnlen(field, size) encoding: NSUTF8StringEncoding];
@@ -80,7 +107,7 @@ static int takeEntry(CGSWindowID windowID)
 	if (fresh.layout == 0)
 	{
 		copyText(fresh.ownerName, sizeof(fresh.ownerName), [[NSProcessInfo processInfo] processName]);
-		fresh.layout = kCGSSharedWindowLayout;
+		fresh.layout = CFSwapInt32HostToLittle(kCGSSharedWindowLayout);
 	}
 	for (int i = 0; i < 2 * kCGSSharedWindowCount && taken < 0; i++)
 	{
@@ -93,7 +120,7 @@ static int takeEntry(CGSWindowID windowID)
 		__atomic_store_n(&list->windowIDs[index], 0, __ATOMIC_RELAXED);
 		__atomic_thread_fence(__ATOMIC_RELEASE);
 		list->windows[index] = fresh;
-		__atomic_store_n(&list->windowIDs[index], windowID, __ATOMIC_RELEASE);
+		__atomic_store_n(&list->windowIDs[index], CFSwapInt32HostToLittle(windowID), __ATOMIC_RELEASE);
 		g_held[index] = true;
 		g_next = index + 1;
 		taken = index;
@@ -104,16 +131,18 @@ static int takeEntry(CGSWindowID windowID)
 
 static void beginWriting(CGSSharedWindow* entry)
 {
-	__atomic_store_n(&entry->sequence, entry->sequence | 1, __ATOMIC_RELAXED);
+	__atomic_store_n(&entry->sequence, entry->sequence | CFSwapInt32HostToLittle(1), __ATOMIC_RELAXED);
 	__atomic_thread_fence(__ATOMIC_RELEASE);
 }
 
 static void endWriting(CGSSharedWindow* entry)
 {
-	__atomic_store_n(&entry->sequence, (entry->sequence | 1) + 1, __ATOMIC_RELEASE);
+	const uint32_t sequence = CFSwapInt32LittleToHost(entry->sequence);
+
+	__atomic_store_n(&entry->sequence, CFSwapInt32HostToLittle((sequence | 1) + 1), __ATOMIC_RELEASE);
 }
 
-// A consistent copy. An owner that is stopped while it writes, or a damaged entry, does not hold up the reader: after a
+// A consistent copy, in the byte order of the process. An owner that is stopped while it writes, or a damaged entry, does not hold up the reader: after a
 // few tries it takes what is there, whose parts may then be of two states of the window.
 static void readEntry(const CGSSharedWindow* entry, CGSSharedWindow* copy)
 {
@@ -122,9 +151,11 @@ static void readEntry(const CGSSharedWindow* entry, CGSSharedWindow* copy)
 		uint32_t sequence = __atomic_load_n(&entry->sequence, __ATOMIC_ACQUIRE);
 		memcpy(copy, entry, sizeof(*copy));
 		__atomic_thread_fence(__ATOMIC_ACQUIRE);
-		if (!(sequence & 1) && __atomic_load_n(&entry->sequence, __ATOMIC_RELAXED) == sequence)
-			return;
+		if (!(CFSwapInt32LittleToHost(sequence) & 1) && __atomic_load_n(&entry->sequence, __ATOMIC_RELAXED) == sequence)
+			break;
 	}
+	copy->layout = CFSwapInt32LittleToHost(copy->layout);
+	copy->listing = swapListing(copy->listing);
 }
 
 static bool isUsable(const CGSSharedWindow* entry)
@@ -157,7 +188,7 @@ static bool isUsable(const CGSSharedWindow* entry)
 	if (entry == NULL)
 		return;
 	beginWriting(entry);
-	entry->listing = *listing;
+	entry->listing = swapListing(*listing);
 	endWriting(entry);
 }
 
@@ -250,7 +281,7 @@ static int compareForeignWindows(const void* a, const void* b)
 
 	for (int i = 0; list != NULL && i < kCGSSharedWindowCount; i++)
 	{
-		CGSWindowID windowID = __atomic_load_n(&list->windowIDs[i], __ATOMIC_ACQUIRE);
+		CGSWindowID windowID = windowIDAtIndex(list, i);
 		// The windows of this process are not wanted; reading an old value here only asks the kernel, who does not report them.
 		if (windowID == 0 || windowID > INT32_MAX || g_held[i])
 			continue;
@@ -270,7 +301,7 @@ static int compareForeignWindows(const void* a, const void* b)
 		window->windowID = windowID;
 		readEntry(&list->windows[i], &window->entry);
 		// The window may have gone meanwhile, and the entry may be another one's.
-		if (__atomic_load_n(&list->windowIDs[i], __ATOMIC_ACQUIRE) == windowID && isUsable(&window->entry))
+		if (windowIDAtIndex(list, i) == windowID && isUsable(&window->entry))
 			count++;
 	}
 	if (count > 0)
@@ -298,7 +329,7 @@ static int compareForeignWindows(const void* a, const void* b)
 
 	for (int i = 0; list != NULL && i < kCGSSharedWindowCount; i++)
 	{
-		if (__atomic_load_n(&list->windowIDs[i], __ATOMIC_ACQUIRE) != windowID)
+		if (windowIDAtIndex(list, i) != windowID)
 			continue;
 		CGSSharedWindow entry;
 		readEntry(&list->windows[i], &entry);

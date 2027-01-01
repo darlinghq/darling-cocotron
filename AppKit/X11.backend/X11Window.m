@@ -602,6 +602,10 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     [self updateDecorationsForStyleMask: _styleMask];
 }
 
+- (void) setDarkFrame: (BOOL) dark {
+    [_cgsWindow setToplevelDarkFrame: dark];
+}
+
 - (void) updateDecorationsForStyleMask: (NSUInteger) mask {
     // The window system's window follows the kind, but a window that is invisible for want of a compositor has no frame.
     [_cgsWindow setToplevelTitlebarKind: _invisibleWithoutCompositor ? kCGSToplevelTitlebarNone : _titlebarKind];

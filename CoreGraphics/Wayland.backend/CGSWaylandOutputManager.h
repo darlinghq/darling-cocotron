@@ -37,13 +37,17 @@
     CGSConnectionWayland *_connection;
     struct wl_proxy *_proxy;
     NSMutableArray *_heads;
+    struct wl_event_queue *_queue;
     uint32_t _serial;
     BOOL _stopped;
 }
 
 // manager is the bound zwlr_output_manager_v1. The connection routes its events
-// (the output management kinds) to -handleEvent:.
-- (instancetype) initWithConnection: (CGSConnectionWayland *) connection manager: (struct wl_proxy *) manager;
+// (the output management kinds) to -handleEvent:. They come on the queue (see -newQueueOfThread), and only the thread that
+// dispatches it uses the manager.
+- (instancetype) initWithConnection: (CGSConnectionWayland *) connection
+                            manager: (struct wl_proxy *) manager
+                              queue: (struct wl_event_queue *) queue;
 
 // The modes of the head that drives the wl_output at x, y with the given
 // current size, as dictionaries with Width and Height in device pixels and
@@ -64,7 +68,7 @@
 // global; the management global changes them. Without the management global the modes are listed but cannot be set.
 @interface CGSWaylandKDEOutputManager : CGSWaylandOutputManager {
     struct wl_proxy *_registry;
-    NSMutableDictionary *_globals; // the name of each global: its interface
+    NSMutableDictionary *_globals; // the name of each global: its interface and version; other threads read it
 }
 
 - (instancetype) initWithConnection: (CGSConnectionWayland *) connection;
@@ -72,4 +76,8 @@
 // Binds a global of the two protocols. Returns whether it is one of them.
 - (BOOL) globalAdded: (uint32_t) name interface: (const char *) interface version: (uint32_t) version;
 - (void) globalRemoved: (uint32_t) name;
+
+// A manager for the same outputs that has its events on the queue, for the thread that dispatches it; nil when the queue
+// cannot be used.
+- (CGSWaylandKDEOutputManager *) newManagerOnQueue: (struct wl_event_queue *) queue;
 @end

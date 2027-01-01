@@ -22,7 +22,13 @@ class Row
 {
 
 public:
-    using CellMap = std::vector<std::pair<Symbol, double>>;
+    struct Cell
+    {
+        Symbol first;
+        Symbol::Id columnIndex;
+        double second;
+    };
+    using CellMap = std::vector<Cell>;
 
     Row() : Row(0.0) {}
 
@@ -61,6 +67,16 @@ public:
         return m_cells;
     }
 
+    CellMap &cells()
+    {
+        return m_cells;
+    }
+
+    void setColumnIndex(Symbol::Id id, Symbol::Id index)
+    {
+        m_cells[lowerBoundIndex(id)].columnIndex = index;
+    }
+
     double constant() const
     {
         return m_constant;
@@ -96,7 +112,7 @@ public:
         }
         else if (!nearZero(coefficient))
         {
-            m_cells.insert(posIter(pos), std::make_pair(symbol, coefficient));
+            m_cells.insert(posIter(pos), Cell{symbol, 0, coefficient});
         }
     }
 
@@ -117,8 +133,7 @@ public:
         }
         m_constant += other.m_constant * coefficient;
 
-        for (const auto &cellPair : other.m_cells)
-            insert(cellPair.first, cellPair.second * coefficient);
+        addCells(other, coefficient, [](Symbol::Id) { return 0u; }, [](Symbol::Id, Symbol::Id) {});
     }
 
     /* Remove the given symbol from the row.
@@ -203,7 +218,7 @@ public:
 	*/
     void substitute(const Symbol &symbol, const Row &row)
     {
-        substitute(symbol, row, [](Symbol::Id) {}, [](Symbol::Id) {});
+        substitute(symbol, row, [](Symbol::Id) { return 0u; }, [](Symbol::Id, Symbol::Id) {});
     }
 
     /* Substitute symbol and report column membership additions/removals for other symbols.
@@ -224,30 +239,7 @@ public:
         double coefficient = m_cells[idx].second;
         m_cells.erase(posIter(idx));
         m_constant += row.m_constant * coefficient;
-
-        for (const auto &cellPair : row.m_cells)
-        {
-            double delta = cellPair.second * coefficient;
-            std::size_t pos = lowerBoundIndex(cellPair.first.id());
-            if (pos < m_cells.size() && m_cells[pos].first.id() == cellPair.first.id())
-            {
-                double next = m_cells[pos].second + delta;
-                if (nearZero(next))
-                {
-                    m_cells.erase(posIter(pos));
-                    onRemove(cellPair.first.id());
-                }
-                else
-                {
-                    m_cells[pos].second = next;
-                }
-            }
-            else if (!nearZero(delta))
-            {
-                m_cells.insert(posIter(pos), std::make_pair(cellPair.first, delta));
-                onAdd(cellPair.first.id());
-            }
-        }
+        addCells(row, coefficient, onAdd, onRemove);
     }
 
     // Remap symbol IDs using an order-preserving lookup table.
@@ -261,17 +253,54 @@ public:
     }
 
 private:
+    template <typename OnAdd, typename OnRemove>
+    void addCells(const Row &row, double coefficient, OnAdd onAdd, OnRemove onRemove)
+    {
+        std::size_t pos = 0;
+        const bool dense = row.m_cells.size() >= m_cells.size() / 4;
+        for (const auto &cellPair : row.m_cells)
+        {
+            // The input is sorted: never search the cells just visited again.
+            Symbol::Id id = cellPair.first.id();
+            if (dense)
+            {
+                while (pos < m_cells.size() && m_cells[pos].first.id() < id)
+                    ++pos;
+            }
+            else
+                pos = lowerBoundIndex(id, pos);
+
+            double delta = cellPair.second * coefficient;
+            if (pos < m_cells.size() && m_cells[pos].first.id() == id)
+            {
+                double next = m_cells[pos].second + delta;
+                if (nearZero(next))
+                {
+                    onRemove(id, m_cells[pos].columnIndex);
+                    m_cells.erase(posIter(pos));
+                }
+                else
+                    m_cells[pos++].second = next;
+            }
+            else if (!nearZero(delta))
+            {
+                m_cells.insert(posIter(pos), Cell{cellPair.first, 0, delta});
+                m_cells[pos].columnIndex = onAdd(id);
+                ++pos;
+            }
+        }
+    }
+
     CellMap::iterator posIter(std::size_t pos)
     {
         return m_cells.begin() + static_cast<CellMap::difference_type>(pos);
     }
 
-    std::size_t lowerBoundIndex(Symbol::Id symId) const
+    std::size_t lowerBoundIndex(Symbol::Id symId, std::size_t lo = 0) const
     {
         const auto *data = m_cells.data();
-        std::size_t lo = 0;
         std::size_t hi = m_cells.size();
-        if (hi <= 8)
+        if (hi - lo <= 8)
         {
             while (lo < hi && data[lo].first.id() < symId)
                 ++lo;

@@ -25,14 +25,14 @@
 struct mode {
     int width, height, refresh;
     int preferred;
-    struct wl_resource *resource; // the mode object of the (single) bound manager's head
+    struct wl_resource *resources[8]; // the mode object of each manager's head
 };
 
 static struct mode modes[] = {
-    {1280, 720, 60000, 1, NULL},
-    {1024, 768, 60000, 0, NULL},
-    {1024, 768, 75000, 0, NULL},
-    {800, 600, 60000, 0, NULL},
+    {1280, 720, 60000, 1, {NULL}},
+    {1024, 768, 60000, 0, {NULL}},
+    {1024, 768, 75000, 0, {NULL}},
+    {800, 600, 60000, 0, {NULL}},
 };
 #define MODE_COUNT (sizeof modes / sizeof modes[0])
 
@@ -87,7 +87,7 @@ static void announce_head(struct wl_client *client, struct wl_resource *manager)
         struct wl_resource *mode = wl_resource_create(client, &zwlr_output_mode_v1_interface,
                                                       wl_resource_get_version(manager), 0);
         wl_resource_set_implementation(mode, &mode_impl, NULL, NULL);
-        modes[i].resource = mode;
+        modes[i].resources[manager_count - 1] = mode;
         zwlr_output_head_v1_send_mode(head, mode);
         zwlr_output_mode_v1_send_size(mode, modes[i].width, modes[i].height);
         zwlr_output_mode_v1_send_refresh(mode, modes[i].refresh);
@@ -95,7 +95,7 @@ static void announce_head(struct wl_client *client, struct wl_resource *manager)
             zwlr_output_mode_v1_send_preferred(mode);
     }
     zwlr_output_head_v1_send_enabled(head, 1);
-    zwlr_output_head_v1_send_current_mode(head, current->resource);
+    zwlr_output_head_v1_send_current_mode(head, current->resources[manager_count - 1]);
     zwlr_output_head_v1_send_position(head, 0, 0);
     zwlr_output_head_v1_send_transform(head, WL_OUTPUT_TRANSFORM_NORMAL);
     zwlr_output_head_v1_send_scale(head, wl_fixed_from_int(1));
@@ -107,8 +107,9 @@ static void config_head_set_mode(struct wl_client *client, struct wl_resource *r
                                  struct wl_resource *mode) {
     struct configuration *configuration = wl_resource_get_user_data(resource);
     for (size_t i = 0; i < MODE_COUNT; i++)
-        if (modes[i].resource == mode)
-            configuration->mode = &modes[i];
+        for (int j = 0; j < manager_count; j++)
+            if (modes[i].resources[j] == mode)
+                configuration->mode = &modes[i];
 }
 static void config_head_set_custom_mode(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h,
                                         int32_t refresh) {}
@@ -160,7 +161,8 @@ static void configuration_finish(struct wl_resource *resource, int apply) {
         serial++;
         zwlr_output_configuration_v1_send_cancelled(resource);
         for (int i = 0; i < manager_count; i++)
-            zwlr_output_manager_v1_send_done(managers[i], serial);
+            if (managers[i] != NULL)
+                zwlr_output_manager_v1_send_done(managers[i], serial);
         puts("CANCELLED");
         fflush(stdout);
         return;
@@ -171,7 +173,9 @@ static void configuration_finish(struct wl_resource *resource, int apply) {
         current = mode;
         serial++;
         for (int i = 0; i < manager_count; i++) {
-            zwlr_output_head_v1_send_current_mode(heads[i], current->resource);
+            if (managers[i] == NULL)
+                continue;
+            zwlr_output_head_v1_send_current_mode(heads[i], current->resources[i]);
             zwlr_output_manager_v1_send_done(managers[i], serial);
         }
         for (int i = 0; i < output_count; i++)
@@ -213,36 +217,52 @@ static void manager_stop(struct wl_client *client, struct wl_resource *resource)
 static const struct zwlr_output_manager_v1_interface manager_impl = {
     manager_create_configuration, manager_stop,
 };
+static void manager_destroyed(struct wl_resource *resource) {
+    for (int i = 0; i < manager_count; i++)
+        if (managers[i] == resource)
+            managers[i] = NULL;
+}
 static void bind_manager(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
     struct wl_resource *resource = wl_resource_create(client, &zwlr_output_manager_v1_interface, version, id);
-    wl_resource_set_implementation(resource, &manager_impl, NULL, NULL);
+    wl_resource_set_implementation(resource, &manager_impl, NULL, manager_destroyed);
     managers[manager_count++] = resource;
     announce_head(client, resource);
 }
 
-// KDE's protocols. The mode objects of the last bound device are in modes[].resource, as above.
-static struct wl_resource *kde_devices[8];
-static int kde_device_count;
+// KDE's protocols. Each bound device has mode objects of its own.
+static struct kde_device {
+    struct wl_resource *resource, *modes[MODE_COUNT];
+} kde_devices[16];
 
 static const struct kde_output_device_v2_interface kde_device_impl = {destroy_resource};
 static const struct kde_output_device_mode_v2_interface kde_mode_impl = {destroy_resource};
 
-static void announce_kde_device(struct wl_client *client, struct wl_resource *device) {
-    wl_resource_set_implementation(device, &kde_device_impl, NULL, NULL);
-    kde_devices[kde_device_count++] = device;
-    kde_output_device_v2_send_geometry(device, 0, 0, 340, 190, 0, "fixture", "output", 0);
+static void kde_device_destroyed(struct wl_resource *resource) {
+    struct kde_device *device = wl_resource_get_user_data(resource);
+    device->resource = NULL;
+}
+static void announce_kde_device(struct wl_client *client, struct wl_resource *resource) {
+    struct kde_device *device = kde_devices;
+    while (device->resource != NULL)
+        if (++device == kde_devices + sizeof kde_devices / sizeof *kde_devices) {
+            printf("TOO MANY DEVICES\n");
+            exit(1);
+        }
+    device->resource = resource;
+    wl_resource_set_implementation(resource, &kde_device_impl, device, kde_device_destroyed);
+    kde_output_device_v2_send_geometry(resource, 0, 0, 340, 190, 0, "fixture", "output", 0);
     for (size_t i = 0; i < MODE_COUNT; i++) {
         struct wl_resource *mode = wl_resource_create(client, &kde_output_device_mode_v2_interface,
-                                                      wl_resource_get_version(device), 0);
-        wl_resource_set_implementation(mode, &kde_mode_impl, NULL, NULL);
-        modes[i].resource = mode;
-        kde_output_device_v2_send_mode(device, mode);
+                                                      wl_resource_get_version(resource), 0);
+        wl_resource_set_implementation(mode, &kde_mode_impl, &modes[i], NULL);
+        device->modes[i] = mode;
+        kde_output_device_v2_send_mode(resource, mode);
         kde_output_device_mode_v2_send_size(mode, modes[i].width, modes[i].height);
         kde_output_device_mode_v2_send_refresh(mode, modes[i].refresh);
     }
-    kde_output_device_v2_send_current_mode(device, current->resource);
-    kde_output_device_v2_send_enabled(device, 1);
-    kde_output_device_v2_send_done(device);
+    kde_output_device_v2_send_current_mode(resource, device->modes[current - modes]);
+    kde_output_device_v2_send_enabled(resource, 1);
+    kde_output_device_v2_send_done(resource);
 }
 static void bind_kde_device(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
     announce_kde_device(client, wl_resource_create(client, &kde_output_device_v2_interface, version, id));
@@ -262,9 +282,7 @@ static void bind_kde_registry(struct wl_client *client, void *data, uint32_t ver
 static void kde_configuration_mode(struct wl_client *client, struct wl_resource *resource, struct wl_resource *device,
                                    struct wl_resource *mode) {
     struct configuration *configuration = wl_resource_get_user_data(resource);
-    for (size_t i = 0; i < MODE_COUNT; i++)
-        if (modes[i].resource == mode)
-            configuration->mode = &modes[i];
+    configuration->mode = wl_resource_get_user_data(mode);
 }
 static void kde_configuration_apply(struct wl_client *client, struct wl_resource *resource) {
     struct configuration *configuration = wl_resource_get_user_data(resource);
@@ -275,9 +293,11 @@ static void kde_configuration_apply(struct wl_client *client, struct wl_resource
     configuration->used = 1;
     current = configuration->mode;
     kde_output_configuration_v2_send_applied(resource);
-    for (int i = 0; i < kde_device_count; i++) {
-        kde_output_device_v2_send_current_mode(kde_devices[i], current->resource);
-        kde_output_device_v2_send_done(kde_devices[i]);
+    for (size_t i = 0; i < sizeof kde_devices / sizeof *kde_devices; i++) {
+        if (kde_devices[i].resource == NULL)
+            continue;
+        kde_output_device_v2_send_current_mode(kde_devices[i].resource, kde_devices[i].modes[current - modes]);
+        kde_output_device_v2_send_done(kde_devices[i].resource);
     }
     for (int i = 0; i < output_count; i++)
         send_output_state(outputs[i]);

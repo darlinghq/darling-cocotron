@@ -75,6 +75,8 @@ typedef struct _Margins {
                    inRect: (NSRect) rect
                   enabled: (BOOL) enabled
                  selected: (BOOL) selected;
+// A title of the menu bar, in the font of the menu items.
+- (void) drawMenuBarItemText: (NSString *) string inRect: (NSRect) rect color: (NSColor *) color;
 - (void) drawAttributedMenuItemText: (NSAttributedString *) string
                              inRect: (NSRect) rect
                             enabled: (BOOL) enabled
@@ -408,6 +410,8 @@ typedef struct _Margins {
                      pullsDown: (BOOL) pullsDown
                        enabled: (BOOL) enabled
                    controlSize: (NSControlSize) controlSize;
+// The arrow image of a pop-up button that draws none of its own, in the color of the appearance.
+- (void) drawPopUpArrowImage: (NSImage *) image inRect: (NSRect) rect enabled: (BOOL) enabled;
 /* The colour of the plain-text title of a button, nil for that of the title's own attributes. */
 - (NSColor *) titleColorForButtonCell: (NSButtonCell *) cell inView: (NSView *) view hasImage: (BOOL) hasImage;
 /* The colour of a template image on a bordered button. */

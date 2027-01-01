@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPoofAnimation.h"
 #import "NSGraphics-Private.h"
+#import "NSInterfacePart/NSGraphicsStyleInternal.h"
 #include <math.h>
 
 const CGFloat NSBlack = 0;
@@ -608,16 +609,22 @@ void NSDrawGroove(NSRect rect, NSRect clipRect) {
     NSRect rects[4];
     NSColor *colors[4];
     int i;
+    // QUIRK: under DarkAqua the lines of the groove are grays of 22 and 52. Not documented. Evidence: black-box renders of a
+    // scroll view with a groove border on macOS 10.14.4 (tier 2), program built with the 10.14 SDK.
+    // Test: tests/appkit-dark-control-parts.m
+    BOOL dark = NSAquaDrawsDark();
+    NSColor *shadow = dark ? [NSColor colorWithCalibratedWhite: 22 / 255.0 alpha: 1] : [NSColor controlShadowColor];
+    NSColor *light = dark ? [NSColor colorWithCalibratedWhite: 52 / 255.0 alpha: 1] : [NSColor whiteColor];
 
     for (i = 0; i < 4; i++)
         rects[i] = rect;
 
     if ([[NSGraphicsContext currentContext] isFlipped]) {
-        colors[0] = [NSColor controlShadowColor];
-        colors[1] = [NSColor whiteColor];
+        colors[0] = shadow;
+        colors[1] = light;
         rects[1].origin.x += 1;
         rects[1].origin.y += 1;
-        colors[2] = [NSColor controlShadowColor];
+        colors[2] = shadow;
         rects[2].origin.x += 2;
         rects[2].origin.y += 2;
         rects[2].size.width -= 3;
@@ -628,11 +635,11 @@ void NSDrawGroove(NSRect rect, NSRect clipRect) {
         rects[3].size.width -= 4;
         rects[3].size.height -= 4;
     } else {
-        colors[0] = [NSColor controlShadowColor];
-        colors[1] = [NSColor whiteColor];
+        colors[0] = shadow;
+        colors[1] = light;
         rects[1].origin.x += 1;
         rects[1].size.height -= 1;
-        colors[2] = [NSColor controlShadowColor];
+        colors[2] = shadow;
         rects[2].origin.x += 2;
         rects[2].origin.y += 1;
         rects[2].size.width -= 3;

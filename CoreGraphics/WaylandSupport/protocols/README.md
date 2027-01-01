@@ -42,6 +42,17 @@ above; CoreGraphics' Wayland backend lists and switches display modes with them 
   Kügler, 2021 Méven Car, 2023 Xaver Hugl (the second file)
 - Licence: MIT-CMU (`SPDX-License-Identifier` in the files), permissive and compatible with this project's MIT licence.
 
+## server-decoration-palette
+
+`server-decoration-palette.xml` is KDE's `org_kde_kwin_server_decoration_palette_manager` protocol, kept unmodified: a
+client names the colour scheme of the frame the compositor draws around a window. The CoreGraphics Wayland backend asks
+for the dark one while the window's appearance is dark.
+
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols, `src/protocols/server-decoration-palette.xml`
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2017 David Edmundson
+- Licence: LGPL-2.1-or-later (`SPDX-License-Identifier` in the file). See THIRD-PARTY-NOTICES.md.
+
 ## plasma-shell
 
 `plasma-shell.xml` is KDE's `org_kde_plasma_shell` / `org_kde_plasma_surface` protocol, kept unmodified. The AppKit
