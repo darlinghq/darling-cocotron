@@ -143,6 +143,17 @@ static BOOL isPlainFolder(NSString *path) {
              [isPackage boolValue]);
 }
 
+// Whether two paths name one file, through links and whatever the file system
+// makes of their case.
+static BOOL isSameFile(NSString *path, NSString *other) {
+    struct stat first, second;
+
+    return path != nil && other != nil &&
+           stat([path fileSystemRepresentation], &first) == 0 &&
+           stat([other fileSystemRepresentation], &second) == 0 &&
+           first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
+
 @implementation NSDocument
 
 static int untitled_document_number = 0;
@@ -626,6 +637,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 }
 
 - (void) showWindows {
+    NS_EXTRA(NSDocument, self)->_closed = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers makeObjectsPerformSelector: @selector(showWindow:)
                                         withObject: self];
 }
@@ -656,6 +668,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 }
 
 - (void) addWindowController: (NSWindowController *) controller {
+    NS_EXTRA(NSDocument, self)->_closed = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers addObject: controller];
     if ([controller document] == nil)
         [controller setDocument: self];
@@ -780,7 +793,11 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     NSTimeInterval delay = [[NSDocumentController sharedDocumentController] autosavingDelay];
     // The change count must also be non-zero: an active editor keeps -hasUnautosavedChanges true after a save, which would
     // reschedule an autosave after every save.
-    BOOL wanted = delay > 0 && [self hasUnautosavedChanges] && NS_EXTRA(NSDocument, self)->_changeCount != 0;
+    // A closed document is not autosaved: an application that ends text editing
+    // while the windows close would otherwise write what was just discarded.
+    BOOL wanted = !NS_EXTRA(NSDocument, self)->_closed && delay > 0 &&
+                  [self hasUnautosavedChanges] &&
+                  NS_EXTRA(NSDocument, self)->_changeCount != 0;
 
     if (wanted && !NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = YES;
@@ -798,6 +815,38 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 static BOOL writesACopy(NSSaveOperationType operation) {
     return operation == NSSaveToOperation ||
            operation == NSAutosaveElsewhereOperation;
+}
+
+// A copy can be written onto the document's own file, which then holds what the
+// document wrote: its new date is not another program's. Whether macOS also
+// clears the edits then is not measured, so they stay.
+- (void) _recordDateIfOwnFile: (NSString *) path {
+    if (isSameFile(path, [NS_EXTRA(NSDocument, self)->_fileURL path]))
+        [self _updateFileModificationDate];
+}
+
+// Whether a save to the path writes the document's own file while nobody else
+// has changed it, and which item that file is before the write.
+- (BOOL) _isWriteOfUnchangedFile: (NSString *) path info: (struct stat *) info {
+    NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
+
+    return isSameFile(path, own) && ![self _isFileChangedByAnotherProcess] &&
+           stat([own fileSystemRepresentation], info) == 0;
+}
+
+// A writer that fails half way can have written into that file. The date it then
+// has is the document's doing and must not stop the next save. Another program
+// that replaced the file meanwhile is still noticed, by the new item; one that
+// wrote into the same item during the failed write cannot be told apart.
+- (void) _recordDateOfFailedWrite: (const struct stat *) before {
+    struct stat after;
+    NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
+
+    if (stat([own fileSystemRepresentation], &after) != 0 ||
+        after.st_dev != before->st_dev || after.st_ino != before->st_ino)
+        return;
+    [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
+    NS_EXTRA(NSDocument, self)->_recordedFileDate = [[self _dateOfFile] copy];
 }
 
 - (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation {
@@ -1463,16 +1512,24 @@ static BOOL writesACopy(NSSaveOperationType operation) {
             *error = [self _changedByAnotherProcessError];
         return NO;
     } else {
+        struct stat before;
+        BOOL unchanged = [self _isWriteOfUnchangedFile: [url path]
+                                                  info: &before];
         BOOL success = [self writeSafelyToURL: url
                                        ofType: type
                              forSaveOperation: operation
                                         error: error];
+
+        if (!success && unchanged)
+            [self _recordDateOfFailedWrite: &before];
 
         // AppKit release notes: a successful autosave elsewhere is reported
         // as NSChangeAutosaved.
         // https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/
         if (success && operation == NSAutosaveElsewhereOperation)
             [self updateChangeCount: NSChangeAutosaved];
+        if (success && writesACopy(operation))
+            [self _recordDateIfOwnFile: [url path]];
 
         if (success && !writesACopy(operation)) {
             [self setFileURL: url];
@@ -1595,6 +1652,8 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 }
 
 - (void) close {
+    // Before the windows close: nothing is scheduled from here on.
+    NS_EXTRA(NSDocument, self)->_closed = YES;
     if (NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
         [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];
@@ -1749,7 +1808,7 @@ struct CloseQuestion {
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     [alert setMessageText: [NSString stringWithFormat:
                                              NSLocalizedStringFromTableInBundle(
-                                                     DARLING_USTR("The document “%@” could not be saved."), nil,
+                                                     DARLING_USTR("Saving “%@” did not succeed."), nil,
                                                      bundle, @""),
                                              [self displayName]]];
     [alert setInformativeText: [error localizedDescription]];
@@ -2140,17 +2199,25 @@ struct CloseQuestion {
             failure = [self _changedByAnotherProcessError];
         else if ([self _mayWriteFile: path
                     forSaveOperation: operation
-                               error: &failure])
+                               error: &failure]) {
+            struct stat before;
+            BOOL unchanged = [self _isWriteOfUnchangedFile: path info: &before];
+
             success = [self _runOldWriterOnFile: path
                                          ofType: NS_EXTRA(NSDocument, self)->_fileType
                                   saveOperation: operationForOldWriter(operation)
                                           error: &failure];
+            if (!success && unchanged)
+                [self _recordDateOfFailedWrite: &before];
+        }
         // This method has no error to return.
         if (!success)
             [self _presentSaveError: failure];
 
         if (success && operation == NSAutosaveElsewhereOperation)
             [self updateChangeCount: NSChangeAutosaved];
+        if (success && writesACopy(operation))
+            [self _recordDateIfOwnFile: path];
 
         if (success && !writesACopy(operation)) {
             [self setFileName: path];
