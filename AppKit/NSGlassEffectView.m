@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSGlassEffectView.h>
+#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutConstraint.h>
@@ -92,6 +93,38 @@ static void embedContentView(NSView *glass, NSView *content) {
     color = [color copy];
     [_tintColor release];
     _tintColor = color;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setCornerRadius: (CGFloat) radius
+{
+    _cornerRadius = radius;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setStyle: (NSGlassEffectViewStyle) style
+{
+    _style = style;
+    [self setNeedsDisplay: YES];
+}
+
+// Darling renders no glass effect. The regular glass is a plain color, as the material of NSVisualEffectView is, so
+// that what lies on it stays readable also in a window without a background of its own. The clear glass shows
+// what is behind it. A tint lies on either.
+- (void) drawRect: (NSRect) rect
+{
+    NSRect bounds = [self bounds];
+    CGFloat radius = MIN(_cornerRadius, MIN(NSWidth(bounds), NSHeight(bounds)) / 2);
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: bounds xRadius: radius yRadius: radius];
+
+    if (_style == NSGlassEffectViewStyleRegular) {
+        [[NSColor windowBackgroundColor] setFill];
+        [shape fill];
+    }
+    if (_tintColor != nil) {
+        [_tintColor setFill];
+        [shape fill];
+    }
 }
 
 - (void) dealloc
