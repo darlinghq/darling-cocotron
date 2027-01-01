@@ -75,6 +75,10 @@
     CFIndex index = CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, CFArrayGetCount(_windows)), window);
     if (index >= 0)
         CFArrayRemoveValueAtIndex(_windows, index);
+    if (_hostKeyWindow == window)
+        _hostKeyWindow = nil;
+    if (_programKeyWindow == window)
+        _programKeyWindow = nil;
 }
 
 // The windows are numbered by their CoreGraphics ids, which CoreGraphics lists front to back. A window gets its place in
@@ -87,10 +91,28 @@
 
 #pragma mark - Keys
 
+- (void) hostMadeKey: (MacOSWindow *) window {
+    _hostKeyWindow = window;
+    _programKeyWindow = nil;
+}
+
+// Whether the program made a window key: it is the key window, no report of the host's focus made it, and it is still shown.
+// The mark is kept until the host's focus makes a window key, or the window stops being key, closes or is hidden.
+- (void) noteKeyWindow {
+    id keyPlatform = [[NSApp keyWindow] _platformWindow];
+    MacOSWindow *key = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;
+    if (key != nil && key != _hostKeyWindow && [key keyEventWindow] != nil)
+        _programKeyWindow = key;
+    else if (key != _programKeyWindow || [_programKeyWindow keyEventWindow] == nil)
+        _programKeyWindow = nil;
+}
+
 // The window a key event is for: the one that the host sent it to (kCGSTouchWindowNumber, which macOS.backend sets on every key
 // event) and not the key window of the moment, which is one report of the host's focus late: keys typed in window A just
-// before the focus went to B are A's, and the keys right after FOCUS 1 are the window's that got it. A key window that the
-// program chose (it is not the window of the host's focus) keeps the keys, as AppKit does everywhere else.
+// before the focus went to B are A's, and the keys right after FOCUS 1 are the window's that got it. The exceptions are
+// a key window that the program made key (it keeps the keys, as AppKit does everywhere else) and a window the user cannot
+// type in: where that is a modal session or a sheet the keys go to the modal window or the sheet (-[MacOSWindow
+// keyEventWindow]); a window that is hidden or gone has none, and the key goes to the key window.
 - (BOOL) windowNumber: (NSInteger *) windowNumber location: (NSPoint *) location forKeyEvent: (CGEventRef) event {
     NSInteger number = (NSInteger) CGEventGetIntegerValueField(event, kCGSTouchWindowNumber);
     MacOSWindow *named = nil;
@@ -99,14 +121,10 @@
         if ([window windowNumber] == number)
             named = window;
     }
-    NSWindow *target = [named keyEventWindow];
-    if (target == nil)
-        return [super windowNumber: windowNumber location: location forKeyEvent: event];
     [named applyPendingFocusGain];
-    MacOSWindow *keyPlatform = (MacOSWindow *) [[NSApp keyWindow] _platformWindow];
-    if (keyPlatform != named && [keyPlatform isKindOfClass: [MacOSWindow class]] && ![keyPlatform applyPendingFocusGain])
-        return [super windowNumber: windowNumber location: location forKeyEvent: event];
-    if ([NSApp keyWindow] == nil)
+    [self noteKeyWindow];
+    NSWindow *target = _programKeyWindow != nil && _programKeyWindow != named ? nil : [named keyEventWindow];
+    if (target == nil)
         return [super windowNumber: windowNumber location: location forKeyEvent: event];
     *windowNumber = [target windowNumber];
     *location = [target mouseLocationOutsideOfEventStream];

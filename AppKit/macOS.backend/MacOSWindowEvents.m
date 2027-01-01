@@ -21,6 +21,11 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
 
+// The windows a modal session lets the user work with (NSMenu.m declares it the same way).
+@interface NSApplication (MacOSWindowEvents)
+- (BOOL) _isModalWindowOrItsSheet: (NSWindow *) window;
+@end
+
 // The modes a deferred call runs in: the ones a window is closed or redrawn in while a modal panel or a click is tracked.
 static NSArray *DeferredModes(void) {
     return [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, nil];
@@ -82,17 +87,20 @@ static NSArray *DeferredModes(void) {
 }
 
 // What AppKit is told of the host's focus, now: the window is made key when it is shown (FOCUS 1 and then orderOut: of the
-// program leaves it out), and stops being key when the host's focus goes.
+// program leaves it out) and is not blocked by a modal session (it would take the keys of the modal window, which AppKit
+// ignores for it); it stays key when the host's focus goes, as AppKit leaves it (the next window to get the focus takes it).
 - (void) reportFocus {
     if (_invalidated || _delegate == nil || _keyFocus == _focusReported)
         return;
-    if (_keyFocus && ![_delegate isVisible])
+    if (_keyFocus && (![_delegate isVisible] || [self blockedByModalSession]))
         return;
     _focusReported = _keyFocus;
-    if (_keyFocus)
+    if (_keyFocus) {
+        [_display hostMadeKey: self];
         [_delegate platformWindowActivated: self displayIfNeeded: YES];
-    else
+    } else {
         [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
+    }
 }
 
 // A key event of this window is being read while the report of a focus gain is still to come: the report goes first, so
@@ -104,9 +112,22 @@ static NSArray *DeferredModes(void) {
     return _focusReported;
 }
 
-// The NSWindow the display gives key events to (MacOSDisplay -windowNumber:location:forKeyEvent:); none once it is gone.
+// A modal session is running and this window is neither its modal window nor a sheet of it, and does not work when modal:
+// the user cannot work with it, as AppKit decides it everywhere else (-[NSMenu] and the modal loop use the same test).
+- (BOOL) blockedByModalSession {
+    return [NSApp modalWindow] != nil && ![NSApp _isModalWindowOrItsSheet: _delegate] && ![_delegate worksWhenModal];
+}
+
+// The NSWindow that a key event of this window goes to, or nil when it goes to the key window of the display: none while
+// the window is gone or hidden. Where the user cannot type in this window the key goes where AppKit has it: the modal
+// window of a session that blocks it, and the innermost sheet of a window that has one.
 - (NSWindow *) keyEventWindow {
-    return _invalidated ? nil : _delegate;
+    if (_invalidated || _delegate == nil || ![_delegate isVisible])
+        return nil;
+    NSWindow *target = [self blockedByModalSession] ? [NSApp modalWindow] : _delegate;
+    for (NSWindow *sheet = [target attachedSheet]; sheet != nil; sheet = [target attachedSheet])
+        target = sheet;
+    return [target isVisible] ? target : nil;
 }
 
 // A new scale is acted on one pass after the drain, so that a burst of events makes one new backing.

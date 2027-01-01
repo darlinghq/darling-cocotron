@@ -34,7 +34,12 @@
 // early while there is one): it has no method.
 @interface MacOSDisplay : DarlingDisplay <CGSNativeConnectionObserver> {
     CFMutableArrayRef _windows; // MacOSWindow, not retained
+    // The window the host's focus last made key (a report of it), and the window that the program made key since, if one is
+    // (a key window that no report made): neither is retained, both are forgotten when the window goes.
+    MacOSWindow *_hostKeyWindow, *_programKeyWindow;
 }
 - (void) windowCreated: (MacOSWindow *) window;
 - (void) windowDestroyed: (MacOSWindow *) window;
+// The host's focus made this window key (-[MacOSWindow reportFocus]).
+- (void) hostMadeKey: (MacOSWindow *) window;
 @end
