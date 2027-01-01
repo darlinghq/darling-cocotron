@@ -54,6 +54,12 @@ static const char applyingLimitsKey;
 static const char autoCollapsingKey;
 static const char keepsLastDividerKey;
 
+// Called above its definition. The compiler of the PowerPC slice does not look ahead in the implementation and would
+// take the result for an object.
+@interface NSSplitViewController (AutoCollapseForward)
+- (CGFloat) _visibleMinimumLengthForSplitView: (NSSplitView *) splitView;
+@end
+
 @implementation NSSplitViewController
 
 // Key names follow GNUstep's NSSplitViewController (libs-gui, LGPL-2.1+).
