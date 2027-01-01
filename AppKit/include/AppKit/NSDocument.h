@@ -41,7 +41,8 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
     NSAutosaveElsewhereOperation,
     NSAutosaveInPlaceOperation,
     NSAutosaveAsOperation,
-    NSAutosaveOperation,
+    // The old name; the AppKit release notes give both the value 3.
+    NSAutosaveOperation = NSAutosaveElsewhereOperation,
 };
 
 // Legacy ObjC ABI (i386): instance size must stay 0x34, Apple's; the ivars
@@ -64,11 +65,20 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         NSMutableArray *_activeEditors; // registered via NSEditorRegistration
         BOOL _draft;
         BOOL _autosaveScheduled;
+        BOOL _closedDocument; // -close ran and nothing has shown the document since
         NSString *_displayName;
         BOOL _displayNameReset;
         NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
         BOOL _removesAutosavedContents; // autosavedContentsFileURL is a temporary file of -duplicateAndReturnError:
         NSOperationQueue *_presenterQueue; // made when first asked for: -presentedItemOperationQueue
+        BOOL _autosaveFailureReported; // the user was told that autosaving fails
+        BOOL _discardingUndoActions;
+        NSUndoManager *_revertedInUndo; // not retained: reverted while it was undoing or redoing
+        BOOL _savedForClosing;
+        NSError *_oldWriterError; // from the default old writing methods
+        NSDate *_recordedFileDate; // the file's date at the last load or save, or failed write of ours
+        BOOL _wroteAside; // the last save wrote beside the file, not into it
+        NSDate *_agreedFileDate; // the date of the version the user agreed to overwrite
     NS_EXTRA_IVARS_END(NSDocument)
 }
 
