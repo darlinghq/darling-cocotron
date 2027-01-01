@@ -52,10 +52,9 @@ struct wl_egl_window;
 }
 - (id) initWithParentWindow: (WaylandWindow *) parent frame: (CGRect) frame;
 - (void) updateGeometry;
-- (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset;
+- (BOOL) flushPendingBeforeParentCommit;
 - (void) cropBeforeParentCommitOfSize: (CGSize) size;
 - (void) parentSurfaceCommitted;
-- (void) completeAfterParentCommit: (BOOL) needsTrailingUnset;
 - (void) setOpaque: (BOOL) opaque;
 - (void) preferredScaleChanged: (uint32_t) scale120;
 - (struct wl_proxy *) presentedSurface;
