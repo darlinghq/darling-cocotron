@@ -61,6 +61,9 @@
     CGFloat _listTopInset;    // the file list's distance from the top of the content
     BOOL _accessoryDisclosed; // NSOpenPanel.accessoryViewDisclosed
     NSButton *_optionsButton; // the open panel's control that discloses the accessory view
+    NSTextField *_messageLabel; // the panel's message, nil when there is none
+    NSMutableArray *_topViews;  // the views below the message that keep their distance from the top
+    NSMutableArray *_topInsets; // their distances from the top without a message
 }
 
 + (_NSSavePanelNavigation *) navigationForPanel: (NSSavePanel *) panel;
@@ -77,6 +80,9 @@
 - (void) panelDidEnd;
 // Breaks the links from the panel's views back to this object; called when the panel is deallocated.
 - (void) detachFromViews;
+
+// The panel's message was set: shows it across the top of the panel.
+- (void) messageDidChange;
 
 // The panel's accessoryView was replaced or removed: puts the new one below the file list, makes room for it in the
 // panel and follows its frame from now on. `oldView` is the view that was removed from the panel, or nil.
