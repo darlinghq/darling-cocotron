@@ -26,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextAttachment.h>
 #import <AppKit/UIFont.h>
 #import <CoreText/CoreText.h>
+#import <Foundation/NSFileWrapper.h>
+#import <Foundation/NSException.h>
 #include "darling-ustring.h"
 
 // Whether the font lacks a glyph for a composed character sequence. With selectors, one for a variation selector counts
@@ -219,9 +221,113 @@ static BOOL isColorFont(NSFont *font) {
     }
 }
 
+static void checkAttributeRange(NSAttributedString *string, NSRange range) {
+    NSUInteger length = [string length];
+    if (range.location > length || range.length > length - range.location)
+        [NSException raise: NSRangeException format: @"range %@ is outside the attributed string",
+                     NSStringFromRange(range)];
+}
+
+- (void) fixAttachmentAttributeInRange: (NSRange) range {
+    checkAttributeRange(self, range);
+    if (range.length == 0)
+        return;
+
+    NSString *string = [self string];
+    [self beginEditing];
+    @try {
+        for (NSUInteger index = range.location; index < NSMaxRange(range);) {
+            NSRange run;
+            id attachment = [self attribute: NSAttachmentAttributeName atIndex: index effectiveRange: &run];
+            run = NSIntersectionRange(run, range);
+            if (attachment != nil) {
+                NSUInteger next = index;
+                while (next < NSMaxRange(run)) {
+                    NSUInteger start = next;
+                    while (next < NSMaxRange(run) && [string characterAtIndex: next] != NSAttachmentCharacter)
+                        next++;
+                    if (next != start)
+                        [self removeAttribute: NSAttachmentAttributeName range: NSMakeRange(start, next - start)];
+                    if (next < NSMaxRange(run))
+                        next++;
+                }
+            }
+            index = NSMaxRange(run);
+        }
+    } @finally {
+        [self endEditing];
+    }
+}
+
+- (void) updateAttachmentsFromPath: (NSString *) path {
+    if ([path length] == 0)
+        return;
+    for (NSUInteger index = 0, end = [self length]; index < end;) {
+        NSRange run;
+        NSTextAttachment *attachment = [self attribute: NSAttachmentAttributeName atIndex: index effectiveRange: &run];
+        index = NSMaxRange(run);
+        if (![attachment isKindOfClass: [NSTextAttachment class]])
+            continue;
+        NSFileWrapper *old = [attachment fileWrapper];
+        NSString *name = [old filename] ?: [old preferredFilename];
+        if ([name length] == 0)
+            continue;
+        NSString *filename = [path stringByAppendingPathComponent: [name lastPathComponent]];
+        NSFileWrapper *wrapper = [[NSFileWrapper alloc] initWithURL: [NSURL fileURLWithPath: filename]
+                                                            options: NSFileWrapperReadingImmediate error: NULL];
+        if (wrapper != nil) {
+            [attachment setFileWrapper: wrapper];
+            [wrapper release];
+        }
+    }
+}
+
+static void changeSuperscript(NSMutableAttributedString *string, NSRange range, NSInteger step) {
+    checkAttributeRange(string, range);
+    if (range.length == 0)
+        return;
+    if (step == 0) {
+        [string removeAttribute: NSSuperscriptAttributeName range: range];
+        return;
+    }
+
+    [string beginEditing];
+    @try {
+        for (NSUInteger index = range.location; index < NSMaxRange(range);) {
+            NSRange run;
+            NSInteger value = [[string attribute: NSSuperscriptAttributeName atIndex: index
+                            longestEffectiveRange: &run inRange: range] integerValue];
+            if (step > 0 && value < NSIntegerMax)
+                value++;
+            if (step < 0 && value > NSIntegerMin)
+                value--;
+            if (value == 0)
+                [string removeAttribute: NSSuperscriptAttributeName range: run];
+            else
+                [string addAttribute: NSSuperscriptAttributeName value: [NSNumber numberWithInteger: value] range: run];
+            index = NSMaxRange(run);
+        }
+    } @finally {
+        [string endEditing];
+    }
+}
+
+- (void) superscriptRange: (NSRange) range {
+    changeSuperscript(self, range, 1);
+}
+
+- (void) subscriptRange: (NSRange) range {
+    changeSuperscript(self, range, -1);
+}
+
+- (void) unscriptRange: (NSRange) range {
+    changeSuperscript(self, range, 0);
+}
+
 - (void) fixAttributesInRange: (NSRange) range {
     [self fixFontAttributeInRange: range];
     [self fixParagraphStyleAttributeInRange: range];
+    [self fixAttachmentAttributeInRange: range];
 }
 
 - (void) invalidateAttributesInRange: (NSRange) range {
@@ -347,6 +453,16 @@ static BOOL isColorFont(NSFont *font) {
         location = NSMaxRange(effectiveRange);
     }
     [self endEditing];
+}
+
+- (BOOL) readFromData: (NSData *) data options: (NSDictionary *) options
+   documentAttributes: (NSDictionary **) attributes {
+    return [self readFromData: data options: options documentAttributes: attributes error: NULL];
+}
+
+- (BOOL) readFromURL: (NSURL *) url options: (NSDictionary *) options
+   documentAttributes: (NSDictionary **) attributes {
+    return [self readFromURL: url options: options documentAttributes: attributes error: NULL];
 }
 
 - (BOOL) readFromURL: (NSURL *) url

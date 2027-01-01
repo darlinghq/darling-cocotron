@@ -17,6 +17,8 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSTextTable.h>
+#import <AppKit/NSTextTableBlock.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
@@ -548,7 +550,11 @@ static NSString *HTMLToPlainText(NSString *html)
         documentAttributes: (NSDictionary **) attributes
                      error: (NSError **) error
 {
-    NSData *data = [NSData dataWithContentsOfURL: url];
+    NSData *data = [NSData dataWithContentsOfURL: url options: 0 error: error];
+    if (data == nil) {
+        [self release];
+        return nil;
+    }
     return [self initWithData: data options: options documentAttributes: attributes error: error]; 
 }
 
@@ -853,11 +859,41 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
     return itemNumber;
 }
 
-- (NSRange) rangeOfTextBlock: (NSTextBlock *) block
-                     atIndex: (NSUInteger) index
-{
-    NSUnimplementedMethod();
-    return NSMakeRange(0, 0);
+static BOOL paragraphHasTextBlock(NSAttributedString *text, NSUInteger index, NSTextBlock *block, BOOL table) {
+    NSParagraphStyle *style = [text attribute: NSParagraphStyleAttributeName atIndex: index effectiveRange: NULL];
+    for (NSTextBlock *candidate in [style textBlocks]) {
+        if (candidate == block)
+            return YES;
+        if (table && [candidate isKindOfClass: [NSTextTableBlock class]] && [(NSTextTableBlock *) candidate table] == block)
+            return YES;
+    }
+    return NO;
+}
+
+static NSRange rangeContainingTextBlock(NSAttributedString *text, NSTextBlock *block, NSUInteger index, BOOL table) {
+    NSString *string = [text string];
+    NSUInteger length = [string length];
+    if (block == nil || index >= length)
+        return NSMakeRange(NSNotFound, 0);
+    NSRange paragraph = paragraphRangeAtIndex(string, length, index);
+    if (!paragraphHasTextBlock(text, paragraph.location, block, table))
+        return NSMakeRange(NSNotFound, 0);
+
+    NSUInteger start = paragraph.location;
+    NSUInteger end = NSMaxRange(paragraph);
+    while (start > 0) {
+        NSRange previous = paragraphRangeAtIndex(string, length, start - 1);
+        if (!paragraphHasTextBlock(text, previous.location, block, table))
+            break;
+        start = previous.location;
+    }
+    while (end < length && paragraphHasTextBlock(text, end, block, table))
+        end = NSMaxRange(paragraphRangeAtIndex(string, length, end));
+    return NSMakeRange(start, end - start);
+}
+
+- (NSRange) rangeOfTextBlock: (NSTextBlock *) block atIndex: (NSUInteger) index {
+    return rangeContainingTextBlock(self, block, index, NO);
 }
 
 - (NSRange) rangeOfTextList: (NSTextList *) list atIndex: (NSUInteger) index {
@@ -891,11 +927,8 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
     return NSMakeRange(start, end - start);
 }
 
-- (NSRange) rangeOfTextTable: (NSTextTable *) table
-                     atIndex: (NSUInteger) index
-{
-    NSUnimplementedMethod();
-    return NSMakeRange(0, 0);
+- (NSRange) rangeOfTextTable: (NSTextTable *) table atIndex: (NSUInteger) index {
+    return rangeContainingTextBlock(self, table, index, YES);
 }
 
 #pragma mark -
