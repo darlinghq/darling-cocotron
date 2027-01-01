@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 // Copyright (C) 2026 Darling Developers
+// Copyright (C) 2026 Marco Rolappe
 // A minimal Wayland compositor for tests/appkit-wayland-stale-configure.sh. It offers wl_compositor, wl_shm, one wl_output and
 // xdg_wm_base, shows nothing, and acts as a compositor with limits on the width of a window does:
-//  - it holds back the frame callback of a buffer 92 pixels wide until 100 ms after the client has set the size limits next,
-//    so that the client cannot commit its next size before then;
+//  - it holds back the frame callback of a buffer 92 pixels wide until 100 ms after the client has set the size limits next:
+//    the client commits its next size without it;
 //  - when the client sets the size limits of the toplevel (as it does whenever the window is resized) while the last buffer it
 //    committed is 92 pixels wide (a window 80 points wide with the client-side frame, 12 points wider than the window) it
 //    configures the toplevel 126 wide, a window 114 wide: the answer to that older state, before it has seen anything of the

@@ -534,6 +534,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return 0;
 }
 
+- (BOOL) presentedBackingSizeInFlight {
+    return NO;
+}
+
 - (void) toplevelConfigureApplied {
 }
 
