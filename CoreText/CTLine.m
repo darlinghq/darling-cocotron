@@ -18,6 +18,7 @@
 #include <string.h>
 #include <math.h>
 #include <CoreFoundation/CFRuntime.h>
+#include "darling-ustring.h"
 #include <pthread.h>
 
 struct KTCoreTextObject {
@@ -1607,7 +1608,7 @@ static bool setEllipsis(KTEllipsis *ellipsis, CFAttributedStringRef string, CFIn
 {
     CFDictionaryRef attributes = CFAttributedStringGetAttributes(string, index, NULL);
     if (ellipsis->line != NULL && attributes == ellipsis->attributes) return true;
-    CFAttributedStringRef text = CFAttributedStringCreate(kCFAllocatorDefault, CFSTR("\u2026"), attributes);
+    CFAttributedStringRef text = CFAttributedStringCreate(kCFAllocatorDefault, DARLING_CFSTR("\u2026"), attributes);
     if (!text) return false;
     CTLineRef line = CTLineCreateWithAttributedString(text);
     CFRelease(text);

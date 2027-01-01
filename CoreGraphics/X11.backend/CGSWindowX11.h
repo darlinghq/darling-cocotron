@@ -98,6 +98,7 @@ BOOL CGSX11DrawWindowFromBacking(Display* display, Window window);
 	BOOL _ignoresMouse;
 	BOOL _skipsTaskList;
 	CGSToplevelTitlebarKind _titlebarKind;
+	BOOL _darkFrame; // see -setToplevelDarkFrame:
 
 	BOOL _holdsMenuInput;        // see -setToplevelHoldsInputForMenu:
 	NSString* _menuService;      // see -setToplevelApplicationMenuServiceName:objectPath:

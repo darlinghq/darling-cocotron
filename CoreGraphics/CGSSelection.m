@@ -294,11 +294,23 @@ static CGSHostClipboardBridge *hostBridge;
 // Every process that watches the host's clipboard sees the same change of it, but it may change the general
 // pasteboard only once. A file that the processes of a user take turns at records who imported last: that
 // process imports again, the others leave its import alone while it runs and the pasteboard holds it.
+// The processes are of any architecture: the record has the same layout in all of them, and is little endian.
 typedef struct {
-    pid_t pid;
-    CFIndex changeCount;
+    int32_t pid;
+    int32_t unused;
+    int64_t changeCount;
     uint64_t digest;
 } CGSHostImportRecord;
+
+_Static_assert(sizeof(CGSHostImportRecord) == 24, "the layout is the same in every process");
+
+// Between the byte order of the process and that of the file, in either direction.
+static CGSHostImportRecord swapImportRecord(CGSHostImportRecord record) {
+    record.pid = (int32_t) CFSwapInt32HostToLittle((uint32_t) record.pid);
+    record.changeCount = (int64_t) CFSwapInt64HostToLittle((uint64_t) record.changeCount);
+    record.digest = CFSwapInt64HostToLittle(record.digest);
+    return record;
+}
 
 static uint64_t hashBytes(uint64_t hash, const void *bytes, size_t length) {
     for (size_t i = 0; i < length; i++)
@@ -314,8 +326,8 @@ static uint64_t importDigest(NSDictionary *flavors) {
         hash = hashBytes(hash, name, strlen(name) + 1);
         id data = [flavors objectForKey: type];
         if ([data isKindOfClass: [NSData class]]) {
-            uint64_t length = [data length];
-            hash = hashBytes(hashBytes(hash, &length, sizeof length), [data bytes], length);
+            uint64_t length = CFSwapInt64HostToLittle([data length]);
+            hash = hashBytes(hashBytes(hash, &length, sizeof length), [data bytes], [data length]);
         }
     }
     return hash;
@@ -480,17 +492,22 @@ static CFDataRef bridgeCopyData(CFStringRef name, CFIndex itemIndex, CFStringRef
 }
 
 - (void) importFlavors: (NSDictionary *) flavors {
-    CGSHostImportRecord last, next = {getpid(), 0, importDigest(flavors)};
+    CGSHostImportRecord last, next = {.pid = getpid(), .digest = importDigest(flavors)};
     int fd = openImportRecord();
-    BOOL imported = fd >= 0 && _general != NULL && pread(fd, &last, sizeof last, 0) == sizeof last &&
+    BOOL recorded = fd >= 0 && pread(fd, &last, sizeof last, 0) == sizeof last;
+    if (recorded)
+        last = swapImportRecord(last);
+    BOOL imported = recorded && _general != NULL &&
         last.pid != next.pid && last.digest == next.digest && kill(last.pid, 0) == 0 &&
         last.changeCount == CFPasteboardGetChangeCount(_general);
     if (!imported) {
         next.changeCount = CFPasteboardHostBridgeReplaceContents(kCFPasteboardGeneral,
                                                                  (CFArrayRef) [NSArray arrayWithObject: flavors]);
         // A record that is not written whole is not believed: the next process imports as well.
-        if (fd >= 0 && next.changeCount != 0)
-            pwrite(fd, &next, sizeof next, 0);
+        if (fd >= 0 && next.changeCount != 0) {
+            CGSHostImportRecord stored = swapImportRecord(next);
+            pwrite(fd, &stored, sizeof stored, 0);
+        }
     }
     if (fd >= 0)
         close(fd);

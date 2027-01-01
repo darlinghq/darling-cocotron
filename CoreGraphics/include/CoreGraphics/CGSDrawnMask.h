@@ -16,6 +16,7 @@
 // Mac OS X 10.3 say that -setIgnoresMouseEvents: "also works for transparent windows that want to receive mouse events".
 // Observed there too and not followed here: an opaque window that draws nothing is passed over as well, and so is a window
 // with a very low -alphaValue (0.02; 0.05 takes the press).
+// What layers draw is taken by the same rule. That is an inference: only a view that draws was observed.
 // Test: tests/appkit-window-transparent-part-mouse.m
 #ifndef CGSDRAWNMASK_H
 #define CGSDRAWNMASK_H
@@ -34,7 +35,8 @@
 enum { kCGSDrawnRectsMax = 256 };
 
 // How long the next mask of a window waits after one that took this many seconds of its thread. That thread spends at most a
-// 60th of its time on them. One slow mask between fast ones, like the first, does not count.
+// 60th of its time on them. A renderer without a GPU has other threads that do more of the work, which is why it is not
+// more. One slow mask between fast ones, like the first, does not count.
 static inline double CGSDrawnMaskPause(double took, double *tookBefore) {
     double least = fmin(took, *tookBefore);
     *tookBefore = took;

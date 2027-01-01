@@ -263,8 +263,8 @@ struct Built {
 // The solver keeps those fixes, one set per priority. A pass whose required constraints and root
 // size are those of the last rebuild keeps the priorities from the top down to the first one whose
 // constraints changed, and solves only the ones below; a pass that changed none of them does not
-// touch the solver. When the required constraints or the root size changed (a window being
-// resized, a view added), the solver is made again, because every priority was solved on top of them.
+// touch the solver. A constant edit can keep the solved tiers if their residuals can be
+// preserved by translating the solution. Other required changes solve all tiers again.
 //
 // Where a priority has no unique optimum (an ambiguous layout, or constraints of one priority that
 // contradict each other), the kept fixes can pick another result than a rebuild would, at that
@@ -376,7 +376,7 @@ private:
     // The weight scales the constraint's error against the others of its priority (NSLayoutConstraint -_tierWeight).
     struct Soft { Key key; kiwi::Constraint constraint; double weight; };
     struct Tier { double priority; std::vector<Soft> items; std::vector<kiwi::Constraint> frozen; };
-    // The solved priorities, highest first; the solver holds them on top of the last rebuild's required constraints.
+    // The solved priorities, highest first, on top of the current required constraints.
     std::vector<Tier> tiers;
     bool solved = false;
     DarlingLayoutSolveCounts counts = {0, 0, 0, 0};
@@ -461,7 +461,8 @@ private:
             NSEdgeInsets insets = g.reads.alignmentInsets;
             // The epsilon is the solver's rounding error; any less than the natural width may wrap. 0 is unwrapped.
             bool narrower = natural == noIntrinsicMetric || width - insets.left - insets.right < natural - 1e-6;
-            CGFloat wrap = narrower ? width : 0;
+            // A width solved to 0 stands for unwrapped too, and can come out as 1e-13: text does not wrap at that.
+            CGFloat wrap = narrower && width > 1e-6 ? width : 0;
             CGFloat &used = wrapWidths[view];
             if (wrap != used && [view _intrinsicContentSizeForLayoutWidth:wrap].height !=
                                         [view _intrinsicContentSizeForLayoutWidth:used].height)
@@ -1444,7 +1445,7 @@ private:
         return broken.empty() && solveIncrementalRequired();
     }
 
-    // Whether this pass's required constraints are those of the last full rebuild.
+    // Whether this pass's required constraints are those the solver holds.
     bool sameRequired() const {
         if (!requiredStale) return true;
         if (required.size() != scratchRequired.size()) return false;
@@ -1503,6 +1504,30 @@ private:
         if (changed >= (scratchRequired.size() + 1) / 2)
             return false;
 
+        if (!shapeStale) {
+            if (rootSizeChanged && !changed && rootSize.size() == 2 &&
+                rootSize.size() == scratchRootSizeConstraints.size()) {
+                for (size_t i = 0; i < rootSize.size(); ++i)
+                    if (!sameConstraint(rootSize[i], scratchRootSizeConstraints[i])) {
+                        size_t other = 1 - i;
+                        if (sameConstraint(rootSize[other], scratchRootSizeConstraints[other]) &&
+                            editConstants(&scratchRootSizeConstraints[i], &rootSize[i])) {
+                            scratchRootSizeConstraints[i] = rootSize[i];
+                            scratchRootSize = [root bounds].size;
+                            counts.tierSolves += tiers.size();
+                            return true;
+                        }
+                        break;
+                    }
+            } else if (!rootSizeChanged && toRemove.size() == 1 && toAdd.size() == 1 && !addedOnly &&
+                       editConstants(&toRemove.front()->second, &toAdd.front()->constraint)) {
+                toRemove.front()->second = toAdd.front()->constraint;
+                scratchRootSize = [root bounds].size;
+                counts.tierSolves += tiers.size();
+                return true;
+            }
+        }
+
         solved = false;
         for (size_t i = tiers.size(); i-- > 0;)
             for (const auto &constraint : tiers[i].frozen) solver.removeConstraint(constraint);
@@ -1542,6 +1567,100 @@ private:
         return true;
     }
 
+    // A translation can move inequalities that have slack on both sides. A better
+    // point in the new region would improve the objective on a short segment inside
+    // the old region, where those inequalities had neither a bound nor a penalty.
+    bool editConstants(const kiwi::Constraint *old = nullptr, const kiwi::Constraint *next = nullptr) {
+        if (!broken.empty() || optional.size() != tiers.size() || (old && (old->op() != next->op() ||
+            old->strength() != kiwi::strength::required || next->strength() != kiwi::strength::required ||
+            !sameTerms(*old, *next))))
+            return false;
+
+        std::vector<std::pair<kiwi::Constraint, kiwi::Constraint>> edits;
+        if (old) edits.emplace_back(*old, *next);
+        struct Pending { Soft *previous; const Soft *next; kiwi::Constraint *frozen; };
+        Pending pending[2];
+        size_t count = 0, i = 0;
+        for (const auto &tier : optional) {
+            Tier &previous = tiers[i++];
+            if (previous.frozen.size() != previous.items.size() ||
+                previous.priority != tier.first || previous.items.size() != tier.second.size())
+                return false;
+            for (size_t j = 0; j < previous.items.size(); ++j) {
+                Soft &before = previous.items[j];
+                const Soft &after = tier.second[j];
+                if (before.key < after.key || after.key < before.key || before.weight != after.weight)
+                    return false;
+                if (sameConstraint(before.constraint, after.constraint)) continue;
+                kiwi::Constraint &frozen = previous.frozen[j];
+                if (old || count == 2 || before.constraint.op() != after.constraint.op() ||
+                    !sameTerms(before.constraint, after.constraint) || frozen.op() != before.constraint.op() ||
+                    frozen.expression().constant() != before.constraint.expression().constant())
+                    return false;
+                // The old tier froze this input as written, so it can move with its residual.
+                pending[count++] = Pending{&before, &after, &frozen};
+                edits.emplace_back(frozen, after.constraint | kiwi::strength::required);
+            }
+        }
+        if (edits.empty()) return false;
+        if (!solver.tryEditConstants(edits, [&](const auto &shifts) {
+            auto preserves = [&](const kiwi::Constraint &constraint, double delta) {
+                double shift = delta;
+                bool moved = delta != 0.0;
+                double before = constraint.expression().constant(), after = before + delta;
+                for (const auto &term : constraint.expression().terms()) {
+                    auto found = std::lower_bound(shifts.begin(), shifts.end(), term.variable(),
+                        [](const auto &entry, const kiwi::Variable &variable) { return entry.first < variable; });
+                    double value = term.variable().value(), translated = value;
+                    if (found != shifts.end() && found->first.equals(term.variable())) {
+                        double coefficient = term.coefficient();
+                        if (coefficient != 0.0 && coefficient != 1.0 && coefficient != -1.0)
+                            return false;
+                        moved = true;
+                        shift += coefficient * found->second;
+                        translated += found->second;
+                    }
+                    before += term.coefficient() * value;
+                    after += term.coefficient() * translated;
+                }
+                if (!moved) return true;
+                if (!std::isfinite(before) || !std::isfinite(after)) return false;
+                if (shift == 0.0) return before == after;
+                if (constraint.op() == kiwi::OP_EQ) return false;
+                if (constraint.op() == kiwi::OP_LE) {
+                    before = -before;
+                    after = -after;
+                }
+                return before > 1e-6 && after > 1e-6;
+            };
+            auto requiredPreserved = [&](const kiwi::Constraint &constraint) {
+                if (next && constraint == *next)
+                    return preserves(*old, next->expression().constant() - old->expression().constant());
+                return preserves(constraint, 0.0);
+            };
+            for (const auto &constraint : rootSize)
+                if (!requiredPreserved(constraint)) return false;
+            for (const Item &item : required)
+                if (!requiredPreserved(item.constraint)) return false;
+            for (size_t i = 0; i < tiers.size(); ++i)
+                for (const Soft &item : tiers[i].items) {
+                    double change = 0.0;
+                    for (size_t j = 0; j < count; ++j)
+                        if (pending[j].previous == &item)
+                            change = pending[j].next->constraint.expression().constant() -
+                                     item.constraint.expression().constant();
+                    if (!preserves(item.constraint, change)) return false;
+                }
+            return true;
+        })) return false;
+
+        for (size_t j = 0; j < count; ++j) {
+            *pending[j].previous = *pending[j].next;
+            *pending[j].frozen = edits[j].second;
+        }
+        return true;
+    }
+
     // The required constraints are those the solver was made with: keeps the priorities above the
     // first one that changed, and solves that one and the ones below it again.
     void solveChangedTiers() {
@@ -1553,6 +1672,10 @@ private:
         }
         if (keep == tiers.size() && next == optional.end()) {
             ++counts.unchanged;
+            return;
+        }
+        if (!shapeStale && editConstants()) {
+            counts.tierSolves += tiers.size() - keep;
             return;
         }
         for (size_t i = tiers.size(); i-- > keep;)

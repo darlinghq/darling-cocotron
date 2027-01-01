@@ -7,6 +7,7 @@
 |----------------------------------------------------------------------------*/
 #pragma once
 #include <cstdlib>
+#include <functional>
 #include <map>
 #include <vector>
 #include "expression.h"
@@ -75,6 +76,14 @@ public:
     {
         return !m_data;
     }
+
+    struct Hash
+    {
+        std::size_t operator()(const Constraint &constraint) const
+        {
+            return std::hash<const void *>()(constraint.m_data.data());
+        }
+    };
 
     Constraint& operator=(const Constraint &) = default;
 

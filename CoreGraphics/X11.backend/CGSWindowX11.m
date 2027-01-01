@@ -1476,6 +1476,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	_contentsOutline = nil;
 	_ignoresMouse = NO;
 	[self _applyApplicationMenu];
+	if (_darkFrame)
+		[self _applyDarkFrame];
 	_skipsTaskList = NO;
 	_wantsInputFocus = NO;
 	_fullscreenRequested = NO;
@@ -2320,6 +2322,47 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// flags 2: the decorations are given, and there are none
 	long hints[5] = {2, 0, 0, 0, 0};
 	XChangeProperty(_display, _window, motif, motif, 32, PropModeReplace, (const unsigned char*) hints, 5);
+	return kCGSErrorSuccess;
+}
+
+// What a window tells its manager about a dark title bar. _GTK_THEME_VARIANT names the variant of the manager's theme (GTK sets
+// it from gtk-application-prefer-dark-theme); _KDE_NET_WM_COLOR_SCHEME has the path of a colour scheme for the decoration
+// (KWin reads it, KDE's own programs set it). A manager that knows neither ignores them.
+#define GTK_THEME_VARIANT_PROPERTY "_GTK_THEME_VARIANT"
+#define KDE_COLOR_SCHEME_PROPERTY "_KDE_NET_WM_COLOR_SCHEME"
+
+-(void) _applyDarkFrame
+{
+	if (!_toplevel || _window == None)
+		return;
+	static const char variant[] = "dark";
+	const char* scheme = [[CGSWindow hostDarkColorScheme] UTF8String];
+	Atom variantAtom = XInternAtom(_display, GTK_THEME_VARIANT_PROPERTY, False);
+	Atom schemeAtom = XInternAtom(_display, KDE_COLOR_SCHEME_PROPERTY, False);
+	if (_darkFrame)
+	{
+		XChangeProperty(_display, _window, variantAtom, XInternAtom(_display, "UTF8_STRING", False), 8, PropModeReplace,
+			(const unsigned char*) variant, sizeof(variant) - 1);
+		if (scheme != NULL)
+			XChangeProperty(_display, _window, schemeAtom, XA_STRING, 8, PropModeReplace, (const unsigned char*) scheme,
+				(int) strlen(scheme));
+	}
+	else
+	{
+		XDeleteProperty(_display, _window, variantAtom);
+		XDeleteProperty(_display, _window, schemeAtom);
+	}
+	XFlush(_display);
+}
+
+-(CGError) setToplevelDarkFrame:(BOOL) dark
+{
+	if (!_toplevel)
+		return kCGErrorIllegalArgument;
+	if (dark == _darkFrame)
+		return kCGSErrorSuccess;
+	_darkFrame = dark;
+	[self _applyDarkFrame];
 	return kCGSErrorSuccess;
 }
 

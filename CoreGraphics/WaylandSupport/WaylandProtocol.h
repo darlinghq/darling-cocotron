@@ -27,6 +27,7 @@
 // xdg-shell, xdg-decoration, xdg-output, viewporter, fractional-scale, xdg-activation,
 // pointer-gestures,
 // relative-pointer, pointer-constraints, text-input-v3, wlr-output-management, KDE appmenu,
+// KDE server-decoration-palette,
 // xdg-toplevel-icon, color-management, color-representation, xdg-session-management, linux-dmabuf,
 // linux-drm-syncobj, fifo and tablet-v2 XML. The scanner's client headers are not used: their inline
 // request stubs call the variadic wl_proxy_marshal_flags().
@@ -107,6 +108,8 @@ extern const struct wl_interface zwlr_foreign_toplevel_manager_v1_interface;
 extern const struct wl_interface zwlr_foreign_toplevel_handle_v1_interface;
 extern const struct wl_interface org_kde_kwin_appmenu_manager_interface;
 extern const struct wl_interface org_kde_kwin_appmenu_interface;
+extern const struct wl_interface org_kde_kwin_server_decoration_palette_manager_interface;
+extern const struct wl_interface org_kde_kwin_server_decoration_palette_interface;
 extern const struct wl_interface org_kde_plasma_shell_interface;
 extern const struct wl_interface org_kde_plasma_surface_interface;
 extern const struct wl_interface xdg_toplevel_icon_manager_v1_interface;
@@ -491,6 +494,10 @@ enum {
     WP_APPMENU_MANAGER_RELEASE = 1, /* version 2 */
     WP_APPMENU_SET_ADDRESS = 0,
     WP_APPMENU_RELEASE = 1,
+
+    WP_DECORATION_PALETTE_MANAGER_CREATE = 0,
+    WP_DECORATION_PALETTE_SET_PALETTE = 0,
+    WP_DECORATION_PALETTE_RELEASE = 1,
 
     WP_PLASMA_SHELL_GET_SURFACE = 0,
     WP_PLASMA_SURFACE_DESTROY = 0,

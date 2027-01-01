@@ -344,6 +344,13 @@ typedef enum {
 #define kCGSToplevelHiddenTitlebarCornerRadius 5.0
 -(CGError) setToplevelTitlebarKind:(CGSToplevelTitlebarKind) kind;
 -(CGSToplevelTitlebarKind) toplevelTitlebarKind;
+// Asks the window system to draw the title bar and frame dark (the window's content is), or as it does by default. A window
+// system that has no such request draws them as it always does.
+-(CGError) setToplevelDarkFrame:(BOOL) dark;
+// For the window systems where the frame's colours are a colour scheme of KDE: the path, on the host, of the dark scheme
+// that KDE installs with its default style (looked for in the host's XDG data directories), nil when it is not installed.
+// KWin takes a path, or the name of a file in the user's configuration directory, and not the name of an installed scheme.
++(NSString*) hostDarkColorScheme;
 // Whether a window that has a standard title bar should have it drawn by the UI layer inside its surface (a window
 // system where a client can ask for that: Wayland) even when the window system offers to draw it. See
 // -setToplevelClientDecorationLayout:. Does nothing on a window system whose manager always draws the frame.
