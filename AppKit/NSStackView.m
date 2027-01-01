@@ -109,6 +109,9 @@ static const CGFloat DefaultSpacing = 8;
 - (NSRect) _frameAlignedToPixels: (NSRect) frame;
 @end
 
+// NSViewFullScreen.m
+NSView *NSViewFullScreenPlaceholder(NSView *view);
+
 @implementation NSStackView
 
 + (instancetype) stackViewWithViews: (NSArray *) views {
@@ -275,7 +278,9 @@ static const CGFloat DefaultSpacing = 8;
     for (NSStackViewEntry *entry in _entries)
         if (entry->view == view)
             return entry;
-    return nil;
+    // A view in full screen has left a placeholder that holds its entry.
+    NSView *placeholder = NSViewFullScreenPlaceholder(view);
+    return placeholder != nil ? [self _entryForView: placeholder] : nil;
 }
 
 - (NSStackViewEntry *) _requiredEntryForView: (NSView *) view {
@@ -546,14 +551,14 @@ typedef enum {
 
     if (entry == nil)
         return;
-    [view removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
+    [entry->view removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
     [_entries removeObjectIdenticalTo: entry];
 }
 
 - (void) removeView: (NSView *) view {
     NSStackViewEntry *entry = [self _requiredEntryForView: view];
 
-    [[view retain] autorelease];
+    view = [[entry->view retain] autorelease];
     if (!entry->detached && [view superview] == self) {
         _changingViews = YES;
         [view removeFromSuperview];
@@ -599,6 +604,26 @@ typedef enum {
     if ([self _entryForView: view] == nil)
         return;
     [self _forgetView: view];
+    [self _settingsChanged];
+}
+
+// For full screen mode (NSViewFullScreen.m): `view` takes the place of `old`, keeping its settings.
+- (void) _replaceArrangedView: (NSView *) old withView: (NSView *) view {
+    NSStackViewEntry *entry = [self _entryForView: old];
+
+    if (entry != nil) {
+        if (entry->tamicSetByStack)
+            [old setTranslatesAutoresizingMaskIntoConstraints: YES];
+        entry->tamicSetByStack = NO;
+        [old removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
+        [view addObserver: self forKeyPath: @"hidden" options: 0 context: HiddenContext];
+        [view retain];
+        [entry->view release];
+        entry->view = view;
+    }
+    _changingViews = YES;
+    [self replaceSubview: old with: view];
+    _changingViews = NO;
     [self _settingsChanged];
 }
 
@@ -1287,6 +1312,10 @@ typedef struct {
 
 static const char arrangementConstraintsKey;
 static const char constraintModeKey;
+
+- (NSArray *) _arrangementConstraints {
+    return objc_getAssociatedObject(self, &arrangementConstraintsKey);
+}
 
 // When an arranged view takes part in Auto Layout (it has constraints of its
 // own, or the client turned its autoresizing translation off), the stack view
