@@ -389,14 +389,6 @@ static BOOL NSNibDataIsKeyed(NSData *data) {
             [formerOwner release];
         }
         if ((menu = [objectData mainMenu]) != nil) {
-            // Rename the first item to have the application name.
-            if ([menu numberOfItems] > 0) {
-                NSMenuItem *firstItem = [menu itemAtIndex: 0];
-                NSString *appName = [[NSBundle mainBundle]
-                        objectForInfoDictionaryKey: (NSString *)
-                                                            kCFBundleNameKey];
-                [firstItem setTitle: appName];
-            }
             [NSApp setMainMenu: menu];
         }
 

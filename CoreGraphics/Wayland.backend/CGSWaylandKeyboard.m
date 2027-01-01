@@ -384,11 +384,11 @@ static const uint64_t kLeaveResignGraceNs = 1000000000ULL;
         CGEventSetTimestamp(event, _pendingTimestamp);
         _hasPendingTimestamp = NO;
     }
-    // The numeric pad flag belongs to the key, not to the keyboard's modifier state: macOS sets it on the
-    // events of the numeric keypad's keys and of the arrow keys (NSEventModifierFlagNumericPad).
-    // CGEventCreateKeyboardEvent() gives it to those key codes; the state's flags must not drop it.
+    // The numeric pad and function flags belong to the key, not to the keyboard's modifier state: macOS sets the
+    // first on the events of the keypad and arrow keys, the second on those of the arrow and function keys.
+    // CGEventCreateKeyboardEvent() gives them to those key codes; the state's flags must not drop them.
     if (type != kCGEventFlagsChanged)
-        flags |= CGEventGetFlags(event) & kCGEventFlagMaskNumericPad;
+        flags |= CGEventGetFlags(event) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
     CGEventSetFlags(event, (CGEventFlags) flags);
 
     NSUInteger length = [characters length];

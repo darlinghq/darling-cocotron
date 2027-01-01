@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSItemBadge.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSSegmentedControl.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSToolbar.h>
@@ -996,6 +997,15 @@ static NSView *copyToolbarItemView(NSView *view) {
 
 - (void) setStyle: (NSToolbarItemStyle) style {
     NS_EXTRA(NSToolbarItem, self)->_style = style;
+}
+
+// Private; an undocumented call must not raise. The flag is only stored, nothing is drawn yet;
+// a call before the item has its control is ignored.
+- (void) setMenuIndicatorShown: (BOOL) shown forSegment: (NSInteger) segment {
+    NSSegmentedControl *control = (NSSegmentedControl *) [self _contentView];
+
+    if ([control isKindOfClass: [NSSegmentedControl class]] && segment >= 0 && segment < [control segmentCount])
+        [control setShowsMenuIndicator: shown forSegment: segment];
 }
 @end
 

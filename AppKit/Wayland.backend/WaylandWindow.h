@@ -168,6 +168,8 @@ typedef enum {
     BOOL _pendingFullscreen, _fullscreenRecheckPending;
     BOOL _fullscreenReported;
     WaylandFullscreenTracker _fullscreenTracker;
+    // Fullscreen was asked for before the compositor ever configured the window (see -applyConfigure).
+    BOOL _fullscreenBeforeShown;
     BOOL _configureUpdatePending;
     NSUInteger _surfaceGeneration;
     CGRect _pendingDamage;           // backing-pixel region modified since last present; CGRectNull if none

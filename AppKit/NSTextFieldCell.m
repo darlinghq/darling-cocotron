@@ -548,9 +548,15 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
         return nil;
     NSMutableAttributedString *placeString = [[value mutableCopy] autorelease];
     [[placeString mutableString] setString: placeholder];
-    [placeString addAttribute: NSForegroundColorAttributeName
-                        value: [NSColor placeholderTextColor]
-                        range: NSMakeRange(0, [placeString length])];
+    // in the cell's font and alignment, as a value is: an empty value has no attributes to take them from
+    NSMutableParagraphStyle *style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
+    [style setAlignment: [self alignment]];
+    [style setBaseWritingDirection: [self baseWritingDirection]];
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            [NSColor placeholderTextColor], NSForegroundColorAttributeName, style, NSParagraphStyleAttributeName, nil];
+    if ([self font] != nil)
+        [attributes setObject: [self font] forKey: NSFontAttributeName];
+    [placeString addAttributes: attributes range: NSMakeRange(0, [placeString length])];
     return placeString;
 }
 
@@ -567,15 +573,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 - (void) _setPlaceholderOfFieldEditor: (NSText *) editor {
     if (![editor isKindOfClass: [NSTextView class]])
         return;
-    NSMutableAttributedString *placeholder = [[[self _placeholderToDrawWithValue: [[[NSAttributedString alloc] init] autorelease]] mutableCopy] autorelease];
-    if (placeholder != nil && ![NS_EXTRA(NSTextFieldCell, self)->_placeholder isKindOfClass: [NSAttributedString class]]) {
-        // in the editor's font and alignment, where the text being typed appears
-        NSMutableParagraphStyle *style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
-        [style setAlignment: [self alignment]];
-        [style setBaseWritingDirection: [self baseWritingDirection]];
-        [placeholder addAttribute: NSFontAttributeName value: [self font] range: NSMakeRange(0, [placeholder length])];
-        [placeholder addAttribute: NSParagraphStyleAttributeName value: style range: NSMakeRange(0, [placeholder length])];
-    }
+    NSAttributedString *placeholder = [self _placeholderToDrawWithValue: [[[NSAttributedString alloc] init] autorelease]];
     [(NSTextView *) editor _setPlaceholderForEmptyText: placeholder];
 }
 

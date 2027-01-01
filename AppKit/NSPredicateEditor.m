@@ -168,6 +168,10 @@ static BOOL _selectMatchingItem(NSPopUpButton *popUp, id repObj, NSString *title
     return [rowTemplate predicateWithSubpredicates: parts];
 }
 
+- (NSPredicate *) predicateForRow: (NSInteger) rowIndex {
+    return [self _predicateOfRow: rowIndex];
+}
+
 // The predicate built from top-level rows (single row directly, multiple combined with AND, nil if empty).
 - (NSPredicate *) predicate {
     NSMutableArray *parts = [NSMutableArray array];

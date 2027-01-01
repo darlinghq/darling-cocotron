@@ -1640,6 +1640,7 @@ static BOOL isRecent(uint64_t since) {
     BOOL wanted = [self wantsFullscreenOn: &output];
     if (wanted == [_cgsWindow toplevelFullscreenRequested])
         return;
+    _fullscreenBeforeShown = wanted && !_configured;
     // The window system window asks the compositor, and holds the drawing back until the compositor has answered (see
     // -toplevelFullscreenSettling).
     [(CGSWindowWayland *) _cgsWindow setToplevelFullscreen: wanted onOutput: output force: NO];
@@ -1728,6 +1729,9 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) updateDialogForToplevel {
+    // The window of the modal session; a sheet is modal to its own document only, so it is not one here.
+    if (_toplevel != NULL)
+        [_cgsWindow setToplevelModal: _delegate != nil && _delegate == [NSApp modalWindow]];
     BOOL dialog = _toplevel != NULL && [self isDialogToplevel] &&
                   _display->_dialogManager != NULL && [_cgsWindow toplevelParent] != nil;
     if (!dialog) {
@@ -2370,11 +2374,14 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         NSUInteger masks[] = {NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable,
                                NSWindowStyleMaskResizable};
         NSColor *colors[] = {[NSColor redColor], [NSColor yellowColor], [NSColor greenColor]};
-        for (int i = 0; i < 3; ++i) {
+        // As +[NSWindow standardWindowButton:forStyleMask:]: none of these bits, no buttons. Our sheets have none.
+        BOOL hasButtons = (_styleMask & (masks[0] | masks[1] | masks[2])) != 0;
+        for (int i = 0; hasButtons && i < 3; ++i) {
             [(_styleMask & masks[i] ? colors[i] : [NSColor grayColor]) set];
             [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(7 + i * 20, h + 8, 12, 12)] fill];
         }
-        [_title drawInRect: NSMakeRect(76, h + 6, MAX(0, w - 90), 18)
+        CGFloat titleX = hasButtons ? 76 : 7;
+        [_title drawInRect: NSMakeRect(titleX, h + 6, MAX(0, w - titleX - 14), 18)
            withAttributes: [NSDictionary dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 12],
                                                                        NSFontAttributeName,
                                                                        _darkFrame ? [NSColor whiteColor] : [NSColor blackColor],
@@ -2488,6 +2495,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         break;
     case kCGSToplevelEventDismissed:
         [self dismissed];
+        break;
+    case kCGSToplevelEventModalCovered:
+        if (_mapped && !_invalidated && _delegate == [NSApp modalWindow]) {
+            [self mapAgain];
+            [_display flush];
+        }
         break;
     case kCGSToplevelEventInputMethodPreedit:
     case kCGSToplevelEventInputMethodCommit:
@@ -2765,6 +2778,15 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
             _pendingWidth - (_clientDecorated ? 2 * WaylandBorder : 0),
             _pendingHeight - (_clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0),
             &width, &height);
+    // A window that is fullscreen from the start was never shown with a size of its own, so the size a compositor
+    // sends when it leaves fullscreen is not one it remembered: sway takes the title bar and borders it draws out of
+    // the window's size once more (a 400x300 window comes back as 396x276). The window's size from before wins, as
+    // one the application chose does.
+    if (_pendingFullscreen && _fullscreenBeforeShown) {
+        _fullscreenBeforeShown = NO;
+        WaylandFullscreenApplicationResized(&_fullscreenTracker,
+                                            _fullscreenTracker.savedWidth, _fullscreenTracker.savedHeight);
+    }
     // A window that cannot be resized keeps the size it asked for (its minimum and maximum size are both that
     // size). A compositor may still configure another one, for instance after the work area changed when a
     // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor

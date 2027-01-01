@@ -6627,6 +6627,11 @@ static void ancestorsHaveLayout(NSView *self) {
 // Nothing is done when nothing a pass reads (constraints, frames, intrinsic sizes, the view tree,
 // the layout flags) changed since the last pass over this subtree, so display cycles of an idle
 // window do not lay it out again.
+// Whether a view of this thread is updating its constraints or being laid out; Example (#bybylang): def layingOut -> bool: phases > 0 or updating
++ (BOOL) _isLayingOut {
+    return layoutPhaseDepth > 0 || updatingViews != NULL;
+}
+
 - (void) layoutSubtreeIfNeeded {
     BOOL selfOrDescendantNeedsLayout =
             NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout;

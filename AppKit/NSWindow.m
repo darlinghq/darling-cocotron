@@ -64,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSViewLayoutInternal.h"
 #import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSWindowOutline.h"
@@ -2127,6 +2128,13 @@ static void observeThreads(void) {
         [_backgroundView _updateLayerContextFrames];
         [self resetCursorRects];
         [self _contentLayoutRectMayHaveChanged];
+        // The views have the frames that their constraints give them in the new size before the change is reported, also
+        // in a window that is not on screen. The pass that made the change, if any, goes on by itself.
+        // Test: tests/appkit-window-set-frame-lays-out.m
+        // Not while the window fits itself: what -layout invalidated would then count as fitted.
+        if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle && !NS_EXTRA(NSWindow, self)->_inContentSizeFit &&
+            ![NSView _isLayingOut])
+            [_backgroundView layoutSubtreeIfNeeded];
         [self postNotificationName: NSWindowDidResizeNotification];
     }
 
@@ -4329,7 +4337,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     } else {
         frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
     }
+    BOOL wasInFit = NS_EXTRA(NSWindow, self)->_inContentSizeFit;
+    NS_EXTRA(NSWindow, self)->_inContentSizeFit = YES;
     [self setFrame: frame display: YES];
+    NS_EXTRA(NSWindow, self)->_inContentSizeFit = wasInFit;
     // The window now has the size the constraints ask for, so the frame changes that follow
     // from it do not call for another fit; they are still new input for the layout pass.
     DarlingLayoutSetLastGeneration(_contentView, DarlingLayoutKindWindowFit, DarlingLayoutGeneration());
@@ -7558,6 +7569,12 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
             : [NSArray array];
 }
 
+- (void) _layoutTitlebarAccessories {
+    if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) _backgroundView
+                _layoutTitlebarAccessories: NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers];
+}
+
 - (void) addTitlebarAccessoryViewController:
         (NSTitlebarAccessoryViewController *) controller
 {
@@ -7566,6 +7583,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     if (NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers == nil)
         NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers = [[NSMutableArray alloc] init];
     [NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers addObject: controller];
+    [self _layoutTitlebarAccessories];
 }
 
 @end
@@ -7589,6 +7607,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     if (accessories == nil)
         accessories = NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers = [[NSMutableArray alloc] init];
     [accessories insertObject: controller atIndex: index];
+    [self _layoutTitlebarAccessories];
 }
 
 - (void) removeTitlebarAccessoryViewControllerAtIndex: (NSInteger) index {
@@ -7600,7 +7619,12 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
                     format: @"-[NSWindow removeTitlebarAccessoryViewControllerAtIndex:]: index %ld is out of range",
                             (long) index];
     }
+    // The view stays in its clip view, which leaves the title bar.
+    NSTitlebarAccessoryViewController *controller = [accessories objectAtIndex: index];
+    if ([controller isViewLoaded])
+        [[[controller view] superview] removeFromSuperview];
     [accessories removeObjectAtIndex: index];
+    [self _layoutTitlebarAccessories];
 }
 
 @end

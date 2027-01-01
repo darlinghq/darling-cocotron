@@ -18,7 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSOpenGLPixelBuffer.h>
-#import <AppKit/NSRaise.h>
+#import <OpenGL/OpenGL.h>
 
 @implementation NSOpenGLPixelBuffer
 
@@ -28,33 +28,61 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                             pixelsWide: (GLsizei) pixelsWide
                             pixelsHigh: (GLsizei) pixelsHigh
 {
-    NSUnimplementedMethod();
+    self = [super init];
+    if (self && CGLCreatePBuffer(pixelsWide, pixelsHigh, textureTarget, textureFormat,
+                               mipMapLevel, &_pbuffer) != kCGLNoError) {
+        [self release];
+        return nil;
+    }
     return self;
 }
 
+- (instancetype) initWithCGLPBufferObj: (CGLPBufferObj) pbuffer {
+    self = [super init];
+    if (self && (_pbuffer = CGLRetainPBuffer(pbuffer)) == NULL) {
+        [self release];
+        return nil;
+    }
+    return self;
+}
+
+- (void) dealloc {
+    CGLReleasePBuffer(_pbuffer);
+    [super dealloc];
+}
+
+- (CGLPBufferObj) CGLPBufferObj {
+    return _pbuffer;
+}
+
 - (GLenum) textureTarget {
-    NSUnimplementedMethod();
-    return 0;
+    GLenum target = 0;
+    CGLDescribePBuffer(_pbuffer, NULL, NULL, &target, NULL, NULL);
+    return target;
 }
 
 - (GLenum) textureInternalFormat {
-    NSUnimplementedMethod();
-    return 0;
+    GLenum format = 0;
+    CGLDescribePBuffer(_pbuffer, NULL, NULL, NULL, &format, NULL);
+    return format;
 }
 
 - (GLint) textureMaxMipMapLevel {
-    NSUnimplementedMethod();
-    return 0;
+    GLint level = 0;
+    CGLDescribePBuffer(_pbuffer, NULL, NULL, NULL, NULL, &level);
+    return level;
 }
 
 - (GLsizei) pixelsWide {
-    NSUnimplementedMethod();
-    return 0;
+    GLsizei width = 0;
+    CGLDescribePBuffer(_pbuffer, &width, NULL, NULL, NULL, NULL);
+    return width;
 }
 
 - (GLsizei) pixelsHigh {
-    NSUnimplementedMethod();
-    return 0;
+    GLsizei height = 0;
+    CGLDescribePBuffer(_pbuffer, NULL, &height, NULL, NULL, NULL);
+    return height;
 }
 
 @end

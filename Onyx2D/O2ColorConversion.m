@@ -203,85 +203,88 @@ bool O2ColorProfileForName(const char *name, O2ColorProfile *p) {
     return true;
 }
 
-static double decode(const O2ColorProfile *p, double c) {
-    double a = fabs(c);
-    double lin;
-    switch (p->transfer) {
-    case O2ColorTransferSRGB:
-        lin = (a <= 0.04045) ? a / 12.92 : pow((a + 0.055) / 1.055, 2.4);
-        break;
-    case O2ColorTransferGamma:
-        lin = pow(a, p->gamma);
-        break;
-    case O2ColorTransferITU709:
-        lin = (a < 0.081) ? a / 4.5 : pow((a + 0.099) / 1.099, 1 / 0.45);
-        break;
-    default:
-        lin = a;
-        break;
-    }
-    return (c < 0) ? -lin : lin;
+void O2ColorProfileUseStandardTransfer(const char *name, O2ColorProfile *profile) {
+    if (strcmp(name, "kCGColorSpaceITUR_709") == 0)
+        profile->transfer = O2ColorTransferITU709;
+    if (strcmp(name, "kCGColorSpaceITUR_2020") == 0 ||
+        strcmp(name, "kCGColorSpaceExtendedITUR_2020") == 0)
+        profile->transfer = O2ColorTransferITU2020;
 }
 
-static double encode(const O2ColorProfile *p, double l) {
-    double a = fabs(l);
-    double c;
+O2ColorCurve O2ColorProfileCurve(const O2ColorProfile *p, bool encode) {
     switch (p->transfer) {
     case O2ColorTransferSRGB:
-        c = (a <= 0.0031308) ? a * 12.92 : 1.055 * pow(a, 1 / 2.4) - 0.055;
-        break;
+        return encode ? (O2ColorCurve){0.0031308, 12.92, 1, 0, 1 / 2.4, 1.055, -0.055}
+                      : (O2ColorCurve){0.04045, 1 / 12.92, 1 / 1.055, 0.055 / 1.055, 2.4, 1, 0};
     case O2ColorTransferGamma:
-        c = pow(a, 1 / p->gamma);
-        break;
+        return (O2ColorCurve){0, 1, 1, 0, encode ? 1 / p->gamma : p->gamma, 1, 0};
     case O2ColorTransferITU709:
-        c = (a < 0.018) ? a * 4.5 : 1.099 * pow(a, 0.45) - 0.099;
-        break;
-    default:
-        c = a;
-        break;
+    case O2ColorTransferITU2020: {
+        double alpha = p->transfer == O2ColorTransferITU709 ? 1.099 : 1.09929682680944;
+        double beta = p->transfer == O2ColorTransferITU709 ? 0.018 : 0.018053968510807;
+        return encode ? (O2ColorCurve){beta, 4.5, 1, 0, 0.45, alpha, 1 - alpha}
+                      : (O2ColorCurve){4.5 * beta, 1 / 4.5, 1 / alpha, (alpha - 1) / alpha, 1 / 0.45, 1, 0};
     }
-    return (l < 0) ? -c : c;
+    default:
+        return (O2ColorCurve){0, 1, 1, 0, 1, 1, 0};
+    }
+}
+
+static double applyCurve(O2ColorCurve curve, double x) {
+    if (curve.power == 1)
+        return x;
+    double a = fabs(x);
+    double out = a <= curve.breakpoint ? a * curve.slope
+        : curve.multiplier * pow(curve.scale * a + curve.bias, curve.power) + curve.offset;
+    return copysign(out, x);
 }
 
 static double clamp01(double v) {
     return v < 0 ? 0 : (v > 1 ? 1 : v);
 }
 
+void O2ColorProfileMatrix(const O2ColorProfile *p, bool encode, double matrix[9]) {
+    if (!p->isGray) {
+        memcpy(matrix, encode ? p->fromXYZ : p->toXYZ, 9 * sizeof(double));
+        return;
+    }
+    memset(matrix, 0, 9 * sizeof(double));
+    if (encode) {
+        matrix[1] = 1;
+    } else {
+        for (int i = 0; i < 9; i++)
+            matrix[i / 3 * 3] += p->toXYZ[i];
+    }
+}
+
+static double product(const double *row, const double *v) {
+    return row[0] * v[0] + row[1] * v[1] + row[2] * v[2];
+}
+
+void O2ColorProfileToXYZ(const O2ColorProfile *p, const double *in, double xyz[3]) {
+    double matrix[9], linear[3] = {0};
+    O2ColorCurve curve = O2ColorProfileCurve(p, false);
+    O2ColorProfileMatrix(p, false, matrix);
+    for (int i = 0; i < (p->isGray ? 1 : 3); i++)
+        linear[i] = applyCurve(curve, p->isExtended ? in[i] : clamp01(in[i]));
+    for (int i = 0; i < 3; i++)
+        xyz[i] = product(matrix + 3 * i, linear);
+}
+
+void O2ColorProfileFromXYZ(const O2ColorProfile *p, const double xyz[3], double *out) {
+    double matrix[9];
+    O2ColorCurve curve = O2ColorProfileCurve(p, true);
+    O2ColorProfileMatrix(p, true, matrix);
+    for (int i = 0; i < (p->isGray ? 1 : 3); i++) {
+        double v = applyCurve(curve, product(matrix + 3 * i, xyz));
+        out[i] = p->isExtended ? v : clamp01(v);
+    }
+}
+
 void O2ColorProfileConvert(const O2ColorProfile *source,
                            const O2ColorProfile *destination, const double *in,
                            double *out) {
-    // The input of a space without extended range is limited to 0...1.
     double xyz[3];
-    if (source->isGray) {
-        double y = decode(source, source->isExtended ? in[0] : clamp01(in[0]));
-        // The neutral axis: the white point scaled by the luminance.
-        double w[3] = {source->toXYZ[0] + source->toXYZ[1] + source->toXYZ[2],
-                       source->toXYZ[3] + source->toXYZ[4] + source->toXYZ[5],
-                       source->toXYZ[6] + source->toXYZ[7] + source->toXYZ[8]};
-        for (int i = 0; i < 3; i++)
-            xyz[i] = y * w[i];
-    } else {
-        double lin[3];
-        for (int i = 0; i < 3; i++) {
-            double c = source->isExtended ? in[i] : clamp01(in[i]);
-            lin[i] = decode(source, c);
-        }
-        for (int row = 0; row < 3; row++)
-            xyz[row] = source->toXYZ[row * 3] * lin[0] +
-                       source->toXYZ[row * 3 + 1] * lin[1] +
-                       source->toXYZ[row * 3 + 2] * lin[2];
-    }
-
-    if (destination->isGray) {
-        double v = encode(destination, xyz[1]);
-        out[0] = destination->isExtended ? v : clamp01(v);
-    } else {
-        for (int row = 0; row < 3; row++) {
-            double l = destination->fromXYZ[row * 3] * xyz[0] +
-                       destination->fromXYZ[row * 3 + 1] * xyz[1] +
-                       destination->fromXYZ[row * 3 + 2] * xyz[2];
-            double v = encode(destination, l);
-            out[row] = destination->isExtended ? v : clamp01(v);
-        }
-    }
+    O2ColorProfileToXYZ(source, in, xyz);
+    O2ColorProfileFromXYZ(destination, xyz, out);
 }

@@ -451,6 +451,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelModal: (BOOL) modal {
+    return kCGErrorNotImplemented;
+}
+
 - (CGError) setToplevelParentToWindowManagerWindow {
     return kCGErrorNotImplemented;
 }
