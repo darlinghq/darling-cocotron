@@ -18,6 +18,8 @@
     NSColor *_shownTextColor; // what a well showed for the selection: its action with that colour is no choice
     NSColor *_shownHighlight;
     NSSegmentedControl *_alignmentControl;
+    NSPopUpButton *_spacingPopUp;
+    NSPopUpButton *_listPopUp;
     NSString *_faceFamily; // the family the face menu was filled for
     int _fontChange;       // what -convertFont: does while a control acts
 }

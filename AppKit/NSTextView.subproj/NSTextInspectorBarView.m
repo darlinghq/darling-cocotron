@@ -33,6 +33,95 @@ static const CGFloat _NSInspectorBarHeight = 30;
 static const NSTextAlignment _NSBarAlignments[] = {NSLeftTextAlignment, NSCenterTextAlignment, NSRightTextAlignment,
                                                    NSJustifiedTextAlignment};
 
+// The line height multiples on offer are Darling's own choice.
+static const double _NSBarSpacings[] = {1.0, 1.15, 1.5, 2.0};
+
+// The list menu after its first item, "No list".
+static NSString *_NSBarListFormat(NSInteger index) {
+    switch (index) {
+    case 1:
+        return NSTextListMarkerDisc;
+    case 2:
+        return NSTextListMarkerHyphen;
+    case 3:
+        return [NSString stringWithFormat: @"%@.", NSTextListMarkerDecimal];
+    case 4:
+        return [NSString stringWithFormat: @"%@.", NSTextListMarkerLowercaseAlpha];
+    }
+    return nil;
+}
+
+// Darling's own list layout: the marker starts at the first indent and one tab leads to the text, which every line of the
+// paragraph aligns to.
+static const CGFloat _NSBarMarkerIndent = 12, _NSBarListIndent = 40;
+
+// Item numbers this far are looked for in every list; with letters they end at "z".
+static const int _NSBarAlwaysNumbers = 26;
+
+// How many paragraphs are in this list.
+static int _NSBarListLength(NSAttributedString *text, NSTextList *list) {
+    NSString *string = [text string];
+    int count = 0;
+
+    for (NSUInteger location = 0; location < [string length];
+         location = NSMaxRange([string paragraphRangeForRange: NSMakeRange(location, 0)])) {
+        NSDictionary *attributes = [text attributesAtIndex: location effectiveRange: NULL];
+        if ([[[attributes objectForKey: NSParagraphStyleAttributeName] textLists] lastObject] == list)
+            count++;
+    }
+    return count;
+}
+
+// What is known of the list searched last, so that one action counts its paragraphs once and finds the markers of items
+// that follow each other at the first try.
+typedef struct {
+    NSTextList *list;
+    int length; // its paragraphs, 0 until counted
+    int next;   // the number expected next
+} _NSBarMarkerSearch;
+
+// The length of the marker and tab a paragraph starts with, if they are a marker of its own list; 0 otherwise, so that
+// other text is never removed. The numbers go up to _NSBarAlwaysNumbers, and further in a list longer than that.
+static NSUInteger _NSBarMarkerLength(NSAttributedString *text, NSRange paragraph, NSAttributedString *whole,
+                                     _NSBarMarkerSearch *search) {
+    if (paragraph.length == 0)
+        return 0;
+    NSTextList *list = [[[text attribute: NSParagraphStyleAttributeName atIndex: paragraph.location effectiveRange: NULL]
+            textLists] lastObject];
+    NSRange tab = [[text string] rangeOfString: @"\t" options: 0 range: paragraph];
+    if (list == nil || tab.location == NSNotFound)
+        return 0;
+    NSUInteger length = tab.location - paragraph.location;
+    // No marker is empty, or much longer than its format.
+    if (length == 0 || length > [[list markerFormat] length] + 8)
+        return 0;
+
+    NSString *start = [[text string] substringWithRange: NSMakeRange(paragraph.location, length)];
+    if (list != search->list) {
+        search->list = list;
+        search->length = 0;
+        search->next = 1;
+    }
+    int number = search->next;
+    if (number > _NSBarAlwaysNumbers && search->length == 0)
+        search->length = _NSBarListLength(whole, list);
+    if (number > MAX(_NSBarAlwaysNumbers, search->length) ||
+        ![start isEqualToString: [list markerForItemNumber: number]]) {
+        for (number = 1;; number++) {
+            if (number > _NSBarAlwaysNumbers) {
+                if (search->length == 0)
+                    search->length = _NSBarListLength(whole, list);
+                if (number > search->length)
+                    return 0;
+            }
+            if ([start isEqualToString: [list markerForItemNumber: number]])
+                break;
+        }
+    }
+    search->next = number + 1;
+    return NSMaxRange(tab) - paragraph.location;
+}
+
 // Whether two colours look the same; the colour panel can hand a colour back in another colour space.
 static BOOL _NSBarSameColor(NSColor *first, NSColor *second) {
     NSColor *a = [first colorUsingColorSpaceName: NSDeviceRGBColorSpace];
@@ -131,6 +220,14 @@ static NSImage *_NSBarAlignmentImage(int index) {
     [_facePopUp setToolTip: @"Typeface"];
     [_sizePopUp setToolTip: @"Size"];
     [_familyPopUp addItemsWithTitles: [[NSFontManager sharedFontManager] availableFontFamilies]];
+    _spacingPopUp = [self _popUpAt: 484 width: 52 action: @selector(_spacingChosen:)];
+    [_spacingPopUp setToolTip: @"Line spacing"];
+    [_spacingPopUp addItemsWithTitles: [NSArray arrayWithObjects: @"1.0", @"1.15", @"1.5", @"2.0", nil]];
+    _listPopUp = [self _popUpAt: 540 width: 82 action: @selector(_listChosen:)];
+    [_listPopUp setToolTip: @"List"];
+    [_listPopUp addItemsWithTitles:
+                        [NSArray arrayWithObjects: @"No list", @"Bullets", @"Dashes", @"Numbers", @"Letters", nil]];
+
     static const int sizes[] = {9, 10, 11, 12, 13, 14, 18, 24, 36, 48, 64, 72}; // Darling's own choice
     for (int i = 0; i < (int) (sizeof(sizes) / sizeof(sizes[0])); i++)
         [_sizePopUp addItemWithTitle: [NSString stringWithFormat: @"%d", sizes[i]]];
@@ -299,9 +396,27 @@ static NSImage *_NSBarAlignmentImage(int index) {
             segment = i;
     [_alignmentControl setSelectedSegment: segment];
 
+    double spacing = [style lineHeightMultiple] > 0 ? (double) [style lineHeightMultiple] : 1.0;
+    NSInteger spacingIndex = -1;
+    for (int i = 0; i < 4; i++)
+        if (spacing > _NSBarSpacings[i] - 0.01 && spacing < _NSBarSpacings[i] + 0.01)
+            spacingIndex = i;
+    if (spacingIndex >= 0)
+        [_spacingPopUp selectItemAtIndex: spacingIndex];
+    else
+        [self _select: [NSString stringWithFormat: @"%g", spacing] in: _spacingPopUp];
+
+    NSString *listFormat = [[[style textLists] lastObject] markerFormat];
+    NSInteger listIndex = 0;
+    for (NSInteger i = 1; i <= 4; i++)
+        if ([listFormat isEqualToString: _NSBarListFormat(i)])
+            listIndex = i;
+    [_listPopUp selectItemAtIndex: listIndex];
+
     BOOL editable = [_client isEditable];
     for (id control in [self subviews])
         [control setEnabled: editable];
+    [_listPopUp setEnabled: editable && [_client isRichText]];
 }
 
 // -changeFont: asks its sender for the new font of every run.
@@ -403,6 +518,132 @@ static NSImage *_NSBarAlignmentImage(int index) {
         [_client alignRight: self];
     else if (segment == 3)
         [_client alignJustified: self];
+    [self update];
+}
+
+- (NSMutableParagraphStyle *) _styleOfAttributes: (NSDictionary *) attributes {
+    NSParagraphStyle *style = [attributes objectForKey: NSParagraphStyleAttributeName];
+
+    return [[(style != nil ? style : [NSParagraphStyle defaultParagraphStyle]) mutableCopy] autorelease];
+}
+
+- (void) _setTypingStyle: (NSParagraphStyle *) style {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionaryWithDictionary: [_client typingAttributes]];
+
+    [attributes setObject: style forKey: NSParagraphStyleAttributeName];
+    [_client setTypingAttributes: attributes];
+}
+
+- (void) _spacingChosen: (id) sender {
+    NSRange range = [_client rangeForUserParagraphAttributeChange];
+    if (range.location == NSNotFound)
+        return;
+
+    CGFloat multiple = [[_spacingPopUp titleOfSelectedItem] doubleValue];
+    NSTextStorage *storage = [_client textStorage];
+
+    if (range.length > 0) {
+        if (![_client shouldChangeTextInRange: range replacementString: nil]) {
+            [self update];
+            return;
+        }
+        for (NSUInteger location = range.location; location < NSMaxRange(range);) {
+            NSRange paragraph = [[storage string] paragraphRangeForRange: NSMakeRange(location, 0)];
+            NSMutableParagraphStyle *style =
+                    [self _styleOfAttributes: [storage attributesAtIndex: location effectiveRange: NULL]];
+            [style setLineHeightMultiple: multiple];
+            [storage addAttribute: NSParagraphStyleAttributeName value: style range: paragraph];
+            location = NSMaxRange(paragraph);
+        }
+        [_client didChangeText];
+    }
+
+    NSMutableParagraphStyle *style = [self _styleOfAttributes: [_client typingAttributes]];
+    [style setLineHeightMultiple: multiple];
+    [self _setTypingStyle: style];
+    [self update];
+}
+
+// A list paragraph starts with its marker and a tab, laid out as above, and carries the list in its paragraph style.
+- (void) _listChosen: (id) sender {
+    NSRange range = [_client rangeForUserParagraphAttributeChange];
+    if (range.location == NSNotFound || ![_client isRichText])
+        return;
+
+    NSString *format = _NSBarListFormat([_listPopUp indexOfSelectedItem]);
+    NSTextList *list = format != nil
+            ? [[[NSTextList alloc] initWithMarkerFormat: format options: 0] autorelease]
+            : nil;
+    NSTextStorage *storage = [_client textStorage];
+    NSRange selection = [_client selectedRange];
+    NSMutableAttributedString *text = [[[NSMutableAttributedString alloc]
+            initWithAttributedString: [storage attributedSubstringFromRange: range]] autorelease];
+    NSMutableParagraphStyle *style = nil;
+    NSUInteger location = 0;
+    NSInteger number = 1;
+    NSInteger firstShift = 0;
+    BOOL changed = NO;
+    _NSBarMarkerSearch search = {nil, 0, 1};
+
+    // An empty last paragraph is one paragraph too.
+    do {
+        NSRange paragraph = [[text string] paragraphRangeForRange: NSMakeRange(location, 0)];
+        NSDictionary *attributes = paragraph.location < [text length]
+                ? [text attributesAtIndex: paragraph.location effectiveRange: NULL]
+                : [_client typingAttributes];
+        // "No list" leaves a paragraph that is in no list as it is, indents and tabs included.
+        if (list == nil && [[[attributes objectForKey: NSParagraphStyleAttributeName] textLists] count] == 0) {
+            location = NSMaxRange(paragraph);
+            continue;
+        }
+        changed = YES;
+        NSUInteger oldLength = _NSBarMarkerLength(text, paragraph, storage, &search);
+        NSString *marker = list != nil
+                ? [NSString stringWithFormat: @"%@\t", [list markerForItemNumber: number]]
+                : @"";
+
+        style = [self _styleOfAttributes: attributes];
+        [style setTextLists: list != nil ? [NSArray arrayWithObject: list] : [NSArray array]];
+        [style setFirstLineHeadIndent: list != nil ? _NSBarMarkerIndent : 0];
+        [style setHeadIndent: list != nil ? _NSBarListIndent : 0];
+        if (list != nil) {
+            NSTextTab *textTab =
+                    [[[NSTextTab alloc] initWithType: NSLeftTabStopType location: _NSBarListIndent] autorelease];
+            [style setTabStops: [NSArray arrayWithObject: textTab]];
+        } else {
+            [style setTabStops: [[NSParagraphStyle defaultParagraphStyle] tabStops]];
+        }
+
+        // The marker is no part of a link or an attachment that starts the paragraph.
+        NSMutableDictionary *markerAttributes = [NSMutableDictionary dictionaryWithDictionary: attributes];
+        [markerAttributes removeObjectForKey: NSLinkAttributeName];
+        [markerAttributes removeObjectForKey: NSAttachmentAttributeName];
+        NSAttributedString *markerText =
+                [[[NSAttributedString alloc] initWithString: marker attributes: markerAttributes] autorelease];
+        [text replaceCharactersInRange: NSMakeRange(paragraph.location, oldLength) withAttributedString: markerText];
+        paragraph.length = paragraph.length - oldLength + [marker length];
+        [text addAttribute: NSParagraphStyleAttributeName value: style range: paragraph];
+
+        if (number == 1)
+            firstShift = (NSInteger) [marker length] - (NSInteger) oldLength;
+        location = NSMaxRange(paragraph);
+        number++;
+    } while (location < [text length]);
+
+    if (!changed || ![_client shouldChangeTextInRange: range replacementString: [text string]]) {
+        [self update];
+        return;
+    }
+    [storage replaceCharactersInRange: range withAttributedString: text];
+    [_client didChangeText];
+
+    if (selection.length > 0) {
+        [_client setSelectedRange: NSMakeRange(range.location, [text length])];
+    } else {
+        NSInteger caret = MAX((NSInteger) selection.location + firstShift, (NSInteger) range.location);
+        [_client setSelectedRange: NSMakeRange(MIN((NSUInteger) caret, [storage length]), 0)];
+    }
+    [self _setTypingStyle: style];
     [self update];
 }
 

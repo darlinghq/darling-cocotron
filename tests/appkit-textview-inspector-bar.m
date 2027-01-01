@@ -69,6 +69,14 @@ static NSInteger alignmentAt(NSTextView *view, NSUInteger index) {
     return [(NSParagraphStyle *) attribute(view, NSParagraphStyleAttributeName, index) alignment];
 }
 
+@interface BarVetoDelegate : NSObject
+@end
+@implementation BarVetoDelegate
+- (BOOL) textView: (NSTextView *) view shouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string {
+    return NO;
+}
+@end
+
 static NSTextView *textView(NSString *string) {
     NSTextView *view = [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 600, 100)] autorelease];
     [view setString: string];
@@ -242,6 +250,112 @@ static void testLeavingWindow(void) {
     expect([bold state] == NSOnState, "and one when there is a window again");
 }
 
+// A delegate that refuses, and a paragraph that is in no list.
+static void testRefusedAndNoList(void) {
+    NSTextView *view = textView(@"first");
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease];
+    NSMutableParagraphStyle *indented = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    [indented setHeadIndent: 20];
+    [[view textStorage] addAttribute: NSParagraphStyleAttributeName value: indented range: NSMakeRange(0, 5)];
+    [scrollView setDocumentView: view];
+    [view setUsesInspectorBar: YES];
+    [view setSelectedRange: NSMakeRange(0, 5)];
+    NSView *bar = barOf(scrollView);
+
+    choose(control(bar, @"List"), @"No list");
+    expect([(NSParagraphStyle *) attribute(view, NSParagraphStyleAttributeName, 0) headIndent] == 20 &&
+                   [[view string] isEqualToString: @"first"],
+           "No list leaves an indented paragraph alone");
+
+    BarVetoDelegate *veto = [[[BarVetoDelegate alloc] init] autorelease];
+    [view setDelegate: (id) veto];
+    choose(control(bar, @"List"), @"Bullets");
+    expect([[view string] isEqualToString: @"first"] &&
+                   [[(NSPopUpButton *) control(bar, @"List") titleOfSelectedItem] isEqualToString: @"No list"],
+           "a refused list changes nothing");
+    choose(control(bar, @"Line spacing"), @"2.0");
+    expect([[(NSPopUpButton *) control(bar, @"Line spacing") titleOfSelectedItem] isEqualToString: @"1.0"],
+           "a refused line spacing is not shown");
+    [view setDelegate: nil];
+}
+
+// Return does not add a marker: what is typed then is no marker, and changing the list keeps it.
+static void testTypedTextStays(void) {
+    NSTextView *view = textView(@"item");
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease];
+    [scrollView setDocumentView: view];
+    [view setUsesInspectorBar: YES];
+    [view setSelectedRange: NSMakeRange(0, 4)];
+    NSView *list = control(barOf(scrollView), @"List");
+    NSString *disc = [NSString stringWithFormat: @"%C\t", (unichar) 0x2022];
+
+    choose((NSPopUpButton *) list, @"Bullets");
+    NSParagraphStyle *style = attribute(view, NSParagraphStyleAttributeName, 0);
+    expect([style firstLineHeadIndent] == 12 && [style headIndent] == 40 && [[style tabStops] count] == 1 &&
+                   [(NSTextTab *) [[style tabStops] objectAtIndex: 0] location] == 40,
+           "the list layout");
+    [view setSelectedRange: NSMakeRange([[view string] length], 0)];
+    [view insertNewline: nil];
+    [view insertText: @"name\tvalue\tmore"];
+    [view setSelectedRange: NSMakeRange(0, [[view string] length])];
+    choose((NSPopUpButton *) list, @"No list");
+    expect([[view string] isEqualToString: @"item\nname\tvalue\tmore"], "No list removes markers, nothing typed");
+
+    [view setSelectedRange: NSMakeRange(0, 4)];
+    choose((NSPopUpButton *) list, @"Bullets");
+    expect([[view string] isEqualToString: [disc stringByAppendingString: @"item\nname\tvalue\tmore"]],
+           "Bullets again");
+    [view setSelectedRange: NSMakeRange([disc length] + 4, 0)];
+    [view insertNewline: nil];
+    [view insertText: @"\ta\tb"];
+    [view setSelectedRange: NSMakeRange(0, [[view string] length])];
+    choose((NSPopUpButton *) list, @"Numbers");
+    expect([[view string] isEqualToString: @"1.\titem\n2.\t\ta\tb\n3.\tname\tvalue\tmore"],
+           "Numbers replaces the markers and keeps what was typed");
+
+    // A typed word with a period is no letter of a short list.
+    choose((NSPopUpButton *) list, @"Letters");
+    [view setSelectedRange: NSMakeRange([[view string] length], 0)];
+    [view insertNewline: nil];
+    [view insertText: @"no.\tmay"];
+    [view setSelectedRange: NSMakeRange(0, [[view string] length])];
+    choose((NSPopUpButton *) list, @"No list");
+    expect([[view string] isEqualToString: @"item\n\ta\tb\nname\tvalue\tmore\nno.\tmay"], "a typed word stays");
+
+    // A list of more than 26 items has markers of two letters.
+    NSMutableString *lines = [NSMutableString stringWithString: @"line"];
+    for (int i = 1; i < 28; i++)
+        [lines appendString: @"\nline"];
+    [view setString: lines];
+    [view setSelectedRange: NSMakeRange(0, [lines length])];
+    choose((NSPopUpButton *) list, @"Letters");
+    [view setSelectedRange: NSMakeRange(0, [[view string] length])];
+    choose((NSPopUpButton *) list, @"No list");
+    expect([[view string] isEqualToString: lines], "a long list loses all its markers");
+
+    // Finding the markers must not take a search of the whole list for each item.
+    for (int i = 28; i < 2000; i++)
+        [lines appendString: @"\nline"];
+    [view setString: lines];
+    [view setSelectedRange: NSMakeRange(0, [lines length])];
+    choose((NSPopUpButton *) list, @"Numbers");
+    [view setSelectedRange: NSMakeRange(0, [[view string] length])];
+    NSDate *start = [NSDate date];
+    choose((NSPopUpButton *) list, @"No list");
+    expect([[view string] isEqualToString: lines] && -[start timeIntervalSinceNow] < 5,
+           "2000 items lose their list in a few seconds");
+
+    // A marker format that gives nothing must not take a typed tab with it.
+    NSMutableParagraphStyle *empty = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    [empty setTextLists:
+                    [NSArray arrayWithObject: [[[NSTextList alloc] initWithMarkerFormat: @"" options: 0] autorelease]]];
+    [view setString: @"\tx"];
+    [[view textStorage] addAttribute: NSParagraphStyleAttributeName value: empty range: NSMakeRange(0, 2)];
+    [view setSelectedRange: NSMakeRange(0, 2)];
+    choose((NSPopUpButton *) list, @"No list");
+    expect([[view string] isEqualToString: @"\tx"], "an empty marker removes nothing");
+}
+
 // Opening a colour well is no choice of a colour.
 static void testColorWells(void) {
     NSTextView *view = textView(@"abcdef");
@@ -340,6 +454,17 @@ int main(void) {
     [view setSelectedRange: NSMakeRange(8, 1)];
     expect([alignment selectedSegment] == 1, "Alignment follows it back");
 
+    choose(control(bar, @"Line spacing"), @"2.0");
+    expect([(NSParagraphStyle *) attribute(view, NSParagraphStyleAttributeName, 6) lineHeightMultiple] == 2.0,
+           "Line spacing changes the paragraph");
+
+    NSString *disc = [NSString stringWithFormat: @"%C\t", (unichar) 0x2022];
+    choose(control(bar, @"List"), @"Bullets");
+    expect([[view string] isEqualToString: [NSString stringWithFormat: @"first\n%@second", disc]],
+           "Bullets marks the paragraph");
+    choose(control(bar, @"List"), @"No list");
+    expect([[view string] isEqualToString: @"first\nsecond"], "No list takes the marker away");
+
     [view setEditable: NO];
     expect(![bold isEnabled], "the controls are off for a view that cannot be edited");
 
@@ -356,6 +481,8 @@ int main(void) {
     testHandOverOutsideWindow();
     testViewsLeaveWindow();
     testViewGoesFirst();
+    testRefusedAndNoList();
+    testTypedTextStays();
     testColorWells();
 
     fprintf(stderr, "%d failures\n", failures);
