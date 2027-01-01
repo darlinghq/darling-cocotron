@@ -1,5 +1,6 @@
 // Copyright (C) 2026 Lubos Dolezel
 #import "_NSSavePanelNavigation.h"
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSColor.h>
@@ -18,6 +19,8 @@
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSWorkspace.h>
 #import <objc/runtime.h>
+#import "../NSColor.subproj/NSColor_dynamic.h"
+#import "../NSImage+TemplateDrawing.h"
 
 static const char navigationKey;
 static const char delegateEnabledCacheKey;
@@ -25,14 +28,30 @@ static const char delegateCacheOwnerKey;
 
 static const CGFloat contentWidth = 660, contentHeight = 460;
 static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
+// Our own choice: the Kind column's starting width, and its widest, beyond which names get the room.
+static const CGFloat kindColumnWidth = 180, kindColumnMaxWidth = 260;
 // The message: measured on macOS 10.14.4, 16 points below the top of the content and 18 from each side, centred,
 // in the small system font.
 static const CGFloat messageTop = 16, messageInset = 18, messageSidebarGap = 8;
 // The file list is never made lower than this for a long message; the message is cut off instead.
 static const CGFloat messageListHeight = 100;
 
+@interface NSColor_dynamic (NSSavePanelSidebar)
++ (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark;
+@end
+
+// The sidebar's colours: greys of their own in the light appearance, the appearance's colours under DarkAqua.
+// QUIRK: the dark sidebar is the grey 59. Evidence: black-box samples of the open panel's window image on macOS
+// 10.14.4 with the panel in DarkAqua (tier 2; the sidebar is a translucent material there, the file list is 40).
+// Test: tests/appkit-save-panel-dark-sidebar.m, its check of the dark sidebar's grey
+static NSColor *sidebarBackgroundColor(void) {
+    return [NSColor_dynamic _colorWithName: @"_savePanelSidebarColor"
+                                     light: [NSColor colorWithCalibratedWhite: 0.92 alpha: 1.0]
+                                      dark: [NSColor colorWithSRGBRed: 59.0 / 255 green: 59.0 / 255 blue: 59.0 / 255 alpha: 1.0]];
+}
+
 // The sidebar's table: a source list, whose selected row is a soft gray band
-// with the text staying dark, on a light gray background, as in macOS's panels.
+// with the text staying in the text colour, as in macOS's panels.
 @interface _NSSavePanelSidebarTableView : NSTableView
 @end
 
@@ -74,12 +93,29 @@ static const CGFloat sidebarTextCellInset = 2;
     if (_icon != nil) {
         NSRect iconRect = NSMakeRect(NSMinX(frame) + sidebarIconInset,
                                      floor(NSMidY(frame) - sidebarIconSize / 2), sidebarIconSize, sidebarIconSize);
-        [_icon drawInRect: iconRect
-                 fromRect: NSZeroRect
-                operation: NSCompositeSourceOver
-                 fraction: 1.0
-           respectFlipped: YES
-                    hints: nil];
+        NSString *appearance = [[view effectiveAppearance]
+                bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua,
+                                                                              NSAppearanceNameDarkAqua, nil]];
+        if ([_icon isTemplate] && [appearance isEqualToString: NSAppearanceNameDarkAqua]) {
+            // a template drawn as it is would be black on the dark sidebar; tinted as an image view tints it
+            [NSGraphicsContext saveGraphicsState];
+            CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+            if ([view isFlipped]) {
+                CGContextTranslateCTM(context, 0, NSMinY(iconRect) + NSMaxY(iconRect));
+                CGContextScaleCTM(context, 1, -1);
+            }
+            [_icon _drawTemplateInRect: iconRect
+                                 color: [NSColor colorWithCalibratedWhite: 1.0 alpha: 0.5]
+                              fraction: 1.0];
+            [NSGraphicsContext restoreGraphicsState];
+        } else {
+            [_icon drawInRect: iconRect
+                     fromRect: NSZeroRect
+                    operation: NSCompositeSourceOver
+                     fraction: 1.0
+               respectFlipped: YES
+                        hints: nil];
+        }
         CGFloat taken = sidebarIconInset + sidebarIconSize + sidebarIconGap - sidebarTextCellInset;
         frame.origin.x += taken;
         frame.size.width -= taken;
@@ -98,7 +134,11 @@ static const CGFloat sidebarTextCellInset = 2;
                                        row: (NSInteger) row
                                     inRect: (NSRect) rect
 {
-    [[NSColor colorWithCalibratedWhite: 0.80 alpha: 1.0] setFill];
+    // the dark grey is that of an unfocused source list's selection (see _NSTableSelectionColor())
+    [[NSColor_dynamic _colorWithName: @"_savePanelSidebarSelectionColor"
+                               light: [NSColor colorWithCalibratedWhite: 0.80 alpha: 1.0]
+                                dark: [NSColor colorWithCatalogName: @"System"
+                                                          colorName: @"_sourceListUnemphasizedSelectionColor"]] setFill];
     NSRectFill(rect);
 }
 @end
@@ -352,18 +392,20 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
                                     @"Kind", nil, bundle,
                                     @"The kind column of a file panel")];
     [[kindColumn dataCell] setLineBreakMode: NSLineBreakByTruncatingTail];
-    [kindColumn setWidth: 110];
-    [kindColumn setMinWidth: 60];
+    [kindColumn setWidth: kindColumnWidth];
+    [kindColumn setMinWidth: 140];
+    [kindColumn setMaxWidth: kindColumnMaxWidth];
     [kindColumn setEditable: NO];
     [nameColumn setEditable: NO];
     [_list addTableColumn: kindColumn];
-    [nameColumn setWidth: right - listX - 110 - 4 - 16];
+    // less two 3-point intercell spacings, the 2-point border and the 15-point scroller
+    [nameColumn setWidth: right - listX - kindColumnWidth - 6 - 17];
     if ([_list headerView] == nil) {
         NSTableHeaderView *header = [[[NSTableHeaderView alloc]
                 initWithFrame: NSMakeRect(0, 0, right - listX, 17)] autorelease];
         [_list setHeaderView: header];
     }
-    [_list setColumnAutoresizingStyle: NSTableViewFirstColumnOnlyAutoresizingStyle];
+    [_list setColumnAutoresizingStyle: NSTableViewUniformColumnAutoresizingStyle];
     [_list setIndentationPerLevel: 0];
     [_list setAllowsTypeSelect: YES];
     [_list setDataSource: _source];
@@ -392,8 +434,8 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     [placeColumn setEditable: NO];
     [_sidebar addTableColumn: placeColumn];
     [_sidebar setHeaderView: nil];
-    [_sidebar setBackgroundColor: [NSColor colorWithCalibratedWhite: 0.92 alpha: 1.0]];
-    [sidebarScroll setBackgroundColor: [NSColor colorWithCalibratedWhite: 0.92 alpha: 1.0]];
+    [_sidebar setBackgroundColor: sidebarBackgroundColor()];
+    [sidebarScroll setBackgroundColor: sidebarBackgroundColor()];
     [_sidebar setRowHeight: 24];
     [_sidebar setAllowsEmptySelection: YES];
     [_sidebar setAllowsMultipleSelection: NO];
@@ -1160,7 +1202,9 @@ static CGFloat accessoryAreaBottom(void) {
                     row: (NSInteger) row
 {
     if (tableView == _sidebar) {
-        [cell setTextColor: [NSColor blackColor]];
+        [cell setTextColor: [NSColor_dynamic _colorWithName: @"_savePanelSidebarTextColor"
+                                                      light: [NSColor blackColor]
+                                                       dark: [NSColor controlTextColor]]];
         NSMutableDictionary *place = [_places objectAtIndex: row];
         NSImage *icon = [place objectForKey: @"icon"];
         if (icon == nil) {

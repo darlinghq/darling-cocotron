@@ -287,23 +287,6 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
     [self setInputRegion: nil];
 }
 
-// Whether nothing at all is drawn in a part of the backing, which is most of a clear window.
-static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, size_t height) {
-    const uint8_t alphaBytes[4] = {0, 0, 0, 255};
-    uint32_t alpha;
-    memcpy(&alpha, alphaBytes, 4);
-    for (; height > 0; height--, bytes += rowBytes) {
-        uint32_t any = 0, pixel;
-        for (size_t i = 0; i < width; i++) {
-            memcpy(&pixel, bytes + i * 4, 4);
-            any |= pixel;
-        }
-        if (any & alpha)
-            return NO;
-    }
-    return YES;
-}
-
 - (void) drawnMaskPauseExpired {
     _uiDrawnUpdatePending = NO;
     if (!_uiMouseWhereDrawn || _surface == NULL || _uiCommittedSize.width < 1 || (_uiDrawnMask != NULL && CGRectIsNull(_uiDrawnStale)))
@@ -389,33 +372,8 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
     }
     if (CGRectIsEmpty(part))
         return;
-    const uint8_t limit = kCGSDrawnAlphaByte;
-    size_t right = MIN(width, ((size_t) CGRectGetMaxX(part) + cell - 1) / cell);
-    size_t bottom = MIN(height, ((size_t) CGRectGetMaxY(part) + cell - 1) / cell);
-    const size_t left = (size_t) part.origin.x / cell;
-    for (size_t y = (size_t) part.origin.y / cell; y < bottom; y++) {
-        const uint8_t *rows = bytes + y * cell * rowBytes;
-        const size_t rowCount = MIN(cell, pixelsHigh - y * cell);
-        for (size_t x = left; x < right; x++) {
-            // A look at 16 cells at once
-            size_t next = MIN(x + 16, right);
-            if ((x - left) % 16 == 0 &&
-                allTransparent(rows + x * cell * 4, rowBytes, MIN(next * cell, pixelsWide) - x * cell, rowCount)) {
-                memset(_uiDrawnMask + y * width + x, 0, next - x);
-                x = next - 1;
-                continue;
-            }
-            size_t pixels = MIN(cell, pixelsWide - x * cell);
-            uint8_t drawn = 0;
-            for (size_t row = 0; row < rowCount && !drawn; row++) {
-                // The alpha is the last byte of a pixel.
-                const uint8_t *alpha = rows + row * rowBytes + x * cell * 4 + 3;
-                for (size_t i = 0; i < pixels; i++)
-                    drawn |= alpha[i * 4] >= limit;
-            }
-            _uiDrawnMask[y * width + x] = drawn ? 255 : 0;
-        }
-    }
+    CGSDrawnMaskReduce(bytes, rowBytes, pixelsWide, pixelsHigh, cell, (size_t) part.origin.x, (size_t) part.origin.y,
+                       (size_t) CGRectGetMaxX(part), (size_t) CGRectGetMaxY(part), _uiDrawnMask);
     free(_uiDrawnRects);
     _uiDrawnRects = CGSDrawnMaskCopyRects(_uiDrawnMask, width, height, (double) cell * logicalWidth / pixelsWide,
                                           &_uiDrawnRectCount);

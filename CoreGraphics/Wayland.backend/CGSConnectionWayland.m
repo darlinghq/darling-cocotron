@@ -803,6 +803,10 @@ static const CGEventFlags kHotKeyModifierMask =
 }
 
 - (void) processPendingEvents {
+    // The handlers autorelease the windows they look at. A program that has no pool of its own around its event loop (a
+    // Carbon program) would keep them, and with them the pictures of the windows it disposes of.
+    // Test: darling tests/src/carbon_window_dispose_events.c
+    CGS_SCOPED_POOL;
     if (_wlDisplay == NULL)
         return;
     // Another thread (one that reads the pasteboard, say) sees what the main thread has taken so far: see -newQueueOfThread.
