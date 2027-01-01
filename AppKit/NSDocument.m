@@ -1945,6 +1945,25 @@ struct CloseQuestion {
     [self updateChangeCount: NSChangeDone];
 }
 
+- (void) _document: (NSDocument *) document
+        didSaveBeforeClosing: (BOOL) saved
+                 contextInfo: (void *) info
+{
+    NS_EXTRA(NSDocument, self)->_savedForClosing = saved;
+}
+
+// -saveDocument: tells nothing back, and a window closed after a save that
+// failed takes the changes with it. A save that has not answered counts as
+// failed.
+- (BOOL) _saveBeforeClosing {
+    NS_EXTRA(NSDocument, self)->_savedForClosing = NO;
+    [self saveDocumentWithDelegate: self
+                   didSaveSelector: @selector(_document:
+                                           didSaveBeforeClosing:contextInfo:)
+                       contextInfo: NULL];
+    return NS_EXTRA(NSDocument, self)->_savedForClosing;
+}
+
 - (BOOL) windowShouldClose: sender {
     if ([[NSUserDefaults standardUserDefaults] boolForKey: @"useSheets"]) {
         NSBeginAlertSheet(
@@ -1989,8 +2008,7 @@ struct CloseQuestion {
 
             switch (result) {
             case NSAlertDefaultReturn:
-                [self saveDocument: nil];
-                return YES;
+                return [self _saveBeforeClosing];
 
             case NSAlertAlternateReturn:
                 // Let's prep the document to close cleanly.
@@ -2016,8 +2034,8 @@ struct CloseQuestion {
 
     switch (returnCode) {
     case NSAlertDefaultReturn:
-        [self saveDocument: nil];
-        [window close];
+        if ([self _saveBeforeClosing])
+            [window close];
         break;
 
     case NSAlertAlternateReturn:
