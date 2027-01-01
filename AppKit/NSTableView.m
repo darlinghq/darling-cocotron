@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <stdlib.h>
 #import <AppKit/NSPrivateConstants.h>
 #import <AppKit/NSTypeSelect.h>
+#import <objc/runtime.h>
 #import "NSTableViewStyleData.h"
 
 NSString *const NSTableViewSelectionIsChangingNotification =
@@ -109,7 +110,9 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (NSTableRowView *) _rowViewForRow: (NSInteger) row make: (BOOL) make;
+- (NSTableRowView *) _viewsOfRow: (NSInteger) row make: (BOOL) make;
 - (void) _viewWillDrawViewsOfRow: (NSInteger) row;
+- (void) _layoutViewsOfVisibleRows;
 - (void) _removeRowViewsOutsideRows: (NSRange) rows;
 - (BOOL) _typeSelectEvent: (NSEvent *) event;
 - (void) _resetTypeSelect;
@@ -140,6 +143,33 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (BOOL) _dataSourceWritesRows;
 - (BOOL) _dataSourceHasPasteboardWriters;
 - (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row;
+@end
+
+// What happened to a row view since it was last drawn, kept on it
+enum {
+    rowAsDrawn,
+    rowMadeAhead,     // its missing cell views were asked for ahead of drawing
+    rowSentWillDraw,  // and the display cycle has sent it -viewWillDraw
+    rowCellsReloaded, // its cell views are to be asked for again
+};
+static char rowStateKey;
+
+static int rowState(NSTableRowView *rowView) {
+    return [objc_getAssociatedObject(rowView, &rowStateKey) intValue];
+}
+
+static void setRowState(NSTableRowView *rowView, int state) {
+    objc_setAssociatedObject(rowView, &rowStateKey, state == rowAsDrawn ? nil : [NSNumber numberWithInt: state],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The display cycle sends a row view made ahead of drawing -viewWillDraw: -drawRow:clipRect: does not send it again
+@implementation NSTableRowView (NSTableViewMadeAhead)
+- (void) viewWillDraw {
+    if (rowState(self) == rowMadeAhead)
+        setRowState(self, rowSentWillDraw);
+    [super viewWillDraw];
+}
 @end
 
 @implementation NSTableView
@@ -1992,6 +2022,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         [self _recycleView: [views objectForKey: key]];
         [views removeObjectForKey: key];
     }
+    for (NSNumber *key in NS_EXTRA(NSTableView, self)->_rowViews)
+        if ([rowIndexes containsIndex: [key integerValue]])
+            setRowState([NS_EXTRA(NSTableView, self)->_rowViews objectForKey: key], rowCellsReloaded);
     [self setNeedsDisplay: YES];
 }
 
@@ -4038,24 +4071,92 @@ static void markSubtreeNeedsDisplay(NSView *view) {
         markSubtreeNeedsDisplay(subview);
 }
 
-// The row views and cell views of a view-based table are made while it draws, after the display cycle sent -viewWillDraw
-// down the hierarchy. NSView documents that in response to a display method the view recurses down the view hierarchy
-// sending -viewWillDraw to the views involved, and that a subclass can use it to move or resize views ("or take other
-// actions that can best be deferred until they are required for drawing"). A cell view that places its label there,
-// from the frame it was made with, has to be sent it before its first drawing: the table makes the views a row is
-// missing (a row view that stayed when its cell views were reloaded has none), and sends the row view, when it needs
-// display (a cell view the table makes needs display, and so does its row view), -viewWillDraw before the row is drawn;
-// it passes it on to the cell views.
-// Test: tests/appkit-outline-view-label-subview.m
-- (void) _viewWillDrawViewsOfRow: (NSInteger) row {
+// The row view of a row, with its cell views in place; make asks for the ones the row is missing
+- (NSTableRowView *) _viewsOfRow: (NSInteger) row make: (BOOL) make {
     NSTableRowView *rowView = [self _rowViewForRow: row make: YES];
     BOOL group = [self _isGroupRow: row];
 
     for (NSInteger column = 0; column < (group ? 1 : (NSInteger) [_tableColumns count]); column++)
         if (group || ![[_tableColumns objectAtIndex: column] isHidden])
-            [self _cellViewAtColumn: column row: row make: YES];
-    if ([rowView needsDisplay])
+            [self _cellViewAtColumn: column row: row make: make];
+    return rowView;
+}
+
+// NSView documents that in response to a display method the view recurses down the view hierarchy sending -viewWillDraw
+// to the views involved, and that a subclass can use it to move or resize views ("or take other actions that can best be
+// deferred until they are required for drawing"). A cell view that places its label there, from the frame it was made
+// with, has to be sent it before its first drawing. -drawRow:clipRect: makes the views a row is still missing (-display
+// and -cacheDisplayInRect:toBitmapImageRep: send no -viewWillDraw) and sends the row view -viewWillDraw when it needs
+// display; it passes it on to the cell views.
+// Test: tests/appkit-outline-view-label-subview.m
+- (void) _viewWillDrawViewsOfRow: (NSInteger) row {
+    NSTableRowView *made = [NS_EXTRA(NSTableView, self)->_rowViews objectForKey: [NSNumber numberWithInteger: row]];
+    int state = made != nil ? rowState(made) : rowAsDrawn;
+    // not asked again for a cell view the delegate just answered nil for
+    NSTableRowView *rowView = [self _viewsOfRow: row make: state == rowAsDrawn || state == rowCellsReloaded];
+
+    setRowState(rowView, rowAsDrawn);
+    if (state != rowSentWillDraw && [rowView needsDisplay])
         [rowView viewWillDraw];
+}
+
+static BOOL subtreeNeedsLayout(NSView *view) {
+    if ([view needsLayout])
+        return YES;
+    for (NSView *subview in [view subviews])
+        if (subtreeNeedsLayout(subview))
+            return YES;
+    return NO;
+}
+
+// Whether a row has a view to make, resize or lay out. It is asked at every redraw, so it does not take the row's
+// rectangle, which costs a walk over the rows above.
+- (BOOL) _rowNeedsLayout: (NSInteger) row {
+    // not through -_rowViewForRow:make:, which walks the rows and resizes the view
+    NSTableRowView *rowView = [NS_EXTRA(NSTableView, self)->_rowViews objectForKey: [NSNumber numberWithInteger: row]];
+
+    // A cell view the delegate answers nil for is not missing: only a reload makes a row ask again
+    return rowView == nil || rowState(rowView) == rowCellsReloaded ||
+           NSHeight([rowView frame]) != rowHeightAtIndex(self, row) + _intercellSpacing.height ||
+           NSWidth([rowView frame]) != [self _widthOfRows] || subtreeNeedsLayout(rowView);
+}
+
+// The window's layout pass is over when the table draws, so the rows it shows are made and laid out before that, from
+// -viewWillDraw (the clip view's too, as a scroll marks only that one): -drawRect: then sees what a cell view's -layout
+// changed (row heights, a reload). That can leave rows to do, so this repeats, a bounded number of times for a -layout
+// that changes the table every time.
+// Test: tests/appkit-table-cell-layout-before-drawing.m
+- (void) _layoutViewsOfVisibleRows {
+    static const int kMaxPasses = 4;
+
+    if (![self _delegateMakesCellViews])
+        return;
+    for (int pass = 0; pass < kMaxPasses; pass++) {
+        NSRange rows = [self rowsInRect: NSIntegralRect([self visibleRect])];
+        BOOL worked = NO;
+
+        for (NSUInteger row = rows.location; row < NSMaxRange(rows) && (NSInteger) row < [self numberOfRows]; row++) {
+            if (![self _rowNeedsLayout: row])
+                continue;
+            NSTableRowView *old = [NS_EXTRA(NSTableView, self)->_rowViews
+                    objectForKey: [NSNumber numberWithUnsignedInteger: row]];
+            // a new row view asks for its cell views as it is made
+            BOOL ask = old != nil && (rowState(old) == rowAsDrawn || rowState(old) == rowCellsReloaded);
+            // retained: an application's -layout may reload the table, which lets go of the row view
+            NSTableRowView *rowView = [[[self _viewsOfRow: row make: ask] retain] autorelease];
+
+            setRowState(rowView, rowMadeAhead);
+            [rowView layoutSubtreeIfNeeded];
+            worked = YES;
+        }
+        if (!worked)
+            break;
+    }
+}
+
+- (void) viewWillDraw {
+    [self _layoutViewsOfVisibleRows];
+    [super viewWillDraw];
 }
 
 // The view shown at a cell. It is asked of the delegate once, when the cell
