@@ -18,6 +18,13 @@ __attribute__((visibility("default")))
 @implementation NSTitlebarView
 @end
 
+__attribute__((visibility("default")))
+@interface NSTitlebarAccessoryClipView : NSView
+@end
+
+@implementation NSTitlebarAccessoryClipView
+@end
+
 @implementation NSTitlebarAccessoryViewController
 
 @synthesize preferredScrollEdgeEffectStyle = _preferredScrollEdgeEffectStyle;
@@ -25,6 +32,12 @@ __attribute__((visibility("default")))
 @synthesize hidden = _hidden;
 @synthesize fullScreenMinHeight = _fullScreenMinHeight;
 @synthesize layoutAttribute = _layoutAttribute;
+
+- (void) setHidden: (BOOL) hidden {
+    _hidden = hidden;
+    if ([self isViewLoaded] && [[[self view] superview] isKindOfClass: [NSTitlebarAccessoryClipView class]])
+        [[[self view] superview] setHidden: hidden];
+}
 
 - (void) dealloc {
     [_preferredScrollEdgeEffectStyle release];
