@@ -69,6 +69,7 @@
 }
 
 - (void) textDidBeginEditing: (NSNotification *) note {
+    _editing = YES;
     [self setOriginalValue: [_source valueForKeyPath: _bindingPath]];
     if ([_destination respondsToSelector: @selector(objectDidBeginEditing:)])
         [_destination objectDidBeginEditing: self];
@@ -85,7 +86,8 @@
 
 - (void) textDidEndEditing: (NSNotification *) note {
     [self applyDisplayedValue];
-    if (_originalValue) {
+    if (_editing) {
+        _editing = NO;
         [self setOriginalValue: nil];
         if ([_destination respondsToSelector: @selector(objectDidEndEditing:)])
             [_destination objectDidEndEditing: self];
@@ -116,6 +118,9 @@
 }
 
 - (BOOL) commitEditing {
+    // Without a window nothing is being edited, so there is nothing to refuse.
+    if ([_source window] == nil)
+        return YES;
     BOOL returnValue = [[_source window] makeFirstResponder: nil];
     [self _separateUndoGroup];
     return returnValue;
