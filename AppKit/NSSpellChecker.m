@@ -101,6 +101,14 @@ static BOOL hasLetterOrDigit(NSString *string, NSRange range) {
     return NO;
 }
 
+// substringWithRange: does not check the range of a CF string in a release build. NSNotFound is past any length.
+static void checkRange(NSString *string, NSRange range) {
+    NSUInteger length = [string length];
+
+    if (range.location > length || range.length > length - range.location)
+        [NSException raise: NSRangeException format: @"The range is not inside the string"];
+}
+
 @implementation NSSpellChecker
 
 - init {
@@ -500,8 +508,8 @@ static NSString *candidateReplacement(NSString *word) {
 
     // As for requestCheckingOfString:, the spell engine is used on the main
     // queue. The candidates are the word as typed, then the engine's guesses
-    // for it; macOS also offers completions, which Darling's engine does not
-    // make (see completionsForPartialWordRange:). The handler is called on
+    // for it; macOS also offers completions, which are not added here. The
+    // handler is called on
     // another queue, as on macOS 26.7.3 (observed).
     dispatch_async(dispatch_get_main_queue(), ^{
         NSMutableArray<NSTextCheckingResult *> *candidates = [NSMutableArray array];
@@ -607,8 +615,20 @@ static NSString *candidateReplacement(NSString *word) {
                                     language: (NSString *) language
                       inSpellDocumentWithTag: (NSInteger) tag
 {
-    NSUnimplementedMethod();
-    return 0;
+    // Before the engine sees it.
+    checkRange(string, partialWordRange);
+
+    // A nil language is the one selected in the Spelling panel.
+    if (language == nil)
+        language = [self language] ? [self language] : [self currentLanguage];
+
+    // The words and their order are the engine's; without one there are none.
+    NSArray *completions = [[[self class] _currentSpellEngine]
+            suggestCompletionsForPartialWordRange: partialWordRange
+                                         inString: string
+                                         language: language];
+
+    return completions ? completions : [NSArray array];
 }
 
 - (BOOL) hasLearnedWord: (NSString *) word {

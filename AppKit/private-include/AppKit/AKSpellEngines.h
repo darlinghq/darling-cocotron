@@ -38,6 +38,9 @@
                   options: (NSDictionary *) options
               orthography: (NSOrthography *) orthography
                 wordCount: (NSInteger *) wordCount;
+- (NSArray *) suggestCompletionsForPartialWordRange: (NSRange) range
+                                           inString: (NSString *) string
+                                           language: (NSString *) language;
 @end
 
 @protocol AKSpellEngineClass <NSObject>
