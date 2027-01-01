@@ -3907,7 +3907,10 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     }
     // A search that finds nothing keeps the text that last matched
     NS_EXTRA(NSTableView, self)->_typeSelectTime = now;
-    return YES;
+    // QUIRK: a key that finds no row is not used up: it goes on up the responder chain, also in the middle of a search.
+    // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2); Mac OS X 10.14.4 not observed.
+    // Test: tests/appkit-table-type-select-passes-keys.m
+    return match >= 0 && match < numberOfRows;
 }
 
 - (void) keyDown: (NSEvent *) event {
