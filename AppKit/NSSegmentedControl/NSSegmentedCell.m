@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAccessibilityElement.h>
 
 @interface NSSegmentedCell (Private)
+- (NSInteger) _segmentForPoint: (NSPoint) point inFrame: (NSRect) frame;
 - (void) _recomputeSegmentWidths;
 - (void) _updateAccessibilityLabelForSegment: (NSInteger) segment;
 // Used before its definition: GCC, which builds the PowerPC slice, has to know the return type.
@@ -840,14 +841,35 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     _lastDrawRect = cellFrame;
 }
 
+// QUIRK: an enabled segment is trackable while the cell is disabled. Not documented. Evidence: black-box observation on
+// macOS 10.14.4 (tier 2). Test: tests/appkit-layout-controls-api.m
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    if (event == nil)
+        return NSCellHitNone;
+    NSPoint point = [view convertPoint: [event locationInWindow] fromView: nil];
+    if (!NSMouseInRect(point, frame, [view isFlipped]))
+        return NSCellHitNone;
+    NSInteger segment = [self _segmentForPoint: point inFrame: frame];
+    return segment != NSNotFound && [self isEnabledForSegment: segment] ? NSCellHitContentArea | NSCellHitTrackableArea
+                                                                        : NSCellHitContentArea;
+}
+
+// The control takes the keys, not its cell.
+- (BOOL) acceptsFirstResponder {
+    return NO;
+}
+
 - (NSInteger) _segmentForPoint: (NSPoint) point {
+    NSRect frame = _lastDrawRect;
+    if (frame.size.height <= 0.0)
+        frame.size.height = 100;
+    return [self _segmentForPoint: point inFrame: frame];
+}
+
+- (NSInteger) _segmentForPoint: (NSPoint) point inFrame: (NSRect) segmentFrame {
     int i = 0, count = [self segmentCount];
     if (count == 0)
         return NSNotFound;
-    NSRect segmentFrame = _lastDrawRect;
-    if (segmentFrame.size.height <= 0.0)
-        segmentFrame.size.height = 100;
-
     CGFloat stackWidths[32];
     CGFloat *widths = count <= 32 ? stackWidths : malloc(sizeof(CGFloat) * count);
     [self _fittedSegmentWidthsForWidth: NSWidth(segmentFrame) into: widths];

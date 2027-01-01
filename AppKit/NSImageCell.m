@@ -230,6 +230,18 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     return frame;
 }
 
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    if (event == nil || [self image] == nil)
+        return NSCellHitNone;
+    NSPoint point = [view convertPoint: [event locationInWindow] fromView: nil];
+    NSRect image = NSIntersectionRect([self _scaledAndAlignedImageFrame: frame], frame);
+    return NSMouseInRect(point, image, [view isFlipped]) ? NSCellHitContentArea : NSCellHitNone;
+}
+
+- (BOOL) acceptsFirstResponder {
+    return NO;
+}
+
 - (void) drawInteriorWithFrame: (NSRect) controlFrame
                         inView: (NSView *) control
 {

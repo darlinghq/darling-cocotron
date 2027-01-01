@@ -100,6 +100,9 @@ typedef NS_ENUM(NSUInteger, NSRulerOrientation) {
 - (void) rulerView: (NSRulerView *) rulerView
         handleMouseDown: (NSEvent *) event;
 
+- (CGFloat) rulerView: (NSRulerView *) rulerView locationForPoint: (NSPoint) point;
+- (NSPoint) rulerView: (NSRulerView *) rulerView pointForLocation: (CGFloat) location;
+
 - (BOOL) rulerView: (NSRulerView *) rulerView
         shouldAddMarker: (NSRulerMarker *) marker;
 - (CGFloat) rulerView: (NSRulerView *) rulerView

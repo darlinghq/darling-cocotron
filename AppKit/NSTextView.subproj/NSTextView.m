@@ -4017,6 +4017,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NS_EXTRA(NSTextView, self)->_updatingMarkedText = NO;
 
     [self setNeedsDisplay: YES];
+    id delegate = [self delegate];
+    if ([self isFieldEditor] && [delegate isKindOfClass: [NSControl class]] &&
+            [[(NSControl *)delegate cell] wantsNotificationForMarkedText])
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSTextDidChangeNotification object: self];
 }
 
 // Commits the marked text: it stays and stops being marked, and the delegate

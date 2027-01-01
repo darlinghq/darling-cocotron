@@ -20,7 +20,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSControl.h>
+#import <AppKit/NSUserInterfaceCompressionOptions.h>
 
+@class NSUserInterfaceCompressionOptions;
 @class NSImageSymbolConfiguration;
 
 NS_ASSUME_NONNULL_BEGIN
@@ -35,6 +37,7 @@ NS_ASSUME_NONNULL_BEGIN
         BOOL _hasDestructiveAction;
         BOOL _guarded;
         NSImageSymbolConfiguration *_symbolConfiguration;
+        NSUserInterfaceCompressionOptions *_activeCompressionOptions;
         NSView *_contentView;
     NS_SIDE_IVARS_END(NSButton)
 }
@@ -42,6 +45,8 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype) buttonWithTitle: (NSString *) title image: (NSImage *) image target: (nullable id) target action: (nullable SEL) action;
 + (instancetype) checkboxWithTitle: (NSString *) title target: (nullable id) target action: (nullable SEL) action;
 + (instancetype) radioButtonWithTitle: (NSString *) title target: (nullable id) target action: (nullable SEL) action;
+
+@property NSInteger maxAcceleratorLevel API_AVAILABLE(macos(10.10.3));
 
 @property(nonatomic, getter=isTransparent) BOOL transparent;
 @property(nonatomic, copy) NSString *keyEquivalent;
@@ -64,7 +69,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) BOOL showsBorderOnlyWhileMouseInside;
 @property(getter=isSpringLoaded) BOOL springLoaded API_AVAILABLE(macos(10.10.3));
 @property(nonatomic) BOOL imageHugsTitle;
-- (void) getPeriodicDelay: (float *) delay interval: (float *) interval;
+- (void) getPeriodicDelay: (nullable float *) delay interval: (nullable float *) interval;
 
 @property(nonatomic) NSImageScaling imageScaling;
 - (void) setNextState;
@@ -101,6 +106,14 @@ NS_ASSUME_NONNULL_BEGIN
 @interface NSButton (NSDestructiveAction)
 // macOS 11: marks a button whose action is destructive (stored; not drawn differently).
 @property(nonatomic) BOOL hasDestructiveAction;
+@end
+
+API_AVAILABLE(macos(10.13))
+@interface NSButton (NSUserInterfaceCompression) <NSUserInterfaceCompression>
+@property(readonly, copy) NSUserInterfaceCompressionOptions *activeCompressionOptions API_AVAILABLE(macos(10.13));
+- (void) compressWithPrioritizedCompressionOptions: (NSArray<NSUserInterfaceCompressionOptions *> *) options API_AVAILABLE(macos(10.13));
+- (NSSize) minimumSizeWithPrioritizedCompressionOptions: (NSArray<NSUserInterfaceCompressionOptions *> *) options API_AVAILABLE(macos(10.13));
+
 @end
 
 NS_ASSUME_NONNULL_END

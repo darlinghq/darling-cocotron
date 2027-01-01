@@ -89,6 +89,82 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return YES;
 }
 
+- (BOOL) importsGraphics {
+    return [[self cell] importsGraphics];
+}
+
+- (void) setImportsGraphics: (BOOL) flag {
+    [[self cell] setImportsGraphics: flag];
+    NSText *editor = [self currentEditor];
+    if ([editor isKindOfClass: [NSTextView class]])
+        [(NSTextView *)editor setImportsGraphics: flag];
+}
+
+- (NSLineBreakStrategy) lineBreakStrategy {
+    return NS_EXTRA(NSTextField, self)->_lineBreakStrategy;
+}
+
+- (void) setLineBreakStrategy: (NSLineBreakStrategy) strategy {
+    NS_EXTRA(NSTextField, self)->_lineBreakStrategy = strategy;
+    // The text drawer currently uses the line break mode only.
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+// The placeholder shown is the first of several (the cell's, which is the one archived): nothing here chooses a shorter
+// one where it does not fit.
+static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attributed) {
+    plain = [plain copy];
+    attributed = [attributed copy];
+    [NS_EXTRA(NSTextField, self)->_placeholderStrings release];
+    [NS_EXTRA(NSTextField, self)->_placeholderAttributedStrings release];
+    NS_EXTRA(NSTextField, self)->_placeholderStrings = plain;
+    NS_EXTRA(NSTextField, self)->_placeholderAttributedStrings = attributed;
+}
+
+- (NSArray *) placeholderStrings {
+    NSArray *strings = NS_EXTRA(NSTextField, self)->_placeholderStrings;
+    NSString *first = [self placeholderString];
+    if (strings != nil)
+        return strings;
+    return first != nil ? [NSArray arrayWithObject: first] : [NSArray array];
+}
+
+- (void) setPlaceholderStrings: (NSArray *) strings {
+    [self setPlaceholderString: [strings count] > 0 ? [strings objectAtIndex: 0] : nil];
+    setPlaceholders(self, strings, nil);
+}
+
+- (NSArray *) placeholderAttributedStrings {
+    NSArray *strings = NS_EXTRA(NSTextField, self)->_placeholderAttributedStrings;
+    NSAttributedString *first = [self placeholderAttributedString];
+    if (strings != nil)
+        return strings;
+    return first != nil ? [NSArray arrayWithObject: first] : nil;
+}
+
+- (void) setPlaceholderAttributedStrings: (NSArray *) strings {
+    [self setPlaceholderAttributedString: [strings count] > 0 ? [strings objectAtIndex: 0] : nil];
+    setPlaceholders(self, nil, strings);
+}
+
+- (BOOL) resolvesNaturalAlignmentWithBaseWritingDirection {
+    return NS_EXTRA(NSTextField, self)->_resolvesNaturalAlignment;
+}
+
+- (void) setResolvesNaturalAlignmentWithBaseWritingDirection: (BOOL) flag {
+    NS_EXTRA(NSTextField, self)->_resolvesNaturalAlignment = flag;
+    NSText *editor = [self currentEditor];
+    if (editor != nil && [self alignment] == NSTextAlignmentNatural) {
+        NSWritingDirection direction = [self baseWritingDirection];
+        NSTextAlignment alignment = NSTextAlignmentNatural;
+        if (flag && direction != NSWritingDirectionNatural)
+            alignment = direction == NSWritingDirectionRightToLeft ? NSTextAlignmentRight : NSTextAlignmentLeft;
+        [editor setAlignment: alignment];
+    }
+    [self setNeedsDisplay: YES];
+}
+
 - (CGFloat) preferredMaxLayoutWidth {
     return NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth;
 }
@@ -104,6 +180,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     // A weak slot has to be unregistered before the memory holding it goes.
     objc_storeWeak(&_delegate, nil);
+    [NS_EXTRA(NSTextField, self)->_placeholderStrings release];
+    [NS_EXTRA(NSTextField, self)->_placeholderAttributedStrings release];
     [NS_EXTRA(NSTextField, self)->_contentType release];
     NS_EXTRA_FREE(NSTextField, self);
     [super dealloc];
@@ -199,6 +277,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NS_EXTRA(NSTextField, self)->_errorAction = NSSelectorFromString(
                 [keyed decodeObjectForKey: @"NSErrorAction"]);
 
+        NS_EXTRA(NSTextField, self)->_lineBreakStrategy = [keyed decodeIntegerForKey: @"NSLineBreakStrategy"];
+        NS_EXTRA(NSTextField, self)->_resolvesNaturalAlignment =
+                [keyed decodeBoolForKey: @"NS.resolvesNaturalAlignmentWithBaseWritingDirection"];
         NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth =
                 [keyed decodeDoubleForKey: @"NSPreferredMaxLayoutWidth"];
         // TODO
@@ -226,6 +307,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [coder encodeObject: objc_loadWeak(&_delegate) forKey: @"NSDelegate"];
         [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTextField, self)->_errorAction)
                      forKey: @"NSErrorAction"];
+        if ([self lineBreakStrategy] != NSLineBreakStrategyNone)
+            [coder encodeInteger: [self lineBreakStrategy] forKey: @"NSLineBreakStrategy"];
+        if ([self resolvesNaturalAlignmentWithBaseWritingDirection])
+            [coder encodeBool: YES forKey: @"NS.resolvesNaturalAlignmentWithBaseWritingDirection"];
         [coder encodeDouble: NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth
                      forKey: @"NSPreferredMaxLayoutWidth"];
         // TODO
@@ -273,12 +358,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width {
     NSSize size = [self intrinsicContentSize];
 
-    if (width <= 0 || ![self _wrapsAtLayoutWidth] || size.height == NSViewNoIntrinsicMetric)
-        return size;
-
-    NSSize wrapped = [[self cell] cellSizeForBounds: NSMakeRect(0, 0, width, NSStringDrawerLargeDimension)];
-    size.height = wrapped.height;
-    return size;
+    if (width > 0 && [self _wrapsAtLayoutWidth] && size.height != NSViewNoIntrinsicMetric)
+        size.height = [[self cell] cellSizeForBounds: NSMakeRect(0, 0, width, NSStringDrawerLargeDimension)].height;
+    return [self _activeContentSize: size];
 }
 
 - (NSSize) _intrinsicContentSizeForLayout {
@@ -477,6 +559,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setPlaceholderString: (NSString *) placeholderString {
+    setPlaceholders(self, nil, nil);
     [_cell setPlaceholderString: placeholderString];
     [self setNeedsDisplay: YES];
 }
@@ -488,6 +571,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setPlaceholderAttributedString:
         (NSAttributedString *) placeholderAttributedString
 {
+    setPlaceholders(self, nil, nil);
     [_cell setPlaceholderAttributedString: placeholderAttributedString];
     [self setNeedsDisplay: YES];
 }
@@ -727,13 +811,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     NSFormatter *formatter = [[self selectedCell] formatter];
     BOOL acceptsString = YES;
+    id objectValue = [text string];
     if (formatter) {
         // Ask the formatter if the string is valid
         // If it's not, then we'll present an error and refuse the end of the
         // editing
 
         NSString *string = [text string];
-        id objectValue;
+        objectValue = nil;
         NSError *error = nil;
         if ([formatter isKindOfClass: [NSNumberFormatter class]]) {
             NSNumberFormatter *numberFormatter =
@@ -769,6 +854,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [self presentError: error];
         }
     }
+    if (acceptsString && [delegate respondsToSelector: @selector(control:isValidObject:)])
+        return [delegate control: self isValidObject: objectValue];
     return acceptsString;
 }
 

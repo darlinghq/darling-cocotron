@@ -27,6 +27,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSWindow.h>
 
+// NSCell.m
+@interface NSCell (NSTrackableCells)
+- (NSCellHitResult) _trackableHitForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view;
+@end
+
 @implementation NSStepperCell
 - (void) encodeWithCoder: (NSCoder *) coder {
     NSUnimplementedMethod();
@@ -63,6 +68,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     return self;
+}
+
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    return [self _trackableHitForEvent: event inRect: frame ofView: view];
+}
+
+- (void) getPeriodicDelay: (float *) delay interval: (float *) interval {
+    if (delay != NULL)
+        *delay = 0.5f;
+    if (interval != NULL)
+        *interval = 0.1f;
 }
 
 - (double) minValue {
