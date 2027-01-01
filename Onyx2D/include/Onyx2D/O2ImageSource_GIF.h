@@ -24,6 +24,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface O2ImageSource_GIF : O2ImageSource {
     GifFileType *_gif;
+    // The screen as it is before the frame _canvasIndex is drawn, or NULL.
+    void *_canvas;
+    NSUInteger _canvasIndex;
 }
 
 - (NSUInteger) count;
