@@ -99,15 +99,21 @@ static NSArray *DeferredModes(void) {
     if (_keyFocus && (![_delegate isVisible] || [self blockedByModalSession]))
         return;
     _focusReported = _keyFocus;
+    // The report runs the program's code (windowDidBecomeKey, windowDidResignKey), which can close and free windows, this one
+    // and the old key window included: what is used afterwards is held until the pool is drained, and the display checks that
+    // a window it is given is still one of its own.
+    MacOSWindow *me = [[self retain] autorelease];
+    NSWindow *delegate = [[_delegate retain] autorelease];
+    MacOSDisplay *display = [[_display retain] autorelease];
     if (_keyFocus) {
-        NSWindow *keyBefore = [NSApp keyWindow];
-        [_delegate platformWindowActivated: self displayIfNeeded: YES];
+        NSWindow *keyBefore = [[[NSApp keyWindow] retain] autorelease];
+        [delegate platformWindowActivated: me displayIfNeeded: YES];
         // A window with a sheet leaves the key window alone (the sheet is to become key), and a blocked one is not made key:
         // what is key after the report is what the host's focus found. The activation runs the program's own code
         // (windowDidBecomeKey), which can make a third window key: that one is the program's choice.
-        [_display hostActivated: _delegate keyBefore: keyBefore];
+        [display hostActivated: delegate keyBefore: keyBefore];
     } else {
-        [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
+        [delegate platformWindowDeactivated: me checkForAppDeactivation: NO];
     }
 }
 
@@ -116,8 +122,11 @@ static NSArray *DeferredModes(void) {
 // are this window's. A gain that was left out when it came (a modal session blocked the window, it was hidden) is tried again,
 // as nothing else would report it. Returns whether the host's focus is with this window as AppKit knows it.
 - (BOOL) applyPendingFocusGain {
-    if (_keyFocus && !_focusReported)
+    if (_keyFocus && !_focusReported) {
+        // The report can close this window: what is read after it is read while it is held.
+        [[self retain] autorelease];
         [self reportFocus];
+    }
     return _focusReported;
 }
 

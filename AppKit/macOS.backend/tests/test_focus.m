@@ -17,6 +17,11 @@ typedef struct FakeEvent { int64_t window; } *CGEventRef;
 static int64_t CGEventGetIntegerValueField(CGEventRef e, int field) { return e->window; }
 
 @class MacOSWindow, FakeNSWindow;
+@protocol TestDisplay
+- (void) windowDestroyed: (id) window;
+@end
+static id<TestDisplay> gDisplay; // the display, for the stand-ins that close windows
+static void closeAndFree(FakeNSWindow *old);
 typedef FakeNSWindow NSWindow;
 static NSMutableArray *deferred; // the windows that have a deferred report
 static NSMutableArray *calls;    // what AppKit was told, in order: "A+" is the activation of window A
@@ -42,11 +47,38 @@ static NSMutableArray *calls;    // what AppKit was told, in order: "A+" is the 
 @end
 static FakeApp *NSApp;
 
+@protocol TestWin
+- (NSInteger) windowNumber;
+@end
+
+@interface FakeDisplay : NSObject
+- (BOOL) windowNumber: (NSInteger *) n location: (NSPoint *) l forKeyEvent: (CGEventRef) e;
+@end
+@implementation FakeDisplay
+// The display of AppKit: the key window's.
+- (BOOL) windowNumber: (NSInteger *) n location: (NSPoint *) l forKeyEvent: (CGEventRef) e {
+    id<TestWin> key = NSApp->keyWindow;
+    *n = key ? [key windowNumber] : 0;
+    *l = NSMakePoint(-1, -1);
+    return YES;
+}
+@end
+
+@interface MacOSDisplay : FakeDisplay {
+@public
+    CFMutableArrayRef _windows;
+    MacOSWindow *_hostKeyWindow, *_programKeyWindow;
+}
+- (void) hostFocusSettled;
+- (void) hostActivated: (NSWindow *) window keyBefore: (NSWindow *) before;
+@end
 @interface FakeNSWindow : NSObject {
 @public
     NSString *name;
     NSInteger number;
     BOOL visible, worksWhenModal;
+    FakeNSWindow *closesWhenActivated; // the program closes and frees this window (the old key window) in windowDidBecomeKey
+    BOOL closesSelfWhenActivated;      // ... or closes and frees the window being activated
     FakeNSWindow *makesKeyWhenActivated; // the program's windowDidBecomeKey: makes this window key
     FakeNSWindow *sheet;
     MacOSWindow *platform;
@@ -62,7 +94,7 @@ static FakeApp *NSApp;
 @interface MacOSWindow : NSObject {
 @public
     FakeNSWindow *_delegate;
-    id _display;
+    MacOSDisplay *_display;
     BOOL _invalidated, _keyFocus, _focusReportPending, _focusReported;
 }
 - (NSInteger) windowNumber;
@@ -71,6 +103,7 @@ static FakeApp *NSApp;
 - (BOOL) applyPendingFocusGain;
 - (NSWindow *) keyEventWindow;
 - (BOOL) blockedByModalSession;
+- (void) closeAndFreeFromTest;
 @end
 
 @implementation FakeNSWindow
@@ -88,6 +121,16 @@ static FakeApp *NSApp;
         NSApp->keyWindow = self;
     if (makesKeyWhenActivated != nil)
         NSApp->keyWindow = makesKeyWhenActivated;
+    if (closesWhenActivated != nil) {
+        FakeNSWindow *old = closesWhenActivated;
+        closesWhenActivated = nil;
+        closeAndFree(old);
+    }
+    if (closesSelfWhenActivated) {
+        closesSelfWhenActivated = NO;
+        MacOSWindow *mine = platform;
+        [mine closeAndFreeFromTest]; // the MacOSWindow is gone when this returns; the NSWindow goes on
+    }
 }
 - (void) platformWindowDeactivated: (id) w checkForAppDeactivation: (BOOL) c {
     // The window stays key, as the real -platformWindowDeactivated:checkForAppDeactivation: leaves it (NSWindow.m).
@@ -96,32 +139,17 @@ static FakeApp *NSApp;
 @end
 
 @implementation MacOSWindow
+// The program closes the window in the middle of a call, and the last reference goes: invalidate, windowDestroyed:, release.
+- (void) closeAndFreeFromTest {
+    _invalidated = YES;
+    [gDisplay windowDestroyed: self];
+    [self release];
+}
 - (NSInteger) windowNumber { return _delegate->number; }
 - (void) performDeferred: (SEL) selector { [deferred addObject: self]; }
 #include "focus.inc"
 @end
 
-@interface FakeDisplay : NSObject
-- (BOOL) windowNumber: (NSInteger *) n location: (NSPoint *) l forKeyEvent: (CGEventRef) e;
-@end
-@implementation FakeDisplay
-// The display of AppKit: the key window's.
-- (BOOL) windowNumber: (NSInteger *) n location: (NSPoint *) l forKeyEvent: (CGEventRef) e {
-    FakeNSWindow *key = NSApp->keyWindow;
-    *n = key ? key->number : 0;
-    *l = NSMakePoint(-1, -1);
-    return YES;
-}
-@end
-
-@interface MacOSDisplay : FakeDisplay {
-@public
-    CFMutableArrayRef _windows;
-    MacOSWindow *_hostKeyWindow, *_programKeyWindow;
-}
-- (void) hostFocusSettled;
-- (void) hostActivated: (NSWindow *) window keyBefore: (NSWindow *) before;
-@end
 @implementation MacOSDisplay
 #include "keys.inc"
 @end
@@ -130,6 +158,12 @@ static int bad;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #c); bad = 1; } } while (0)
 
 static MacOSDisplay *display;
+
+static void closeAndFree(FakeNSWindow *old) {
+    MacOSWindow *p = old->platform; // the NSWindow keeps the address, as a closed window may
+    [p closeAndFreeFromTest];
+    [old release];
+}
 
 static MacOSWindow *makeWindow(NSString *name, NSInteger number) {
     FakeNSWindow *n = [FakeNSWindow new];
@@ -149,6 +183,7 @@ static void runDeferred(void) {
     [deferred removeAllObjects];
     for (MacOSWindow *w in now)
         [w focusReportDeferred];
+    [now release]; // the program's code can free a window in its report: nothing here may hold one
 }
 
 static NSPoint lastLoc;
@@ -173,10 +208,12 @@ static void reset(void) {
 }
 
 int main(void) {
+  @autoreleasepool {
     deferred = [NSMutableArray new];
     calls = [NSMutableArray new];
     NSApp = [FakeApp new];
     display = [MacOSDisplay new];
+    gDisplay = (id<TestDisplay>) display;
     display->_windows = CFArrayCreateMutable(NULL, 0, NULL);
 
     // The host's focus reaches AppKit one pass later, and the last state of a burst is what it is told.
@@ -438,5 +475,41 @@ int main(void) {
     runDeferred();
     CHECK(NSApp->keyWindow == a->_delegate);
     CHECK(keyFor(11) == 11);
+
+    // F7: the program closes and frees the old key window inside the activation of A (windowDidBecomeKey), and makes panel B
+    // key there: nothing of the freed window may be read, the display forgets it, and B is the program's choice.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    MacOSWindow *old = makeWindow(@"OLD", 77);
+    [old hostChangedFocus: YES];
+    runDeferred();
+    CHECK(NSApp->keyWindow == old->_delegate);
+    a->_delegate->makesKeyWhenActivated = b->_delegate;
+    a->_delegate->closesWhenActivated = old->_delegate;
+    [a hostChangedFocus: YES];
+    runDeferred();
+    CHECK(NSApp->keyWindow == b->_delegate && display->_hostKeyWindow != old && display->_programKeyWindow != old);
+    CHECK(keyFor(11) == 22 && display->_programKeyWindow == b);
+
+    // F8: the program closes and frees A itself inside its activation, which a key read applies (nothing holds A then).
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    panel = makeWindow(@"P", 33);
+    [b hostChangedFocus: YES];
+    runDeferred();
+    NSApp->modalWindow = panel->_delegate;
+    [a hostChangedFocus: YES];
+    runDeferred(); // blocked by the session
+    CHECK(!a->_focusReported);
+    NSApp->modalWindow = nil;
+    NSApp->keyWindow = b->_delegate;
+    a->_delegate->closesSelfWhenActivated = YES;
+    MacOSWindow *gone = a;
+    (void) keyFor(11);
+    CHECK(display->_hostKeyWindow != gone && display->_programKeyWindow != gone);
+    CHECK(keyFor(22) == 22); // and the display goes on
+  }
     return bad;
 }
