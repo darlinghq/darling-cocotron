@@ -76,6 +76,7 @@ static int draw(unsigned char *pixels, int height) {
     if (ok) {
         CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGContextRef context = CGBitmapContextCreate(pixels, kWidth, height, 8, kWidth * 4, space, kCGImageAlphaPremultipliedLast);
+        CGContextSetBlendMode(context, kCGBlendModeCopy); // shows what colour a transparent pixel holds
         CGContextDrawImage(context, CGRectMake(0, 0, kWidth, height), image);
         CGContextRelease(context);
         CGColorSpaceRelease(space);

@@ -156,14 +156,13 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
             if (colorIndex < colorCount) {
                 GifColorType *gifColor = colorLUT + colorIndex;
 
-                scanline->a = 255;
-                if (gcb.TransparentColor != NO_TRANSPARENT_COLOR &&
-                    gcb.TransparentColor == colorIndex)
-                    scanline->a = 0;
-
-                scanline->r = gifColor->Red;
-                scanline->g = gifColor->Green;
-                scanline->b = gifColor->Blue;
+                // Premultiplied: a transparent pixel is zero in every part.
+                BOOL opaque = gcb.TransparentColor == NO_TRANSPARENT_COLOR ||
+                              gcb.TransparentColor != colorIndex;
+                scanline->a = opaque ? 255 : 0;
+                scanline->r = opaque ? gifColor->Red : 0;
+                scanline->g = opaque ? gifColor->Green : 0;
+                scanline->b = opaque ? gifColor->Blue : 0;
             } else {
                 scanline->a = 0;
                 scanline->r = 0;
