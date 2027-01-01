@@ -332,6 +332,9 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
     if ([self allowsReverseTransformation]) {
 
         if (context == &NSBinderChangeContext) {
+            // Before the source is read: a getter or transformer can announce the key again
+            [self stopObservingChanges];
+
             NSBindingDebugLog(kNSBindingDebugLogLevel2,
                               @"bind event from %@.%@ alias %@ to %@.%@ (%@)",
                               [_source className], _binding, _bindingPath,

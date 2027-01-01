@@ -56,6 +56,38 @@ static int failures, menus;
 }
 @end
 
+// A custom view whose getter normalises its value and announces it, at most three deep.
+@interface Announcer : NSView {
+    NSNumber *_level;
+    BOOL _announces;
+    int _reading;
+}
+- (NSNumber *) level;
+- (void) setLevel: (NSNumber *) level;
+@end
+@implementation Announcer
++ (BOOL) automaticallyNotifiesObserversForKey: (NSString *) key {
+    return ![key isEqualToString: @"level"] && [super automaticallyNotifiesObserversForKey: key];
+}
+- (NSNumber *) level {
+    if (_announces && _reading < 3) {
+        _reading++;
+        [self willChangeValueForKey: @"level"];
+        [self didChangeValueForKey: @"level"];
+        _reading--;
+    }
+    return [NSNumber numberWithInteger: [_level integerValue]];
+}
+- (void) setLevel: (NSNumber *) level {
+    _announces = NO;
+    [self willChangeValueForKey: @"level"];
+    [_level autorelease];
+    _level = [level retain];
+    _announces = YES;
+    [self didChangeValueForKey: @"level"];
+}
+@end
+
 @interface MenuCounter : NSObject
 @end
 @implementation MenuCounter
@@ -330,6 +362,30 @@ static void testOtherChoices(void) {
     [button moveUp: nil];
     CHECK([button numberOfItems] == 3 && [button indexOfSelectedItem] == 2);
     CHECK([model.chosen isEqual: @"Gamma"] && model->writes == 1);
+
+    // also with an item that code added after it
+    what = @"unmatched, added item";
+    button = makeButton();
+    model = makeModel(@"zzz");
+    bindTo([button cell], NSSelectedValueBinding, model);
+    [button addItemWithTitle: @"Delta"];
+    [button moveDown: nil];
+    CHECK([button numberOfItems] == 4 && [button indexOfSelectedItem] == 3);
+    CHECK([model.chosen isEqual: @"Delta"] && model->writes == 1);
+}
+
+// The binder does not observe its source while it reads it.
+static void testGetterThatAnnounces(void) {
+    NSString *what = @"announcing getter";
+    Announcer *view = [[[Announcer alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
+    Model *model = makeModel(num(1));
+
+    [view bind: @"level" toObject: model withKeyPath: @"chosen" options: nil];
+    [view setLevel: [NSNumber numberWithDouble: 2.4]];
+    CHECK([model.chosen isEqual: num(2)] && model->writes == 1);
+    [view setLevel: [NSNumber numberWithDouble: 5.7]];
+    CHECK([model.chosen isEqual: num(5)] && model->writes == 2);
+    [view unbind: @"level"];
 }
 
 // What the model does while it is written.
@@ -398,6 +454,7 @@ int main(void) {
     testTheChoiceStays();
     testOtherChoices();
     testDuringTheWrite();
+    testGetterThatAnnounces();
 
     if (failures == 0)
         printf("PASS appkit-popup-cell-binding-click-writeback\n");
