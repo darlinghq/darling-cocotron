@@ -48,3 +48,7 @@ NSPopUpButton *NSPrintDialogPopUp(NSArray *titles, NSRect frame);
 void NSPrintDialogAddButtons(NSWindow *window, NSString *okTitle, id owner);
 // Runs the dialog modally; the result is NSOKButton or NSCancelButton
 NSInteger NSPrintDialogRun(_NSPrintDialogWindow *window);
+
+// Places an accessory below the settings and above the action buttons.
+void NSPrintDialogAddAccessory(NSWindow *window, NSView *accessory);
+void NSPrintDialogEnd(NSWindow *window, NSInteger code);
