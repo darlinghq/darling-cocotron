@@ -209,6 +209,10 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         while ([_segments count] > count) {
             [_segments removeLastObject];
         }
+        // A selection past the new end is gone, so that -selectedSegment answers -1 as documented.
+        // No change notification: a bound model keeps its selection when an app empties and refills the control.
+        if (_selectedSegment != NSNotFound && _selectedSegment >= count)
+            _selectedSegment = NSNotFound;
     }
     [self _recomputeSegmentWidths];
 }
