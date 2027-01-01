@@ -194,10 +194,16 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
     case DH_EV_RESIZE: {
         // x, y: the new size in pixels; code: the new scale_pct.
         uint32_t scale = ev->code;
-        out->kind = CGS_ACTION_LOG; // a size change alone: a G3 window cannot be resized by the host
+        out->kind = CGS_ACTION_LOG;
         out->log_type = ev->type;
-        if (!cgs_scale_pct_valid(scale) || scale == win->scale_pct)
+        if (!cgs_scale_pct_valid(scale) || ev->x < 1 || ev->y < 1)
             break;
+        if (scale == win->scale_pct) { // a size change alone: the user resized the window
+            out->kind = CGS_ACTION_SIZE;
+            out->size_w = (uint32_t) ev->x < win->max_w ? (uint32_t) ev->x : win->max_w;
+            out->size_h = (uint32_t) ev->y < win->max_h ? (uint32_t) ev->y : win->max_h;
+            break;
+        }
         out->kind = CGS_ACTION_SCALE;
         out->old_scale_pct = win->scale_pct;
         out->scale_pct = scale;

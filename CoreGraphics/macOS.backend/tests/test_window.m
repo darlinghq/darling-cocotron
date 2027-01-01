@@ -24,6 +24,7 @@ typedef struct {
     int kind;
     CGRect rect;
     double oldScale;
+    bool resized;
 } CGSToplevelEvent;
 typedef struct { int handle; } cgs_hwin;
 typedef struct { int unused; } CGSMacOSDoorbell;
@@ -72,6 +73,7 @@ static void cgs_hwin_destroy(cgs_hwin *h) { destroyed++; note('D'); }
 @public
     cgs_hwin *_hwin;
     cgs_evwin _ev;
+    CGRect _frame;
     NSString *_title;
     uint32_t _scalePct, _windowId;
     BOOL _invalidated, _lostClosePosted;
@@ -250,5 +252,14 @@ int main(void) {
     a.kind = CGS_ACTION_NONE;
     [w postAction: &a];
     CHECK(ntoplevel == 4 && strcmp(trace, "mskTTTT") == 0);
+    // The user's resizing: the size in points at the window's scale, the top left corner unmoved.
+    w->_frame = CGRectMake(10, 500, 200, 100);
+    a.kind = CGS_ACTION_SIZE;
+    a.size_w = 450;
+    a.size_h = 300;
+    [w postAction: &a];
+    CHECK(ntoplevel == 5 && toplevel[4] == kCGSToplevelEventFrameChanged &&
+          w->_frame.origin.x == 10 && w->_frame.origin.y == 400 && w->_frame.size.width == 300 && w->_frame.size.height == 200);
+    CHECK(w->_ev.frame.x == 10 && w->_ev.frame.y == 400 && w->_ev.frame.w == 300 && w->_ev.frame.h == 200);
     return bad;
 }

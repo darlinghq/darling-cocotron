@@ -202,3 +202,7 @@ input-caps-release	CGSMacOSEvent.c	if (code == CGS_KEY_CAPS_LOCK)	if (0)
 merge-window	CGEventStream.m	kCGSEventNativeWindow, kCGSTouchWindowNumber,	kCGSEventNativeWindow,
 post-key-sync-before	CGSConnectionMacOS.m	    _CGSEventStreamPost(event);\n    if (action->sync_keys) {	if (action->sync_keys) {
 post-key-sync-before	CGSConnectionMacOS.m	        _CGSEventStreamSyncKeys(bitmap);\n    }	        _CGSEventStreamSyncKeys(bitmap);\n    }\n    _CGSEventStreamPost(event);
+event-size-max-w	CGSMacOSEvent.c	(uint32_t) ev->x < win->max_w ? (uint32_t) ev->x : win->max_w	(uint32_t) ev->x
+event-size-max-h	CGSMacOSEvent.c	(uint32_t) ev->y < win->max_h ? (uint32_t) ev->y : win->max_h	(uint32_t) ev->y
+event-size-zero	CGSMacOSEvent.c	 || ev->x < 1 || ev->y < 1	
+window-size-top	CGSWindowMacOS.m	_frame.origin.y = top - _frame.size.height;	_frame.origin.y = top;

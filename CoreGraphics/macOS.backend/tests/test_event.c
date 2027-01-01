@@ -92,9 +92,16 @@ int main(void) {
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_FOCUS, .code = 0}, &a);
     CHECK(a.kind == CGS_ACTION_FOCUS && !a.focused);
 
-    // RESIZE: x, y the new pixel size, code the new scale_pct. A size alone is ignored (logged); a scale change counts.
+    // RESIZE: x, y the new pixel size, code the new scale_pct. A size alone is the user's resizing, within the maximum.
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_RESIZE, .x = 600, .y = 400, .code = 200}, &a);
-    CHECK(a.kind == CGS_ACTION_LOG && a.log_type == DH_EV_RESIZE && w.scale_pct == 200);
+    CHECK(a.kind == CGS_ACTION_SIZE && a.size_w == (600 < w.max_w ? 600 : w.max_w) &&
+          a.size_h == (400 < w.max_h ? 400 : w.max_h) && w.scale_pct == 200);
+    cgs_event_decode(&w, &(dh_event){.type = DH_EV_RESIZE, .x = 70000, .y = 80000, .code = 200}, &a);
+    CHECK(a.kind == CGS_ACTION_SIZE && a.size_w == w.max_w && a.size_h == w.max_h);
+    cgs_event_decode(&w, &(dh_event){.type = DH_EV_RESIZE, .x = 0, .y = 80, .code = 200}, &a);
+    CHECK(a.kind == CGS_ACTION_LOG && a.log_type == DH_EV_RESIZE);
+    cgs_event_decode(&w, &(dh_event){.type = DH_EV_RESIZE, .x = 80, .y = -1, .code = 200}, &a);
+    CHECK(a.kind == CGS_ACTION_LOG);
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_RESIZE, .x = 256, .y = 192, .code = 100}, &a);
     CHECK(a.kind == CGS_ACTION_SCALE && a.old_scale_pct == 200 && a.scale_pct == 100 && !a.clamped && w.scale_pct == 100);
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_MOUSE_DOWN, .x = 40, .y = 152}, &a); // the new scale is in use

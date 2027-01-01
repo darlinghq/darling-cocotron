@@ -61,17 +61,12 @@ static int windowEvent(const dh_event *event, void *context) {
 }
 
 
-// The host's style for bits of NSWindowStyleMask. The user cannot resize a window yet, so resizable is not asked for.
+// The host's style for bits of NSWindowStyleMask.
 static uint32_t hostStyle(unsigned int mask) {
     if (!(mask & 1u))
         return DH_STYLE_BORDERLESS;
-    if (mask & 8u) {
-        static BOOL logged;
-        if (!logged)
-            NSLog(@"macOS.backend: the user cannot resize a window yet");
-        logged = YES;
-    }
-    return DH_STYLE_TITLED | (mask & 2u ? DH_STYLE_CLOSABLE : 0) | (mask & 4u ? DH_STYLE_MINIATURIZABLE : 0);
+    return DH_STYLE_TITLED | (mask & 2u ? DH_STYLE_CLOSABLE : 0) | (mask & 4u ? DH_STYLE_MINIATURIZABLE : 0) |
+           (mask & 8u ? DH_STYLE_RESIZABLE : 0);
 }
 
 @implementation CGSWindowMacOS
@@ -133,6 +128,12 @@ static uint32_t hostStyle(unsigned int mask) {
               (unsigned) DH_WINDOW_MAX_DIM);
         [self release];
         return nil;
+    }
+    // A window the user can resize may become as large as the main display.
+    if (_hostStyle & DH_STYLE_RESIZABLE) {
+        CGSize display = CGDisplayBounds(CGMainDisplayID()).size;
+        maxW = MIN(MAX(maxW, (uint32_t) ceil(display.width * scale / 100.0)), DH_WINDOW_MAX_DIM);
+        maxH = MIN(MAX(maxH, (uint32_t) ceil(display.height * scale / 100.0)), DH_WINDOW_MAX_DIM);
     }
     _hwin = [self makeHostWindowWidth: desc.w height: desc.h maxW: maxW maxH: maxH doorbell: &_doorbell];
     if (_hwin == NULL) {
@@ -541,6 +542,17 @@ static uint32_t hostStyle(unsigned int mask) {
         CGSToplevelEvent scale = {.kind = kCGSToplevelEventBackingScaleChanged, .rect = CGRectNull,
                                   .oldScale = action.old_scale_pct / 100.0};
         [self postToplevelEvent: &scale];
+        break;
+    }
+    case CGS_ACTION_SIZE: {
+        // The host tells the size only, so the top left corner is taken as unmoved. The host's window has the size
+        // already: nothing is set.
+        CGFloat top = _frame.origin.y + _frame.size.height;
+        _frame.size = CGSizeMake(action.size_w * 100.0 / _scalePct, action.size_h * 100.0 / _scalePct);
+        _frame.origin.y = top - _frame.size.height;
+        _ev.frame = (cgs_rect){_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
+        CGSToplevelEvent size = {.kind = kCGSToplevelEventFrameChanged, .rect = _frame, .resized = true};
+        [self postToplevelEvent: &size];
         break;
     }
     case CGS_ACTION_LOG:
