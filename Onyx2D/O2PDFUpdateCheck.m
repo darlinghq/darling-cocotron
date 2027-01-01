@@ -146,6 +146,27 @@ static int takeObject(Reader *r, unsigned long long *number, unsigned long long 
     return take(r, "\nendobj\n");
 }
 
+static void skipSpace(Reader *r) {
+    while (r->at < r->length && memchr("\0\t\n\f\r ", r->bytes[r->at], 6) != NULL)
+        r->at++;
+}
+
+// Where the base's last startxref leads, past the white space there; 0 when it has none.
+static unsigned long long lastSection(const unsigned char *base, size_t length) {
+    for (size_t at = length; at >= 9; at--)
+        if (memcmp(base + at - 9, "startxref", 9) == 0) {
+            Reader r = {base, length, at};
+            unsigned long long offset;
+            skipSpace(&r);
+            if (!takeInteger(&r, &offset) || offset >= length)
+                return 0;
+            r.at = offset;
+            skipSpace(&r);
+            return r.at;
+        }
+    return 0;
+}
+
 // Whether the base has "xref" or "N G obj" exactly at the offset.
 static int isSection(const unsigned char *base, size_t length, unsigned long long offset) {
     Reader r = {base, length, offset};
@@ -160,8 +181,7 @@ static int isSection(const unsigned char *base, size_t length, unsigned long lon
         if (!takeInteger(&r, &integer))
             return 0;
         size_t space = r.at;
-        while (take(&r, " ") || take(&r, "\r") || take(&r, "\n") || take(&r, "\t") || take(&r, "\f"))
-            ;
+        skipSpace(&r);
         if (r.at == space)
             return 0;
     }
@@ -249,8 +269,13 @@ static const char *checkSections(Reader r, size_t start, size_t end, const unsig
         return "bytes between the section and startxref";
     if (!integerMember(&trailer, "Size", &size) || size <= highest)
         return "Size does not cover the object numbers";
-    if (!integerMember(&trailer, "Prev", &previous) || !isSection(base, baseLength, previous))
-        return "Prev does not point at a section of the base";
+    if (!integerMember(&trailer, "Prev", &previous) || previous != lastSection(base, baseLength) ||
+        !isSection(base, baseLength, previous))
+        return "Prev does not point at the last section of the base";
+    if (member(&trailer, "Root", &value) != 1)
+        return "not one Root in the trailer";
+    if (member(&trailer, "Encrypt", &value) != 0)
+        return "Encrypt in the trailer";
     if (member(&trailer, "XRefStm", &value) != 0)
         return "XRefStm in the trailer";
     return NULL;

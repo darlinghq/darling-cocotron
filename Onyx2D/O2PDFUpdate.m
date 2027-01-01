@@ -31,8 +31,12 @@ static void appendString(NSMutableData *output, const char *string) {
     [output appendBytes: string length: strlen(string)];
 }
 
-// 7.3.5
-static void appendName(NSMutableData *output, const char *name) {
+// 7.3.5. The parser keeps a "#00" it read as those three characters, which would be written as another name.
+static BOOL appendName(NSMutableData *output, const char *name) {
+    if (strstr(name, "#00") != NULL) {
+        NSLog(@"O2PDFUpdate: a name with #00");
+        return NO;
+    }
     appendString(output, "/");
     for (; *name != '\0'; name++) {
         unsigned char c = *name;
@@ -42,6 +46,7 @@ static void appendName(NSMutableData *output, const char *name) {
         else
             [output appendBytes: &c length: 1];
     }
+    return YES;
 }
 
 static void appendHexString(NSMutableData *output, const unsigned char *bytes, NSUInteger length) {
@@ -74,7 +79,8 @@ static BOOL appendMembers(NSMutableData *output, O2PDFDictionary *dictionary, co
     [dictionary applyRawFunction: collectMember info: members];
     Member *member = [members mutableBytes];
     NSUInteger count = [members length] / sizeof(Member);
-    qsort(member, count, sizeof(Member), compareMembers);
+    if (count > 1)
+        qsort(member, count, sizeof(Member), compareMembers);
 
     appendString(output, "<< ");
     for (NSUInteger i = 0; i < count; i++) {
@@ -84,7 +90,8 @@ static BOOL appendMembers(NSMutableData *output, O2PDFDictionary *dictionary, co
             skipped++;
         if (skipped != NULL && *skipped != NULL)
             continue;
-        appendName(output, member[i].key);
+        if (!appendName(output, member[i].key))
+            return NO;
         appendString(output, " ");
         if (!appendValue(output, member[i].value, xref, depth + 1))
             return NO;
@@ -114,6 +121,11 @@ static BOOL appendValue(NSMutableData *output, O2PDFObject *object, O2PDFxref *x
     case kO2PDFObjectTypeInteger: {
         O2PDFInteger value;
         [object checkForType: kO2PDFObjectTypeInteger value: &value];
+        // The scanner keeps a number too large for an integer as the largest one.
+        if (value == NSIntegerMax || value == -NSIntegerMax) {
+            NSLog(@"O2PDFUpdate: an integer too large to have been read");
+            return NO;
+        }
         appendFormat(output, "%ld", (long) value);
         return YES;
     }
@@ -125,20 +137,31 @@ static BOOL appendValue(NSMutableData *output, O2PDFObject *object, O2PDFxref *x
             NSLog(@"O2PDFUpdate: a real number that cannot be written");
             return NO;
         }
-        char text[48];
-        int length = snprintf(text, sizeof(text), "%.10f", (double) value);
-        while (text[length - 1] == '0')
-            length--;
-        if (text[length - 1] == '.')
-            length--;
-        [output appendBytes: text length: length];
+        // Ten decimals, put together from integers: %f takes its decimal point from the locale.
+        double magnitude = fabs((double) value);
+        unsigned long long whole = magnitude;
+        unsigned long long part = (magnitude - whole) * 1e10 + 0.5;
+        if (part >= 10000000000ULL) {
+            whole++;
+            part = 0;
+        }
+        if (value != 0 && whole == 0 && part == 0) {
+            NSLog(@"O2PDFUpdate: a real number too small to be written");
+            return NO;
+        }
+        appendFormat(output, "%s%llu", value < 0 ? "-" : "", whole);
+        if (part != 0) {
+            int digits = 10;
+            for (; part % 10 == 0; part /= 10)
+                digits--;
+            appendFormat(output, ".%0*llu", digits, part);
+        }
         return YES;
     }
     case kO2PDFObjectTypeName: {
         const char *name;
         [object checkForType: kO2PDFObjectTypeName value: &name];
-        appendName(output, name);
-        return YES;
+        return appendName(output, name);
     }
     case kO2PDFObjectTypeString:
         appendHexString(output, [(O2PDFString *) object bytes], [(O2PDFString *) object length]);
@@ -214,8 +237,10 @@ static BOOL isObjectAt(NSData *data, long offset, long number, long generation) 
         NSLog(@"O2PDFUpdate: no file, or one over 2 GB");
         return NO;
     }
-    if ([[_xref trailer] getObjectForKey: "Encrypt" value: &encryption] &&
-        [encryption objectType] != kO2PDFObjectTypeNull) {
+    // A reference that leads nowhere for this parser may lead to the dictionary for another reader: only a literal
+    // null says that the file is not encrypted.
+    encryption = [[_xref trailer] rawObjectForKey: "Encrypt"];
+    if (encryption != nil && [encryption objectTypeNoParsing] != kO2PDFObjectTypeNull) {
         NSLog(@"O2PDFUpdate: the document is encrypted");
         return NO;
     }
@@ -297,10 +322,10 @@ static BOOL isObjectAt(NSData *data, long offset, long number, long generation) 
 // second file identifier renewed (14.4).
 - (BOOL) appendTrailerMembersTo: (NSMutableData *) output {
     // The names after "ID" belong to a cross-reference stream.
-    static const char *const ofStream[] = {"XRefStm", "Prev",   "Size",        "ID", "Type",    "W",
-                                           "Index",   "Length", "Filter",      "DL", "F",       "FFilter",
+    static const char *const ofStream[] = {"XRefStm", "Prev",   "Size",        "ID", "Encrypt",      "Type",    "W",
+                                           "Index",   "Length", "Filter",      "DL", "F",            "FFilter",
                                            "DecodeParms", "FDecodeParms", NULL};
-    static const char *const ofTable[] = {"XRefStm", "Prev", "Size", "ID", NULL};
+    static const char *const ofTable[] = {"XRefStm", "Prev", "Size", "ID", "Encrypt", NULL};
     O2PDFDictionary *trailer = [_xref trailer];
     O2PDFArray *identifiers;
     O2PDFString *first;
@@ -388,6 +413,13 @@ static BOOL isObjectAt(NSData *data, long offset, long number, long generation) 
 
 - (NSData *) data {
     NSUInteger count = [_objects count];
+
+    // Left unset, a reference to it would dangle, and the next update would hand the number out again.
+    for (long number = _firstNewNumber; number < _nextNewNumber; number++)
+        if ([_objects objectForKey: [NSNumber numberWithLong: number]] == nil) {
+            NSLog(@"O2PDFUpdate: object %ld is reserved and has no value", number);
+            return nil;
+        }
 
     if (count == 0)
         return _base;
