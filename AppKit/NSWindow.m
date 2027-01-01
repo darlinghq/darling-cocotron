@@ -6245,6 +6245,24 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_titlebarHandlesDoubleClickWhenTransparent = handles != NO;
 }
 
+// SPI. GUESS: private AppKit selectors (not in public headers; defaults not verified on macOS; stored only).
+// Test: tests/appkit-window-titlebar-height-and-button-offset.m
+- (CGFloat) titlebarHeight {
+    return NS_EXTRA(NSWindow, self)->_titlebarHeight;
+}
+
+- (void) setTitlebarHeight: (CGFloat) height {
+    NS_EXTRA(NSWindow, self)->_titlebarHeight = height;
+}
+
+- (NSPoint) standardWindowButtonGroupOffset {
+    return NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset;
+}
+
+- (void) setStandardWindowButtonGroupOffset: (NSPoint) offset {
+    NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset = offset;
+}
+
 // QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
 // infers its environment. They are not in the public headers; their answers were read from macOS 26.7.3 (black-box
 // observation, evidence tier 2) over these window states: key and main; key only (a panel, a window made key

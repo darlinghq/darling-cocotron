@@ -478,6 +478,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _hasVerticalAnchorAttribute;
         NSLayoutAttribute _horizontalAnchorAttribute;
         NSLayoutAttribute _verticalAnchorAttribute;
+        // Set by the private -setTitlebarHeight: / -setStandardWindowButtonGroupOffset: (SPI).
+        CGFloat _titlebarHeight;
+        NSPoint _standardWindowButtonGroupOffset;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
