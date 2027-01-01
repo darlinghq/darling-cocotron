@@ -52,6 +52,11 @@ static int inits;
 }
 @end
 
+@interface FixtureSplitViewController : NSSplitViewController @end
+@implementation FixtureSplitViewController @end
+@interface FixtureTabViewController : NSTabViewController @end
+@implementation FixtureTabViewController @end
+
 @interface FixtureWindowController : NSWindowController @end
 @implementation FixtureWindowController @end
 @interface FixtureHolder : NSObject { @public id controller, target, other; }
@@ -92,7 +97,7 @@ int main(int argc, char **argv) {
 
         FixtureViewController *controller = nil;
         // The controller's connections before and after sceneController, and a name decoded before them all.
-        for (NSString *scene in @[ @"Scene", @"Last", @"Named" ]) {
+        for (NSString *scene in @[ @"Scene", @"Last", @"Named", @"Separate", @"Xml" ]) {
             calls = inits = 0;
             controller = [storyboard instantiateControllerWithIdentifier: scene creator: creator];
             expect(calls == 1 && inits == 2, "called once; one -initWithCoder: for each of the two controllers");
@@ -108,10 +113,24 @@ int main(int argc, char **argv) {
             expect(calls == 1 && inits == 2 && controller->dependency == 0, "nil gives the default initializer");
             expectWired(controller, "default controller after nil");
         }
-        for (NSString *scene in @[ @"Archive", @"ArchiveLast" ]) {
+        if ([NSClassFromString(@"UINibDecoder")
+                    instancesRespondToSelector: NSSelectorFromString(@"_isDecodingDestinationOfRootConnectorLabeled:")]) {
+            for (NSString *scene in @[ @"Archive", @"ArchiveLast" ]) {
+                calls = 0;
+                controller = [storyboard instantiateControllerWithIdentifier: scene creator: creator];
+                expect(calls == 1 && controller == made && [controller storyboard] == storyboard, [scene UTF8String]);
+            }
+        } else
+            puts("SKIP NIBArchive scenes: this UINibDecoder cannot say which object it is decoding");
+
+        for (NSString *kind in @[ @"Split", @"Tab" ]) {
+            Class class = NSClassFromString([NSString stringWithFormat: @"Fixture%@ViewController", kind]);
             calls = 0;
-            controller = [storyboard instantiateControllerWithIdentifier: scene creator: creator];
-            expect(calls == 1 && controller == made && [controller storyboard] == storyboard, [scene UTF8String]);
+            id plain = [storyboard instantiateControllerWithIdentifier: kind creator: ^id(NSCoder *coder) {
+                calls++;
+                return made = [[[class alloc] initWithCoder: coder] autorelease];
+            }];
+            expect(calls == 1 && plain == made && [plain isMemberOfClass: class], [kind UTF8String]);
         }
 
         calls = 0;
@@ -144,15 +163,18 @@ int main(int argc, char **argv) {
                }) isEqual: @"FixtureException"],
                "the block's exception reaches the caller");
 
-        id window = [storyboard instantiateControllerWithIdentifier: @"Window" creator: ^id(NSCoder *coder) {
-            return [[[FixtureWindowController alloc] initWithCoder: coder] autorelease];
-        }];
-        expect([window isMemberOfClass: [FixtureWindowController class]], "window controller without a custom class");
-
         calls = 0;
+        id window = [storyboard instantiateControllerWithIdentifier: @"Window" creator: ^id(NSCoder *coder) {
+            calls++;
+            return made = [[[FixtureWindowController alloc] initWithCoder: coder] autorelease];
+        }];
+        expect(calls == 1 && window == made && [window isMemberOfClass: [FixtureWindowController class]],
+               "window controller without a custom class");
+
+        calls = inits = 0;
         expect([raisedName(^{ [storyboard instantiateControllerWithIdentifier: @"Unmarked" creator: creator]; })
-                       isEqual: NSInternalInconsistencyException] && calls == 0,
-               "a scene without the sceneController outlet raises");
+                       isEqual: NSInternalInconsistencyException] && calls == 0 && inits == 0,
+               "a scene without the sceneController outlet raises before loading");
         expect([storyboard instantiateControllerWithIdentifier: @"Unmarked" creator: nil] != nil, "nil block");
 
         printf("storyboard creator checks=%d failures=%d\n", checks, failures);
