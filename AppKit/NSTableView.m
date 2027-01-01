@@ -3842,8 +3842,9 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     [self tile];
 }
 
+// For subclasses: every drag is allowed here, as documented.
 - (BOOL) canDragRowsWithIndexes: (NSIndexSet *) indexes atPoint: (NSPoint) point {
-    return [self rowAtPoint: point] >= 0;
+    return YES;
 }
 
 - (NSImage *) dragImageForRows: (NSArray *) rows event: (NSEvent *) event dragImageOffset: (NSPoint *) offset {

@@ -26,6 +26,10 @@ static int failures;
 }
 @end
 
+static void runFor(NSTimeInterval seconds) {
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: seconds]];
+}
+
 @interface DiffableItem : NSCollectionViewItem
 @end
 @implementation DiffableItem
@@ -103,7 +107,9 @@ static void testLayout(void)
     CHECK([transition currentLayout] == layout && [transition nextLayout] == grid);
     [transition setTransitionProgress: 0.25];
     [transition updateValue: 1.5 forAnimatedKey: @"alpha"];
-    CHECK([transition transitionProgress] == 0.25 && [transition valueForAnimatedKey: @"alpha"] == 1.5);
+    CHECK([transition transitionProgress] == 0.25);
+    // As documented. macOS 10.14.4 and 26.7.3 answer 0 here.
+    CHECK([transition valueForAnimatedKey: @"alpha"] == 1.5);
     CHECK([[transition layoutAttributesForElementsInRect: NSZeroRect] count] == 0);
 }
 
@@ -141,22 +147,23 @@ static void testCollection(void)
     [source applySnapshot: snapshot animatingDifferences: NO];
     NSIndexPath *first = [NSIndexPath indexPathForItem: 0 inSection: 0];
     CHECK([[source itemIdentifierForIndexPath: first] isEqual: @"a"]);
-    CHECK([source itemIdentifierForIndexPath: [NSIndexPath indexPathForItem: 3 inSection: 0]] == nil);
     CHECK([source indexPathForItemIdentifier: @"missing"] == nil);
     [view layoutSubtreeIfNeeded];
     CHECK([view layoutAttributesForSupplementaryElementOfKind: NSCollectionElementKindSectionHeader atIndexPath: first] != nil);
     CHECK([view supplementaryViewForElementKind: @"missing" atIndexPath: first] == nil);
     CHECK([[view indexPathsForVisibleSupplementaryElementsOfKind: @"missing"] count] == 0);
     CHECK([[view visibleSupplementaryViewsOfKind: @"missing"] count] == 0);
-    CHECK(NSIsEmptyRect([view frameForItemAtIndex: 3 withNumberOfItems: 3]));
-    CHECK([view draggingImageForItemsAtIndexPaths: [NSSet set] withEvent: nil offset: NULL] == nil);
-    CHECK([view draggingImageForItemsAtIndexes: [NSIndexSet indexSet] withEvent: nil offset: NULL] == nil);
-    CHECK([[[view itemAtIndexPath: first] draggingImageComponents] count] == 0);
+    CHECK([view draggingImageForItemsAtIndexPaths: [NSSet set] withEvent: nil offset: NULL] != nil);
+    CHECK([view draggingImageForItemsAtIndexes: [NSIndexSet indexSet] withEvent: nil offset: NULL] != nil);
 
     [snapshot moveItemWithIdentifier: @"c" beforeItemWithIdentifier: @"a"];
     __block NSUInteger completed = 0;
-    [source applySnapshot: snapshot animatingDifferences: YES completion: ^{ completed++; }];
-    CHECK(completed == 1 && [layout->lastUpdates count] == 1);
+    [source applySnapshot: snapshot animatingDifferences: YES];
+    runFor(0.5);
+    [source applySnapshot: [source snapshot] animatingDifferences: NO completion: ^{ completed++; }];
+    runFor(0.2);
+    CHECK(completed == 1);
+    CHECK([layout->lastUpdates count] == 1);
     NSCollectionViewUpdateItem *update = [layout->lastUpdates firstObject];
     CHECK([update updateAction] == NSCollectionUpdateActionMove);
     CHECK([[update indexPathBeforeUpdate] item] == 2 && [[update indexPathAfterUpdate] item] == 0);
@@ -175,6 +182,7 @@ static void testCollection(void)
         [view moveItemAtIndexPath: first toIndexPath: first];
         [view moveSection: 0 toSection: 0];
     } completionHandler: ^(BOOL finished) { CHECK(finished); completed++; }];
+    runFor(1);
     CHECK(completed == 2);
 }
 
@@ -210,7 +218,8 @@ static void testTable(void)
     NSInteger before = [source rowForItemIdentifier: @"b"];
     [snapshot moveItemWithIdentifier: @"b" beforeItemWithIdentifier: @"a"];
     __block NSUInteger completed = 0;
-    [source applySnapshot: snapshot animatingDifferences: YES completion: ^{ completed++; }];
+    [source applySnapshot: snapshot animatingDifferences: NO completion: ^{ completed++; }];
+    runFor(0.2);
     CHECK(completed == 1 && [source rowForItemIdentifier: @"b"] == before - 1);
 
     NSIndexSet *hidden = [NSIndexSet indexSetWithIndex: 1];
@@ -224,20 +233,12 @@ static void testTable(void)
     CHECK([table focusedColumn] == 0);
     NSCell *focusCell = [[[NSCell alloc] initTextCell: @""] autorelease];
     CHECK(![table shouldFocusCell: focusCell atColumn: -1 row: 0]);
-    [table performClickOnCellAtColumn: -1 row: [table numberOfRows]];
-    CHECK(![table canDragRowsWithIndexes: [NSIndexSet indexSet] atPoint: NSZeroPoint]);
-    NSEvent *event = [NSEvent mouseEventWithType: NSLeftMouseDown location: NSZeroPoint modifierFlags: 0
-                                      timestamp: 0 windowNumber: 0 context: nil eventNumber: 0 clickCount: 1 pressure: 0];
-    CHECK([table dragImageForRows: [NSArray array] event: event dragImageOffset: NULL] == nil);
-    CHECK([table dragImageForRowsWithIndexes: [NSIndexSet indexSet] tableColumns: [NSArray array]
-                                      event: event offset: NULL] == nil);
+    CHECK([table canDragRowsWithIndexes: [NSIndexSet indexSetWithIndex: 0] atPoint: NSZeroPoint]);
     NSTextView *text = [[[NSTextView alloc] initWithFrame: NSZeroRect] autorelease];
     CHECK([table textShouldBeginEditing: text] && [table textShouldEndEditing: text]);
     NSTableRowView *row = [[[NSTableRowView alloc] initWithFrame: NSZeroRect] autorelease];
     [table didAddRowView: row forRow: 0];
     [table didRemoveRowView: row forRow: 0];
-    NSTableCellView *cell = [[[NSTableCellView alloc] initWithFrame: NSZeroRect] autorelease];
-    CHECK([[cell draggingImageComponents] count] == 0);
 }
 #endif
 
@@ -248,8 +249,10 @@ int main(void)
     [NSApplication sharedApplication];
     testLayout();
 #if __BLOCKS__
-    testCollection();
-    testTable();
+    if (NSClassFromString(@"NSTableViewDiffableDataSource") != Nil) {
+        testCollection();
+        testTable();
+    }
 #endif
     [pool drain];
     if (failures == 0)

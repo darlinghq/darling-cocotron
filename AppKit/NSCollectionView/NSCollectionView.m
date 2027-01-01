@@ -2303,7 +2303,7 @@ static NSInteger compareIndexPaths(id first, id second, void *context)
         bounds = NSUnionRect(bounds, frame);
     }
     if (NSIsEmptyRect(bounds))
-        return nil;
+        return [[[NSImage alloc] initWithSize: NSZeroSize] autorelease]; // never nil
     NSImage *result = [[[NSImage alloc] initWithSize: bounds.size] autorelease];
     [result lockFocus];
     for (NSUInteger i = 0; i < [images count]; i++) {
