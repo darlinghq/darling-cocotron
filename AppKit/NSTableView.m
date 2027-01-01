@@ -339,7 +339,7 @@ static void setRowState(NSTableRowView *rowView, int state) {
     if ([NS_EXTRA(NSTableView, self)->_registeredNibs count] != 0)
         [coder encodeObject: NS_EXTRA(NSTableView, self)->_registeredNibs forKey: @"NSTableViewArchivedReusableViewsKey"];
     // The table keeps its own target and action, not the control's
-    [coder encodeConditionalObject: NS_EXTRA(NSTableView, self)->_target forKey: @"NSControlTarget"];
+    [coder encodeConditionalObject: [self target] forKey: @"NSControlTarget"];
     if (NS_EXTRA(NSTableView, self)->_action != NULL)
         [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTableView, self)->_action) forKey: @"NSControlAction"];
 
@@ -396,7 +396,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         NS_EXTRA(NSTableView, self)->_sortDescriptors = [[keyed decodeObjectForKey: @"DarlingSortDescriptors"] copy];
 
         // -target and -action answer from the table's ivars, not from the control's
-        NS_EXTRA(NSTableView, self)->_target = [keyed decodeObjectForKey: @"NSControlTarget"];
+        storeWeakOwner(&NS_EXTRA(NSTableView, self)->_target, [keyed decodeObjectForKey: @"NSControlTarget"]);
         NS_EXTRA(NSTableView, self)->_action = NSSelectorFromString([keyed decodeObjectForKey: @"NSControlAction"]);
 
         _headerView = [[keyed decodeObjectForKey: @"NSHeaderView"] retain];

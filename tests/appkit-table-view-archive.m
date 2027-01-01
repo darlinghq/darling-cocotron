@@ -137,6 +137,24 @@ int main(void)
     NSScrollView *again = roundTrip(scroll);
     expect([again documentView] != nil && [[again documentView] target] == nil, "an outside target is not kept");
 
+    // A decoded target is a weak reference like one that was set
+    NSAutoreleasePool *inner = [[NSAutoreleasePool alloc] init];
+    NSView *holder = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)] autorelease];
+    NSTableView *targeting = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)] autorelease];
+    NSView *aim = [[[NSView alloc] initWithFrame: NSMakeRect(50, 0, 50, 50)] autorelease];
+    [targeting setTarget: aim];
+    [holder addSubview: targeting];
+    [holder addSubview: aim];
+    NSView *holderCopy = [roundTrip(holder) retain];
+    [inner drain];
+    inner = [[NSAutoreleasePool alloc] init];
+    NSTableView *decoded = [[holderCopy subviews] objectAtIndex: 0];
+    expect([decoded target] == [[holderCopy subviews] objectAtIndex: 1], "the decoded table has its target");
+    [[[holderCopy subviews] objectAtIndex: 1] removeFromSuperview];
+    [inner drain];
+    expect([decoded target] == nil, "a decoded target that is gone reads as nil");
+    [holderCopy release];
+
     NSTableView *sized = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 100, 100)] autorelease];
     [sized addTableColumn: [[[NSTableColumn alloc] initWithIdentifier: @"only"] autorelease]];
     [sized setRowHeight: 31];
