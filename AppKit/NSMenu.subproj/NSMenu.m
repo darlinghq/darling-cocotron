@@ -353,7 +353,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     }
 
     // The order of a context menu was observed on macOS 26.7.3: cancelled in -menuNeedsUpdate: or -menuWillOpen:,
-    // what would follow is left out, -menuDidClose: too. Unlike there, the view is then not told that it opens.
+    // what would follow is left out, -menuDidClose: too. Unlike there, the view is then not told that it opens. A
+    // cancel in -willOpenMenu:withEvent: is treated the same way; that is a guess, it was not measured.
     id<NSMenuDelegate> delegate = [self delegate];
     BOOL cancelled = contextMenu && _NSMenuTrackingCancelRequested(session);
 
@@ -373,8 +374,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     if (cancelled || (contextMenu && [self numberOfItems] == 0)) {
         setPresentingView(self, nil);
         _NSMenuTrackingEnd(session);
-        if (!cancelled && [delegate respondsToSelector: @selector(menuDidClose:)])
-            [delegate menuDidClose: self];
+        // Not `delegate`: the calls above may have replaced and released it.
+        if (!cancelled && [[self delegate] respondsToSelector: @selector(menuDidClose:)])
+            [[self delegate] menuDidClose: self];
         if (contextMenu)
             [view didCloseMenu: self withEvent: event];
         [[NSNotificationCenter defaultCenter]
