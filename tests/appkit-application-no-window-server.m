@@ -27,11 +27,15 @@ static double processorSeconds(void) {
            (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6;
 }
 
-@interface Stopper : NSObject
+// The 32-bit runtime needs the instance variables of properties spelled out
+@interface Stopper : NSObject {
+    BOOL _fired;
+}
 @property BOOL fired;
 @end
 
 @implementation Stopper
+@synthesize fired = _fired;
 - (void) stop: (NSTimer *) timer {
     self.fired = YES;
     [NSApp stop: nil];
@@ -49,11 +53,14 @@ static double processorSeconds(void) {
 }
 @end
 
-@interface ContextView : NSView
+@interface ContextView : NSView {
+    int _opened, _closed;
+}
 @property int opened, closed;
 @end
 
 @implementation ContextView
+@synthesize opened = _opened, closed = _closed;
 - (void) willOpenMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
     self.opened++;
 }
