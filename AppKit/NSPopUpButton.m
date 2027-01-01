@@ -733,8 +733,9 @@ static NSString *popUpItemTitle(id value) {
     // The item made for an unmatched selection goes when another item is chosen. With bindings held by the cell
     // only, nothing observes the selection to remove it.
     NSMenuItem *chosen = [_cell selectedItem];
+    NSMenuItem *unmatched = NS_EXTRA(NSPopUpButton, self)->_unmatchedItem;
 
-    if (chosen != NS_EXTRA(NSPopUpButton, self)->_unmatchedItem) {
+    if (unmatched != nil && chosen != unmatched) {
         [self _removeUnmatchedItem];
         // The removal moves the index of an item that was added after it
         [_cell selectItem: chosen];
