@@ -1,3 +1,4 @@
+// CFLAGS: -framework AppKit -framework Foundation
 /*
  * Guest test: both end editing notifications say how the editing ended. The field editor's
  * NSTextDidEndEditingNotification has NSTextMovement, and the control's
