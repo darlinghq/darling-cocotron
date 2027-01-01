@@ -1,4 +1,4 @@
-// BMP files through ImageIO: the order of the rows.
+// BMP files through ImageIO: the order of the rows, and files that are damaged.
 // The files are built here. The expected pixels are what macOS 26 gives.
 // Build: cc -o bmp imageio-bmp-rows-and-damage.c -framework ImageIO \
 //     -framework CoreGraphics -framework CoreFoundation
@@ -45,7 +45,7 @@ static void rows(int count) {
     }
 }
 
-// wanted: "WxH" and the pixels, "none" for no image
+// wanted: "WxH" and the pixels, "none" for no image, NULL for any answer
 static void check(const char *name, const char *wanted) {
     char got[256] = "none";
     unsigned char pixels[8 * 8 * 4] = {0};
@@ -74,10 +74,50 @@ static void check(const char *name, const char *wanted) {
     if (source != NULL)
         CFRelease(source);
     CFRelease(data);
-    if (strcmp(got, wanted) != 0) {
+    if (wanted != NULL && strcmp(got, wanted) != 0) {
         printf("FAIL: %s\n  got    %s\n  wanted %s\n", name, got, wanted);
         bad++;
     }
+}
+
+static void damaged(void) {
+    size_t full;
+
+    header(2, 4, 24, 54), rows(4);
+    full = length;
+    length = full - 8;
+    check("last row missing", "2x4 000000ff 000000ff 534231ff 867564ff 433221ff 766554ff 332211ff 665544ff");
+    length = full - 20;
+    check("ends inside the second row", "2x4 000000ff 000000ff 000000ff 000000ff 000000ff 000000ff 332211ff 665544ff");
+    length = 54;
+    check("no pixels", "none");
+
+    header(2, 4, 24, 0), rows(4);
+    check("offset 0", "none");
+    header(2, 4, 24, 10), rows(4);
+    check("offset inside the header", "none");
+    header(2, 4, 24, 0x80000036u), rows(4);
+    check("negative offset", "none");
+    header(2, 4, 24, 5000), rows(4);
+    check("offset behind the end", "none");
+
+    header(0, 4, 24, 54), rows(4);
+    check("width 0", "none");
+    header(-2, 4, 24, 54), rows(4);
+    check("negative width", "none");
+    header(2, 0, 24, 54), rows(4);
+    check("height 0", "none");
+    header(2, (int) 0x80000000u, 24, 54), rows(4);
+    check("smallest height", "none");
+    // macOS gives an image for these two, here no image is fine as well
+    header(65536, 16385, 24, 54), rows(4);
+    check("size behind 32 bits", NULL);
+    header(32768, 32768, 24, 54), rows(4);
+    check("size of 4 GB", NULL);
+
+    header(2, 1, 8, 62), put(0x0000ff, 4), put(0x00ff00, 4);
+    put(0, 1), put(200, 1), put(0, 2);
+    check("color behind the table", "2x1 0000ffff 0000ffff");
 }
 
 int main(void) {
@@ -88,6 +128,17 @@ int main(void) {
     header(2, 3, 24, 54), rows(3);
     check("odd number of rows", "2x3 534231ff 867564ff 433221ff 766554ff 332211ff 665544ff");
 
-    printf(bad ? "FAIL: %d\n" : "PASS: BMP rows\n", bad);
+    damaged();
+
+    // the short header of OS/2 with a full table, 16 colors of three bytes
+    memset(file, 0, sizeof(file)), length = 0;
+    put('B' | 'M' << 8, 2), put(78, 4), put(0, 4), put(74, 4);
+    put(12, 4), put(2, 2), put(1, 2), put(1, 2), put(4, 2);
+    for (int i = 0; i < 16; i++)
+        put(0x100000 + i, 3);
+    put(0x1f, 1), put(0, 3);
+    check("short header", "2x1 100001ff 10000fff");
+
+    printf(bad ? "FAIL: %d\n" : "PASS: BMP rows and damaged files\n", bad);
     return bad != 0;
 }
