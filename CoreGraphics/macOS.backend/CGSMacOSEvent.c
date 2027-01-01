@@ -61,6 +61,81 @@ static void fill_mouse(uint32_t host_type, uint32_t button, double x, double y, 
     out->time_ns = time_ns;
 }
 
+int cgs_key_never_text(uint32_t code) {
+    // Modifiers and fn (54-63), F1-F20, help, home, page up and down, end, forward delete, the arrows.
+    static const uint8_t codes[] = {54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 122, 120, 99, 118, 96, 97, 98, 100, 101, 109,
+                                    103, 111, 105, 107, 113, 106, 64, 79, 80, 90, 114, 115, 116, 117, 119, 121, 123,
+                                    124, 125, 126};
+    for (unsigned i = 0; i < sizeof codes; i++)
+        if (codes[i] == code)
+            return 1;
+    return 0;
+}
+
+static int is_modifier_key(uint32_t code) {
+    return code >= 54 && code <= 63;
+}
+
+static int scalar_valid(uint32_t c) {
+    return c != 0 && c <= 0x10FFFF && !(c >= 0xD800 && c <= 0xDFFF);
+}
+
+static unsigned utf16_of(uint32_t c, uint16_t *out) {
+    if (c < 0x10000) {
+        out[0] = (uint16_t) c;
+        return 1;
+    }
+    c -= 0x10000;
+    out[0] = (uint16_t) (0xD800 + (c >> 10));
+    out[1] = (uint16_t) (0xDC00 + (c & 0x3FF));
+    return 2;
+}
+
+// One character of a key event: x or y of a KEY_DOWN, code of a TEXT. 0 and anything that is not a scalar mean none.
+static unsigned fill_chars(uint32_t scalar, uint16_t *out) {
+    return scalar_valid(scalar) ? utf16_of(scalar, out) : 0;
+}
+
+static void fill_key(uint32_t code, int down, uint32_t mods, int repeat, uint64_t time_ns, cgs_action *out) {
+    out->kind = CGS_ACTION_KEY;
+    out->cg_type = is_modifier_key(code) ? CGS_CGEVENT_FLAGS_CHANGED : down ? CGS_CGEVENT_KEY_DOWN : CGS_CGEVENT_KEY_UP;
+    out->key_code = code;
+    out->flags = cgs_flags_from_mods(mods);
+    out->repeat = repeat;
+    out->time_ns = time_ns;
+    out->down = down;
+}
+
+static void key_held(cgs_evwin *win, uint32_t code, int down) {
+    if (down)
+        win->keys_held[code >> 5] |= 1u << (code & 31);
+    else
+        win->keys_held[code >> 5] &= ~(1u << (code & 31));
+}
+
+static void remember_chars(cgs_evwin *win, uint32_t code, const cgs_action *a) {
+    cgs_keymem *m = &win->keymem[code];
+    memcpy(m->chars, a->chars, sizeof m->chars);
+    memcpy(m->unmod, a->unmod, sizeof m->unmod);
+    m->chars_len = a->chars_len;
+    m->unmod_len = a->unmod_len;
+    m->no_chars = a->no_chars;
+    m->valid = 1;
+}
+
+// The key up gets what its key down had; a key that went down before the window was seen gets none (derived).
+static void recall_chars(cgs_evwin *win, uint32_t code, cgs_action *a) {
+    cgs_keymem *m = &win->keymem[code];
+    if (!m->valid)
+        return;
+    memcpy(a->chars, m->chars, sizeof a->chars);
+    memcpy(a->unmod, m->unmod, sizeof a->unmod);
+    a->chars_len = m->chars_len;
+    a->unmod_len = m->unmod_len;
+    a->no_chars = m->no_chars;
+    m->valid = 0;
+}
+
 void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
     memset(out, 0, sizeof *out);
     out->kind = CGS_ACTION_NONE;
@@ -110,10 +185,57 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
         win->scale_pct = scale;
         break;
     }
-    case DH_EV_SCROLL:
+    case DH_EV_SCROLL: {
+        int dx = DH_SCROLL_DX(ev->code), dy = DH_SCROLL_DY(ev->code);
+        if (dx == 0 && dy == 0)
+            break; // the host never sends it
+        double x, y;
+        cgs_host_to_global(ev->x, ev->y, win->scale_pct, win->frame, win->main_max_y, &x, &y);
+        win->last_x = x;
+        win->last_y = y;
+        win->last_flags = cgs_flags_from_mods(ev->mods);
+        out->kind = CGS_ACTION_SCROLL;
+        out->cg_type = CGS_CGEVENT_SCROLL_WHEEL;
+        out->x = x;
+        out->y = y;
+        out->flags = win->last_flags;
+        out->scroll_dx = dx;
+        out->scroll_dy = dy;
+        out->time_ns = dh_u64(ev->time_lo, ev->time_hi);
+        break;
+    }
     case DH_EV_KEY_DOWN:
-    case DH_EV_KEY_UP:
+    case DH_EV_KEY_UP: {
+        int down = ev->type == DH_EV_KEY_DOWN;
+        if (ev->code > CGS_KEY_CODE_MAX) {
+            out->kind = CGS_ACTION_LOG;
+            out->log_type = ev->type;
+            break;
+        }
+        key_held(win, ev->code, down);
+        fill_key(ev->code, down, ev->mods, down && (ev->flags & DH_EVF_REPEAT) != 0, dh_u64(ev->time_lo, ev->time_hi), out);
+        if (down) {
+            // x: the character, y: the one without modifiers. A key that could carry text and has no x is a dead key or
+            // one whose TEXT follows: its event is to have no characters, which CoreGraphics cannot say, see the action.
+            out->chars_len = fill_chars((uint32_t) ev->x, out->chars);
+            out->unmod_len = fill_chars((uint32_t) ev->y, out->unmod);
+            out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);
+            remember_chars(win, ev->code, out);
+        } else {
+            recall_chars(win, ev->code, out);
+        }
+        break;
+    }
     case DH_EV_TEXT:
+        // Text that is not one key and one character (an input method, a dead key's result, several characters): it has
+        // no key, so it is a key event with the code CGS_KEY_CODE_TEXT that carries it, down and up (see the action).
+        out->chars_len = fill_chars(ev->code, out->chars);
+        if (out->chars_len == 0)
+            break;
+        fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods, 0, dh_u64(ev->time_lo, ev->time_hi), out);
+        out->chars_len = fill_chars(ev->code, out->chars);
+        out->text_only = 1;
+        break;
     case DH_EV_APP_ACTIVATE:
     case DH_EV_SCREEN_CHANGED:
         out->kind = CGS_ACTION_LOG;
@@ -122,6 +244,20 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
     default:
         break; // PRESENT_DONE is never requested
     }
+}
+
+unsigned cgs_event_release_keys(cgs_evwin *win, cgs_action *out, unsigned max) {
+    unsigned n = 0;
+    for (uint32_t code = 0; code <= CGS_KEY_CODE_MAX && n < max; code++) {
+        if (!(win->keys_held[code >> 5] & (1u << (code & 31))))
+            continue;
+        memset(&out[n], 0, sizeof out[n]);
+        fill_key(code, 0, 0, 0, 0, &out[n]);
+        recall_chars(win, code, &out[n]);
+        n++;
+    }
+    memset(win->keys_held, 0, sizeof win->keys_held);
+    return n;
 }
 
 unsigned cgs_event_release_held(cgs_evwin *win, cgs_action *out, unsigned max) {
