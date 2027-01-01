@@ -214,6 +214,7 @@ static NSData *update(const char *name, NSData *base) {
         [base writeToFile: [NSString stringWithFormat: @"%s/%s.base.pdf", folder, name] atomically: NO];
         [output writeToFile: [NSString stringWithFormat: @"%s/%s.pdf", folder, name] atomically: NO];
     }
+    printf("ran %s\n", name);
     return output;
 }
 
@@ -224,6 +225,7 @@ static void refused(const char *name, NSData *base, O2PDFInteger number, O2PDFOb
     O2PDFUpdate *writer = [[[O2PDFUpdate alloc] initWithDocument: document] autorelease];
     [writer setObject: object forNumber: number];
     expect(name, "not refused", [writer data] == nil);
+    printf("ran %s\n", name);
 }
 
 int main(int argc, char **argv) {
