@@ -176,9 +176,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // The bits of CGPDFAccessPermissions, from those of /P (numbered as in ISO 32000-1 table 22, from 1). Measured on
-// macOS 26.7.3 with public API (runs 53087713482 and 53088073816), and looser than ISO in three places: high quality
-// printing ignores bit 12, assembly follows from bit 4 too, and document changes from bits 6, 9 or 11 too. The
-// single bits were measured on revision 4 only, and printing or copying switched off not at all. Revisions 3 and 6
+// macOS 26.7.3 with public API (runs 53087713482 and 53088073816), and looser than ISO in two places: high quality
+// printing ignores bit 12, and document changes follow from bits 6, 9 or 11 too. Assembly follows from bit 4 too:
+// looser than qpdf's reading; ISO is ambiguous here. The single bits were measured on revision 4 only, and printing or copying switched off not at all. Revisions 3 and 6
 // are assumed to follow the same rules (one restricted file of each was measured); revision 2 keeps its four bits.
 - (uint32_t) accessPermissions {
     if (_ownerUnlocked)
