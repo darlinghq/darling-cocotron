@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCollectionViewLayoutInvalidationContext.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSController.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSApplication.h>
@@ -32,9 +33,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDraggingItem.h>
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <Foundation/NSNotification.h>
 #import <objc/runtime.h>
+#import "../NSKeyValueBinding/NSKVOBinder.h"
 #include <math.h>
 
 // Exported by AppKit but not declared in the public headers.
@@ -188,6 +191,24 @@ static CGFloat clampItemLength(CGFloat length, CGFloat minimum, CGFloat maximum)
 }
 @end
 
+// An item represents one object, so an object replaced by an equal one is new content
+@interface _NSCollectionViewContentBinder : _NSKVOBinder
+@end
+
+@implementation _NSCollectionViewContentBinder
+- (BOOL) isCurrentValue: (id) currentValue equalTo: (id) value {
+    if (![currentValue isKindOfClass: [NSArray class]] || ![value isKindOfClass: [NSArray class]])
+        return [super isCurrentValue: currentValue equalTo: value];
+    NSUInteger count = [value count];
+    if ([currentValue count] != count)
+        return NO;
+    for (NSUInteger i = 0; i < count; i++)
+        if ([currentValue objectAtIndex: i] != [value objectAtIndex: i])
+            return NO;
+    return YES;
+}
+@end
+
 static char kCVSuppStateKey;
 static char kCVSuppViewTokenKey;
 
@@ -279,6 +300,12 @@ static NSInteger compareZIndex(id first, id second, void *context)
 }
 
 @implementation NSCollectionView
+
++ (Class) _binderClassForBinding: (id) binding {
+    if ([binding isEqual: @"content"])
+        return [_NSCollectionViewContentBinder class];
+    return [super _binderClassForBinding: binding];
+}
 
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
@@ -498,9 +525,21 @@ static NSInteger compareZIndex(id first, id second, void *context)
     [self _invalidateContentLayout];
 }
 
-// A binding to an array controller may set the same array again after changing it, so every call is new content
+// The controller a binding reads from: what its key path leads to before the last key
+- (NSController *) _controllerForBinding: (NSString *) binding {
+    NSDictionary *info = [self infoForBinding: binding];
+    id object = [info objectForKey: NSObservedObjectKey];
+    NSString *path = [info objectForKey: NSObservedKeyPathKey];
+    NSRange dot = [path rangeOfString: @"." options: NSBackwardsSearch];
+    if (object != nil && dot.location != NSNotFound)
+        object = [object valueForKeyPath: [path substringToIndex: dot.location]];
+    return [object isKindOfClass: [NSController class]] ? object : nil;
+}
+
+// A copy: an array controller changes its arranged objects in place, and its binding sets the content only when what
+// the view holds differs from them
 - (void) setContent: (NSArray *) value {
-    value = [value retain];
+    value = value != nil ? [[NSArray alloc] initWithArray: value] : nil;
     [_content release];
     _content = value;
     if (_dataSource != nil)
@@ -510,7 +549,14 @@ static NSInteger compareZIndex(id first, id second, void *context)
     for (NSIndexPath *path in _selectionIndexPaths)
         if (path.section == 0 && (NSUInteger) path.item < [_content count])
             [selection addObject: path];
-    if ([selection count] != [_selectionIndexPaths count])
+    if ([selection count] == [_selectionIndexPaths count])
+        return;
+    // A controller that both come from brings its own selection next: writing the trimmed one back would replace it.
+    // Any other object learns of the trim.
+    id controller = [self _controllerForBinding: @"content"];
+    if (controller != nil && controller == [self _controllerForBinding: @"selectionIndexes"])
+        [self _setSelection: selection];
+    else
         [self setSelectionIndexPaths: selection];
 }
 
@@ -565,7 +611,9 @@ static NSInteger compareZIndex(id first, id second, void *context)
 
 - (void) setSelectionIndexes: (NSIndexSet *) value {
     NSMutableSet *paths = [NSMutableSet set];
-    for (NSUInteger index = [value firstIndex]; index != NSNotFound; index = [value indexGreaterThanIndex: index])
+    // A binding may set nil, which answers 0 to -firstIndex
+    for (NSUInteger index = value != nil ? [value firstIndex] : NSNotFound; index != NSNotFound;
+         index = [value indexGreaterThanIndex: index])
         [paths addObject: [NSIndexPath indexPathForItem: index inSection: 0]];
     [self setSelectionIndexPaths: paths];
 }
