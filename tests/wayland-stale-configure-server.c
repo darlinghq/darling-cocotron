@@ -9,7 +9,10 @@
 //    configures the toplevel 126 wide, a window 114 wide: the answer to that older state, before it has seen anything of the
 //    new size;
 //  - when it receives a buffer 462 pixels wide (a window 450 wide) it answers it at once with a configure for a window 320x250,
-//    before it sends the frame callback of the buffer: the size is not one it shows.
+//    before it sends the frame callback of the buffer: the size is not one it shows;
+//  - when the client sets the size limits while its last buffer is 342 pixels wide (a window 330 wide) it configures the
+//    toplevel at that size. The client is free to commit then, so it receives the configure after it has committed its next
+//    size, which the compositor had not seen.
 // It prints "BUFFER <width> <height>" for every buffer the client commits. Usage: wayland-stale-configure-server <socket name>
 // Build: cc wayland-stale-configure-server.c xdg-shell-server.c -lwayland-server (xdg-shell-server-protocol.h and
 // xdg-shell-server.c come from wayland-scanner server-header and private-code on xdg-shell.xml)
@@ -132,6 +135,10 @@ static void toplevel_size(struct wl_client *c, struct wl_resource *r, int32_t w,
     if (toplevel != NULL && last_width == 92 && held_back) {
         configure(126, last_height);
         wl_event_source_timer_update(release_timer, 100);
+    } else if (toplevel != NULL && last_width == 342) {
+        configure(last_width, last_height);
+        printf("STALE %d %d\n", last_width, last_height);
+        fflush(stdout);
     }
 }
 static void toplevel_fullscreen(struct wl_client *c, struct wl_resource *r, struct wl_resource *output) {}
