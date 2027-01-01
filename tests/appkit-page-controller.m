@@ -39,7 +39,9 @@ static void expectCalls(NSString *wanted, const char *message) {
 @end
 
 // Answers every value a control could be asked for with the same number.
-@interface Sender : NSObject
+@interface Sender : NSObject {
+    NSInteger _value;
+}
 @property NSInteger value;
 @end
 
@@ -167,7 +169,9 @@ static void testSelectionAndHistory(void) {
 }
 
 // Makes a controller per identifier: the object's first letter.
-@interface IdentifierDelegate : NSObject <NSPageControllerDelegate>
+@interface IdentifierDelegate : NSObject <NSPageControllerDelegate> {
+    NSInteger _made;
+}
 @property NSInteger made;
 @end
 
@@ -184,7 +188,9 @@ static void testSelectionAndHistory(void) {
 }
 @end
 
-@interface PreparingDelegate : IdentifierDelegate
+@interface PreparingDelegate : IdentifierDelegate {
+    id _prepared;
+}
 @property(retain) id prepared;
 @end
 
@@ -257,7 +263,10 @@ static void testViewSetLateAndReentrancy(void) {
 }
 
 // Selects the target, once, when its view has loaded or is about to disappear.
-@interface JumpyController : NSViewController
+@interface JumpyController : NSViewController {
+    NSPageController *_pages;
+    NSInteger _target;
+}
 @property(assign) NSPageController *pages;
 @property NSInteger target;
 @end
@@ -283,7 +292,9 @@ static void testViewSetLateAndReentrancy(void) {
 @end
 
 // Makes a JumpyController for "a", armed from the start only if asked to.
-@interface JumpyDelegate : IdentifierDelegate
+@interface JumpyDelegate : IdentifierDelegate {
+    BOOL _armed;
+}
 @property BOOL armed;
 @end
 
