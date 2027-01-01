@@ -714,12 +714,12 @@ static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
 
 // Observers of a view's effectiveAppearance are told when the appearance of its window changes, except where a view has an
 // appearance of its own.
-static void propagateAppearanceChangeToView(NSView *view) {
+void propagateAppearanceChangeToView(NSView *view) {
     if (view == nil || [view appearance] != nil)
         return;
     [view viewDidChangeEffectiveAppearance];
     [view setNeedsDisplay: YES];
-    for (NSView *subview in [view subviews])
+    for (NSView *subview in [[[view subviews] copy] autorelease])
         propagateAppearanceChangeToView(subview);
 }
 

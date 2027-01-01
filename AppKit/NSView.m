@@ -351,7 +351,24 @@ NS_EXTRA_SYNTHESIZE_COPY(NSView, identifier, _identifier, NSUserInterfaceItemIde
     NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints = flag;
     layoutInputsChanged(self);
 }
-NS_EXTRA_SYNTHESIZE_RETAIN(NSView, appearance, _appearance, NSAppearance *, appearance, setAppearance:)
+
+- (NSAppearance *) appearance {
+    return NS_EXTRA(NSView, self)->_appearance;
+}
+
+- (void) setAppearance: (NSAppearance *) appearance {
+    NSAppearance *previous = NS_EXTRA(NSView, self)->_appearance;
+    if (appearance == previous)
+        return;
+    NS_EXTRA(NSView, self)->_appearance = [appearance retain];
+    [previous release];
+    // Not through the helper for this view: it skips a view with an appearance of its own.
+    [self viewDidChangeEffectiveAppearance];
+    [self setNeedsDisplay: YES];
+    for (NSView *subview in [[[self subviews] copy] autorelease])
+        propagateAppearanceChangeToView(subview);
+}
+
 // Until the application sets it, the property is YES for programs linked
 // against SDK 10.15 or later and NO for older ones (the NSView.h documentation
 // of the NSOpenGLSurfaceResolution category). A program's SDK version is what
@@ -1047,6 +1064,7 @@ static void setDecodedNextKeyView(NSView *self, NSView *next) {
     NS_EXTRA(NSView, self)->_writingToolsCoordinator = nil;
     [coordinator release];
 
+    [NS_EXTRA(NSView, self)->_appearance release];
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
 }
