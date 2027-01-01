@@ -576,8 +576,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) selectText: sender {
     [self _selectTextWithRange: NSMakeRange(0, [[self stringValue] length])];
-    // A formatter can show a longer text in the editor than the string value
-    [[self currentEditor] selectAll: nil];
 }
 
 - (void) setPreviousText: text {
@@ -675,6 +673,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [[self retain] autorelease];
     NSWindow *window = [[[self window] retain] autorelease];
     BOOL wasVisible = [window isVisible];
+    // A secure field is edited in a view of its own, and is left as it was after Return
+    BOOL sharedEditor = movement == NSReturnTextMovement && [note object] == [window fieldEditor: NO forObject: self];
 
     [super textDidEndEditing: note];
 
@@ -695,7 +695,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // first responder unless the action or the button moved the focus or closed the window, and a field in a table
     // ends its editing there.
     // A value the formatter rejected gets no editor: its field would refuse to give up the focus again
-    if (movement == NSReturnTextMovement && [[self window] firstResponder] == self &&
+    if (sharedEditor && [[self window] firstResponder] == self &&
         [[self selectedCell] hasValidObjectValue] && (!wasVisible || [window isVisible]) && ![self _isInTableView])
         [self selectText: nil];
 

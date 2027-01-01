@@ -4014,15 +4014,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) endEditingFor: (id) object {
-    NSText *fieldEditor = NS_EXTRA(NSWindow, self)->_currentFieldEditor;
-    NSText *editor = fieldEditor;
-    // A secure field is edited in a view of its own, not in the window's field editor
-    NSText *own = [object isKindOfClass: [NSControl class]] ? [(NSControl *) object currentEditor] : nil;
-    if (own != nil && (NSResponder *) own == [self _currentFirstResponder])
-        editor = own;
-
-    if (editor) {
-        [editor retain];
+    if (NS_EXTRA(NSWindow, self)->_currentFieldEditor) {
+        NSTextView *editor = [NS_EXTRA(NSWindow, self)->_currentFieldEditor retain];
         BOOL wasFirstResponder = ((NSResponder *) editor == [self _currentFirstResponder]);
         BOOL notify = wasFirstResponder && (NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth == 0);
         if (notify) {
@@ -4040,7 +4033,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         if ([clipView isKindOfClass: [NSClipView class]] && ![[clipView superview] isKindOfClass: [NSScrollView class]])
             [clipView removeFromSuperview];
         [editor setString: @""];
-        if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == fieldEditor) {
+        if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor) {
             NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
         }
         [editor release];
