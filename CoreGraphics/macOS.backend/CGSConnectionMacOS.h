@@ -83,6 +83,9 @@ extern void CGSMacOSLogStatus(const char *call, int32_t status);
 - (void) orderWindowID: (CGSWindowID) windowID mode: (CGSWindowOrderingMode) mode relativeTo: (CGSWindowID) relativeID;
 // Posts a mouse event of a window into the event stream.
 - (void) postMouseAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window;
+// Posts a scroll wheel or a key event of a window into the event stream.
+- (void) postScrollAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window;
+- (void) postKeyAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window;
 // Drains the queue of the connection: a provider that is gone is found by the call, and what the queue holds is
 // dispatched.
 - (void) pingProvider;

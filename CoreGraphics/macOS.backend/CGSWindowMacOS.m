@@ -45,6 +45,8 @@
 - (void) retryFired;
 - (void) armRetryTimer: (NSNumber *) milliseconds;
 - (void) cancelRetryTimer;
+- (void) postAction: (const cgs_action *) action;
+- (void) releaseHeldKeys;
 @end
 
 static uint32_t sLoggedWindowEventTypes;
@@ -477,12 +479,31 @@ static int windowEvent(const dh_event *event, void *context) {
     [self release];
 }
 
+// Every key still down is released when the window is lost, so that nothing stays pressed for AppKit.
+- (void) releaseHeldKeys {
+    cgs_action ups[CGS_KEY_CODE_MAX + 1];
+    unsigned count = cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX + 1);
+    for (unsigned i = 0; i < count; i++)
+        [self postAction: &ups[i]];
+}
+
 - (void) hostEvent: (const dh_event *) event {
     cgs_action action;
     cgs_event_decode(&_ev, event, &action);
+    [self postAction: &action];
+}
+
+- (void) postAction: (const cgs_action *) actionPtr {
+    cgs_action action = *actionPtr;
     switch (action.kind) {
     case CGS_ACTION_MOUSE:
         [[self macConnection] postMouseAction: &action forWindow: self];
+        break;
+    case CGS_ACTION_SCROLL:
+        [[self macConnection] postScrollAction: &action forWindow: self];
+        break;
+    case CGS_ACTION_KEY:
+        [[self macConnection] postKeyAction: &action forWindow: self];
         break;
     case CGS_ACTION_CLOSE: {
         CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
@@ -518,6 +539,7 @@ static int windowEvent(const dh_event *event, void *context) {
     if (_lostClosePosted)
         return;
     _lostClosePosted = YES;
+    [self releaseHeldKeys];
     [self releaseHeldButtons];
     CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
     [self postToplevelEvent: &close];
