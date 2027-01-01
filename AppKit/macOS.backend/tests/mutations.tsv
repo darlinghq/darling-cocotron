@@ -89,3 +89,7 @@ show-flush-never	MacOSGeometry.c	return has_backing && mab_damage_pending(damage
 show-flush-no-backing	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return mab_damage_pending(damage);
 show-flush-no-damage	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return has_backing;
 show-flush-full-only	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return has_backing && damage->full;
+order-show-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
+order-above-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];
+order-below-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];
+order-flush-before-order	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [self flushAfterShowing];\n    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];

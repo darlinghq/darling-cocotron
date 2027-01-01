@@ -22,7 +22,7 @@ for name, edits in groups.items():
         continue
     with tempfile.TemporaryDirectory() as tmp:
         for f in os.listdir(src):
-            if f.endswith((".c", ".h")):
+            if f.endswith((".c", ".h", ".m")):
                 shutil.copy(os.path.join(src, f), tmp)
         missing = False
         for fname, search, replace in edits:
