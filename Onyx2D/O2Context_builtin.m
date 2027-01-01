@@ -764,7 +764,8 @@ ONYX2D_STATIC O2Paint *createPatternPaint(O2Context_builtin *self, O2ColorRef co
     O2PatternRef pattern = O2ColorGetPattern(color);
     O2ColorSpaceRef baseSpace = O2ColorSpaceGetBaseColorSpace(O2ColorGetColorSpace(color));
 
-    // No pattern, or a coloured one in a pattern space with a base space: macOS 26.7.3 paints nothing
+    // QUIRK: a coloured pattern in a pattern space with a base space paints nothing. Not documented. Evidence:
+    // black-box observation on macOS 26.7.3 (tier 2). Test: tests/coregraphics-pattern-drawing.c
     if (pattern == nil || (O2PatternIsColored(pattern) && baseSpace != NULL))
         return createEmptyPaint();
 
@@ -825,6 +826,9 @@ ONYX2D_STATIC O2Paint *createPatternPaint(O2Context_builtin *self, O2ColorRef co
 
     O2ContextConcatCTM(context,
                        O2AffineTransformMakeScale(size.width / tile.size.width, size.height / tile.size.height));
+    // QUIRK: what the callback draws outside the cell bounds is kept, although Apple's programming guide says cells
+    // are clipped to them. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/coregraphics-pattern-drawing.c ("drawing outside small bounds is kept")
     O2ContextConcatCTM(context, O2AffineTransformMakeTranslation(-tile.origin.x, -tile.origin.y));
 
     if (!O2PatternIsColored(pattern) && baseSpace != NULL) {
