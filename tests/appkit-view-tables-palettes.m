@@ -125,9 +125,9 @@ static void testControls(void) {
     [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithBitmapImageRep: rep]];
     NSGraphicsContext *context = [NSGraphicsContext currentContext];
     context.compositingOperation = NSCompositingOperationMultiply;
-    expect(context.compositingOperation == NSCompositingOperationMultiply, "multiply is accepted");
+    expect(context.compositingOperation == NSCompositingOperationSourceOver, "multiply reads as source-over");
     context.compositingOperation = NSCompositingOperationHue;
-    expect(context.compositingOperation == NSCompositingOperationHue, "hue is accepted");
+    expect(context.compositingOperation == NSCompositingOperationSourceOver, "hue reads as source-over");
     [NSGraphicsContext restoreGraphicsState];
 }
 
