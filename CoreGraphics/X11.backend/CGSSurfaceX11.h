@@ -34,9 +34,14 @@
 	// The X11 window this surface draws on. -[_window] is the CGS window that owns us.
 	Display* _display; // Borrowed from -[_window].
 	Window _xWindow;
+	BOOL _sizeQueued; // a change of the bounds that the server may not know yet
+	CGPoint _origin; // where the surface is in the window
+	BOOL _atScreenOrigin; // the X window is there instead, as the window is hidden (see -nativeWindow)
 }
 
 -(instancetype) initWithWindow:(CGSWindow*) window surfaceID:(CGSSurfaceID) surfaceID;
+// The window is about to be shown.
+-(void) _windowWillShow;
 
 @end
 

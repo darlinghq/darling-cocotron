@@ -102,6 +102,11 @@ extern const struct wl_interface zwlr_output_head_v1_interface;
 extern const struct wl_interface zwlr_output_mode_v1_interface;
 extern const struct wl_interface zwlr_output_configuration_v1_interface;
 extern const struct wl_interface zwlr_output_configuration_head_v1_interface;
+extern const struct wl_interface kde_output_device_registry_v2_interface;
+extern const struct wl_interface kde_output_device_v2_interface;
+extern const struct wl_interface kde_output_device_mode_v2_interface;
+extern const struct wl_interface kde_output_management_v2_interface;
+extern const struct wl_interface kde_output_configuration_v2_interface;
 extern const struct wl_interface zwlr_layer_shell_v1_interface;
 extern const struct wl_interface zwlr_layer_surface_v1_interface;
 extern const struct wl_interface zwlr_foreign_toplevel_manager_v1_interface;
@@ -513,6 +518,25 @@ enum {
     WP_ICON_DESTROY = 0,
     WP_ICON_SET_NAME = 1,
     WP_ICON_ADD_BUFFER = 2,
+
+    WP_KDE_REGISTRY_STOP = 0,
+    WP_KDE_REGISTRY_EV_OUTPUT = 1,
+    WP_KDE_DEVICE_RELEASE = 0, /* version 21 */
+    WP_KDE_DEVICE_EV_GEOMETRY = 0,
+    WP_KDE_DEVICE_EV_CURRENT_MODE = 1,
+    WP_KDE_DEVICE_EV_MODE = 2,
+    WP_KDE_DEVICE_EV_DONE = 3,
+    WP_KDE_DEVICE_EV_ENABLED = 6,
+    WP_KDE_DEVICE_EV_REMOVED = 36,
+    WP_KDE_MODE_EV_SIZE = 0,
+    WP_KDE_MODE_EV_REFRESH = 1,
+    WP_KDE_MODE_EV_REMOVED = 3,
+    WP_KDE_MANAGEMENT_CREATE_CONFIGURATION = 0,
+    WP_KDE_CONFIGURATION_MODE = 1,
+    WP_KDE_CONFIGURATION_APPLY = 5,
+    WP_KDE_CONFIGURATION_DESTROY = 6,
+    WP_KDE_CONFIGURATION_EV_APPLIED = 0,
+    WP_KDE_CONFIGURATION_EV_FAILED = 1,
 
     WP_WLR_MANAGER_EV_HEAD = 0,
     WP_WLR_MANAGER_EV_DONE = 1,
