@@ -1174,6 +1174,20 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     return result;
 }
 
+// QUIRK: a fetched property takes a value, which is read back in place of what its request finds, until it would be
+// fetched anew; the documentation has it read-only. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2),
+// -setValue:forKey: and -setPrimitiveValue:forKey: of NSManagedObject and of a subclass.
+// Test: tests/coredata-fetched-property.m
+- (void) _keepFetchedValue: (id) value forKey: (NSString *) key {
+    if (value == nil) {
+        [_state->fetched removeObjectForKey: key];
+        return;
+    }
+    if (_state->fetched == nil)
+        _state->fetched = [[NSMutableDictionary alloc] init];
+    [_state->fetched setObject: value forKey: key];
+}
+
 // The stored value of a modeled property, as key-value coding and the generated accessors reach it.
 - (id) _valueForProperty: (NSPropertyDescription *) property {
     NSString *propertyName = [property name];
@@ -1604,6 +1618,13 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
 - (void) setValue: value forKey: (NSString *) key {
     NSPropertyDescription *property = [[self entity] _propertyForKey: key];
 
+    if ([property isKindOfClass: [NSFetchedPropertyDescription class]] &&
+        [[self entity] _classSetterKeyForProperty: property ofClass: [self class]] == nil) {
+        [self willChangeValueForKey: key];
+        [self _keepFetchedValue: value forKey: [property name]];
+        [self didChangeValueForKey: key];
+        return;
+    }
     if (![property isKindOfClass: [NSAttributeDescription class]] &&
         ![property isKindOfClass: [NSRelationshipDescription class]]) {
         [super setValue: value forKey: key];
@@ -1746,9 +1767,8 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
 - (void) setPrimitiveValue: value forKey: (NSString *) key {
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
-    // read-only, as it is through -setValue:forKey:
     if ([[[self entity] _propertyNamed: key] isKindOfClass: [NSFetchedPropertyDescription class]]) {
-        [self setValue: value forUndefinedKey: key];
+        [self _keepFetchedValue: value forKey: key];
         return;
     }
     // also for nil: the pair around it takes the object out of the inverse

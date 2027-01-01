@@ -7,7 +7,7 @@
 // The value is an array, fetched at the first use and kept until the object is refreshed or turned into a fault;
 // $FETCH_SOURCE is the object and $FETCHED_PROPERTY the description.
 // Not settled by the documentation, and checked here as Darling does it: primitiveValueForKey: gives the same
-// value, setting raises NSUndefinedKeyException, an object without a context gives nil, and a failed fetch gives
+// value, an object without a context gives nil, and a failed fetch gives
 // nil and is tried again.
 // Prints PASS when everything holds; the exit code says whether something failed.
 
@@ -131,16 +131,19 @@ static BOOL titles(id books, NSString *expected) {
             && [[[books valueForKey: @"title"] componentsJoinedByString: @","] isEqual: expected];
 }
 
-static BOOL refused(NSManagedObject *object, BOOL primitive) {
+// Whether a written value is taken and read back, as on Mac OS X 10.14.4.
+static BOOL written(NSManagedObject *object, BOOL primitive) {
+    NSArray *value = [NSArray arrayWithObject: @"written"];
+
     @try {
         if (primitive)
-            [object setPrimitiveValue: [NSArray array] forKey: @"books"];
+            [object setPrimitiveValue: value forKey: @"books"];
         else
-            [object setValue: [NSArray array] forKey: @"books"];
+            [object setValue: value forKey: @"books"];
     } @catch (NSException *exception) {
-        return [[exception name] isEqual: NSUndefinedKeyException];
+        return NO;
     }
-    return NO;
+    return [[object valueForKey: @"books"] isEqual: value];
 }
 
 static void checkValues(void) {
@@ -176,9 +179,12 @@ static void checkValues(void) {
     expect([ada valueForKey: @"books"] == books && titles(books, @"engines,notes"), "the result is kept");
     expect(fetches == before, "kept results are not fetched again");
 
-    expect(refused(ada, NO), "setValue:forKey: is refused");
-    expect(refused(ada, YES), "setPrimitiveValue:forKey: is refused");
+    expect(written(ada, NO), "setValue:forKey: is taken");
+    expect(written(ada, YES), "setPrimitiveValue:forKey: is taken");
     expect([[ada changedValues] objectForKey: @"books"] == nil, "no changed value");
+    [context refreshObject: ada mergeChanges: YES];
+    books = [ada valueForKey: @"books"];
+    expect(titles(books, @"engines,notes"), "a refresh drops the written value");
 
     before = fetches;
     expect([context save: NULL], "save");
