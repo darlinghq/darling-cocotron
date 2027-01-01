@@ -602,6 +602,26 @@ typedef enum {
     [self _settingsChanged];
 }
 
+// For full screen mode (NSViewFullScreen.m): `view` takes the place of `old`, keeping its settings.
+- (void) _replaceArrangedView: (NSView *) old withView: (NSView *) view {
+    NSStackViewEntry *entry = [self _entryForView: old];
+
+    if (entry != nil) {
+        if (entry->tamicSetByStack)
+            [old setTranslatesAutoresizingMaskIntoConstraints: YES];
+        entry->tamicSetByStack = NO;
+        [old removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
+        [view addObserver: self forKeyPath: @"hidden" options: 0 context: HiddenContext];
+        [view retain];
+        [entry->view release];
+        entry->view = view;
+    }
+    _changingViews = YES;
+    [self replaceSubview: old with: view];
+    _changingViews = NO;
+    [self _settingsChanged];
+}
+
 // Cocotron's removeFromSuperview reports to the superview here, not through
 // willRemoveSubview:.
 - (void) _removeViewWithoutDisplay: (NSView *) view {
@@ -1287,6 +1307,10 @@ typedef struct {
 
 static const char arrangementConstraintsKey;
 static const char constraintModeKey;
+
+- (NSArray *) _arrangementConstraints {
+    return objc_getAssociatedObject(self, &arrangementConstraintsKey);
+}
 
 // When an arranged view takes part in Auto Layout (it has constraints of its
 // own, or the client turned its autoresizing translation off), the stack view

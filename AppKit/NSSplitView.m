@@ -829,6 +829,10 @@ static BOOL constraintNames(NSLayoutConstraint *constraint, NSView *view) {
     return NO;
 }
 
+- (NSArray *) _arrangementConstraints {
+    return objc_getAssociatedObject(self, &arrangedConstraintsKey);
+}
+
 // A split view takes part in Auto Layout as a sized item when it translates its autoresizing mask (the constraints
 // that come from its frame), is the content view of its window, or appears in a constraint of its own or of any
 // ancestor. The constraints the split view created for its subviews are removed before this is asked.

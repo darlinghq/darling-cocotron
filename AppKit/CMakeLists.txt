@@ -276,6 +276,7 @@ set(AppKit_sources
 	NSControlAuxiliary.m
 	NSViewController.m
 	NSViewControllerPresentation.m
+	NSViewFullScreen.m
 
 	NSKillRing.m
 	NSTextView.subproj/NSTextView.m
