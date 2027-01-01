@@ -39,9 +39,12 @@ static NSArray *DeferredModes(void) {
     case kCGSToplevelEventFrameChanged:
         [self hostChangedFrame: event->rect];
         break;
+    case kCGSToplevelEventFocusGained:
+    case kCGSToplevelEventFocusLost:
+        [self hostChangedFocus: event->kind == kCGSToplevelEventFocusGained];
+        break;
     default:
-        // The focus is not reported at G3 (a borderless window gets its click without being key), and the host
-        // sends nothing else a window of this kind shows.
+        // The host sends nothing else a window of this kind shows.
         break;
     }
 }
@@ -61,6 +64,27 @@ static NSArray *DeferredModes(void) {
                  argument: self
                     order: 0
                     modes: DeferredModes()];
+}
+
+// The host's keyboard focus reaches the NSWindow one pass after the drain, as the last state of a burst: a window that
+// is key gets the keys, which AppKit sends to the key window. The NSWindow decides whether it can become key.
+- (void) hostChangedFocus: (BOOL) focused {
+    _keyFocus = focused;
+    if (_focusReportPending)
+        return;
+    _focusReportPending = YES;
+    [self performDeferred: @selector(focusReportDeferred)];
+}
+
+- (void) focusReportDeferred {
+    _focusReportPending = NO;
+    if (_invalidated || _delegate == nil || _keyFocus == _focusReported)
+        return;
+    _focusReported = _keyFocus;
+    if (_keyFocus)
+        [_delegate platformWindowActivated: self displayIfNeeded: YES];
+    else
+        [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
 }
 
 // A new scale is acted on one pass after the drain, so that a burst of events makes one new backing.
