@@ -4,7 +4,8 @@
 // plain view holds its old place until exit, so that the parent keeps the position and resizes it.
 // NSWindowStyleMaskFullScreen has the window system, a tiling compositor included, put the window in full screen, and
 // the view follows whatever size it gets. Wayland chooses the output itself. NSFullScreenModeSetting (a display mode)
-// is not honoured. GUESS, not checked on macOS: a second enter answers NO and a nil screen stands for the view's screen.
+// and NSFullScreenModeAllScreens (other screens are left as they are) are not honoured. GUESS, not checked on macOS: a
+// second enter answers NO and a nil screen stands for the view's screen.
 // Test: tests/appkit-view-full-screen-mode.m
 
 #import <AppKit/NSApplication.h>
@@ -22,6 +23,10 @@
 #import <objc/runtime.h>
 
 static char fullScreenKey;
+
+// Views in full screen that set presentation options, and the options from before the first of them.
+static NSUInteger optionsHolders;
+static NSApplicationPresentationOptions optionsBefore;
 
 // NSStackView.m and NSSplitView.m
 @interface NSView (NSViewFullScreenArrangement)
@@ -132,6 +137,7 @@ static void takePlace(NSView *view, NSView *old) {
     NSRect _frame;
     NSAutoresizingMaskOptions _mask;
     BOOL _translates;
+    BOOL _setsOptions;
     // Each entry is a constraint and the views it relates, retained until it can be activated again.
     NSMutableArray *_constraints;
     // An exit asked for while the view is on its way in is done once it has arrived.
@@ -301,6 +307,9 @@ static NSView *rootOfView(NSView *view) {
     _finished = YES;
     [[self retain] autorelease];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    // Views may leave in another order than they came: only the last one restores.
+    if (_setsOptions && --optionsHolders == 0)
+        [NSApp setPresentationOptions: optionsBefore];
     @try {
         BOOL here = [_view superview] == _container;
         [self putViewBack];
@@ -367,7 +376,20 @@ BOOL NSViewEnterFullScreen(NSView *view, NSScreen *screen, NSDictionary *options
     if (screen == nil)
         return NO;
 
+    // First, as an invalid combination raises.
+    NSNumber *wanted = [options objectForKey: NSFullScreenModeApplicationPresentationOptions];
+    if (wanted != nil) {
+        NSApplicationPresentationOptions before = [NSApp presentationOptions];
+        [NSApp setPresentationOptions: [wanted unsignedIntegerValue]];
+        if (optionsHolders++ == 0)
+            optionsBefore = before;
+    }
+
     state = [[[_NSViewFullScreenState alloc] initWithView: view screen: screen] autorelease];
+    state->_setsOptions = wanted != nil;
+    NSNumber *level = [options objectForKey: NSFullScreenModeWindowLevel];
+    if (level != nil)
+        [state->_window setLevel: [level integerValue]];
     objc_setAssociatedObject(view, &fullScreenKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[NSNotificationCenter defaultCenter] addObserver: state
                                              selector: @selector(screensChanged:)
