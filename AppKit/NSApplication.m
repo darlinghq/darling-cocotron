@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGlobalMenu+Private.h>
 #import <AppKit/NSDockTile.h>
+#import <AppKit/NSDocument.h>
 #import <AppKit/NSDocumentController.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSImage.h>
@@ -168,8 +169,26 @@ const NSAppKitVersion NSAppKitVersionNumber = 1504; // macOS 10.12
 
 NSApplication *NSApp = nil;
 
+// Preview imports this variable. Measured on macOS 26.7.3: nil before +sharedApplication, an NSRecursiveLock
+// afterwards (cristim/darling Actions run 53083045395). AppKit itself does not use the lock.
+NSRecursiveLock *_NSAppKitGlobalLock = nil;
+
 @interface NSDocumentController (forward)
 - (void) _updateRecentDocumentsMenu;
+- (void) _forgetAnswers;
+- (void) _abandonReviews;
+- (BOOL) _hasUnansweredChanges;
+- (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info;
+@end
+
+@interface NSApplication (Termination)
+- (BOOL) _hasSheetOrModalSession;
+- (BOOL) _waitForTerminateReply;
+- (void) _finishTermination;
+- (void) _cancelTermination;
+- (void) _documentController: (NSDocumentController *) docController
+            didReviewChanges: (BOOL) didReviewAll
+                 contextInfo: (void *) info;
 @end
 
 @interface NSMenu (private)
@@ -619,6 +638,8 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    if (_NSAppKitGlobalLock == nil)
+        _NSAppKitGlobalLock = [[NSRecursiveLock alloc] init];
     // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
     // sent before this process listens is lost.
     observeProcessCommands(self);
@@ -3410,49 +3431,170 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     _running = NO;
 }
 
+// -applicationShouldTerminate: or a NSTerminateLater reply is outstanding, and what the reply said.
+static BOOL terminateReplyPending, terminateReply;
+// How many calls of a termination are on the stack, and which termination is the current one.
+static NSUInteger terminateDepth, terminateAttempt;
+
 - (void) terminate: sender {
+    NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+
+    if (NS_EXTRA(NSApplication, self)->_terminateInProgress) {
+        // The first request is still being answered. With nothing of it running or on screen its answer may
+        // never come (an exception, a callback that is not made), so it is given up and asked anew.
+        if (terminateDepth > 0 || [self _hasSheetOrModalSession])
+            return;
+        [controller _abandonReviews];
+    }
     NS_EXTRA(NSApplication, self)->_terminateInProgress = YES;
+    terminateReplyPending = NO;
+    terminateAttempt++;
+    [controller _forgetAnswers];
     // The windows are saved before the documents close them.
     NS_DURING [self _saveRestorableStateForTermination];
     NS_HANDLER [self reportException: localException];
     NS_ENDHANDLER
 
-    [[NSDocumentController sharedDocumentController]
-            closeAllDocumentsWithDelegate: self
-                      didCloseAllSelector: @selector
-                      (_documentController:didCloseAll:contextInfo:)
-                              contextInfo: NULL];
+    terminateDepth++;
+    NS_DURING
+    [controller reviewUnsavedDocumentsWithAlertTitle: nil
+                                         cancellable: YES
+                                            delegate: self
+                                didReviewAllSelector: @selector(_documentController:didReviewAll:contextInfo:)
+                                         contextInfo: (void *) terminateAttempt];
+    NS_HANDLER
+    terminateDepth--;
+    [self _cancelTermination];
+    [localException raise];
+    NS_ENDHANDLER
+    terminateDepth--;
+}
+
+- (BOOL) _hasSheetOrModalSession {
+    if ([self modalWindow] != nil)
+        return YES;
+    for (NSWindow *window in _windows) {
+        // A window closed by code can keep a sheet that nobody will ever answer.
+        if (([window isVisible] || [window isMiniaturized]) && [window attachedSheet] != nil)
+            return YES;
+    }
+    return NO;
+}
+
+- (void) _cancelTermination {
+    terminateReplyPending = NO;
+    NS_EXTRA(NSApplication, self)->_terminateInProgress = NO;
+    // They hold the documents, closed ones too.
+    [[NSDocumentController sharedDocumentController] _forgetAnswers];
+}
+
+// NSTerminateLater: the application runs in the modal panel mode until it replies.
+- (BOOL) _waitForTerminateReply {
+    while (terminateReplyPending) {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+
+        NS_DURING
+        NSEvent *event = [self nextEventMatchingMask: NSAnyEventMask
+                                           untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
+                                              inMode: NSModalPanelRunLoopMode
+                                             dequeue: YES];
+
+        if (event != nil)
+            [self sendEvent: event];
+        NS_HANDLER [self reportException: localException];
+        NS_ENDHANDLER
+        [pool release];
+    }
+    return terminateReply;
 }
 
 - (void) _documentController: (NSDocumentController *) docController
-                 didCloseAll: (BOOL) didCloseAll
+                didReviewAll: (BOOL) didReviewAll
                  contextInfo: (void *) info
 {
     // callback method for terminate:
-    if (!didCloseAll)
-        NS_EXTRA(NSApplication, self)->_terminateInProgress = NO;
-    if (didCloseAll) {
-        if ([_delegate
-                    respondsToSelector: @selector(applicationShouldTerminate:)])
-            [self replyToApplicationShouldTerminate:
-                            [_delegate applicationShouldTerminate: self] ==
-                            NSTerminateNow];
+    if (info != (void *) terminateAttempt || !NS_EXTRA(NSApplication, self)->_terminateInProgress)
+        return;
+
+    BOOL quit = didReviewAll;
+
+    terminateDepth++;
+    NS_DURING
+    if (quit && [_delegate respondsToSelector: @selector(applicationShouldTerminate:)]) {
+        terminateReplyPending = YES;
+        NSApplicationTerminateReply answer = [_delegate applicationShouldTerminate: self];
+
+        if (answer == NSTerminateLater)
+            quit = [self _waitForTerminateReply];
         else
-            [self replyToApplicationShouldTerminate: YES];
+            quit = answer == NSTerminateNow;
+        terminateReplyPending = NO;
     }
+
+    if (quit)
+        [self _finishTermination];
+    else
+        [self _cancelTermination];
+    NS_HANDLER
+    terminateDepth--;
+    [self _cancelTermination];
+    [localException raise];
+    NS_ENDHANDLER
+    terminateDepth--;
+}
+
+- (void) _finishTermination {
+    NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+
+    // Opened or changed since its answer, by the user, the delegate or anything else: asked again.
+    if ([controller _hasUnansweredChanges])
+        [controller _reviewChangesWithDelegate: self
+                          didReviewAllSelector: @selector(_documentController:didReviewChanges:contextInfo:)
+                                   contextInfo: (void *) terminateAttempt];
+    else
+        [self _documentController: controller didReviewChanges: YES contextInfo: (void *) terminateAttempt];
+}
+
+- (void) _documentController: (NSDocumentController *) docController
+            didReviewChanges: (BOOL) didReviewAll
+                 contextInfo: (void *) info
+{
+    if (info != (void *) terminateAttempt || !NS_EXTRA(NSApplication, self)->_terminateInProgress)
+        return;
+    if (!didReviewAll) {
+        [self _cancelTermination];
+        return;
+    }
+
+    terminateDepth++;
+    NS_DURING
+    // Quitting is certain, so the documents close.
+    for (NSDocument *document in [[[docController documents] copy] autorelease])
+        [document close];
+    // The process is really exiting now, so the next launch must not treat it as a crash.
+    [self _removeWindowSessionMarker];
+    [[NSNotificationCenter defaultCenter]
+            postNotificationName: NSApplicationWillTerminateNotification
+                          object: self];
+    exit(0);
+    NS_HANDLER
+    terminateDepth--;
+    [self _cancelTermination];
+    [localException raise];
+    NS_ENDHANDLER
 }
 
 - (void) replyToApplicationShouldTerminate: (BOOL) terminate {
-    // A cancelled termination ends here, and the application runs on.
-    NS_EXTRA(NSApplication, self)->_terminateInProgress = NO;
-    if (terminate == YES) {
-        // The process is really exiting now, so the next launch must not treat it as a crash.
-        [self _removeWindowSessionMarker];
-        [[NSNotificationCenter defaultCenter]
-                postNotificationName: NSApplicationWillTerminateNotification
-                              object: self];
-
-        exit(0);
+    if (terminateReplyPending) {
+        // The reply is in place before the wait, maybe on another thread, sees that it is.
+        terminateReply = terminate;
+        terminateReplyPending = NO;
+    } else if (terminate && !NS_EXTRA(NSApplication, self)->_terminateInProgress) {
+        // Not asked for: still not a way past unsaved changes.
+        NS_EXTRA(NSApplication, self)->_terminateInProgress = YES;
+        terminateAttempt++;
+        [[NSDocumentController sharedDocumentController] _forgetAnswers];
+        [self _finishTermination];
     }
 }
 
@@ -3461,6 +3603,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) arrangeInFront: sender {
+    if ([[NSScreen screens] count] == 0)
+        return;
 #define CASCADE_DELTA 20 // ? isn't there a call for this?
     NSMutableArray *visibleWindows = [NSMutableArray new];
     NSRect rect = [[[NSScreen screens] objectAtIndex: 0] frame], winRect;

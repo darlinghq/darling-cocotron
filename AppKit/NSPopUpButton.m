@@ -660,8 +660,10 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInt
 // -sendAction:to:, nor by the cell's own -selectItemAtIndex:, while the same binding held by the button is. Not
 // documented. Evidence: black-box observation on macOS 26.1 (cl-probes X8, paths b, b2 and c).
 // Test: appkit-popup-button-cell-bindings (test_quirk_a_send_action_does_not_write_a_cell_held_selection_back)
-// Limitation: a real user click writing back for selection bindings held by the cell is neither implemented nor
-// observed (X7 and X8 had no click path).
+// A choice by the user is written back for either holder (see -_writeCellHeldSelectionBindings): Cocoa Bindings
+// updates the model when the user changes a value in the view, and not when code does.
+// https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CocoaBindings/Concepts/HowDoBindingsWork.html
+// https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CocoaBindings/Concepts/Troubleshooting.html
 // Test: appkit-popup-button-cell-bindings
 - (id) _popUpBinderForBinding: (NSString *) name {
     id binder = [self _binderForBinding: name];
@@ -707,14 +709,70 @@ static NSString *popUpItemTitle(id value) {
 // at once (so the one bound last wins until then). Not documented. Evidence: black-box observation on macOS
 // 26.7.3 and 10.14.4 (tier 2), four disagreeing bindings made in two opposite orders and then a content change.
 // Test: appkit-popup-button-content-bindings (test_quirk_first_bound_selection_wins_on_content_change)
+// QUIRK: where the button and the cell both hold that binding, a change of the content the cell holds applies the
+// cell's, else the button's. Not documented. Evidence: black-box observation on macOS 26 (x86_64, hosted run
+// 53096173495): with the two bindings on two models, a content change showed the value of the side whose content
+// changed, and wrote and announced nothing.
+// Test: appkit-popup-cell-binding-no-echo
 - (void) _reapplyBoundSelection {
     for (NSString *name in NS_EXTRA(NSPopUpButton, self)->_selectionBindings) {
-        id binder = [self _popUpBinderForBinding: name];
+        id binder = NS_EXTRA(NSPopUpButton, self)->_applyingCellContent ? [_cell _binderForBinding: name] : nil;
+
+        if (binder == nil)
+            binder = [self _popUpBinderForBinding: name];
 
         if ([binder respondsToSelector: @selector(syncUp)]) {
             [binder performSelector: @selector(syncUp)];
             return;
         }
+    }
+}
+
+// The button announces its own selection keys, so the bindings it holds are written through that. The cell announces
+// none of them (key-value coding reads its selectedIndex from the instance variable, and cannot read the other
+// three): what it holds is written here, only for a choice by the user. A model that already has the value (the
+// button held the same binding and wrote it) is not written again.
+// Limitation: choosing the item that is already selected writes nothing, also when code selected it and the model
+// still has another value. What macOS does then was not observed.
+- (void) _writeCellHeldSelectionBindings {
+    NSMutableArray *binders = [NSMutableArray array];
+    NSMutableArray *values = [NSMutableArray array];
+
+    // The item made for an unmatched selection goes when another item is chosen. With bindings held by the cell
+    // only, nothing observes the selection to remove it.
+    NSMenuItem *chosen = [_cell selectedItem];
+    NSMenuItem *unmatched = NS_EXTRA(NSPopUpButton, self)->_unmatchedItem;
+
+    if (unmatched != nil && chosen != unmatched) {
+        [self _removeUnmatchedItem];
+        // The removal moves the index of an item that was added after it
+        [_cell selectItem: chosen];
+    }
+
+    // All values are read before any is written: a write can change the selection.
+    for (NSString *name in NS_EXTRA(NSPopUpButton, self)->_selectionBindings) {
+        _NSBinder *binder = [_cell _binderForBinding: name];
+
+        if (binder == nil || ![binder allowsReverseTransformation])
+            continue;
+        id value = [binder reverseTransformedObject: [self valueForKey: name]];
+
+        [binders addObject: binder];
+        [values addObject: value != nil ? value : [NSNull null]];
+    }
+    for (NSUInteger i = 0; i < [binders count]; i++) {
+        _NSBinder *binder = [binders objectAtIndex: i];
+        id value = [values objectAtIndex: i];
+
+        // An earlier write can have unbound this one
+        if ([_cell _binderForBinding: [binder binding]] != binder)
+            continue;
+        if (value == [NSNull null])
+            value = nil;
+        id current = [[binder destination] valueForKeyPath: [binder keyPath]];
+
+        if (current != value && ![current isEqual: value])
+            [binder writeValueToDestination: value];
     }
 }
 
@@ -841,6 +899,10 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
     return [self valueForKeyPath: @"itemArray.title"];
 }
 
+- (void) _setApplyingCellContent: (BOOL) flag {
+    NS_EXTRA(NSPopUpButton, self)->_applyingCellContent = flag;
+}
+
 - (void) _setContentValues: (id) values {
     [self _applyItemsFromContent: [self _popUpArrayOfBinding: @"content"]
                         values: popUpBindingArray(values)
@@ -920,6 +982,7 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 }
 
 - (void) _applySelectedObject: (id) object {
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     [self _removeUnmatchedItem];
     NSInteger index = object != nil ? [_cell indexOfItemWithRepresentedObject: object] : -1;
 
@@ -927,6 +990,7 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
         [_cell selectItemAtIndex: index];
     else
         [self _selectUnmatchedItemTitled: object != nil ? popUpItemTitle(object) : @"No Value" forObject: object];
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 - (NSInteger) _selectedTag {
@@ -934,10 +998,12 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 }
 
 - (void) _applySelectedTag: (NSInteger) tag {
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     int index = [_cell indexOfItemWithTag: tag];
 
     if (index >= 0)
         [_cell selectItemAtIndex: index];
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 - (NSUInteger) _selectedIndex {
@@ -945,7 +1011,9 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 }
 
 - (void) _applySelectedIndex: (NSUInteger) idx {
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     [self selectItemAtIndex: idx];
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 - (id) _selectedValue {
@@ -953,6 +1021,7 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 }
 
 - (void) _applySelectedValue: (id) value {
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     if (value && ![value isKindOfClass: [NSString class]]) {
         // Cocoa actually accepts non string values
         value = [NSString stringWithFormat: @"%@", value];
@@ -962,6 +1031,7 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
         [self selectItemWithTitle: value];
     else
         [self _selectUnmatchedItemTitled: value != nil ? value : @"No Value" forObject: nil];
+    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 // What a binding does to the items or the selection is not a choice made in the pop-up button: the other
@@ -981,27 +1051,19 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 }
 
 - (void) _setSelectedObject: (id) object {
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     [self _applySelectedObject: object];
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 - (void) _setSelectedTag: (NSInteger) tag {
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     [self _applySelectedTag: tag];
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 - (void) _setSelectedIndex: (NSUInteger) idx {
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     [self _applySelectedIndex: idx];
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 - (void) _setSelectedValue: (id) value {
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth++;
     [self _applySelectedValue: value];
-    NS_EXTRA(NSPopUpButton, self)->_boundChangeDepth--;
 }
 
 // A selection binding made on the button or its cell joins the order in which they were made.
@@ -1168,31 +1230,47 @@ static NSArray *popUpCellBindings(void) {
 
 // What the binder sets on its source (a key with no getter: the cell does not answer -valueForKey: for them).
 - (void) _setContent: (id) content {
-    [[self _popUpButton] _setContent: content];
+    NSPopUpButton *button = [self _popUpButton];
+
+    [button _setApplyingCellContent: YES];
+    [button _setContent: content];
+    [button _setApplyingCellContent: NO];
 }
 
 - (void) _setContentValues: (id) values {
-    [[self _popUpButton] _setContentValues: values];
+    NSPopUpButton *button = [self _popUpButton];
+
+    [button _setApplyingCellContent: YES];
+    [button _setContentValues: values];
+    [button _setApplyingCellContent: NO];
 }
 
 - (void) _setContentObjects: (id) objects {
-    [[self _popUpButton] _setContentObjects: objects];
+    NSPopUpButton *button = [self _popUpButton];
+
+    [button _setApplyingCellContent: YES];
+    [button _setContentObjects: objects];
+    [button _setApplyingCellContent: NO];
 }
 
+// Key-value observing wraps a _setSelected...: setter of the button while anything observes that key of the button, a
+// binding of the button or any other observer, so the cell's bindings apply through -_applySelected...: instead. Through
+// the setter their value would be announced as a change of the button's key, and the button's binder would write it into
+// its model.
 - (void) _setSelectedIndex: (NSUInteger) idx {
-    [[self _popUpButton] _setSelectedIndex: idx];
+    [[self _popUpButton] _applySelectedIndex: idx];
 }
 
 - (void) _setSelectedValue: (id) value {
-    [[self _popUpButton] _setSelectedValue: value];
+    [[self _popUpButton] _applySelectedValue: value];
 }
 
 - (void) _setSelectedObject: (id) object {
-    [[self _popUpButton] _setSelectedObject: object];
+    [[self _popUpButton] _applySelectedObject: object];
 }
 
 - (void) _setSelectedTag: (NSInteger) tag {
-    [[self _popUpButton] _setSelectedTag: tag];
+    [[self _popUpButton] _applySelectedTag: tag];
 }
 
 @end

@@ -633,6 +633,25 @@ static NSRect squareOf(NSRect box) {
     return NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
 }
 
+// A pocket calculator: a display over three rows of three keys.
+static void drawCalculator(NSRect box, CGFloat line) {
+    strokeBox(part(box, 0.1, 0, 0.9, 1), line);
+    [NSBezierPath fillRect: part(box, 0.24, 0.68, 0.76, 0.85)];
+    for (int row = 0; row < 3; row++)
+        for (int column = 0; column < 3; column++) {
+            CGFloat x = 0.24 + 0.2 * column, y = 0.12 + 0.17 * row;
+            [NSBezierPath fillRect: part(box, x, y, x + 0.12, y + 0.1)];
+        }
+}
+
+// Three overlapping rings, one above two.
+static void drawThreeFilters(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(part(sq, 0.2, 0.4, 0.8, 1), line);
+    strokeOval(part(sq, 0, 0.05, 0.6, 0.65), line);
+    strokeOval(part(sq, 0.4, 0.05, 1, 0.65), line);
+}
+
 // A line with an arrow head at each end, from (x0, y0) to (x1, y1) along a 45 degree diagonal.
 static void strokeDiagonalArrows(NSRect box, CGFloat line, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1, CGFloat back) {
     strokeLine(box, line, x0, y0, x1, y1);
@@ -1339,11 +1358,125 @@ static void drawMusicNote(NSRect box, CGFloat line) {
     [flag fill];
 }
 
+// Four arrows from the centre, one to each side.
+// a cross with four arrow heads; Example (#bybylang): fn arrows4() { vline(); hline(); for side in 4 { head(side) } }
+static void drawArrowsFourWays(NSRect box, CGFloat line) {
+    strokeLine(box, line, 0.5, 0.02, 0.5, 0.98);
+    strokeLine(box, line, 0.02, 0.5, 0.98, 0.5);
+    arrowHead(box, line, 0.5, 0.98, 0, 1, 0.16);
+    arrowHead(box, line, 0.5, 0.02, 0, -1, 0.16);
+    arrowHead(box, line, 0.98, 0.5, 1, 0, 0.16);
+    arrowHead(box, line, 0.02, 0.5, -1, 0, 0.16);
+}
+
+// A magnifying glass with an arrow to the upper left and one to the lower right in its lens.
+// a lens and handle with a diagonal double arrow; Example (#bybylang): fn magnifier() { oval(); handle(); diagonal_arrow() }
+static void drawMagnifierDiagonal(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    static const CGFloat upper[3][2] = {{0.21, 0.6}, {0.21, 0.79}, {0.4, 0.79}};
+    static const CGFloat lower[3][2] = {{0.59, 0.6}, {0.59, 0.41}, {0.4, 0.41}};
+    strokeOval(part(sq, 0, 0.2, 0.8, 1), line);
+    strokeLine(sq, line * 1.5, 0.7, 0.3, 0.97, 0.03);
+    strokeLine(sq, line, 0.21, 0.79, 0.59, 0.41);
+    [polyline(sq, line, upper, 3, NO) stroke];
+    [polyline(sq, line, lower, 3, NO) stroke];
+}
+
+// A square with the looped square of the Command key in it.
+// a box, the grid of the Command key and its four loops; Example (#bybylang): fn command() { box(); for i in 2 { vline(i); hline(i) }; for corner in loops { oval(corner) } }
+static void drawCommandSquare(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    static const CGFloat loops[4][2] = {{0.22, 0.22}, {0.6, 0.22}, {0.22, 0.6}, {0.6, 0.6}};
+    strokeBox(sq, line);
+    for (int i = 0; i < 2; i++) {
+        CGFloat x = i ? 0.6 : 0.4;
+        strokeLine(sq, line * 0.75, x, 0.31, x, 0.69);
+        strokeLine(sq, line * 0.75, 0.31, x, 0.69, x);
+    }
+    for (int i = 0; i < 4; i++)
+        strokeOval(part(sq, loops[i][0], loops[i][1], loops[i][0] + 0.18, loops[i][1] + 0.18), line * 0.75);
+}
+
+// The arrow of the mouse pointer, with its tip at the centre of box.
+// fills the seven-point arrow; Example (#bybylang): fn pointer() { fill polygon(points) }
+static void drawPointer(NSRect box, CGFloat line) {
+    static const CGFloat pointer[7][2] = {{0.42, 0.58}, {0.42, 0.06}, {0.55, 0.18}, {0.64, 0}, {0.74, 0.05}, {0.66, 0.22}, {0.83, 0.22}};
+    [polyline(box, line, pointer, 7, YES) fill];
+}
+
+// The pointer with rays around its tip.
+// pointer plus five rays; Example (#bybylang): fn rays() { pointer(); for r in rays { line(r) } }
+static void drawPointerRays(NSRect box, CGFloat line) {
+    static const CGFloat rays[5][4] = {{0.42, 0.78, 0.42, 1}, {0.26, 0.74, 0.11, 0.89}, {0.2, 0.58, 0, 0.58}, {0.26, 0.42, 0.11, 0.27}, {0.58, 0.74, 0.73, 0.89}};
+    drawPointer(box, line);
+    for (int i = 0; i < 5; i++)
+        strokeLine(box, line, rays[i][0], rays[i][1], rays[i][2], rays[i][3]);
+}
+
+// The pointer with two arcs around its tip.
+// pointer plus two arcs; Example (#bybylang): fn click() { pointer(); for radius in [0.22, 0.4] { arc(radius, 10..250) } }
+static void drawPointerClick(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    drawPointer(box, line);
+    for (int i = 0; i < 2; i++) {
+        NSBezierPath *arc = strokePath(line);
+        [arc appendBezierPathWithArcWithCenter: at(sq, 0.42, 0.58)
+                                        radius: NSWidth(sq) * (i ? 0.4 : 0.22)
+                                    startAngle: 10
+                                      endAngle: 250];
+        [arc stroke];
+    }
+}
+
+// A circle with a dot at its centre and a triangle that points outwards on each side.
+// circle, centre dot and a triangle towards each side; Example (#bybylang): fn compass() { circle(); dot(); for (dx, dy) in sides { fill triangle(dx, dy) } }
+static void drawCircleDotTriangles(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(sq, line);
+    [[NSBezierPath bezierPathWithOvalInRect: part(sq, 0.42, 0.42, 0.58, 0.58)] fill];
+    for (int side = 0; side < 4; side++) {
+        static const int across[4] = {1, 0, -1, 0}, up[4] = {0, 1, 0, -1};
+        CGFloat dx = across[side], dy = up[side];
+        CGFloat triangle[3][2] = {{0.5 + 0.36 * dx, 0.5 + 0.36 * dy},
+                                  {0.5 + 0.21 * dx - 0.1 * dy, 0.5 + 0.21 * dy + 0.1 * dx},
+                                  {0.5 + 0.21 * dx + 0.1 * dy, 0.5 + 0.21 * dy - 0.1 * dx}};
+        [polyline(sq, line, triangle, 3, YES) fill];
+    }
+}
+
+// Two mountains, the lower one behind the other.
+// front triangle and the visible part of the back one; Example (#bybylang): fn mountains() { polygon(front); polyline(back); base() }
+static void drawTwoMountains(NSRect box, CGFloat line) {
+    static const CGFloat front[3][2] = {{0, 0.12}, {0.38, 0.86}, {0.76, 0.12}};
+    static const CGFloat back[3][2] = {{0.59, 0.45}, {0.7, 0.64}, {1, 0.12}};
+    [polyline(box, line, front, 3, YES) stroke];
+    [polyline(box, line, back, 3, NO) stroke];
+    strokeLine(box, line, 0.76, 0.12, 1, 0.12);
+}
+
+// Two crossed orbits, each with an arrow head at one of its ends.
+// two ovals with an arrow head each; Example (#bybylang): fn orbits() { oval(wide); oval(tall); head(); head() }
+static void drawRotateOrbits(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(part(sq, 0.08, 0.32, 0.86, 0.68), line);
+    strokeOval(part(sq, 0.29, 0.06, 0.65, 0.84), line);
+    arrowHead(sq, line, 0.86, 0.6, 0, 1, 0.14);
+    arrowHead(sq, line, 0.57, 0.84, 1, 0, 0.14);
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
     { "1.magnifyingglass", drawOneMagnifier },
+    { "arrow.up.and.down.and.arrow.left.and.right", drawArrowsFourWays },
+    { "arrow.up.left.and.down.right.magnifyingglass", drawMagnifierDiagonal },
+    { "command.square", drawCommandSquare },
+    { "cursorarrow.click", drawPointerClick },
+    { "cursorarrow.rays", drawPointerRays },
+    { "dot.arrowtriangles.up.right.down.left.circle", drawCircleDotTriangles },
+    { "mountain.2", drawTwoMountains },
+    { "rotate.3d", drawRotateOrbits },
     { "clock.fill", drawClockFill },
     { "plusminus.circle", drawPlusMinusCircle },
     { "plusminus.circle.fill", drawPlusMinusCircleFill },
@@ -1378,6 +1511,8 @@ static const struct {
     { "bubbles.and.sparkles", drawBubbleSparkles },
     { "building.columns", drawColumns },
     { "building.columns.fill", drawColumnsFill },
+    { "calculator", drawCalculator },
+    { "camera.filters", drawThreeFilters },
     { "camera.viewfinder", drawViewfinder },
     { "car", drawCar },
     { "character.textbox", drawCharacterTextbox },
@@ -1442,6 +1577,7 @@ static const struct {
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },
     { "plus.square.on.square", drawOverlapPlus },
+    { "point.fill.topleft.down.curvedto.point.fill.bottomright.up", drawCurveBetweenPoints },
     { "point.topleft.down.curvedto.point.bottomright.up", drawCurveBetweenPoints },
     { "radar", drawRadar },
     { "rectangle", drawRectangle },
@@ -2057,6 +2193,8 @@ static const struct {
     { "arrow.up.arrow.down.circle", "tabler-arrows-down-up", kRing, NULL },
     { "arrow.up.arrow.down.circle.fill", "tabler-arrows-down-up", kDisc, NULL },
     { "arrow.up.backward.and.arrow.down.forward", "view-fullscreen-symbolic", kMirror, NULL },
+    { "arrow.up.backward.circle", "tabler-arrow-up-left", kRing, NULL },
+    { "arrow.up.backward.circle.fill", "tabler-arrow-up-left", kDisc, NULL },
     { "arrow.up.forward.square.fill", "tabler-square-filled", kCentre | kCut, "tabler-arrow-up-right" },
     { "arrow.up.left.circle", "tabler-arrow-up-left", kRing, NULL },
     { "arrow.up.left.and.arrow.down.right", "view-fullscreen-symbolic", kMirror, NULL },
@@ -2208,6 +2346,7 @@ static const struct {
     { "minus.circle.fill", "list-remove-symbolic", kDisc, NULL },
     { "music.note.circle", "music.note", kRing, NULL },
     { "music.note.circle.fill", "music.note", kDisc, NULL },
+    { "pause.circle.fill", "media-playback-pause-symbolic", kDisc, NULL },
     { "person.2.badge.plus", "system-users-symbolic", 0, "list-add-symbolic" },
     { "person.2.badge.plus.fill", "system-users-symbolic", 0, "list-add-symbolic" },
     { "person.2.crop.square.stack", "tabler-square-rounded", kCentre, "system-users-symbolic" },

@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/DarlingMenuPresenter.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsStyle.h>
@@ -44,6 +45,17 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 - (BOOL) _hasPlainTextTitle;
 - (NSAttributedString *) _attributedTitleForString: (NSString *) title;
 @end
+
+@interface NSPopUpButton (CellHeldBindings)
+- (void) _writeCellHeldSelectionBindings;
+@end
+
+@interface NSPopUpButtonCell (UserChoice)
+- (void) _userChangedSelectionFrom: (NSInteger) previous inView: (NSView *) view;
+@end
+
+extern id _NSMenuTrackingBegin(NSMenu *menu);
+extern void _NSMenuTrackingEnd(id session);
 
 @implementation NSPopUpButtonCell
 
@@ -1018,6 +1030,38 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     return [[self selectedItem] tag];
 }
 
+// Lets another process show the menu (see DarlingMenuPresenter.h). Returns the index of the chosen item, or NSNotFound
+// for none and for an item of a submenu, which is returned separately: it is not one the button can show.
+- (NSInteger) _trackWithPresenterAtScreenPoint: (NSPoint) origin
+                                      cellSize: (NSSize) size
+                                        inView: (NSView *) controlView
+                                         event: (NSEvent *) event
+                                   submenuItem: (NSMenuItem **) submenuItem
+{
+    BOOL pullsDown = NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown;
+    NSMenu *menu = [[_menu retain] autorelease];
+    NSFont *font = [[[menu _explicitFont] retain] autorelease];
+    id session = _NSMenuTrackingBegin(menu);
+
+    if (pullsDown)
+        size.height = 0;
+    else
+        origin.y += size.height;
+    if ([self font] != nil)
+        [menu setFont: [self font]];
+    NSMenuItem *item = [[[DarlingGetMenuPresenter() trackMenu: menu positioningItem: pullsDown ? nil : [self selectedItem]
+            atScreenPoint: origin cellSize: size inView: controlView event: event
+            skipFirstItem: pullsDown trackingSession: session] retain] autorelease];
+    [menu setFont: font];
+    _NSMenuTrackingEnd(session);
+
+    NSInteger index = item != nil ? [menu indexOfItem: item] : -1;
+    if (index >= 0)
+        return index;
+    *submenuItem = item;
+    return NSNotFound;
+}
+
 - (BOOL) trackMouse: (NSEvent *) event
               inRect: (NSRect) cellFrame
               ofView: (NSView *) controlView
@@ -1049,32 +1093,40 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     }
     if ([[_menu delegate] respondsToSelector: @selector(menuWillOpen:)])
         [[_menu delegate] menuWillOpen: _menu];
-    NSMenu *menu = _menu;
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown && [_menu numberOfItems]) {
-        // Don't display the first item for pullDowns controls
-        menu = [[_menu copy] autorelease];
-        [menu removeItemAtIndex: 0];
-    }
-
-    NSPopUpWindow *window = [[NSPopUpWindow alloc]
-            initWithFrame: NSMakeRect(origin.x, origin.y, cellFrame.size.width,
-                                      cellFrame.size.height)];
-    [window setPullsDown: NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown];
-    [window setMenu: menu];
-    if ([self font] != nil)
-        [window setFont: [self font]];
-
-    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
-        [window selectItemAtIndex: -1]; // No initial selection for pullsDown
-    else
-        [window selectItemAtIndex: _selectedIndex];
-
-    NSInteger itemIndex = [window runTrackingWithEvent: event];
-    if (itemIndex != NSNotFound) {
-        if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
-            // remember that thing we did with the first menu item?
-            itemIndex++;
+    NSMenuItem *submenuItem = nil;
+    NSPopUpWindow *window = nil;
+    NSInteger itemIndex;
+    if (DarlingGetMenuPresenter() != nil) {
+        itemIndex = [self _trackWithPresenterAtScreenPoint: origin cellSize: cellFrame.size inView: controlView
+                                                     event: event submenuItem: &submenuItem];
+    } else {
+        NSMenu *menu = _menu;
+        if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown && [_menu numberOfItems]) {
+            // Don't display the first item for pullDowns controls
+            menu = [[_menu copy] autorelease];
+            [menu removeItemAtIndex: 0];
         }
+
+        window = [[NSPopUpWindow alloc]
+                initWithFrame: NSMakeRect(origin.x, origin.y, cellFrame.size.width,
+                                          cellFrame.size.height)];
+        [window setPullsDown: NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown];
+        [window setMenu: menu];
+        if ([self font] != nil)
+            [window setFont: [self font]];
+
+        if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+            [window selectItemAtIndex: -1]; // No initial selection for pullsDown
+        else
+            [window selectItemAtIndex: _selectedIndex];
+
+        itemIndex = [window runTrackingWithEvent: event];
+        if (itemIndex != NSNotFound && pullsDown)
+            itemIndex++; // the title was left out of the copy
+    }
+    NSInteger previous = _selectedIndex;
+
+    if (itemIndex != NSNotFound) {
         // We can be embedded in controls other than a PopUpButton - so don't
         // assume selectItemAtIndex: is available
         if ([controlView respondsToSelector: @selector(selectItemAtIndex:)]) {
@@ -1086,6 +1138,11 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     if ([[_menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[_menu delegate] menuDidClose: _menu];
     [center postNotificationName: NSMenuDidEndTrackingNotification object: _menu];
+    // Only once the menu is closed: the model's setter can raise.
+    if (itemIndex != NSNotFound)
+        [self _userChangedSelectionFrom: previous inView: controlView];
+    if (submenuItem != nil)
+        [[submenuItem menu] performActionForItemAtIndex: [[submenuItem menu] indexOfItem: submenuItem]];
 
     return itemIndex != NSNotFound;
 }
@@ -1148,6 +1205,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         return;
 
     if ([menu indexOfItem: chosen] >= 0) {
+        NSInteger previous = _selectedIndex;
+
         // The button of this cell selects, to redraw and to invalidate its size. For any other control view
         // the cell's own selection follows the choice.
         if ([controlView respondsToSelector: @selector(selectItemAtIndex:)] &&
@@ -1155,6 +1214,7 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
             [(id) controlView selectItemAtIndex: [menu indexOfItem: chosen]];
         else
             [self selectItem: chosen];
+        [self _userChangedSelectionFrom: previous inView: controlView];
     }
     if ([chosen action] != NULL)
         [NSApp sendAction: [chosen action] to: [chosen target] ?: [self target] from: chosen];
@@ -1162,25 +1222,40 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         [NSApp sendAction: [self action] to: [self target] from: controlView];
 }
 
+// Bindings held by this cell are written only for the button that shows it.
+// Limitation: macOS 26 also writes them when the cell is shown in another view, or is in no control (hosted run
+// 53110315322).
+- (void) _userChangedSelectionFrom: (NSInteger) previous inView: (NSView *) view {
+    if (_selectedIndex != previous && [view isKindOfClass: [NSPopUpButton class]] && [(NSControl *) view cell] == self)
+        [(NSPopUpButton *) view _writeCellHeldSelectionBindings];
+}
+
 - (void) moveUp: sender {
     NSInteger index = [self indexOfSelectedItem];
 
-    if (index > 0)
+    if (index > 0) {
         [self selectItemAtIndex: index - 1];
+        [self _userChangedSelectionFrom: index inView: [self controlView]];
+    }
 }
 
 - (void) moveDown: sender {
     NSInteger index = [self indexOfSelectedItem];
 
-    if (index < [self numberOfItems] - 1)
+    if (index < [self numberOfItems] - 1) {
         [self selectItemAtIndex: index + 1];
+        [self _userChangedSelectionFrom: index inView: [self controlView]];
+    }
 }
 
 /* That's the action the menu items are connected to in nibs */
 - (void) _popUpItemAction: (id) sender {
     NSInteger itemIndex = [_menu indexOfItem: sender];
     if (itemIndex >= 0) {
+        NSInteger previous = _selectedIndex;
+
         [self selectItemAtIndex: itemIndex];
+        [self _userChangedSelectionFrom: previous inView: _controlView];
     }
     [NSApp sendAction: [self action] to: [self target] from: _controlView];
 }

@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Lubos Dolezel
+# Copyright (C) 2027 Marco Rolappe
 #
 # Driver of appkit-keyboard-numeric-pad on X11: presses keys with XTest on $DISPLAY, which must have a window
 # manager and the evdev key codes of a PC keyboard, into the window "kbd-numpad". Usage:
@@ -27,9 +28,9 @@ xdotool windowactivate --sync "$win" 2>/dev/null
 xdotool windowfocus --sync "$win" 2>/dev/null
 sleep 0.4
 
-# keypad +, keypad 1 (KP_End with Num Lock off), keypad =, left arrow, 1 and = of the main block, q (24),
+# keypad +, keypad 1 (KP_End with Num Lock off), keypad =, left arrow, F5, Home, 1 and = of the main block, q (24),
 # keypad Enter (104) before it
-for code in 86 87 125 113 10 21 104 24; do
+for code in 86 87 125 113 71 110 10 21 104 24; do
     K 150 $code:1 $code:0
     sleep 0.3
 done

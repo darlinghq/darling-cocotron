@@ -185,12 +185,12 @@ static KeySym keysymOfKeycode(void *display, KeyCode keycode, int column) {
         return;
     if (type == kCGEventFlagsChanged)
         CGEventSetType(event, type);
-    // The numeric pad flag belongs to the key, not to the keyboard's modifier state: macOS sets it on the
-    // events of the numeric keypad's keys and of the arrow keys (NSEventModifierFlagNumericPad), so that a
-    // keypad key can be told from the key of the main block with the same character.
-    // CGEventCreateKeyboardEvent() gives it to those key codes; the state's flags must not drop it.
+    // The numeric pad and function flags belong to the key, not to the keyboard's modifier state: macOS sets the
+    // first on the events of the keypad and arrow keys (so that a keypad key can be told from the key of the main
+    // block with the same character), the second on those of the arrow and function keys.
+    // CGEventCreateKeyboardEvent() gives them to those key codes; the state's flags must not drop them.
     if (type != kCGEventFlagsChanged)
-        flags |= CGEventGetFlags(event) & kCGEventFlagMaskNumericPad;
+        flags |= CGEventGetFlags(event) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
     CGEventSetFlags(event, (CGEventFlags) flags);
     CGEventSetLocation(event, [_connection _cgPointFromRoot: root]);
 

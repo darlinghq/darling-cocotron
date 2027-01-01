@@ -932,8 +932,11 @@ static Class _rulerViewClass = nil;
 
 - (void) createVerticalScrollerIfNeeded {
     if (_verticalScroller == nil) {
+        // NSScroller takes its orientation from its first frame, and an unsized
+        // scroll view's scroller frame does not have the right shape.
         _verticalScroller = [[NSScroller alloc]
-                initWithFrame: [self verticalScrollerFrame]];
+                initWithFrame: NSMakeRect(0, 0, 1, 2)];
+        [_verticalScroller setFrame: [self verticalScrollerFrame]];
         [_verticalScroller
                 setAutoresizingMask: NSViewMinXMargin | NSViewHeightSizable];
         [_verticalScroller setTarget: self];
@@ -944,7 +947,8 @@ static Class _rulerViewClass = nil;
 - (void) createHorizontalScrollerIfNeeded {
     if (_horizontalScroller == nil) {
         _horizontalScroller = [[NSScroller alloc]
-                initWithFrame: [self horizontalScrollerFrame]];
+                initWithFrame: NSMakeRect(0, 0, 2, 1)];
+        [_horizontalScroller setFrame: [self horizontalScrollerFrame]];
         [_horizontalScroller
                 setAutoresizingMask: NSViewMaxYMargin | NSViewWidthSizable];
         [_horizontalScroller setTarget: self];
@@ -1330,10 +1334,12 @@ static Class _rulerViewClass = nil;
     [_clipView setDrawsBackground: value];
     if (!NS_EXTRA(NSScrollView, self)->_drawsBackground)
         [_clipView setCopiesOnScroll: NO];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     [_clipView setBackgroundColor: color];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBorderType: (NSBorderType) borderType {

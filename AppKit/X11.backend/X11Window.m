@@ -1370,6 +1370,26 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     return result;
 }
 
+- (const uint8_t *) backingPixelsInDeviceRect: (O2Rect) rect
+                                  bytesPerRow: (size_t *) bytesPerRow
+                                        width: (size_t *) width
+                                       height: (size_t *) height
+{
+    O2Surface *surface = _context != nil ? [(O2Context_builtin *) _context surface] : nil;
+    if (surface == nil || O2SurfaceGetPixelBytes(surface) == NULL || O2ImageGetBitsPerPixel(surface) != 32)
+        return NULL;
+    // As O2ImageCreateWithImageInRect() rounds
+    O2Rect bounds = O2RectMake(0, 0, O2SurfaceGetWidth(surface), O2SurfaceGetHeight(surface));
+    rect = O2RectIntersection(O2RectIntegral(O2RectIntersection(rect, bounds)), bounds);
+    if (!(rect.size.width >= 1 && rect.size.height >= 1))
+        return NULL;
+    *bytesPerRow = O2SurfaceGetBytesPerRow(surface);
+    *width = rect.size.width;
+    *height = rect.size.height;
+    return (const uint8_t *) O2SurfaceGetPixelBytes(surface) + (size_t) rect.origin.y * *bytesPerRow +
+           (size_t) rect.origin.x * 4;
+}
+
 // The point is in window coordinates in points (y up), as an event reports it.
 // It is kept from the top-left corner, so that a resize in between does not
 // move it.

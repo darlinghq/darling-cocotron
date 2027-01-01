@@ -25,7 +25,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithInteger: (O2PDFInteger) value {
     _value = value;
+    _exactValue = value;
     return self;
+}
+
++ pdfObjectWithInteger: (O2PDFInteger) value exactValue: (long long) exact {
+    O2PDFObject_Integer *object = [self pdfObjectWithInteger: value];
+    object->_exactValue = exact;
+    return object;
+}
+
+- (long long) exactValue {
+    return _exactValue;
 }
 
 + pdfObjectWithInteger: (O2PDFInteger) value {

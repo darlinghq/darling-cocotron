@@ -19,10 +19,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/NSObject.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <OpenGL/CGLTypes.h>
 #import <OpenGL/gltypes.h>
 
 @interface NSOpenGLPixelBuffer : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSOpenGLPixelBufferReserved, 12)
+@private
+    CGLPBufferObj _pbuffer;
+    NS_LEGACY_IVAR_PAD(_NSOpenGLPixelBufferReserved, 8)
 }
 
 - (instancetype) initWithTextureTarget: (GLenum) textureTarget
@@ -30,6 +33,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                  textureMaxMipMapLevel: (GLint) mipMapLevel
                             pixelsWide: (GLsizei) pixelsWide
                             pixelsHigh: (GLsizei) pixelsHigh;
+
+- (instancetype) initWithCGLPBufferObj: (CGLPBufferObj) pbuffer
+    API_AVAILABLE(macos(10.6));
+- (CGLPBufferObj) CGLPBufferObj;
 
 - (GLenum) textureTarget;
 - (GLenum) textureInternalFormat;

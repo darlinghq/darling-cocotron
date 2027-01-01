@@ -548,7 +548,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) setLineBreakMode: (NSLineBreakMode) lineBreakMode {
+    BOOL changed = [_cell lineBreakMode] != lineBreakMode;
+
     [_cell setLineBreakMode: lineBreakMode];
+    if (changed)
+        [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setUsesSingleLineMode: (BOOL) flag {

@@ -64,6 +64,7 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
         NSView *_view;
         NSWindow *_subwindowWindow;
         CGSubWindow *_subwindow;
+        NSOpenGLPixelBuffer *_pixelBuffer;
 #ifdef DARLING
         CGLWindowRef _cglWindow;
 #else
@@ -108,7 +109,7 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
              rowbytes: (long) rowbytes;
 - (void) setPixelBuffer: (NSOpenGLPixelBuffer *) pixelBuffer
                  cubeMapFace: (unsigned long) cubeMapFace
-                  mipMapLeve: (long) mipMapLevel
+                  mipMapLevel: (long) mipMapLevel
         currentVirtualScreen: (int) screen;
 - (void) setTextureImageToPixelBuffer: (NSOpenGLPixelBuffer *) pixelBuffer
                           colorBuffer: (unsigned long) source;

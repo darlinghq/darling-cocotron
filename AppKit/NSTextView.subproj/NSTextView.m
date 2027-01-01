@@ -925,6 +925,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (void) setSelectedTextAttributes: (NSDictionary *) attributes {
     [NS_EXTRA(NSTextView, self)->_selectedTextAttributes autorelease];
     NS_EXTRA(NSTextView, self)->_selectedTextAttributes = [attributes retain];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setLinkTextAttributes: (NSDictionary *) attributes {
@@ -1509,6 +1510,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
         [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
         NS_EXTRA(NSTextView, self)->_insertionPointTimer = nil;
+
+        // Zero without a display: a repeating timer of no interval never lets the run loop sleep.
+        if (interval <= 0)
+            return;
 
         NS_EXTRA(NSTextView, self)->_insertionPointTimer =
                 [[NSTimer scheduledTimerWithTimeInterval: interval
@@ -3453,12 +3458,14 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 - (void) setDrawsBackground: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_drawsBackground = flag;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     color = [color copy];
     [NS_EXTRA(NSTextView, self)->_backgroundColor release];
     NS_EXTRA(NSTextView, self)->_backgroundColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 // Whether the view resizes to fit its text is independent of whether its text

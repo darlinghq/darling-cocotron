@@ -5,6 +5,17 @@
 
 APPKIT_EXPORT NSString *const NSRuleEditorRowsDidChangeNotification;
 
+// The keys of the dictionary that -ruleEditor:predicatePartsForCriterion:withDisplayValue:inRow: returns.
+typedef NSString *NSRuleEditorPredicatePartKey;
+
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateLeftExpression;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateRightExpression;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateComparisonModifier;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOptions;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOperatorType;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCustomSelector;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType;
+
 typedef NS_ENUM(NSUInteger, NSRuleEditorNestingMode) {
     NSRuleEditorNestingModeSingle,
     NSRuleEditorNestingModeList,
@@ -18,7 +29,7 @@ typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
 };
 
 @protocol NSRuleEditorDelegate;
-@class NSArray, NSIndexSet, NSMutableArray, NSPredicate;
+@class NSArray, NSDictionary, NSIndexSet, NSMutableArray, NSPredicate, NSRuleEditor;
 
 @interface NSRuleEditor : NSControl <NSCoding> {
     NS_LEGACY_IVAR_PAD(_NSRuleEditorReserved, 108)
@@ -60,11 +71,33 @@ typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
 - (void) reloadPredicate;
 - (void) reloadCriteria;
 - (NSPredicate *) predicate;
+- (NSPredicate *) predicateForRow: (NSInteger) rowIndex;
+- (NSArray *) criteriaForRow: (NSInteger) rowIndex;
+- (NSArray *) displayValuesForRow: (NSInteger) rowIndex;
+- (void) setCriteria: (NSArray *) criteria
+    andDisplayValues: (NSArray *) values
+       forRowAtIndex: (NSInteger) rowIndex;
 
 @end
 
 @protocol NSRuleEditorDelegate <NSObject>
 
-// TODO
+- (NSInteger) ruleEditor: (NSRuleEditor *) editor
+    numberOfChildrenForCriterion: (id) criterion
+                     withRowType: (NSRuleEditorRowType) rowType;
+- (id) ruleEditor: (NSRuleEditor *) editor
+               child: (NSInteger) index
+        forCriterion: (id) criterion
+         withRowType: (NSRuleEditorRowType) rowType;
+- (id) ruleEditor: (NSRuleEditor *) editor
+    displayValueForCriterion: (id) criterion
+                       inRow: (NSInteger) row;
+
+@optional
+
+- (NSDictionary *) ruleEditor: (NSRuleEditor *) editor
+    predicatePartsForCriterion: (id) criterion
+              withDisplayValue: (id) value
+                         inRow: (NSInteger) row;
 
 @end

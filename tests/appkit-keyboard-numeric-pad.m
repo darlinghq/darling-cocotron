@@ -1,14 +1,17 @@
 // CFLAGS: -framework Foundation -framework AppKit -framework Carbon -framework ApplicationServices
 // Copyright (C) 2026 Lubos Dolezel
+// Copyright (C) 2027 Marco Rolappe
 //
 // The window system's key events carry the numeric pad flag (kCGEventFlagMaskNumericPad, which AppKit
 // reports as NSEventModifierFlagNumericPad) for the keys of the numeric keypad and for the arrow keys, as
 // the NSEvent documentation describes the flag, and not for the keys of the main block that type the same
-// characters. Driven by appkit-keyboard-numeric-pad-x11.sh (XTest key codes) or
+// characters. Likewise the function flag (kCGEventFlagMaskSecondaryFn, NSEventModifierFlagFunction) for the
+// arrow keys and function keys. Driven by appkit-keyboard-numeric-pad-x11.sh (XTest key codes) or
 // appkit-keyboard-numeric-pad-wayland.sh (a virtual keyboard, wtype): the program prints READY, then reads
 // events until the key "q" comes up or 25 seconds have passed, and checks, by virtual key code:
 //   keypad +, 1 and =, left arrow    the flag on the key down and key up, in the event tap and in AppKit
 //   1 and = of the main block        no flag
+//   left arrow, F5, Home             the function flag on the key down and key up; not on the other keys
 //   keypad Enter (key code 76)        the Enter character U+0003, not Return's U+000D, in the tap's Unicode
 //                                     string and in AppKit's characters and charactersIgnoringModifiers
 // Usage: appkit-keyboard-numeric-pad (no arguments)
@@ -98,6 +101,18 @@ static void checkKey(int keyCode, const char *name, BOOL numericPad) {
            [NSString stringWithFormat: @"%s: AppKit's key up %s NSEventModifierFlagNumericPad", name, what]);
 }
 
+static void checkFunctionFlag(int keyCode, const char *name, BOOL function) {
+    const char *what = function ? "has" : "does not have";
+    CGEventType types[] = {kCGEventKeyDown, kCGEventKeyUp};
+    for (int i = 0; i < 2; i++) {
+        const char *direction = i == 0 ? "down" : "up";
+        expect(keyHasFlag(tapSeen, tapCount, types[i], keyCode, kCGEventFlagMaskSecondaryFn, function),
+               [NSString stringWithFormat: @"%s: the tap's key %s %s kCGEventFlagMaskSecondaryFn", name, direction, what]);
+        expect(keyHasFlag(nsSeen, nsCount, types[i], keyCode, NSEventModifierFlagFunction, function),
+               [NSString stringWithFormat: @"%s: AppKit's key %s %s NSEventModifierFlagFunction", name, direction, what]);
+    }
+}
+
 // Checks that every key down of the key carries the character in the tap and in AppKit, and that there is one of each
 static void checkKeyCharacter(int keyCode, const char *name, unichar character) {
     BOOL tapFound = NO, tapOk = YES, nsFound = NO, nsOk = YES, plainOk = YES;
@@ -169,6 +184,11 @@ int main(void) {
         checkKey(kVK_ANSI_1, "1 of the main block", NO);
         checkKey(kVK_ANSI_Equal, "= of the main block", NO);
         checkKey(kVK_ANSI_KeypadEnter, "keypad Enter", YES);
+        checkFunctionFlag(kVK_LeftArrow, "left arrow", YES);
+        checkFunctionFlag(kVK_F5, "F5", YES);
+        checkFunctionFlag(kVK_Home, "Home", YES);
+        checkFunctionFlag(kVK_ANSI_Keypad1, "keypad 1", NO);
+        checkFunctionFlag(kVK_ANSI_1, "1 of the main block", NO);
         checkKeyCharacter(kVK_ANSI_KeypadEnter, "keypad Enter", 0x0003);
         expect(quit, @"the key q ended the run");
     }

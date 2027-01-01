@@ -45,6 +45,10 @@ extern CGSConnectionID _CGSDefaultConnection(void);
 extern CGError CGSSetDenyWindowServerConnections(Boolean deny);
 // Sets no window server debugging options (there are none here) and succeeds.
 extern CGError CGSSetDebugOptions(uint32_t options);
+// Reports that no debugging option is set.
+extern CGError CGSGetDebugOptions(uint32_t *options);
+// Changes nothing: there are no deferred window updates here.
+extern CGError CGSDeferredUpdates(int mode);
 // Whether CGSSetDenyWindowServerConnections() denied the process connections to the window system.
 extern Boolean _CGSWindowServerConnectionsDenied(void);
 extern void CGSShutdownServerConnections(void);

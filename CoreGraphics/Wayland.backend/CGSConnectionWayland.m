@@ -154,6 +154,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
             case CGSWaylandObjectFrameCallback:
                 [(CGSWindowWayland *) object frameCallbackDone: (struct wl_proxy *) proxy];
                 break;
+            case CGSWaylandObjectSizeSync:
+                [(CGSWindowWayland *) object sizeSyncDone: (struct wl_proxy *) proxy];
+                break;
             case CGSWaylandObjectWarpSync:
                 [(CGSWaylandPointer *) object warpAnswered];
                 break;
@@ -2605,8 +2608,7 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (void) pointerTargetsChanged {
-    [(CGSWaylandPointer *) _pointerDecoder performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil
-                                                         waitUntilDone: NO];
+    [(CGSWaylandPointer *) _pointerDecoder targetsChanged];
 }
 
 - (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus {

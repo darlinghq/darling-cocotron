@@ -69,6 +69,7 @@
 }
 
 - (void) textDidBeginEditing: (NSNotification *) note {
+    _editing = YES;
     [self setOriginalValue: [_source valueForKeyPath: _bindingPath]];
     if ([_destination respondsToSelector: @selector(objectDidBeginEditing:)])
         [_destination objectDidBeginEditing: self];
@@ -85,7 +86,8 @@
 
 - (void) textDidEndEditing: (NSNotification *) note {
     [self applyDisplayedValue];
-    if (_originalValue) {
+    if (_editing) {
+        _editing = NO;
         [self setOriginalValue: nil];
         if ([_destination respondsToSelector: @selector(objectDidEndEditing:)])
             [_destination objectDidEndEditing: self];
@@ -104,20 +106,30 @@
     _originalValue = value;
 }
 
-- (BOOL) commitEditing {
-    BOOL returnValue = [[_source window] makeFirstResponder: nil];
+// Makes the change so far an undo step of its own, by ending the open group and
+// opening the next one. Without an open group there is nothing to end, and
+// ending raises; one opened here would have no one to end it.
+- (void) _separateUndoGroup {
     NSUndoManager *undoManager = [[_source window] undoManager];
-    [undoManager endUndoGrouping];
-    [undoManager beginUndoGrouping];
+    if ([undoManager groupingLevel] > 0) {
+        [undoManager endUndoGrouping];
+        [undoManager beginUndoGrouping];
+    }
+}
+
+- (BOOL) commitEditing {
+    // Without a window nothing is being edited, so there is nothing to refuse.
+    if ([_source window] == nil)
+        return YES;
+    BOOL returnValue = [[_source window] makeFirstResponder: nil];
+    [self _separateUndoGroup];
     return returnValue;
 }
 
 - (void) discardEditing {
     if (_originalValue)
         [_source setValue: _originalValue forKeyPath: _bindingPath];
-    NSUndoManager *undoManager = [[_source window] undoManager];
-    [undoManager endUndoGrouping];
-    [undoManager beginUndoGrouping];
+    [self _separateUndoGroup];
 }
 
 @end

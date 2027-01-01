@@ -95,7 +95,25 @@ typedef enum {
     SessionEnded, // refused, not answered, closed, or no portal
 } SessionState;
 
-static pthread_mutex_t g_mutex = PTHREAD_MUTEX_INITIALIZER;
+// g_mutex is held while the portal is asked to take an event, which can take long. Its waiters are served in the order
+// they came (the fairshare policy): with the default one, a thread that posts without pause takes the lock again before
+// a sleeping one runs, and a warp then waits for many of those events.
+static pthread_mutex_t g_mutex;
+
+static void makeMutex(void) {
+    pthread_mutexattr_t attributes;
+    pthread_mutexattr_init(&attributes);
+    pthread_mutexattr_setpolicy_np(&attributes, PTHREAD_MUTEX_POLICY_FAIRSHARE_NP);
+    pthread_mutex_init(&g_mutex, &attributes);
+    pthread_mutexattr_destroy(&attributes);
+}
+
+static void lockPortal(void) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, makeMutex);
+    pthread_mutex_lock(&g_mutex);
+}
+
 static SessionState g_state;
 static BOOL g_available; // the portal has been found to take keys
 static dbus_uint32_t g_portalDevices; // the keyboard and the pointer, as far as the portal has them
@@ -575,7 +593,7 @@ static BOOL giveButton(uint32_t button, BOOL pressed);
 
 // The desktop would keep the keys and buttons down when the process ends.
 static void releaseHeld(void) {
-    pthread_mutex_lock(&g_mutex);
+    lockPortal();
     for (uint32_t key = 0; key < 256 && g_state == SessionOpen; key++) {
         if (g_held[key / 8] & (1 << (key % 8)))
             giveKey(key, NO);
@@ -593,7 +611,7 @@ static void *askForSession(void *context) {
     BOOL opened = openSession();
     [pool drain];
 
-    pthread_mutex_lock(&g_mutex);
+    lockPortal();
     if (opened) {
         __atomic_store_n(&g_state, SessionOpen, __ATOMIC_RELEASE);
         atexit(releaseHeld);
@@ -650,7 +668,7 @@ static void checkSession(void) {
 }
 
 BOOL CGSWaylandInputAvailable(void) {
-    pthread_mutex_lock(&g_mutex);
+    lockPortal();
     if (g_state == SessionNone)
         findPortal();
     else if (g_state == SessionOpen)
@@ -664,7 +682,7 @@ BOOL CGSWaylandInputAvailable(void) {
 }
 
 void CGSWaylandInputRequest(NSArray<CGSScreen *> *screens) {
-    pthread_mutex_lock(&g_mutex);
+    lockPortal();
     askOnce(screens);
     pthread_mutex_unlock(&g_mutex);
 }
@@ -1068,7 +1086,7 @@ BOOL CGSWaylandInputHasPointer(void) {
 }
 
 BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens, const uint32_t *newest, uint32_t number) {
-    pthread_mutex_lock(&g_mutex);
+    lockPortal();
     if (__atomic_load_n(newest, __ATOMIC_SEQ_CST) != number) {
         pthread_mutex_unlock(&g_mutex);
         return YES;
@@ -1103,7 +1121,7 @@ BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens, BOOL e
     }
 
     BOOL sent = NO;
-    pthread_mutex_lock(&g_mutex);
+    lockPortal();
     askOnce(screens);
     if (g_state == SessionOpen)
         checkSession();
