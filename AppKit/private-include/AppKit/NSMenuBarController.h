@@ -84,6 +84,8 @@
 // Whether a menu bar window of this process lies along the top of the screen while the application is active, so that
 // the visible frame of the screen starts below it.
 + (BOOL) menuBarCoversScreen;
+// The user chose another interface style: the bar is drawn in it.
++ (void) systemAppearanceDidChange;
 
 - (instancetype) initWithDelegate: (id<NSMenuBarControllerDelegate>) delegate;
 

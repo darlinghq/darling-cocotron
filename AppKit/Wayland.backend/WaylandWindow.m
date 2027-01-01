@@ -1407,6 +1407,18 @@ static BOOL isRecent(uint64_t since) {
     [self updateDecorationsForStyleMask: _styleMask];
 }
 
+- (void) setDarkFrame: (BOOL) dark {
+    if (_darkFrame == dark)
+        return;
+    _darkFrame = dark;
+    [_cgsWindow setToplevelDarkFrame: dark];
+    if (_clientDecorated) {
+        _decorationsDirty = YES;
+        _pendingDamageFull = YES;
+        [self flushBuffer];
+    }
+}
+
 // Called when the style mask or the title bar kind of a window change, and when it is shown. On a mapped window
 // the mode is updated and the client-side frame switched on or off right away, keeping the content size.
 - (void) updateDecorationsForStyleMask: (NSUInteger) mask {
@@ -2184,7 +2196,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         O2ContextResetClip(_context);
         O2ContextSetCTM(_context, O2AffineTransformIdentity);
         CGFloat w = _frame.size.width, h = _frame.size.height;
-        [[NSColor colorWithCalibratedWhite: _activated ? 0.82 : 0.92 alpha: 1] set];
+        CGFloat gray = _darkFrame ? (_activated ? 0.24 : 0.18) : (_activated ? 0.82 : 0.92);
+        [[NSColor colorWithCalibratedWhite: gray alpha: 1] set];
         NSRectFill(NSMakeRect(-WaylandBorder, h, w + 2 * WaylandBorder,
                               WaylandTitleHeight + WaylandBorder));
         NSRectFill(NSMakeRect(-WaylandBorder, -WaylandBorder, w + 2 * WaylandBorder, WaylandBorder));
@@ -2199,7 +2212,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         }
         [_title drawInRect: NSMakeRect(76, h + 6, MAX(0, w - 90), 18)
            withAttributes: [NSDictionary dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 12],
-                                                                       NSFontAttributeName, [NSColor blackColor],
+                                                                       NSFontAttributeName,
+                                                                       _darkFrame ? [NSColor whiteColor] : [NSColor blackColor],
                                                                        NSForegroundColorAttributeName, nil]];
         _decorationsDirty = NO;
     } @finally {

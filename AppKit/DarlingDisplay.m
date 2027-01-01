@@ -170,7 +170,10 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 246.0f / 255 green: 246.0f / 255 blue: 246.0f / 255 alpha: 1.0f],
                                 [NSColor colorWithSRGBRed: 55.0f / 255 green: 55.0f / 255 blue: 55.0f / 255 alpha: 1.0f]);
     if ([colorName isEqual: @"mainMenuBarColor"])
-        return [NSColor colorWithSRGBRed: 251.0f / 255 green: 252.0f / 255 blue: 251.0f / 255 alpha: 1.0f];
+        // QUIRK: the dark menu bar is the sRGB grey 34 on all its rows, without a line at its edge. Evidence: screen images
+        // on macOS 10.14.4 in dark mode (tier 2, black-box). Test: appkit-menu-bar-dark.m
+        return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 251.0f / 255 green: 252.0f / 255 blue: 251.0f / 255 alpha: 1.0f],
+                                [NSColor colorWithSRGBRed: 34.0f / 255 green: 34.0f / 255 blue: 34.0f / 255 alpha: 1.0f]);
     if ([colorName isEqual: @"controlShadowColor"])
         return [NSColor darkGrayColor];
     if ([colorName isEqual: @"controlLightHighlightColor"])

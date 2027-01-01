@@ -128,6 +128,10 @@ typedef enum {
     // -[CGSWindow setToplevelApplicationMenuServiceName:objectPath:]).
     struct wl_proxy *_appMenuManager;
     uint32_t _appMenuManagerName, _appMenuManagerVersion;
+    // KDE's decoration palette protocol, when the compositor has it: a window asks for a dark frame (see
+    // -[CGSWindow setToplevelDarkFrame:]).
+    struct wl_proxy *_paletteManager;
+    uint32_t _paletteManagerName;
     // alpha-modifier-v1, when the compositor offers it: the opacity of a window's surface (-[CGSWindow setToplevelAlpha:]).
     struct wl_proxy *_alphaModifierManager;
     uint32_t _alphaModifierManagerName;

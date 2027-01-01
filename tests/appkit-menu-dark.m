@@ -4,8 +4,8 @@
 // popped-up menus read back in sRGB, run with the application's appearance set to DarkAqua; probe:
 // vd-upstream/mac-probes/menu-look/menuprobe-dark.m): the menu's background is the opaque grey 55, the separator
 // two rows of grey 90, the selected row the same blue as in the light appearance (0,86,217), the item text white at
-// 84.7%; the menu's window, corners and rows have the same geometry. The menu bar is not drawn dark: it belongs to
-// the system, and only its light look was measured.
+// 84.7%; the menu's window, corners and rows have the same geometry. The menu bar is not part of the menu: it follows
+// its window or the system, not the application (appkit-menu-bar-dark.m).
 // Menus take the appearance set on the menu, else on the nearest supermenu that has one, else the application's.
 // The drawing part renders Darling's NSSubmenuView and NSPopUpView and runs only where they exist.
 #import <AppKit/AppKit.h>
@@ -164,7 +164,7 @@ static void testPopUp(void) {
     CHECK(maxText > 190, "dark pop-up: text is at most %d, expected light", maxText);
 }
 
-// The menu bar stays in the light look whatever the application's appearance is.
+// A menu bar that is in no window does not take the appearance of the application.
 static void testBar(void) {
     Class cls = NSClassFromString(@"NSMainMenuView");
     if (cls == Nil) { printf("SKIP menu bar view\n"); return; }

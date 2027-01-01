@@ -723,8 +723,7 @@ static const CGEventFlags kHotKeyModifierMask =
     return [[self colorManager] hasExtendedDynamicRange];
 }
 
-// The appmenu manager came or went: every window gives the compositor the address of its menu, or releases it.
-- (void) notifyWindowsApplicationMenuManagerChanged {
+- (NSArray *) waylandWindows {
     NSMutableArray *windows = [NSMutableArray array];
 
     @synchronized (_windows) {
@@ -734,8 +733,19 @@ static const CGEventFlags kHotKeyModifierMask =
                 [windows addObject: window];
         }
     }
-    for (CGSWindowWayland *window in windows)
+    return windows;
+}
+
+// The appmenu manager came or went: every window gives the compositor the address of its menu, or releases it.
+- (void) notifyWindowsApplicationMenuManagerChanged {
+    for (CGSWindowWayland *window in [self waylandWindows])
         [window applyApplicationMenu];
+}
+
+// The palette manager came or went: every dark window asks for its dark frame, or releases the request.
+- (void) notifyWindowsPaletteManagerChanged {
+    for (CGSWindowWayland *window in [self waylandWindows])
+        [window applyDarkFrame];
 }
 
 - (BOOL) carriesApplicationMenuAddress {
@@ -1326,6 +1336,12 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                    version: _appMenuManagerVersion
                                       kind: CGSWaylandObjectNone object: nil];
         [self notifyWindowsApplicationMenuManagerChanged];
+    } else if (strcmp(interface, "org_kde_kwin_server_decoration_palette_manager") == 0 && _paletteManager == NULL) {
+        _paletteManagerName = name;
+        _paletteManager = [self bindGlobal: name interface: &org_kde_kwin_server_decoration_palette_manager_interface
+                                   version: 1
+                                      kind: CGSWaylandObjectNone object: nil];
+        [self notifyWindowsPaletteManagerChanged];
     } else if (strcmp(interface, "zxdg_decoration_manager_v1") == 0 && _decorationManager == NULL) {
         _decorationManager = [self bindGlobal: name interface: &zxdg_decoration_manager_v1_interface
                                       version: MIN(version, 2u)
@@ -1566,6 +1582,14 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                            (union wl_argument[1]) {{.o = NULL}});
         else
             WL.wl_proxy_destroy(manager);
+        return;
+    }
+    if (_paletteManager != NULL && name == _paletteManagerName) {
+        struct wl_proxy *manager = _paletteManager;
+        _paletteManager = NULL;
+        _paletteManagerName = 0;
+        [self notifyWindowsPaletteManagerChanged];
+        WL.wl_proxy_destroy(manager); // version 1 has no request for it
         return;
     }
     if (name == [(CGSWaylandInputMethod *) _inputMethodDecoder managerName]) {
