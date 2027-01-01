@@ -28,6 +28,7 @@ API_AVAILABLE(macos(26.0))
     BOOL _viewTranslatedMask;
     BOOL _hidden;
     BOOL _automaticallyAppliesContentInsets;
+    NSUInteger _barBackgroundRequirement;
 }
 
 @property(getter=isHidden) BOOL hidden;

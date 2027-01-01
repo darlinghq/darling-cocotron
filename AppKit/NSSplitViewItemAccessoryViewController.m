@@ -34,8 +34,10 @@
 @synthesize automaticallyAppliesContentInsets = _automaticallyAppliesContentInsets;
 
 - (instancetype) initWithNibName: (NSString *) nibName bundle: (NSBundle *) bundle {
-    if ((self = [super initWithNibName: nibName bundle: bundle]) != nil)
+    if ((self = [super initWithNibName: nibName bundle: bundle]) != nil) {
         _automaticallyAppliesContentInsets = YES;
+        _barBackgroundRequirement = 1000;
+    }
     return self;
 }
 
@@ -118,9 +120,21 @@
 
 // An accessory loaded from a nib takes this path, not the one above.
 - (instancetype) initWithCoder: (NSCoder *) coder {
-    if ((self = [super initWithCoder: coder]) != nil)
+    if ((self = [super initWithCoder: coder]) != nil) {
         _automaticallyAppliesContentInsets = YES;
+        _barBackgroundRequirement = 1000;
+    }
     return self;
+}
+
+// Private AppKit property (v24@0:8Q16 / Q16@0:8 on 64-bit); stored only.
+// Measured on macOS: 500 is kept, 1, 0, 1000 and NSUIntegerMax read back as 1000.
+- (NSUInteger) _barBackgroundRequirement {
+    return _barBackgroundRequirement;
+}
+
+- (void) _setBarBackgroundRequirement: (NSUInteger) requirement {
+    _barBackgroundRequirement = requirement == 500 ? 500 : 1000;
 }
 
 @end

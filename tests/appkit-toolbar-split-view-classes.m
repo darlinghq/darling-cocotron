@@ -2,7 +2,9 @@
 // made with; NSSplitViewItemAccessoryViewController keeps its two flags and
 // starts with automaticallyAppliesContentInsets YES and hidden NO.
 #import <AppKit/AppKit.h>
+#import <objc/runtime.h>
 #include <stdlib.h>
+#include <string.h>
 
 // Archives no keys; the unarchiver maps it to the accessory, as a nib load does.
 @interface ArchivedAccessory : NSObject <NSCoding>
@@ -72,6 +74,41 @@ int main(void)
                @"the archive decodes to an accessory");
         expect(decoded.automaticallyAppliesContentInsets, @"a decoded accessory defaults to YES");
         expect(!decoded.hidden, @"a decoded accessory is not hidden");
+
+        Class accCls = [NSSplitViewItemAccessoryViewController class];
+        SEL getReqSel = sel_registerName("_barBackgroundRequirement");
+        SEL setReqSel = sel_registerName("_setBarBackgroundRequirement:");
+        Method getReqMethod = class_getInstanceMethod(accCls, getReqSel);
+        Method setReqMethod = class_getInstanceMethod(accCls, setReqSel);
+        expect(getReqMethod != NULL && setReqMethod != NULL,
+               @"accessory implements private bar background requirement accessors");
+        expect(class_getInstanceMethod(accCls, sel_registerName("barBackgroundRequirement")) == NULL &&
+               class_getInstanceMethod(accCls, sel_registerName("setBarBackgroundRequirement:")) == NULL,
+               @"public bar background requirement selectors are absent");
+#if __LP64__
+        expect(strcmp(method_getTypeEncoding(getReqMethod), "Q16@0:8") == 0,
+               @"getter encoding matches Q16@0:8");
+        expect(strcmp(method_getTypeEncoding(setReqMethod), "v24@0:8Q16") == 0,
+               @"setter encoding matches v24@0:8Q16");
+#else
+        expect(strcmp(method_getTypeEncoding(getReqMethod), "I8@0:4") == 0,
+               @"getter encoding matches I8@0:4");
+        expect(strcmp(method_getTypeEncoding(setReqMethod), "v12@0:4I8") == 0,
+               @"setter encoding matches v12@0:4I8");
+#endif
+        NSUInteger (*getReq)(id, SEL) = (NSUInteger (*)(id, SEL))method_getImplementation(getReqMethod);
+        void (*setReq)(id, SEL, NSUInteger) = (void (*)(id, SEL, NSUInteger))method_getImplementation(setReqMethod);
+        expect(getReq(accessory, getReqSel) == 1000, @"bar background requirement defaults to 1000");
+        expect(getReq(decoded, getReqSel) == 1000, @"decoded accessory requirement defaults to 1000");
+        NSUInteger others[] = {1, 0, 1000, NSUIntegerMax};
+        for (size_t i = 0; i < sizeof(others) / sizeof(others[0]); i++)
+        {
+            setReq(accessory, setReqSel, 500);
+            expect(getReq(accessory, getReqSel) == 500, @"bar background requirement keeps 500");
+            expect(getReq(decoded, getReqSel) == 1000, @"bar background requirement is per-instance");
+            setReq(accessory, setReqSel, others[i]);
+            expect(getReq(accessory, getReqSel) == 1000, @"any other requirement reads as 1000");
+        }
         NSLog(@"PASS: toolbar and split view classes");
     }
     return 0;
