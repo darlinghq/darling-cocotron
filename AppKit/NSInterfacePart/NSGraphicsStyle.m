@@ -69,7 +69,7 @@ static void NSAquaDrawImageInWhite(NSImage *image, NSRect rect, CGFloat alpha) {
 
 // The bezel of a field: white at 5% (2% disabled), with a line of white at 10% along the top, 8% at the sides and 16%
 // along the bottom (4%, 3% and 7% disabled); the two rows under the top line are a little darker than the rest.
-static void NSAquaDrawDarkFieldBezel(NSRect rect, CGFloat radius, BOOL enabled, BOOL filled) {
+static void NSAquaDrawDarkFieldBezel(NSRect rect, CGFloat radius, BOOL enabled) {
     if (NSWidth(rect) < 3 || NSHeight(rect) < 5)
         return;
 
@@ -84,13 +84,17 @@ static void NSAquaDrawDarkFieldBezel(NSRect rect, CGFloat radius, BOOL enabled, 
     NSAquaFill(NSMakeRect(x, ROW(h - 1, 1), w, 1), 1, enabled ? 0.156 : 0.068);
     NSAquaFill(NSMakeRect(x, ROW(1, h - 2), 1, h - 2), 1, enabled ? 0.08 : 0.034);
     NSAquaFill(NSMakeRect(x + w - 1, ROW(1, h - 2), 1, h - 2), 1, enabled ? 0.08 : 0.034);
-    if (filled) {
-        NSAquaFill(NSMakeRect(x + 1, ROW(1, 1), w - 2, 1), 1, enabled ? 0.03 : 0.015);
-        NSAquaFill(NSMakeRect(x + 1, ROW(2, 1), w - 2, 1), 1, enabled ? 0.044 : 0.02);
-        NSAquaFill(NSMakeRect(x + 1, ROW(3, h - 4), w - 2, h - 4), 1, enabled ? 0.049 : 0.02);
-    }
+    NSAquaFill(NSMakeRect(x + 1, ROW(1, 1), w - 2, 1), 1, enabled ? 0.03 : 0.015);
+    NSAquaFill(NSMakeRect(x + 1, ROW(2, 1), w - 2, 1), 1, enabled ? 0.044 : 0.02);
+    NSAquaFill(NSMakeRect(x + 1, ROW(3, h - 4), w - 2, h - 4), 1, enabled ? 0.049 : 0.02);
     [NSGraphicsContext restoreGraphicsState];
 #undef ROW
+}
+
+// The line around a field without a bezel and around a scroll view with a line or bezel border: a gray of 85.
+static void NSAquaDrawDarkLine(NSRect rect) {
+    [[NSColor colorWithCalibratedWhite: 85 / 255.0 alpha: 1] setFill];
+    NSFrameRect(rect);
 }
 
 @implementation NSGraphicsStyle
@@ -1468,7 +1472,7 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
 
 - (void) drawTextFieldOutlineInRect: (NSRect) rect enabled: (BOOL) enabled {
     if (NSAquaDrawsDark()) {
-        NSAquaDrawDarkFieldBezel(rect, 0, enabled, NO);
+        NSAquaDrawDarkLine(rect);
         return;
     }
     textFieldBezelOutline(rect, enabled);
@@ -1477,10 +1481,9 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
 - (void) drawTextFieldBorderInRect: (NSRect) rect bezeledNotLine: (BOOL) bezeledNotLine enabled: (BOOL) enabled {
     if (NSAquaDrawsDark()) {
         if (bezeledNotLine) {
-            NSAquaDrawDarkFieldBezel(rect, 0, enabled, YES);
+            NSAquaDrawDarkFieldBezel(rect, 0, enabled);
         } else {
-            [[NSColor colorWithCalibratedWhite: 1 alpha: 0.17] setFill];
-            NSFrameRectWithWidthUsingOperation(rect, 1, NSCompositeSourceOver);
+            NSAquaDrawDarkLine(rect);
         }
         return;
     }
@@ -2100,7 +2103,7 @@ void NSAquaDrawToggleWith(NSAquaToggleDrawer drawer, unsigned variant, NSRect re
 
 - (void) drawRoundedTextFieldBezelInRect: (NSRect) rect radius: (CGFloat) radius enabled: (BOOL) enabled {
     if (NSAquaDrawsDark()) {
-        NSAquaDrawDarkFieldBezel(rect, radius, enabled, YES);
+        NSAquaDrawDarkFieldBezel(rect, radius, enabled);
         return;
     }
 
@@ -2989,7 +2992,7 @@ static void NSAquaDrawKnobShape(CGContextRef ctx, NSRect rect, NSInteger pointin
 
 - (void) drawDatePickerBezelInRect: (NSRect) rect background: (NSColor *) background enabled: (BOOL) enabled {
     if (NSAquaDrawsDark() && [background isEqual: [NSColor textBackgroundColor]]) {
-        NSAquaDrawDarkFieldBezel(rect, 0, enabled, YES);
+        NSAquaDrawDarkFieldBezel(rect, 0, enabled);
         return;
     }
     [background setFill];

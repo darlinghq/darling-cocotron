@@ -113,6 +113,19 @@ static void test_quirk_dark_parts(void) {
     check("line border", at(30, 0), 85, 3);
     check("inside a line border", at(30, 11), 30, 3);
 
+    NSScrollView *scroll = [[[NSScrollView alloc] init] autorelease];
+    [scroll setBorderType: NSBezelBorder];
+    draw(scroll, 60, 40);
+    check("scroll view bezel border", at(30, 0), 85, 2);
+    check("scroll view inside", at(30, 20), 30, 2);
+    [scroll setBorderType: NSLineBorder];
+    draw(scroll, 60, 40);
+    check("scroll view line border", at(30, 0), 85, 2);
+    [scroll setBorderType: NSGrooveBorder];
+    draw(scroll, 60, 40);
+    check("scroll view groove, outer line", at(30, 0), 22, 2);
+    check("scroll view groove, inner line", at(30, 1), 52, 2);
+
     NSSearchField *search = [[[NSSearchField alloc] init] autorelease];
     draw(search, 120, 22);
     check("search field inside", at(60, 11), 60, 3);
