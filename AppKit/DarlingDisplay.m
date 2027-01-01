@@ -436,8 +436,12 @@ static int compareFontPatterns(const void *a, const void *b) {
     return ret;
 }
 
-- (CGFloat) scrollerWidth {
++ (CGFloat) systemScrollerWidth {
     return 15.0;
+}
+
+- (CGFloat) scrollerWidth {
+    return [[self class] systemScrollerWidth];
 }
 
 - (CGFloat) doubleClickInterval {

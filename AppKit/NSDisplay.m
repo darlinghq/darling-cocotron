@@ -19,7 +19,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGlobalMenu+Private.h>
-#import <AppKit/NSErrors.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSScreen.h>
@@ -34,7 +33,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import "NSEventQueue.h"
 #import "NSWindow-Private.h"
-#include <pthread.h>
 
 // What CoreGraphics' pointer functions (CGDisplayHideCursor() and the rest, see CGSPointerController.h) reach
 // the display through: CoreGraphics does not know AppKit, so the display registers this when it starts.
@@ -76,6 +74,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 static NSDisplay *processDisplay = nil;
+static BOOL noBackendStarted;
 
 // the backend of higher NSPriority first
 static NSInteger compareBackendPriorities(id b1, id b2, void *context) {
@@ -101,6 +100,17 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
                                        modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
 }
 
+// Called once the display has started, not from -init: a backend can still give up after -[super init].
+static void registerWithCoreGraphics(NSDisplay *display) {
+    // A backend whose connection decodes the pointer itself (X11) keeps that state in CoreGraphics.
+    if ([display usesPointerController]) {
+        static _NSDisplayPointerController *controller;
+        controller = [[_NSDisplayPointerController alloc] initWithDisplay: display];
+        _CGSSetPointerController(controller);
+    }
+    CGDisplayRegisterReconfigurationCallback(displaysReconfigured, NULL);
+}
+
 @implementation NSDisplay
 
 + (void) initialize {
@@ -120,8 +130,9 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
 
 // There is one window-server connection per process, shared by every thread.
 // The instance is published only after the backend has initialized, so a
-// backend that fails to start (or raises) leaves nothing behind and a later
-// call tries again.
+// backend that raises leaves nothing behind and a later call tries again.
+// When no backend can start there is no display, and that is remembered, although CoreGraphics tries its own
+// connection again: with an X server that comes up late it has displays while AppKit has none.
 //
 // A process that has denied itself connections to the window system
 // (CGSSetDenyWindowServerConnections()) has no display: this returns nil
@@ -129,11 +140,14 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
 // process sees no screens, as on macOS.
 + (NSDisplay *) currentDisplay {
     @synchronized([NSDisplay class]) {
-        if (processDisplay == nil) {
+        if (processDisplay == nil && !noBackendStarted) {
             if (_CGSWindowServerConnectionsDenied()) {
                 return nil;
             }
             processDisplay = [[NSDisplay alloc] init];
+            noBackendStarted = processDisplay == nil;
+            if (processDisplay != nil)
+                registerWithCoreGraphics(processDisplay);
         }
         return processDisplay;
     }
@@ -153,21 +167,6 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
         // waits for one
         _NSEventQueueBeginReading();
 
-        // Done once, for the first display made
-        static BOOL processSetUp;
-        static pthread_mutex_t processSetUpLock = PTHREAD_MUTEX_INITIALIZER;
-        pthread_mutex_lock(&processSetUpLock);
-        if (!processSetUp) {
-            processSetUp = YES;
-            // A backend whose connection decodes the pointer itself (X11) keeps that state in CoreGraphics.
-            if ([self usesPointerController]) {
-                static _NSDisplayPointerController *controller;
-                controller = [[_NSDisplayPointerController alloc] initWithDisplay: self];
-                _CGSSetPointerController(controller);
-            }
-            CGDisplayRegisterReconfigurationCallback(displaysReconfigured, NULL);
-        }
-        pthread_mutex_unlock(&processSetUpLock);
         return self;
     }
 
@@ -201,13 +200,10 @@ static void displaysReconfigured(CGDirectDisplayID display, CGDisplayChangeSumma
         }
     }
 
-    // None of the backends can be used.
-    NSArray *available = [[backends copy] autorelease];
+    // None of the backends can be used. Not an exception: tools that only create an NSApplication must run.
+    NSLog(@"AppKit: no window server, no display backend could start (tried %@)",
+          [[backends valueForKeyPath: @"bundlePath.lastPathComponent"] componentsJoinedByString: @", "]);
     [backends release];
-    [NSException raise: NSWindowServerCommunicationException
-                format: @"Failed to connect to a window server. Available "
-                        @"backends are: %@",
-                        available];
     return nil;
 }
 
