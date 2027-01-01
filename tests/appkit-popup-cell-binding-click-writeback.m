@@ -14,14 +14,16 @@
 
 static int failures, menus;
 
-// A write to chosen is counted, and can select another item or unbind a binding while it is made.
+// A write to chosen is counted, and can select another item, choose the next one or unbind a binding while it is made,
+// or raise instead of storing the value.
 @interface Model : NSObject {
     NSArray *_things;
     NSArray *_others;
     id _chosen;
     @public
     int writes;
-    id reselect, unbindHolder;
+    id reselect, unbindHolder, again;
+    BOOL refuses;
     NSString *unbindName;
 }
 @property(retain) NSArray *things;
@@ -32,11 +34,18 @@ static int failures, menus;
 @synthesize things = _things, others = _others, chosen = _chosen;
 - (void) setChosen: (id) chosen {
     writes++;
+    if (refuses) {
+        refuses = NO;
+        [NSException raise: @"Refused" format: @"refused"];
+    }
     [chosen retain];
     [_chosen release];
     _chosen = chosen;
     [reselect selectItemAtIndex: 0];
     [unbindHolder unbind: unbindName];
+    id next = again;
+    again = nil;
+    [next moveDown: nil];
 }
 @end
 
@@ -89,6 +98,34 @@ static Model *earlier, *latest; // the last two models made, for the counts a fa
     _announces = YES;
     [self didChangeValueForKey: @"level"];
 }
+@end
+
+// Counts how often it is asked to reverse, which a one-way transformer never is.
+static int reversals;
+
+@interface OneWay : NSValueTransformer
+@end
+@implementation OneWay
++ (BOOL) allowsReverseTransformation {
+    return NO;
+}
+- (id) transformedValue: (id) value {
+    return value;
+}
+- (id) reverseTransformedValue: (id) value {
+    reversals++;
+    return value;
+}
+@end
+
+// A custom view with nothing but a property to bind.
+@interface Level : NSView {
+    NSNumber *_level;
+}
+@property(retain) NSNumber *level;
+@end
+@implementation Level
+@synthesize level = _level;
 @end
 
 @interface MenuCounter : NSObject
@@ -440,6 +477,122 @@ static void testDuringTheWrite(void) {
     }
 }
 
+// A binding whose transformer cannot reverse is not written. macOS 26 disables the button instead, for either holder,
+// and writes through -reverseTransformedValue: when code enables it again (hosted run 53110536174); Darling leaves
+// it enabled and writes nothing.
+static void testOneWayTransformer(void) {
+    NSString *what = @"one-way transformer";
+    NSPopUpButton *button = makeButton();
+    Model *model = makeModel(num(0));
+
+    [[button cell] bind: NSContentBinding toObject: model withKeyPath: @"things" options: nil];
+    [[button cell] bind: NSSelectedIndexBinding toObject: model withKeyPath: @"chosen"
+                options: [NSDictionary dictionaryWithObject: [[OneWay new] autorelease]
+                                                     forKey: NSValueTransformerBindingOption]];
+    [button moveDown: nil];
+    CHECK([button indexOfSelectedItem] == 1);
+    CHECK([model.chosen isEqual: num(0)] && model->writes == 0 && reversals == 0);
+}
+
+// A choice in another cell that is shown in the button is not a choice of the button: what the button's cell holds is
+// not written. macOS 26 writes nothing either (hosted run 53110315322).
+static void testAnotherCellInTheButton(void) {
+    NSString *what = @"another cell";
+    NSPopUpButton *button = makeButton();
+    Model *model = makeModel(num(0));
+    NSPopUpButtonCell *cell = [[[NSPopUpButtonCell alloc] initTextCell: @"" pullsDown: NO] autorelease];
+
+    bindTo([button cell], NSSelectedIndexBinding, model);
+    [button selectItemAtIndex: 2];
+    [cell addItemsWithTitles: [NSArray arrayWithObjects: @"One", @"Two", @"Three", nil]];
+    [cell selectItemAtIndex: 0];
+    [[window contentView] addSubview: button];
+    queueKeys(1, @"\r", 36);
+    [cell performClickWithFrame: [button bounds] inView: button];
+    drainKeys();
+    [button removeFromSuperview];
+    CHECK([cell indexOfSelectedItem] == 1 && [button indexOfSelectedItem] == 2);
+    CHECK([model.chosen isEqual: num(0)] && model->writes == 0);
+}
+
+// A write that raises leaves the binding working in both directions, for a pop-up's cell and for the write-back of any
+// other view. The pop-up binding does so on macOS 26 too (hosted run 53110315322).
+static void testAfterARaisingSetter(void) {
+    NSString *what = @"raising, cell";
+    NSPopUpButton *button = makeButton();
+    Model *model = makeModel(num(0));
+    BOOL raised = NO;
+
+    bindTo([button cell], NSSelectedIndexBinding, model);
+    model->refuses = YES;
+    @try {
+        [button moveDown: nil];
+    } @catch (id ex) {
+        raised = YES;
+    }
+    model->refuses = NO;
+    CHECK(raised && model->writes == 1);
+    model.chosen = num(2);
+    CHECK([button indexOfSelectedItem] == 2);
+    [button moveUp: nil];
+    CHECK([model.chosen isEqual: num(1)] && model->writes == 3);
+
+    what = @"raising, view";
+    Level *view = [[[Level alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
+
+    model = makeModel(num(1));
+    [view bind: @"level" toObject: model withKeyPath: @"chosen" options: nil];
+    raised = NO;
+    model->refuses = YES;
+    @try {
+        view.level = num(5);
+    } @catch (id ex) {
+        raised = YES;
+    }
+    model->refuses = NO;
+    CHECK(raised && model->writes == 1);
+    model.chosen = num(2);
+    CHECK([view.level isEqual: num(2)]);
+    view.level = num(7);
+    CHECK([model.chosen isEqual: num(7)] && model->writes == 3);
+    [view unbind: @"level"];
+}
+
+// A choice made while the previous one is being written is written too, and the model is observed afterwards.
+static void testNestedWrite(void) {
+    NSString *what = @"nested";
+    NSPopUpButton *button = makeButton();
+    Model *model = makeModel(num(0));
+
+    bindTo([button cell], NSSelectedIndexBinding, model);
+    model->again = button;
+    [button moveDown: nil];
+    model->again = nil;
+    CHECK([model.chosen isEqual: num(2)] && model->writes == 2);
+    model.chosen = num(0);
+    CHECK([button indexOfSelectedItem] == 0);
+}
+
+// A checkbox bound on the control and on the cell writes once, by the control's binder. The cell's binder, which leaves
+// that write to it, goes on observing: it writes when the control's binding is gone.
+static void testBoundOnControlAndCell(void) {
+    NSString *what = @"checkbox on both";
+    NSButton *box = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 100, 24)] autorelease];
+    Model *model = makeModel(num(0));
+
+    [box setButtonType: NSSwitchButton];
+    [box bind: NSValueBinding toObject: model withKeyPath: @"chosen" options: nil];
+    [[box cell] bind: NSValueBinding toObject: model withKeyPath: @"chosen" options: nil];
+    model->writes = 0;
+    [[box cell] setNextState];
+    CHECK([model.chosen isEqual: num(1)] && model->writes == 1);
+    [box unbind: NSValueBinding];
+    model->writes = 0;
+    [[box cell] setNextState];
+    CHECK([model.chosen isEqual: num(0)] && model->writes == 1);
+    [[box cell] unbind: NSValueBinding];
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
 
@@ -462,6 +615,11 @@ int main(void) {
     testOtherChoices();
     testDuringTheWrite();
     testGetterThatAnnounces();
+    testOneWayTransformer();
+    testAnotherCellInTheButton();
+    testAfterARaisingSetter();
+    testNestedWrite();
+    testBoundOnControlAndCell();
 
     if (failures == 0)
         printf("PASS appkit-popup-cell-binding-click-writeback\n");

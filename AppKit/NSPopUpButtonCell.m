@@ -1177,6 +1177,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
 }
 
 // Bindings held by this cell are written only for the button that shows it.
+// Limitation: macOS 26 also writes them when the cell is shown in another view, or is in no control (hosted run
+// 53110315322).
 - (void) _userChangedSelectionFrom: (NSInteger) previous inView: (NSView *) view {
     if (_selectedIndex != previous && [view isKindOfClass: [NSPopUpButton class]] && [(NSControl *) view cell] == self)
         [(NSPopUpButton *) view _writeCellHeldSelectionBindings];
