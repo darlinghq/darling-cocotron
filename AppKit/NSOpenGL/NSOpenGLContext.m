@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSOpenGLContext.h>
+#import <AppKit/NSOpenGLPixelBuffer.h>
 #import <AppKit/NSOpenGLPixelFormat.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSView.h>
@@ -30,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreFoundation/CFNotificationCenter.h>
 #import <objc/runtime.h>
 #include <pthread.h>
+#include <limits.h>
 
 @interface NSOpenGLContext (private)
 - (void) _clearCurrentContext;
@@ -38,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _applyPendingViewportReset;
 - (void) _restoreCurrentContext: (NSOpenGLContext *) current;
 - (void) _updateSubwindowOpacity;
+- (void) _setPixelBufferReference: (NSOpenGLPixelBuffer *) buffer;
 @end
 
 @interface _NSOpenGLViewContextEntry : NSObject {
@@ -181,6 +184,7 @@ static inline void _clearCurrentContext() {
     }
     [_pixelFormat release];
     _pixelFormat = nil;
+    [self _setPixelBufferReference: nil];
     _glContext = CGLRetainContext(context);
     return self;
 }
@@ -193,6 +197,7 @@ static inline void _clearCurrentContext() {
     if (_currentContext() == self)
         _clearCurrentContext();
     [_pixelFormat release];
+    [NS_EXTRA(NSOpenGLContext, self)->_pixelBuffer release];
 
     [self _stopObservingPresentation];
     if (NS_EXTRA(NSOpenGLContext, self)->_cglWindow != NULL) {
@@ -214,18 +219,32 @@ static inline void _clearCurrentContext() {
 }
 
 - (NSOpenGLPixelBuffer *) pixelBuffer {
-    NSUnimplementedMethod();
-    return nil;
+    CGLContextObj context = _glContext;
+    if (CGLLockContext(context) != kCGLNoError)
+        return nil;
+    CGLPBufferObj pbuffer = NULL;
+    CGLGetPBuffer(context, &pbuffer, NULL, NULL, NULL);
+    NSOpenGLPixelBuffer *buffer = NS_EXTRA(NSOpenGLContext, self)->_pixelBuffer;
+    if ([buffer CGLPBufferObj] != pbuffer) {
+        buffer = pbuffer ? [[[NSOpenGLPixelBuffer alloc] initWithCGLPBufferObj: pbuffer] autorelease] : nil;
+        [self _setPixelBufferReference: buffer];
+    }
+    CGLUnlockContext(context);
+    return buffer;
 }
 
 - (unsigned long) pixelBufferCubeMapFace {
-    NSUnimplementedMethod();
-    return 0;
+    CGLPBufferObj pbuffer = NULL;
+    GLenum face = 0;
+    CGLGetPBuffer(_glContext, &pbuffer, &face, NULL, NULL);
+    return pbuffer ? face : 0;
 }
 
 - (long) pixelBufferMipMapLevel {
-    NSUnimplementedMethod();
-    return 0;
+    CGLPBufferObj pbuffer = NULL;
+    GLint level = 0;
+    CGLGetPBuffer(_glContext, &pbuffer, NULL, &level, NULL);
+    return pbuffer ? level : 0;
 }
 
 - (void *) CGLContextObj {
@@ -333,8 +352,11 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
     if (window == NULL)
         return;
     CGLContextObj previous = CGLGetCurrentContext();
-    if (CGLContextMakeCurrentAndAttachToWindow(_glContext, window) == kCGLNoError && previous != _glContext)
-        CGLSetCurrentContext(previous);
+    if (CGLContextMakeCurrentAndAttachToWindow(_glContext, window) == kCGLNoError) {
+        [self _setPixelBufferReference: nil];
+        if (previous != _glContext)
+            CGLSetCurrentContext(previous);
+    }
 }
 
 - (void) updateViewParameters {
@@ -469,10 +491,12 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
     if ([subwindow respondsToSelector: @selector(requiresMainThreadPresentation)] &&
         [subwindow requiresMainThreadPresentation] && ![NSThread isMainThread])
         return;
-    if (window != NULL)
-        CGLContextMakeCurrentAndAttachToWindow(_glContext, window);
-    else
+    if (window != NULL) {
+        if (CGLContextMakeCurrentAndAttachToWindow(_glContext, window) == kCGLNoError)
+            [self _setPixelBufferReference: nil];
+    } else {
         CGLSetCurrentContext(_glContext);
+    }
     if (CGLGetCurrentContext() != _glContext)
         return;
     _setCurrentContext(current);
@@ -510,6 +534,7 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
             if (CGLGetCurrentContext() == _glContext) _setCurrentContext(self);
             return;
         }
+        [self _setPixelBufferReference: nil];
     } else {
         if ((error = CGLSetCurrentContext(_glContext)) != kCGLNoError) {
             NSLog(@"CGLSetCurrentContext without window failed with %d in %s %d", error, __FILE__, __LINE__);
@@ -566,16 +591,29 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
 
 - (void) setPixelBuffer: (NSOpenGLPixelBuffer *) pixelBuffer
                  cubeMapFace: (unsigned long) cubeMapFace
-                  mipMapLeve: (long) mipMapLevel
+                  mipMapLevel: (long) mipMapLevel
         currentVirtualScreen: (int) screen
 {
-    NSUnimplementedMethod();
+    if (cubeMapFace > UINT_MAX || mipMapLevel < 0 || mipMapLevel > INT_MAX)
+        return;
+    if (CGLSetPBuffer(_glContext, [pixelBuffer CGLPBufferObj], (GLenum) cubeMapFace,
+                      (GLint) mipMapLevel, screen) == kCGLNoError) {
+        [self _setPixelBufferReference: pixelBuffer];
+        [self setView: nil];
+    }
+}
+
+- (void) _setPixelBufferReference: (NSOpenGLPixelBuffer *) buffer {
+    NSOpenGLPixelBuffer *old = NS_EXTRA(NSOpenGLContext, self)->_pixelBuffer;
+    NS_EXTRA(NSOpenGLContext, self)->_pixelBuffer = [buffer retain];
+    [old release];
 }
 
 - (void) setTextureImageToPixelBuffer: (NSOpenGLPixelBuffer *) pixelBuffer
                           colorBuffer: (unsigned long) source
 {
-    NSUnimplementedMethod();
+    if (source <= UINT_MAX)
+        CGLTexImagePBuffer(_glContext, [pixelBuffer CGLPBufferObj], (GLenum) source);
 }
 
 - (BOOL) _drawableAttachmentSucceeded {
@@ -651,6 +689,10 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
 
 - (void) clearDrawable {
     [self setView: nil];
+    CGLPBufferObj pbuffer = NULL;
+    if (CGLGetPBuffer(_glContext, &pbuffer, NULL, NULL, NULL) == kCGLNoError && pbuffer)
+        CGLClearDrawable(_glContext);
+    [self _setPixelBufferReference: nil];
 }
 
 - (void) copyAttributesFromContext: (NSOpenGLContext *) context
