@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host test that the text copied while reading a PDF document is
+# Host test that the work of parsing a PDF document is
 # limited. Needs clang and the GNU Objective-C runtime (libobjc):
 # sh tests/onyx2d-pdf-text-limits.sh
 set -eu
@@ -15,8 +15,13 @@ scanner=$onyx/O2PDFScanner.m
     sed -n '/^#define O2PDF_KEYWORD_LIMIT /p' "$scanner"
     sed -n '/^static BOOL O2PDFScanToken(/,/^}$/p' "$scanner"
     sed -n '/^static BOOL O2PDFScanObjectIn(/,/^}$/p' "$scanner"
+    sed -n '/^static BOOL O2PDFParseObjectIn(/,/^}$/p' "$scanner"
+    sed -n '/^BOOL O2PDFParseObject(/,/^}$/p' "$scanner"
 } >"$out/scan.inc"
-for method in '(void) shareLimitsOf: ' '(BOOL) takeStringBytes: ' '(BOOL) takeScannedBytes: '; do
+sed -n '/^- (BOOL) scanStream: /,/^}$/p' "$scanner" >"$out/content.inc"
+sed -n '/^#define O2PDF_DEPTH_LIMIT /p' "$onyx/O2PDFxref.m" >"$out/depth.inc"
+for method in '(void) shareLimitsOf: ' '(BOOL) takeStringBytes: ' '(BOOL) takeScannedBytes: ' \
+    '(O2PDFObject \*) objectAtNumber: (O2PDFInteger) number$'; do
     sed -n "/^- $method/,/^}\$/p" "$onyx/O2PDFxref.m"
 done >"$out/xref.inc"
 : >"$out/entry-hash.inc"
