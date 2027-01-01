@@ -148,15 +148,14 @@ static int untitled_document_number = 0;
                    isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate];
 }
 
-// The code macOS fails with when an autosave in place meets a file another
-// program changed (macOS 26.7.3, public API: the timer's autosave, the one on
-// close and a direct save; hosted run 53085100681). It has no public name. The
-// text is ours.
+// The code macOS fails with when an autosave in place or an explicit save meets a
+// file another program changed (macOS 26.7.3, public API; hosted runs
+// 53085100681 and 53085780783). It has no public name. The text is ours.
 enum { ChangedByAnotherProcessErrorCode = 67000 };
 
 - (NSError *) _changedByAnotherProcessError {
     NSString *reason = NSLocalizedStringFromTableInBundle(
-            @"The document could not be autosaved because another "
+            @"The document could not be saved because another "
             @"program has changed its file.",
             nil, [NSBundle bundleForClass: [NSDocument class]], @"");
 
@@ -166,6 +165,15 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
                    userInfo: [NSDictionary
                                      dictionaryWithObject: reason
                                                    forKey: NSLocalizedDescriptionKey]];
+}
+
+// Neither saving nor autosaving in place may overwrite another program's
+// changes. -saveDocumentWithDelegate:... records the file's date once the user
+// has agreed to lose them. The other operations write elsewhere.
+- (BOOL) _refusesToOverwriteChangesForSaveOperation: (NSSaveOperationType) operation {
+    return (operation == NSSaveOperation ||
+            operation == NSAutosaveInPlaceOperation) &&
+           [self _isFileChangedByAnotherProcess];
 }
 
 // A document whose file another program changed is not autosaved any more, so
@@ -1034,6 +1042,8 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                 }
                 return;
             }
+            // The user has seen the change and saves over it.
+            [self _updateFileModificationDate];
         }
 
         if ([self _isSelectorOverridden: @selector
@@ -1077,10 +1087,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 {
     if (url == nil) {
         return NO;
-    } else if (operation == NSAutosaveInPlaceOperation &&
-               [self _isFileChangedByAnotherProcess]) {
+    } else if ([self _refusesToOverwriteChangesForSaveOperation: operation]) {
         // As macOS does: fail and keep the other program's file. The document
-        // stays edited; saving or closing it asks (our design).
+        // stays edited; Save in the menu or on closing asks (our design).
         if (error != NULL)
             *error = [self _changedByAnotherProcessError];
         return NO;
@@ -1646,9 +1655,11 @@ struct CloseQuestion {
             contextInfo: (void *) context
 {
     if (path != nil) {
-        BOOL success = [self writeWithBackupToFile: path
-                                            ofType: NS_EXTRA(NSDocument, self)->_fileType
-                                     saveOperation: operation];
+        BOOL success =
+                ![self _refusesToOverwriteChangesForSaveOperation: operation] &&
+                [self writeWithBackupToFile: path
+                                     ofType: NS_EXTRA(NSDocument, self)->_fileType
+                              saveOperation: operation];
 
         if (success && operation == NSAutosaveElsewhereOperation)
             [self updateChangeCount: NSChangeAutosaved];
