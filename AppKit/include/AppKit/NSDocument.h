@@ -41,7 +41,8 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
     NSAutosaveElsewhereOperation,
     NSAutosaveInPlaceOperation,
     NSAutosaveAsOperation,
-    NSAutosaveOperation,
+    // The old name; the AppKit release notes give both the value 3.
+    NSAutosaveOperation = NSAutosaveElsewhereOperation,
 };
 
 // Legacy ObjC ABI (i386): instance size must stay 0x34, Apple's; the ivars

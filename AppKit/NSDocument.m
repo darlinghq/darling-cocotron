@@ -556,8 +556,7 @@ static int untitled_document_number = 0;
 // https://developer.apple.com/documentation/appkit/nsdocument/saveoperationtype
 static BOOL writesACopy(NSSaveOperationType operation) {
     return operation == NSSaveToOperation ||
-           operation == NSAutosaveElsewhereOperation ||
-           operation == NSAutosaveOperation;
+           operation == NSAutosaveElsewhereOperation;
 }
 
 - (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation {
@@ -1006,6 +1005,15 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     }
 }
 
+// Autosave As moves the document without saving it for the user, so it stays
+// edited. AppKit release notes, OS X 10.8:
+// https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/
+- (void) _updateChangesAfterSaving: (NSSaveOperationType) operation {
+    [self _updateFileModificationDate];
+    if (operation != NSAutosaveAsOperation)
+        [self updateChangeCount: NSChangeCleared];
+}
+
 - (BOOL) saveToURL: (NSURL *) url
                   ofType: (NSString *) type
         forSaveOperation: (NSSaveOperationType) operation
@@ -1019,15 +1027,16 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                              forSaveOperation: operation
                                         error: error];
 
+        // AppKit release notes: a successful autosave elsewhere is reported
+        // as NSChangeAutosaved.
+        // https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/
+        if (success && operation == NSAutosaveElsewhereOperation)
+            [self updateChangeCount: NSChangeAutosaved];
+
         if (success && !writesACopy(operation)) {
             [self setFileURL: url];
             [self setFileType: type];
-            [self _updateFileModificationDate];
-            // Autosave As moves the document without saving it for the user,
-            // so it stays edited (AppKit release notes, OS X 10.8:
-            // https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/)
-            if (operation != NSAutosaveAsOperation)
-                [self updateChangeCount: NSChangeCleared];
+            [self _updateChangesAfterSaving: operation];
             // A document saved under a new name is a recent document, however
             // a subclass writes its contents.
             if (operation == NSSaveAsOperation)
@@ -1571,9 +1580,12 @@ struct CloseQuestion {
                                             ofType: NS_EXTRA(NSDocument, self)->_fileType
                                      saveOperation: operation];
 
+        if (success && operation == NSAutosaveElsewhereOperation)
+            [self updateChangeCount: NSChangeAutosaved];
+
         if (success && !writesACopy(operation)) {
             [self setFileName: path];
-            [self updateChangeCount: NSChangeCleared];
+            [self _updateChangesAfterSaving: operation];
         }
 
         if ([delegate respondsToSelector: selector]) {
