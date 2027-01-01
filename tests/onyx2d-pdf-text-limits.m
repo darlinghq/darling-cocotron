@@ -78,10 +78,11 @@ static id identifierObject(const char *name, unsigned length) { return [O2PDFObj
 @interface O2PDFxref : Root {
   @public
     O2PDFxref *_limitOwner;
-    O2PDFInteger _stringBytesLeft;
+    O2PDFInteger _stringBytesLeft, _scanBytesLeft;
 }
 - (void) shareLimitsOf: (O2PDFxref *) newest;
 - (BOOL) takeStringBytes: (O2PDFInteger) count;
+- (BOOL) takeScannedBytes: (O2PDFInteger) count;
 @end
 @implementation O2PDFxref
 #include "xref.inc"
@@ -92,6 +93,7 @@ static id identifierObject(const char *name, unsigned length) { return [O2PDFObj
 static O2PDFxref *document(long limit) {
     O2PDFxref *xref = [O2PDFxref alloc];
     xref->_stringBytesLeft = limit;
+    xref->_scanBytesLeft = 1000;
     return xref;
 }
 

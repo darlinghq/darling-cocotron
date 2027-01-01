@@ -147,6 +147,7 @@ enum { SECTIONS = 1000 };
 static Section sections[SECTIONS + 1], streams[SECTIONS + 1];
 static O2PDFxrefEntry *listed[SECTIONS + 1];
 static int sectionsRead, streamsRead, variantC;
+static O2PDFInteger allowed;
 
 static O2PDFxref *tableFor(Section section) {
     O2PDFxref *table = [[O2PDFxref alloc] initWithData: nil];
@@ -156,6 +157,7 @@ static O2PDFxref *tableFor(Section section) {
 static BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position, O2PDFxref **xrefp, O2PDFxref *newest,
                                       O2PDFInteger *entriesLeft) {
     sectionsRead++;
+    allowed = *entriesLeft;
     *xrefp = tableFor(sections[position]);
     listed[position] = [O2PDFxrefEntry xrefEntryWithPosition: 0 number: sections[position].number
                                                   generation: sections[position].generation];
@@ -194,6 +196,7 @@ int main(void) {
     sections[1] = (Section){1, 0, 1, 0};
     readSections();
     check("work limit 2", sectionsRead == 1, sectionsRead, 1);
+    check("work limit 3", allowed == 256 * 1024, allowed, 256 * 1024);
 
     // Number 5 is listed in generation 1 by the newest section and in generation 0 before it; number 6 twice.
     sections[1] = (Section){2, 0, 5, 1};
@@ -212,7 +215,7 @@ int main(void) {
     int found = 0;
     for (int i = 0; i < SECTIONS; i++)
         found += [chain entryWithNumber: 2 * SECTIONS + i generation: 0] != nil;
-    check("work limit 3", found == 0 && mapReads <= 3 * SECTIONS, mapReads, 3 * SECTIONS);
+    check("work limit 4", found == 0 && mapReads <= 3 * SECTIONS, mapReads, 3 * SECTIONS);
 
     // Three hybrid sections.
     sections[1] = (Section){2, 7, 1, 0};
@@ -220,7 +223,7 @@ int main(void) {
     sections[3] = (Section){0, 7, 3, 0};
     streams[7] = (Section){0, 0, 0, 0};
     readSections();
-    check("work limit 4", streamsRead == 1, streamsRead, 1);
+    check("work limit 5", streamsRead == 1, streamsRead, 1);
 
     // A hybrid file with an earlier section.
     sections[1] = (Section){7, 7, 1, 0};
@@ -231,7 +234,7 @@ int main(void) {
 
     variantC = 1;
     sections[1] = (Section){0, 7, 1, 0};
-    check("work limit 5", readSections() == nil, 0, 0);
+    check("work limit 6", readSections() == nil, 0, 0);
 
     return failures != 0;
 }

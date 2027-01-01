@@ -21,7 +21,6 @@ scanner=$onyx/O2PDFScanner.m
     sed -n '/^static BOOL O2PDFParse_xrefStreamAtPosition(/,/^}$/p' "$scanner"
 } >"$out/stream.inc"
 {
-    sed -n '/^#define O2PDF_ENTRY_LIMIT /p' "$scanner"
     sed -n '/^static void O2PDFMarkPosition(/,/^}$/p' "$scanner"
     sed -n '/^BOOL O2PDFParse_xref(NSData \*data, O2PDFxref \*\*xrefp) {$/,/^}$/p' "$scanner"
 } >"$out/chain.inc"

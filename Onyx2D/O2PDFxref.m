@@ -31,9 +31,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFxrefEntry.h>
 
 // Limits the work per document: the bytes of the strings and names read from it,
-// one GiB, which is several times what a document of some hundred MiB holds even
-// when compressed object streams hold most of it.
-#define O2PDF_STRING_LIMIT (1024 * 1024 * 1024)
+// far more than the text of a document of some hundred MiB.
+#define O2PDF_STRING_LIMIT (256 * 1024 * 1024)
+// And the bytes of the file and of its object streams that are scanned: this
+// many times the length of the file, which is taken to be 256 KiB at least.
+#define O2PDF_SCAN_FACTOR 4
+#define O2PDF_SCAN_FLOOR (256 * 1024)
+// How deep reading one object may lead into others.
+#define O2PDF_DEPTH_LIMIT 32
 
 @implementation O2PDFxref
 
@@ -49,11 +54,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _entriesInOrder = [NSMutableArray new];
     _trailer = nil;
     _stringBytesLeft = O2PDF_STRING_LIMIT;
+
+    NSUInteger counted = MAX([data length], O2PDF_SCAN_FLOOR);
+
+    _scanBytesLeft = counted > NSIntegerMax / O2PDF_SCAN_FACTOR
+                             ? NSIntegerMax
+                             : counted * O2PDF_SCAN_FACTOR;
     _objectStreams = O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
     _objectStreamOffsets =
             O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
-    _objectStreamParsed =
-            O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
     return self;
 }
 
@@ -67,7 +76,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_trailer release];
     NSFreeMapTable(_objectStreams);
     NSFreeMapTable(_objectStreamOffsets);
-    NSFreeMapTable(_objectStreamParsed);
     [_security release];
     [_replacedObjects release];
     [super dealloc];
@@ -89,6 +97,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return NO;
     }
     owner->_stringBytesLeft -= count;
+    return YES;
+}
+
+- (BOOL) takeScannedBytes: (O2PDFInteger) count {
+    O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
+
+    if (owner->_scanBytesLeft < 0)
+        return NO;
+    if (count > owner->_scanBytesLeft) {
+        owner->_scanBytesLeft = -1;
+        NSLog(@"O2PDF: a document is not read further");
+        return NO;
+    }
+    owner->_scanBytesLeft -= count;
     return YES;
 }
 
@@ -137,6 +159,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         O2PDFObject *result = NSMapGet(_entryToObject, lookup);
 
         if (result == nil) {
+            O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
+
+            // Limits the work per document. Not kept: the object may be
+            // reached by a shorter way.
+            if (owner->_depth >= O2PDF_DEPTH_LIMIT)
+                return [O2PDFObject_const pdfObjectWithNull];
+            owner->_depth++;
+
             // What is found if reading the object leads back to it.
             NSMapInsert(_entryToObject, lookup, [O2PDFObject_const pdfObjectWithNull]);
 
@@ -156,6 +186,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 result = [O2PDFObject_const pdfObjectWithNull];
 
             NSMapInsert(_entryToObject, lookup, result);
+            owner->_depth--;
         }
 
         return result;
@@ -215,6 +246,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 NSMapInsertIfAbsent(offsets, (void *) objectNumber,
                                     (void *) offset);
         }
+        // Limits the work per document.
+        [self takeScannedBytes: position];
         NSMapInsert(_objectStreamOffsets, (void *) streamNumber, offsets);
         NSFreeMapTable(offsets);
     }
@@ -229,19 +262,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         (O2PDFInteger) offset >= length - first)
         return nil;
     position = first + (O2PDFInteger) offset;
-
-    // Limits the work per document.
-    O2PDFInteger parsed = (O2PDFInteger) NSMapGet(_objectStreamParsed,
-                                                  (void *) streamNumber);
-
-    if (parsed / 4 >= length)
+    if (!O2PDFParseObject(bytes, length, position, &end, &object, self))
         return nil;
-
-    BOOL found = O2PDFParseObject(bytes, length, position, &end, &object, self);
-
-    parsed += (found ? end : length) - position;
-    NSMapInsert(_objectStreamParsed, (void *) streamNumber, (void *) parsed);
-    return found ? object : nil;
+    return object;
 }
 
 - (O2PDFDictionary *) trailer {
@@ -301,7 +324,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSResetMapTable(_entryToObject);
     NSResetMapTable(_objectStreams);
     NSResetMapTable(_objectStreamOffsets);
-    NSResetMapTable(_objectStreamParsed);
 
     [_previous setSecurity: security skippingObject: number];
 }

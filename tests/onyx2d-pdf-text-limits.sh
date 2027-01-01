@@ -13,9 +13,10 @@ scanner=$onyx/O2PDFScanner.m
 {
     sed -n '/^static BOOL O2PDFTakeBytes(/,/^}$/p' "$scanner"
     sed -n '/^#define O2PDF_KEYWORD_LIMIT /p' "$scanner"
+    sed -n '/^static BOOL O2PDFScanToken(/,/^}$/p' "$scanner"
     sed -n '/^static BOOL O2PDFScanObjectIn(/,/^}$/p' "$scanner"
 } >"$out/scan.inc"
-for method in '(void) shareLimitsOf: ' '(BOOL) takeStringBytes: '; do
+for method in '(void) shareLimitsOf: ' '(BOOL) takeStringBytes: ' '(BOOL) takeScannedBytes: '; do
     sed -n "/^- $method/,/^}\$/p" "$onyx/O2PDFxref.m"
 done >"$out/xref.inc"
 : >"$out/entry-hash.inc"

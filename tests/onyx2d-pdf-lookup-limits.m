@@ -9,7 +9,7 @@
 enum { HELD = 500, FIRST = 8 };
 static char streamBytes[FIRST + 3 * HELD];
 // Settings for the next stream.
-static int variantA, variantB, depth, deepest, integerReads, parses;
+static int variantB, depth, deepest, integerReads, parses;
 static long firstValue = FIRST;
 
 static int O2PDFScanInteger(const char *bytes, unsigned length, O2PDFInteger position, O2PDFInteger *end,
@@ -17,7 +17,7 @@ static int O2PDFScanInteger(const char *bytes, unsigned length, O2PDFInteger pos
     integerReads++;
     if (position >= 2 * HELD)
         return 0;
-    *value = position % 2 == 0 ? 100 + position / 2 : variantA ? 0 : position / 2;
+    *value = position % 2 == 0 ? 100 + position / 2 : position / 2;
     *end = position + 1;
     return 1;
 }
@@ -35,7 +35,7 @@ static int O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger pos
     parses++;
     *object = [O2PDFObject alloc];
     (*object)->position = position;
-    *end = variantA ? length : position + 1;
+    *end = position + 1;
     return 1;
 }
 
@@ -59,7 +59,7 @@ static int O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger pos
 
 @interface O2PDFxref : Root {
   @public
-    NSMapTable *_numberToEntries, *_entries, *_objectStreams, *_objectStreamOffsets, *_objectStreamParsed;
+    NSMapTable *_numberToEntries, *_entries, *_objectStreams, *_objectStreamOffsets;
     NSMutableArray *_entriesInOrder;
     O2PDFxref *_previous;
     BOOL _merged, _readingObjectStream;
@@ -68,9 +68,11 @@ static int O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger pos
 - (O2PDFObject *) objectNumber: (O2PDFInteger) number inObjectStream: (O2PDFInteger) streamNumber;
 - (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation;
 - (void) addEntry: (O2PDFxrefEntry *) entry;
+- (BOOL) takeScannedBytes: (O2PDFInteger) count;
 @end
 @implementation O2PDFxref
 - (id) objectAtNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation { return [O2PDFStream alloc]; }
+- (BOOL) takeScannedBytes: (O2PDFInteger) count { return YES; }
 #include "xref.inc"
 @end
 
@@ -102,7 +104,6 @@ static O2PDFxref *emptyTable(void) {
     table->_entries->entries = YES;
     table->_objectStreams = O2PDFCreateIntegerMapTable(0);
     table->_objectStreamOffsets = O2PDFCreateIntegerMapTable(0);
-    table->_objectStreamParsed = O2PDFCreateIntegerMapTable(0);
     table->_entriesInOrder = [NSMutableArray alloc];
     return table;
 }
@@ -135,14 +136,6 @@ int main(void) {
     [xref addEntry: [O2PDFxrefEntry xrefEntryWithPosition: 0 number: (long) NSNotAnIntMapKey generation: 0]];
     check("number 1", [xref->_entriesInOrder count] == LISTED, [xref->_entriesInOrder count], LISTED);
 
-    variantA = 1;
-    parses = 0;
-    xref = emptyTable();
-    for (int i = 0; i < HELD; i++)
-        [xref objectNumber: 100 + i inObjectStream: 7];
-    check("work limit 4", parses <= 5, parses, 5);
-    variantA = 0;
-
     parses = 0;
     firstValue = -4 * HELD;
     check("position 1", [emptyTable() objectNumber: 101 inObjectStream: 7] == nil && parses == 0,
@@ -152,7 +145,7 @@ int main(void) {
     variantB = 1;
     current = emptyTable();
     check("object found", [current objectNumber: 101 inObjectStream: 7] != nil, 0, 0);
-    check("work limit 5", deepest <= 2, deepest, 2);
+    check("work limit 4", deepest <= 2, deepest, 2);
 
     return failures != 0;
 }

@@ -39,6 +39,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setParsedObjectForKey: (const char *) key
                          value: (O2PDFObject *) object;
 // Whether the file listed `key` more than once; only one of the values is held.
+// It answers for what the file listed: it stays YES when the value is replaced,
+// and a copy of the dictionary does not carry it.
 - (BOOL) hasDoubledKey: (const char *) key;
 - (void) setBooleanForKey: (const char *) key value: (O2PDFBoolean) value;
 - (void) setIntegerForKey: (const char *) key value: (O2PDFInteger) value;

@@ -43,12 +43,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSMapTable *_objectStreams;
     // For each of those streams, where each object it holds begins.
     NSMapTable *_objectStreamOffsets;
-    // For each of those streams, how many bytes of it were parsed.
-    NSMapTable *_objectStreamParsed;
     BOOL _readingObjectStream;
     // The newest section, which counts for all of them; not retained.
     O2PDFxref *_limitOwner;
     O2PDFInteger _stringBytesLeft;
+    O2PDFInteger _scanBytesLeft;
+    int _depth;
     O2PDFSecurity *_security;
     O2PDFInteger _encryptObjectNumber;
     NSMutableArray *_replacedObjects;
@@ -61,6 +61,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Counts for `newest`, which holds this section, from now on.
 - (void) shareLimitsOf: (O2PDFxref *) newest;
 - (BOOL) takeStringBytes: (O2PDFInteger) count;
+- (BOOL) takeScannedBytes: (O2PDFInteger) count;
 
 - (O2PDFxref *) previous;
 
