@@ -298,6 +298,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 
 - (NSSize) cellSize;
 - (NSSize) cellSizeForBounds: (NSRect) rect;
+- (void) calcDrawInfo: (NSRect) aRect;
 
 - (NSRect) imageRectForBounds: (NSRect) rect;
 - (NSRect) titleRectForBounds: (NSRect) rect;

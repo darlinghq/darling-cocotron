@@ -30,7 +30,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation NSSecureTextField
 
 + (Class) cellClass {
-    return [NSSecureTextFieldCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSSecureTextField class]];
+    return registered != Nil ? registered : [NSSecureTextFieldCell class];
 }
 
 // QUIRK: a new secure text field draws its background in

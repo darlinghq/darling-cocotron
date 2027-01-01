@@ -193,4 +193,8 @@ typedef NS_OPTIONS(NSUInteger, NSControlEvents) {
 - (void) controlTextDidEndEditing: (NSNotification *) notification;
 @end
 
+@interface NSControl (AppKitInternal)
++ (nullable Class) _registeredCellClassUpTo: (Class) stopClass;
+@end
+
 NS_ASSUME_NONNULL_END

@@ -83,6 +83,15 @@ static BOOL coordinatorError(NSError **error, NSInteger code) {
     return NO;
 }
 
+@interface _NSBinaryPersistentStore : NSInMemoryPersistentStore
+@end
+
+@implementation _NSBinaryPersistentStore
+- (NSString *) type {
+    return NSBinaryStoreType;
+}
+@end
+
 @implementation NSPersistentStoreCoordinator
 
 static NSMutableDictionary *_storeTypes = nil;
@@ -92,9 +101,11 @@ static NSMutableDictionary *_storeTypes = nil;
         _storeTypes = [NSMutableDictionary new];
         [_storeTypes setObject: [NSInMemoryPersistentStore class]
                         forKey: NSInMemoryStoreType];
-        [_storeTypes setObject:[NSSQLitePersistentStore class] forKey:NSSQLiteStoreType];
+        [_storeTypes setObject: [NSSQLitePersistentStore class] forKey: NSSQLiteStoreType];
         [_storeTypes setObject: [NSXMLPersistentStore class]
                         forKey: NSXMLStoreType];
+        [_storeTypes setObject: [_NSBinaryPersistentStore class]
+                        forKey: NSBinaryStoreType];
     }
 }
 

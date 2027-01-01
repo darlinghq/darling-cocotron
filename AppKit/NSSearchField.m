@@ -35,7 +35,8 @@ static char centersPlaceholderKey;
 @implementation NSSearchField
 
 + (Class) cellClass {
-    return [NSSearchFieldCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSSearchField class]];
+    return registered != Nil ? registered : [NSSearchFieldCell class];
 }
 
 // A new search field draws no background of its own (macOS 10.14.4).

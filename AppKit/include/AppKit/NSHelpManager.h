@@ -49,6 +49,7 @@ APPKIT_EXPORT NSString *const NSHelpManagerSystemBook;
 
 - (void) findString: (NSString *) string inBook: (NSString *) bookName;
 - (void) openHelpAnchor: (NSString *) anchor inBook: (NSString *) bookName;
+- (BOOL) registerBooksInBundle: (NSBundle *) bundle;
 
 - (BOOL) registerBooksInBundle: (NSBundle *) bundle;
 @end

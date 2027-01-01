@@ -131,12 +131,29 @@ static NSMutableDictionary *cellClassDictionary = nil;
         cellClassDictionary = [[NSMutableDictionary alloc] init];
 }
 
++ (Class) _registeredCellClassUpTo: (Class) stopClass {
+    for (Class cls = self; cls != Nil; cls = class_getSuperclass(cls)) {
+        Class registered = [cellClassDictionary objectForKey: NSStringFromClass(cls)];
+        if (registered != Nil)
+            return registered;
+        if (cls == stopClass)
+            break;
+    }
+    return Nil;
+}
+
 + (Class) cellClass {
-    return [cellClassDictionary objectForKey: [[self class] description]];
+    return [self _registeredCellClassUpTo: [NSControl class]];
 }
 
 + (void) setCellClass: (Class) aClass {
-    [cellClassDictionary setObject: aClass forKey: [[self class] description]];
+    if (cellClassDictionary == nil)
+        cellClassDictionary = [[NSMutableDictionary alloc] init];
+    NSString *key = NSStringFromClass(self);
+    if (aClass == Nil)
+        [cellClassDictionary removeObjectForKey: key];
+    else
+        [cellClassDictionary setObject: aClass forKey: key];
 }
 
 - (NSControlSize) controlSize {

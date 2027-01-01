@@ -36,9 +36,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSStringDrawer.h>
+#import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 
@@ -46,6 +49,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSCellUndoManager.h"
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSTextView+Placeholder.h>
+#import <AppKit/NSTypesetter.h>
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSNumberFormatter.h>
 
@@ -713,6 +717,26 @@ static void initImageCellState(NSCell *self, NSImage *image) {
     }
 }
 
+- (id) _contents {
+    return NS_EXTRA(NSCell, self)->_objectValue;
+}
+
+- (void) _setContents: (id) contents {
+    id old = NS_EXTRA(NSCell, self)->_objectValue;
+    NS_EXTRA(NSCell, self)->_objectValue = [contents retain];
+    NS_EXTRA(NSCell, self)->_hasValidObjectValue = (contents != nil);
+    [old release];
+}
+
+- (void) _setVerticallyCentered: (BOOL) flag {
+    // Private macOS AppKit method used by MAToolKit/ProKit text field cells.
+    (void) flag;
+}
+
+- (BOOL) _isVerticallyCentered {
+    return NO;
+}
+
 - (NSString *) stringValue {
     NSString *formatted;
     if (NS_EXTRA(NSCell, self)->_formatter != nil)
@@ -1317,6 +1341,9 @@ static BOOL bindingValueIsTrue(id value) {
                       MIN(rect.size.height, result.height));
 }
 
+- (void) calcDrawInfo: (NSRect) aRect {
+}
+
 - (NSRect) imageRectForBounds: (NSRect) rect {
     return rect;
 }
@@ -1846,6 +1873,11 @@ static NSString *NSStringFromCellType(NSCellType type) {
     // required by ibtool
 }
 
+- (NSTypesetterBehavior) _typesetterBehavior
+{
+    return NSTypesetterLatestBehavior;
+}
+
 - (NSMenu *) menuForEvent: (NSEvent *) event
                    inRect: (NSRect) rect
                    ofView: (NSView *) view
@@ -1854,3 +1886,81 @@ static NSString *NSStringFromCellType(NSCellType type) {
 }
 
 @end
+
+// Private AppKit helpers referenced by Apple frameworks such as MAToolKit.
+APPKIT_EXPORT NSSize _NSTextCellSize(NSCell *cell, NSRect bounds)
+{
+    if (cell == nil)
+        return NSZeroSize;
+
+    CGFloat maxW = bounds.size.width > 0.0 ? bounds.size.width : 0.0;
+    CGFloat maxH = bounds.size.height > 0.0 ? bounds.size.height : 0.0;
+    if (maxW == 0.0 && maxH == 0.0)
+        return NSZeroSize;
+
+    NSAttributedString *attr = [cell attributedStringValue];
+    NSSize textSize = NSZeroSize;
+    if ([attr length] > 0) {
+        NSSize constraint = [cell wraps] ? NSMakeSize(maxW, NSStringDrawerLargeDimension) : NSZeroSize;
+        textSize = [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: attr inSize: constraint];
+    } else {
+        NSFont *font = [cell font];
+        textSize = [@"" sizeWithAttributes: font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName] : nil];
+    }
+
+    CGFloat padW = [cell isBezeled] ? 8.0 : ([cell isBordered] ? 8.0 : 4.0);
+    CGFloat padH = [cell isBezeled] ? 5.0 : ([cell isBordered] ? 4.0 : 0.0);
+    NSSize result = NSMakeSize(ceil(textSize.width) + padW, ceil(textSize.height) + padH);
+    if (maxW > 0.0 && result.width > maxW)
+        result.width = maxW;
+    if (maxH > 0.0 && result.height > maxH)
+        result.height = maxH;
+    return result;
+}
+
+APPKIT_EXPORT void _NSEditTextCell(NSCell *cell, NSView *view, NSText *editor,
+                                   id delegate, NSEvent *event, BOOL selectAll,
+                                   NSRect rect, NSInteger start, NSInteger length,
+                                   BOOL flag1, BOOL flag2)
+{
+    if (cell == nil || view == nil || editor == nil)
+        return;
+    if (![cell isEditable] && ![cell isSelectable])
+        return;
+    if ([cell font] == nil)
+        return;
+
+    [cell _setupFieldEditorWithFrame: rect
+                         controlView: view
+                              editor: editor
+                            delegate: delegate];
+    if (event != nil) {
+        [editor mouseDown: event];
+    } else {
+        NSUInteger textLen = [[editor string] length];
+        NSRange range = (start >= 0 && length >= 0)
+                                ? NSMakeRange((NSUInteger) start, (NSUInteger) length)
+                                : NSMakeRange(0, textLen);
+        [editor setSelectedRange: NSIntersectionRange(range, NSMakeRange(0, textLen))];
+    }
+}
+
+APPKIT_EXPORT void *_NSGetCarbonMenu2(NSMenu *menu, BOOL createIfNeeded)
+{
+    return NULL;
+}
+
+APPKIT_EXPORT NSMenu *_NSGetAppKitMenu(void *carbonMenu)
+{
+    return nil;
+}
+
+APPKIT_EXPORT NSAttributedString *NSAttributedStringFromMacSimpleTextData(NSData *data)
+{
+    if (data == nil || [data length] == 0)
+        return nil;
+    NSString *str = [[[NSString alloc] initWithData: data encoding: NSMacOSRomanStringEncoding] autorelease];
+    if (str == nil)
+        return nil;
+    return [[[NSAttributedString alloc] initWithString: str] autorelease];
+}

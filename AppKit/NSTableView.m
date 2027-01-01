@@ -4981,16 +4981,26 @@ static BOOL subtreeNeedsLayout(NSView *view) {
     return view;
 }
 
-// Whether the table is view-based: its delegate makes the cell views. An
-// outline view asks its delegate with the outline view methods instead.
+// Whether the table is view-based: its delegate makes the cell views, or it
+// uses archived/registered cell-view nibs with a content binding (Cocoa
+// bindings view-based NSTableView). An outline view asks its delegate with
+// the outline view methods instead.
 - (BOOL) _delegateMakesCellViews {
     LOAD_DELEGATE;
-    return [_delegate respondsToSelector: @selector(tableView:viewForTableColumn:row:)];
+    if ([_delegate respondsToSelector: @selector(tableView:viewForTableColumn:row:)])
+        return YES;
+    return [NS_EXTRA(NSTableView, self)->_registeredNibs count] > 0 &&
+           [self _binderForBinding: @"content"] != nil;
 }
 
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
     LOAD_DELEGATE;
-    return [_delegate tableView: self viewForTableColumn: column row: row];
+    if ([_delegate respondsToSelector: @selector(tableView:viewForTableColumn:row:)])
+        return [_delegate tableView: self viewForTableColumn: column row: row];
+    NSString *identifier = [column identifier];
+    if (identifier != nil)
+        return [self makeViewWithIdentifier: identifier owner: _delegate ?: self];
+    return nil;
 }
 
 // A cell-based table draws, edits and measures the cell the delegate gives for a column and row
@@ -5085,10 +5095,18 @@ static BOOL subtreeNeedsLayout(NSView *view) {
 // 26.7.3. Test: tests/appkit-table-cell-view-object-value.m
 - (void) _setObjectValueOfCellView: (NSView *) view column: (NSTableColumn *) column row: (NSInteger) row {
     LOAD_DATA_SOURCE;
-    if (![view respondsToSelector: @selector(setObjectValue:)] ||
-        ![_dataSource respondsToSelector: @selector(tableView:objectValueForTableColumn:row:)])
+    if (![view respondsToSelector: @selector(setObjectValue:)])
         return;
-    [(id) view setObjectValue: [_dataSource tableView: self objectValueForTableColumn: column row: row]];
+    if ([_dataSource respondsToSelector: @selector(tableView:objectValueForTableColumn:row:)]) {
+        [(id) view setObjectValue: [_dataSource tableView: self objectValueForTableColumn: column row: row]];
+        return;
+    }
+    id binder = [self _binderForBinding: @"content"];
+    if (binder != nil) {
+        id content = [[binder destination] valueForKeyPath: [binder valueForKey: @"keyPath"]];
+        if ([content isKindOfClass: [NSArray class]] && row >= 0 && row < (NSInteger) [content count])
+            [(id) view setObjectValue: [content objectAtIndex: row]];
+    }
 }
 
 - (NSView *) viewAtColumn: (NSInteger) column row: (NSInteger) row makeIfNecessary: (BOOL) makeIfNecessary {

@@ -64,7 +64,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 @implementation NSBrowser
 
 + (Class) cellClass {
-    return [NSBrowserCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSBrowser class]];
+    return registered != Nil ? registered : [NSBrowserCell class];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {

@@ -24,7 +24,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation NSTokenField
 
 + (Class) cellClass {
-    return [NSTokenFieldCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSTokenField class]];
+    return registered != Nil ? registered : [NSTokenFieldCell class];
 }
 
 + (NSTimeInterval) defaultCompletionDelay {

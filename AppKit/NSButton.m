@@ -156,7 +156,8 @@ static char bezelColorKey;
 
 
 + (Class) cellClass {
-    return [NSButtonCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSButton class]];
+    return registered != Nil ? registered : [NSButtonCell class];
 }
 
 + (instancetype) _buttonWithType: (NSButtonType) type

@@ -1370,6 +1370,10 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
     }
 }
 
+- (void) _installOpenRecentMenus {
+    [self _updateRecentDocumentsMenu];
+}
+
 - (void) _updateRecentDocumentsMenu {
     NSMenu *mainMenu = [NSApp mainMenu];
     if (mainMenu == nil)
