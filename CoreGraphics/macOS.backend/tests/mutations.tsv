@@ -137,3 +137,6 @@ input-up-unmod	CGSMacOSEvent.c	    a->unmod_len = m->unmod_len;\n
 input-remember-unmod	CGSMacOSEvent.c	    memcpy(m->unmod, a->unmod, sizeof m->unmod);\n	
 input-remember-code	CGSMacOSEvent.c	cgs_keymem *m = &win->keymem[code];\n    memcpy(m->chars, a->chars	cgs_keymem *m = &win->keymem[code ^ 1];\n    memcpy(m->chars, a->chars
 input-release-recall	CGSMacOSEvent.c	        recall_chars(win, code, &out[n]);\n	
+nochars-getter	CGEvent.m	if (e->_unicodeDerived && e->_unicodeLength == 0)	if (0)
+nochars-flag	CGEvent.m	e->_unicodeDerived = YES;\n}\n\nCGEventRef CGEventCreateMouseEvent	}\n\nCGEventRef CGEventCreateMouseEvent
+nochars-public-zero	CGEventObjC.m	_unicodeDerived = NO;\n}	_unicodeDerived = stringLength == 0;\n}
