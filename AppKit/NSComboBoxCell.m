@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/DarlingMenuPresenter.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSComboBox.h>
 #import <AppKit/NSComboBoxCell.h>
@@ -36,7 +37,29 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation NSComboTableView
 @end
 
+extern id _NSMenuTrackingBegin(NSMenu *menu);
+extern void _NSMenuTrackingEnd(id session);
+
 @implementation NSComboBoxCell
+
+// Another process shows the list (see DarlingMenuPresenter.h), as a menu below the box.
+- (NSUInteger) _trackItems: (NSArray *) items withPresenterAtScreenPoint: (NSPoint) point
+                     width: (CGFloat) width inView: (NSView *) controlView event: (NSEvent *) event
+{
+    NSMenu *menu = [[[NSMenu alloc] initWithTitle: @""] autorelease];
+    [menu setAutoenablesItems: NO];
+    if ([self font] != nil)
+        [menu setFont: [self font]];
+    for (id object in items) {
+        NSString *title = [object isKindOfClass: [NSAttributedString class]] ? [object string] : [object description];
+        [menu addItemWithTitle: title action: NULL keyEquivalent: @""];
+    }
+    id session = _NSMenuTrackingBegin(menu);
+    NSMenuItem *item = [DarlingGetMenuPresenter() trackMenu: menu positioningItem: nil atScreenPoint: point
+            cellSize: NSMakeSize(width, 0) inView: controlView event: event skipFirstItem: NO trackingSession: session];
+    _NSMenuTrackingEnd(session);
+    return item != nil ? (NSUInteger) [menu indexOfItem: item] : NSNotFound;
+}
 
 // QUIRK: a new combo box cell keeps its text on one line, clipped, and scrolls it, where a text field
 // wraps it. Not documented. Evidence: black-box observation of NSComboBox on macOS 10.14.4 and
@@ -455,7 +478,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
               ofView: (NSView *) controlView
         untilMouseUp: (BOOL) flag
 {
-    NSComboBoxWindow *window;
+    NSComboBoxWindow *window = nil;
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
     NSPoint origin = [controlView bounds].origin;
     NSSize size = [self _frameSizeForListAndDrawing];
@@ -477,17 +500,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     origin = [[controlView window] convertBaseToScreen: origin];
     size.width += 1.0;
 
-    window = [[NSComboBoxWindow alloc] initWithFrame: (NSRect){origin, size}];
+    if (DarlingGetMenuPresenter() == nil) {
+        window = [[NSComboBoxWindow alloc] initWithFrame: (NSRect){origin, size}];
 
-    [window setObjectArray: items];
-    [window setSelectedIndex: selectedIndex];
-    if ([self font] != nil)
-        [window setFont: [self font]];
+        [window setObjectArray: items];
+        [window setSelectedIndex: selectedIndex];
+        if ([self font] != nil)
+            [window setFont: [self font]];
+    }
 
     _buttonPressed = YES;
     [nc postNotificationName: NSComboBoxWillPopUpNotification object: controlView];
-    [window makeKeyAndOrderFront: self];
-    selectedIndex = [window runTrackingWithEvent: event];
+    if (window != nil) {
+        [window makeKeyAndOrderFront: self];
+        selectedIndex = [window runTrackingWithEvent: event];
+    } else {
+        selectedIndex = [self _trackItems: items withPresenterAtScreenPoint: origin width: size.width
+                                   inView: controlView event: event];
+    }
     [nc postNotificationName: NSComboBoxWillDismissNotification object: controlView];
     [window close]; // release when closed=YES
     _buttonPressed = NO;
