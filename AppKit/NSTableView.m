@@ -138,7 +138,6 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _finishEditingWithTextMovement: (NSInteger) textMovement;
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
 - (BOOL) _isGroupRow: (NSInteger) row;
-- (void) _resizeColumnsUniformlyBy: (CGFloat) delta;
 - (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width;
 - (void) _readPersistentTableColumns;
 - (void) _restoreColumnsWithSettingsFor: (NSArray *) restored;
@@ -149,6 +148,7 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _readPersistentSortDescriptors;
 - (void) _writePersistentSortDescriptors;
 - (void) _announceRestoredSortDescriptors;
+- (void) _resizeColumns: (NSArray *) columns uniformlyBy: (CGFloat) delta;
 - (NSInteger) _dropIndicatorRow;
 - (BOOL) _dropIndicatorIsOn;
 - (BOOL) _dataSourceWritesRows;
@@ -2624,9 +2624,24 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // Moves the width the columns miss (or exceed) relative to the clip view onto
 // the columns the autoresizing style names. Columns stop at their minimum and
 // maximum widths, and what a column cannot absorb passes to the next one.
+// The uniform and the sequential styles only resize columns with
+// NSTableColumnAutoresizingMask: the mask "allows the table column to resize
+// automatically in response to resizing the table view", and the sequential
+// styles run over the "auto-resizable" columns (AppKit documentation).
 - (void) _autoresizeColumnsToFitClipView {
     NSTableViewColumnAutoresizingStyle style = NS_EXTRA(NSTableView, self)->_columnAutoresizingStyle;
     NSArray *shown = [self _shownTableColumns];
+
+    if (style == NSTableViewUniformColumnAutoresizingStyle || style == NSTableViewSequentialColumnAutoresizingStyle ||
+        style == NSTableViewReverseSequentialColumnAutoresizingStyle) {
+        NSMutableArray *resizable = [NSMutableArray arrayWithCapacity: [shown count]];
+
+        for (NSTableColumn *column in shown)
+            if (([column resizingMask] & NSTableColumnAutoresizingMask) != 0)
+                [resizable addObject: column];
+        shown = resizable;
+    }
+
     NSInteger count = [shown count];
 
     if (count == 0 || ![[self superview] isKindOfClass: [NSClipView class]])
@@ -2648,7 +2663,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     NSInteger i;
 
     if (style == NSTableViewUniformColumnAutoresizingStyle) {
-        [self _resizeColumnsUniformlyBy: delta];
+        [self _resizeColumns: shown uniformlyBy: delta];
     } else {
         // Sequential runs from the last column towards the first, the reverse
         // style from the first towards the last, and the first-column style
@@ -2667,7 +2682,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     [self setNeedsDisplay: YES];
 }
 
-// Spreads delta over the shown columns in whole points. A round gives each column in turn the share delta / count
+// Spreads delta over the columns given in whole points. A round gives each column in turn the share delta / count
 // rounded to the nearest point (a column takes no more than what is left of delta), the last columns getting
 // less, and a column that reaches its minimum or maximum width takes no more in the next rounds; the part it
 // could not take is spread the same way over the columns that did take their share, until delta is used up, so
@@ -2681,9 +2696,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // five columns of 50 to 90 (maximum width 100) 103 wider: 75 84 94 100 100, with maximum width 1000:
 // 71 81 91 101 109; 53 narrower: 39 49 59 69 81.
 // Test: tests/appkit-table-column-autoresizing.m
-- (void) _resizeColumnsUniformlyBy: (CGFloat) delta {
-    NSMutableArray *columns = [[[self _shownTableColumns] mutableCopy] autorelease];
-
+- (void) _resizeColumns: (NSArray *) columns uniformlyBy: (CGFloat) delta {
     while ([columns count] > 0 && fabs(delta) >= 1) {
         CGFloat sign = delta > 0 ? 1 : -1;
         CGFloat share = round(delta / [columns count]);
@@ -3524,7 +3537,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // first columns).
 - (void) sizeToFit {
     if ([[self superview] isKindOfClass: [NSClipView class]])
-        [self _resizeColumnsUniformlyBy: [[self superview] bounds].size.width - [self _displayWidthOfColumns]];
+        [self _resizeColumns: [self _shownTableColumns]
+                 uniformlyBy: [[self superview] bounds].size.width - [self _displayWidthOfColumns]];
     [self tile];
 }
 

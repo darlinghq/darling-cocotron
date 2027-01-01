@@ -21,6 +21,39 @@ static id roundTrip(id object)
     return [NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: object]];
 }
 
+// Writes a few of the keys a nib has for a column, under the class name of a table column
+@interface ArchivedColumn : NSObject <NSCoding>
+@end
+
+@implementation ArchivedColumn
+
+- (id) initWithCoder: (NSCoder *) coder
+{
+    return [super init];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder
+{
+    [coder encodeFloat: 50 forKey: @"NSWidth"];
+    [coder encodeBool: YES forKey: @"NSHidden"];
+    [coder encodeObject: @"tip" forKey: @"NSHeaderToolTip"];
+    [coder encodeObject: [NSSortDescriptor sortDescriptorWithKey: @"size" ascending: YES]
+                 forKey: @"NSSortDescriptorPrototype"];
+}
+
+@end
+
+static NSTableColumn *decodedColumn(void)
+{
+    NSMutableData *data = [NSMutableData data];
+    NSKeyedArchiver *archiver = [[[NSKeyedArchiver alloc] initForWritingWithMutableData: data] autorelease];
+    [archiver setClassName: @"NSTableColumn" forClass: [ArchivedColumn class]];
+    [archiver encodeObject: [[[ArchivedColumn alloc] init] autorelease] forKey: @"root"];
+    [archiver finishEncoding];
+    NSKeyedUnarchiver *unarchiver = [[[NSKeyedUnarchiver alloc] initForReadingWithData: data] autorelease];
+    return [unarchiver decodeObjectForKey: @"root"];
+}
+
 int main(void)
 {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -56,6 +89,11 @@ int main(void)
     NSTableColumn *fresh = roundTrip([[[NSTableColumn alloc] initWithIdentifier: @"size"] autorelease]);
     expect([fresh isEditable] && [fresh isResizable] && [fresh width] == 100 && ![fresh isHidden] &&
            [fresh headerToolTip] == nil && [fresh sortDescriptorPrototype] == nil, "a new column keeps its defaults");
+
+    NSTableColumn *read = decodedColumn();
+    expect([read width] == 50 && [read isHidden] && [[read headerToolTip] isEqual: @"tip"] &&
+           [[[read sortDescriptorPrototype] key] isEqual: @"size"] && [[read sortDescriptorPrototype] ascending],
+           "a nib's hidden, tool tip and sort descriptor keys are read");
 
     [pool drain];
     if (failures)
