@@ -488,6 +488,7 @@ set(AppKit_sources
 	NSTintConfiguration.m
 	NSInspectorBarItemIdentifiers.m
 	NSSpeechSynthesizer.m
+	NSSpeechRecognizer.m
 	NSButtonTouchBarItem.m
 	NSCustomTouchBarItem.m
 	NSGestureRecognizer.m
@@ -1056,6 +1057,7 @@ add_separated_framework(AppKit
 		ImageIO
 		AudioToolbox
 		CoreAudio
+		SpeechSynthesis
 		# native libraries
 		FreeType
 		fontconfig
@@ -1193,6 +1195,7 @@ if (DARLING_PPC)
 			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
 			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
 			"${CMAKE_SOURCE_DIR}/src/private-frameworks/CoreSVG/include"
+			"${CMAKE_SOURCE_DIR}/src/frameworks/ApplicationServices/SpeechSynthesis/include"
 		COMPILE_OPTIONS
 			${appkit_host_ppc_include_options}
 			-fconstant-cfstrings
@@ -1202,7 +1205,7 @@ if (DARLING_PPC)
 		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
 		REEXPORT CollectionViewCore Foundation ApplicationServices CoreAutoLayout UIFoundation
 		LIBRARIES system cxx CoreFoundation objc Onyx2D CoreText CoreData OpenGL QuartzCore CoreGraphics ImageIO
-			FreeType fontconfig jpeg png tiff CoreServices CoreSVG HIToolbox dbus gcc_s_1
+			FreeType fontconfig jpeg png tiff CoreServices CoreSVG HIToolbox SpeechSynthesis dbus gcc_s_1
 		STATIC_LIBGCC)
 	add_dependencies(AppKit_ppc appkit_ppc_mirror_target appkit_ci_ppc_mirror_target appkit_cv_ppc_mirror_target
 		uifoundation_ppc_mirror_target quartzcore_ppc_mirror_target
