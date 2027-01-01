@@ -4,6 +4,7 @@
 // values are documented or were observed on macOS 10.14.4, 26.7.3 and 27.3 through the public API. No sound is played.
 
 #import <AppKit/AppKit.h>
+#import <CoreText/CoreText.h>
 #import <CoreImage/CIColor.h>
 #import <ColorSync/ColorSync.h>
 #import <SpeechSynthesis/SpeechSynthesis.h>
@@ -214,7 +215,11 @@ static void testSpeech(void) {
 static void testDrawingObjects(void) {
     NSBezierPath *path = [NSBezierPath bezierPath];
     NSFont *font = [NSFont systemFontOfSize: 14];
-    CGGlyph glyph = [font glyphWithName: @"A"];
+    const UniChar letter = 'A';
+    CGGlyph glyph = 0;
+    CTFontRef ctFont = CTFontCreateWithName((CFStringRef)[font fontName], 14, NULL);
+    EXPECT(CTFontGetGlyphsForCharacters(ctFont, &letter, &glyph, 1) && glyph != 0);
+    CFRelease(ctFont);
     [path appendBezierPathWithCGGlyphs: NULL count: 0 inFont: font];
     EXPECT([path isEmpty]);
     EXPECT_RAISES(NSGenericException, [path appendBezierPathWithCGGlyph: glyph inFont: font]);
@@ -224,7 +229,7 @@ static void testDrawingObjects(void) {
     // The path ends where the next glyph would be.
     EXPECT([path elementAtIndex: [path elementCount] - 1] == NSMoveToBezierPathElement);
     EXPECT(fabs([path currentPoint].x - 10 - 2 * [font advancementForGlyph: glyph].width) < .1 && [path currentPoint].y == 20);
-    EXPECT(NSMinX([path bounds]) >= 9 && NSMinY([path bounds]) >= 19);
+    EXPECT(NSMinX([path bounds]) >= 9 && fabs(NSMinY([path bounds]) - 20) < .5 && NSHeight([path bounds]) > 8);
 
     NSColor *color = [NSColor colorWithCIColor: [CIColor colorWithRed: .75 green: .25 blue: .5 alpha: .125]];
     EXPECT(color != nil && [color redComponent] == .75 && [color alphaComponent] == .125);
