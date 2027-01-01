@@ -51,6 +51,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // The CGSToplevelTitlebarKind of the window, and telling the platform window of it.
 - (int) _titlebarKindForStyleMask: (NSUInteger) styleMask;
 - (void) _updatePlatformTitlebarKindForStyleMask: (NSUInteger) styleMask;
+// The window's effective appearance is another one (its own, its source's or the application's changed): its views are told
+// and drawn again, and the window system's frame follows.
+- (void) _effectiveAppearanceDidChange;
 // What the window is to the window system: a DarlingWindowPresentation (see
 // DarlingWindowPresentation.h), decided from the window's current state.
 - (int) _windowPresentation;

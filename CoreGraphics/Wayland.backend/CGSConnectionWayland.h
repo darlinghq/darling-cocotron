@@ -128,6 +128,10 @@ typedef enum {
     // -[CGSWindow setToplevelApplicationMenuServiceName:objectPath:]).
     struct wl_proxy *_appMenuManager;
     uint32_t _appMenuManagerName, _appMenuManagerVersion;
+    // KDE's decoration palette protocol, when the compositor has it: a window asks for a dark frame (see
+    // -[CGSWindow setToplevelDarkFrame:]).
+    struct wl_proxy *_paletteManager;
+    uint32_t _paletteManagerName;
     // alpha-modifier-v1, when the compositor offers it: the opacity of a window's surface (-[CGSWindow setToplevelAlpha:]).
     struct wl_proxy *_alphaModifierManager;
     uint32_t _alphaModifierManagerName;
@@ -158,6 +162,7 @@ typedef enum {
     uint32_t _logicalOutputManagerName;
     id _outputManager;
     uint32_t _outputManagerName;
+    id _kdeOutputManager;
     // The seat and its keyboard, the process' only wl_keyboard: it provides the keymap (the keyboard
     // layout is the connection's, see -createKeyboardLayout) and the key events.
     struct wl_proxy *_seat, *_keyboard;
@@ -379,6 +384,8 @@ typedef enum {
 - (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to;
 // A surface at `offset` in `root`'s surface is no longer attached there.
 - (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) pointerSurface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) forgetDetachedPointerSurface: (struct wl_proxy *) surface;
 // Windows were attached, moved, restacked or removed: the surface under a still pointer may be another one.
 - (void) pointerTargetsChanged;
 // The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).

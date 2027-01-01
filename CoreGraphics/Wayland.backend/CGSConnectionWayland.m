@@ -606,6 +606,7 @@ static const CGEventFlags kHotKeyModifierMask =
     }
 
     [_outputManager release];
+    [_kdeOutputManager release];
     [(WaylandColorManager *) _color shutdown];
     [_color release];
     WaylandRenderManager *render = (WaylandRenderManager *) _render;
@@ -723,8 +724,7 @@ static const CGEventFlags kHotKeyModifierMask =
     return [[self colorManager] hasExtendedDynamicRange];
 }
 
-// The appmenu manager came or went: every window gives the compositor the address of its menu, or releases it.
-- (void) notifyWindowsApplicationMenuManagerChanged {
+- (NSArray *) waylandWindows {
     NSMutableArray *windows = [NSMutableArray array];
 
     @synchronized (_windows) {
@@ -734,8 +734,19 @@ static const CGEventFlags kHotKeyModifierMask =
                 [windows addObject: window];
         }
     }
-    for (CGSWindowWayland *window in windows)
+    return windows;
+}
+
+// The appmenu manager came or went: every window gives the compositor the address of its menu, or releases it.
+- (void) notifyWindowsApplicationMenuManagerChanged {
+    for (CGSWindowWayland *window in [self waylandWindows])
         [window applyApplicationMenu];
+}
+
+// The palette manager came or went: every dark window asks for its dark frame, or releases the request.
+- (void) notifyWindowsPaletteManagerChanged {
+    for (CGSWindowWayland *window in [self waylandWindows])
+        [window applyDarkFrame];
 }
 
 - (BOOL) carriesApplicationMenuAddress {
@@ -1326,6 +1337,12 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                    version: _appMenuManagerVersion
                                       kind: CGSWaylandObjectNone object: nil];
         [self notifyWindowsApplicationMenuManagerChanged];
+    } else if (strcmp(interface, "org_kde_kwin_server_decoration_palette_manager") == 0 && _paletteManager == NULL) {
+        _paletteManagerName = name;
+        _paletteManager = [self bindGlobal: name interface: &org_kde_kwin_server_decoration_palette_manager_interface
+                                   version: 1
+                                      kind: CGSWaylandObjectNone object: nil];
+        [self notifyWindowsPaletteManagerChanged];
     } else if (strcmp(interface, "zxdg_decoration_manager_v1") == 0 && _decorationManager == NULL) {
         _decorationManager = [self bindGlobal: name interface: &zxdg_decoration_manager_v1_interface
                                       version: MIN(version, 2u)
@@ -1489,6 +1506,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                           version: 1 kind: CGSWaylandObjectOutputManager
                                            object: _outputManager];
         _outputManager = [_outputManager initWithConnection: self manager: proxy queue: NULL];
+    } else if (strncmp(interface, "kde_output_", strlen("kde_output_")) == 0) {
+        if (_kdeOutputManager == nil)
+            _kdeOutputManager = [[CGSWaylandKDEOutputManager alloc] initWithConnection: self];
+        [(CGSWaylandKDEOutputManager *) _kdeOutputManager globalAdded: name interface: interface version: version];
     } else if (strcmp(interface, "wl_output") == 0) {
         CGSWaylandOutput *output = [CGSWaylandOutput new];
         output->_connection = self;
@@ -1566,6 +1587,14 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                            (union wl_argument[1]) {{.o = NULL}});
         else
             WL.wl_proxy_destroy(manager);
+        return;
+    }
+    if (_paletteManager != NULL && name == _paletteManagerName) {
+        struct wl_proxy *manager = _paletteManager;
+        _paletteManager = NULL;
+        _paletteManagerName = 0;
+        [self notifyWindowsPaletteManagerChanged];
+        WL.wl_proxy_destroy(manager); // version 1 has no request for it
         return;
     }
     if (name == [(CGSWaylandInputMethod *) _inputMethodDecoder managerName]) {
@@ -1671,6 +1700,7 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         _inputTimestampsName = 0;
         return;
     }
+    [(CGSWaylandKDEOutputManager *) _kdeOutputManager globalRemoved: name];
     if (_outputManager != nil && name == _outputManagerName) {
         [_outputManager release];
         _outputManager = nil;
@@ -2562,6 +2592,14 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     [(CGSWaylandPointer *) _pointerDecoder surface: surface detachedFrom: root offset: offset];
 }
 
+- (void) pointerSurface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset {
+    [(CGSWaylandPointer *) _pointerDecoder surface: surface attachedTo: root offset: offset];
+}
+
+- (void) forgetDetachedPointerSurface: (struct wl_proxy *) surface {
+    [(CGSWaylandPointer *) _pointerDecoder forgetDetachedSurface: surface];
+}
+
 - (void) pointerTargetsChanged {
     [(CGSWaylandPointer *) _pointerDecoder performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil
                                                          waitUntilDone: NO];
@@ -2908,7 +2946,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         // The output-management heads list every mode the output can be set to; wl_output lists only what the
         // compositor chooses to announce.
         NSMutableArray *modes = [NSMutableArray array];
-        NSArray *listed = [_outputManager modesForOutputAtX: output->_current.x y: output->_current.y
+        NSArray *listed = [[self _outputModes] modesForOutputAtX: output->_current.x y: output->_current.y
                                                       width: output->_current.width
                                                      height: output->_current.height];
         if ([listed count] == 0)
@@ -2944,15 +2982,19 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
     return [[screens copy] autorelease];
 }
 
-// Modes can be changed only through wlr-output-management; a compositor without it keeps its
-// output modes (NO).
+- (CGSWaylandOutputManager *) _outputModes {
+    return _outputManager ?: _kdeOutputManager;
+}
+
+// Modes can be changed only through wlr-output-management or KDE's output management; a compositor
+// without either keeps its output modes (NO).
 - (BOOL) setMode: (NSDictionary *) mode forScreen: (int) screenIndex {
     NSArray *outputs;
     @synchronized (self) {
         outputs = [[self _outputsWithModes] retain];
     }
     [outputs autorelease];
-    if (_outputManager == nil || mode == nil || screenIndex < 0 || screenIndex >= (int) [outputs count])
+    if ([self _outputModes] == nil || mode == nil || screenIndex < 0 || screenIndex >= (int) [outputs count])
         return NO;
 
     CGSWaylandOutput *output = [outputs objectAtIndex: screenIndex];
@@ -2960,7 +3002,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
     int height = [[mode objectForKey: @"PixelHeight"] intValue];
     int refresh = (int) lround([[mode objectForKey: @"RefreshRate"] doubleValue] * 1000.0);
     // The manager of the connection has its events on the main thread. Another thread gets a manager of its own.
-    CGSWaylandOutputManager *manager = _outputManager;
+    CGSWaylandOutputManager *manager = [self _outputModes];
     struct wl_event_queue *queue = [self newQueueOfThread];
     if (queue != NULL && (manager = [self newOutputManagerOnQueue: queue]) == nil) {
         WL.wl_event_queue_destroy(queue);
@@ -3002,6 +3044,8 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
 }
 
 - (CGSWaylandOutputManager *) newOutputManagerOnQueue: (struct wl_event_queue *) queue {
+    if (_outputManager == nil)
+        return [(CGSWaylandKDEOutputManager *) _kdeOutputManager newManagerOnQueue: queue];
     CGSWaylandOutputManager *manager = [CGSWaylandOutputManager alloc];
     // No thread reads events before the queue is set. What the manager announces (its heads and modes) inherits the queue.
     if (WL.wl_display_prepare_read_queue(_wlDisplay, queue) != 0) {

@@ -61,6 +61,12 @@ public:
 		return m_impl.hasConstraint( constraint );
 	}
 
+	template <typename Check>
+	bool tryEditConstants( const std::vector<std::pair<Constraint, Constraint>>& edits, Check check )
+	{
+		return m_impl.tryEditConstants( edits, check );
+	}
+
 	/* Add an edit variable to the solver.
 
 	This method should be called before the `suggestValue` method is

@@ -209,6 +209,7 @@ static uint64_t sOrderCounter;
     [_uiInputRegion release];
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [[_waylandConnection renderManager] destroySurface: _surface];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -620,6 +621,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [self setReservesSpace: NO];
     [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
+    destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
     [self leaveSubsurfaceRole];
     destroyProxy(&_plasmaSurface, WP_PLASMA_SURFACE_DESTROY);
@@ -938,6 +940,7 @@ static const CGFloat kTitleStripHeight = 22;
         WaylandMarshal(_titleSubsurface, WP_SUBSURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
     _titleSubsurface = NULL;
+    [_waylandConnection forgetDetachedPointerSurface: _titleSurface];
     if (_titleSurface != NULL)
         WaylandMarshal(_titleSurface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -1152,6 +1155,7 @@ static const CGFloat kTitleStripHeight = 22;
     _representationSurface = NULL;
     [self presentTeardown];
     [[_waylandConnection renderManager] destroySurface: _surface];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -1490,6 +1494,8 @@ static const CGFloat kTitleStripHeight = 22;
 // What the root of the tree the window is attached to shows of itself: the geometry is told when a window is attached.
 - (void) attachedToRoot {
     CGSWindowWayland *root = [self subsurfaceRoot];
+    if (root != self)
+        [_waylandConnection pointerSurface: _surface attachedTo: root->_surface offset: [self offsetInSubsurfaceRoot]];
     if (root == self || root->_role != CGSWaylandRoleToplevel)
         return;
     CGSize size = root->_ui ? (root->_uiCommittedSize.width >= 1 ? root->_uiCommittedSize : root->_uiFrame.size)
@@ -1805,8 +1811,15 @@ static const CGFloat kTitleStripHeight = 22;
               arguments: (union wl_argument *) args
 {
     if (kind == CGSWaylandObjectXdgSurface) {
-        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE)
+        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE) {
             [self acknowledgeConfigure: args[0].u];
+            // The state takes effect with the next commit of the surface. An overlay draws to a subsurface and may
+            // never commit its own surface again: KWin kept it an ordinary window below the menu bar's place.
+            if (_displayOverlay && !_unmapping) {
+                WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, NULL);
+                [_waylandConnection flush];
+            }
+        }
         return;
     }
 
@@ -2164,6 +2177,40 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// The palette is the path of a colour scheme. Releasing the object gives the window the compositor's default again.
+- (void) applyDarkFrame {
+    const char *scheme = _uiDarkFrame ? [[CGSWindow hostDarkColorScheme] UTF8String] : NULL;
+    if (_toplevel == NULL || _waylandConnection->_paletteManager == NULL || scheme == NULL) {
+        if (_uiPalette != NULL) {
+            destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
+            [_waylandConnection flush];
+        }
+        return;
+    }
+    if (_uiPalette != NULL)
+        return;
+    union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
+    _uiPalette = [_waylandConnection createObject: _waylandConnection->_paletteManager
+                                           opcode: WP_DECORATION_PALETTE_MANAGER_CREATE
+                                        interface: &org_kde_kwin_server_decoration_palette_interface
+                                        arguments: args
+                                             kind: CGSWaylandObjectNone
+                                           object: nil];
+    if (_uiPalette == NULL)
+        return;
+    union wl_argument palette[1] = {{.s = scheme}};
+    WaylandMarshal(_uiPalette, WP_DECORATION_PALETTE_SET_PALETTE, NULL, 0, palette);
+    [_waylandConnection flush];
+}
+
+- (CGError) setToplevelDarkFrame: (BOOL) dark {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    _uiDarkFrame = dark;
+    [self applyDarkFrame];
+    return kCGSErrorSuccess;
+}
+
 - (void) unsetToplevelDecoration {
     _uiDecorationRequest = 3;
     [self applyUIDecoration];
@@ -2344,6 +2391,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [self presentTeardown];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -2637,6 +2685,7 @@ static const CGFloat kTitleStripHeight = 22;
     [self applyUIToplevelLimits];
     [self applyUIDecoration];
     [self applyApplicationMenu];
+    [self applyDarkFrame];
     [self updateUIPlasmaSurface];
 }
 

@@ -217,6 +217,7 @@ const NSNotificationName NSWindowDidExitVersionBrowserNotification =
 - (void) _updateMenuViewForFullScreen;
 - (BOOL) _participatesInTabbing;
 - (void) _titlebarVisibilityChanged;
+- (void) _updateTitlebarContents;
 - (void) _toolbarStyleMayHaveChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
@@ -712,7 +713,43 @@ static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
     return result;
 }
 
-NS_EXTRA_SYNTHESIZE_RETAIN(NSWindow, appearance, _appearance, NSAppearance *, appearance, setAppearance:)
+// Observers of a view's effectiveAppearance are told when the appearance of its window changes, except where a view has an
+// appearance of its own.
+static void propagateAppearanceChangeToView(NSView *view) {
+    if (view == nil || [view appearance] != nil)
+        return;
+    [view viewDidChangeEffectiveAppearance];
+    [view setNeedsDisplay: YES];
+    for (NSView *subview in [view subviews])
+        propagateAppearanceChangeToView(subview);
+}
+
+// Tells the window system which appearance the frame it draws should have.
+- (void) _updatePlatformDarkFrame {
+    NSAppearanceName name = [[self effectiveAppearance]
+        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    [_platformWindow setDarkFrame: [name isEqualToString: NSAppearanceNameDarkAqua]];
+}
+
+// The frame view holds everything the window draws: the content, the toolbar and the menu strip.
+- (void) _effectiveAppearanceDidChange {
+    [self _updatePlatformDarkFrame];
+    propagateAppearanceChangeToView(_backgroundView);
+}
+
+- (NSAppearance *) appearance {
+    return NS_EXTRA(NSWindow, self)->_appearance;
+}
+
+- (void) setAppearance: (NSAppearance *) appearance {
+    NSAppearance *previous = NS_EXTRA(NSWindow, self)->_appearance;
+    if (appearance == previous)
+        return;
+    NS_EXTRA(NSWindow, self)->_appearance = [appearance retain];
+    [previous release];
+    [self _effectiveAppearanceDidChange];
+}
+
 NS_EXTRA_SYNTHESIZE_COPY(NSWindow, identifier, _identifier, NSUserInterfaceItemIdentifier, identifier, setIdentifier:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSWindow, restorable, _restorable, BOOL, isRestorable, setRestorable:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSWindow, restorationClass, _restorationClass, Class, restorationClass, setRestorationClass:)
@@ -1448,6 +1485,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (NS_EXTRA(NSWindow, self)->_sharingType != NSWindowSharingReadOnly) // what a new CGSWindow has
         [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) NS_EXTRA(NSWindow, self)->_sharingType];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    [self _updatePlatformDarkFrame];
     NS_EXTRA(NSWindow, self)->_levelIsLowered = NO;
     [self _updateLevelForActivation];
 
@@ -1483,11 +1521,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) setStyleMask: (NSWindowStyleMask) mask {
     NSWindowStyleMask changed = NS_EXTRA(NSWindow, self)->_styleMask ^ mask;
     NS_EXTRA(NSWindow, self)->_styleMask = mask;
-    // The close button stays the same object, and -performClose: asks it. GUESS: this also enables a button that the
-    // application had disabled before.
-    if (changed & NSWindowStyleMaskClosable)
-        [NS_EXTRA(NSWindow, self)->_standardWindowButtons[NSWindowCloseButton]
-                setEnabled: (mask & NSWindowStyleMaskClosable) != 0];
+    // The buttons stay the same objects, and -performClose: asks the close button. GUESS: this also enables a button
+    // that the application had disabled before.
+    static const NSWindowStyleMask enabling[] = {NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable,
+                                                 NSWindowStyleMaskResizable};
+    for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++)
+        if (changed & enabling[kind])
+            [NS_EXTRA(NSWindow, self)->_standardWindowButtons[kind] setEnabled: (mask & enabling[kind]) != 0];
     // Update the fullscreen menu strip before _updatePlatformTitlebarKindForStyleMask: runs
     // _updateMenuViewForInvisibleTitlebar with the previous frame size.
     [self _updateMenuViewForFullScreen];
@@ -1502,7 +1542,8 @@ static NSArray *onScreenWindowDescriptions(void) {
         [_backgroundView addSubview: [_toolbar _view]];
     }
     [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
-    [self _contentLayoutRectMayHaveChanged];
+    // Who draws the buttons may have changed with the mask.
+    [self _updateTitlebarContents];
     [_backgroundView setNeedsDisplay: YES]; // FIXME: verify this is done
 }
 
@@ -3279,6 +3320,11 @@ static void observeThreads(void) {
 // title bar, the title's visibility and the standard buttons.
 - (void) _titlebarVisibilityChanged {
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    [self _updateTitlebarContents];
+}
+
+// The standard buttons, and what makes room for them, where the frame view shows them and where it does not.
+- (void) _updateTitlebarContents {
     if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
         [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
     if (_toolbar != nil && [self _hasFullSizeContentView]) {
@@ -4142,10 +4188,61 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [(_backgroundView != nil ? _backgroundView : _contentView) updateConstraintsForSubtreeIfNeeded];
 }
 
+// GUESS: Leading and Top defaults; Apple documents none (not probed on macOS).
+- (NSLayoutAttribute) anchorAttributeForOrientation:
+        (NSLayoutConstraintOrientation) orientation
+{
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        if (!NS_EXTRA(NSWindow, self)->_hasHorizontalAnchorAttribute)
+            return NSLayoutAttributeLeading;
+        return NS_EXTRA(NSWindow, self)->_horizontalAnchorAttribute;
+    }
+    if (orientation == NSLayoutConstraintOrientationVertical) {
+        if (!NS_EXTRA(NSWindow, self)->_hasVerticalAnchorAttribute)
+            return NSLayoutAttributeTop;
+        return NS_EXTRA(NSWindow, self)->_verticalAnchorAttribute;
+    }
+    return NSLayoutAttributeNotAnAttribute;
+}
+
+// GUESS: cross-axis/invalid attributes are ignored rather than raising (not probed on macOS).
+- (void) setAnchorAttribute: (NSLayoutAttribute) attr
+             forOrientation: (NSLayoutConstraintOrientation) orientation
+{
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        switch (attr) {
+            case NSLayoutAttributeLeft:
+            case NSLayoutAttributeRight:
+            case NSLayoutAttributeLeading:
+            case NSLayoutAttributeTrailing:
+            case NSLayoutAttributeCenterX:
+            case NSLayoutAttributeNotAnAttribute:
+                NS_EXTRA(NSWindow, self)->_horizontalAnchorAttribute = attr;
+                NS_EXTRA(NSWindow, self)->_hasHorizontalAnchorAttribute = YES;
+                break;
+            default:
+                break;
+        }
+    } else if (orientation == NSLayoutConstraintOrientationVertical) {
+        switch (attr) {
+            case NSLayoutAttributeTop:
+            case NSLayoutAttributeBottom:
+            case NSLayoutAttributeCenterY:
+            case NSLayoutAttributeNotAnAttribute:
+                NS_EXTRA(NSWindow, self)->_verticalAnchorAttribute = attr;
+                NS_EXTRA(NSWindow, self)->_hasVerticalAnchorAttribute = YES;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 /* Resizes the window to the size its content view's constraints ask for. The window resists
    resizing at NSLayoutPriorityWindowSizeStayPut, so constraints of a higher priority (including
-   required ones) win, even over the minimum and maximum content sizes. The top left corner stays
-   where it is. Nothing is done when no layout input changed since the last fit, nor when all that changed
+   required ones) win, even over the minimum and maximum content sizes. The frame edges anchored by
+   -anchorAttributeForOrientation: stay fixed (leading and top by default).
+   Nothing is done when no layout input changed since the last fit, nor when all that changed
    is an intrinsic size that was invalidated and is the same when read again.
    A full screen window keeps the size of the screen (macOS shows a smaller window there; with X11 it would leave full
    screen), and a window whose size the window system refused to change is not asked for the same change again. */
@@ -4184,7 +4281,28 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_fitFromSize = content.size;
     content.size = size;
     NSRect frame = [self frameRectForContentRect: content];
-    frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
+    // GUESS: NSLayoutAttributeNotAnAttribute falls back to physical minX/maxY (not probed on macOS RTL).
+    NSLayoutAttribute horiz = [self anchorAttributeForOrientation: NSLayoutConstraintOrientationHorizontal];
+    BOOL rtl = ([self windowTitlebarLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft);
+    if (horiz == NSLayoutAttributeRight ||
+        (horiz == NSLayoutAttributeTrailing && !rtl) ||
+        (horiz == NSLayoutAttributeLeading && rtl)) {
+        frame.origin.x = NSMaxX(_frame) - NSWidth(frame);
+    } else if (horiz == NSLayoutAttributeCenterX) {
+        // Flooring each half makes successive resizes add up to the same origin whatever the path.
+        frame.origin.x = NSMinX(_frame) + floor(NSWidth(_frame) * 0.5) - floor(NSWidth(frame) * 0.5);
+    } else {
+        frame.origin.x = NSMinX(_frame);
+    }
+
+    NSLayoutAttribute vert = [self anchorAttributeForOrientation: NSLayoutConstraintOrientationVertical];
+    if (vert == NSLayoutAttributeBottom) {
+        frame.origin.y = NSMinY(_frame);
+    } else if (vert == NSLayoutAttributeCenterY) {
+        frame.origin.y = NSMinY(_frame) + floor(NSHeight(_frame) * 0.5) - floor(NSHeight(frame) * 0.5);
+    } else {
+        frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
+    }
     [self setFrame: frame display: YES];
     // The window now has the size the constraints ask for, so the frame changes that follow
     // from it do not call for another fit; they are still new input for the layout pass.
@@ -6173,6 +6291,24 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     NS_EXTRA(NSWindow, self)->_titlebarHandlesDoubleClickWhenTransparent = handles != NO;
 }
 
+// SPI. GUESS: private AppKit selectors (not in public headers; defaults not verified on macOS; stored only).
+// Test: tests/appkit-window-titlebar-height-and-button-offset.m
+- (CGFloat) titlebarHeight {
+    return NS_EXTRA(NSWindow, self)->_titlebarHeight;
+}
+
+- (void) setTitlebarHeight: (CGFloat) height {
+    NS_EXTRA(NSWindow, self)->_titlebarHeight = height;
+}
+
+- (NSPoint) standardWindowButtonGroupOffset {
+    return NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset;
+}
+
+- (void) setStandardWindowButtonGroupOffset: (NSPoint) offset {
+    NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset = offset;
+}
+
 // QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
 // infers its environment. They are not in the public headers; their answers were read from macOS 26.7.3 (black-box
 // observation, evidence tier 2) over these window states: key and main; key only (a panel, a window made key
@@ -7133,6 +7269,8 @@ static void collectSubWindows(NSView *view, NSWindow *window, NSArray *glContext
     [self willChangeValueForKey: @"effectiveAppearance"];
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, source);
     [self didChangeValueForKey: @"effectiveAppearance"];
+    if ([self appearance] == nil)
+        [self _effectiveAppearanceDidChange];
 }
 
 // Private AppKit method that applications call on a mouse down to find out

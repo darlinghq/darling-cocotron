@@ -24,7 +24,7 @@ for _ in $(seq 600); do grep -q '^READY' "$out" && break; sleep 0.1; done
 grep -q '^READY' "$out" || { echo "FAIL: the test never became ready"; cat "$out"; exit 1; }
 press="button 272 1;button 272 0"
 n=1
-for actions in "move 955 535;move 960 540" "$press" "wheel 0 1" "$press" "$press"; do
+for actions in "move 955 535;move 960 540" "$press" "wheel 0 1" "$press" "$press" "move 800 540;$press" "move 600 540;$press"; do
     for _ in $(seq 300); do grep -q "^STEP $n\$" "$out" && break; sleep 0.1; done
     grep -q "^STEP $n\$" "$out" || { echo "FAIL: the test never reached step $n"; break; }
     IFS=';' read -ra commands <<< "$actions"
