@@ -24,17 +24,20 @@ int mab_style_ok(uint64_t style_mask) {
     return (style_mask & MAB_STYLE_FRAME_BITS) == 0 || (style_mask & MAB_STYLE_TITLED) != 0;
 }
 
-int mab_is_popup(long level, uint64_t style_mask) {
-    return level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;
+int mab_is_popup(long level, uint64_t style_mask, int menu_like) {
+    return menu_like && level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;
 }
 
-int mab_level_is_ignored(long level, uint64_t style_mask) {
-    return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;
+int mab_level_is_ignored(long level, uint64_t style_mask, int menu_like) {
+    if (level == 0 || mab_is_popup(level, style_mask, menu_like))
+        return 0;
+    // Titled, or borderless (no frame bit at all): the host draws the one and has a level for neither.
+    return (style_mask & MAB_STYLE_TITLED) != 0 || (style_mask & MAB_STYLE_FRAME_BITS) == 0;
 }
 
 mab_prop_problem mab_props_problem(const mab_props *props) {
-    int popup = mab_is_popup(props->level, props->style_mask);
-    if (props->level != 0 && !popup && !mab_level_is_ignored(props->level, props->style_mask))
+    int popup = mab_is_popup(props->level, props->style_mask, props->menu_like);
+    if (props->level != 0 && !popup && !mab_level_is_ignored(props->level, props->style_mask, props->menu_like))
         return MAB_PROP_LEVEL;
     if (!mab_style_ok(props->style_mask))
         return MAB_PROP_STYLE;
@@ -56,4 +59,44 @@ int mab_wants_menu_window(const mab_menu_state *state) {
 double mab_menu_window_width(double titles, double screen) {
     double width = titles < 160 ? 160 : titles;
     return width > screen ? screen : width;
+}
+
+mab_menu_update mab_menu_bar_update(const mab_menu_update_state *state, double *wait_out) {
+    if (state->own_wake || state->building || state->choices != 0 || !state->has_menu || !state->running)
+        return MAB_MENU_UPDATE_NONE;
+    double wait = state->last + state->gap - state->now;
+    if (wait <= 0 || wait > state->gap) // or the clock was set back
+        return MAB_MENU_UPDATE_BUILD;
+    *wait_out = wait;
+    return MAB_MENU_UPDATE_WAIT;
+}
+
+long mab_menu_choice_index(uint32_t number, uint32_t count) {
+    if (number == 0 || number > count)
+        return -1;
+    return (long) number - 1;
+}
+
+int mab_quit_request(mab_quit *quit, int terminating) {
+    quit->asked = 1;
+    return !terminating;
+}
+
+int mab_quit_ended(mab_quit *quit, int terminating) {
+    if (!quit->asked || terminating)
+        return 0;
+    quit->asked = 0;
+    return 1;
+}
+
+mab_menu_window_step mab_menu_window_update(int wanted, int visible, int timer_armed, int width_changed) {
+    if (!wanted)
+        return visible || timer_armed ? MAB_MENU_WINDOW_HIDE : MAB_MENU_WINDOW_NONE;
+    if (visible)
+        return width_changed ? MAB_MENU_WINDOW_REFIT : MAB_MENU_WINDOW_NONE;
+    return timer_armed ? MAB_MENU_WINDOW_NONE : MAB_MENU_WINDOW_ARM;
+}
+
+int mab_menu_window_orders_in(int visible) {
+    return !visible;
 }

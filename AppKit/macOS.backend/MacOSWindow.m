@@ -33,6 +33,20 @@ _Static_assert((NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowSt
                "NSWindowStyleMask");
 _Static_assert(NSNormalWindowLevel == 0, "NSNormalWindowLevel");
 
+// What AppKit makes for a menu or as a helper of one, and puts above the other windows: the windows of the menus, the list of a
+// pop-up button and of a combo box, the tool tip, the panel of a pop-over, and the strip that carries the main menu. They are
+// the pop-ups of the host; a window of the program is not, whatever its level.
+static BOOL MacOSWindowIsMenuLike(NSWindow *window) {
+    static const char *const names[] = {"NSMenuWindow", "NSPopUpWindow", "NSComboBoxWindow", "NSToolTipWindow",
+                                        "DarlingPopoverPanel", "NSMenuBarWindow", NULL};
+    for (int i = 0; names[i] != NULL; i++) {
+        Class cls = NSClassFromString([NSString stringWithUTF8String: names[i]]);
+        if (cls != Nil && [window isKindOfClass: cls])
+            return YES;
+    }
+    return NO;
+}
+
 static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *event, void *info) {
     [(MacOSWindow *) info toplevelEvent: event];
 }
@@ -48,8 +62,9 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
     // A setter of the NSWindow before the platform window existed messaged nothing (NSWindow.m:2305, 2417), so the values
     // are read now.
+    _menuLike = MacOSWindowIsMenuLike(delegate);
     mab_props props = {[delegate level], _styleMask, [delegate isOpaque], [delegate alphaValue], [delegate hasShadow],
-                       [delegate ignoresMouseEvents]};
+                       [delegate ignoresMouseEvents], _menuLike};
     [self noteFullScreenStyle: _styleMask];
     [self noteIgnoredLevel: props.level style: _styleMask];
     mab_prop_problem problem = mab_props_problem(&props);
@@ -74,7 +89,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
         }
     }
 
-    _popup = mab_is_popup(props.level, _styleMask);
+    _popup = mab_is_popup(props.level, _styleMask, _menuLike);
     _translucent = _popup && !props.opaque;
     _display = [(MacOSDisplay *) [NSDisplay currentDisplay] retain];
     _frame = NSRectToCGRect([delegate frame]);
@@ -172,7 +187,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 // NSFloatingWindowLevel) is shown as an ordinary titled window, at the normal level, and the level stays what AppKit has.
 - (void) noteIgnoredLevel: (long) level style: (NSUInteger) mask {
     static BOOL logged;
-    if (mab_level_is_ignored(level, mask) && !logged) {
+    if (mab_level_is_ignored(level, mask, _menuLike) && !logged) {
         logged = YES;
         NSLog(@"macOS.backend: the window level %ld is ignored: a window with a title bar is shown at the normal level", level);
     }
@@ -207,11 +222,11 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
 // The host has two levels, the normal one and that of a pop-up, and a window keeps the one it was made with.
 - (void) setLevel: (int) value {
-    if (mab_level_is_ignored(value, _styleMask)) {
+    if (mab_level_is_ignored(value, _styleMask, _menuLike)) {
         [self noteIgnoredLevel: value style: _styleMask];
         return;
     }
-    if (_popup ? !mab_is_popup(value, _styleMask) : value != NSNormalWindowLevel)
+    if (_popup ? !mab_is_popup(value, _styleMask, _menuLike) : value != NSNormalWindowLevel)
         [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
 }
 

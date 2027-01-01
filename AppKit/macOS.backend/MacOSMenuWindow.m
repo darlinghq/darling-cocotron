@@ -125,7 +125,7 @@ static void beforeWaiting(CFRunLoopObserverRef observer, CFRunLoopActivity activ
         [_window setFrameTopLeftPoint: NSMakePoint(NSMinX(visible) + 20, NSMaxY(visible) - 20)];
     }
     // A window that is shown is only resized: ordering it in again brings it to the front and gives it the keyboard.
-    if (![_window isVisible])
+    if (mab_menu_window_orders_in([_window isVisible]))
         [_window orderFront: nil];
 }
 
@@ -137,24 +137,35 @@ static void beforeWaiting(CFRunLoopObserverRef observer, CFRunLoopActivity activ
 
 - (void) update {
     BOOL wanted = [self wanted];
-    if (!wanted) {
+    BOOL visible = [_window isVisible];
+    CGFloat width = 0;
+    BOOL changed = NO;
+    if (wanted && visible) {
+        // Items may have come or gone. The window is not among the application's, so nothing else draws it.
+        width = mab_menu_window_width([(NSMainMenuView *) [[[_window contentView] subviews] firstObject] widthOfTitles],
+                                      NSWidth([[[NSScreen screens] firstObject] visibleFrame]));
+        changed = width != NSWidth([[_window contentView] frame]);
+    }
+    switch (mab_menu_window_update(wanted, visible, _timer != nil, changed)) {
+    case MAB_MENU_WINDOW_HIDE:
         [_timer invalidate];
         _timer = nil;
-        if ([_window isVisible])
+        if (visible)
             [_window orderOut: nil];
-    } else if ([_window isVisible]) {
-        // Items may have come or gone. The window is not among the application's, so nothing else draws it.
-        CGFloat width = mab_menu_window_width(
-                [(NSMainMenuView *) [[[_window contentView] subviews] firstObject] widthOfTitles],
-                NSWidth([[[NSScreen screens] firstObject] visibleFrame]));
-        if (width != NSWidth([[_window contentView] frame]))
-            [self show];
-        [_window displayIfNeeded];
-    } else if (_timer == nil) {
-        _timer = [NSTimer timerWithTimeInterval: showDelay target: self selector: @selector(timerFired:)
-                                       userInfo: nil repeats: NO];
+        break;
+    case MAB_MENU_WINDOW_REFIT:
+        [self show];
+        break;
+    case MAB_MENU_WINDOW_ARM:
+        _timer = [NSTimer timerWithTimeInterval: showDelay target: self selector: @selector(timerFired:) userInfo: nil
+                                        repeats: NO];
         [[NSRunLoop mainRunLoop] addTimer: _timer forMode: NSRunLoopCommonModes];
+        break;
+    case MAB_MENU_WINDOW_NONE:
+        break;
     }
+    if (wanted && visible)
+        [_window displayIfNeeded];
 }
 
 @end

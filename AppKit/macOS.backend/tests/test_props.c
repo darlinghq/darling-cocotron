@@ -14,18 +14,34 @@
 #include "check.h"
 
 int main(void) {
-    mab_props ok = {0, 0, 1, 1.0, 0, 0};
+    mab_props ok = {0, 0, 1, 1.0, 0, 0, 0};
     CHECK(mab_props_problem(&ok) == MAB_PROP_OK);
 
     mab_props p = ok;
-    p.level = 3; // NSFloatingWindowLevel, borderless: a pop-up, which may be translucent and has the host's shadow
+    p.level = 3; // NSFloatingWindowLevel, borderless, not a menu (a splash screen): an ordinary borderless window, level left out
     CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    CHECK(!mab_is_popup(3, 0, 0) && mab_level_is_ignored(3, 0, 0));
+    p.opaque = 0; // and it is not translucent, as no pop-up is
+    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
+    p.has_shadow = 1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
+    p.opaque = 1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_SHADOW);
+    p.level = 1000; // NSScreenSaverWindowLevel: a game that fills the screen
+    p.has_shadow = 0;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK && !mab_is_popup(1000, 0, 0));
+    p = ok;
+    p.menu_like = 1;
+    p.level = 3; // the window of a menu: a pop-up, which may be translucent and has the host's shadow
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    CHECK(mab_is_popup(3, 0, 1) && mab_is_popup(101, 0x8000000, 1) && !mab_level_is_ignored(3, 0, 1));
     p.opaque = 0;
     p.has_shadow = 1;
     CHECK(mab_props_problem(&p) == MAB_PROP_OK);
     p.alpha = 0.5;
     CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
     p = ok;
+    p.menu_like = 1;
     p.level = 3;
     p.style_mask = 0x01; // a titled window above the others is shown as an ordinary one: the host has no levels for it
     CHECK(mab_props_problem(&p) == MAB_PROP_OK);
@@ -34,16 +50,20 @@ int main(void) {
     CHECK(mab_props_problem(&p) == MAB_PROP_OK);
     p.level = -1;
     CHECK(mab_props_problem(&p) == MAB_PROP_OK);
-    CHECK(mab_level_is_ignored(8, 0x01) && mab_level_is_ignored(3, 0x0F) && mab_level_is_ignored(-1, 0x01));
-    CHECK(!mab_level_is_ignored(0, 0x01) && !mab_level_is_ignored(8, 0) && !mab_level_is_ignored(8, 0x8000000));
+    CHECK(mab_level_is_ignored(8, 0x01, 0) && mab_level_is_ignored(3, 0x0F, 0) && mab_level_is_ignored(-1, 0x01, 0));
+    CHECK(mab_level_is_ignored(8, 0x01, 1)); // titled: ignored even for a menu-like window
+    CHECK(!mab_level_is_ignored(0, 0x01, 0) && !mab_level_is_ignored(8, 0, 1) && !mab_level_is_ignored(8, 0x8000000, 1));
+    CHECK(mab_level_is_ignored(8, 0, 0) && mab_level_is_ignored(8, 0x8000000, 0) && mab_level_is_ignored(-1, 0, 1));
+    CHECK(!mab_level_is_ignored(0, 0, 0));
     p.level = 8;
     p.style_mask = 0x02; // a level on a window that is neither titled nor a pop-up is still refused
     CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
-    CHECK(mab_is_popup(1, 0) && mab_is_popup(101, 0x8000000));
-    CHECK(!mab_is_popup(0, 0) && !mab_is_popup(-1, 0) && !mab_is_popup(3, 0x01));
+    CHECK(mab_is_popup(1, 0, 1) && mab_is_popup(101, 0x8000000, 1));
+    CHECK(!mab_is_popup(1, 0, 0) && !mab_is_popup(101, 0x8000000, 0));
+    CHECK(!mab_is_popup(0, 0, 1) && !mab_is_popup(-1, 0, 1) && !mab_is_popup(3, 0x01, 1));
     p = ok;
-    p.level = -1;
-    CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
+    p.level = -1; // below the normal level, borderless: ordinary, the level left out
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
 
     // NSWindowStyleMaskClosable, Miniaturizable, Resizable: only with a title bar (Titled, 0x01), which the host draws.
     const uint64_t frame_bits[] = {0x02, 0x04, 0x08};
@@ -84,7 +104,7 @@ int main(void) {
     CHECK(mab_props_problem(&p) == MAB_PROP_IGNORES_MOUSE);
 
     // The first problem in the order of the list is the one reported.
-    p = (mab_props){2, 0x02, 0, 0.5, 1, 1};
+    p = (mab_props){2, 0x02, 0, 0.5, 1, 1, 0};
     CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
     p.level = 0;
     CHECK(mab_props_problem(&p) == MAB_PROP_STYLE);

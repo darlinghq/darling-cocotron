@@ -179,22 +179,26 @@ static uint32_t firstScalar(NSString *string) {
 }
 
 - (void) update {
-    BOOL own = _ownWake;
+    mab_menu_update_state state = {.own_wake = _ownWake, .building = _building, .choices = _choices, .has_menu = _menu != nil,
+                                   .running = [NSApp isRunning], .last = _last, .now = CFAbsoluteTimeGetCurrent(),
+                                   .gap = updateGap};
     _ownWake = NO;
-    if (_quitAsked && ![NSApp _isTerminateInProgress]) {
-        _quitAsked = NO; // the user said no
-        [_connection answerQuitAsking: NO];
-    }
-    // A program that fills its menu anew would take the chosen item out of it before its action is sent.
-    if (own || _building || _choices != 0 || _menu == nil || ![NSApp isRunning])
-        return;
-    double wait = _last + updateGap - CFAbsoluteTimeGetCurrent();
-    if (wait <= 0 || wait > updateGap) // or the clock was set back
+    if (mab_quit_ended(&_quit, [NSApp _isTerminateInProgress]))
+        [_connection answerQuitAsking: NO]; // the user said no
+    double wait = 0;
+    switch (mab_menu_bar_update(&state, &wait)) {
+    case MAB_MENU_UPDATE_BUILD:
         [self buildNow];
-    else if (_timer == nil) {
-        _timer = [NSTimer timerWithTimeInterval: wait target: self selector: @selector(timerFired:)
-                                       userInfo: nil repeats: NO];
-        [[NSRunLoop mainRunLoop] addTimer: _timer forMode: NSRunLoopCommonModes];
+        break;
+    case MAB_MENU_UPDATE_WAIT:
+        if (_timer == nil) {
+            _timer = [NSTimer timerWithTimeInterval: wait target: self selector: @selector(timerFired:) userInfo: nil
+                                            repeats: NO];
+            [[NSRunLoop mainRunLoop] addTimer: _timer forMode: NSRunLoopCommonModes];
+        }
+        break;
+    case MAB_MENU_UPDATE_NONE:
+        break;
     }
 }
 
@@ -229,10 +233,11 @@ static uint32_t firstScalar(NSString *string) {
 }
 
 - (void) itemChosen: (uint32_t) number {
-    if (number == 0 || number > [_items count])
+    long index = mab_menu_choice_index(number, (uint32_t) [_items count]);
+    if (index < 0)
         return;
     _choices++;
-    [self later: @selector(perform:) with: [_items objectAtIndex: number - 1]];
+    [self later: @selector(perform:) with: [_items objectAtIndex: (NSUInteger) index]];
 }
 
 - (void) perform: (NSMenuItem *) item {
@@ -251,9 +256,9 @@ static uint32_t firstScalar(NSString *string) {
 
 - (void) quit {
     // Said before the program is asked: it is alive, and its questions may take the user as long as they like.
-    _quitAsked = YES;
+    BOOL ask = mab_quit_request(&_quit, [NSApp _isTerminateInProgress]);
     [_connection answerQuitAsking: YES];
-    if (![NSApp _isTerminateInProgress])
+    if (ask)
         [NSApp terminate: nil];
 }
 

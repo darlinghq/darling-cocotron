@@ -20,6 +20,7 @@
 // has no way to ask for the menu when it opens, so the whole menu is sent again whenever something in it changed.
 
 #import "MacOSMenuTable.h"
+#import "MacOSProps.h"
 #import <AppKit/NSMenu.h>
 #import <CoreGraphics/CGSConnection.h>
 
@@ -32,7 +33,8 @@
     CFRunLoopObserverRef _observer;
     double _last; // when the menu was looked at last
     unsigned _choices; // that were read and not acted on yet
-    BOOL _ownWake, _building, _refused, _quitAsked;
+    BOOL _ownWake, _building, _refused;
+    mab_quit _quit;
 }
 // nil when the host has no menu bar for this process: then the windows carry the menu.
 - (instancetype) initWithConnection: (CGSConnection *) connection;

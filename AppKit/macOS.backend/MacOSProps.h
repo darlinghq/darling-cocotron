@@ -40,6 +40,7 @@ typedef struct mab_props {
     double alpha;
     int has_shadow;
     int ignores_mouse;
+    int menu_like; // a menu, a pop-up list, a tool tip or a pop-over of AppKit (MacOSWindow.m decides it by class)
 } mab_props;
 
 typedef enum {
@@ -54,11 +55,15 @@ typedef enum {
 
 // Whether a style mask is one the host can show: titled (the host draws the title bar) or borderless, whatever else is set (AppKit's private window bit among it).
 int mab_style_ok(uint64_t style_mask);
-// Whether a window of this level and style is shown as a pop-up.
-int mab_is_popup(long level, uint64_t style_mask);
+// Whether a window of this level and style is shown as a pop-up. Only what is a menu or a menu-like helper (menu_like) is: a
+// borderless window above the normal level that is anything else (a splash screen, the window of a game that fills the screen)
+// is an ordinary borderless window, because the host shows a pop-up only while the program also shows an ordinary window and
+// has the keyboard.
+int mab_is_popup(long level, uint64_t style_mask, int menu_like);
 // Whether the level of a window is left out: the host has no levels for the window with a title bar it draws, so an alert
-// or a panel above the others (NSModalPanelWindowLevel, NSFloatingWindowLevel) is shown as an ordinary titled window.
-int mab_level_is_ignored(long level, uint64_t style_mask);
+// or a panel above the others (NSModalPanelWindowLevel, NSFloatingWindowLevel) is shown as an ordinary titled window, and a
+// borderless window above the normal level that is no pop-up is shown as an ordinary borderless one.
+int mab_level_is_ignored(long level, uint64_t style_mask, int menu_like);
 // The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
 mab_prop_problem mab_props_problem(const mab_props *props);
 
@@ -74,5 +79,49 @@ typedef struct mab_menu_state {
 int mab_wants_menu_window(const mab_menu_state *state);
 // Its width: the titles, but wide enough for a title bar and no wider than the screen (what is cut off is in the strip's overflow menu).
 double mab_menu_window_width(double titles, double screen);
+
+// What the menu bar does when its run loop is about to sleep (MacOSMenuBar.m). The table is looked at anew only when nothing is
+// being done with the old one: not in the wake that the menu's own timer made, not while it is built (the program's validation
+// can run the run loop), not while a choice is read and not acted on (a program that fills its menu anew would take the chosen
+// item out of it before its action is sent), and only with a menu, in a program that has started to take events.
+typedef enum {
+    MAB_MENU_UPDATE_NONE,
+    MAB_MENU_UPDATE_BUILD, // now
+    MAB_MENU_UPDATE_WAIT   // until the gap since the last look has passed: wait_out seconds
+} mab_menu_update;
+typedef struct mab_menu_update_state {
+    int own_wake, building;
+    unsigned choices;
+    int has_menu, running;
+    double last, now, gap;
+} mab_menu_update_state;
+mab_menu_update mab_menu_bar_update(const mab_menu_update_state *state, double *wait_out);
+
+// The index in the items of the newest table of the item the host names by number (from 1), or -1 when there is none: the
+// number is of the table the host had, and the table can be shorter now (a menu that got smaller, a refused table that left the old
+// one).
+long mab_menu_choice_index(uint32_t number, uint32_t count);
+
+// Quit. The host's Quit is asked of the program and answered at once (the program may take as long as it likes to ask the user),
+// and a later No is sent when the termination is not going on any more.
+typedef struct mab_quit {
+    int asked; // the host was told that the program is asking
+} mab_quit;
+// A Quit request: the host is told the program is asking, and the program is asked to terminate unless it is doing so already.
+// Returns whether to ask (terminate:).
+int mab_quit_request(mab_quit *quit, int terminating);
+// Run when the run loop sleeps: returns 1 when the host is to be told No (the asking ended without a termination).
+int mab_quit_ended(mab_quit *quit, int terminating);
+
+// What the window that carries the main menu does (MacOSMenuWindow.m), each time the run loop sleeps.
+typedef enum {
+    MAB_MENU_WINDOW_NONE,
+    MAB_MENU_WINDOW_HIDE,  // not wanted any more and shown: order it out, and stop the timer
+    MAB_MENU_WINDOW_REFIT, // shown, and its titles no longer fit its width: fit it again (it is not ordered in again)
+    MAB_MENU_WINDOW_ARM    // wanted, not shown, no timer: show it after the delay
+} mab_menu_window_step;
+mab_menu_window_step mab_menu_window_update(int wanted, int visible, int timer_armed, int width_changed);
+// Whether showing it orders it in: only a window that is not shown, or the keyboard goes back to the program at each change.
+int mab_menu_window_orders_in(int visible);
 
 #endif

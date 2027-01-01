@@ -32,6 +32,7 @@
     CGSWindow *_cgsWindow; // the host's window; its id is this window's number
     MacOSDisplay *_display;
     NSUInteger _styleMask;
+    BOOL _menuLike;    // a menu or a helper of one: the only windows that are pop-ups
     BOOL _popup;       // above the others and never with the focus (a menu)
     BOOL _translucent; // its pixels have alpha
     CGRect _frame; // Cocoa global points

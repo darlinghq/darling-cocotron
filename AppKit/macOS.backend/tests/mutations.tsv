@@ -132,8 +132,8 @@ focus-settled-key	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWi
 focus-activated-third	MacOSDisplay.m	    if (key == window || key == before) {	    if ((key == window || key == before) || 1) {
 focus-registered	MacOSDisplay.m	platform == nil || CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, CFArrayGetCount(_windows)), platform) < 0	platform == nil
 focus-before-registered	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWindowOf: before];	    _hostKeyWindow = (MacOSWindow *) [before _platformWindow];
-popup-level	MacOSProps.c	return level > 0 &&	return level >= 0 &&
-popup-style	MacOSProps.c	return level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return level > 0;
+popup-level	MacOSProps.c	menu_like && level > 0 &&	menu_like && level >= 0 &&
+popup-style	MacOSProps.c	return menu_like && level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return menu_like && level > 0;
 popup-opaque	MacOSProps.c	!props->opaque && !popup	!props->opaque
 popup-shadow	MacOSProps.c	props->has_shadow && !popup	props->has_shadow
 menu-window-agent	MacOSProps.c	 && state->regular	
@@ -172,3 +172,32 @@ min-correct-loop	MacOSGeometry.c	    if (host_w == last_w && host_h == last_h)\n
 min-correct-ok	MacOSGeometry.c	if (host_w >= min_w && host_h >= min_h)	if (host_w >= min_w || host_h >= min_h)
 min-correct-nan	MacOSGeometry.c	!isfinite(host_w) || 	<empty>
 min-correct-last	MacOSGeometry.c	host_w == last_w && host_h == last_h	host_w == last_w || host_h == last_h
+
+popup-menu-like	MacOSProps.c	return menu_like && level > 0	return level > 0
+popup-anylevel	MacOSProps.c	return menu_like && level > 0	return menu_like
+popup-borderless	MacOSProps.c	return menu_like && level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return menu_like && level > 0;
+ignored-borderless	MacOSProps.c	 || (style_mask & MAB_STYLE_FRAME_BITS) == 0;	;
+ignored-popup	MacOSProps.c	if (level == 0 || mab_is_popup(level, style_mask, menu_like))	if (level == 0)
+ignored-zero	MacOSProps.c	if (level == 0 || mab_is_popup(level, style_mask, menu_like))	if (mab_is_popup(level, style_mask, menu_like))
+menubar-own-wake	MacOSProps.c	if (state->own_wake || state->building	if (state->building
+menubar-building	MacOSProps.c	state->own_wake || state->building ||	state->own_wake ||
+menubar-choices	MacOSProps.c	state->choices != 0 ||	<empty>
+menubar-menu	MacOSProps.c	!state->has_menu ||	<empty>
+menubar-running	MacOSProps.c	 || !state->running)	)
+menubar-wait-le	MacOSProps.c	if (wait <= 0 || wait > state->gap)	if (wait < 0 || wait > state->gap)
+menubar-wait-clock	MacOSProps.c	if (wait <= 0 || wait > state->gap)	if (wait <= 0)
+menubar-wait-value	MacOSProps.c	*wait_out = wait;	*wait_out = state->gap;
+menubar-wait-sign	MacOSProps.c	state->last + state->gap - state->now	state->now + state->gap - state->last
+choice-count	MacOSProps.c	if (number == 0 || number > count)	if (number == 0 || number > count + 1)
+choice-index	MacOSProps.c	return (long) number - 1;	return (long) number;
+quit-asked	MacOSProps.c	quit->asked = 1;\n    return !terminating;	return !terminating;
+quit-terminating	MacOSProps.c	quit->asked = 1;\n    return !terminating;	quit->asked = 1;\n    return 1;
+quit-ended-terminating	MacOSProps.c	if (!quit->asked || terminating)	if (!quit->asked)
+quit-ended-asked	MacOSProps.c	if (!quit->asked || terminating)	if (terminating)
+quit-ended-clear	MacOSProps.c	    quit->asked = 0;\n    return 1;	    return 1;
+window-hide-timer	MacOSProps.c	return visible || timer_armed ?	return visible ?
+window-hide-visible	MacOSProps.c	return visible || timer_armed ?	return timer_armed ?
+window-refit	MacOSProps.c	return width_changed ? MAB_MENU_WINDOW_REFIT : MAB_MENU_WINDOW_NONE;	return MAB_MENU_WINDOW_NONE;
+window-refit-always	MacOSProps.c	return width_changed ? MAB_MENU_WINDOW_REFIT : MAB_MENU_WINDOW_NONE;	return MAB_MENU_WINDOW_REFIT;
+window-arm-timer	MacOSProps.c	return timer_armed ? MAB_MENU_WINDOW_NONE : MAB_MENU_WINDOW_ARM;	return MAB_MENU_WINDOW_ARM;
+window-orders-in	MacOSProps.c	return !visible;	return 1;
