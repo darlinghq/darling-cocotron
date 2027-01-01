@@ -104,20 +104,27 @@
     _originalValue = value;
 }
 
+// Makes the change so far an undo step of its own, by ending the open group and
+// opening the next one. Without an open group there is nothing to end, and
+// ending raises; one opened here would have no one to end it.
+- (void) _separateUndoGroup {
+    NSUndoManager *undoManager = [[_source window] undoManager];
+    if ([undoManager groupingLevel] > 0) {
+        [undoManager endUndoGrouping];
+        [undoManager beginUndoGrouping];
+    }
+}
+
 - (BOOL) commitEditing {
     BOOL returnValue = [[_source window] makeFirstResponder: nil];
-    NSUndoManager *undoManager = [[_source window] undoManager];
-    [undoManager endUndoGrouping];
-    [undoManager beginUndoGrouping];
+    [self _separateUndoGroup];
     return returnValue;
 }
 
 - (void) discardEditing {
     if (_originalValue)
         [_source setValue: _originalValue forKeyPath: _bindingPath];
-    NSUndoManager *undoManager = [[_source window] undoManager];
-    [undoManager endUndoGrouping];
-    [undoManager beginUndoGrouping];
+    [self _separateUndoGroup];
 }
 
 @end
