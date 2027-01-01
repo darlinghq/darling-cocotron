@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSStringDrawer.h>
+#import <AppKit/NSTableView.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextStorage.h>
@@ -657,6 +658,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+- (BOOL) _isInTableView {
+    for (NSView *view = [self superview]; view != nil; view = [view superview])
+        if ([view isKindOfClass: [NSTableView class]])
+            return YES;
+    return NO;
+}
+
 - (void) textDidEndEditing: (NSNotification *) note {
 
     int movement = [[[note userInfo] objectForKey: @"NSTextMovement"] intValue];
@@ -680,6 +688,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         if ([[window defaultButtonCell] isEnabled])
             [window insertNewline: self];
     }
+
+    // After Return the field is edited again, all of its text selected (macOS 26.7.3). The field is still the
+    // first responder unless the action or the button moved the focus or closed the window, and a field in a table
+    // ends its editing there.
+    if (movement == NSReturnTextMovement && [[self window] firstResponder] == self &&
+        (!wasVisible || [window isVisible]) && ![self _isInTableView])
+        [self selectText: nil];
 
     if (movement == NSTabTextMovement)
         [[self window] selectKeyViewFollowingView: self];
