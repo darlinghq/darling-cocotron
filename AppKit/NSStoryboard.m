@@ -23,6 +23,8 @@
 #import <AppKit/NSViewController.h>
 #import <AppKit/NSWindowController.h>
 #include <pthread.h>
+#include <string.h>
+#import <objc/runtime.h>
 #import "NSStubForwarding-Private.h"
 
 // A compiled .storyboardc is a directory holding one nib per scene plus an Info.plist that names the
@@ -67,10 +69,15 @@ static void setThreadObject(NSString *key, id object) {
 extern CFTypeID _CFKeyedArchiverUIDGetTypeID(void);
 extern uint32_t _CFKeyedArchiverUIDGetValue(CFTypeRef uid);
 
-static id archivedObject(NSArray *objects, id uid) {
+// Equal UIDs can be separate objects, and CFEqual compares those by pointer.
+static NSUInteger archivedIndex(id uid) {
     if (uid == nil || CFGetTypeID((CFTypeRef) uid) != _CFKeyedArchiverUIDGetTypeID())
-        return nil;
-    uint32_t index = _CFKeyedArchiverUIDGetValue((CFTypeRef) uid);
+        return NSNotFound;
+    return _CFKeyedArchiverUIDGetValue((CFTypeRef) uid);
+}
+
+static id archivedObject(NSArray *objects, id uid) {
+    NSUInteger index = archivedIndex(uid);
     return index < [objects count] ? [objects objectAtIndex: index] : nil;
 }
 
@@ -84,11 +91,19 @@ static NSData *markKeyedArchive(NSData *data) {
     if (![plist isKindOfClass: [NSDictionary class]])
         return nil;
     NSArray *objects = [plist objectForKey: @"$objects"];
-    NSDictionary *objectData = archivedObject(objects, [[plist objectForKey: @"$top"] objectForKey: @"IB.objectdata"]);
-    id root = [objectData isKindOfClass: [NSDictionary class]] ? [objectData objectForKey: @"NSRoot"] : nil;
+    NSDictionary *top = [plist objectForKey: @"$top"];
+    if (![objects isKindOfClass: [NSArray class]] || ![top isKindOfClass: [NSDictionary class]])
+        return nil;
+    NSDictionary *objectData = archivedObject(objects, [top objectForKey: @"IB.objectdata"]);
+    if (![objectData isKindOfClass: [NSDictionary class]])
+        return nil;
+    NSUInteger root = archivedIndex([objectData objectForKey: @"NSRoot"]);
+    if (root == NSNotFound)
+        return nil;
 
     for (NSDictionary *connector in objects) {
-        if (![connector isKindOfClass: [NSDictionary class]] || ![[connector objectForKey: @"NSSource"] isEqual: root] ||
+        if (![connector isKindOfClass: [NSDictionary class]] ||
+            archivedIndex([connector objectForKey: @"NSSource"]) != root ||
             ![archivedObject(objects, [connector objectForKey: @"NSLabel"]) isEqual: @"sceneController"])
             continue;
         NSMutableDictionary *controller = archivedObject(objects, [connector objectForKey: @"NSDestination"]);
@@ -104,22 +119,31 @@ static NSData *markKeyedArchive(NSData *data) {
 }
 
 @interface NSNib (NSStoryboardCreator)
-- (void) _markSceneController;
+- (BOOL) _markSceneController;
 @end
 
 @implementation NSNib (NSStoryboardCreator)
 
-// NSKeyedUnarchiver cannot say which object it is decoding; NIBArchive data is left as it is.
-- (void) _markSceneController {
+// NO when it is known before loading that the block cannot be called. NSKeyedUnarchiver cannot say which object it
+// is decoding, so a keyed archive is marked; of a NIBArchive only the decoder is checked here.
+- (BOOL) _markSceneController {
+    if ([_data length] >= 10 && memcmp([_data bytes], "NIBArchive", 10) == 0)
+        return [NSClassFromString(@"UINibDecoder")
+                instancesRespondToSelector: @selector(_isDecodingDestinationOfRootConnectorLabeled:)];
     NSData *marked = markKeyedArchive(_data);
-
-    if (marked != nil) {
-        [_data release];
-        _data = [marked retain];
-    }
+    if (marked == nil)
+        return NO;
+    [_data release];
+    _data = [marked retain];
+    return YES;
 }
 
 @end
+
+static void raiseNoController(NSString *nibName) {
+    [NSException raise: NSInternalInconsistencyException
+                format: @"Storyboard scene %@ cannot give its controller to the creator block", nibName];
+}
 
 // NSKeyedUnarchiver and UINibDecoder have it.
 @interface NSCoder (NSStoryboardCreator)
@@ -165,29 +189,34 @@ static id callCreator(NSStoryboardSceneOwner *owner, id placeholder, NSCoder *co
 static BOOL decodingSceneController(NSCoder *coder) {
     if ([coder respondsToSelector: @selector(_isDecodingDestinationOfRootConnectorLabeled:)])
         return [coder _isDecodingDestinationOfRootConnectorLabeled: @"sceneController"];
-    return [coder containsValueForKey: @SCENE_CONTROLLER_KEY];
+    return [coder allowsKeyedCoding] && [coder containsValueForKey: @SCENE_CONTROLLER_KEY];
 }
 
-// A plain AppKit subclass keeps going after its base class's -initWithCoder: on self, so only the base class itself
-// or a class swapper can hand the scene's controller to the block.
+// A subclass with its own -initWithCoder: keeps going on self after its superclass's, so only the class whose
+// initializer is the outermost one (or a class swapper) hands the scene's controller to the block.
 id _NSStoryboardControllerFromCreator(id self, Class base, NSCoder *coder) {
     NSStoryboardSceneOwner *owner =
             [[[NSThread currentThread] threadDictionary] objectForKey: NSStoryboardLoadingOwnerKey];
 
-    if (owner == nil || !decodingSceneController(coder))
+    // After the call only the controllers the block initializes matter, so the decoder is not asked about others.
+    if (owner == nil || (owner->_creatorCalled && (base == Nil || owner->_creatorCoder != coder)) ||
+        !decodingSceneController(coder))
         return nil;
-    if (!owner->_creatorCalled) {
-        if (base != Nil && [self class] != base)
-            return nil;
-        id made = [callCreator(owner, self, coder) retain];
-        if (made != nil)
-            [self release];
-        return made;
-    }
-    // The block is initializing the controller: references decoded from now on resolve to it.
-    if (base != Nil && owner->_creatorCoder == coder)
+    if (owner->_creatorCalled) {
+        // The block is initializing the controller: references decoded from now on resolve to it.
         standIn(owner, self);
-    return nil;
+        return nil;
+    }
+    if (base != Nil &&
+        [self methodForSelector: @selector(initWithCoder:)] != [base instanceMethodForSelector: @selector(initWithCoder:)])
+        return nil;
+    id made = [callCreator(owner, self, coder) retain];
+    if (made != nil) {
+        // References decoded before the block's [super initWithCoder:] still hold self.
+        objc_setAssociatedObject(made, SCENE_CONTROLLER_KEY, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [self release];
+    }
+    return made;
 }
 #endif /* __BLOCKS__ */
 
@@ -260,8 +289,9 @@ id _NSStoryboardControllerFromCreator(id self, Class base, NSCoder *coder) {
 
     if (owner != nil)
         [nameTable setObject: owner forKey: NSNibOwner];
-    if ([owner isKindOfClass: [NSStoryboardSceneOwner class]] && ((NSStoryboardSceneOwner *) owner)->_creator != nil)
-        [nib _markSceneController];
+    if ([owner isKindOfClass: [NSStoryboardSceneOwner class]] && ((NSStoryboardSceneOwner *) owner)->_creator != nil &&
+        nib != nil && ![nib _markSceneController])
+        raiseNoController(name);
     setCurrentInstantiatingStoryboard(self);
     @try {
         loaded = [nib instantiateNibWithExternalNameTable: nameTable];
@@ -345,8 +375,7 @@ id _NSStoryboardControllerFromCreator(id self, Class base, NSCoder *coder) {
         @throw [[owner->_creatorException retain] autorelease];
     // Not called means the controller could not be left to the block; it must not be replaced by a default one.
     if (creator != nil && !owner->_creatorCalled)
-        [NSException raise: NSInternalInconsistencyException
-                    format: @"Storyboard scene %@ did not give its controller to the creator block", nibName];
+        raiseNoController(nibName);
     for (id object in topLevelObjects) {
         // Scenes without the outlet: take the first window controller, else the
         // first view controller.
