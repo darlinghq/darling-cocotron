@@ -317,12 +317,9 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
 // (hosted run 53091982784), so the control's binder does. Not decided by
 // comparing values: a model can report the new value before its setter ran.
 - (BOOL) _isWrittenByControl {
-    // Only NSCell's -setObjectValue: is sure to announce the change for the
-    // control too; NSPopUpButtonCell's and NSPathCell's do not.
+    // Only a change of objectValue is announced for the control too.
     if (![_source isKindOfClass: [NSCell class]] ||
-        ![_bindingPath isEqualToString: @"objectValue"] ||
-        [[_source class] instanceMethodForSelector: @selector(setObjectValue:)] !=
-                [NSCell instanceMethodForSelector: @selector(setObjectValue:)])
+        ![_bindingPath isEqualToString: @"objectValue"])
         return NO;
     NSView *view = [(NSCell *) _source controlView];
     if (![view isKindOfClass: [NSControl class]] || [(NSControl *) view cell] != _source)
