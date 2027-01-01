@@ -29,6 +29,13 @@ static char fullScreenKey;
 - (void) _replaceArrangedView: (NSView *) old withView: (NSView *) view;
 @end
 
+// NSSplitView.m; the public setter raises for a split view that an NSSplitViewController manages.
+@interface NSSplitView (NSViewFullScreen)
+- (void) _setHoldingPriority: (NSLayoutPriority) priority
+                  forSubview: (NSView *) subview
+            recordingLengths: (BOOL) recordLengths;
+@end
+
 @interface _NSViewFullScreenWindow : NSWindow
 @end
 
@@ -89,10 +96,14 @@ static void takePlace(NSView *view, NSView *old) {
     } else if ([parent isKindOfClass: [NSSplitView class]]) {
         NSSplitView *split = (NSSplitView *) parent;
         NSUInteger index = [[split arrangedSubviews] indexOfObjectIdenticalTo: old];
+        NSLayoutPriority holding = index != NSNotFound ? [split holdingPriorityForSubviewAtIndex: index]
+                                                       : NSLayoutPriorityDefaultLow;
 
         [split replaceSubview: old with: view];
         if (![split arrangesAllSubviews] && index != NSNotFound)
             [split insertArrangedSubview: view atIndex: index];
+        if (index != NSNotFound)
+            [split _setHoldingPriority: holding forSubview: view recordingLengths: NO];
     } else {
         [parent replaceSubview: old with: view];
     }
@@ -207,41 +218,47 @@ static NSView *rootOfView(NSView *view) {
     NSView *responder = [_formerResponder isDescendantOf: _view] ? _formerResponder
                         : [_view acceptsFirstResponder] ? _view : nil;
 
+    // Application code runs in here. If it raises, the view is put back and the exception goes on.
+    BOOL entered = NO;
     _entering = YES;
-    _frame = [_view frame];
-    _mask = [_view autoresizingMask];
-    _translates = [_view translatesAutoresizingMaskIntoConstraints];
-    [self rememberConstraints];
+    @try {
+        _frame = [_view frame];
+        _mask = [_view autoresizingMask];
+        _translates = [_view translatesAutoresizingMaskIntoConstraints];
+        [self rememberConstraints];
 
-    _container = [[_NSViewFullScreenContainer alloc] initWithFrame: [[_window contentView] frame]];
-    _container->_state = self;
-    [_window setContentView: _container];
-    [_window setAcceptsMouseMovedEvents: [oldWindow acceptsMouseMovedEvents]];
-    [[NSNotificationCenter defaultCenter] addObserver: self
-                                             selector: @selector(windowWillClose:)
-                                                 name: NSWindowWillCloseNotification
-                                               object: _window];
+        _container = [[_NSViewFullScreenContainer alloc] initWithFrame: [[_window contentView] frame]];
+        _container->_state = self;
+        [_window setContentView: _container];
+        [_window setAcceptsMouseMovedEvents: [oldWindow acceptsMouseMovedEvents]];
+        [[NSNotificationCenter defaultCenter] addObserver: self
+                                                 selector: @selector(windowWillClose:)
+                                                     name: NSWindowWillCloseNotification
+                                                   object: _window];
 
-    if ([_view superview] != nil) {
-        _placeholder = [[NSView alloc] initWithFrame: _frame];
-        [_placeholder setHidden: [_view isHidden]];
-        takePlace(_placeholder, _view);
+        if ([_view superview] != nil) {
+            _placeholder = [[NSView alloc] initWithFrame: _frame];
+            [_placeholder setHidden: [_view isHidden]];
+            takePlace(_placeholder, _view);
+        }
+        // Read again once it has left: a stack view gives up its hold on the setting when the view leaves it.
+        _translates = [_view translatesAutoresizingMaskIntoConstraints];
+        [_view setTranslatesAutoresizingMaskIntoConstraints: YES];
+        [_view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [_container addSubview: _view];
+        [_view setFrame: [_container bounds]];
+
+        if (!_exitWanted) {
+            [_window makeKeyAndOrderFront: nil];
+            if (responder != nil)
+                [_window makeFirstResponder: responder];
+        }
+        entered = YES;
+    } @finally {
+        _entering = NO;
+        if (!entered || _exitWanted)
+            [self finish];
     }
-    // Read again once it has left: a stack view gives up its hold on the setting when the view leaves it.
-    _translates = [_view translatesAutoresizingMaskIntoConstraints];
-    [_view setTranslatesAutoresizingMaskIntoConstraints: YES];
-    [_view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-    [_container addSubview: _view];
-    [_view setFrame: [_container bounds]];
-
-    if (!_exitWanted) {
-        [_window makeKeyAndOrderFront: nil];
-        if (responder != nil)
-            [_window makeFirstResponder: responder];
-    }
-    _entering = NO;
-    if (_exitWanted)
-        [self finish];
 }
 
 - (void) putViewBack {
@@ -284,18 +301,20 @@ static NSView *rootOfView(NSView *view) {
     _finished = YES;
     [[self retain] autorelease];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
-    BOOL here = [_view superview] == _container;
-    [self putViewBack];
+    @try {
+        BOOL here = [_view superview] == _container;
+        [self putViewBack];
 
-    NSWindow *window = here ? [_view window] : nil;
-    if ([_formerResponder window] == window && [window firstResponder] == window)
-        [window makeFirstResponder: _formerResponder];
-    if ([window isVisible])
-        [window makeKeyAndOrderFront: nil];
-
-    _container->_state = nil;
-    [_window orderOut: nil];
-    objc_setAssociatedObject(_view, &fullScreenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSWindow *window = here ? [_view window] : nil;
+        if ([_formerResponder window] == window && [window firstResponder] == window)
+            [window makeFirstResponder: _formerResponder];
+        if ([window isVisible])
+            [window makeKeyAndOrderFront: nil];
+    } @finally {
+        _container->_state = nil;
+        [_window orderOut: nil];
+        objc_setAssociatedObject(_view, &fullScreenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 
 - (void) viewMayHaveLeft {
@@ -324,6 +343,12 @@ void NSViewExitFullScreen(NSView *view) {
     [(_NSViewFullScreenState *) objc_getAssociatedObject(view, &fullScreenKey) finish];
 }
 
+// For NSStackView.m, whose calls may name a view that is in full screen.
+NSView *NSViewFullScreenPlaceholder(NSView *view) {
+    _NSViewFullScreenState *state = objc_getAssociatedObject(view, &fullScreenKey);
+    return state != nil ? state->_placeholder : nil;
+}
+
 BOOL NSViewEnterFullScreen(NSView *view, NSScreen *screen, NSDictionary *options) {
     _NSViewFullScreenState *state = objc_getAssociatedObject(view, &fullScreenKey);
     // Nor while it is on its way in or back.
@@ -342,13 +367,12 @@ BOOL NSViewEnterFullScreen(NSView *view, NSScreen *screen, NSDictionary *options
     if (screen == nil)
         return NO;
 
-    state = [[_NSViewFullScreenState alloc] initWithView: view screen: screen];
+    state = [[[_NSViewFullScreenState alloc] initWithView: view screen: screen] autorelease];
     objc_setAssociatedObject(view, &fullScreenKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [[NSNotificationCenter defaultCenter] addObserver: state
                                              selector: @selector(screensChanged:)
                                                  name: NSApplicationDidChangeScreenParametersNotification
                                                object: nil];
     [state enter];
-    [state release];
     return YES;
 }

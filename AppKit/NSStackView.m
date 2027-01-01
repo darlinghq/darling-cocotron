@@ -109,6 +109,9 @@ static const CGFloat DefaultSpacing = 8;
 - (NSRect) _frameAlignedToPixels: (NSRect) frame;
 @end
 
+// NSViewFullScreen.m
+NSView *NSViewFullScreenPlaceholder(NSView *view);
+
 @implementation NSStackView
 
 + (instancetype) stackViewWithViews: (NSArray *) views {
@@ -275,7 +278,9 @@ static const CGFloat DefaultSpacing = 8;
     for (NSStackViewEntry *entry in _entries)
         if (entry->view == view)
             return entry;
-    return nil;
+    // A view in full screen has left a placeholder that holds its entry.
+    NSView *placeholder = NSViewFullScreenPlaceholder(view);
+    return placeholder != nil ? [self _entryForView: placeholder] : nil;
 }
 
 - (NSStackViewEntry *) _requiredEntryForView: (NSView *) view {
@@ -546,14 +551,14 @@ typedef enum {
 
     if (entry == nil)
         return;
-    [view removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
+    [entry->view removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
     [_entries removeObjectIdenticalTo: entry];
 }
 
 - (void) removeView: (NSView *) view {
     NSStackViewEntry *entry = [self _requiredEntryForView: view];
 
-    [[view retain] autorelease];
+    view = [[entry->view retain] autorelease];
     if (!entry->detached && [view superview] == self) {
         _changingViews = YES;
         [view removeFromSuperview];
