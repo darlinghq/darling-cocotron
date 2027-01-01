@@ -720,12 +720,20 @@ static NSString *popUpItemTitle(id value) {
     }
 }
 
-// The button observes its own selection keys, so the bindings it holds are written through that. The cell has no
-// such keys: what it holds is written here, only for a choice by the user. A model that already has the value (the
+// The button announces its own selection keys, so the bindings it holds are written through that. The cell announces
+// none of them (key-value coding reads its selectedIndex from the instance variable, and cannot read the other
+// three): what it holds is written here, only for a choice by the user. A model that already has the value (the
 // button held the same binding and wrote it) is not written again.
+// Limitation: choosing the item that is already selected writes nothing, also when code selected it and the model
+// still has another value. What macOS does then was not observed.
 - (void) _writeCellHeldSelectionBindings {
     NSMutableArray *binders = [NSMutableArray array];
     NSMutableArray *values = [NSMutableArray array];
+
+    // The item made for an unmatched selection goes when another item is chosen. With bindings held by the cell
+    // only, nothing observes the selection to remove it.
+    if ([_cell selectedItem] != NS_EXTRA(NSPopUpButton, self)->_unmatchedItem)
+        [self _removeUnmatchedItem];
 
     // All values are read before any is written: a write can change the selection.
     for (NSString *name in NS_EXTRA(NSPopUpButton, self)->_selectionBindings) {
@@ -742,12 +750,15 @@ static NSString *popUpItemTitle(id value) {
         _NSBinder *binder = [binders objectAtIndex: i];
         id value = [values objectAtIndex: i];
 
+        // An earlier write can have unbound this one
+        if ([_cell _binderForBinding: [binder binding]] != binder)
+            continue;
         if (value == [NSNull null])
             value = nil;
         id current = [[binder destination] valueForKeyPath: [binder keyPath]];
 
         if (current != value && ![current isEqual: value])
-            [[binder destination] setValue: value forKeyPath: [binder keyPath]];
+            [binder writeValueToDestination: value];
     }
 }
 
