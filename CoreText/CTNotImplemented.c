@@ -41,9 +41,6 @@ NOT_IMPLEMENTED(CTFontDescriptorGetDefaultTextStylePlatform)
 NOT_IMPLEMENTED(CTFontDescriptorHasPostScriptNameAlias)
 NOT_IMPLEMENTED(CTFontDescriptorIsAppleFont)
 NOT_IMPLEMENTED(CTFontDescriptorIsValid)
-#ifdef __BLOCKS__ // takes a Block: not in the ppc slice
-NOT_IMPLEMENTED(CTFontDescriptorMatchFontDescriptorsWithProgressHandler)
-#endif
 NOT_IMPLEMENTED(CTFontDescriptorRequiresFontAssetRequest)
 NOT_IMPLEMENTED(CTFontDescriptorsCopyAttribute)
 NOT_IMPLEMENTED(CTFontDrawGlyphsAtPoint)
