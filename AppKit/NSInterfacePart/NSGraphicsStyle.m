@@ -323,8 +323,7 @@ static NSDictionary *sScrollerButtonAttributes = nil;
 
 - (void) drawMenuItemText: (NSString *) string
                    inRect: (NSRect) rect
-                  enabled: (BOOL) enabled
-                 selected: (BOOL) selected
+               attributes: (NSDictionary *) attributes
 {
     // Ensure we have enough width - fractional widths give float comparison
     // trouble
@@ -337,16 +336,25 @@ static NSDictionary *sScrollerButtonAttributes = nil;
     rect.size.width -= (margins.left + margins.right);
     rect.size.height -= (margins.top + margins.bottom);
 
-    if (enabled) {
-        if (selected) {
-            [string drawInRect: rect
-                    withAttributes: sSelectedMenuTextAttributes];
-        } else {
-            [string drawInRect: rect withAttributes: sNormalMenuTextAttributes];
-        }
-    } else {
-        [string drawInRect: rect withAttributes: sDimmedMenuTextAttributes];
-    }
+    [string drawInRect: rect withAttributes: attributes];
+}
+
+- (void) drawMenuItemText: (NSString *) string
+                   inRect: (NSRect) rect
+                  enabled: (BOOL) enabled
+                 selected: (BOOL) selected
+{
+    [self drawMenuItemText: string
+                    inRect: rect
+                attributes: !enabled ? sDimmedMenuTextAttributes
+                                     : selected ? sSelectedMenuTextAttributes : sNormalMenuTextAttributes];
+}
+
+- (void) drawMenuBarItemText: (NSString *) string inRect: (NSRect) rect color: (NSColor *) color {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionaryWithDictionary: sNormalMenuTextAttributes];
+
+    [attributes setObject: color forKey: NSForegroundColorAttributeName];
+    [self drawMenuItemText: string inRect: rect attributes: attributes];
 }
 
 // Text without a colour of its own is drawn in the colour of the item's state; coloured text keeps its colour, also
