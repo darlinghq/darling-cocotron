@@ -67,7 +67,9 @@ int main(void)
 
 		[sidebar setCollapsed:YES];
 		expect([sidebarView isHidden] && [sv isSubviewCollapsed:sidebarView] && ![sidebarController.view isHidden], @"setCollapsed:YES hides the wrapper of the item's view and not the view");
-		expect(NSWidth([contentView frame]) == 600 - t && NSMinX([contentView frame]) == t, @"the other item takes the room");
+		// the controller's thin divider is hidden when no pane is left on one side of it
+		// (appkit-split-view-private-messages.m)
+		expect(NSWidth([contentView frame]) == 600 && NSMinX([contentView frame]) == 0, @"the other item takes the room");
 
 		[sidebar setCollapsed:NO];
 		expect(![sidebarView isHidden] && NSWidth([sidebarView frame]) > 0 && NSWidth([sidebarView frame]) + NSWidth([contentView frame]) == 600 - t,

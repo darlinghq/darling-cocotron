@@ -46,6 +46,8 @@ CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
     return IOSurfaceGetSeed(surface) != seed || _IOSurfaceHasPendingGPUWrite(surface);
 }
+#endif /* __ppc__ */
+
 @interface CAShapeLayer (CAShapeLayerAnimation)
 // Gives a presentation copy the model's shape properties.
 - (void) _copyShapeValuesTo: (CAShapeLayer *) copy;
@@ -53,8 +55,6 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 - (void) _setDrawnValues: (CAShapeLayer *) values;
 - (CGRect) _pathExtent;
 @end
-
-#endif /* __ppc__ */
 
 @interface CALayer (Internal)
 // The layer stands for a window of its own (UIKit's sheets): nothing in it

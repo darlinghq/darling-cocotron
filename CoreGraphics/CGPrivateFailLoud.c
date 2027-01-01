@@ -77,8 +77,21 @@ CG_FAIL_LOUD(CGColorSpaceGetProcessColorModel)
 CG_FAIL_LOUD(CGColorSpaceConcatenate)
 CG_FAIL_LOUD(CGImageCreateCopyWithRenderingIntent)
 CG_FAIL_LOUD(CGPDFDocumentCopyOutputIntents)
-CG_FAIL_LOUD(CGSDisableUpdateToken)                // Calendar
-CG_FAIL_LOUD(CGSReenableUpdateToken)               // Calendar
+
+// Stubs. GUESS from the names and from our runtime's stack in a start without Apple's cache (menu validation): they
+// pause and resume screen updates, which Darling cannot. Type and meaning of the result are unknown: 0, no argument used.
+#define CG_UPDATE_TOKEN_STUB(name) \
+    COREGRAPHICS_EXPORT intptr_t name(void) { \
+        static int logged; \
+        if (!logged) { \
+            logged = 1; \
+            fprintf(stderr, "CoreGraphics: STUB: " #name " does nothing and returns 0\n"); \
+        } \
+        return 0; \
+    }
+
+CG_UPDATE_TOKEN_STUB(CGSDisableUpdateToken)
+CG_UPDATE_TOKEN_STUB(CGSReenableUpdateToken)
 
 // Private font-rasterizer functions that Xcode imports. No permitted source documents their arguments or results
 // (probe X80 could only guess them), so a call aborts instead of answering with an invented value.
