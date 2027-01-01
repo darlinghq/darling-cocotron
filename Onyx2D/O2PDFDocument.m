@@ -177,6 +177,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // The bits of CGPDFAccessPermissions, from those of ISO 32000-1 table 22. Revisions before 3 have only the print,
 // modify, copy and annotate bits, which then cover the finer operations.
+// Measured deviation from ISO: macOS 26.7.3 (run 53087713482, one file, revision 4) reports document changes as
+// allowed when only assembly (bit 11) is; table 22 reads more strictly. Revision 2 was not measured.
 - (uint32_t) accessPermissions {
     if (_ownerUnlocked)
         return 0xFF;
@@ -195,9 +197,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         result |= 1 << 0;
     if (print && (!later || (p & (1 << 11)) != 0))
         result |= 1 << 1;
-    if (modify)
+    BOOL assemble = later && (p & (1 << 10)) != 0;
+    if (modify || assemble)
         result |= 1 << 2;
-    if (modify || (later && (p & (1 << 10)) != 0))
+    // Strict until measured: from revision 3 on, assembly has its own bit.
+    if (later ? assemble : modify)
         result |= 1 << 3;
     if (copy)
         result |= 1 << 4;

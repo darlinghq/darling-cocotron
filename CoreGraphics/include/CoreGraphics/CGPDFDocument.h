@@ -27,7 +27,7 @@ COREGRAPHICS_EXPORT void CGPDFDocumentRelease(CGPDFDocumentRef self);
 COREGRAPHICS_EXPORT CGPDFDocumentRef CGPDFDocumentCreateWithURL(CFURLRef url);
 COREGRAPHICS_EXPORT CGPDFDocumentRef CGPDFDocumentCreateWithProvider(CGDataProviderRef provider);
 
-// The names are the documented ones; the values are a GUESS: one bit each, printing first.
+// Names as documented; values measured on macOS 26.7.3 (run 53087713482). GUESS: the underlying type uint32_t.
 typedef CF_OPTIONS(uint32_t, CGPDFAccessPermissions) {
     kCGPDFAllowsLowQualityPrinting = 1 << 0,
     kCGPDFAllowsHighQualityPrinting = 1 << 1,

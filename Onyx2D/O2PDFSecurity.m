@@ -202,7 +202,9 @@ static BOOL copyString(O2PDFDictionary *dictionary, const char *key, unsigned ch
         goto unsupported;
     _version = version;
     _revision = revision;
-    _permissions = (int32_t) permissions;
+    // The scanner keeps a number too large for NSInteger at the largest one (an unsigned /P where NSInteger has
+    // 32 bits), which would set every permission: none instead.
+    _permissions = permissions == NSIntegerMax || permissions == -NSIntegerMax ? 0 : (int32_t) permissions;
     if ([dictionary getBooleanForKey: "EncryptMetadata" value: &encryptMetadata])
         _encryptMetadata = encryptMetadata;
     else
