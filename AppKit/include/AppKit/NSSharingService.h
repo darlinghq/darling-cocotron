@@ -96,7 +96,7 @@ typedef NS_ENUM(NSInteger, NSSharingContentScope) {
     NS_EXTRA_IVARS_END(NSSharingServicePicker)
 }
 
-@property (assign) id <NSSharingServicePickerDelegate> delegate;
+@property (weak) id <NSSharingServicePickerDelegate> delegate;
 
 - (instancetype) initWithItems: (NSArray *) items;
 - (NSMenu *) menu;
