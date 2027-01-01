@@ -42,6 +42,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setDuplicateBaseName: (NSString *) name contentsURL: (NSURL *) url;
 @end
 
+#if __BLOCKS__
+// A subclass may call a completion handler on any thread; what follows can show
+// an alert, which needs the main one.
+static void onMainThread(void (^work)(void)) {
+    if ([NSThread isMainThread])
+        work();
+    else
+        dispatch_async(dispatch_get_main_queue(), work);
+}
+#endif /* __BLOCKS__ */
+
 @implementation NSDocument
 
 static int untitled_document_number = 0;
@@ -706,7 +717,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     [self autosaveWithImplicitCancellability: YES
                            completionHandler: ^(NSError *error) {
                                if (error != nil)
-                                   [self _reportFailedAutosave: error];
+                                   onMainThread(^{
+                                       [self _reportFailedAutosave: error];
+                                   });
                            }];
 #endif /* __BLOCKS__ */
 }
@@ -990,13 +1003,10 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     [savePanel setAllowedFileTypes: writableTypes];
 #endif
 
-    if ([self prepareSavePanel: savePanel] == NO) {
-        // subclass was unable to prepare the save panel successfully
-        // so bail
-        return;
-    }
-
-    NSInteger saveResult = [savePanel runModal];
+    // A panel the subclass could not prepare is answered like a cancelled one:
+    // whoever asked, a quitting application too, waits for an answer.
+    NSInteger saveResult =
+            [self prepareSavePanel: savePanel] ? [savePanel runModal] : 0;
     if (saveResult) {
         NSString *savePath = [savePanel filename];
         NSString *extension = [savePath pathExtension];
@@ -1041,6 +1051,16 @@ static BOOL writesACopy(NSSaveOperationType operation) {
             delegateMethod(delegate, selector, self, NO, context);
         }
     }
+}
+
+// Applies what an editor, such as a bound text field, still holds. NO if one
+// refuses, for a value it cannot accept.
+- (BOOL) _commitActiveEditors {
+    for (id editor in [[NS_EXTRA(NSDocument, self)->_activeEditors copy] autorelease]) {
+        if (![editor commitEditing])
+            return NO;
+    }
+    return YES;
 }
 
 - (void) saveDocumentWithDelegate: delegate
@@ -1320,12 +1340,16 @@ struct CloseQuestion {
 
 // The answer: save (elsewhere, after a failed save), then tell the delegate whether it was saved, or tell it at once whether the document may close.
 - (void) _closeQuestion: (struct CloseQuestion *) question decided: (NSModalResponse) response {
-    if (response == NSAlertFirstButtonReturn && question->saveFailed)
-        [self runModalSavePanelForSaveOperation: NSSaveAsOperation
-                                       delegate: question->delegate
-                                didSaveSelector: question->selector
-                                    contextInfo: question->info];
-    else if (response == NSAlertFirstButtonReturn)
+    if (response == NSAlertFirstButtonReturn && question->saveFailed) {
+        if ([self _commitActiveEditors])
+            [self runModalSavePanelForSaveOperation: NSSaveAsOperation
+                                           delegate: question->delegate
+                                    didSaveSelector: question->selector
+                                        contextInfo: question->info];
+        else
+            NSDocumentCanCloseDecided(self, question->delegate,
+                                      question->selector, NO, question->info);
+    } else if (response == NSAlertFirstButtonReturn)
         [self saveDocumentWithDelegate: question->delegate didSaveSelector: question->selector contextInfo: question->info];
     else
         NSDocumentCanCloseDecided(self, question->delegate, question->selector, response == NSAlertThirdButtonReturn,
@@ -1349,7 +1373,9 @@ struct CloseQuestion {
                contextInfo: (void *) info
 {
     NSWindow *window = [self windowForSheet];
-    if (window != nil && [window isVisible]) {
+    // A second sheet would take the first one's place, whose callback would then
+    // never run.
+    if (window != nil && [window isVisible] && [window attachedSheet] == nil) {
         // The document and the delegate are kept until the sheet ends.
         struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
         question->delegate = [delegate retain];
@@ -1423,13 +1449,15 @@ struct CloseQuestion {
     if (autosavesInPlace && [self fileURL] != nil && !changedElsewhere) {
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
-                                   if (error == nil)
-                                       NSDocumentCanCloseDecided(self, delegate, selector, YES, info);
-                                   else
-                                       [self _askAfterFailedSave: error
-                                                        delegate: delegate
-                                             shouldCloseSelector: selector
-                                                     contextInfo: info];
+                                   onMainThread(^{
+                                       if (error == nil)
+                                           NSDocumentCanCloseDecided(self, delegate, selector, YES, info);
+                                       else
+                                           [self _askAfterFailedSave: error
+                                                            delegate: delegate
+                                                 shouldCloseSelector: selector
+                                                         contextInfo: info];
+                                   });
                                }];
         return;
     }
