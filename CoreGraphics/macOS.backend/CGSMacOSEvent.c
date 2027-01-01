@@ -272,7 +272,8 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
         if (out->chars_len == 0)
             break;
         // With Command or Control held the text would be tried as a shortcut or dropped: it is inserted text, so neither.
-        fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), (ev->flags & DH_EVF_REPEAT) != 0, dh_u64(ev->time_lo, ev->time_hi), out);
+        fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), (ev->flags & DH_EVF_REPEAT) != 0,
+                 dh_u64(ev->time_lo, ev->time_hi), out);
         out->chars_len = fill_chars(ev->code, out->chars);
         out->text_only = 1;
         break;

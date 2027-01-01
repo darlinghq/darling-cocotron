@@ -25,10 +25,13 @@ for name, edits in groups.items():
             if f.endswith((".c", ".h", ".m")):
                 shutil.copy(os.path.join(src, f), tmp)
         for extra in ("CGEvent.m", "CGEventObjC.m"):  # sections of these are compiled by test_nochars.m
-            shutil.copy(os.path.join(os.path.dirname(src), extra), tmp)
+            if os.path.exists(os.path.join(os.path.dirname(src), extra)):  # the AppKit half has none
+                shutil.copy(os.path.join(os.path.dirname(src), extra), tmp)
         missing = False
         for fname, search, replace in edits:
             search, replace = search.replace("\\n", "\n"), replace.replace("\\n", "\n")
+            if replace == "<empty>":  # an empty replacement is written as the marker: a trailing tab does not survive editors
+                replace = ""
             path = os.path.join(tmp, fname)
             text = open(path).read()
             if search not in text:

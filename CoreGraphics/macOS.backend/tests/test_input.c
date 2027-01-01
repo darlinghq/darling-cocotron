@@ -274,6 +274,13 @@ int main(void) {
     CHECK(a.unmod_len == 1);
     dec(&w, kev(DH_EV_KEY_UP, 0, 0, 0, 0, 0));
 
+    // Shift and Tab give 25 (as NSEvent does) for x and y, and it is passed on: the rule for a control character in y is of
+    // a key with no x only.
+    a = dec(&w, kev(DH_EV_KEY_DOWN, 48, 25, 25, DH_MOD_SHIFT, 0));
+    CHECK(a.chars_len == 1 && a.chars[0] == 25 && a.unmod_len == 1 && a.unmod[0] == 25 && !a.no_chars);
+    a = dec(&w, kev(DH_EV_KEY_UP, 48, 0, 0, DH_MOD_SHIFT, 0));
+    CHECK(a.chars_len == 1 && a.chars[0] == 25 && a.unmod_len == 1 && a.unmod[0] == 25);
+
     // The release at a loss stops at max and keeps the rest held.
     cgs_evwin r = window();
     dec(&r, kev(DH_EV_KEY_DOWN, 56, 0, 0, DH_MOD_SHIFT, 0));

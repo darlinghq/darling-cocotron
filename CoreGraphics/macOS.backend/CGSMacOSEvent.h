@@ -114,8 +114,8 @@ typedef struct cgs_action {
     // given, the event keeps the characters CoreGraphics derives from the key code: right for arrows and function keys).
     // unmod is the same for the characters without modifiers (len 0: derived). no_chars: the key could carry text and the host
     // gave none (a dead key, or its text comes as a TEXT), so the event has none (_CGEventKeyboardSetNoCharacters).
-    // A key up has the characters of its key down (none remembered: derived). text_only: the event is a TEXT, posted as a key down and a key up of
-    // CGS_KEY_CODE_TEXT with the characters.
+    // A key up has the characters of its key down (none remembered: derived). text_only: the event is a TEXT, posted
+    // as a key down and a key up of CGS_KEY_CODE_TEXT with the characters.
     uint32_t key_code;
     int repeat, down, no_chars, text_only;
     // A modifier key event: the keys down after it (bit n: code n), which the state of CoreGraphics is synchronised with.

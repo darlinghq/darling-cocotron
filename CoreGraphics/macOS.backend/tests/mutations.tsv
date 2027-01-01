@@ -36,12 +36,12 @@ present-too-big	CGSMacOSPresent.c	> UINT32_MAX)	> (uint64_t) UINT32_MAX * 2)
 present-no-owner	CGSMacOSPresent.c	if (now->owner == NULL)	if (0)
 present-first-full	CGSMacOSPresent.c	int replaced = !last->presented ||	int replaced = 0 ||
 present-replaced-scale	CGSMacOSPresent.c	 || last->scale_pct != now->scale_pct;	;
-present-replaced-owner	CGSMacOSPresent.c	last->owner != now->owner ||	
-present-replaced-stride	CGSMacOSPresent.c	 || last->row_bytes != now->row_bytes	
+present-replaced-owner	CGSMacOSPresent.c	last->owner != now->owner ||	<empty>
+present-replaced-stride	CGSMacOSPresent.c	 || last->row_bytes != now->row_bytes	<empty>
 present-empty-call	CGSMacOSPresent.c	plan->call = 0;	plan->call = 1;
 present-one-rect	CGSMacOSPresent.c	plan->n_rects = 1;\n    plan->rect = damage;	plan->n_rects = 0;
 present-list-17	CGSMacOSPresent.c	count > DH_MAX_RECTS	count > DH_MAX_RECTS + 1
-present-list-null	CGSMacOSPresent.c	 || rects == NULL	
+present-list-null	CGSMacOSPresent.c	 || rects == NULL	<empty>
 present-classify-gone	CGSMacOSPresent.c	case DH_E_PROVIDER_GONE:\n	case DH_E_PROVIDER_GONE + 100:\n
 present-classify-timeout	CGSMacOSPresent.c	case DH_E_TIMEOUT:\n        return CGS_STATUS_TIMEOUT;	case DH_E_TIMEOUT:\n        return CGS_STATUS_OTHER;
 present-retry-delays	CGSMacOSPresent.c	{50, 100, 200, 400, 800}	{50, 100, 200, 400, 400}
@@ -131,11 +131,11 @@ input-scroll-axes	CGSMacOSEvent.c	out->scroll_dx = dx;	out->scroll_dx = dy;
 input-scroll-zero	CGSMacOSEvent.c	if (dx == 0 && dy == 0)\n            break; // the host never sends it	if (0)\n            break;
 input-scroll-pos	CGSMacOSEvent.c	cgs_host_to_global(ev->x, ev->y, win->scale_pct, win->frame, win->main_max_y, &x, &y);\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;	x = y = 0;\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;
 input-up-recall	CGSMacOSEvent.c	            recall_chars(win, ev->code, out);\n	\n
-input-up-no-chars	CGSMacOSEvent.c	    a->no_chars = m->no_chars;\n	
-input-up-unmod	CGSMacOSEvent.c	    a->unmod_len = m->unmod_len;\n	
-input-remember-unmod	CGSMacOSEvent.c	    memcpy(m->unmod, a->unmod, sizeof m->unmod);\n	
+input-up-no-chars	CGSMacOSEvent.c	    a->no_chars = m->no_chars;\n	<empty>
+input-up-unmod	CGSMacOSEvent.c	    a->unmod_len = m->unmod_len;\n	<empty>
+input-remember-unmod	CGSMacOSEvent.c	    memcpy(m->unmod, a->unmod, sizeof m->unmod);\n	<empty>
 input-remember-code	CGSMacOSEvent.c	cgs_keymem *m = &win->keymem[code];\n    memcpy(m->chars, a->chars	cgs_keymem *m = &win->keymem[code ^ 1];\n    memcpy(m->chars, a->chars
-input-release-recall	CGSMacOSEvent.c	        recall_chars(win, code, &out[n]);\n	
+input-release-recall	CGSMacOSEvent.c	        recall_chars(win, code, &out[n]);\n	<empty>
 nochars-getter	CGEvent.m	if (e->_unicodeDerived && e->_unicodeLength == 0)	if (0)
 nochars-flag	CGEvent.m	e->_unicodeDerived = YES;\n}\n\nCGEventRef CGEventCreateMouseEvent	}\n\nCGEventRef CGEventCreateMouseEvent
 nochars-public-zero	CGEventObjC.m	_unicodeDerived = NO;\n}	_unicodeDerived = stringLength == 0;\n}
@@ -146,3 +146,4 @@ input-nul-ctrl	CGSMacOSEvent.c	out->chars_len == 0 && (ev->mods & DH_MOD_CTRL) &
 input-ctrl-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x1F || ev->y == 0x7F)
 input-del-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x20)
 input-up-unheld	CGSMacOSEvent.c	if (!down && !is_held(win, ev->code))	if (0)
+input-ctrl-unmod-x	CGSMacOSEvent.c	if (ev->x == 0 && ev->y != 0 &&	if (ev->y != 0 &&
