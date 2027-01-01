@@ -3467,6 +3467,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) arrangeInFront: sender {
+    if ([[NSScreen screens] count] == 0)
+        return;
 #define CASCADE_DELTA 20 // ? isn't there a call for this?
     NSMutableArray *visibleWindows = [NSMutableArray new];
     NSRect rect = [[[NSScreen screens] objectAtIndex: 0] frame], winRect;

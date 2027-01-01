@@ -1511,6 +1511,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
         NS_EXTRA(NSTextView, self)->_insertionPointTimer = nil;
 
+        // Zero without a display: a repeating timer of no interval never lets the run loop sleep.
+        if (interval <= 0)
+            return;
+
         NS_EXTRA(NSTextView, self)->_insertionPointTimer =
                 [[NSTimer scheduledTimerWithTimeInterval: interval
                                                   target: self

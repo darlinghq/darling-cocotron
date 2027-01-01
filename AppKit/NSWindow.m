@@ -696,10 +696,20 @@ static void updateWindowDelegateNotifications(NSWindow *window, id oldDelegate, 
     NSDelegateNotificationsAdd(newDelegate, window, notes);
 }
 
+// The window system's border, none without a display (a message to nil would give a zero rectangle).
+static NSRect insetForNativeBorder(NSRect rect, NSUInteger styleMask) {
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display insetRect: rect forNativeWindowBorderWithStyle: styleMask] : rect;
+}
+
+static NSRect outsetForNativeBorder(NSRect rect, NSUInteger styleMask) {
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display outsetRect: rect forNativeWindowBorderWithStyle: styleMask] : rect;
+}
+
 // -contentRectForFrameRect:, without sending it to a subclass.
 static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
-    NSRect result = [[NSDisplay currentDisplay] insetRect: frameRect
-                           forNativeWindowBorderWithStyle: NS_EXTRA(NSWindow, window)->_styleMask];
+    NSRect result = insetForNativeBorder(frameRect, NS_EXTRA(NSWindow, window)->_styleMask);
 
     if ([window hasMainMenu]) {
         result.size.height -= [NSMainMenuView menuHeight];
@@ -1046,8 +1056,7 @@ static BOOL menuStripMainTouched;
 + (NSRect) frameRectForContentRect: (NSRect) contentRect
                          styleMask: (NSWindowStyleMask) styleMask
 {
-    NSRect result = [[NSDisplay currentDisplay] outsetRect: contentRect
-                            forNativeWindowBorderWithStyle: styleMask];
+    NSRect result = outsetForNativeBorder(contentRect, styleMask);
 
     if ([self _reservesMenuStripForStyleMask: styleMask])
         result.size.height += [NSMainMenuView menuHeight];
@@ -1058,8 +1067,7 @@ static BOOL menuStripMainTouched;
 + (NSRect) contentRectForFrameRect: (NSRect) frameRect
                          styleMask: (NSWindowStyleMask) styleMask
 {
-    NSRect result = [[NSDisplay currentDisplay] insetRect: frameRect
-                           forNativeWindowBorderWithStyle: styleMask];
+    NSRect result = insetForNativeBorder(frameRect, styleMask);
 
     if ([self _reservesMenuStripForStyleMask: styleMask])
         result.size.height -= [NSMainMenuView menuHeight];
@@ -1940,7 +1948,9 @@ static void observeThreads(void) {
 }
 
 - (void) _makeSureIsOnAScreen {
-    if (!NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen || ![self isVisible] || [self isMiniaturized]) {
+    // Without screens there is nowhere to move the window to.
+    if (!NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen || ![self isVisible] || [self isMiniaturized] ||
+        [[NSScreen screens] count] == 0) {
         return;
     }
 
@@ -2955,7 +2965,8 @@ static void observeThreads(void) {
 - (NSInteger) windowNumber {
     // A deferred window has no window device, and so no number, until it is
     // first ordered in; asking for the number must not create the device.
-    if (NS_EXTRA(NSWindow, self)->_isDeferred && _platformWindow == nil)
+    // A shown window without a display has no device either, and number 0.
+    if (NS_EXTRA(NSWindow, self)->_isDeferred && _platformWindow == nil && !NS_EXTRA(NSWindow, self)->_isVisible)
         return -1;
     return [[self _platformWindow] windowNumber];
 }
@@ -3402,8 +3413,7 @@ static void observeThreads(void) {
     // hasMainMenu is an instance method so we can't just use the class method
     //  frameRectForContentRect:styleMask:
 
-    NSRect result = [[NSDisplay currentDisplay] outsetRect: contentRect
-                            forNativeWindowBorderWithStyle: [self styleMask]];
+    NSRect result = outsetForNativeBorder(contentRect, [self styleMask]);
 
     if ([self hasMainMenu]) {
         result.size.height += [NSMainMenuView menuHeight];

@@ -42,6 +42,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSMenuView *) viewAtSelectedIndexPositionOnScreen: (NSScreen *) screen;
 
 - (NSMenuItem *) trackForEvent: (NSEvent *) event;
-- (NSMenuItem *) _trackForEvent: (NSEvent *) event session: (_NSMenuTrackingSession *) session;
+- (NSMenuItem *) _trackForEvent: (NSEvent *) event
+                        session: (_NSMenuTrackingSession *) session
+                    contextView: (NSView *) contextView
+                          event: (NSEvent *) contextEvent;
 
 @end
