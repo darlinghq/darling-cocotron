@@ -698,6 +698,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     [self setStyleMaskInternal: mask force: NO];
 
     _styleMask = mask;
+    [self updateMouseWhereDrawn];
 }
 
 // Whether what is behind the window can show through it: a window that is not
@@ -850,6 +851,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // the window below. Only a change needs a request.
     if (_window != 0)
         [_cgsWindow setToplevelIgnoresMouseEvents: [_delegate ignoresMouseEvents] || _invisibleWithoutCompositor];
+    [self updateMouseWhereDrawn];
 
     // An alpha value set before the window had its X window (or its delegate) is applied now.
     if (_window != 0 && _delegate != nil && [_delegate alphaValue] != _appliedAlpha)
@@ -1077,6 +1079,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 - (void) setOpaque: (BOOL) value {
     _isOpaque = value;
     [self updateOpaqueRegion];
+    [self updateMouseWhereDrawn];
 }
 
 - (void) sheetOrderFrontFromFrame: (NSRect) frame
@@ -1574,6 +1577,64 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
 
 - (void) subWindowsDidChange {
     [(CGSWindowX11 *) _cgsWindow childWindowsDidChange];
+    if (!_mouseWhereDrawn)
+        return;
+    if ([NSThread isMainThread])
+        [self updateDrawnRects];
+    else
+        [self performSelectorOnMainThread: @selector(updateDrawnRects) withObject: nil waitUntilDone: NO];
+}
+
+// A titled window takes the mouse everywhere: the window manager's frame around it does, too. This is decided on the main
+// thread, so that what counts is the last call when another thread changes the window. That thread asks for it once, however
+// many calls there are until the main thread comes to it.
+- (void) updateMouseWhereDrawn {
+    if (![NSThread isMainThread]) {
+        if (!__atomic_exchange_n(&_mouseCallPending, 1, __ATOMIC_ACQ_REL))
+            [self performSelectorOnMainThread: @selector(mouseCallOfOtherThread)
+                                   withObject: nil
+                                waitUntilDone: NO
+                                        modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        return;
+    }
+    if (_window == 0 || _delegate == nil)
+        return;
+    BOOL whereDrawn = [_delegate _takesMouseWhereDrawn] && !(_styleMask & NSWindowStyleMaskTitled);
+    if (whereDrawn == _mouseWhereDrawn)
+        return;
+    _mouseWhereDrawn = whereDrawn;
+    [_cgsWindow setToplevelTakesMouseWhereDrawn: whereDrawn];
+    if (whereDrawn)
+        [self askForDrawnRects];
+}
+
+// The subwindows tell what they draw with their next frame, and count as a whole until then.
+- (void) askForDrawnRects {
+    [self updateDrawnRects];
+    for (id subwindow in [self orderedSubWindows])
+        [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowBackdropDidChangeNotification object: subwindow];
+}
+
+- (void) mouseCallOfOtherThread {
+    __atomic_exchange_n(&_mouseCallPending, 0, __ATOMIC_ACQ_REL); // before the state is read: a later call asks again
+    [self updateMouseWhereDrawn];
+    // A frame that was drawn while the window was opaque in between told nothing.
+    if (_mouseWhereDrawn)
+        [self askForDrawnRects];
+}
+
+- (BOOL) takesMouseWhereDrawn {
+    return _mouseWhereDrawn;
+}
+
+- (void) updateDrawnRects {
+    if (!_mouseWhereDrawn || _window == 0)
+        return;
+    NSMutableData *rects = [NSMutableData data];
+    for (id subwindow in [self orderedSubWindows])
+        if ([subwindow isKindOfClass: [X11SubWindow class]])
+            [(X11SubWindow *) subwindow appendDrawnRectsTo: rects];
+    [_cgsWindow setToplevelDrawnRects: (const CGSDrawnRect *) [rects bytes] count: [rects length] / sizeof(CGSDrawnRect)];
 }
 
 - (void) forgetSubWindow: (id) subwindow {
