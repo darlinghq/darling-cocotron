@@ -23,12 +23,22 @@ static NSMutableArray *calls;    // what AppKit was told, in order: "A+" is the 
 
 @interface FakeApp : NSObject {
 @public
-    id keyWindow;
+    id keyWindow, modalWindow;
 }
 - (id) keyWindow;
+- (id) modalWindow;
+- (BOOL) _isModalWindowOrItsSheet: (id) window;
 @end
 @implementation FakeApp
 - (id) keyWindow { return keyWindow; }
+- (id) modalWindow { return modalWindow; }
+// As NSApplication.m: the modal window and the sheets that hang from it.
+- (BOOL) _isModalWindowOrItsSheet: (id) window {
+    for (id c = modalWindow; c != nil; c = [c attachedSheet])
+        if (c == window)
+            return YES;
+    return NO;
+}
 @end
 static FakeApp *NSApp;
 
@@ -36,10 +46,13 @@ static FakeApp *NSApp;
 @public
     NSString *name;
     NSInteger number;
-    BOOL visible;
+    BOOL visible, worksWhenModal;
+    FakeNSWindow *sheet;
     MacOSWindow *platform;
 }
 - (BOOL) isVisible;
+- (BOOL) worksWhenModal;
+- (id) attachedSheet;
 - (NSInteger) windowNumber;
 - (NSPoint) mouseLocationOutsideOfEventStream;
 - (id) _platformWindow;
@@ -48,6 +61,7 @@ static FakeApp *NSApp;
 @interface MacOSWindow : NSObject {
 @public
     FakeNSWindow *_delegate;
+    id _display;
     BOOL _invalidated, _keyFocus, _focusReportPending, _focusReported;
 }
 - (NSInteger) windowNumber;
@@ -55,10 +69,13 @@ static FakeApp *NSApp;
 - (void) reportFocus;
 - (BOOL) applyPendingFocusGain;
 - (NSWindow *) keyEventWindow;
+- (BOOL) blockedByModalSession;
 @end
 
 @implementation FakeNSWindow
 - (BOOL) isVisible { return visible; }
+- (BOOL) worksWhenModal { return worksWhenModal; }
+- (id) attachedSheet { return sheet; }
 - (NSInteger) windowNumber { return number; }
 - (NSPoint) mouseLocationOutsideOfEventStream { return NSMakePoint(number, 0); }
 - (id) _platformWindow { return platform; }
@@ -67,9 +84,8 @@ static FakeApp *NSApp;
     NSApp->keyWindow = self;
 }
 - (void) platformWindowDeactivated: (id) w checkForAppDeactivation: (BOOL) c {
+    // The window stays key, as the real -platformWindowDeactivated:checkForAppDeactivation: leaves it (NSWindow.m).
     [calls addObject: [name stringByAppendingString: @"-"]];
-    if (NSApp->keyWindow == self)
-        NSApp->keyWindow = nil;
 }
 @end
 
@@ -95,7 +111,9 @@ static FakeApp *NSApp;
 @interface MacOSDisplay : FakeDisplay {
 @public
     CFMutableArrayRef _windows;
+    MacOSWindow *_hostKeyWindow, *_programKeyWindow;
 }
+- (void) hostMadeKey: (MacOSWindow *) window;
 @end
 @implementation MacOSDisplay
 #include "keys.inc"
@@ -113,6 +131,7 @@ static MacOSWindow *makeWindow(NSString *name, NSInteger number) {
     n->visible = YES;
     MacOSWindow *w = [MacOSWindow new];
     w->_delegate = n;
+    w->_display = display;
     n->platform = w;
     CFArrayAppendValue(display->_windows, w);
     return w;
@@ -141,6 +160,8 @@ static void reset(void) {
     [deferred removeAllObjects];
     [calls removeAllObjects];
     NSApp->keyWindow = nil;
+    NSApp->modalWindow = nil;
+    display->_hostKeyWindow = display->_programKeyWindow = nil;
     CFArrayRemoveAllValues(display->_windows);
 }
 
@@ -170,7 +191,7 @@ int main(void) {
     CHECK([joined() isEqual: @"A+"]); // a burst that ends where it started says nothing
     [a hostChangedFocus: NO];
     runDeferred();
-    CHECK([joined() isEqual: @"A+ A-"] && NSApp->keyWindow == nil);
+    CHECK([joined() isEqual: @"A+ A-"] && NSApp->keyWindow == a->_delegate); // still key, as in AppKit
 
     // A window that is not shown is not made key (FOCUS 1 and then the program's orderOut:).
     reset();
@@ -217,34 +238,108 @@ int main(void) {
     CHECK(keyFor(11) == 11);
     CHECK(keyFor(22) == 22);
 
-    // A key window that the program chose is not the host's focus: it keeps the keys.
-    reset();
-    a = makeWindow(@"A", 11);
-    b = makeWindow(@"B", 22);
-    NSApp->keyWindow = b->_delegate; // made key by the program: the host's focus was never reported for it
-    CHECK(keyFor(11) == 22);
-    [a hostChangedFocus: YES];
-    CHECK(keyFor(11) == 11); // a host focus report that is on its way wins over it
-    // And a window of the host's focus that is key keeps them too.
-    CHECK(keyFor(22) == 22);
-
-    // A key that names no window, or one that is gone or unknown, goes to the key window.
+    // A key window that the program chose (a report of the host's focus never made it key) keeps the keys.
     reset();
     a = makeWindow(@"A", 11);
     b = makeWindow(@"B", 22);
     NSApp->keyWindow = b->_delegate;
-    b->_focusReported = YES; // the host's focus is there, so that only the window that is named decides
-    CHECK(keyFor(0) == 22 && lastLoc.x == -1); // the display's own answer
-
-    CHECK(keyFor(99) == 22);
-    a->_invalidated = YES;
     CHECK(keyFor(11) == 22);
-    // No key window at all: nobody gets it.
+    CHECK(keyFor(22) == 22);
+    // ... until a report of the host's focus makes a window key: then the named window wins.
+    [a hostChangedFocus: YES];
+    CHECK(keyFor(11) == 11);
+    CHECK(keyFor(22) == 22);
+    // The mark does not outlive the window: one that is hidden, or stops being key, is not the program's choice any more.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    NSApp->keyWindow = b->_delegate;
+    CHECK(keyFor(11) == 22);
+    b->_delegate->visible = NO;
+    CHECK(keyFor(11) == 11);
+    b->_delegate->visible = YES;
+    CHECK(keyFor(11) == 22); // marked again: it is key, not reported, and shown
     NSApp->keyWindow = nil;
-    b->_invalidated = YES;
-    CHECK(keyFor(22) == 0);
-    a->_invalidated = NO;
-    a->_focusReported = YES;
-    CHECK(keyFor(11) == 0);
+    CHECK(keyFor(11) == 11);
+    NSApp->keyWindow = b->_delegate;
+    CHECK(keyFor(11) == 22);
+    NSApp->keyWindow = nil;
+    [display windowDestroyed: b]; // and a window that is gone
+    NSApp->keyWindow = a->_delegate;
+    CHECK(keyFor(11) == 11);
+
+    // The window that the host reported stays key at its loss and is not the program's choice: the keys of a window that
+    // got the focus and lost it again in one drain are that window's, with the old key window left over, or with none.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    [a hostChangedFocus: YES];
+    runDeferred();
+    [a hostChangedFocus: NO];
+    runDeferred(); // the host's focus is in another application; A is still key
+    CHECK(NSApp->keyWindow == a->_delegate);
+    [b hostChangedFocus: YES];
+    CHECK(keyFor(22) == 22); // the key named B
+    [b hostChangedFocus: NO];
+    CHECK(keyFor(22) == 22); // typed in B, whose loss is pending
+    NSApp->keyWindow = nil;
+    CHECK(keyFor(22) == 22); // and with no key window at all
+
+    // A window that is hidden gets no keys: a second Return for a panel that the first one closed goes to the key window.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    [a hostChangedFocus: YES];
+    runDeferred();
+    b->_delegate->visible = NO;
+    CHECK(keyFor(22) == 11);
+    // A window that is gone, unknown or named 0: the key window.
+    CHECK(keyFor(0) == 11 && lastLoc.x == -1);
+    CHECK(keyFor(99) == 11);
+    a->_invalidated = YES;
+    CHECK(keyFor(11) == 11 && lastLoc.x == -1); // the display's own answer, which is A's number here
+
+    // A modal session: the keys of a window it blocks go to the modal window, and a blocked window is not made key.
+    reset();
+    a = makeWindow(@"A", 11);
+    MacOSWindow *panel = makeWindow(@"P", 33);
+    [a hostChangedFocus: YES];
+    runDeferred();
+    NSApp->modalWindow = panel->_delegate;
+    [a hostChangedFocus: NO];
+    [panel hostChangedFocus: YES];
+    CHECK(keyFor(11) == 33); // typed ahead in A, and the panel got the focus
+    CHECK(keyFor(33) == 33);
+    runDeferred();
+    CHECK(NSApp->keyWindow == panel->_delegate);
+    [calls removeAllObjects];
+    [a hostChangedFocus: YES]; // a click on A while the panel is modal
+    runDeferred();
+    CHECK(![joined() containsString: @"A+"] && NSApp->keyWindow == panel->_delegate && !a->_focusReported);
+    CHECK(keyFor(11) == 33);
+    // A window that works when modal, and a sheet of the modal window, are not blocked.
+    MacOSWindow *tools = makeWindow(@"T", 44);
+    tools->_delegate->worksWhenModal = YES;
+    CHECK(keyFor(44) == 44);
+    MacOSWindow *msheet = makeWindow(@"S", 55);
+    panel->_delegate->sheet = msheet->_delegate;
+    CHECK(keyFor(33) == 55 && keyFor(11) == 55 && keyFor(55) == 55);
+    panel->_delegate->sheet = nil;
+    NSApp->modalWindow = nil;
+    CHECK(keyFor(11) == 11);
+
+    // A window with a sheet: the keys are the sheet's, whichever of the two the host sent them to; the report of a gain
+    // in the parent is not what decides.
+    reset();
+    a = makeWindow(@"A", 11);
+    MacOSWindow *sh = makeWindow(@"S", 66);
+    a->_delegate->sheet = sh->_delegate;
+    [sh hostChangedFocus: YES];
+    runDeferred();
+    [sh hostChangedFocus: NO];
+    [a hostChangedFocus: YES];
+    CHECK(keyFor(11) == 66 && keyFor(66) == 66);
+    sh->_delegate->visible = NO;
+    CHECK(keyFor(11) == 11); // a sheet that is not shown is no target: the key window (here A's activation made it A)
     return bad;
 }

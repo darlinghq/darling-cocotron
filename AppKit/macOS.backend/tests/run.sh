@@ -28,8 +28,8 @@ for t in $tests; do
         awk '/^#pragma mark - Order/{on=1} /^\/\/ Interface v1 has no request/{on=0} on' "$SRC/MacOSWindow.m" > "$out/order.inc"
         [ -s "$out/order.inc" ] || { echo "ERROR (no Order section) $t"; status=1; continue; }
         awk '/^\/\/ The host.s keyboard focus reaches/{on=1} /^\/\/ A new scale is acted on/{on=0} on' "$SRC/MacOSWindowEvents.m" > "$out/focus.inc"
-        awk '/^#pragma mark - Keys/{on=1} /^#pragma mark - Clipboard/{on=0} on' "$SRC/MacOSDisplay.m" > "$out/keys.inc"
-        clang ${SAN:+-fsanitize=$SAN} -fno-objc-arc -Wall -Werror -Wno-unused-parameter -Wno-objc-method-access -I"$SRC" -I"$out" -o "$out/$t" "$here/$t.m" "$SRC/MacOSGeometry.c" \
+        awk '/^- \(void\) windowDestroyed:/{on=1} /^\/\/ The windows are numbered/{on=0} /^#pragma mark - Keys/{on=1} /^#pragma mark - Clipboard/{on=0} on' "$SRC/MacOSDisplay.m" > "$out/keys.inc"
+        clang ${SAN:+-fsanitize=$SAN} -fno-objc-arc -Wall -Werror -Wno-unused-parameter -Wno-objc-method-access -Wno-incomplete-implementation -I"$SRC" -I"$out" -o "$out/$t" "$here/$t.m" "$SRC/MacOSGeometry.c" \
             -framework Foundation || { echo "ERROR (build) $t"; status=1; continue; }
         (ulimit -t 60 2>/dev/null; "$out/$t")
         rc=$?

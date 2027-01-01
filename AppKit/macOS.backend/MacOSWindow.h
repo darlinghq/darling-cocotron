@@ -62,6 +62,7 @@
 - (void) toplevelEvent: (const CGSToplevelEvent *) event;
 - (void) reportFocus;
 - (BOOL) applyPendingFocusGain;
+- (BOOL) blockedByModalSession;
 // The NSWindow, for the display.
 - (NSWindow *) keyEventWindow;
 @end
