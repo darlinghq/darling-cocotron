@@ -97,6 +97,19 @@
     _programKeyWindow = nil;
 }
 
+- (void) hostActivated: (NSWindow *) window keyBefore: (NSWindow *) before {
+    NSWindow *key = [NSApp keyWindow];
+    if (key == window || key == before) {
+        [self hostFocusSettled];
+        return;
+    }
+    // A third window became key while the report ran (the program's windowDidBecomeKey): the host's focus found the window
+    // that was key before, and the third one keeps the mark.
+    id beforePlatform = [before _platformWindow];
+    _hostKeyWindow = [beforePlatform isKindOfClass: [MacOSWindow class]] ? beforePlatform : nil;
+    _programKeyWindow = nil;
+}
+
 // Whether the program made a window key: it is the key window, it is not the one that was key when the host's focus arrived (a
 // sheet, a modal session or a hidden window can leave that one key, so "the host did not make it key" is not enough), and it is
 // still shown. The mark is kept until the host's focus arrives again, or the window stops being key, closes or is hidden.
@@ -116,7 +129,8 @@
 // type in: where that is a modal session or a sheet the keys go to the modal window or the sheet (-[MacOSWindow
 // keyEventWindow]). A key for a window that is hidden or gone goes to the key window, as the display of AppKit does: the
 // key is not dropped, as text typed ahead would be lost, but it can reach a default button there (a second Return for a panel the
-// first one closed). That is the rule, and a known limit.
+// first one closed). That is the rule, and a known limit. The other accepted cost: a window that AppKit passed the key to (a window
+// closed, a modal session ended) counts as the program's choice until the next report of the host's focus.
 - (BOOL) windowNumber: (NSInteger *) windowNumber location: (NSPoint *) location forKeyEvent: (CGEventRef) event {
     NSInteger number = (NSInteger) CGEventGetIntegerValueField(event, kCGSTouchWindowNumber);
     MacOSWindow *named = nil;

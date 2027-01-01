@@ -42,4 +42,7 @@
 - (void) windowDestroyed: (MacOSWindow *) window;
 // The host's focus arrived at a window, or its report was made: the window that is key now is the one the host's focus found.
 - (void) hostFocusSettled;
+// The report of a gain made window key (it ran the program's code): what is key now is what the host's focus found if it is this
+// window or the key window from before, and a third window is the program's choice.
+- (void) hostActivated: (NSWindow *) window keyBefore: (NSWindow *) before;
 @end
