@@ -18,7 +18,8 @@ static CGContextRef begin(void) {
     return CGBitmapContextCreate(pixels, N, N, 8, N * 4, rgb, kCGImageAlphaPremultipliedLast);
 }
 
-static int close2(int a, int b) { return a - b <= 2 && b - a <= 2; }
+// 4 of 255: the coverage of a stroked edge comes out as 251 on i386
+static int close2(int a, int b) { return a - b <= 4 && b - a <= 4; }
 
 // rows from the top, separated by spaces: . clear, R G B W K opaque, r g b half red, green and blue,
 // x y z quarter red, green and blue

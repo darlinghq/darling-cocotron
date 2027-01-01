@@ -145,7 +145,9 @@ int main(void) {
         CHECK(dividerAt(delegate, 1) - dividerAt(delegate, 0) < 68); // two buttons and their spacing
         CHECK(startsAt(delegate.buttons[@"second"], dividerAt(delegate, 0)));
         CHECK(maxX(delegate.buttons[@"second"]) <= minX(delegate.buttons[@"third"]));
-        CHECK(maxX(delegate.buttons[@"third"]) <= minX(delegate.buttons[@"last"]));
+        // an item that does not fit is taken out of the window, and its frame is stale
+        CHECK(delegate.buttons[@"third"].window != window ||
+              maxX(delegate.buttons[@"third"]) <= minX(delegate.buttons[@"last"]));
         CHECK(delegate.buttons[@"last"].window == window && maxX(delegate.buttons[@"last"]) <= 600);
 
         // The first pane collapsed. The old layout aligned the second separator here too; only the last check, which
