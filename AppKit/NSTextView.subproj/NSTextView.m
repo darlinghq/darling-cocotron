@@ -5532,11 +5532,14 @@ enum {
 
 // A view that joins a layout manager takes the setting of the views already there; with none it keeps its own.
 - (void) _takeInspectorBarSetting {
+    // Not left to the caller's pool: the list holds this view, which can be released right after it is set up.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     NSArray *views = [self _textViewsSharingLayoutManager];
 
     if ([views count] > 1)
         NS_EXTRA(NSTextView, self)->_usesInspectorBar = NS_EXTRA(NSTextView, [views objectAtIndex: 1])->_usesInspectorBar;
     [self _updateInspectorBar];
+    [pool drain];
 }
 
 - (BOOL) usesInspectorBar {
