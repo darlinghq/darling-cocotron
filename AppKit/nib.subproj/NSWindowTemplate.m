@@ -352,6 +352,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [result setToolbar: _viewClass];
     }
 
+    // Before the frame name, as a saved frame is applied to the window as it will look.
+    [result setTitleVisibility: _titleVisibility];
+    [result setTitlebarAppearsTransparent: _titlebarAppearsTransparent];
+
     if ([_windowAutosave length] > 0)
         [result _setFrameAutosaveNameNoIO: _windowAutosave];
 
