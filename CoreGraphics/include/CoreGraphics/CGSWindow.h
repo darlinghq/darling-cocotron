@@ -550,6 +550,9 @@ typedef struct {
 // The size in points of the window's backing as the window system last committed it, zero before the first frame and after the
 // window was hidden: what the window system's manager has seen of the window's size.
 -(CGSize) presentedBackingLogicalSize;
+// NO while the window system has not answered since that size was committed: what it says of the window's size until then was
+// said before it saw the size.
+-(BOOL) presentedBackingSizeReachedWindowSystem;
 // The scale the window system prefers for the window (times 120), 0 until it said, or when it does not say; changes are
 // posted as kCGSToplevelEventPreferredScaleChanged.
 -(uint32_t) toplevelPreferredScale120;

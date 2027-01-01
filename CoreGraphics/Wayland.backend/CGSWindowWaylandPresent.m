@@ -41,6 +41,8 @@
 // rectangles) of every window: one thread can mark a frame while another one presents. Held for a few instructions, never
 // during a copy or a request.
 static pthread_mutex_t sMarksLock = PTHREAD_MUTEX_INITIALIZER;
+// _uiSizeSync. Another thread may present and the main thread hears the answers; held for a moment only.
+static pthread_mutex_t sSizeSyncLock = PTHREAD_MUTEX_INITIALIZER;
 
 static inline CGRect unionDirtyRect(CGRect existing, CGRect added) {
     return CGRectIsNull(existing) ? added : CGRectUnion(existing, added);
@@ -126,6 +128,13 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
 - (CGSize) presentedBackingLogicalSize {
     return _uiCommittedSize;
+}
+
+- (BOOL) presentedBackingSizeReachedWindowSystem {
+    pthread_mutex_lock(&sSizeSyncLock);
+    BOOL reached = _uiSizeSync == NULL;
+    pthread_mutex_unlock(&sSizeSyncLock);
+    return reached;
 }
 
 - (void) setPresentedBackingScale: (uint32_t) scale120 integerScale: (int32_t) integerScale logicalSize: (CGSize) logicalSize {
@@ -228,6 +237,9 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
         WL.wl_proxy_destroy(_uiFrameCallback);
         _uiFrameCallback = NULL;
     }
+    pthread_mutex_lock(&sSizeSyncLock);
+    [self forgetSizeSync];
+    pthread_mutex_unlock(&sSizeSyncLock);
     for (int i = 0; i < 2; i++)
         discardBuffer(_waylandConnection, &_uiBuffers[i]);
     _uiConfigureApplied = _uiConfigureUnapplied = NO;
@@ -608,6 +620,35 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
     [self presentBackingIfPossible];
 }
 
+// The compositor answers in order: a configure received before the answer to a sync was sent before the compositor saw
+// anything that follows the sync. The sync goes out before the commit, not after it, as a configure sent while the commit
+// is handled answers the new size.
+- (void) syncBeforeSizeCommit {
+    union wl_argument args[1] = {{.o = NULL}};
+    pthread_mutex_lock(&sSizeSyncLock);
+    [self forgetSizeSync];
+    _uiSizeSync = [_waylandConnection createObject: (struct wl_proxy *) _waylandConnection->_wlDisplay
+                                            opcode: WP_DISPLAY_SYNC
+                                         interface: &wl_callback_interface
+                                         arguments: args
+                                              kind: CGSWaylandObjectSizeSync
+                                            object: self];
+    pthread_mutex_unlock(&sSizeSyncLock);
+}
+
+- (void) forgetSizeSync {
+    if (_uiSizeSync != NULL)
+        WL.wl_proxy_destroy(_uiSizeSync);
+    _uiSizeSync = NULL;
+}
+
+- (void) sizeSyncDone: (struct wl_proxy *) sync {
+    pthread_mutex_lock(&sSizeSyncLock);
+    if (sync == _uiSizeSync)
+        [self forgetSizeSync];
+    pthread_mutex_unlock(&sSizeSyncLock);
+}
+
 #pragma mark - Presenting
 
 - (struct wl_proxy *) newFrameCallback {
@@ -780,6 +821,8 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
     }
 
     BOOL first = _uiCommittedSize.width < 1;
+    if (!CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(logicalWidth, logicalHeight)))
+        [self syncBeforeSizeCommit];
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
     if (_uiFrameCallback != NULL)
         WL.wl_proxy_destroy(_uiFrameCallback);

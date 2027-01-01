@@ -10,7 +10,9 @@
 // window cannot commit the new size): the answer to the size limits that go out with the second size, made before the
 // compositor has seen a buffer of it, makes the window 114 wide, and is not obeyed. Then the window is made 450 wide, which the
 // compositor does not show: it answers the buffer at once with a configure for 320x250, before the frame callback, and that
-// is obeyed, as the window must end the size the compositor shows. Usage: appkit-wayland-stale-configure; for
+// is obeyed, as the window must end the size the compositor shows. Last the window is made 330 wide and then 430: the answer to
+// the size limits that go out with the second size says 330, and is received when the window has committed the new size, which
+// the compositor had not seen when it sent it. It is not obeyed either. Usage: appkit-wayland-stale-configure; for
 // appkit-wayland-stale-configure.sh. Needs DARLING_APPKIT_BACKEND=wayland and WAYLAND_DISPLAY (SKIP otherwise). Prints FAIL
 // lines, then PASS or FAILED.
 #import <AppKit/AppKit.h>
@@ -77,6 +79,15 @@ int main(int argc, char **argv) {
         spin(1.0);
         expect((int) [window frame].size.width == 320 && (int) [window frame].size.height == 250,
                "a configure that answers the size the application chose, before the frame callback, is obeyed");
+        frame.size = NSMakeSize(330, 340);
+        [window setFrame: frame display: YES];
+        spin(0.5);
+        expect((int) [window frame].size.width == 330, "the window is 330 wide");
+        frame.size = NSMakeSize(430, 340);
+        [window setFrame: frame display: YES];
+        spin(0.5);
+        expect((int) [window frame].size.width == 430,
+               "a configure sent before the compositor saw the 430 wide buffer, and received after the commit, is not obeyed");
         [window close];
         printf(failures == 0 ? "PASS\n" : "FAILED\n");
     }

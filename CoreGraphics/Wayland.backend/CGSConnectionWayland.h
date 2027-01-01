@@ -99,6 +99,7 @@ typedef enum {
     CGSWaylandObjectForeignToplevelHandle,
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
+    CGSWaylandObjectSizeSync,        // the sync before the commit of a UI layer window's new size
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
     CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
     CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
