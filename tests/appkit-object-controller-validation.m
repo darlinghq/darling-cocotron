@@ -202,6 +202,7 @@ int main(void) {
         [tc setEditable: YES];
         expect([tc validateUserInterfaceItem: addItem] == YES,
                "NSTreeController validateUserInterfaceItem add: is YES");
+        [tc setAvoidsEmptySelection: NO];
         [tc setSelectionIndexPath: nil];
         expect([tc validateUserInterfaceItem: removeItem] == NO,
                "NSTreeController validateUserInterfaceItem remove: is NO without a selection");
