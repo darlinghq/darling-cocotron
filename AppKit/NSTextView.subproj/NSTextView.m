@@ -3434,12 +3434,14 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 - (void) setDrawsBackground: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_drawsBackground = flag;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     color = [color copy];
     [NS_EXTRA(NSTextView, self)->_backgroundColor release];
     NS_EXTRA(NSTextView, self)->_backgroundColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 // Whether the view resizes to fit its text is independent of whether its text

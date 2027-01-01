@@ -247,6 +247,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     color = [color copy];
     [_backgroundColor release];
     _backgroundColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setDocumentCursor: (NSCursor *) value {

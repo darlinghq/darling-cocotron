@@ -43,7 +43,6 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, floating, _floating, BOOL, isFloating
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, targetForDropOperation, _targetForDropOperation, BOOL, isTargetForDropOperation, setTargetForDropOperation:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, previousRowSelected, _previousRowSelected, BOOL, isPreviousRowSelected, setPreviousRowSelected:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSTableRowView, nextRowSelected, _nextRowSelected, BOOL, isNextRowSelected, setNextRowSelected:)
-NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSColor *, backgroundColor, setBackgroundColor:)
 
 - (instancetype) initWithFrame: (NSRect) frame {
     if ((self = [super initWithFrame: frame])) {
@@ -90,6 +89,30 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSCo
     [self setNeedsDisplay: YES];
     if ([[self superview] isKindOfClass: [NSTableView class]])
         [[self superview] setNeedsDisplayInRect: [self frame]];
+}
+
+// Written out to invalidate on a change, and atomic as the property is declared.
+- (NSColor *) backgroundColor {
+    NSColor *color;
+    @synchronized(self) {
+        color = [NS_EXTRA(NSTableRowView, self)->_backgroundColor retain];
+    }
+    return [color autorelease];
+}
+
+- (void) setBackgroundColor: (NSColor *) value {
+    NSColor *owned = [value copy];
+    NSColor *old;
+    BOOL changed;
+
+    @synchronized(self) {
+        old = NS_EXTRA(NSTableRowView, self)->_backgroundColor;
+        changed = !(old == owned || [old isEqual: owned]);
+        NS_EXTRA(NSTableRowView, self)->_backgroundColor = owned;
+    }
+    [old release];
+    if (changed)
+        [self _invalidateRowDisplay];
 }
 
 - (NSTableViewSelectionHighlightStyle) selectionHighlightStyle {
