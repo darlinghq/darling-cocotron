@@ -869,6 +869,9 @@ BOOL O2PDFScanInteger(const char *bytes, unsigned length, O2PDFInteger position,
     return O2PDFScanIntegerIn(bytes, length, position, lastPosition, value, nil);
 }
 
+// How many arrays and dictionaries may be open at once.
+#define O2PDF_NESTING_LIMIT 500
+
 static BOOL O2PDFParseObjectIn(const char *bytes, unsigned length,
                                O2PDFInteger position,
                                O2PDFInteger *lastPosition,
@@ -877,6 +880,8 @@ static BOOL O2PDFParseObjectIn(const char *bytes, unsigned length,
 {
     NSMutableArray *stack = nil;
     O2PDFObject *check;
+    // Arrays and dictionaries that are open.
+    int open = 0;
 
     debugTrace(bytes, length, position, @"O2PDFParseObject");
     while (YES) {
@@ -912,6 +917,9 @@ static BOOL O2PDFParseObjectIn(const char *bytes, unsigned length,
 
         case O2PDFObjectTypeMark_array_open:
         case O2PDFObjectTypeMark_dictionary_open:
+            // Limits the work per document.
+            if (++open > O2PDF_NESTING_LIMIT)
+                return debugError(bytes, length, position, @"nested too deeply");
             if (stack == nil)
                 stack = [NSMutableArray array];
             [stack addObject: check];
@@ -941,6 +949,7 @@ static BOOL O2PDFParseObjectIn(const char *bytes, unsigned length,
 
             [stack removeObjectsInRange: remove];
             [stack addObject: array];
+            open--;
 
             if ([stack count] == 1) {
                 *objectp = (O2PDFObject *) array;
@@ -964,6 +973,7 @@ static BOOL O2PDFParseObjectIn(const char *bytes, unsigned length,
                     } else {
                         [stack removeLastObject];
                         [stack addObject: dictionary];
+                        open--;
                         break;
                     }
                 }

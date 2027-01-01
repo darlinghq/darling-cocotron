@@ -69,10 +69,17 @@ static int O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger pos
 - (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation;
 - (void) addEntry: (O2PDFxrefEntry *) entry;
 - (BOOL) takeScannedBytes: (O2PDFInteger) count;
+- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
 @end
+static long scanned;
+
 @implementation O2PDFxref
 - (id) objectAtNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation { return [O2PDFStream alloc]; }
-- (BOOL) takeScannedBytes: (O2PDFInteger) count { return YES; }
+- (BOOL) takeScannedBytes: (O2PDFInteger) count {
+    scanned += count;
+    return YES;
+}
+- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number {}
 #include "xref.inc"
 @end
 
@@ -116,6 +123,7 @@ int main(void) {
         found += object != nil && object->position == FIRST + i;
     }
     check("objects found", found == HELD, found, HELD);
+    check("header counted", scanned == 2 * HELD, scanned, 2 * HELD);
     check("work limit 1", integerReads <= 2 * HELD, integerReads, 2 * HELD);
     check("absent object", [xref objectNumber: 99 inObjectStream: 7] == nil, 0, 0);
 

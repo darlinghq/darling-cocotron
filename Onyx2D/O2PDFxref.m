@@ -34,7 +34,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // far more than the text of a document of some hundred MiB.
 #define O2PDF_STRING_LIMIT (256 * 1024 * 1024)
 // And the bytes of the file and of its object streams that are scanned: this
-// many times the length of the file, which is taken to be 256 KiB at least.
+// many times the length of the file, which is taken to be 256 KiB at least, and
+// this many times the decoded length of each object stream.
 #define O2PDF_SCAN_FACTOR 4
 #define O2PDF_SCAN_FLOOR (256 * 1024)
 // How deep reading one object may lead into others.
@@ -63,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _objectStreams = O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
     _objectStreamOffsets =
             O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
+    _countedStreams = O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
     return self;
 }
 
@@ -76,6 +78,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_trailer release];
     NSFreeMapTable(_objectStreams);
     NSFreeMapTable(_objectStreamOffsets);
+    NSFreeMapTable(_countedStreams);
     [_security release];
     [_replacedObjects release];
     [super dealloc];
@@ -112,6 +115,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
     owner->_scanBytesLeft -= count;
     return YES;
+}
+
+// An object stream is usually much shorter in the file than decoded, so its
+// decoded length raises the limit on scanning. Only once for each stream: only
+// the part of it that was not counted before.
+- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number {
+    O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
+    O2PDFInteger counted = (O2PDFInteger) NSMapGet(owner->_countedStreams, (void *) number);
+
+    if (owner->_scanBytesLeft < 0 || length <= counted)
+        return;
+    NSMapInsert(owner->_countedStreams, (void *) number, (void *) length);
+    length -= counted;
+    if (length > (NSIntegerMax - owner->_scanBytesLeft) / O2PDF_SCAN_FACTOR)
+        owner->_scanBytesLeft = NSIntegerMax;
+    else
+        owner->_scanBytesLeft += length * O2PDF_SCAN_FACTOR;
 }
 
 - (BOOL) isByReference {
@@ -166,27 +186,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             if (owner->_depth >= O2PDF_DEPTH_LIMIT)
                 return [O2PDFObject_const pdfObjectWithNull];
             owner->_depth++;
+            @try {
 
-            // What is found if reading the object leads back to it.
-            NSMapInsert(_entryToObject, lookup, [O2PDFObject_const pdfObjectWithNull]);
+                // What is found if reading the object leads back to it.
+                NSMapInsert(_entryToObject, lookup, [O2PDFObject_const pdfObjectWithNull]);
 
-            if ([lookup objectStream] >= 0)
-                result = [self objectNumber: number
-                             inObjectStream: [lookup objectStream]];
-            else if (!O2PDFParseIndirectObject(_data, [lookup position], &result,
-                                               number, generation, self))
-                result = nil;
-            else if (_security != nil && number != _encryptObjectNumber)
-                // What an object stream holds is decrypted with the stream, so only objects of the file are.
-                [result decryptWithSecurity: _security objectNumber: number generation: generation];
-            // An object that only refers to another one stands for that one.
-            if ([result objectTypeNoParsing] == O2PDFObjectType_R)
-                result = [result realObject];
-            if (result == nil)
-                result = [O2PDFObject_const pdfObjectWithNull];
+                if ([lookup objectStream] >= 0)
+                    result = [self objectNumber: number
+                                 inObjectStream: [lookup objectStream]];
+                else if (!O2PDFParseIndirectObject(_data, [lookup position], &result,
+                                                   number, generation, self))
+                    result = nil;
+                else if (_security != nil && number != _encryptObjectNumber)
+                    // What an object stream holds is decrypted with the stream, so only objects of the file are.
+                    [result decryptWithSecurity: _security objectNumber: number generation: generation];
+                // An object that only refers to another one stands for that one.
+                if ([result objectTypeNoParsing] == O2PDFObjectType_R)
+                    result = [result realObject];
+                if (result == nil)
+                    result = [O2PDFObject_const pdfObjectWithNull];
 
-            NSMapInsert(_entryToObject, lookup, result);
-            owner->_depth--;
+                NSMapInsert(_entryToObject, lookup, result);
+            } @finally {
+                owner->_depth--;
+            }
         }
 
         return result;
@@ -209,20 +232,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (_readingObjectStream)
         return nil;
     _readingObjectStream = YES;
-    if ([[self objectAtNumber: streamNumber generation: 0]
-                checkForType: kO2PDFObjectTypeStream
-                       value: &stream] &&
-        [[stream dictionary] getIntegerForKey: "N" value: &count] &&
-        [[stream dictionary] getIntegerForKey: "First" value: &first]) {
-        decoded = NSMapGet(_objectStreams, (void *) streamNumber);
-        if (decoded == nil) {
-            // Limits the work per document.
-            if ((decoded = [stream data]) == nil)
-                decoded = [NSData data];
-            NSMapInsert(_objectStreams, (void *) streamNumber, decoded);
+    @try {
+        if ([[self objectAtNumber: streamNumber generation: 0]
+                    checkForType: kO2PDFObjectTypeStream
+                           value: &stream] &&
+            [[stream dictionary] getIntegerForKey: "N" value: &count] &&
+            [[stream dictionary] getIntegerForKey: "First" value: &first]) {
+            decoded = NSMapGet(_objectStreams, (void *) streamNumber);
+            if (decoded == nil) {
+                // Limits the work per document.
+                if ((decoded = [stream data]) == nil)
+                    decoded = [NSData data];
+                [self allowScanOf: [decoded length] ofObjectStream: streamNumber];
+                NSMapInsert(_objectStreams, (void *) streamNumber, decoded);
+            }
         }
+    } @finally {
+        _readingObjectStream = NO;
     }
-    _readingObjectStream = NO;
     if (decoded == nil)
         return nil;
 

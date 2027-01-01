@@ -49,6 +49,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     O2PDFInteger _stringBytesLeft;
     O2PDFInteger _scanBytesLeft;
     int _depth;
+    // The decoded length of each object stream that raised the limit on scanning.
+    NSMapTable *_countedStreams;
     O2PDFSecurity *_security;
     O2PDFInteger _encryptObjectNumber;
     NSMutableArray *_replacedObjects;
@@ -62,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) shareLimitsOf: (O2PDFxref *) newest;
 - (BOOL) takeStringBytes: (O2PDFInteger) count;
 - (BOOL) takeScannedBytes: (O2PDFInteger) count;
+- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
 
 - (O2PDFxref *) previous;
 

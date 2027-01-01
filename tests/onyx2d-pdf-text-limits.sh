@@ -15,6 +15,7 @@ scanner=$onyx/O2PDFScanner.m
     sed -n '/^#define O2PDF_KEYWORD_LIMIT /p' "$scanner"
     sed -n '/^static BOOL O2PDFScanToken(/,/^}$/p' "$scanner"
     sed -n '/^static BOOL O2PDFScanObjectIn(/,/^}$/p' "$scanner"
+    sed -n '/^#define O2PDF_NESTING_LIMIT /p' "$scanner"
     sed -n '/^static BOOL O2PDFParseObjectIn(/,/^}$/p' "$scanner"
     sed -n '/^BOOL O2PDFParseObject(/,/^}$/p' "$scanner"
 } >"$out/scan.inc"
@@ -25,7 +26,7 @@ for method in '(void) shareLimitsOf: ' '(BOOL) takeStringBytes: ' '(BOOL) takeSc
     sed -n "/^- $method/,/^}\$/p" "$onyx/O2PDFxref.m"
 done >"$out/xref.inc"
 : >"$out/entry-hash.inc"
-clang -x objective-c -fobjc-runtime=gcc -g -O1 -Wno-objc-root-class -Wno-deprecated-objc-isa-usage \
+clang -x objective-c -fobjc-runtime=gcc -fobjc-exceptions -g -O1 -Wno-objc-root-class -Wno-deprecated-objc-isa-usage \
     -Wno-incomplete-implementation -Wno-objc-method-access -I"$out" -I"$tests" -o "$out/test" \
     "$tests/onyx2d-pdf-text-limits.m" -lobjc
 
