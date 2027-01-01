@@ -237,6 +237,9 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         unsigned flags = [keyed decodeIntForKey: @"NSTvFlags"];
 
         NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib = YES;
+        // A nib says whether it is on; without the key it is, the documented default
+        NS_EXTRA(NSTableView, self)->_allowsTypeSelect = ![keyed containsValueForKey: @"NSAllowsTypeSelect"] ||
+                [keyed decodeBoolForKey: @"NSAllowsTypeSelect"];
 
         _headerView = [[keyed decodeObjectForKey: @"NSHeaderView"] retain];
         [_headerView setTableView: self];
