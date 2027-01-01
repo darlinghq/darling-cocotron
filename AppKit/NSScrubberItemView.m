@@ -78,7 +78,23 @@
 
 @end
 
+@interface NSScrubberTextItemView (Layout)
+- (void) _centerTextField;
+@end
+
 @implementation NSScrubberTextItemView
+
+// The text field is as high as its text, in the middle of the item.
+- (void) _centerTextField {
+    NSSize size = [self bounds].size;
+    CGFloat height = MIN(size.height, ceil([[_textField cell] cellSize].height));
+    [_textField setFrame: NSMakeRect(0, floor((size.height - height) / 2), size.width, height)];
+}
+
+- (void) resizeSubviewsWithOldSize: (NSSize) oldSize {
+    [super resizeSubviewsWithOldSize: oldSize];
+    [self _centerTextField];
+}
 
 - (NSTextField *) textField {
     if (_textField == nil) {
@@ -89,8 +105,8 @@
         [_textField setEditable: NO];
         [_textField setSelectable: NO];
         [_textField setAlignment: NSTextAlignmentCenter];
-        [_textField setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
         [self addSubview: _textField];
+        [self _centerTextField];
     }
     return _textField;
 }
@@ -101,6 +117,7 @@
 
 - (void) setTitle: (NSString *) title {
     [[self textField] setStringValue: title ?: @""];
+    [self _centerTextField];
 }
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
