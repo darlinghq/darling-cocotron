@@ -34,9 +34,6 @@ extern NSString *const _NSMenuDidChangeTitleNotification;
 NSMenuItem *_NSMenuItemOfView(NSView *view);
 void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item);
 
-// A copy of a menu whose items have no views, for a list that shows none.
-NSMenu *_NSMenuCopyWithoutItemViews(NSMenu *menu);
-
 @interface NSMenu (Private)
 
 // Asks for padding at one edge of the menu. Menus have no edge padding

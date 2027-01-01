@@ -1052,7 +1052,7 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     NSMenu *menu = _menu;
     if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown && [_menu numberOfItems]) {
         // Don't display the first item for pullDowns controls
-        menu = [_NSMenuCopyWithoutItemViews(_menu) autorelease];
+        menu = [[_menu copy] autorelease];
         [menu removeItemAtIndex: 0];
     }
 

@@ -48,7 +48,6 @@ static char kMenuItemAutoMirrorKey;
 static char kMenuItemMatchImageKey;
 static char kMenuItemAlternateNonmatchingKey;
 static char kViewMenuItemKey;
-static BOOL copiesWithoutViews;
 
 // Not retained: the item retains the view, and takes the association away before it goes.
 NSMenuItem *_NSMenuItemOfView(NSView *view) {
@@ -57,28 +56,6 @@ NSMenuItem *_NSMenuItemOfView(NSView *view) {
 
 void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item) {
     objc_setAssociatedObject(view, &kViewMenuItemKey, item, OBJC_ASSOCIATION_ASSIGN);
-}
-
-NSMenu *_NSMenuCopyWithoutItemViews(NSMenu *menu) {
-    BOOL before = copiesWithoutViews;
-
-    copiesWithoutViews = YES;
-    NSMenu *copy = [menu copy];
-    copiesWithoutViews = before;
-    return copy;
-}
-
-// A copied item has a view of its own, made by archiving and unarchiving (documented in "Views in Menu Items"). One
-// that is inside another view, which the archive would take along, or that cannot be archived is not copied.
-static NSView *copyOfItemView(NSView *view) {
-    if (view == nil || copiesWithoutViews || [view superview] != nil)
-        return nil;
-    @try {
-        return [[NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: view]] retain];
-    } @catch (NSException *exception) {
-        NSLog(@"NSMenuItem: the view was not copied: %@", exception);
-        return nil;
-    }
 }
 
 @implementation NSMenuItem
@@ -294,9 +271,9 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, copy)->_offStateImage = [NS_EXTRA(NSMenuItem, self)->_offStateImage retain];
     NS_EXTRA(NSMenuItem, copy)->_representedObject = [NS_EXTRA(NSMenuItem, self)->_representedObject retain];
     NS_EXTRA(NSMenuItem, copy)->_identifier = [NS_EXTRA(NSMenuItem, self)->_identifier copyWithZone: zone];
-    NS_EXTRA(NSMenuItem, copy)->_view = copyOfItemView(NS_EXTRA(NSMenuItem, self)->_view);
-    if (NS_EXTRA(NSMenuItem, copy)->_view != nil)
-        _NSMenuItemSetViewOwner(NS_EXTRA(NSMenuItem, copy)->_view, copy);
+    // No view, unlike the archive way of Apple's archived guide: unarchiving runs the application's -initWithCoder:,
+    // which traps in many Swift views.
+    NS_EXTRA(NSMenuItem, copy)->_view = nil;
     NS_EXTRA(NSMenuItem, copy)->_toolTip = [NS_EXTRA(NSMenuItem, self)->_toolTip copyWithZone: zone];
     NS_EXTRA(NSMenuItem, copy)->_badge = [NS_EXTRA(NSMenuItem, self)->_badge retain];
     NS_EXTRA(NSMenuItem, copy)->_actionImage = [NS_EXTRA(NSMenuItem, self)->_actionImage retain];

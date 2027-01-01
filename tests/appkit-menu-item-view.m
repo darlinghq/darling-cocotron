@@ -29,6 +29,17 @@ static int failures;
 - (void) mouseUp: (NSEvent *) event { self.ups++; if (self.onUp) self.onUp(self); }
 @end
 
+// Stands for a view of an application that cannot be archived and unarchived.
+@interface Untouchable : NSView
+@end
+
+@implementation Untouchable
+- (void) encodeWithCoder: (NSCoder *) coder {
+    fprintf(stderr, "FAIL: a view of the application was archived\n");
+    abort();
+}
+@end
+
 static void post(NSView *view, NSEventType type, CGFloat across) {
     NSPoint point = [view convertPoint: NSMakePoint(NSWidth(view.bounds) * across, NSMidY(view.bounds)) toView: nil];
     [NSApp postEvent: [NSEvent mouseEventWithType: type location: point modifierFlags: 0
@@ -119,10 +130,11 @@ int main(void) {
         CHECK(probe.window == nil && probe.superview == nil && slider.superview == nil);
         CHECK(!item.highlighted && probe.moves == 2 && NSWidth(probe.frame) == 150);
 
-        // A copy has a view of its own.
-        NSMenuItem *copy = [item copy];
-        CHECK(copy.view != nil && copy.view != probe && item.view == probe);
-        CHECK(copy.view.enclosingMenuItem == copy && probe.enclosingMenuItem == item);
+        // A copy has no view, and the original keeps its own.
+        Untouchable *untouchable = [[Untouchable alloc] initWithFrame: NSMakeRect(0, 0, 40, 20)];
+        NSMenuItem *kept = viewItem([[NSMenu alloc] initWithTitle: @"Copied"], untouchable);
+        NSMenuItem *copy = [kept copy];
+        CHECK(copy.view == nil && kept.view == untouchable && untouchable.enclosingMenuItem == kept);
 
         // Shown a second time, and in a submenu, from where cancelTracking ends the whole tracking.
         probe.onUp = nil;
