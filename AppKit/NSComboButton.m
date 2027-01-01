@@ -237,7 +237,10 @@ static const NSTimeInterval kLongPress = 0.5;
 
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
     BOOL inMenuPart = point.x >= NSMaxX([self bounds]) - kMenuSegmentWidth;
-    if ([_comboMenu numberOfItems] > 0 &&
+    // A delegate may fill an empty menu only once the pop-up asks it to.
+    BOOL hasMenu = [_comboMenu numberOfItems] > 0 ||
+                   [[_comboMenu delegate] respondsToSelector: @selector(menuNeedsUpdate:)];
+    if (hasMenu &&
         (_comboStyle == NSComboButtonStyleUnified ? [self _isPressedAndHeld] : inMenuPart)) {
         [NSMenu popUpContextMenu: _comboMenu withEvent: event forView: self];
         return;

@@ -3,6 +3,7 @@
 // NSComboButton: in the split style a click on the menu part opens the menu and a click on the title performs the
 // action. The unified style hides the menu control: a click performs the action and press and hold opens the menu
 // (https://developer.apple.com/documentation/appkit/nscombobutton/style-swift.enum/unified).
+// A menu that is still empty has its delegate asked to fill it (-menuNeedsUpdate:) before the click is decided.
 // The menu is cancelled in -menuWillOpen:, so nothing is tracked. Needs a window server. Build without ARC.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -31,8 +32,23 @@ static void expect(BOOL condition, const char *what) {
 }
 @end
 
+@interface Filler : Watcher {
+@public
+    int asked;
+}
+@end
+@implementation Filler
+- (void) menuNeedsUpdate: (NSMenu *) menu {
+    asked++;
+    [menu removeAllItems];
+    [menu addItemWithTitle: @"Item" action: NULL keyEquivalent: @""];
+}
+@end
+
 static void reset(Watcher *watcher) {
     watcher->opened = watcher->actions = 0;
+    if ([watcher isKindOfClass: [Filler class]])
+        ((Filler *) watcher)->asked = 0;
 }
 
 static NSEvent *mouse(NSEventType type, NSPoint point, NSWindow *window) {
@@ -65,6 +81,7 @@ int main(void) {
                                                          backing: NSBackingStoreBuffered
                                                            defer: NO];
         Watcher *watcher = [[Watcher alloc] init];
+        Filler *filler = [[Filler alloc] init];
         NSMenu *menu = [[NSMenu alloc] initWithTitle: @"Actions"];
         NSComboButton *button = [NSComboButton comboButtonWithTitle: @"Do"
                                                                menu: menu
@@ -95,9 +112,36 @@ int main(void) {
         press(button, title, NO);
         expect(watcher->opened == 1 && watcher->actions == 0, "unified style, press and hold: the menu opens");
 
+        // An empty menu without a delegate that fills it leaves the click to the button.
+        [button setStyle: NSComboButtonStyleSplit];
+        [menu removeAllItems];
+        reset(watcher);
+        press(button, arrow, YES);
+        expect(watcher->opened == 0 && watcher->actions == 1, "empty menu, no filling delegate: the action");
+
+        [menu setDelegate: filler];
+        [button setTarget: filler];
+        press(button, arrow, YES);
+        expect(filler->asked == 1 && filler->opened == 1 && filler->actions == 0,
+               "split style, arrow: the delegate of the empty menu is asked once and the menu opens");
+        [menu removeAllItems];
+        reset(filler);
+        press(button, title, YES);
+        expect(filler->asked == 0 && filler->actions == 1, "split style, title: only the action");
+
+        [button setStyle: NSComboButtonStyleUnified];
+        reset(filler);
+        press(button, title, YES);
+        expect(filler->asked == 0 && filler->actions == 1, "unified style, click: only the action");
+        reset(filler);
+        press(button, title, NO);
+        expect(filler->asked == 1 && filler->opened == 1 && filler->actions == 0,
+               "unified style, press and hold: the delegate is asked and the menu opens");
+
         [menu setDelegate: nil];
         [menu release];
         [watcher release];
+        [filler release];
     }
     printf(failures ? "FAILED: %d\n" : "ALL PASSED\n", failures);
     return failures != 0;
