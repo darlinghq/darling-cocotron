@@ -587,7 +587,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 
 - (NSUndoManager *) undoManager {
     if (NS_EXTRA(NSDocument, self)->_undoManager == nil && NS_EXTRA(NSDocument, self)->_hasUndoManager == YES) {
-        [self setUndoManager: [NSUndoManager new]];
+        [self setUndoManager: [[NSUndoManager new] autorelease]];
         [NS_EXTRA(NSDocument, self)->_undoManager beginUndoGrouping];
     }
 
@@ -654,6 +654,9 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     if (undoManager != NS_EXTRA(NSDocument, self)->_undoManager)
         [self _setRevertedInUndoManager: nil];
 
+    // Before the old one is released: they may be the same object.
+    [undoManager retain];
+
     if (NS_EXTRA(NSDocument, self)->_undoManager != nil) {
         [[NSNotificationCenter defaultCenter]
                 removeObserver: self
@@ -670,7 +673,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
         [NS_EXTRA(NSDocument, self)->_undoManager release];
     }
 
-    NS_EXTRA(NSDocument, self)->_undoManager = [undoManager retain];
+    NS_EXTRA(NSDocument, self)->_undoManager = undoManager;
 
     if (undoManager) {
         // Only add observers if we have an undoManager we're concerned about
