@@ -4152,6 +4152,45 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 }
 
+// A page does not end inside a line of text. Without a TextKit 1 layout manager the lines are not looked at.
+- (void) adjustPageHeightNew: (CGFloat *) adjust
+                         top: (CGFloat) top
+                      bottom: (CGFloat) bottom
+                       limit: (CGFloat) limit
+{
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
+
+    const CGFloat tolerance = 0.01;
+
+    // the end of the view is not a page break: a line it cuts gets no page of its own
+    if (layoutManager != nil && [[self textStorage] length] > 0 && *adjust < NSMaxY([self bounds]) - tolerance) {
+        CGFloat origin = [self textContainerOrigin].y;
+        CGFloat y = *adjust - origin;
+        CGFloat start = y;
+        // lays the text out as far as the edge
+        NSRange glyphs = [layoutManager
+                glyphRangeForBoundingRect: NSMakeRect(0, y, NSWidth([self bounds]), tolerance)
+                          inTextContainer: [self textContainer]];
+
+        if (glyphs.location != NSNotFound) {
+            for (NSUInteger glyph = glyphs.location; glyph < NSMaxRange(glyphs);) {
+                NSRange line = NSMakeRange(glyph, 1);
+                NSRect rect = [layoutManager lineFragmentRectForGlyphAtIndex: glyph effectiveRange: &line];
+
+                if (NSMinY(rect) < y - tolerance && NSMaxY(rect) > y + tolerance)
+                    start = MIN(start, NSMinY(rect));
+                glyph = MAX(NSMaxRange(line), glyph + 1);
+            }
+        }
+
+        CGFloat edge = start + origin;
+        if (start < y - tolerance && edge >= limit - tolerance && edge > top + tolerance)
+            *adjust = MAX(edge, limit);
+    }
+
+    [super adjustPageHeightNew: adjust top: top bottom: bottom limit: limit];
+}
+
 - (void) mouseDown: (NSEvent *) event {
     NSEvent *lastDrag = event;
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
