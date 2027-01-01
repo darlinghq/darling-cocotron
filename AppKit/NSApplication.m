@@ -168,6 +168,10 @@ const NSAppKitVersion NSAppKitVersionNumber = 1504; // macOS 10.12
 
 NSApplication *NSApp = nil;
 
+// Preview imports this variable. Measured on macOS 26.7.3: nil before +sharedApplication, an NSRecursiveLock
+// afterwards (cristim/darling Actions run 53083045395). AppKit itself does not use the lock.
+NSRecursiveLock *_NSAppKitGlobalLock = nil;
+
 @interface NSDocumentController (forward)
 - (void) _updateRecentDocumentsMenu;
 @end
@@ -619,6 +623,8 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    if (_NSAppKitGlobalLock == nil)
+        _NSAppKitGlobalLock = [[NSRecursiveLock alloc] init];
     // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
     // sent before this process listens is lost.
     observeProcessCommands(self);
