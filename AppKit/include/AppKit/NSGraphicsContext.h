@@ -53,9 +53,6 @@ typedef enum {
     BOOL _isDrawingToScreen;
     BOOL _isFlipped;
     NSDictionary *_deviceDescription;
-    BOOL _shouldAntialias;
-    NSColorRenderingIntent _renderingIntent;
-    NSPoint _patternPhase;
     // Focus ring style set by NSSetFocusRingStyle (0 = none, else placement + 1) and its saved states
     NSInteger _focusRingPlacement;
     BOOL _focusRingOuterOnly;
