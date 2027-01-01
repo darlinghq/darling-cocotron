@@ -1330,10 +1330,12 @@ static Class _rulerViewClass = nil;
     [_clipView setDrawsBackground: value];
     if (!NS_EXTRA(NSScrollView, self)->_drawsBackground)
         [_clipView setCopiesOnScroll: NO];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     [_clipView setBackgroundColor: color];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBorderType: (NSBorderType) borderType {
