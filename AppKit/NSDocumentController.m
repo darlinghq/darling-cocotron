@@ -109,7 +109,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSDocumentController ()
 - (NSArray *) _allOpenableTypes;
+- (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info;
+- (void) _reviewNextDocument: (NSDictionary *) context;
+- (void) _reportToDelegateOfContext: (NSDictionary *) context result: (BOOL) result;
 @end
+
+// What each document that said it may close looked like when it did, and the generation of the reviews still wanted.
+static NSMapTable *reviewAnswers;
+static NSUInteger reviewGeneration;
+
+// NSNull without unsaved changes. The count alone repeats after a save; the file date then differs.
+static id changeState(NSDocument *document) {
+    if (![document isDocumentEdited])
+        return [NSNull null];
+    return [NSArray arrayWithObjects: [document changeCountTokenForSaveOperation: NSSaveOperation],
+                                      [document fileModificationDate], nil];
+}
 
 @implementation NSDocumentController
 
@@ -928,17 +943,21 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
     }
 
     // Inform our closeAllDocuments delegate of the results.
+    [self _reportToDelegateOfContext: context result: [_documents count] == 0];
+}
+
+// Calls the delegate that closeAllDocuments or the review was given, and releases the context.
+- (void) _reportToDelegateOfContext: (NSDictionary *) context result: (BOOL) result {
     id delegate = [context objectForKey: @"delegate"];
     SEL selector = NSSelectorFromString([context objectForKey: @"selector"]);
     void *info = [[context objectForKey: @"contextInfo"] pointerValue];
-    [context release];
+    [context autorelease];
     if ([delegate respondsToSelector: selector]) {
         void (*delegateMethod)(id, SEL, id, BOOL, void *);
         delegateMethod =
                 (void (*)(id, SEL, id, BOOL,
                           void *)) [delegate methodForSelector: selector];
-        delegateMethod(delegate, selector, self, ([_documents count] == 0),
-                       info);
+        delegateMethod(delegate, selector, self, result, info);
     }
 }
 
@@ -960,9 +979,104 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
                                   cancellable: (BOOL) cancellable
                                      delegate: delegate
                          didReviewAllSelector: (SEL) selector
-                                         info: (void *) info
+                                  contextInfo: (void *) info
 {
-    NSUnimplementedMethod();
+    // Assumption: no review-or-discard alert comes first; each document asks for itself, so nothing is dropped
+    // without its own answer, and `cancellable` changes nothing.
+    [self _forgetAnswers];
+    [self _reviewChangesWithDelegate: delegate didReviewAllSelector: selector contextInfo: info];
+}
+
+- (void) _forgetAnswers {
+    if (reviewAnswers == nil) {
+        reviewAnswers = [[NSMapTable alloc]
+                initWithKeyOptions: NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                      valueOptions: NSPointerFunctionsStrongMemory
+                          capacity: 0];
+        // Undoing lowers the change count, which can then repeat with other contents.
+        [[NSNotificationCenter defaultCenter] addObserver: self
+                                                 selector: @selector(_forgetAnswerAfterUndo:)
+                                                     name: NSUndoManagerDidUndoChangeNotification
+                                                   object: nil];
+    }
+    [reviewAnswers removeAllObjects];
+}
+
+- (void) _forgetAnswerAfterUndo: (NSNotification *) note {
+    for (NSDocument *document in _documents) {
+        if ([document hasUndoManager] && [document undoManager] == [note object])
+            [reviewAnswers removeObjectForKey: document];
+    }
+}
+
+// The reviews under way are given up: their documents' late answers do nothing.
+- (void) _abandonReviews {
+    reviewGeneration++;
+}
+
+// A document that has not been asked, or has unsaved changes it was not asked about.
+- (NSDocument *) _unansweredDocument {
+    for (NSDocument *document in [_documents reverseObjectEnumerator]) {
+        id answered = [reviewAnswers objectForKey: document];
+
+        if (answered == nil || ([document isDocumentEdited] && ![answered isEqual: changeState(document)]))
+            return document;
+    }
+    return nil;
+}
+
+- (BOOL) _hasUnansweredChanges {
+    return [self _unansweredDocument] != nil;
+}
+
+- (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info {
+    NSDictionary *context = [[NSDictionary alloc]
+            initWithObjectsAndKeys: [NSNumber numberWithUnsignedInteger: reviewGeneration], @"generation",
+                                    [NSValue valueWithPointer: info], @"contextInfo",
+                                    NSStringFromSelector(selector), @"selector",
+                                    delegate, @"delegate", nil];
+    [self _reviewNextDocument: context];
+}
+
+// Asks the documents one at a time whether they may close, and closes none: a later Cancel keeps every window.
+- (void) _reviewNextDocument: (NSDictionary *) context {
+    NSDocument *document = [self _unansweredDocument];
+
+    if (document == nil) {
+        [self _reportToDelegateOfContext: context result: YES];
+        return;
+    }
+
+    // Sheets are not queued: the question would drop the one that is up, and what it was about to do.
+    if ([document isDocumentEdited]) {
+        for (NSWindowController *controller in [document windowControllers]) {
+            NSWindow *window = [controller isWindowLoaded] ? [controller window] : nil;
+
+            if (([window isVisible] || [window isMiniaturized]) && [window attachedSheet] != nil) {
+                [window makeKeyAndOrderFront: nil];
+                NSBeep();
+                [self _reportToDelegateOfContext: context result: NO];
+                return;
+            }
+        }
+    }
+
+    [document canCloseDocumentWithDelegate: self
+                       shouldCloseSelector: @selector(_reviewedDocument:shouldClose:context:)
+                               contextInfo: context];
+}
+
+- (void) _reviewedDocument: (NSDocument *) document shouldClose: (BOOL) shouldClose context: (void *) info {
+    NSDictionary *context = info;
+
+    if ([[context objectForKey: @"generation"] unsignedIntegerValue] != reviewGeneration)
+        return;
+    if (!shouldClose) {
+        [self _reportToDelegateOfContext: context result: NO];
+        return;
+    }
+    [reviewAnswers setObject: changeState(document) forKey: document];
+    [self _reviewNextDocument: context];
 }
 
 - (NSError *) willPresentError: (NSError *) error {
