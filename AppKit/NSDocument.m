@@ -593,7 +593,6 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 - (NSUndoManager *) undoManager {
     if (NS_EXTRA(NSDocument, self)->_undoManager == nil && NS_EXTRA(NSDocument, self)->_hasUndoManager == YES) {
         [self setUndoManager: [[NSUndoManager new] autorelease]];
-        [NS_EXTRA(NSDocument, self)->_undoManager beginUndoGrouping];
     }
 
     return NS_EXTRA(NSDocument, self)->_undoManager;
