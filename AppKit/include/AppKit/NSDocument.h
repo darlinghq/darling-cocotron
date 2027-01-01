@@ -70,7 +70,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
         BOOL _removesAutosavedContents; // autosavedContentsFileURL is a temporary file of -duplicateAndReturnError:
         NSOperationQueue *_presenterQueue; // made when first asked for: -presentedItemOperationQueue
-        NSDate *_reportedChangeDate; // the file's date when the user was told that another program changed it
+        BOOL _changeReported; // the user was told that another program changed the file
     NS_EXTRA_IVARS_END(NSDocument)
 }
 

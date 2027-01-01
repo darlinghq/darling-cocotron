@@ -133,7 +133,8 @@ static int untitled_document_number = 0;
 }
 
 // Whether another program changed the file since the document last read or
-// wrote it, by its modification date.
+// wrote it, by its modification date. With no recorded date (the application set
+// the file URL itself) there is nothing to compare with.
 // https://developer.apple.com/documentation/appkit/nsdocument/filemodificationdate
 - (BOOL) _isFileChangedByAnotherProcess {
     NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
@@ -141,17 +142,10 @@ static int untitled_document_number = 0;
             [[NSFileManager defaultManager] fileAttributesAtPath: path
                                                     traverseLink: YES];
 
-    return attributes != nil &&
+    return NS_EXTRA(NSDocument, self)->_fileModificationDate != nil &&
+           attributes != nil &&
            ![[attributes objectForKey: NSFileModificationDate]
                    isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate];
-}
-
-// Nobody has agreed to lose those changes when the document autosaves in place,
-// so it must not. With no recorded date (the application set the file URL
-// itself) there is nothing to compare with.
-- (BOOL) _autosaveInPlaceWouldOverwriteChanges {
-    return NS_EXTRA(NSDocument, self)->_fileModificationDate != nil &&
-           [self _isFileChangedByAnotherProcess];
 }
 
 // The code macOS fails with when an autosave in place meets a file another
@@ -175,22 +169,26 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 }
 
 // A document whose file another program changed is not autosaved any more, so
-// the user is told: once for each such change, not at every autosave.
+// the user is told, once until the file's date is recorded again (a save or a
+// revert): a program that keeps writing the file must not bring up an alert at
+// every autosave.
 - (void) _reportChangeByAnotherProcess {
-    if (![[self class] autosavesInPlace] ||
-        ![self _autosaveInPlaceWouldOverwriteChanges])
+    if (NS_EXTRA(NSDocument, self)->_changeReported ||
+        ![[self class] autosavesInPlace] ||
+        ![self _isFileChangedByAnotherProcess])
         return;
 
-    NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
-    NSDate *changed = [[[NSFileManager defaultManager]
-            fileAttributesAtPath: path
-                    traverseLink: YES] objectForKey: NSFileModificationDate];
-    if ([changed isEqualToDate: NS_EXTRA(NSDocument, self)->_reportedChangeDate])
-        return;
+    // Not on top of a sheet, which may be the question asked on closing.
+    NSInteger count = (NSInteger) [NS_EXTRA(NSDocument, self)->_windowControllers count];
+    while (--count >= 0) {
+        NSWindowController *controller =
+                [NS_EXTRA(NSDocument, self)->_windowControllers objectAtIndex: count];
+        if ([controller isWindowLoaded] && [[controller window] attachedSheet] != nil)
+            return;
+    }
 
     // Recorded first: presenting runs the event loop.
-    [NS_EXTRA(NSDocument, self)->_reportedChangeDate release];
-    NS_EXTRA(NSDocument, self)->_reportedChangeDate = [changed copy];
+    NS_EXTRA(NSDocument, self)->_changeReported = YES;
 
     NSError *error = [self _changedByAnotherProcessError];
     NSLog(@"%@: %@", [self displayName], [error localizedDescription]);
@@ -251,7 +249,6 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     [NS_EXTRA(NSDocument, self)->_displayName release];
     [NS_EXTRA(NSDocument, self)->_duplicateBaseName release];
     [NS_EXTRA(NSDocument, self)->_presenterQueue release];
-    [NS_EXTRA(NSDocument, self)->_reportedChangeDate release];
 
     NS_EXTRA_FREE(NSDocument, self);
     [super dealloc];
@@ -330,6 +327,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     value = [value copy];
     [NS_EXTRA(NSDocument, self)->_fileModificationDate release];
     NS_EXTRA(NSDocument, self)->_fileModificationDate = value;
+    NS_EXTRA(NSDocument, self)->_changeReported = NO;
 }
 
 - (void) setFileURL: (NSURL *) url {
@@ -1080,7 +1078,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     if (url == nil) {
         return NO;
     } else if (operation == NSAutosaveInPlaceOperation &&
-               [self _autosaveInPlaceWouldOverwriteChanges]) {
+               [self _isFileChangedByAnotherProcess]) {
         // As macOS does: fail and keep the other program's file. The document
         // stays edited; saving or closing it asks (our design).
         if (error != NULL)
@@ -1294,7 +1292,7 @@ struct CloseQuestion {
     // does not autosave in place (our choice). Save then asks before it
     // overwrites, and the document can be closed without saving.
     BOOL changedElsewhere =
-            autosavesInPlace && [self _autosaveInPlaceWouldOverwriteChanges];
+            autosavesInPlace && [self _isFileChangedByAnotherProcess];
     NSString *name = [self displayName];
     if (name == nil)
         name = [self fileName];
