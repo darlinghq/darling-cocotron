@@ -175,6 +175,41 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 2)) != 0);
 }
 
+// The bits of CGPDFAccessPermissions, from those of ISO 32000-1 table 22. Revisions before 3 have only the print,
+// modify, copy and annotate bits, which then cover the finer operations.
+- (uint32_t) accessPermissions {
+    if (_ownerUnlocked)
+        return 0xFF;
+    if (!_unlocked)
+        return 0;
+
+    int32_t p = [_security permissions];
+    BOOL later = [_security revision] >= 3;
+    BOOL print = (p & (1 << 2)) != 0;
+    BOOL modify = (p & (1 << 3)) != 0;
+    BOOL copy = (p & (1 << 4)) != 0;
+    BOOL annotate = (p & (1 << 5)) != 0;
+    uint32_t result = 0;
+
+    if (print)
+        result |= 1 << 0;
+    if (print && (!later || (p & (1 << 11)) != 0))
+        result |= 1 << 1;
+    if (modify)
+        result |= 1 << 2;
+    if (modify || (later && (p & (1 << 10)) != 0))
+        result |= 1 << 3;
+    if (copy)
+        result |= 1 << 4;
+    if (later ? (p & (1 << 9)) != 0 : copy)
+        result |= 1 << 5;
+    if (annotate)
+        result |= 1 << 6;
+    if (annotate || (later && (p & (1 << 8)) != 0))
+        result |= 1 << 7;
+    return result;
+}
+
 - (O2PDFDictionary *) pagesRoot {
     O2PDFDictionary *result;
 

@@ -27,6 +27,20 @@ COREGRAPHICS_EXPORT void CGPDFDocumentRelease(CGPDFDocumentRef self);
 COREGRAPHICS_EXPORT CGPDFDocumentRef CGPDFDocumentCreateWithURL(CFURLRef url);
 COREGRAPHICS_EXPORT CGPDFDocumentRef CGPDFDocumentCreateWithProvider(CGDataProviderRef provider);
 
+// The names are the documented ones; the values are a GUESS: one bit each, printing first.
+typedef CF_OPTIONS(uint32_t, CGPDFAccessPermissions) {
+    kCGPDFAllowsLowQualityPrinting = 1 << 0,
+    kCGPDFAllowsHighQualityPrinting = 1 << 1,
+    kCGPDFAllowsDocumentChanges = 1 << 2,
+    kCGPDFAllowsDocumentAssembly = 1 << 3,
+    kCGPDFAllowsContentCopying = 1 << 4,
+    kCGPDFAllowsContentAccessibility = 1 << 5,
+    kCGPDFAllowsCommenting = 1 << 6,
+    kCGPDFAllowsFormFieldEntry = 1 << 7,
+};
+
+// All of them for an unencrypted document or with the owner password, none while it is locked.
+COREGRAPHICS_EXPORT CGPDFAccessPermissions CGPDFDocumentGetAccessPermissions(CGPDFDocumentRef document);
 COREGRAPHICS_EXPORT bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef self);
 COREGRAPHICS_EXPORT bool CGPDFDocumentAllowsPrinting(CGPDFDocumentRef self);
 

@@ -251,6 +251,10 @@ unsupported:
     [super dealloc];
 }
 
+- (int) revision {
+    return _revision;
+}
+
 - (int32_t) permissions {
     return _permissions;
 }
