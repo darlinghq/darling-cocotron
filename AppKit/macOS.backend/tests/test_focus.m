@@ -47,6 +47,7 @@ static FakeApp *NSApp;
     NSString *name;
     NSInteger number;
     BOOL visible, worksWhenModal;
+    FakeNSWindow *makesKeyWhenActivated; // the program's windowDidBecomeKey: makes this window key
     FakeNSWindow *sheet;
     MacOSWindow *platform;
 }
@@ -85,6 +86,8 @@ static FakeApp *NSApp;
     // backend (its makeKey is empty).
     if (sheet == nil)
         NSApp->keyWindow = self;
+    if (makesKeyWhenActivated != nil)
+        NSApp->keyWindow = makesKeyWhenActivated;
 }
 - (void) platformWindowDeactivated: (id) w checkForAppDeactivation: (BOOL) c {
     // The window stays key, as the real -platformWindowDeactivated:checkForAppDeactivation: leaves it (NSWindow.m).
@@ -117,6 +120,7 @@ static FakeApp *NSApp;
     MacOSWindow *_hostKeyWindow, *_programKeyWindow;
 }
 - (void) hostFocusSettled;
+- (void) hostActivated: (NSWindow *) window keyBefore: (NSWindow *) before;
 @end
 @implementation MacOSDisplay
 #include "keys.inc"
@@ -414,5 +418,25 @@ int main(void) {
     // The program's choice made after the host's focus arrived is still the program's.
     NSApp->keyWindow = b->_delegate;
     CHECK(keyFor(11) == 22 && lastLoc.x == 22);
+
+    // F6: the report of A's gain runs the program's windowDidBecomeKey, which makes panel B key: B is the program's choice, and the
+    // keys go to B, not to A. The same when nothing was key before.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    a->_delegate->makesKeyWhenActivated = b->_delegate;
+    [a hostChangedFocus: YES];
+    runDeferred();
+    CHECK(NSApp->keyWindow == b->_delegate);
+    CHECK(keyFor(11) == 22 && lastLoc.x == 22);
+    // A window that was key before the report, and stays key, is what the host's focus found.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    NSApp->keyWindow = b->_delegate;
+    [a hostChangedFocus: YES];
+    runDeferred();
+    CHECK(NSApp->keyWindow == a->_delegate);
+    CHECK(keyFor(11) == 11);
     return bad;
 }

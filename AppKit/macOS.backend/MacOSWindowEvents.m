@@ -100,10 +100,12 @@ static NSArray *DeferredModes(void) {
         return;
     _focusReported = _keyFocus;
     if (_keyFocus) {
+        NSWindow *keyBefore = [NSApp keyWindow];
         [_delegate platformWindowActivated: self displayIfNeeded: YES];
         // A window with a sheet leaves the key window alone (the sheet is to become key), and a blocked one is not made key:
-        // what is key after the report is what the host's focus found.
-        [_display hostFocusSettled];
+        // what is key after the report is what the host's focus found. The activation runs the program's own code
+        // (windowDidBecomeKey), which can make a third window key: that one is the program's choice.
+        [_display hostActivated: _delegate keyBefore: keyBefore];
     } else {
         [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
     }
