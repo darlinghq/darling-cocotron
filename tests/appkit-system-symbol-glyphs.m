@@ -773,6 +773,15 @@ int main(void) {
     CHECK(circle != nil);
     CHECK([circle isTemplate]);
 
+    // largecircle.fill.circle (a public SF Symbols name): a disc inside a ring, so neither circle nor circle.fill
+    NSBitmapImageRep *large = render(@"largecircle.fill.circle");
+    CHECK(large != nil);
+    if (large) {
+        CHECK(inkAround(large, 16, 16));
+        CHECK(clearAround(large, 3, 3) && clearAround(large, 28, 28));
+        CHECK(!sameBitmap(large, render(@"circle")) && !sameBitmap(large, render(@"circle.fill")));
+    }
+
     [pool release];
     if (failures == 0)
         printf("PASS\n");
