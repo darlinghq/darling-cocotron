@@ -14,6 +14,7 @@ out=$(mktemp -d) || exit 2
 trap 'rm -rf "$out"' EXIT
 CC=${CC:-cc}
 # SAN=-fsanitize=thread (or address,undefined) builds the tests with a sanitizer. TSan does not see the writes of memcpy.
+SAN=${SAN:+$SAN -fno-sanitize-recover=all} # every report ends the test (UBSan alone would go on and exit with 0)
 flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$DH_INCLUDE $SAN"
 sources="$SRC/CGSMacOSGeom.c"
 for f in CGSMacOSEvent CGSMacOSPresent CGSMacOSHost CGSMacOSOrder; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done

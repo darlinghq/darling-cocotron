@@ -11,8 +11,8 @@ SRC=${SRC:-$here/..} # the sources under test
 out=$(mktemp -d) || exit 2
 trap 'rm -rf "$out"' EXIT
 CC=${CC:-cc}
-# SAN=address,undefined builds the tests with a sanitizer.
-flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$cg_tests ${SAN:+-fsanitize=$SAN}"
+# SAN=address,undefined builds the tests with a sanitizer. Every report ends the test (UBSan alone would go on and exit with 0).
+flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$cg_tests ${SAN:+-fsanitize=$SAN -fno-sanitize-recover=all}"
 sources=""
 for f in MacOSGeometry MacOSProps; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
 tests=${*:-$(cd "$here" && ls test_*.c test_*.m | sed 's/\.[cm]$//')}
@@ -29,7 +29,7 @@ for t in $tests; do
         [ -s "$out/order.inc" ] || { echo "ERROR (no Order section) $t"; status=1; continue; }
         awk '/^\/\/ The host.s keyboard focus reaches/{on=1} /^\/\/ A new scale is acted on/{on=0} on' "$SRC/MacOSWindowEvents.m" > "$out/focus.inc"
         awk '/^- \(void\) windowDestroyed:/{on=1} /^\/\/ The windows are numbered/{on=0} /^#pragma mark - Keys/{on=1} /^#pragma mark - Clipboard/{on=0} on' "$SRC/MacOSDisplay.m" > "$out/keys.inc"
-        clang ${SAN:+-fsanitize=$SAN} -fno-objc-arc -Wall -Werror -Wno-unused-parameter -Wno-objc-method-access -Wno-incomplete-implementation -I"$SRC" -I"$out" -o "$out/$t" "$here/$t.m" "$SRC/MacOSGeometry.c" \
+        clang ${SAN:+-fsanitize=$SAN -fno-sanitize-recover=all} -fno-objc-arc -Wall -Werror -Wno-unused-parameter -Wno-objc-method-access -Wno-incomplete-implementation -I"$SRC" -I"$out" -o "$out/$t" "$here/$t.m" "$SRC/MacOSGeometry.c" \
             -framework Foundation || { echo "ERROR (build) $t"; status=1; continue; }
         (ulimit -t 60 2>/dev/null; "$out/$t")
         rc=$?
