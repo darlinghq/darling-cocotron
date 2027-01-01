@@ -74,6 +74,39 @@ NSString *const NSTextDidChangeNotification = @"NSTextDidChangeNotification";
     return nil;
 }
 
+- (void) cut: (id) sender {
+    NSInvalidAbstractInvocation();
+}
+
+- (void) copy: (id) sender {
+    NSInvalidAbstractInvocation();
+}
+
+- (void) paste: (id) sender {
+    NSInvalidAbstractInvocation();
+}
+
+- (BOOL) isRulerVisible {
+    NSInvalidAbstractInvocation();
+    return NO;
+}
+
+- (void) copyFont: (id) sender {
+    // A concrete rich text view supplies its font attributes and pasteboard.
+}
+
+- (void) pasteFont: (id) sender {
+}
+
+- (void) superscript: (id) sender {
+}
+
+- (void) subscript: (id) sender {
+}
+
+- (void) unscript: (id) sender {
+}
+
 - (BOOL) isEditable {
     NSInvalidAbstractInvocation();
     return NO;
