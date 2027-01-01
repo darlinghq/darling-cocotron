@@ -76,6 +76,27 @@ int main(void)
     }
     expect(raised, @"GUESS: an empty direction set raises NSInvalidArgumentException (documented as not allowed)");
 
+    // the raw values a program built with the SDK passes
+    expect(NSCursorFrameResizePositionTop == 1 && NSCursorFrameResizePositionLeft == 2 &&
+               NSCursorFrameResizePositionBottom == 4 && NSCursorFrameResizePositionRight == 8 &&
+               NSCursorFrameResizePositionTopLeft == 3 && NSCursorFrameResizePositionBottomRight == 12,
+           @"the positions have the values of the SDK");
+
+    // column and row resize cursors (macOS 15); observed on macOS 26.7.3
+    expect([NSCursor columnResizeCursor] == [NSCursor resizeLeftRightCursor], @"the column cursor is the left-right one");
+    expect([NSCursor columnResizeCursorInDirections:NSHorizontalDirectionsAll] == [NSCursor columnResizeCursor],
+           @"both directions give the column cursor");
+    expect([NSCursor columnResizeCursorInDirections:NSHorizontalDirectionsLeft] != nil, @"one direction gives a cursor");
+    expect([NSCursor columnResizeCursorInDirections:0] == nil && [NSCursor rowResizeCursorInDirections:0] == nil,
+           @"no direction gives nil");
+    // GUESS: the row cursor and the one-direction cursors are the arrow cursors
+    expect([NSCursor rowResizeCursor] == [NSCursor resizeUpDownCursor], @"GUESS: the row cursor is the up-down one");
+    expect([NSCursor columnResizeCursorInDirections:NSHorizontalDirectionsLeft] == [NSCursor resizeLeftCursor] &&
+               [NSCursor columnResizeCursorInDirections:NSHorizontalDirectionsRight] == [NSCursor resizeRightCursor] &&
+               [NSCursor rowResizeCursorInDirections:NSVerticalDirectionsUp] == [NSCursor resizeUpCursor] &&
+               [NSCursor rowResizeCursorInDirections:NSVerticalDirectionsDown] == [NSCursor resizeDownCursor],
+           @"GUESS: one direction is the arrow cursor");
+
     [pool drain];
     printf("PASS: +[NSCursor frameResizeCursorFromPosition:inDirections:]\n");
     return 0;

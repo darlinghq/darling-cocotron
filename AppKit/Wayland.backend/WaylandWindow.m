@@ -244,6 +244,9 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (_delegate == nil)
         return;
     [self updateIgnoresMouse];
+    // A frame that was drawn while the window was opaque in between told nothing.
+    if (_mouseWhereDrawn && [_subwindows count] > 0)
+        [self scheduleSubwindowRedraw];
     if (_surfaceCommitted)
         [self commitSurface];
 }
@@ -260,6 +263,9 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     _mouseWhereDrawn = !_mouseWhereDrawn;
     [_cgsWindow setToplevelTakesMouseWhereDrawn: _mouseWhereDrawn];
+    // The subwindows tell what they draw with their next frame.
+    if (_mouseWhereDrawn && [_subwindows count] > 0)
+        [self scheduleSubwindowRedraw];
 }
 
 - (BOOL) takesMouseWhereDrawn {

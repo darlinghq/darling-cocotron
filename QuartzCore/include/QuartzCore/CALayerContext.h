@@ -4,6 +4,8 @@
 #include <pthread.h>
 #import <CoreGraphics/CGSubWindow.h>
 
+struct CALayerDrawnMask;
+
 @class CARenderer, CALayer, CGLPixelSurface, NSTimer, NSMutableArray, NSNumber;
 
 @interface CALayerContext : NSObject {
@@ -41,6 +43,15 @@
     GLsizei _viewportSize[2];
     CGRect _projectedRect;
     CGRect _capturedRect; // see -_captureBackdropPixelsWithHeight:
+    // Where the tree draws something, for a subwindow that wants to know (see -[CGSubWindow wantsDrawnMask]).
+    // Only the main thread uses this.
+    struct CALayerDrawnMask *_drawnMask; // NULL until one is wanted
+    BOOL _drawnMaskMissed; // the frame drawn last has none, because the one before was not read yet or the pause was not over
+    CFTimeInterval _drawnMaskPause; // the next one is not asked for before this
+    double _drawnMaskTook;          // the last one, in seconds
+    CFTimeInterval _drawnMaskRedraw; // a frame of another thread is not drawn again for its mask before this
+    BOOL _drawnMaskOnly;   // the timer has nothing to draw, only to read the mask of the last frame
+    CFTimeInterval _nextStep; // of an animation that jumps, while the timer waits for it or for the mask
 }
 
 @property(readonly) CGLContextObj glContext;

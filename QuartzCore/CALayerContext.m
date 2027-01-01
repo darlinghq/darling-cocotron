@@ -1,4 +1,6 @@
 #import "CARetire.h"
+#import "CALayerDrawnMask.h"
+#import <CoreGraphics/CGSDrawnMask.h>
 #import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDate.h>
@@ -149,6 +151,7 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     if ([_layer _context] == self)
         [_layer _setContext: nil];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    free(_drawnMask); // its GL objects go with the context
     [_renderer release];
     [_deleteTextureIds release];
     CGLReleaseContext(_glContext);
@@ -460,6 +463,43 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
     }
 }
 
+// Returns NO while the GPU is not done. The context is current.
+- (BOOL) _readDrawnMaskBeforeSwap: (BOOL) swapFollows {
+    if (!CALayerDrawnMaskPending(_drawnMask))
+        return YES;
+    if (!CALayerDrawnMaskReady(_drawnMask))
+        return NO;
+    const uint8_t *mask = CALayerDrawnMaskMap(_drawnMask);
+    [_subwindow setDrawnMask: mask
+                        cell: _drawnMask->cell
+                drawableSize: CGSizeMake(_drawnMask->width, _drawnMask->height)
+                 swapFollows: swapFollows];
+    CALayerDrawnMaskUnmap(_drawnMask);
+    return YES;
+}
+
+// Gives the subwindow the mask of the frame before, if the GPU is done with it, and asks for that of the frame just drawn.
+// Nothing waits here, and there is one mask at a time, with a pause after it: the timer comes back for the frame that got
+// none. Only the main thread does this, and only within a pass: that the context is current here would not keep another
+// thread from using it between two commands.
+- (void) _updateDrawnMaskOfSize: (CGSize) size scale: (CGFloat) scale {
+    const CFTimeInterval start = CACurrentMediaTime();
+    _drawnMaskMissed = ![self _readDrawnMaskBeforeSwap: YES] || start < _drawnMaskPause;
+    if (_drawnMaskMissed)
+        return;
+    GLint opaque = 0;
+    CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opaque);
+    BOOL started = NO;
+    if (!opaque)
+        started = CALayerDrawnMaskStart(&_drawnMask, (int) size.width, (int) size.height, scale);
+    if (!started)
+        [_subwindow setDrawnMask: NULL cell: 1 drawableSize: size swapFollows: YES];
+    if (opaque)
+        return;
+    const CFTimeInterval now = CACurrentMediaTime();
+    _drawnMaskPause = now + CGSDrawnMaskPause(now - start, &_drawnMaskTook);
+}
+
 - (void) renderLayerTree: (CALayer *) layer {
     // A backend that presents on its own thread cannot be rendered into from
     // another one.
@@ -505,6 +545,8 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
         _drawnSinceSwap = YES;
         drawn = YES;
         [self _captureBackdropPixelsWithHeight: pixelHeight];
+        if ([NSThread isMainThread] && [_subwindow wantsDrawnMask])
+            [self _updateDrawnMaskOfSize: CGSizeMake(pixelWidth, pixelHeight) scale: (CGFloat) pixelWidth / width];
     } @finally {
         // What a frame given up half way changed is not known any more.
         if (!drawn)
@@ -611,6 +653,41 @@ static void pixelsOfPart(CGRect part, CGRect rect, GLsizei pixelsWidth, GLsizei 
     } @finally {
         glDisable(GL_SCISSOR_TEST);
     }
+}
+
+// The mask of the last frame, when no other follows. Returns whether the timer is still needed for it.
+- (BOOL) _finishDrawnMask {
+    if (_cglWindow == NULL || ![_subwindow wantsDrawnMask]) {
+        _drawnMaskMissed = NO;
+        return NO;
+    }
+    if ([self _isInPass] || ![self _beginPassThatDraws: NO])
+        return YES;
+    BOOL waits = YES;
+    CGLContextObj previous = CGLGetCurrentContext();
+    @try {
+        if (CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) == kCGLNoError)
+            waits = ![self _readDrawnMaskBeforeSwap: NO];
+    } @finally {
+        if (previous != _glContext)
+            CGLSetCurrentContext(previous);
+        [self _endPass];
+    }
+    return waits;
+}
+
+// After a frame that another thread drew, which has no mask: the timer draws it again for that, unless the main thread draws
+// one first. While the other thread goes on that is at most ten times a second.
+- (void) _drawnByOtherThread {
+    if (!_drawnMaskMissed)
+        _drawnMaskRedraw = CACurrentMediaTime() + .1;
+    _drawnMaskMissed = YES;
+    [self _startTimerForDrawnMask];
+}
+
+- (BOOL) _drawnMaskIsDue {
+    // The window can have stopped asking for masks since the last one was missed.
+    return [_subwindow wantsDrawnMask] && (_drawnMaskMissed || CALayerDrawnMaskPending(_drawnMask));
 }
 
 // Reads back, from the frame just drawn, what the subwindows above this one show over it (see
@@ -812,6 +889,17 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 #endif
         return;
     }
+    if (_drawnMaskOnly && !_renderRequested && CACurrentMediaTime() < _nextStep) {
+        if ([self _finishDrawnMask] ||
+            (_drawnMaskMissed && ([self _isInPass] || CACurrentMediaTime() < MAX(_drawnMaskPause, _drawnMaskRedraw))))
+            return;
+        if (!_drawnMaskMissed) {
+            _drawnMaskOnly = NO;
+            [self _waitForNextStep];
+            return;
+        }
+    }
+    _drawnMaskOnly = NO;
     // Consume requests for this frame before callbacks can request another.
     _renderRequested = NO;
     _timerWaits = NO;
@@ -833,20 +921,31 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     // just drawn shows the final values: stop until an animation is added again,
     // or until a Metal layer has another present waiting to be composited,
     // or unless callbacks requested a subsequent frame while rendering or presenting this one.
-    if (!_renderRequested && !layerTreeNeedsAnotherFrame(_layer)) {
-        [_timer invalidate];
-        [_timer release];
-        _timer = nil;
+    if (_renderRequested)
+        return;
+    _nextStep = INFINITY;
+    if (layerTreeNeedsAnotherFrame(_layer)) {
+        if (!isfinite(next) || next - CACurrentMediaTime() <= kFrameInterval)
+            return;
+        _nextStep = next;
+    }
+    if ([self _drawnMaskIsDue])
+        _drawnMaskOnly = YES;
+    else
+        [self _waitForNextStep];
+}
+
+// An animation that jumps from value to value (a blinking cursor) shows nothing new before its next
+// jump. The timer waits for it unless something else asks for a frame, and ends if there is none.
+- (void) _waitForNextStep {
+    if (isfinite(_nextStep)) {
+        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: _nextStep - CACurrentMediaTime() + 0.001]];
+        _timerWaits = YES;
         return;
     }
-
-    // An animation that jumps from value to value (a blinking cursor) shows nothing new before its next
-    // jump. The timer waits for it unless something else asks for a frame.
-    CFTimeInterval wait = next - CACurrentMediaTime();
-    if (!_renderRequested && isfinite(next) && wait > kFrameInterval) {
-        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: wait + 0.001]];
-        _timerWaits = YES;
-    }
+    [_timer invalidate];
+    [_timer release];
+    _timer = nil;
 }
 
 - (void) startTimerIfNeeded {
@@ -861,6 +960,19 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         return;
     }
     _renderRequested = YES;
+    [self _startTimer];
+}
+
+- (void) _startTimerForDrawnMask {
+    if ((_timer != nil && !_timerWaits) || ![self _drawnMaskIsDue])
+        return;
+    if (_timer == nil)
+        _nextStep = INFINITY;
+    _drawnMaskOnly = YES;
+    [self _startTimer];
+}
+
+- (void) _startTimer {
     if (_timerWaits) {
         _timerWaits = NO;
         [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: kFrameInterval]];
@@ -981,6 +1093,14 @@ static GLint metalLayerSwapInterval(CALayer *layer) {
     } @finally {
         [self _endPass];
     }
+    if ([NSThread isMainThread])
+        [self _startTimerForDrawnMask];
+    else if (displayed && [_subwindow wantsDrawnMask])
+        [self performSelectorOnMainThread: @selector(_drawnByOtherThread)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSRunLoopCommonModes,
+                                             @"NSModalPanelRunLoopMode", nil]];
 #ifndef __ppc__
     finishMetalPresents(_layer, displayed, NO);
 #endif
