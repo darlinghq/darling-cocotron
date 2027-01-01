@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSStringDrawer.h>
+#import <AppKit/NSTableView.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextStorage.h>
@@ -657,15 +658,46 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+- (BOOL) _isInTableView {
+    for (NSView *view = [self superview]; view != nil; view = [view superview])
+        if ([view isKindOfClass: [NSTableView class]])
+            return YES;
+    return NO;
+}
+
 - (void) textDidEndEditing: (NSNotification *) note {
 
     int movement = [[[note userInfo] objectForKey: @"NSTextMovement"] intValue];
 
+    // The delegate and the action may release the field or close the window.
+    [[self retain] autorelease];
+    NSWindow *window = [[[self window] retain] autorelease];
+    BOOL wasVisible = [window isVisible];
+    // A secure field is edited in a view of its own, and is left as it was after Return
+    BOOL sharedEditor = movement == NSReturnTextMovement && [note object] == [window fieldEditor: NO forObject: self];
+
     [super textDidEndEditing: note];
 
+    BOOL sent = NO;
     if (movement == NSReturnTextMovement ||
         [[self selectedCell] sendsActionOnEndEditing])
-        [self sendAction: [self action] to: [self target]];
+        sent = [self sendAction: [self action] to: [self target]];
+
+    // Return goes on to the default button unless the action took it: an action that is also sent whenever
+    // editing ends does not (macOS 26.7.3, real key presses). A window closed on the way has answered Return.
+    if (movement == NSReturnTextMovement && (!sent || [[self selectedCell] sendsActionOnEndEditing]) &&
+        (!wasVisible || [window isVisible])) {
+        if ([[window defaultButtonCell] isEnabled])
+            [window insertNewline: self];
+    }
+
+    // After Return the field is edited again, all of its text selected (macOS 26.7.3). The field is still the
+    // first responder unless the action or the button moved the focus or closed the window, and a field in a table
+    // ends its editing there.
+    // A value the formatter rejected gets no editor: its field would refuse to give up the focus again
+    if (sharedEditor && [[self window] firstResponder] == self &&
+        [[self selectedCell] hasValidObjectValue] && (!wasVisible || [window isVisible]) && ![self _isInTableView])
+        [self selectText: nil];
 
     if (movement == NSTabTextMovement)
         [[self window] selectKeyViewFollowingView: self];
