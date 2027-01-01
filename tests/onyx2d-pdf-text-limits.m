@@ -4,6 +4,7 @@
 // under test from Onyx2D. The limits are lowered here.
 // clang-format off
 
+#include <limits.h>
 #include "onyx2d-pdf-limits-stubs.h"
 
 #define NSIntegerMax __LONG_MAX__
