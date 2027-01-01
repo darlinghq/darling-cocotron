@@ -333,9 +333,9 @@ int main(void)
 			own("square-again", layer, NO, forcedGL, 22, 178, 0xFF0000);
 
 			layer.transform = CATransform3DMakeScale(0.5, 0.5, 1);
-			own("scaled", layer, YES, forcedGL, 30, 170, 0xFFFFFF);
+			own("scaled", layer, YES, forcedGL, 130, 90, 0xFFFFFF);
 			layer.transform = CATransform3DIdentity;
-			own("unscaled", layer, NO, forcedGL, 30, 170, 0xFF0000);
+			own("unscaled", layer, NO, forcedGL, 130, 90, 0xFF0000);
 
 			[window orderOut: nil];
 		}
