@@ -1149,13 +1149,81 @@ static void drawArrowTurnedBack(NSRect box, CGFloat line) { drawTurnedArrow(box,
 static void drawArrowsTurnedBack(NSRect box, CGFloat line) { drawTurnedArrow(box, line, NO, YES); }
 static void drawArrowTurnedForward(NSRect box, CGFloat line) { drawTurnedArrow(box, line, YES, NO); }
 
-// A bin with a cross on it.
-static void drawXBin(NSRect box, CGFloat line) {
+// A bin under a lid with a handle.
+static void strokeBin(NSRect box, CGFloat line) {
     static const CGFloat handle[4][2] = {{0.34, 0.84}, {0.38, 1}, {0.62, 1}, {0.66, 0.84}};
     static const CGFloat bin[4][2] = {{0.12, 0.84}, {0.2, 0}, {0.8, 0}, {0.88, 0.84}};
     strokeLine(box, line, 0.02, 0.84, 0.98, 0.84);
     [polyline(box, line, handle, 4, NO) stroke];
     [polyline(box, line, bin, 4, NO) stroke];
+}
+
+// A bin with two ribs on it.
+static void drawTrash(NSRect box, CGFloat line) {
+    strokeBin(box, line);
+    strokeLine(box, line, 0.38, 0.2, 0.38, 0.62);
+    strokeLine(box, line, 0.62, 0.2, 0.62, 0.62);
+}
+
+// A sheet, open at the top right, with a pencil lying across that corner.
+static void drawSheetPencil(NSRect box, CGFloat line) {
+    static const CGFloat sheet[5][2] = {{0.48, 0.86}, {0.02, 0.86}, {0.02, 0.02}, {0.86, 0.02}, {0.86, 0.44}};
+    static const CGFloat pencil[5][2] = {{0.34, 0.34}, {0.57, 0.4}, {1, 0.83}, {0.83, 1}, {0.4, 0.57}};
+    [polyline(box, line, sheet, 5, NO) stroke];
+    [polyline(box, line, pencil, 5, YES) stroke];
+}
+
+// A paper clip standing upright: one wire bent into a short loop inside a long one.
+static void drawPaperclip(NSRect box, CGFloat line) {
+    NSBezierPath *wire = strokePath(line);
+    CGFloat width = NSWidth(box);
+    [wire moveToPoint: at(box, 0.4, 0.68)];
+    [wire lineToPoint: at(box, 0.4, 0.28)];
+    [wire appendBezierPathWithArcWithCenter: at(box, 0.5, 0.28) radius: 0.1 * width startAngle: 180 endAngle: 360
+                                  clockwise: NO];
+    [wire lineToPoint: at(box, 0.6, 0.81)];
+    [wire appendBezierPathWithArcWithCenter: at(box, 0.41, 0.81) radius: 0.19 * width startAngle: 0 endAngle: 180
+                                  clockwise: NO];
+    [wire lineToPoint: at(box, 0.22, 0.28)];
+    [wire appendBezierPathWithArcWithCenter: at(box, 0.5, 0.28) radius: 0.28 * width startAngle: 180 endAngle: 360
+                                  clockwise: NO];
+    [wire lineToPoint: at(box, 0.78, 0.72)];
+    [wire stroke];
+}
+
+// The outline of a round face with two eyes; returns the square that holds it.
+static NSRect strokeFace(NSRect box, CGFloat line) {
+    NSRect face = squareOf(box);
+    strokeOval(face, line);
+    [[NSBezierPath bezierPathWithOvalInRect: part(face, 0.29, 0.56, 0.41, 0.68)] fill];
+    [[NSBezierPath bezierPathWithOvalInRect: part(face, 0.59, 0.56, 0.71, 0.68)] fill];
+    return face;
+}
+
+static void drawSmilingFace(NSRect box, CGFloat line) {
+    NSRect face = strokeFace(box, line);
+    NSBezierPath *smile = strokePath(line);
+    [smile appendBezierPathWithArcWithCenter: at(face, 0.5, 0.48) radius: 0.23 * NSWidth(face) startAngle: 210
+                                    endAngle: 330 clockwise: NO];
+    [smile stroke];
+}
+
+// A face with its mouth open: flat on top, round below.
+static void drawGrinningFace(NSRect box, CGFloat line) {
+    NSRect face = strokeFace(box, line);
+    NSBezierPath *mouth = strokePath(line);
+    [mouth appendBezierPathWithArcWithCenter: at(face, 0.5, 0.43) radius: 0.25 * NSWidth(face) startAngle: 180
+                                    endAngle: 360 clockwise: NO];
+    [mouth closePath];
+    [mouth stroke];
+}
+
+// A capital letter, for the text format controls.
+static void drawTextFormat(NSRect box, CGFloat line) { strokeLetterA(box, line, 0.08, 0.92, 0.84); }
+
+// A bin with a cross on it.
+static void drawXBin(NSRect box, CGFloat line) {
+    strokeBin(box, line);
     strokeLine(box, line, 0.36, 0.24, 0.64, 0.58);
     strokeLine(box, line, 0.36, 0.58, 0.64, 0.24);
 }
@@ -1415,6 +1483,8 @@ static const struct {
     { "exclamationmark", drawExclamation },
     { "exclamationmark.2", drawTwoExclamations },
     { "exclamationmark.triangle.fill", drawExclamationTriangleFill },
+    { "emoji.face.grinning", drawGrinningFace },
+    { "face.smiling", drawSmilingFace },
     { "filemenu.and.selection", drawMenuSelection },
     { "folder", drawFolder },
     { "folder.fill", drawFolderFill },
@@ -1449,6 +1519,7 @@ static const struct {
     { "number", drawNumber },
     { "paintbrush", drawBrush },
     { "paintbrush.pointed", drawBrush },
+    { "paperclip", drawPaperclip },
     { "pencil.tip.crop.circle", drawPencilTipCircle },
     { "person.crop.circle", drawPersonCircle },
     { "playpause", drawPlayPause },
@@ -1467,11 +1538,13 @@ static const struct {
     { "rectangle.split.1x2", drawRectangleRows },
     { "rectangle.topthird.inset.filled", drawPanelTopThird },
     { "rectangle.trailingthird.inset.filled", drawPanelTrailingThird },
+    { "rectangle.and.paperclip", drawPaperclip },
     { "safari", drawCompass },
     { "slider.horizontal.below.square.fill.and.square", drawSliderSquares },
     { "slider.horizontal.below.square.filled.and.square", drawSliderSquares },
     { "speaker", drawSpeaker },
     { "speedometer", drawSpeedometer },
+    { "square.and.pencil", drawSheetPencil },
     { "square.dashed", drawSquareDashed },
     { "square.resize", drawSquareResize },
     { "square.stack.3d.down.right", drawOverlapPlain },
@@ -1485,8 +1558,13 @@ static const struct {
     { "text.line.magnify", drawDocMagnifier },
     { "text.page", drawPageText },
     { "text.square.filled", drawTextSquareFilled },
+    { "textformat", drawTextFormat },
+    { "textformat.alt", drawTextFormat },
+    { "textformat.characters", drawTextFormat },
+    { "textformat.size", drawTextFormat },
     { "textformat.size.larger", drawSizeLarger },
     { "textformat.size.smaller", drawSizeSmaller },
+    { "trash", drawTrash },
     { "tray", drawTray },
     { "waveform", drawWaveform },
     { "xmark.bin", drawXBin },
@@ -1576,7 +1654,6 @@ static const struct {
     { "eye", "view-reveal-symbolic" },
     { "eye.slash", "view-conceal-symbolic" },
     { "eyeglasses", "view-reveal-symbolic" },
-    { "face.smiling", "face-smile-symbolic" },
     { "finder", "system-file-manager-symbolic" },
     { "flag", "emoji-flags-symbolic" },
     { "flag.fill", "emoji-flags-symbolic" },
@@ -1626,7 +1703,6 @@ static const struct {
     { "minus", "list-remove-symbolic" },
     { "minus.magnifyingglass", "zoom-out-symbolic" },
     { "moon", "weather-clear-night-symbolic" },
-    { "paperclip", "mail-attachment-symbolic" },
     { "pause", "media-playback-pause-symbolic" },
     { "pause.fill", "media-playback-pause-symbolic" },
     { "pencil", "document-edit-symbolic" },
@@ -1684,7 +1760,6 @@ static const struct {
     { "speaker.wave.1.fill", "audio-volume-low-symbolic" },
     { "square.and.arrow.down", "folder-download-symbolic" },
     { "square.and.arrow.up", "document-send-symbolic" },
-    { "square.and.pencil", "document-edit-symbolic" },
     { "square.grid.2x2", "view-grid-symbolic" },
     { "square.grid.3x2", "view-grid-symbolic" },
     { "square.grid.3x3", "view-app-grid-symbolic" },
@@ -1701,10 +1776,6 @@ static const struct {
     { "text.book.closed", "user-bookmarks-symbolic" },
     { "text.quote", "format-text-rich-symbolic" },
     { "text.replace", "document-edit-symbolic" },
-    { "textformat", "format-text-rich-symbolic" },
-    { "textformat.alt", "format-text-rich-symbolic" },
-    { "textformat.size", "format-text-rich-symbolic" },
-    { "trash", "user-trash-symbolic" },
     { "tray.and.arrow.down", "folder-download-symbolic" },
     { "tv", "tv-symbolic" },
     { "uiwindow.split.2x1", "view-dual-symbolic" },
@@ -1755,11 +1826,8 @@ static const struct {
     { "checkmark", "object-select-symbolic" },
     { "info.circle", "help-about-symbolic" },
     { "decrease.quotelevel", "format-indent-less-symbolic" },
-    { "emoji.face.grinning", "face-smile-symbolic" },
     { "envelope.and.arrow.trianglehead.branch", "mail-forward-symbolic" },
     { "increase.quotelevel", "format-indent-more-symbolic" },
-    { "rectangle.and.paperclip", "mail-attachment-symbolic" },
-    { "textformat.characters", "format-text-rich-symbolic" },
     { "textformat.characters.dottedunderline", "format-text-underline-symbolic" },
     { "wrench.adjustable", "preferences-other-symbolic" },
 };
