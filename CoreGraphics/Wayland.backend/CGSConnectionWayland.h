@@ -158,6 +158,7 @@ typedef enum {
     uint32_t _logicalOutputManagerName;
     id _outputManager;
     uint32_t _outputManagerName;
+    id _kdeOutputManager;
     // The seat and its keyboard, the process' only wl_keyboard: it provides the keymap (the keyboard
     // layout is the connection's, see -createKeyboardLayout) and the key events.
     struct wl_proxy *_seat, *_keyboard;

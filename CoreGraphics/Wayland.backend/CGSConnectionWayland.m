@@ -605,6 +605,7 @@ static const CGEventFlags kHotKeyModifierMask =
     }
 
     [_outputManager release];
+    [_kdeOutputManager release];
     [(WaylandColorManager *) _color shutdown];
     [_color release];
     WaylandRenderManager *render = (WaylandRenderManager *) _render;
@@ -1456,6 +1457,10 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
                                           version: 1 kind: CGSWaylandObjectOutputManager
                                            object: _outputManager];
         _outputManager = [_outputManager initWithConnection: self manager: proxy];
+    } else if (strncmp(interface, "kde_output_", strlen("kde_output_")) == 0) {
+        if (_kdeOutputManager == nil)
+            _kdeOutputManager = [[CGSWaylandKDEOutputManager alloc] initWithConnection: self];
+        [(CGSWaylandKDEOutputManager *) _kdeOutputManager globalAdded: name interface: interface version: version];
     } else if (strcmp(interface, "wl_output") == 0) {
         CGSWaylandOutput *output = [CGSWaylandOutput new];
         output->_connection = self;
@@ -1638,6 +1643,7 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
         _inputTimestampsName = 0;
         return;
     }
+    [(CGSWaylandKDEOutputManager *) _kdeOutputManager globalRemoved: name];
     if (_outputManager != nil && name == _outputManagerName) {
         [_outputManager release];
         _outputManager = nil;
@@ -2875,7 +2881,7 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
         // The output-management heads list every mode the output can be set to; wl_output lists only what the
         // compositor chooses to announce.
         NSMutableArray *modes = [NSMutableArray array];
-        NSArray *listed = [_outputManager modesForOutputAtX: output->_current.x y: output->_current.y
+        NSArray *listed = [[self _outputModes] modesForOutputAtX: output->_current.x y: output->_current.y
                                                       width: output->_current.width
                                                      height: output->_current.height];
         if ([listed count] == 0)
@@ -2911,21 +2917,25 @@ static NSDictionary *modeDictionary(int32_t width, int32_t height, double refres
     return [[screens copy] autorelease];
 }
 
-// Modes can be changed only through wlr-output-management; a compositor without it keeps its
-// output modes (NO).
+- (CGSWaylandOutputManager *) _outputModes {
+    return _outputManager ?: _kdeOutputManager;
+}
+
+// Modes can be changed only through wlr-output-management or KDE's output management; a compositor
+// without either keeps its output modes (NO).
 - (BOOL) setMode: (NSDictionary *) mode forScreen: (int) screenIndex {
     NSArray *outputs;
     @synchronized (self) {
         outputs = [[self _outputsWithModes] retain];
     }
     [outputs autorelease];
-    if (_outputManager == nil || mode == nil || screenIndex < 0 || screenIndex >= (int) [outputs count])
+    if ([self _outputModes] == nil || mode == nil || screenIndex < 0 || screenIndex >= (int) [outputs count])
         return NO;
 
     CGSWaylandOutput *output = [outputs objectAtIndex: screenIndex];
     int width = [[mode objectForKey: @"PixelWidth"] intValue];
     int height = [[mode objectForKey: @"PixelHeight"] intValue];
-    BOOL changed = [_outputManager
+    BOOL changed = [[self _outputModes]
             setModeWidth: width
                   height: height
                  refresh: (int) lround([[mode objectForKey: @"RefreshRate"] doubleValue] * 1000.0)
