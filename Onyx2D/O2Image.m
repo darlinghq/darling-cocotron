@@ -993,6 +993,10 @@ ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y) {
     return bytes + self->_bytesPerRow * (size_t) y;
 }
 
+const void *O2ImageGetRow(O2Image *self, int y) {
+    return scanlineAtY(self, y);
+}
+
 - (NSData *) directData {
     directBytes(self);
     return _directData;
