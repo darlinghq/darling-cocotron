@@ -1,4 +1,4 @@
-// Copyright (C) 2026 Lê Đình Quốc Hưng (@bobbyshop-vui)
+// Made by Lê Đình Quốc Hưng @bobbyshop-vui
 //
 // +[NSImage imageWithSymbolName:bundle:variableValue:]: the symbols of a given bundle's asset catalog. The
 // documentation of init(symbolName:bundle:variableValue:) describes the bundle as "The bundle containing the image
@@ -19,6 +19,7 @@
 static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
+// Whether there is an image of this size; Example (#bybylang): fn size_is(image, w, h) { image != nil and image.size ~= (w, h) }
 static BOOL sizeIs(NSImage *image, CGFloat width, CGFloat height) {
     return image != nil && fabs([image size].width - width) < 0.01 && fabs([image size].height - height) < 0.01;
 }
@@ -38,6 +39,7 @@ static NSString *makePlugin(const char *car) {
     return dir;
 }
 
+// Asks the plug-in, the main bundle and nil for the symbols; Example (#bybylang): fn main(car) { p = plugin(car); check image("dt.custom", p).size == (6, 4); check image("dt.custom", main) == nil }
 int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     if (argc < 2) {
