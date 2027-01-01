@@ -67,6 +67,21 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
     return nil;
 }
 
+// Private AppKit class method. The title is our own wording; the submenu stays
+// empty because Darling has no devices to import from.
++ (NSMenuItem *) standardImportFromDeviceMenuItem {
+    NSMenuItem *item = [[[self alloc] initWithTitle: @"Insert from a Phone or Tablet"
+                                             action: NULL
+                                      keyEquivalent: @""] autorelease];
+    NSMenu *submenu = [[[NSMenu alloc] initWithTitle: @""] autorelease];
+    [item setIdentifier: NSMenuItemImportFromDeviceIdentifier];
+    [item setSubmenu: submenu];
+    [item setTarget: submenu];
+    [item setAction: @selector(submenuAction:)];
+    [item setTag: 0];
+    return item;
+}
+
 + (NSMenuItem *) separatorItem {
     NSMenuItem *item = [[self alloc] initWithTitle: @""
                                             action: NULL

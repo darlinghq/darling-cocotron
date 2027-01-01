@@ -152,6 +152,7 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 
 - (void) itemChanged: (NSMenuItem *) item;
 - (void) performActionForItemAtIndex: (NSInteger) index;
+- (void) submenuAction: (nullable id) sender;
 
 - (BOOL) performKeyEquivalent: (NSEvent *) event;
 
