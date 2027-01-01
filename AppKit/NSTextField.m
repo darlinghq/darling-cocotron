@@ -576,6 +576,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) selectText: sender {
     [self _selectTextWithRange: NSMakeRange(0, [[self stringValue] length])];
+    // A formatter can show a longer text in the editor than the string value
+    [[self currentEditor] selectAll: nil];
 }
 
 - (void) setPreviousText: text {
@@ -692,8 +694,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // After Return the field is edited again, all of its text selected (macOS 26.7.3). The field is still the
     // first responder unless the action or the button moved the focus or closed the window, and a field in a table
     // ends its editing there.
+    // A value the formatter rejected gets no editor: its field would refuse to give up the focus again
     if (movement == NSReturnTextMovement && [[self window] firstResponder] == self &&
-        (!wasVisible || [window isVisible]) && ![self _isInTableView])
+        [[self selectedCell] hasValidObjectValue] && (!wasVisible || [window isVisible]) && ![self _isInTableView])
         [self selectText: nil];
 
     if (movement == NSTabTextMovement)

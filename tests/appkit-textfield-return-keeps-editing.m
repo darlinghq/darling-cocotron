@@ -19,7 +19,7 @@ static void expect(BOOL pass, const char *of, const char *what) {
 @interface Target : NSObject <NSTableViewDataSource> {
   @public
     int actions, ends, presses;
-    BOOL removes;
+    BOOL removes, invalidates;
     NSResponder *focus;
 }
 - (void) act: (id) sender;
@@ -31,6 +31,8 @@ static void expect(BOOL pass, const char *of, const char *what) {
     actions++;
     if (removes)
         [sender removeFromSuperview];
+    if (invalidates)
+        [sender setStringValue: @"n/a"];
     if (focus != nil)
         [[sender window] makeFirstResponder: focus];
 }
@@ -43,6 +45,21 @@ static void expect(BOOL pass, const char *of, const char *what) {
 }
 - (void) tableView: (NSTableView *) table setObjectValue: (id) value
     forTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+}
+@end
+
+// Rejects "n/a" and shows one character more in the editor than in the field.
+@interface PlusFormatter : NSFormatter
+@end
+
+@implementation PlusFormatter
+- (NSString *) stringForObjectValue: (id) value { return [value description]; }
+- (NSString *) editingStringForObjectValue: (id) value { return [[value description] stringByAppendingString: @"+"]; }
+- (BOOL) getObjectValue: (id *) value forString: (NSString *) string errorDescription: (NSString **) error {
+    if ([string isEqualToString: @"n/a"])
+        return NO;
+    *value = [string hasSuffix: @"+"] ? [string substringToIndex: [string length] - 1] : string;
+    return YES;
 }
 @end
 
@@ -134,6 +151,44 @@ static void testActionRemovesField(void) {
     [win close];
 }
 
+// The secure field's editor is not the window's field editor; ending its editing leaves the field in focus too.
+static void testSecureAbort(BOOL endedBefore) {
+    const char *name = endedBefore ? "secure field after -endEditingFor: nil" : "secure field given a new value";
+    NSWindow *win = window();
+    NSTextField *field = [[[NSSecureTextField alloc] initWithFrame: NSMakeRect(10, 100, 150, 24)] autorelease];
+    [[win contentView] addSubview: field];
+    [win makeFirstResponder: field];
+    if (endedBefore)
+        [win endEditingFor: nil];
+    [field setStringValue: @"xyz"];
+    expect([field currentEditor] == nil && [win firstResponder] == field, name, "the field has the focus");
+    [win close];
+}
+
+// A value the formatter rejects must not keep the focus in the field.
+static void testInvalidValue(BOOL invalidates) {
+    const char *name = invalidates ? "action that sets an invalid value" : "formatter with a longer editing string";
+    NSWindow *win = window();
+    Target *target = [[[Target alloc] init] autorelease];
+    NSTextField *field = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 150, 24)] autorelease];
+    NSTextField *other = [[[NSTextField alloc] initWithFrame: NSMakeRect(10, 20, 150, 24)] autorelease];
+    [[win contentView] addSubview: field];
+    [[win contentView] addSubview: other];
+    [field setFormatter: [[[PlusFormatter alloc] init] autorelease]];
+    [field setStringValue: @"abc"];
+    [field setTarget: target];
+    [field setAction: @selector(act:)];
+    target->invalidates = invalidates;
+    [win makeFirstResponder: field];
+    [(NSTextView *) [field currentEditor] insertNewline: nil];
+    expect(target->actions == 1, name, "Return sends the action");
+    if (!invalidates)
+        expect([field currentEditor] != nil && NSEqualRanges([[field currentEditor] selectedRange], NSMakeRange(0, 4)),
+               name, "all of the editor's text is selected");
+    expect([win makeFirstResponder: other] && [other currentEditor] != nil, name, "another field takes the focus");
+    [win close];
+}
+
 static void testInTableView(void) {
     NSWindow *win = window();
     NSTableView *table = [[[NSTableView alloc] initWithFrame: NSMakeRect(10, 10, 200, 100)] autorelease];
@@ -180,6 +235,10 @@ int main(void) {
         testDialog(NO);
         testDialog(YES);
         testActionRemovesField();
+        testSecureAbort(NO);
+        testSecureAbort(YES);
+        testInvalidValue(NO);
+        testInvalidValue(YES);
         testInTableView();
         testTableCell();
     }
