@@ -377,11 +377,36 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         [[_segments objectAtIndex: segment] setSelected: YES];
 }
 
-- (void) makeNextSegmentKey {
-    NSUnimplementedMethod();
+// Documented: both select the neighbouring segment, to the right or to the left, and wrap at the ends. Passing over
+// disabled segments, and starting at the first or last one when nothing is selected, is Darling's choice.
+// QUIRK: select-any and momentary controls are left alone, not measured on macOS: selecting here would clear the
+// other selections of a select-any control.
+- (void) _selectEnabledSegmentByStep: (NSInteger) step {
+    if (_trackingMode != NSSegmentSwitchTrackingSelectOne)
+        return;
+
+    NSInteger count = [self segmentCount];
+    NSInteger segment = [self selectedSegment];
+
+    if (segment < 0)
+        segment = step > 0 ? -1 : count;
+
+    for (NSInteger tried = 0; tried < count; tried++) {
+        segment = (segment + step + count) % count;
+        if ([self isEnabledForSegment: segment]) {
+            [self setSelectedSegment: segment];
+            [[self controlView] setNeedsDisplay: YES];
+            return;
+        }
+    }
 }
+
+- (void) makeNextSegmentKey {
+    [self _selectEnabledSegmentByStep: 1];
+}
+
 - (void) makePreviousSegmentKey {
-    NSUnimplementedMethod();
+    [self _selectEnabledSegmentByStep: -1];
 }
 
 - (void) setFont: (NSFont *) font {
