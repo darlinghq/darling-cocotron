@@ -2040,6 +2040,18 @@ static const CGFloat kTitleStripHeight = 22;
     _surfaceCommitObserver = observer;
 }
 
+// While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and one of
+// ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that presents may
+// itself wait for something of the caller.
+- (BOOL) commitSurfaceOutsideFrame {
+    if (pthread_mutex_trylock(&_uiFrameLock) != 0)
+        return NO;
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    pthread_mutex_unlock(&_uiFrameLock);
+    return YES;
+}
+
 - (void) commitUISurface {
     if (_surface == NULL)
         return;
@@ -2047,14 +2059,7 @@ static const CGFloat kTitleStripHeight = 22;
     const BOOL onMainThread = [NSThread isMainThread];
     if (_uiMouseWhereDrawn && onMainThread)
         [self updateInputRegion];
-    union wl_argument none[1] = {{.o = NULL}};
-    // While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
-    // one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
-    // presents may itself wait for something of the caller.
-    if (pthread_mutex_trylock(&_uiFrameLock) == 0) {
-        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
-        pthread_mutex_unlock(&_uiFrameLock);
-    } else if (_uiMouseWhereDrawn) {
+    if (![self commitSurfaceOutsideFrame] && _uiMouseWhereDrawn) {
         // Its commit may be out already: ask for another one.
         [self frameOfOtherThreadCommitted];
     }

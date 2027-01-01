@@ -730,10 +730,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
     [self stackSubwindows];
     [self updateDrawnRects];
-    union wl_argument none[] = {{.o = NULL}};
-    WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    // A commit between the buffer and the sync points of a frame that another thread presents would end the connection.
+    // Test: tests/appkit-window-transparent-part-mouse.m (on a compositor with explicit sync)
+    BOOL committed = [(CGSWindowWayland *) _cgsWindow commitSurfaceOutsideFrame];
     [self completeSubwindowsAfterParentCommit];
-    if (_mouseWhereDrawn && ![NSThread isMainThread])
+    if (!committed || (_mouseWhereDrawn && ![NSThread isMainThread]))
         [self askMainThread: @selector(commitDrawnRects) pending: &_drawnRectsPending];
 }
 - (void) updateSubwindows {
