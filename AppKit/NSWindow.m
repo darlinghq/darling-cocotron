@@ -4886,7 +4886,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
                                    untilDate: untilDate
                                       inMode: mode
                                      dequeue: dequeue];
-    } while (!(mask & NSEventMaskFromType([event type])));
+    } while (event != nil && !(mask & NSEventMaskFromType([event type])));
 
     return event;
 }
