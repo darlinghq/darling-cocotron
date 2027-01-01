@@ -660,8 +660,10 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInt
 // -sendAction:to:, nor by the cell's own -selectItemAtIndex:, while the same binding held by the button is. Not
 // documented. Evidence: black-box observation on macOS 26.1 (cl-probes X8, paths b, b2 and c).
 // Test: appkit-popup-button-cell-bindings (test_quirk_a_send_action_does_not_write_a_cell_held_selection_back)
-// Limitation: a real user click writing back for selection bindings held by the cell is neither implemented nor
-// observed (X7 and X8 had no click path).
+// A choice by the user is written back for either holder (see -_writeCellHeldSelectionBindings): Cocoa Bindings
+// updates the model when the user changes a value in the view, and not when code does.
+// https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CocoaBindings/Concepts/HowDoBindingsWork.html
+// https://developer.apple.com/library/archive/documentation/Cocoa/Conceptual/CocoaBindings/Concepts/Troubleshooting.html
 // Test: appkit-popup-button-cell-bindings
 - (id) _popUpBinderForBinding: (NSString *) name {
     id binder = [self _binderForBinding: name];
@@ -715,6 +717,37 @@ static NSString *popUpItemTitle(id value) {
             [binder performSelector: @selector(syncUp)];
             return;
         }
+    }
+}
+
+// The button observes its own selection keys, so the bindings it holds are written through that. The cell has no
+// such keys: what it holds is written here, only for a choice by the user. A model that already has the value (the
+// button held the same binding and wrote it) is not written again.
+- (void) _writeCellHeldSelectionBindings {
+    NSMutableArray *binders = [NSMutableArray array];
+    NSMutableArray *values = [NSMutableArray array];
+
+    // All values are read before any is written: a write can change the selection.
+    for (NSString *name in NS_EXTRA(NSPopUpButton, self)->_selectionBindings) {
+        _NSBinder *binder = [_cell _binderForBinding: name];
+
+        if (binder == nil || ![binder allowsReverseTransformation])
+            continue;
+        id value = [binder reverseTransformedObject: [self valueForKey: name]];
+
+        [binders addObject: binder];
+        [values addObject: value != nil ? value : [NSNull null]];
+    }
+    for (NSUInteger i = 0; i < [binders count]; i++) {
+        _NSBinder *binder = [binders objectAtIndex: i];
+        id value = [values objectAtIndex: i];
+
+        if (value == [NSNull null])
+            value = nil;
+        id current = [[binder destination] valueForKeyPath: [binder keyPath]];
+
+        if (current != value && ![current isEqual: value])
+            [[binder destination] setValue: value forKeyPath: [binder keyPath]];
     }
 }
 

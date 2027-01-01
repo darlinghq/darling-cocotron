@@ -6,7 +6,8 @@
 // exposes content, contentValues, contentObjects and selectedIndex; binding content and selectedIndex on the cell does
 // not raise and gives the button its items and selection; the cell holds the binding (infoForBinding: on the cell is a
 // dictionary, on the button nil); a new array rebuilds the items and keeps the index; a programmatic selection does
-// not write back to the model (nothing writes back on this path; a user click was not observed); -valueForKey:@"content"
+// not write back to the model (nothing writes back on this path; for a user click see
+// appkit-popup-cell-binding-click-writeback.m); -valueForKey:@"content"
 // on the cell raises (it is a binding, not a key). cl-probes X8 (macOS 26.1): with the selection binding on the cell,
 // neither [button selectItemAtIndex:] plus [button sendAction:to:] nor [cell selectItemAtIndex:] wrote to the model,
 // while the same binding held by the button did.
