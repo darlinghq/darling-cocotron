@@ -71,11 +71,9 @@ static bool copyEncoderSamples(O2ImageRef image, unsigned maxDepth, bool forceRG
             return false;
         }
         O2argb8u span[64];
-        size_t sourceRow = O2ImageGetBytesPerRow(image);
-        size_t sourceRows = padRows && sourceRow != 0 ? [[image directData] length] / sourceRow : 0;
         for (size_t y = 0; y < height; y++) {
             uint8_t *out = bytes + y * rowBytes;
-            if (padRows && y >= sourceRows) {
+            if (padRows && O2ImageGetRow(image, (int) y) == NULL) {
                 memset(out, 0, rowBytes);
                 continue;
             }

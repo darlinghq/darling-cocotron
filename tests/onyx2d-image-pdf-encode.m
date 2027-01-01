@@ -1,6 +1,7 @@
 // Checks the samples O2Image puts into a PDF image stream: it reads no further
-// than the image's data, rows the data does not hold are zeros, and one
-// component samples stay packed as the dictionary describes them.
+// than the image's data, rows the data does not hold are zeros, a last row
+// without its padding is there, and one component samples stay packed as the
+// dictionary describes them.
 // Run tests/onyx2d-image-pdf-encode.sh, which extracts the method from
 // Onyx2D/O2Image+PDF.m.
 
@@ -122,12 +123,10 @@ static int checkRGB(const Layout *l, size_t length) {
     }
     for (size_t y = 0; y < l->height; y++) {
         BOOL there = y * l->bytesPerRow + rowBytes(l) <= length;
-        if (there && !l->checkValues)
-            continue;
         for (size_t x = 0; x < row; x++) {
             size_t offset = y * l->bytesPerRow + x / 3 * (l->bitsPerPixel / 8) + l->channel[x % 3];
-            unsigned expected = there ? image->_directBytes[offset] : 0;
-            if (there && (l->info & kO2BitmapAlphaInfoMask) == kO2ImageAlphaPremultipliedLast)
+            unsigned expected = !there ? 0 : l->checkValues ? image->_directBytes[offset] : 200;
+            if (there && l->checkValues && (l->info & kO2BitmapAlphaInfoMask) == kO2ImageAlphaPremultipliedLast)
                 expected = O2UnpremultiplySample(expected, image->_directBytes[offset - l->channel[x % 3] + 3], 255);
             if (actual[y * row + x] != expected) {
                 printf("FAIL: %s, %zu bytes of data: row %zu byte %zu is %d, expected %d\n", l->name, length, y, x,
@@ -234,6 +233,9 @@ int main(void) {
         {"gray 16 bit little-endian", 5, 3, 16, 16, 12, 1, kO2ImageAlphaNone | kO2BitmapByteOrder16Little},
         {"RGB 16 bit", 5, 3, 16, 48, 32, 3, kO2ImageAlphaNone},
         {"RGB 16 bit little-endian", 5, 3, 16, 48, 32, 3, kO2ImageAlphaNone | kO2BitmapByteOrder16Little},
+        {"indexed 1 bit", 11, 3, 1, 1, 4, -1, kO2ImageAlphaNone},
+        {"indexed 8 bit", 5, 3, 8, 8, 8, -1, kO2ImageAlphaNone},
+        {"CMYK 8 bit", 5, 3, 8, 32, 24, 4, kO2ImageAlphaNone},
         {"gray 1 bit, large", 3000, 200, 1, 1, 376, 1, kO2ImageAlphaNone},
         {"gray 8 bit, large", 500, 300, 8, 8, 500, 1, kO2ImageAlphaNone},
     };
@@ -248,6 +250,8 @@ int main(void) {
         {"RGBA 8 bit", 5, 3, 8, 32, 24, 3, kO2ImageAlphaPremultipliedLast, 1, {0, 1, 2}},
         {"BGRA 8 bit", 5, 3, 8, 32, 24, 3, kO2ImageAlphaFirst | kO2BitmapByteOrder32Little, 1, {2, 1, 0}},
         {"ABGR 8 bit", 5, 3, 8, 32, 24, 3, kO2ImageAlphaLast | kO2BitmapByteOrder32Little, 1, {3, 2, 1}},
+        {"CMYK 16 bit", 5, 3, 16, 64, 48, 4, kO2ImageAlphaNone},
+        {"CMYK and alpha 8 bit", 5, 3, 8, 40, 28, 4, kO2ImageAlphaLast},
         {"alpha only 8 bit", 5, 3, 8, 8, 8, 0, kO2ImageAlphaOnly},
     };
     static const Layout grayAlpha = {"gray and alpha 8 bit", 5, 3, 8, 16, 12, 1, kO2ImageAlphaLast};
