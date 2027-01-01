@@ -28,7 +28,7 @@ typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
     NSGradientDrawsAfterEndingLocation = (1 << 1),
 };
 
-@interface NSGradient : NSObject <NSCopying> {
+@interface NSGradient : NSObject <NSCopying, NSSecureCoding> {
     NSColorSpace *_colorSpace;
     NSInteger _numberOfColors;
     NSInteger _numberOfComponents;
@@ -37,6 +37,7 @@ typedef NS_OPTIONS(NSUInteger, NSGradientDrawingOptions) {
     NS_LEGACY_IVAR_PAD(_NSGradientReserved, 8)
 }
 
+- (nullable instancetype) initWithCoder: (NSCoder *) coder;
 - initWithColors: (NSArray *) colors
         atLocations: (const CGFloat *) locations
          colorSpace: (NSColorSpace *) colorSpace;

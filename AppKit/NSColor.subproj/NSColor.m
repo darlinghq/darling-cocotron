@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "../private-include/AppKit/DarlingDisplay.h"
 #import <AppKit/NSBezierPath.h>
+#import <CoreImage/CIColor.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSColor_CGColor.h>
@@ -36,6 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <objc/runtime.h>
 #include <pthread.h>
+#include <math.h>
 
 static int NSColor_ignoresAlpha = -1;
 
@@ -135,6 +137,31 @@ static NSColor *constantWhite(CGFloat white, CGFloat alpha) {
 
 void NSColorInitializeDynamicSystemColors(void);
 
+// Of a color made with an exposure: the exposure (a number above or equal to 1) and the color without it.
+static char exposureKey, exposureBaseKey;
+static NSString *const exposureArchiveKey = @"DarlingLinearExposure";
+
+static CGFloat exposedSRGBComponent(CGFloat component, CGFloat exposure) {
+    double linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4);
+    linear *= exposure;
+    return linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+}
+
+// The color with these extended sRGB components, which are those of the base color multiplied by the exposure.
+static NSColor *colorWithExposure(const CGFloat components[4], CGFloat exposure, NSColor *base) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
+    CGColorRef color = CGColorCreateWithContentHeadroom(exposure, space, components[0], components[1], components[2],
+                                                        components[3]);
+    CGColorSpaceRelease(space);
+    NSColor *result = color != NULL ? [NSColor colorWithCGColor: color] : nil;
+    CGColorRelease(color);
+    if (result != nil) {
+        objc_setAssociatedObject(result, &exposureKey, [NSNumber numberWithDouble: exposure], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(result, &exposureBaseKey, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return result;
+}
+
 @implementation NSColor
 
 - (NSColorType) type {
@@ -165,6 +192,36 @@ void NSColorInitializeDynamicSystemColors(void);
             break;
     }
     return [NSColor_CGColor colorWithColorRef: color spaceName: spaceName];
+}
+
++ (NSColor *) colorWithCIColor: (CIColor *) color {
+    if (color == nil)
+        [NSException raise: NSInvalidArgumentException format: @"+[NSColor colorWithCIColor:] needs a color"];
+    CGColorSpaceRef space = [color colorSpace];
+    const CGFloat *components = [color components];
+    if (space == NULL || components == NULL)
+        return nil;
+    CGColorRef cgColor = CGColorCreate(space, components);
+    NSColor *result = [self colorWithCGColor: cgColor];
+    CGColorRelease(cgColor);
+    return result;
+}
+
++ (NSColor *) colorWithRed: (CGFloat) red green: (CGFloat) green blue: (CGFloat) blue
+                     alpha: (CGFloat) alpha exposure: (CGFloat) exposure {
+    return [self colorWithRed: red green: green blue: blue alpha: alpha linearExposure: exp2(exposure)];
+}
+
++ (NSColor *) colorWithRed: (CGFloat) red green: (CGFloat) green blue: (CGFloat) blue
+                     alpha: (CGFloat) alpha linearExposure: (CGFloat) exposure {
+    // An exposure that would make the color darker leaves it as it is (macOS 26.7.3).
+    if (!(exposure > 1) || !isfinite(exposure))
+        exposure = 1;
+    NSColor *base = [self colorWithSRGBRed: red green: green blue: blue alpha: alpha];
+    CGFloat components[] = {red, green, blue, alpha};
+    for (int i = 0; exposure != 1 && i < 3; i++)
+        components[i] = exposedSRGBComponent(components[i], exposure);
+    return colorWithExposure(components, exposure, base);
 }
 
 + (NSColor *) colorWithColorSpace: (NSColorSpace *) space
@@ -215,6 +272,9 @@ static NSString *const kDeviceSpaceKey = @"DarlingDeviceColorSpace";
 - (void) encodeWithCoder: (NSCoder *) coder {
 
     if ([coder allowsKeyedCoding]) {
+        NSNumber *exposure = objc_getAssociatedObject(self, &exposureKey);
+        if (exposure != nil)
+            [coder encodeDouble: [exposure doubleValue] forKey: exposureArchiveKey];
         NSColorSpaceName spaceName = [self colorSpaceName];
         // An sRGB color is tagged with the named color space but has no catalog entry: it is
         // archived by its RGB components
@@ -392,7 +452,14 @@ static NSString *const kDeviceSpaceKey = @"DarlingDeviceColorSpace";
                 values[i] = fvalues[i];
         }
 
-        if (isSRGB)
+        double exposure = [keyed decodeDoubleForKey: exposureArchiveKey];
+        if (exposure >= 1 && isfinite(exposure)) {
+            CGFloat base[3];
+            for (int i = 0; i < 3; i++)
+                base[i] = exposure == 1 ? values[i] : exposedSRGBComponent(values[i], 1 / exposure);
+            result = colorWithExposure(values, exposure, [NSColor colorWithSRGBRed: base[0] green: base[1] blue: base[2]
+                                                                            alpha: values[3]]);
+        } else if (isSRGB)
             result = [NSColor colorWithSRGBRed: values[0]
                                          green: values[1]
                                           blue: values[2]
@@ -1833,12 +1900,15 @@ static NSColor *withSystemEffect(NSAppearance *appearance, id argument) {
     return [self colorNameComponent];
 }
 
-// There is no extended dynamic range here: every color is standard dynamic range, which is exposure 1.
 - (CGFloat) linearExposure {
-    return 1.0;
+    NSNumber *exposure = objc_getAssociatedObject(self, &exposureKey);
+    return exposure != nil ? [exposure doubleValue] : 1;
 }
 
 - (NSColor *) standardDynamicRangeColor {
+    NSColor *base = objc_getAssociatedObject(self, &exposureBaseKey);
+    if (base != nil)
+        return [[base retain] autorelease];
     return [[self copy] autorelease];
 }
 

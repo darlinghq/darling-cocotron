@@ -51,6 +51,11 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
 
 + (NSColorSpace *) deviceRGBColorSpace;
 
++ (NSArray<NSColorSpace *> *) availableColorSpacesWithModel: (NSColorSpaceModel) model API_AVAILABLE(macos(10.5));
+@property(class, readonly, strong) NSColorSpace *extendedGenericGamma22GrayColorSpace API_AVAILABLE(macos(10.12));
+
+- (nullable instancetype) initWithColorSyncProfile: (void *) profile;
+- (nullable void *) colorSyncProfile;
 - initWithCGColorSpace: (CGColorSpaceRef) cgColorSpace;
 - (nullable instancetype) initWithICCProfileData: (NSData *) iccData;
 
