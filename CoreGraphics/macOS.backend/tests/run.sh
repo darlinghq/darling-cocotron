@@ -2,7 +2,9 @@
 # Copyright (C) 2026 Darling Developers
 #
 # Licensed under the MIT license, the same as the rest of this project.
-# Host tests of the plain C part of the macOS backend. usage: run.sh [test_name ...]   (default: every test_*.c)
+# Host tests of the plain C part of the macOS backend, and of sections of the Objective-C files that are cut out and compiled
+# against stand-ins (test_*.m, which need clang and the host's Foundation: they are skipped when this is not macOS).
+# usage: run.sh [test_name ...]   (default: every test_*.c, and every test_*.m on macOS)
 # DH_INCLUDE: the directory with darlinghost.h (default: the one of the Darling tree this is a submodule of).
 here=$(cd "$(dirname "$0")" && pwd)
 SRC=${SRC:-$here/..} # the sources under test
@@ -21,13 +23,16 @@ for t in $tests; do
     # A test of Objective-C source: test_X.m compiles sections of CGEvent.m and CGEventObjC.m (cut out as nochars.inc and
     # setstr.inc) against stand-ins, with the host's Foundation.
     if [ -f "$here/$t.m" ]; then
+        [ "$(uname)" = Darwin ] || { echo "skip $t (not macOS)"; continue; }
+        # test_post.m compiles -postScrollAction:forWindow: and -postKeyAction:forWindow: of CGSConnectionMacOS.m (post.inc).
+        awk '/^\/\/ A scroll wheel event names its window/{on=1} /^- \(void\) hostEvent:/{on=0} on' "$SRC/CGSConnectionMacOS.m" > "$out/post.inc"
         ev=$SRC/CGEvent.m; evo=$SRC/CGEventObjC.m
         [ -f "$ev" ] || ev=$SRC/../CGEvent.m
         [ -f "$evo" ] || evo=$SRC/../CGEventObjC.m
         awk '/^size_t _CGEventGetKeyCharacters/{on=1} /^CGEventRef CGEventCreateMouseEvent\(/{on=0} on' "$ev" > "$out/nochars.inc"
         awk '/^-\(void\) setUnicodeString:/{on=1} on{print} on && /^}/{exit}' "$evo" > "$out/setstr.inc"
-        { [ -s "$out/nochars.inc" ] && [ -s "$out/setstr.inc" ]; } || { echo "ERROR (sections not found) $t"; status=1; continue; }
-        clang -fno-objc-arc -Wall -Werror -Wno-unused-parameter -I"$out" -o "$out/$t" "$here/$t.m" -framework Foundation || { echo "ERROR (build) $t"; status=1; continue; }
+        { [ -s "$out/nochars.inc" ] && [ -s "$out/setstr.inc" ] && [ -s "$out/post.inc" ]; } || { echo "ERROR (sections not found) $t"; status=1; continue; }
+        clang $SAN -fno-objc-arc -Wall -Werror -Wno-unused-parameter -I"$SRC" -I"$DH_INCLUDE" -I"$out" -o "$out/$t" "$here/$t.m" "$SRC/CGSMacOSEvent.c" "$SRC/CGSMacOSGeom.c" -framework Foundation || { echo "ERROR (build) $t"; status=1; continue; }
         (ulimit -t 60 2>/dev/null; "$out/$t")
         rc=$?
         if [ $rc -eq 0 ]; then echo "ok   $t"; elif [ $rc -eq 1 ]; then echo "FAIL $t"; status=1; else echo "ERROR ($rc) $t"; status=1; fi

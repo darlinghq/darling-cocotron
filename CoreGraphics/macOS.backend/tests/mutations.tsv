@@ -147,3 +147,38 @@ input-ctrl-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x1F |
 input-del-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x20)
 input-up-unheld	CGSMacOSEvent.c	if (!down && !is_held(win, ev->code))	if (0)
 input-ctrl-unmod-x	CGSMacOSEvent.c	if (ev->x == 0 && ev->y != 0 &&	if (ev->y != 0 &&
+
+post-scroll-sign	CGSConnectionMacOS.m	2, action->scroll_dy,	2, -action->scroll_dy,
+post-scroll-dy-both	CGSConnectionMacOS.m	action->scroll_dx, 0);	action->scroll_dy, 0);
+post-scroll-dx-swap	CGSConnectionMacOS.m	2, action->scroll_dy,\n                                                      action->scroll_dx, 0)	2, action->scroll_dx,\n                                                      action->scroll_dy, 0)
+post-scroll-window	CGSConnectionMacOS.m	    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The pointer is where	    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The pointer is where
+post-scroll-time	CGSConnectionMacOS.m	    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The pointer is where	    // The pointer is where
+post-scroll-loc	CGSConnectionMacOS.m	CGEventSetLocation(event, global);	CGEventSetLocation(event, CGPointMake(global.y, global.x));
+post-scroll-flags	CGSConnectionMacOS.m	    CGEventSetFlags(event, (CGEventFlags) action->flags);\n    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    if (action->time_ns	    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    if (action->time_ns
+post-scroll-accum	CGSConnectionMacOS.m	    if (_hasMouseLocation)\n        [self accumulateMouseDeltaX: global.x	    if (0)\n        [self accumulateMouseDeltaX: global.x
+post-scroll-accum-sign	CGSConnectionMacOS.m	[self accumulateMouseDeltaX: global.x - _mouseLocation.x y: global.y - _mouseLocation.y];	[self accumulateMouseDeltaX: _mouseLocation.x - global.x y: global.y - _mouseLocation.y];
+post-scroll-mouseloc	CGSConnectionMacOS.m	    _mouseLocation = global;\n    _hasMouseLocation = YES;\n    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code	    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code
+post-scroll-modflags	CGSConnectionMacOS.m	    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code	    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code
+post-key-never	CGSConnectionMacOS.m	    _CGSEventStreamPost(event);\n    if (action->sync_keys)	    if (action->sync_keys)
+post-key-down-type	CGSConnectionMacOS.m	action->down != 0);	1);
+post-key-numpad-mod	CGSConnectionMacOS.m	    if (action->cg_type != CGS_CGEVENT_FLAGS_CHANGED)\n        flags |=	    flags |=
+post-key-flags-mask	CGSConnectionMacOS.m	(kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);	(kCGEventFlagMaskNumericPad);
+post-key-nochars	CGSConnectionMacOS.m	else if (action->no_chars)	else if (0)
+post-key-chars	CGSConnectionMacOS.m	        if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString	        if (0)\n            CGEventKeyboardSetUnicodeString
+post-key-chars-prio	CGSConnectionMacOS.m	        if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);\n        else if (action->no_chars)\n            _CGEventKeyboardSetNoCharacters(event);	        if (action->no_chars)\n            _CGEventKeyboardSetNoCharacters(event);\n        else if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);
+post-key-repeat	CGSConnectionMacOS.m	kCGKeyboardEventAutorepeat, action->repeat);	kCGKeyboardEventAutorepeat, 0);
+post-key-unmod-drop	CGSConnectionMacOS.m	if (action->unmod_len > 0) {	if (0) {
+post-key-unmod-pack	CGSConnectionMacOS.m	(int64_t) action->unmod[i] << (16 * i);	(int64_t) action->unmod[i];
+post-key-unmod-len	CGSConnectionMacOS.m	kCGSKeyboardEventUnmodifiedLength, action->unmod_len);	kCGSKeyboardEventUnmodifiedLength, 1);
+post-key-unmod-code	CGSConnectionMacOS.m	kCGSKeyboardEventUnmodifiedKeyCode, action->key_code);	kCGSKeyboardEventUnmodifiedKeyCode, 0);
+post-key-time	CGSConnectionMacOS.m	    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The window the key	    // The window the key
+post-key-window	CGSConnectionMacOS.m	    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    _modifierFlagsValue	    _modifierFlagsValue
+post-key-modflags	CGSConnectionMacOS.m	    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    if (action->sync_keys)	    _CGSEventStreamPost(event);\n    if (action->sync_keys)
+post-key-sync	CGSConnectionMacOS.m	if (action->sync_keys) {	if (0) {
+post-key-sync-bit	CGSConnectionMacOS.m	(uint8_t) (1u << (code & 7));	(uint8_t) (1u << (code & 3));
+post-key-sync-byte	CGSConnectionMacOS.m	bitmap[code >> 3] |=	bitmap[code >> 4] |=
+post-key-sync-held	CGSConnectionMacOS.m	((action->held[code >> 5] >> (code & 31)) & 1)	((action->held[code >> 5] >> (code & 15)) & 1)
+post-text-twice	CGSConnectionMacOS.m	if (action->text_only) {	if (1) {
+post-text-none	CGSConnectionMacOS.m	if (action->text_only) {	if (0) {
+post-text-type	CGSConnectionMacOS.m	CGEventSetType(event, kCGEventKeyUp);	(void) event;
+post-text-repeat	CGSConnectionMacOS.m	        CGEventSetIntegerValueField(event, kCGKeyboardEventAutorepeat, 0);\n        _CGSEventStreamPost(event);	        _CGSEventStreamPost(event);
