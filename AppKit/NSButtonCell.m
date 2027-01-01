@@ -565,7 +565,8 @@ static const CGFloat kImageMargin = 2.;
     [self _applyDefaultHighlightingAndRepeat];
     NS_EXTRA(NSButtonCell, self)->_showsStateBy = 0;
     NS_EXTRA(NSButtonCell, self)->_isTransparent = NO;
-    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = NO;
+    // Documented: every button type but switch and radio buttons dims when disabled (-setButtonType: sets it again)
+    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
     NS_EXTRA(NSButtonCell, self)->_alternateImage = nil;
     _keyEquivalent = @"";
     NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask = 0;
@@ -583,6 +584,7 @@ static const CGFloat kImageMargin = 2.;
     [super initImageCell: image];
     NS_EXTRA(NSCell, self)->_titleOrAttributedTitle = @""; // empty string, not nil
     NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageOnly;
+    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
     [self _applyDefaultHighlightingAndRepeat];
     [self setObjectValue: [NSNumber numberWithBool: NO]];
 
