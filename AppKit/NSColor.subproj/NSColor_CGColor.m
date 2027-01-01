@@ -322,22 +322,29 @@ static inline CGFloat calibratedWhiteFromRGB(CGFloat r, CGFloat g, CGFloat b) {
         CGFloat black = components[3];
         CGFloat alpha = components[4];
 
-        if ([otherSpaceName isEqualToString: NSCalibratedRGBColorSpace]) {
+        if ([otherSpaceName isEqualToString: NSDeviceRGBColorSpace] ||
+            [otherSpaceName isEqualToString: NSCalibratedRGBColorSpace]) {
             CGFloat white = 1 - black;
             CGFloat red = (cyan > white ? 0 : white - cyan);
             CGFloat green = (magenta > white ? 0 : white - magenta);
             CGFloat blue = (yellow > white ? 0 : white - yellow);
 
+            if ([otherSpaceName isEqualToString: NSDeviceRGBColorSpace])
+                return [NSColor colorWithDeviceRed: red green: green blue: blue alpha: alpha];
             return [NSColor colorWithCalibratedRed: red
                                              green: green
                                               blue: blue
                                              alpha: alpha];
         }
 
-        if ([otherSpaceName isEqualToString: NSCalibratedWhiteColorSpace]) {
-            CGFloat white = 1 - cyan - magenta - yellow - black;
+        if ([otherSpaceName isEqualToString: NSDeviceWhiteColorSpace] ||
+            [otherSpaceName isEqualToString: NSCalibratedWhiteColorSpace]) {
+            // the PDF reference's conversion from CMYK to gray
+            CGFloat white = 1 - MIN(1.0, 0.3 * cyan + 0.59 * magenta + 0.11 * yellow + black);
 
-            return [NSColor colorWithCalibratedWhite: (white > 0 ? white : 0)
+            if ([otherSpaceName isEqualToString: NSDeviceWhiteColorSpace])
+                return [NSColor colorWithDeviceWhite: white alpha: alpha];
+            return [NSColor colorWithCalibratedWhite: white
                                                alpha: alpha];
         }
     } else if ([_colorSpaceName isEqualToString: NSCalibratedBlackColorSpace]) {

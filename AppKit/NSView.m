@@ -124,6 +124,11 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel =
 
 static CGFloat backingScaleFactor(NSView *view);
 
+// NSViewFullScreen.m
+BOOL NSViewEnterFullScreen(NSView *view, NSScreen *screen, NSDictionary *options);
+BOOL NSViewIsInFullScreen(NSView *view);
+void NSViewExitFullScreen(NSView *view);
+
 @interface NSView (NSView_forward)
 - (CGAffineTransform) transformFromWindow;
 - (CGAffineTransform) transformToWindow;
@@ -3491,17 +3496,15 @@ static void layersInheritContentsScale(CALayer *layer, CGFloat scale, NSWindow *
 - (BOOL) enterFullScreenMode: (NSScreen *) screen
                  withOptions: (NSDictionary *) options
 {
-    NSUnimplementedMethod();
-    return NO;
+    return NSViewEnterFullScreen(self, screen, options);
 }
 
 - (BOOL) isInFullScreenMode {
-    // dont issue warning
-    return NO;
+    return NSViewIsInFullScreen(self);
 }
 
 - (void) exitFullScreenModeWithOptions: (NSDictionary *) options {
-    NSUnimplementedMethod();
+    NSViewExitFullScreen(self);
 }
 
 - (NSClipView *) _enclosingClipView {
