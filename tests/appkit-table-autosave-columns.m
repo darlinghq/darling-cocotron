@@ -10,10 +10,13 @@
 static NSString *const name = @"DarlingTableAutosaveTest";
 static NSString *const key = @"NSTableView Columns DarlingTableAutosaveTest";
 
+static NSString *const sortKey = @"NSTableView Sort Descriptors DarlingTableAutosaveTest";
+
 static void expect(BOOL condition, NSString *message) {
     if (!condition) {
         NSLog(@"FAIL: %@", message);
         [[NSUserDefaults standardUserDefaults] removeObjectForKey: key];
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey: sortKey];
         exit(1);
     }
 }
@@ -28,6 +31,53 @@ static void expect(BOOL condition, NSString *message) {
 - (BOOL) outlineView: (NSOutlineView *) o isItemExpandable: (id) item { return [item isEqual: @"top"]; }
 - (id) outlineView: (NSOutlineView *) o objectValueForTableColumn: (NSTableColumn *) c byItem: (id) item { return item; }
 @end
+
+// Counts what it hears of the sort order
+@interface Sorter : NSObject {
+@public
+    int calls;
+}
+@end
+
+@implementation Sorter
+- (NSInteger) numberOfRowsInTableView: (NSTableView *) t { return 0; }
+- (void) tableView: (NSTableView *) t sortDescriptorsDidChange: (NSArray *) old { calls++; }
+@end
+
+// The same for an outline view, which has its own message
+@interface OutlineSorter : Tree {
+@public
+    int calls;
+}
+@end
+
+@implementation OutlineSorter
+- (void) outlineView: (NSOutlineView *) o sortDescriptorsDidChange: (NSArray *) old { calls++; }
+@end
+
+@interface NSTableView (DarlingPrivate)
+- (void) _establishBindingsWithDestinationIfUnbound: (id) destination;
+@end
+
+static NSSortDescriptor *byKey(NSString *k) {
+    return [NSSortDescriptor sortDescriptorWithKey: k ascending: NO selector: @selector(caseInsensitiveCompare:)];
+}
+
+static NSSortDescriptor *byBlock(void) {
+    return [NSSortDescriptor sortDescriptorWithKey: @"y" ascending: YES comparator: ^(id l, id r) {
+        return [l compare: r];
+    }];
+}
+
+// A click on the header of the first column, whose prototype is the given order
+static void clickHeader(NSTableView *table, NSSortDescriptor *prototype) {
+    [[[table tableColumns] objectAtIndex: 0] setSortDescriptorPrototype: prototype];
+    [table setAllowsColumnReordering: NO];
+    [table setAllowsColumnResizing: NO];
+    NSPoint point = NSMakePoint(20, NSMidY([[table headerView] bounds]));
+    [[table headerView] mouseDown: [NSEvent mouseEventWithType: NSLeftMouseDown location: point modifierFlags: 0
+            timestamp: 0 windowNumber: 0 context: nil eventNumber: 0 clickCount: 1 pressure: 1]];
+}
 
 static NSTableColumn *addColumn(NSTableView *table, NSString *identifier) {
     NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier: identifier] autorelease];
@@ -212,6 +262,79 @@ int main(void) {
         [expanded setAutosaveTableColumns: NO];
         [expanded setAutosaveTableColumns: YES];
         expect(width(expanded, @"a") == indented, @"restoring keeps the indentation");
+
+        [defaults removeObjectForKey: key];
+        [defaults removeObjectForKey: sortKey];
+        NSTableView *sorted = makeTable();
+        autosave(sorted);
+        [sorted setSortDescriptors: [NSArray arrayWithObject: byKey(@"app")]];
+        expect([defaults objectForKey: sortKey] == nil, @"an order the program sets is not saved");
+        [sorted setSortDescriptors: [NSArray arrayWithObjects: byBlock(), byKey(@"z"), nil]];
+        clickHeader(sorted, byKey(@"x"));
+        expect([[[[sorted sortDescriptors] firstObject] key] isEqualToString: @"x"], @"the click sorts");
+        expect([[defaults arrayForKey: sortKey] count] == 1, @"saving stops at the first order that cannot be saved");
+        NSArray *good = [defaults arrayForKey: sortKey];
+        [sorted setSortDescriptors: [NSArray array]];
+        clickHeader(sorted, [NSSortDescriptor sortDescriptorWithKey: @"d" ascending: YES selector: @selector(description)]);
+        expect([defaults objectForKey: sortKey] == nil, @"nothing is saved when the first order cannot be");
+        [defaults setObject: good forKey: sortKey];
+        [sorted setSortDescriptors: [NSArray array]];
+        expect([[defaults arrayForKey: sortKey] isEqual: good], @"clearing by the program keeps the user's order");
+
+        Sorter *early = [[[Sorter alloc] init] autorelease];
+        NSTableView *restored = makeTable();
+        [restored setDataSource: early];
+        autosave(restored);
+        NSSortDescriptor *descriptor = [[restored sortDescriptors] firstObject];
+        expect([[restored sortDescriptors] count] == 1 && [[descriptor key] isEqualToString: @"x"] &&
+                       ![descriptor ascending] && [descriptor selector] == @selector(caseInsensitiveCompare:),
+               @"sort order restored");
+        expect(early->calls == 1, @"the data source hears of the restored order");
+
+        Sorter *lateSorter = [[[Sorter alloc] init] autorelease];
+        NSTableView *unsourced = makeTable();
+        autosave(unsourced);
+        [unsourced setDataSource: lateSorter];
+        [unsourced setDataSource: lateSorter];
+        expect(lateSorter->calls == 1, @"a data source set later hears of it once");
+
+        OutlineSorter *outlineSorter = [[[OutlineSorter alloc] init] autorelease];
+        NSOutlineView *sortedOutline = [[[NSOutlineView alloc] initWithFrame: NSMakeRect(0, 0, 300, 100)] autorelease];
+        autosave(sortedOutline);
+        [sortedOutline setDataSource: outlineSorter];
+        expect(outlineSorter->calls == 1, @"an outline data source set later hears of it");
+
+        NSArrayController *controller = [[[NSArrayController alloc] init] autorelease];
+        NSTableView *bound = makeTable();
+        autosave(bound);
+        [bound _establishBindingsWithDestinationIfUnbound: controller];
+        expect([[controller sortDescriptors] count] == 1 && [[bound sortDescriptors] count] == 1,
+               @"a controller without an order gets the saved one");
+
+        NSTreeController *tree2 = [[[NSTreeController alloc] init] autorelease];
+        NSOutlineView *boundOutline = [[[NSOutlineView alloc] initWithFrame: NSMakeRect(0, 0, 300, 100)] autorelease];
+        [boundOutline setOutlineTableColumn: addColumn(boundOutline, @"a")];
+        autosave(boundOutline);
+        [boundOutline _establishBindingsWithDestinationIfUnbound: tree2];
+        expect([[tree2 sortDescriptors] count] == 1 && [[boundOutline sortDescriptors] count] == 1,
+               @"a tree controller without an order gets the saved one");
+
+        NSNumber *yes = [NSNumber numberWithBool: YES];
+        NSArray *bad = [NSArray arrayWithObjects: @"junk",
+                [NSDictionary dictionaryWithObjectsAndKeys: yes, @"key", yes, @"ascending", @"compare:", @"selector", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys: @"x", @"key", @"yes", @"ascending", @"compare:", @"selector", nil],
+                [NSDictionary dictionaryWithObjectsAndKeys: @"x", @"key", yes, @"ascending", @"release", @"selector", nil],
+                nil];
+        for (id entry in bad) {
+            [defaults setObject: [NSArray arrayWithObject: entry] forKey: sortKey];
+            NSTableView *careful = makeTable();
+            autosave(careful);
+            expect([[careful sortDescriptors] count] == 0, @"damaged sort entries are ignored");
+        }
+        NSTableView *last = makeTable();
+        autosave(last);
+        [last setAutosaveName: nil];
+        expect([defaults objectForKey: sortKey] == nil, @"nil removes the saved sort order");
 
         [defaults removeObjectForKey: key];
         NSLog(@"PASS: NSTableView autosaveTableColumns");

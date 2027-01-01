@@ -103,6 +103,8 @@ NSString *const NSOutlineViewShowHideButtonKey =
 
 @interface NSTableView (NSOutlineViewColumnWidth)
 - (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width;
+- (void) _announceRestoredSortDescriptors;
+- (void) _handSavedSortDescriptorsTo: (id) controller;
 @end
 
 @interface NSOutlineView ()
@@ -938,6 +940,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
               dataSource);
 
     _dataSource = dataSource;
+    [self _announceRestoredSortDescriptors];
     [self reloadData];
 }
 
@@ -1703,6 +1706,7 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
                    toObject: destination
                 withKeyPath: @"arrangedObjects"
                     options: nil];
+        [self _handSavedSortDescriptorsTo: destination];
         [self bind: @"sortDescriptors"
                    toObject: destination
                 withKeyPath: @"sortDescriptors"

@@ -221,6 +221,8 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         BOOL _autosaveTableColumns;
         // Above zero while the table itself changes its columns, which is not saved
         int _columnSavingSuspensions;
+        // A saved sort order was restored before there was a data source to hear of it
+        BOOL _restoredSortUnannounced;
         // The columns were fitted to the clip view by an autoresize (see -resizeWithOldSuperviewSize:)
         BOOL _columnsFitClip;
         NSInteger _shiftAnchor, _shiftEnd; // where a Shift-click starts, and the far end of the extension before it

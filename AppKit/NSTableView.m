@@ -140,6 +140,11 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _restoreColumnsWithSettingsFor: (NSArray *) restored;
 - (CGFloat) _indentationInWidthOfColumn: (NSTableColumn *) column;
 - (void) _writePersistentTableColumns;
+- (NSArray *) _savedSortDescriptors;
+- (void) _handSavedSortDescriptorsTo: (id) controller;
+- (void) _readPersistentSortDescriptors;
+- (void) _writePersistentSortDescriptors;
+- (void) _announceRestoredSortDescriptors;
 - (NSInteger) _dropIndicatorRow;
 - (BOOL) _dropIndicatorIsOn;
 - (BOOL) _dataSourceWritesRows;
@@ -152,6 +157,19 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 // Only string identifiers can be saved.
 static NSString *savedColumnsKey(NSString *name) {
     return [@"NSTableView Columns " stringByAppendingString: name];
+}
+
+static NSString *savedSortKey(NSString *name) {
+    return [@"NSTableView Sort Descriptors " stringByAppendingString: name];
+}
+
+// The only selectors taken from or put into the defaults, which must not name an arbitrary method
+static NSString *comparisonSelector(id selectorName) {
+    for (NSString *known in [NSArray arrayWithObjects: @"compare:", @"caseInsensitiveCompare:", @"localizedCompare:",
+                                     @"localizedStandardCompare:", @"localizedCaseInsensitiveCompare:", nil])
+        if ([known isEqual: selectorName])
+            return known;
+    return nil;
 }
 
 // The saved entries that name a column; the defaults may hold anything.
@@ -233,6 +251,7 @@ static NSTableColumn *takeColumn(NSMutableArray *columns, NSString *identifier) 
                    toObject: destination
                 withKeyPath: @"arrangedObjects"
                     options: nil];
+        [self _handSavedSortDescriptorsTo: destination];
         [self bind: @"sortDescriptors"
                    toObject: destination
                 withKeyPath: @"sortDescriptors"
@@ -1068,6 +1087,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (void) setDataSource: dataSource {
     _dataSource = dataSource;
+    [self _announceRestoredSortDescriptors];
     if (NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib)
         NS_EXTRA(NSTableView, self)->_dataSourceCheckPending = YES;
     else
@@ -1159,9 +1179,12 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (void) setAutosaveName: (NSString *) name {
     // Documented: nil removes the saved state
-    if (name == nil && [NS_EXTRA(NSTableView, self)->_autosaveName length] > 0)
-        [[NSUserDefaults standardUserDefaults]
-                removeObjectForKey: savedColumnsKey(NS_EXTRA(NSTableView, self)->_autosaveName)];
+    if (name == nil && [NS_EXTRA(NSTableView, self)->_autosaveName length] > 0) {
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
+        [defaults removeObjectForKey: savedColumnsKey(NS_EXTRA(NSTableView, self)->_autosaveName)];
+        [defaults removeObjectForKey: savedSortKey(NS_EXTRA(NSTableView, self)->_autosaveName)];
+    }
     name = [name copy];
     [NS_EXTRA(NSTableView, self)->_autosaveName release];
     NS_EXTRA(NSTableView, self)->_autosaveName = name;
@@ -3866,6 +3889,90 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 - (void) _readPersistentTableColumns {
     [self _restoreColumnsWithSettingsFor: _tableColumns];
+    [self _readPersistentSortDescriptors];
+}
+
+// Called for a click on a column header only: a program's own setSortDescriptors: saves nothing, so that the
+// order it sets at start, or the empty one of a controller being bound, does not replace the user's
+- (void) _writePersistentSortDescriptors {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0)
+        return;
+
+    NSMutableArray *entries = [NSMutableArray array];
+
+    // A comparator block has no selector. The orders after one that cannot be saved are dropped with it.
+    for (NSSortDescriptor *descriptor in NS_EXTRA(NSTableView, self)->_sortDescriptors) {
+        SEL selector = [descriptor selector];
+        NSString *known = selector != NULL ? comparisonSelector(NSStringFromSelector(selector)) : nil;
+
+        if (known == nil || [descriptor key] == nil)
+            break;
+        [entries addObject: [NSDictionary
+                dictionaryWithObjectsAndKeys: [descriptor key], @"key",
+                                              [NSNumber numberWithBool: [descriptor ascending]], @"ascending",
+                                              known, @"selector", nil]];
+    }
+    if ([entries count] > 0)
+        [[NSUserDefaults standardUserDefaults] setObject: entries forKey: savedSortKey(name)];
+    else
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey: savedSortKey(name)];
+}
+
+- (NSArray *) _savedSortDescriptors {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0)
+        return nil;
+
+    NSMutableArray *descriptors = [NSMutableArray array];
+
+    for (id entry in [[NSUserDefaults standardUserDefaults] arrayForKey: savedSortKey(name)]) {
+        if (![entry isKindOfClass: [NSDictionary class]])
+            break;
+
+        id key = [entry objectForKey: @"key"];
+        id ascending = [entry objectForKey: @"ascending"];
+        NSString *selector = comparisonSelector([entry objectForKey: @"selector"]);
+
+        if (![key isKindOfClass: [NSString class]] || ![ascending isKindOfClass: [NSNumber class]] || selector == nil)
+            break;
+        [descriptors addObject: [NSSortDescriptor sortDescriptorWithKey: key
+                                                              ascending: [ascending boolValue]
+                                                               selector: NSSelectorFromString(selector)]];
+    }
+    return descriptors;
+}
+
+- (void) _readPersistentSortDescriptors {
+    NSArray *descriptors = [self _savedSortDescriptors];
+
+    if ([descriptors count] == 0)
+        return;
+    NS_EXTRA(NSTableView, self)->_restoredSortUnannounced = _dataSource == nil;
+    [self setSortDescriptors: descriptors];
+    [_headerView setNeedsDisplay: YES];
+}
+
+// The first bind copies the controller's order to the table, so a controller without one gets the saved order first
+- (void) _handSavedSortDescriptorsTo: (id) controller {
+    NSArray *descriptors = [self _savedSortDescriptors];
+
+    if ([descriptors count] > 0 && [[controller sortDescriptors] count] == 0)
+        [controller setSortDescriptors: descriptors];
+}
+
+// An application sorts its rows when it hears of the sort order, so a data source set after the restore hears of it too
+- (void) _announceRestoredSortDescriptors {
+    if (!NS_EXTRA(NSTableView, self)->_restoredSortUnannounced || _dataSource == nil)
+        return;
+    NS_EXTRA(NSTableView, self)->_restoredSortUnannounced = NO;
+    if ([_dataSource respondsToSelector: @selector(tableView:sortDescriptorsDidChange:)])
+        [_dataSource tableView: self sortDescriptorsDidChange: [NSArray array]];
+    if ([self isKindOfClass: [NSOutlineView class]] &&
+        [_dataSource respondsToSelector: @selector(outlineView:sortDescriptorsDidChange:)])
+        [_dataSource outlineView: (NSOutlineView *) self sortDescriptorsDidChange: [NSArray array]];
 }
 
 // Puts the columns in the saved order, and gives the saved width and hidden state to the ones in restored

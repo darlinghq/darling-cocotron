@@ -40,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _noteColumn: (NSTableColumn *) column didResizeFromWidth: (CGFloat) oldWidth;
 - (void) _sizeColumnToFit: (NSInteger) columnIndex;
 - (void) _moveColumn: (NSInteger) columnIndex toColumn: (NSInteger) newIndex notify: (BOOL) notify;
+- (void) _writePersistentSortDescriptors;
 - (void) _noteColumnDidMoveFrom: (NSInteger) oldIndex to: (NSInteger) newIndex;
 - (CGFloat) _spaceTakenByColumn: (NSTableColumn *) column;
 - (void) _sendActionForClickInHeaderOfColumn: (NSInteger) column clickCount: (NSInteger) clickCount;
@@ -382,6 +383,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 
     NSTableColumn *clickedColumnObject = [[_tableView tableColumns] objectAtIndex: clickedColumn];
+    // The application may remove the column while it hears of the click
+    [[clickedColumnObject retain] autorelease];
 
     if ([[_tableView delegate] respondsToSelector: @selector(tableView:didClickTableColumn:)])
         [[_tableView delegate] tableView: _tableView
@@ -398,6 +401,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_tableView _sendActionForClickInHeaderOfColumn: clickedColumn clickCount: clickCount];
 
     [clickedColumnObject _sort];
+    // The user's order, which is the one to save
+    if ([clickedColumnObject sortDescriptorPrototype] != nil)
+        [_tableView _writePersistentSortDescriptors];
 }
 
 - (void) resetCursorRects {
