@@ -31,6 +31,10 @@
 #include <unistd.h>
 #import "NSNotifyRunLoop.h"
 
+@interface NSApplication (NSMenuBarControllerAppearance)
+- (NSAppearance *) _interfaceStyleAppearance;
+@end
+
 @interface NSWindow (NSMenuBarControllerStrip)
 - (BOOL) hasMainMenu;
 + (void) _updateMainWindowMenuStrips;
@@ -73,6 +77,13 @@ static NSRect menuBarScreenFrame(void) {
 - (void) dealloc {
     [_barView release];
     [super dealloc];
+}
+
+// QUIRK: the menu bar follows the interface style of the system and not the appearance of the application it belongs to.
+// Evidence: black-box screen images on macOS 10.14.4 (tier 2): an application whose own appearance is DarkAqua has a light
+// bar in light mode, and the bar turns dark with the system setting. Test: appkit-menu-bar-dark.m
+- (NSAppearance *) effectiveAppearance {
+    return [NSApp _interfaceStyleAppearance];
 }
 
 - (BOOL) canBecomeKeyWindow {
@@ -127,6 +138,10 @@ static NSMenuBarController *mainMenuController;
     if ([name length] == 0)
         name = [[NSProcessInfo processInfo] processName];
     return name;
+}
+
++ (void) systemAppearanceDidChange {
+    [[mainMenuController bar] _effectiveAppearanceDidChange];
 }
 
 - (instancetype) initWithDelegate: (id<NSMenuBarControllerDelegate>) delegate {

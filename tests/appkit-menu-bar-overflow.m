@@ -3,7 +3,7 @@
 // appkit-menu-bar-arrow-keys.m. All input is posted to this test's windows.
 // A window too narrow for all titles of its menu bar shows an arrow at the end of the bar. The menu
 // that opens from the arrow lists just the menus whose titles do not fit; with the mouse and with the
-// keyboard, each row opens the menu it names.
+// keyboard, each row opens the menu it names. Left and Right go round the titles that fit and the arrow.
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
@@ -12,6 +12,7 @@
 @interface NSView (MenuTrackingTest)
 - (NSMenuItem *) trackForEvent: (NSEvent *) event;
 - (NSUInteger) overflowIndex;
+- (NSUInteger) itemIndexAtPoint: (NSPoint) point;
 @end
 
 static NSView *menuView(NSView *view, NSMenu *menu) {
@@ -49,6 +50,8 @@ static NSEvent *keyEvent(NSWindow *window, unichar character, unsigned short key
     NSUInteger hidden, step;
     CGFloat listHeight;
     BOOL usesKeyboard;
+    CGFloat start;   // where in the bar to click, 0 for the arrow at its end
+    NSArray *arrows; // the Left and Right keys to press, one per tick
 }
 @end
 
@@ -60,8 +63,8 @@ static NSEvent *keyEvent(NSWindow *window, unichar character, unsigned short key
     printf("FAIL: menu tracking did not finish\n");
     exit(1);
 }
-- (NSPoint) arrowPoint {
-    return [barView convertPoint: NSMakePoint(NSMaxX([barView bounds]) - 4, NSMidY([barView bounds])) toView: nil];
+- (NSPoint) clickPoint {
+    return [barView convertPoint: NSMakePoint(start > 0 ? start : NSMaxX([barView bounds]) - 4, NSMidY([barView bounds])) toView: nil];
 }
 // The view that lists the menus which do not fit: it shows the bar's menu in another window.
 - (NSView *) list {
@@ -76,7 +79,15 @@ static NSEvent *keyEvent(NSWindow *window, unichar character, unsigned short key
     NSUInteger row = step - 1;
 
     if (step++ == 0) {
-        [NSApp postEvent: mouseEvent(NSLeftMouseUp, window, [self arrowPoint]) atStart: NO];
+        [NSApp postEvent: mouseEvent(NSLeftMouseUp, window, [self clickPoint]) atStart: NO];
+        return;
+    }
+    if (arrows != nil) {
+        BOOL right = row < [arrows count] && [[arrows objectAtIndex: row] boolValue];
+        if (row >= [arrows count])
+            [NSApp postEvent: keyEvent(window, 033, 53) atStart: NO];
+        else
+            [NSApp postEvent: keyEvent(window, right ? NSRightArrowFunctionKey : NSLeftArrowFunctionKey, right ? 124 : 123) atStart: NO];
         return;
     }
     if (row == 0)
@@ -109,7 +120,7 @@ static NSEvent *keyEvent(NSWindow *window, unichar character, unsigned short key
             selector: @selector(timeout:) userInfo: nil repeats: NO];
     [[NSRunLoop currentRunLoop] addTimer: events forMode: NSEventTrackingRunLoopMode];
     [[NSRunLoop currentRunLoop] addTimer: deadline forMode: NSEventTrackingRunLoopMode];
-    [barView trackForEvent: mouseEvent(NSLeftMouseDown, window, [self arrowPoint])];
+    [barView trackForEvent: mouseEvent(NSLeftMouseDown, window, [self clickPoint])];
     [events invalidate];
     [deadline invalidate];
 }
@@ -167,6 +178,27 @@ int main(void) {
         input->usesKeyboard = YES;
         [input track];
         failures += report([input->opened isEqual: expected], "the keyboard opens the menu of each row", input->opened);
+
+        // Opened with the arrow's list, whose menu is the bar's
+        [input->bar setDelegate: input];
+        input->arrows = @[ @YES, @NO, @NO, @YES, @YES ];
+        NSString *list = [input->bar title], *lastThatFits = [titles objectAtIndex: first - 1];
+        [input track];
+        failures += report([input->opened isEqual: @[ list, @"One", list, lastThatFits, list, @"One" ]],
+                           "Right, Left, Left, Right, Right go round the titles that fit and the arrow", input->opened);
+
+        // The first title that does not fit is cut off by the arrow, but can be clicked
+        for (CGFloat x = NSMaxX([input->barView bounds]) - 1; x > 0 && input->start == 0; x--)
+            if ([input->barView itemIndexAtPoint: NSMakePoint(x, NSMidY([input->barView bounds]))] == first)
+                input->start = x;
+        if (input->start == 0)
+            printf("SKIP: no part of a title that does not fit is shown\n");
+        else {
+            input->arrows = @[ @YES, @YES ];
+            [input track];
+            failures += report([input->opened isEqual: @[ [titles objectAtIndex: first], list, @"One" ]],
+                               "Right from the title that is cut off goes to the arrow", input->opened);
+        }
         return failures ? 1 : 0;
     }
 }
