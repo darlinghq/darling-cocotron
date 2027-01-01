@@ -85,6 +85,26 @@ int main(void) {
             expect(window.isVisible, "the window counts as shown");
             expect(window.windowNumber == 0, "the shown window has number 0");
 
+            NSMenu *menu = [[NSMenu alloc] initWithTitle: @"menu"];
+            [menu addItemWithTitle: @"One" action: NULL keyEquivalent: @""];
+            __block int ended = 0;
+            [[NSNotificationCenter defaultCenter] addObserverForName: NSMenuDidEndTrackingNotification
+                                                              object: menu
+                                                               queue: nil
+                                                          usingBlock: ^(NSNotification *note) { ended++; }];
+            BOOL chosen = [menu popUpMenuPositioningItem: nil atLocation: NSMakePoint(10, 10) inView: text];
+            expect(!chosen && ended == 1, "menu tracking ends at once with nothing chosen");
+
+            // A pop-up button's own list tracks in a second loop
+            NSPopUpButton *button = [[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 120, 25)
+                                                               pullsDown: NO];
+            button.menu = menu;
+            [menu addItemWithTitle: @"Two" action: NULL keyEquivalent: @""];
+            [button selectItemAtIndex: 1];
+            [text addSubview: button];
+            [button performClick: nil];
+            expect(button.indexOfSelectedItem == 1 && ended == 2, "a pop-up button's list ends at once too");
+
             Stopper *stopper = [Stopper new];
             [NSTimer scheduledTimerWithTimeInterval: 2.0
                                              target: stopper

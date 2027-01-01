@@ -379,6 +379,17 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         [self _willBeginTracking];
     }
 
+    // No event can arrive without a screen: end at once, as a dismissed menu does.
+    if ([[NSScreen screens] count] == 0) {
+        _NSMenuTrackingEnd(session);
+        if (_selectedItemIndex != NSNotFound)
+            [self _delegateWillHighlightItemAtIndex: NSNotFound];
+        [self _didEndTracking];
+        _selectedItemIndex = NSNotFound;
+        [[self window] setAcceptsMouseMovedEvents: oldAcceptsMouseMovedEvents];
+        return nil;
+    }
+
     // And we, of course, are first on the stack
     [viewStack addObject: self];
 
