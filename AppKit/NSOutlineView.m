@@ -414,7 +414,10 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (id) child: (NSInteger) index ofItem: (id) item {
-    // Observed on macOS 10.14.4 and 26.7.3: an index without a child is refused before the data source sees it.
+    // Observed on macOS 10.14.4 and 26.7.3: an index without a child is refused before the data source sees it. Without a data
+    // source or a bound tree the answer is nil.
+    if (!usesDataSourceContent(self) && [self _binderForBinding: @"content"] == nil)
+        return nil;
     NSInteger count = [self numberOfChildrenOfItem: item];
     if (index < 0 || index >= count)
         [NSException raise: NSRangeException format: @"child %ld of an item with %ld children", (long) index, (long) count];
