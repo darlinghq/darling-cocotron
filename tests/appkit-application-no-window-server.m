@@ -49,6 +49,19 @@ static double processorSeconds(void) {
 }
 @end
 
+@interface ContextView : NSView
+@property int opened, closed;
+@end
+
+@implementation ContextView
+- (void) willOpenMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
+    self.opened++;
+}
+- (void) didCloseMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
+    self.closed++;
+}
+@end
+
 int main(void) {
     // Before anything looks for a window system
     unsetenv("DISPLAY");
@@ -104,6 +117,21 @@ int main(void) {
             [text addSubview: button];
             [button performClick: nil];
             expect(button.indexOfSelectedItem == 1 && ended == 2, "a pop-up button's list ends at once too");
+
+            ContextView *context = [[ContextView alloc] initWithFrame: NSMakeRect(0, 0, 50, 50)];
+            [text addSubview: context];
+            NSEvent *press = [NSEvent mouseEventWithType: NSEventTypeRightMouseDown
+                                                location: NSMakePoint(10, 10)
+                                           modifierFlags: 0
+                                               timestamp: 0
+                                            windowNumber: window.windowNumber
+                                                 context: nil
+                                             eventNumber: 0
+                                              clickCount: 1
+                                                pressure: 1];
+            [NSMenu popUpContextMenu: menu withEvent: press forView: context];
+            expect(ended == 3, "a context menu ends at once too");
+            expect(context.opened == 1 && context.closed == 1, "its view hears that the menu opens and that it closed");
 
             Stopper *stopper = [Stopper new];
             [NSTimer scheduledTimerWithTimeInterval: 2.0
