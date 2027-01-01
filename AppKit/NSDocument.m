@@ -1067,9 +1067,16 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                   didSaveSelector: (SEL) selector
                       contextInfo: (void *) info
 {
-    // First make sure there are no uncommitted changes
-    for (id editor in [[NS_EXTRA(NSDocument, self)->_activeEditors copy] autorelease]) {
-        [editor commitEditing];
+    // First make sure there are no uncommitted changes. A value that cannot be
+    // accepted is not left out: nothing is saved.
+    if (![self _commitActiveEditors]) {
+        if ([delegate respondsToSelector: selector]) {
+            void (*delegateMethod)(id, SEL, id, BOOL, void *);
+            delegateMethod = (void (*)(id, SEL, id, BOOL, void *))
+                    [delegate methodForSelector: selector];
+            delegateMethod(delegate, selector, self, NO, info);
+        }
+        return;
     }
 
     // Do we already have a file on disk for this document?
