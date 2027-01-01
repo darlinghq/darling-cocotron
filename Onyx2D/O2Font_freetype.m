@@ -2007,6 +2007,30 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
     return filename;
 }
 
+// The system font in place of a font that neither the prefix nor fontconfig has,
+// bold and italic as the name says. Told once for each name.
+static NSString *systemFontFileForMissingName(NSString *name, int *faceIndex) {
+    BOOL bold = [name rangeOfString: @"bold" options: NSCaseInsensitiveSearch].location != NSNotFound;
+    BOOL italic = [name rangeOfString: @"italic" options: NSCaseInsensitiveSearch].location != NSNotFound ||
+                  [name rangeOfString: @"oblique" options: NSCaseInsensitiveSearch].location != NSNotFound;
+    NSString *style = bold ? (italic ? @"Bold Italic" : @"Bold") : (italic ? @"Italic" : @"Regular");
+    for (NSDictionary *face in systemFaces()) {
+        if (![[face objectForKey: @"style"] isEqualToString: style])
+            continue;
+        static NSMutableSet *told = nil;
+        @synchronized([O2Font_freetype class]) {
+            if (told == nil)
+                told = [[NSMutableSet alloc] init];
+            if (![told containsObject: name]) {
+                [told addObject: name];
+                NSLog(@"No font found for name %@, the system font (%@) stands in", name, style);
+            }
+        }
+        return fileOfSystemFace(face, faceIndex);
+    }
+    return nil;
+}
+
 - (instancetype) initWithFontName: (NSString *) name {
     self = [super initWithFontName: name];
 
@@ -2028,6 +2052,8 @@ static NSString *resolveFontFile(Class cls, NSString *name, int *faceIndex) {
         [cached release];
     } else {
         filename = resolveFontFile([self class], name, &faceIndex);
+        if (filename == nil && name != nil)
+            filename = systemFontFileForMissingName(name, &faceIndex);
         if (filename != nil && name != nil) {
             @synchronized([O2Font_freetype class]) {
                 if (generation == fontGeneration) {
