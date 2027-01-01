@@ -293,8 +293,72 @@ static void setRowState(NSTableRowView *rowView, int state) {
     }
 }
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    // The row views, which hold the cell views, are made again by the copy; decoded ones would be stray views
+    NSMutableArray *subviews = _subviews;
+    NSMutableArray *archived = [subviews mutableCopy];
+    for (NSView *view in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
+        [archived removeObjectIdenticalTo: view];
+    _subviews = archived;
+    @try {
+        [super encodeWithCoder: coder];
+    } @finally {
+        _subviews = subviews;
+        [archived release];
+    }
+
+    unsigned flags = NS_EXTRA(NSTableView, self)->_allowsColumnReordering ? 0x80000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsColumnResizing ? 0x40000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsEmptySelection ? 0x10000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsMultipleSelection ? 0x08000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsColumnSelection ? 0x04000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_alternatingRowBackground ? 0x00800000 : 0;
+    [coder encodeInt: flags forKey: @"NSTvFlags"];
+    [coder encodeInt: NS_EXTRA(NSTableView, self)->_columnAutoresizingStyle forKey: @"NSColumnAutoresizingStyle"];
+    [coder encodeObject: _headerView forKey: @"NSHeaderView"];
+    [coder encodeObject: _cornerView forKey: @"NSCornerView"];
+    [coder encodeObject: _tableColumns forKey: @"NSTableColumns"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: _gridColor forKey: @"NSGridColor"];
+    [coder encodeFloat: _standardRowHeight forKey: @"NSRowHeight"];
+    [coder encodeFloat: _intercellSpacing.width forKey: @"NSIntercellSpacingWidth"];
+    [coder encodeFloat: _intercellSpacing.height forKey: @"NSIntercellSpacingHeight"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_selectionHighlightStyle
+                  forKey: @"NSTableViewSelectionHighlightStyle"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_rowSizeStyle forKey: @"NSTableViewRowSizeStyle"];
+    [coder encodeInt: NS_EXTRA(NSTableView, self)->_gridStyleMask forKey: @"NSGridStyleMask"];
+    [coder encodeBool: NS_EXTRA(NSTableView, self)->_allowsTypeSelect forKey: @"NSAllowsTypeSelect"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_draggingSourceMaskLocal forKey: @"NSDraggingSourceMaskForLocal"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_draggingSourceMaskNonLocal
+                  forKey: @"NSDraggingSourceMaskForNonLocal"];
+    if ([NS_EXTRA(NSTableView, self)->_registeredNibs count] != 0)
+        [coder encodeObject: NS_EXTRA(NSTableView, self)->_registeredNibs forKey: @"NSTableViewArchivedReusableViewsKey"];
+    // The table keeps its own target and action, not the control's
+    [coder encodeConditionalObject: NS_EXTRA(NSTableView, self)->_target forKey: @"NSControlTarget"];
+    if (NS_EXTRA(NSTableView, self)->_action != NULL)
+        [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTableView, self)->_action) forKey: @"NSControlAction"];
+
+    // Our keys, written for what is not the default: how an Apple archive holds these is not known
+    if (NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom &&
+        NS_EXTRA(NSTableView, self)->_styledRowHeight != _standardRowHeight)
+        [coder encodeFloat: NS_EXTRA(NSTableView, self)->_styledRowHeight forKey: @"DarlingStyledRowHeight"];
+    if (_doubleAction != NULL)
+        [coder encodeObject: NSStringFromSelector(_doubleAction) forKey: @"DarlingDoubleAction"];
+    // A comparator block cannot be archived; the orders after one are dropped with it
+    NSUInteger ordered = 0;
+    for (NSSortDescriptor *descriptor in NS_EXTRA(NSTableView, self)->_sortDescriptors) {
+        if ([descriptor selector] == NULL)
+            break;
+        ordered++;
+    }
+    if (ordered != 0)
+        [coder encodeObject: [NS_EXTRA(NSTableView, self)->_sortDescriptors subarrayWithRange: NSMakeRange(0, ordered)]
+                     forKey: @"DarlingSortDescriptors"];
 }
 
 // QUIRK: clickedRow and clickedColumn answer the click only while the click is being handled (the action and
@@ -325,6 +389,15 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         unsigned flags = [keyed decodeIntForKey: @"NSTvFlags"];
 
         NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib = YES;
+        // A nib says whether it is on; without the key it is, the documented default
+        NS_EXTRA(NSTableView, self)->_allowsTypeSelect = ![keyed containsValueForKey: @"NSAllowsTypeSelect"] ||
+                [keyed decodeBoolForKey: @"NSAllowsTypeSelect"];
+        _doubleAction = NSSelectorFromString([keyed decodeObjectForKey: @"DarlingDoubleAction"]);
+        NS_EXTRA(NSTableView, self)->_sortDescriptors = [[keyed decodeObjectForKey: @"DarlingSortDescriptors"] copy];
+
+        // -target and -action answer from the table's ivars, not from the control's
+        NS_EXTRA(NSTableView, self)->_target = [keyed decodeObjectForKey: @"NSControlTarget"];
+        NS_EXTRA(NSTableView, self)->_action = NSSelectorFromString([keyed decodeObjectForKey: @"NSControlAction"]);
 
         _headerView = [[keyed decodeObjectForKey: @"NSHeaderView"] retain];
         [_headerView setTableView: self];
@@ -367,6 +440,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
             // the style or the table style is set at run time.
             NS_EXTRA(NSTableView, self)->_styledRowHeight = _standardRowHeight;
         }
+        if ([keyed containsValueForKey: @"DarlingStyledRowHeight"])
+            NS_EXTRA(NSTableView, self)->_styledRowHeight = [keyed decodeFloatForKey: @"DarlingStyledRowHeight"];
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
         NS_EXTRA(NSTableView, self)->_lastSelectedRow = -1;
         NS_EXTRA(NSTableView, self)->_shiftAnchor = NS_EXTRA(NSTableView, self)->_keyAnchor = -1;
