@@ -1331,24 +1331,36 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
 }
 
 // The question whether to save a document that is to close: who is told the answer.
+enum CloseQuestionKind {
+    AsksToSave,       // Save, Cancel, Don't Save
+    AsksAfterFailure, // Save As, Cancel, Don't Save
+    AsksAfterRefusal, // Cancel, Don't Save
+};
+
 struct CloseQuestion {
     id delegate;
     SEL selector;
     void *info;
-    BOOL saveFailed; // the answer to "could not be saved", not to "save changes?"
+    enum CloseQuestionKind kind;
 };
 
 // The answer: save (elsewhere, after a failed save), then tell the delegate whether it was saved, or tell it at once whether the document may close.
 - (void) _closeQuestion: (struct CloseQuestion *) question decided: (NSModalResponse) response {
-    if (response == NSAlertFirstButtonReturn && question->saveFailed) {
+    if (question->kind == AsksAfterRefusal) {
+        NSDocumentCanCloseDecided(self, question->delegate, question->selector,
+                                  response == NSAlertSecondButtonReturn,
+                                  question->info);
+    } else if (response == NSAlertFirstButtonReturn &&
+               question->kind == AsksAfterFailure) {
         if ([self _commitActiveEditors])
             [self runModalSavePanelForSaveOperation: NSSaveAsOperation
                                            delegate: question->delegate
                                     didSaveSelector: question->selector
                                         contextInfo: question->info];
         else
-            NSDocumentCanCloseDecided(self, question->delegate,
-                                      question->selector, NO, question->info);
+            [self _askAfterRefusedEditor: question->delegate
+                     shouldCloseSelector: question->selector
+                             contextInfo: question->info];
     } else if (response == NSAlertFirstButtonReturn)
         [self saveDocumentWithDelegate: question->delegate didSaveSelector: question->selector contextInfo: question->info];
     else
@@ -1367,7 +1379,7 @@ struct CloseQuestion {
 
 // The question is a sheet of the document window, or a panel when there is no window to show it on.
 - (void) _askCloseQuestion: (NSAlert *) alert
-                saveFailed: (BOOL) saveFailed
+                      kind: (enum CloseQuestionKind) kind
                   delegate: delegate
        shouldCloseSelector: (SEL) selector
                contextInfo: (void *) info
@@ -1381,16 +1393,42 @@ struct CloseQuestion {
         question->delegate = [delegate retain];
         question->selector = selector;
         question->info = info;
-        question->saveFailed = saveFailed;
+        question->kind = kind;
         [self retain];
         [alert beginSheetModalForWindow: window
                           modalDelegate: self
                          didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
                             contextInfo: question];
     } else {
-        struct CloseQuestion question = { delegate, selector, info, saveFailed };
+        struct CloseQuestion question = { delegate, selector, info, kind };
         [self _closeQuestion: &question decided: [alert runModal]];
     }
+}
+
+// An editor that keeps refusing would otherwise leave no way to close: Cancel,
+// to correct the value, or close without saving.
+- (void) _askAfterRefusedEditor: delegate
+            shouldCloseSelector: (SEL) selector
+                    contextInfo: (void *) info
+{
+    NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText: [NSString stringWithFormat:
+                                             NSLocalizedStringFromTableInBundle(
+                                                     DARLING_USTR("The changes to “%@” cannot be saved."), nil,
+                                                     bundle, @""),
+                                             [self displayName]]];
+    [alert setInformativeText: NSLocalizedStringFromTableInBundle(
+                                       DARLING_USTR("A field holds a value that cannot be accepted. Cancel to correct it, "
+                                       "or close without saving."),
+                                       nil, bundle, @"")];
+    [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(DARLING_USTR("Don’t Save"), nil, bundle, @"")];
+    [self _askCloseQuestion: alert
+                       kind: AsksAfterRefusal
+                   delegate: delegate
+        shouldCloseSelector: selector
+                contextInfo: info];
 }
 
 // Without this a document whose save fails could be neither closed nor, with its
@@ -1418,7 +1456,7 @@ struct CloseQuestion {
     [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(DARLING_USTR("Don’t Save"), nil, bundle, @"")];
     [self _askCloseQuestion: alert
-                 saveFailed: YES
+                       kind: AsksAfterFailure
                    delegate: delegate
         shouldCloseSelector: selector
                 contextInfo: info];
@@ -1449,7 +1487,9 @@ struct CloseQuestion {
     if (autosavesInPlace && [self fileURL] != nil && !changedElsewhere) {
         // What is still being typed belongs in the file.
         if (![self _commitActiveEditors]) {
-            NSDocumentCanCloseDecided(self, delegate, selector, NO, info);
+            [self _askAfterRefusedEditor: delegate
+                     shouldCloseSelector: selector
+                             contextInfo: info];
             return;
         }
         [self autosaveWithImplicitCancellability: NO
@@ -1500,7 +1540,7 @@ struct CloseQuestion {
                                                                   nil, bundle, @"")];
 
     [self _askCloseQuestion: alert
-                 saveFailed: NO
+                 kind: AsksToSave
                    delegate: delegate
         shouldCloseSelector: selector
                 contextInfo: info];
