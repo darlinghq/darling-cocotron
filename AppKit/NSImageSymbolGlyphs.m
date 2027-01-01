@@ -394,6 +394,14 @@ static void drawTurnRightDown(NSRect box, CGFloat line) {
     arrowHead(box, line, 0.7, 0.1, 0, -1, 0.22);
 }
 
+// Two chevrons pointing right, side by side.
+static void drawChevronsRight(NSRect box, CGFloat line) {
+    static const CGFloat first[3][2] = {{0.1, 0.82}, {0.44, 0.5}, {0.1, 0.18}};
+    static const CGFloat second[3][2] = {{0.56, 0.82}, {0.9, 0.5}, {0.56, 0.18}};
+    [polyline(box, line, first, 3, NO) stroke];
+    [polyline(box, line, second, 3, NO) stroke];
+}
+
 // A circle (dashed when dotted) with an arrow up or down in it.
 static void drawCircleArrow(NSRect box, CGFloat line, int direction, BOOL dotted) {
     CGFloat side = MIN(NSWidth(box), NSHeight(box));
@@ -1310,6 +1318,7 @@ static const struct {
 } glyphs[] = {
     { "1.magnifyingglass", drawOneMagnifier },
     { "clock.fill", drawClockFill },
+    { "chevron.right.2", drawChevronsRight },
     { "plusminus.circle", drawPlusMinusCircle },
     { "plusminus.circle.fill", drawPlusMinusCircleFill },
     { "burst", drawBurst },
@@ -1500,7 +1509,6 @@ static const struct {
     { "chevron.forward", "go-next-symbolic" },
     { "chevron.left", "go-previous-symbolic" },
     { "chevron.right", "go-next-symbolic" },
-    { "chevron.right.2", "go-next-symbolic" },
     { "chevron.up", "go-up-symbolic" },
     { "clock", "preferences-system-time-symbolic" },
     { "cloud", "weather-overcast-symbolic" },
