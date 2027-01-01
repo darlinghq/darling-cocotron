@@ -243,8 +243,23 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 #endif
 }
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeFloat: NS_EXTRA(NSOutlineView, self)->_indentationPerLevel
+                forKey: @"NSOutlineViewIndentationPerLevelKey"];
+
+    // Our keys, written for what is not the default: how an Apple archive holds these is not known.
+    // The levels the outline column's width already includes:
+    if (NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels != 0)
+        [coder encodeInteger: NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels forKey: @"DarlingOutlineColumnLevels"];
+    NSUInteger column = [_tableColumns indexOfObjectIdenticalTo: _outlineTableColumn];
+    if (column != NSNotFound && column != 0)
+        [coder encodeInteger: column forKey: @"DarlingOutlineColumnIndex"];
 }
 
 - (void) invalidateRowCache {
@@ -276,8 +291,10 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
         [self invalidateRowCache];
 
-        if ([[self tableColumns] count] > 0)
-            _outlineTableColumn = [[[self tableColumns] objectAtIndex: 0] retain];
+        NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels = [keyed decodeIntegerForKey: @"DarlingOutlineColumnLevels"];
+        NSUInteger column = [keyed decodeIntegerForKey: @"DarlingOutlineColumnIndex"];
+        if (column < [[self tableColumns] count])
+            _outlineTableColumn = [[[self tableColumns] objectAtIndex: column] retain];
     } else {
         createItemMapTables(self);
 
