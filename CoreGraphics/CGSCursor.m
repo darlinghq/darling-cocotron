@@ -242,8 +242,9 @@ CGError CGSCursorSetCurrent(CGSCursorRef cursor)
 // re-selects its current cursor at once; other processes read the value whenever they make a cursor, so they
 // follow on their next cursor change, not live.
 // Test: coregraphics-cursor-scale
-static atomic_uint g_localCursorScale; // the bits of a float; used when there is no shared state file
+static atomic_uint g_localCursorScale; // like the shared word; used when there is no shared state file
 
+// The bits of a float, little endian
 static atomic_uint *cursorScaleWord(void)
 {
 	atomic_uint *shared = _CGSSharedState();
@@ -255,7 +256,7 @@ CGError CGSGetCursorScale(CGSConnectionID connection, float *outScale)
 	(void) connection;
 	if (outScale == NULL)
 		return kCGErrorIllegalArgument;
-	uint32_t bits = atomic_load(cursorScaleWord());
+	uint32_t bits = CFSwapInt32LittleToHost(atomic_load(cursorScaleWord()));
 	float scale = 1.0f;
 	if (bits != 0)
 		memcpy(&scale, &bits, sizeof(scale));
@@ -274,7 +275,7 @@ CGError CGSSetCursorScale(CGSConnectionID connection, float scale)
 		return kCGErrorSuccess;
 	uint32_t bits;
 	memcpy(&bits, &scale, sizeof(bits));
-	atomic_store(cursorScaleWord(), bits);
+	atomic_store(cursorScaleWord(), CFSwapInt32HostToLittle(bits));
 	// Selecting the current cursor again asks the backend to rasterize it at the new scale.
 	CGSConnectionID connectionID = CGSMainConnectionID();
 	CGSConnection *cgsConnection = _CGSConnectionForID(connectionID);

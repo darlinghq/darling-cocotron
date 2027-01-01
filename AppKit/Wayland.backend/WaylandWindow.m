@@ -577,50 +577,39 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     }
 }
 // Drain any subwindow whose off-thread swap left a pending flush or unset viewport crop
-// before committing the parent surface, then re-arm trailing unsets afterward.
-- (NSArray *) preparePendingSubwindowsFlushingStackIfNeeded: (BOOL) restack {
-    NSMutableArray *pendingUnsets = nil;
+// before committing the parent surface.
+- (void) preparePendingSubwindowsFlushingStackIfNeeded: (BOOL) restack {
     BOOL anyFlushed = NO;
     for (NSValue *value in [[_subwindows copy] autorelease]) {
         WaylandSubWindow *child = [value pointerValue];
-        BOOL childNeedsUnset = NO;
-        if ([child flushPendingBeforeParentCommitNeedTrailingUnset: &childNeedsUnset]) {
+        if ([child flushPendingBeforeParentCommit])
             anyFlushed = YES;
-            if (childNeedsUnset) {
-                if (!pendingUnsets)
-                    pendingUnsets = [NSMutableArray array];
-                [pendingUnsets addObject: child];
-            }
-        }
         [child cropBeforeParentCommitOfSize: [_cgsWindow presentedBackingLogicalSize]];
     }
     if (restack && anyFlushed)
         [self stackSubwindows];
-    return pendingUnsets;
 }
-- (void) completeSubwindowsAfterParentCommit: (NSArray *) pendingUnsets {
-    for (WaylandSubWindow *child in pendingUnsets)
-        [child completeAfterParentCommit: YES];
+- (void) completeSubwindowsAfterParentCommit {
     for (NSValue *value in _subwindows)
         [(WaylandSubWindow *) [value pointerValue] parentSurfaceCommitted];
 }
 - (id) willCommitParentSurface {
-    id token = [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
+    [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
     [self updateDrawnRects];
-    return token;
+    return nil;
 }
 - (void) didCommitParentSurface: (id) token {
-    [self completeSubwindowsAfterParentCommit: (NSArray *) token];
+    [self completeSubwindowsAfterParentCommit];
 }
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface {
     if (!parentSurface)
         return;
-    NSArray *pendingUnsets = [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
+    [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
     [self stackSubwindows];
     [self updateDrawnRects];
     union wl_argument none[] = {{.o = NULL}};
     WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
-    [self completeSubwindowsAfterParentCommit: pendingUnsets];
+    [self completeSubwindowsAfterParentCommit];
     if (_mouseWhereDrawn && ![NSThread isMainThread])
         [self askMainThread: @selector(commitDrawnRects) pending: &_drawnRectsPending];
 }
@@ -1318,7 +1307,8 @@ static BOOL isRecent(uint64_t since) {
 
 - (void) activationDeferred {
     NSWindow *delegate = _delegate;
-    if (_invalidated || delegate == nil || [delegate isKeyWindow])
+    // A window that was ordered out since must not become key now.
+    if (_invalidated || !_shouldBeMapped || delegate == nil || [delegate isKeyWindow])
         return;
     if (!_fullyTransparent && !_activated)
         return;
@@ -2810,6 +2800,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     } @finally {
         [self sizeReported: mask serial: serial];
     }
+    // The window was ordered out since: the focus it had went away with it, and must not make it key now.
+    if (activationChanged && activated && !_shouldBeMapped)
+        return;
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)

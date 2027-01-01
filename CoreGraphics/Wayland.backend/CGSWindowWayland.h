@@ -120,6 +120,8 @@ typedef enum {
     NSString *_titleDrawn;
     CGSToplevelConfigure _lastConfigure; // the last configure the compositor sent a toplevel, for reporting it again
     CGSWaylandRole _role;
+    // While a thread that is not the main one makes the role: the queue the events of the role's objects come on.
+    struct wl_event_queue *_roleQueue;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
     CGSWindowWayland *_popupParent;
     // A menu that is tracked (-setToplevelHoldsInputForMenu:): its pop-up takes a grab, with the serial it was taken with.

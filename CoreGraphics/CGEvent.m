@@ -577,17 +577,21 @@ CGPoint CGEventGetUnflippedLocation(CGEventRef event)
 		conn = _CGSConnectionForID(CGSDefaultConnection);
 
 	// Implementaton should cache this for fast access
+	// The pool is for a program that has none that is drained: describing the displays makes autoreleased objects
+	NSAutoreleasePool* pool = [[NSAutoreleasePool alloc] init];
 	NSArray<CGSScreen*>* screens = [conn createScreens];
 
 	if ([screens count] == 0)
 	{
 		[screens release];
+		[pool drain];
 		return CGPointMake(-1, -1);
 	}
 
 	// The connection caches the displays to speed this up
 	pt.y = [[screens objectAtIndex: 0] bounds].size.height - pt.y;
 	[screens release];
+	[pool drain];
 
 	return pt;
 }
