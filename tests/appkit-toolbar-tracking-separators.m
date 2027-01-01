@@ -11,6 +11,8 @@ static int failures;
 @property NSMutableDictionary<NSString *, NSButton *> *buttons;
 @property NSSplitView *splitView;
 @property BOOL flexible; // a flexible space in the middle section
+@property BOOL crowded; // more items after the second separator than its section holds, the last of high priority
+@property BOOL filled; // only the separator for the second divider, behind more narrow items than the toolbar holds
 @end
 
 @implementation Delegate
@@ -19,6 +21,17 @@ static int failures;
                                      @"third", @"second separator", @"last"] mutableCopy];
     if (self.flexible)
         [identifiers insertObject: NSToolbarFlexibleSpaceItemIdentifier atIndex: 3];
+    if (self.crowded) {
+        for (int i = 0; i < 12; i++)
+            [identifiers addObject: [NSString stringWithFormat: @"more %d", i]];
+        [identifiers addObject: @"high"];
+    }
+    if (self.filled) {
+        [identifiers removeAllObjects];
+        for (int i = 0; i < 40; i++)
+            [identifiers addObject: [NSString stringWithFormat: @"fill %d", i]];
+        [identifiers addObjectsFromArray: @[@"second separator", @"last"]];
+    }
     return identifiers;
 }
 - (NSArray *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar {
@@ -34,6 +47,10 @@ static int failures;
     NSButton *button = [[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 30, 24)];
     item.view = button;
     item.minSize = item.maxSize = NSMakeSize(30, 24);
+    if ([identifier isEqualToString: @"high"])
+        item.visibilityPriority = NSToolbarItemVisibilityPriorityHigh;
+    if ([identifier hasPrefix: @"fill "]) // as narrow as a separator: where one more does not fit, neither does it
+        item.minSize = item.maxSize = NSMakeSize(1, 24);
     self.buttons[identifier] = button;
     return item;
 }
@@ -142,6 +159,35 @@ int main(void) {
         setDividers(second, spaced, 160, 400);
         checkAligned(spaced);
         CHECK(maxX(spaced.buttons[@"third"]) >= dividerAt(spaced, 1) - 20);
+
+        // A window that cannot show everything: the sections stay at their dividers, and of the items after the
+        // last one, which has room for two, the high priority one and the leftmost stay.
+        Delegate *full = [[Delegate alloc] init];
+        full.crowded = YES;
+        NSWindow *third = makeWindow(full);
+        setDividers(third, full, 190, 470);
+        checkAligned(full);
+        NSArray *visible = [third.toolbar.visibleItems valueForKey: @"itemIdentifier"];
+        CHECK([visible containsObject: @"second"] && [visible containsObject: @"third"]);
+        CHECK([visible containsObject: @"last"] && [visible containsObject: @"high"]);
+        CHECK(![visible containsObject: @"more 0"] && ![visible containsObject: @"more 11"]);
+        CHECK(maxX(full.buttons[@"last"]) <= minX(full.buttons[@"high"]) && maxX(full.buttons[@"high"]) <= 600);
+
+        // With the trailing pane collapsed the separator's divider is at the window's edge and the separator finds no
+        // room. Opening the pane alone brings it back.
+        Delegate *late = [[Delegate alloc] init];
+        late.filled = YES;
+        NSWindow *fourth = makeWindow(late);
+        setDividers(fourth, late, 190, 400);
+        NSSplitViewItem *trailing = ((NSSplitViewController *) fourth.contentViewController).splitViewItems[2];
+        trailing.collapsed = YES;
+        settle(fourth);
+        CHECK(dividerAt(late, 1) > 580);
+        CHECK(![[fourth.toolbar.visibleItems valueForKey: @"itemIdentifier"] containsObject: @"second separator"]);
+        trailing.collapsed = NO;
+        settle(fourth);
+        CHECK(dividerAt(late, 1) < 500);
+        CHECK(late.buttons[@"last"].window == fourth && startsAt(late.buttons[@"last"], dividerAt(late, 1)));
     }
     if (failures)
         return 1;
