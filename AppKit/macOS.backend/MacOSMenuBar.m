@@ -124,7 +124,8 @@ static uint32_t firstScalar(NSString *string) {
         separator = NO;
         any = YES;
         NSMenu *submenu = [item submenu];
-        uint32_t state = ([item isEnabled] ? DH_MENU_ENABLED : 0) |
+        // A submenu opens whatever its own item says, as in the menus that the windows show.
+        uint32_t state = ([item isEnabled] || submenu != nil ? DH_MENU_ENABLED : 0) |
                          ([item state] == NSOnState      ? DH_MENU_CHECKED
                           : [item state] == NSMixedState ? DH_MENU_MIXED
                                                          : 0);
