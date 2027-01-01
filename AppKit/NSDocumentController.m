@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSOpenPanel.h>
+#import <AppKit/NSTextView.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
@@ -118,11 +119,53 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 static NSMapTable *reviewAnswers;
 static NSUInteger reviewGeneration;
 
-// NSNull without unsaved changes. The count alone repeats after a save; the file date then differs.
+// Ends the undo group of the last event, which counts its changes, as the run loop does only in the default mode and so
+// not while a NSTerminateLater reply is waited for. YES when actions are left in a group that the application holds
+// open (with -setGroupsByEvent: NO the document's first group never ends): they are not in the change count.
+static BOOL closeEventGroup(NSDocument *document) {
+    if (![document hasUndoManager])
+        return NO;
+
+    NSUndoManager *undoManager = [document undoManager];
+
+    if ([undoManager groupsByEvent] && [undoManager groupingLevel] == 1)
+        [undoManager endUndoGrouping];
+    return [undoManager groupingLevel] > 0 && [undoManager canUndo];
+}
+
+// Typing that is joined to an earlier undo action is not counted as a change.
+static void breakCoalescingInView(NSView *view) {
+    if ([view isKindOfClass: [NSTextView class]])
+        [(NSTextView *) view breakUndoCoalescing];
+    for (NSView *subview in [view subviews])
+        breakCoalescingInView(subview);
+}
+
+static void breakCoalescing(NSDocument *document) {
+    for (NSWindowController *controller in [document windowControllers]) {
+        NSWindow *window = [controller isWindowLoaded] ? [controller window] : nil;
+        NSView *content = [window contentView];
+
+        breakCoalescingInView([content superview] != nil ? [content superview] : content);
+        breakCoalescingInView((NSView *) [window fieldEditor: NO forObject: nil]);
+    }
+}
+
+static id fileDate(NSDocument *document) {
+    NSDate *date = [document fileModificationDate];
+
+    return date != nil ? (id) date : (id) [NSNull null];
+}
+
+// NSNull without unsaved changes; a held group counts as one. The count alone repeats after a save; the file date then
+// differs.
 static id changeState(NSDocument *document) {
-    if (![document isDocumentEdited])
+    BOOL held = closeEventGroup(document);
+
+    if (![document isDocumentEdited] && !held)
         return [NSNull null];
-    return [NSArray arrayWithObjects: [document changeCountTokenForSaveOperation: NSSaveOperation],
+    return [NSArray arrayWithObjects: [NSNumber numberWithBool: held],
+                                      [document changeCountTokenForSaveOperation: NSSaveOperation],
                                       [document fileModificationDate], nil];
 }
 
@@ -1017,9 +1060,10 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
 // A document that has not been asked, or has unsaved changes it was not asked about.
 - (NSDocument *) _unansweredDocument {
     for (NSDocument *document in [_documents reverseObjectEnumerator]) {
+        id state = changeState(document);
         id answered = [reviewAnswers objectForKey: document];
 
-        if (answered == nil || ([document isDocumentEdited] && ![answered isEqual: changeState(document)]))
+        if (answered == nil || (state != [NSNull null] && ![answered isEqual: state]))
             return document;
     }
     return nil;
@@ -1030,8 +1074,9 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
 }
 
 - (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info {
-    NSDictionary *context = [[NSDictionary alloc]
-            initWithObjectsAndKeys: [NSNumber numberWithUnsignedInteger: reviewGeneration], @"generation",
+    NSMutableDictionary *context = [[NSMutableDictionary alloc]
+            initWithObjectsAndKeys: [NSCountedSet set], @"asked",
+                                    [NSNumber numberWithUnsignedInteger: reviewGeneration], @"generation",
                                     [NSValue valueWithPointer: info], @"contextInfo",
                                     NSStringFromSelector(selector), @"selector",
                                     delegate, @"delegate", nil];
@@ -1061,6 +1106,17 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
         }
     }
 
+    // Asking cannot settle a document whose state never compares equal: stop quitting instead.
+    NSCountedSet *asked = [context objectForKey: @"asked"];
+
+    [asked addObject: document];
+    if ([asked countForObject: document] > 3) {
+        [self _reportToDelegateOfContext: context result: NO];
+        return;
+    }
+    breakCoalescing(document);
+    [(NSMutableDictionary *) context setObject: fileDate(document) forKey: @"date"];
+
     [document canCloseDocumentWithDelegate: self
                        shouldCloseSelector: @selector(_reviewedDocument:shouldClose:context:)
                                contextInfo: context];
@@ -1075,7 +1131,15 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
         [self _reportToDelegateOfContext: context result: NO];
         return;
     }
-    [reviewAnswers setObject: changeState(document) forKey: document];
+    // Counts the last event's changes before they are looked at.
+    closeEventGroup(document);
+    // Still changed after a save (the count is not zero): the changes made during it have no answer yet.
+    BOOL saved = ![fileDate(document) isEqual: [context objectForKey: @"date"]];
+
+    if (!saved || ![document isDocumentEdited] ||
+        [[document changeCountTokenForSaveOperation: NSSaveOperation] isEqual: [NSNumber numberWithInt: 0]])
+        [reviewAnswers setObject: changeState(document) forKey: document];
+    breakCoalescing(document);
     [self _reviewNextDocument: context];
 }
 

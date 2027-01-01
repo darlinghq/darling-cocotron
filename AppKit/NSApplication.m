@@ -3477,6 +3477,8 @@ static NSUInteger terminateDepth, terminateAttempt;
 - (void) _cancelTermination {
     terminateReplyPending = NO;
     NS_EXTRA(NSApplication, self)->_terminateInProgress = NO;
+    // They hold the documents, closed ones too.
+    [[NSDocumentController sharedDocumentController] _forgetAnswers];
 }
 
 // NSTerminateLater: the application runs in the modal panel mode until it replies.
