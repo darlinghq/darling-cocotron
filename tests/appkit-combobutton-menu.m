@@ -58,7 +58,8 @@ static void reset(Watcher *watcher) {
 }
 @end
 @implementation Button
-- (void) willOpenMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
+// Sent for a cancelled menu too, with the event that the menu was handed.
+- (void) didCloseMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
     handedOn = [event timestamp] - pressed;
 }
 @end

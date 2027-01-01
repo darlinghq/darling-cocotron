@@ -214,7 +214,8 @@ static const NSTimeInterval kLongPress = 0.5;
                                         dequeue: NO]) != nil &&
            [next type] == NSLeftMouseDragged &&
            NSMouseInRect([self convertPoint: [next locationInWindow] fromView: nil], [self bounds], [self isFlipped])) {
-        [NSApp nextEventMatchingMask: mask untilDate: deadline inMode: NSEventTrackingRunLoopMode dequeue: YES];
+        // One attempt: past the date, waiting again could take the release instead.
+        [NSApp nextEventMatchingMask: mask untilDate: nil inMode: NSEventTrackingRunLoopMode dequeue: YES];
     }
 
     [_cell highlight: NO withFrame: [self bounds] inView: self];
