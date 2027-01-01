@@ -954,7 +954,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     else {
         // nil for a file that cannot be read. A reader given nil may take it
         // for an empty file and drop what the document holds.
-        NSData *data = [fileWrapper regularFileContents];
+        NSData *data = [fileWrapper isSymbolicLink]
+                ? nil
+                : [fileWrapper regularFileContents];
         if (data == nil) {
             if (error != NULL) {
                 NSString *reason = NSLocalizedStringFromTableInBundle(
@@ -993,8 +995,17 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     if ([self _isSelectorOverridden: @selector(readFromFile:ofType:)])
         return [self readFromFile: [url path] ofType: type];
 
+    // A reader that takes data follows a symbolic link, as on macOS (hosted run
+    // 53105258827): the wrapper of the link itself has no contents.
+    NSURL *source = url;
+    if (![self _isSelectorOverridden: @selector(readFromFileWrapper:
+                                                            ofType:error:)] &&
+        ![self _isSelectorOverridden: @selector(loadFileWrapperRepresentation:
+                                                                      ofType:)])
+        source = [NSURL fileURLWithPath: resolvedPath([url path])];
+
     NSFileWrapper *fileWrapper = [[[NSFileWrapper alloc]
-            initWithURL: url
+            initWithURL: source
                 options: 0
                   error: error] autorelease];
     if (fileWrapper == nil)
