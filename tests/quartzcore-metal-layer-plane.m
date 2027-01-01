@@ -20,6 +20,9 @@
  *
  * Needs a display (X11 or Wayland) and a Metal device (any Vulkan driver, e.g.
  * lavapipe). Prints SKIP and exits 0 without a device.
+ *
+ * With the argument "subclass" the view's layer is a subclass of CAMetalLayer,
+ * which is shown the same way.
  */
 #include <sys/socket.h>
 #include <sys/un.h>
@@ -35,13 +38,21 @@ static int failures;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 
+@interface SubclassedMetalLayer : CAMetalLayer
+@end
+
+@implementation SubclassedMetalLayer
+@end
+
+static Class layerClass;
+
 @interface MetalView : NSView
 @end
 
 @implementation MetalView
 - (CALayer *)makeBackingLayer
 {
-	CAMetalLayer *layer = [CAMetalLayer layer];
+	CAMetalLayer *layer = [layerClass layer];
 	layer.device = device;
 	return layer;
 }
@@ -213,9 +224,10 @@ static void step(const char *name, CAMetalLayer *layer, BOOL covered, BOOL force
 	}
 }
 
-int main(void)
+int main(int argc, char **argv)
 {
 	@autoreleasepool {
+		layerClass = argc > 1 && strcmp(argv[1], "subclass") == 0 ? [SubclassedMetalLayer class] : [CAMetalLayer class];
 		device = MTLCreateSystemDefaultDevice();
 		if (device == nil) {
 			printf("SKIP: no Metal device\n");
