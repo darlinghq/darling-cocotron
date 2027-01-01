@@ -368,8 +368,50 @@ static Class _rulerViewClass = nil;
     return _rulerViewClass;
 }
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    // Rulers are left out of the subviews: -initWithCoder: does not adopt them, so a decoded one would stay as a stray view
+    NSMutableArray *subviews = _subviews;
+    NSMutableArray *archived = [subviews mutableCopy];
+    NSRulerView *horizontalRuler = NS_EXTRA(NSScrollView, self)->_horizontalRuler;
+    NSRulerView *verticalRuler = NS_EXTRA(NSScrollView, self)->_verticalRuler;
+    if (horizontalRuler != nil)
+        [archived removeObjectIdenticalTo: horizontalRuler];
+    if (verticalRuler != nil)
+        [archived removeObjectIdenticalTo: verticalRuler];
+    _subviews = archived;
+    @try {
+        [super encodeWithCoder: coder];
+    } @finally {
+        _subviews = subviews;
+        [archived release];
+    }
+
+    unsigned flags = NS_EXTRA(NSScrollView, self)->_borderType & 0x03;
+    flags |= NS_EXTRA(NSScrollView, self)->_hasVerticalScroller ? 0x10 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller ? 0x20 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_autohidesScrollers ? 0x200 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling ? 0x10000 : 0;
+    [coder encodeInt: flags forKey: @"NSsFlags"];
+    [coder encodeObject: _clipView forKey: @"NSContentView"];
+    [coder encodeObject: _verticalScroller forKey: @"NSVScroller"];
+    [coder encodeObject: _horizontalScroller forKey: @"NSHScroller"];
+    [coder encodeObject: _headerClipView forKey: @"NSHeaderClipView"];
+    [coder encodeObject: _cornerView forKey: @"NSCornerView"];
+    NSSwappedFloat amounts[4] = {
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_horizontalPageScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_verticalPageScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_horizontalLineScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_verticalLineScroll),
+    };
+    [coder encodeBytes: (const uint8_t *) amounts length: sizeof(amounts) forKey: @"NSScrollAmts"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_magnification forKey: @"NSMagnification"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_minMagnification forKey: @"NSMinMagnification"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_maxMagnification forKey: @"NSMaxMagnification"];
 }
 
 - initWithCoder: (NSCoder *) coder {

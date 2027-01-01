@@ -56,8 +56,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setCanAnimateScrolls: (BOOL) value {
 }
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeInt: NS_EXTRA(NSClipView, self)->_drawsBackground ? 0x04 : 0 forKey: @"NScvFlags"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBGColor"];
+    [coder encodeObject: _docView forKey: @"NSDocView"];
+    [coder encodeBool: NS_EXTRA(NSClipView, self)->_automaticallyAdjustsContentInsets
+               forKey: @"NSAutomaticallyAdjustsContentInsets"];
 }
 
 - initWithCoder: (NSCoder *) coder {
