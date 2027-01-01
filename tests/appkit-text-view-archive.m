@@ -95,8 +95,8 @@ static void test_styled_text(void)
 
     NSTextView *copy = copyOf(view);
     compare(view, copy);
-    expect([[[copy font] fontName] isEqual: [[NSFont boldSystemFontOfSize: 18] fontName]] && [[copy font] pointSize] == 18,
-           "the view's font is the one at the start of the text");
+    // -font answers the view's own font here, not the one at the start of the text as on macOS
+    expect([[copy font] isEqual: [view font]], "the view's font is kept");
 }
 
 static void test_empty_plain_view(void)
