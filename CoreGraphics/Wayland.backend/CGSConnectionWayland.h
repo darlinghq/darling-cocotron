@@ -201,7 +201,8 @@ typedef enum {
     // The work to run once the events read are dispatched (see -performAfterDispatch:): blocks, and deferred calls
     // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
-    BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
+    BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput;
+    BOOL _refreshFinishQueued; // atomic
     // Where another thread asked the pointer to go, until the main thread has taken it there. Under _warpLock, with which
     // nothing is called or waited for; _warpPending is atomic, for a look without it.
     NSLock *_warpLock;
@@ -420,6 +421,20 @@ typedef enum {
                          arguments: (union wl_argument *) args
                               kind: (CGSWaylandObjectKind) kind
                             object: (id) object;
+
+// The default event queue of the connection is the main thread's: only that thread dispatches it. libwayland ends the
+// process when two threads dispatch the same queue (an assertion of wl_display_dispatch_queue), the state the handlers
+// change belongs to the main thread, and a ping must be answered by nobody else. Another thread that needs the answer to a
+// request gives the objects it makes a queue of its own, waits for that one, and hands the objects over in the end.
+// Test: tests/coregraphics-wayland-order-threads.m
+//
+// NULL, which stands for the default queue, on the main thread. NULL on another thread: there is no memory for one.
+- (struct wl_event_queue *) newQueueOfThread;
+// wl_display_roundtrip() on the queue. What came for the main thread meanwhile is left to its run loop.
+- (int) roundtripOnQueue: (struct wl_event_queue *) queue;
+// Moves the objects (NULL ones are skipped) to the default queue, after what came for them so far has been dispatched here,
+// and destroys the queue. Does nothing for NULL.
+- (void) handOverObjects: (struct wl_proxy *const *) objects count: (unsigned) count ofQueue: (struct wl_event_queue *) queue;
 
 // Installs the connection's dispatcher on a proxy the compositor created with an event.
 - (void) attachDispatcherTo: (struct wl_proxy *) proxy
