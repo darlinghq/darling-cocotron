@@ -489,7 +489,6 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
         return YES;
 
     CGContextRef context = [graphicsContext graphicsPort];
-    NSCompositingOperation previousOperation = [graphicsContext compositingOperation];
     NSImageInterpolation previousInterpolation = [graphicsContext imageInterpolation];
     BOOL result;
 
@@ -513,7 +512,6 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
                                               size.width * scaleX, size.height * scaleY)];
     } @finally {
         CGContextRestoreGState(context);
-        [graphicsContext setCompositingOperation: previousOperation];
         [graphicsContext setImageInterpolation: previousInterpolation];
     }
     return result;
