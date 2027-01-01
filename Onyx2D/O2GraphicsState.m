@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Geometry.h>
 #import <Onyx2D/O2MutablePath.h>
+#import <Onyx2D/O2Pattern.h>
 #import <Onyx2D/O2Surface.h>
 #include <math.h>
 
@@ -344,14 +345,37 @@ void O2GStateSetPatternPhase(O2GState *self, O2Size value) {
     self->_patternPhase = value;
 }
 
+// The colour that carries a pattern set in the pattern space of another colour. A coloured pattern takes a space
+// without a base and one component, its alpha; an uncoloured one the components of the base space and an alpha.
+static O2ColorRef createPatternColor(O2ColorRef current, O2Pattern *pattern, const O2Float *components) {
+    O2ColorSpaceRef space = O2ColorGetColorSpace(current);
+
+    if (pattern == nil || components == NULL || [space type] != kO2ColorSpaceModelPattern ||
+        O2PatternIsColored(pattern) != (O2ColorSpaceGetBaseColorSpace(space) == NULL))
+        return NULL;
+    return O2ColorCreateWithPattern(space, pattern, components);
+}
+
 - (void) setStrokePattern: (O2Pattern *) pattern
                components: (const O2Float *) components
 {
+    O2ColorRef color = createPatternColor(_strokeColor, pattern, components);
+
+    if (color != NULL) {
+        O2GStateSetStrokeColor(self, color);
+        O2ColorRelease(color);
+    }
 }
 
 - (void) setFillPattern: (O2Pattern *) pattern
              components: (const O2Float *) components
 {
+    O2ColorRef color = createPatternColor(_fillColor, pattern, components);
+
+    if (color != NULL) {
+        O2GStateSetFillColor(self, color);
+        O2ColorRelease(color);
+    }
 }
 
 - (void) setTextDrawingMode: (int) textMode {

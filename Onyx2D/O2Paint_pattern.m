@@ -34,12 +34,20 @@ ONYX2D_STATIC int o2pattern_largb8u_PRE(O2Paint *selfX, int x, int y,
                                         O2argb8u *span, int length)
 {
     O2Paint_pattern *self = (O2Paint_pattern *) selfX;
-    O2Image *image = self->_image;
 
-    O2ImageReadPatternSpan_largb8u_PRE(image, x, y, span, length,
+    O2ImageReadPatternSpan_largb8u_PRE(self->_image, x, y, span, length,
                                        self->m_surfaceToPaintMatrix,
                                        kO2PatternTilingNoDistortion);
+    if (self->_alpha < 1) {
+        unsigned alpha = self->_alpha > 0 ? (unsigned) (self->_alpha * 255 + 0.5f) : 0;
 
+        for (int i = 0; i < length; i++) {
+            span[i].r = (span[i].r * alpha + 127) / 255;
+            span[i].g = (span[i].g * alpha + 127) / 255;
+            span[i].b = (span[i].b * alpha + 127) / 255;
+            span[i].a = (span[i].a * alpha + 127) / 255;
+        }
+    }
     return length;
 }
 
@@ -47,33 +55,24 @@ ONYX2D_STATIC int o2pattern_largb32f_PRE(O2Paint *selfX, int x, int y,
                                          O2argb32f *span, int length)
 {
     O2Paint_pattern *self = (O2Paint_pattern *) selfX;
-    int i;
 
-    for (i = 0; i < length; i++)
-        span[i] = O2argb32fInit(1, 0, 0, 1);
-
+    O2ImageReadPatternSpan_largb32f_PRE(self->_image, x, y, span, length,
+                                        self->m_surfaceToPaintMatrix,
+                                        kO2PatternTilingNoDistortion);
+    for (int i = 0; i < length; i++)
+        span[i] = O2argb32fMultiplyByFloat(span[i], self->_alpha);
     return length;
 }
 
-#if 0
-static int O2PaintReadPremultipliedPatternSpan(O2Paint *selfX,int x,int y,O2argb32f *span,int length){
-   O2Paint_pattern *self=(O2Paint_pattern *)selfX;
-   
-   O2ImageReadPatternSpan_largb32f_PRE(self->_image,x, y,span,length, self->m_surfaceToPaintMatrix, kO2PatternTilingConstantSpacing);
-   return length;
-}
-#endif
-
 - initWithImage: (O2Image *) image
         surfaceToPaintTransform: (O2AffineTransform) xform
-                          phase: (O2Size) phase
+                          alpha: (O2Float) alpha
 {
-    //   O2PaintInitWithTransform(self,O2AffineTransformMakeTranslation(phase.width,phase.height));
-    O2PaintInitWithTransform(self, O2AffineTransformIdentity);
+    O2PaintInitWithTransform(self, xform);
     _paint_largb8u_PRE = o2pattern_largb8u_PRE;
     _paint_largb32f_PRE = o2pattern_largb32f_PRE;
     _image = [image retain];
-    _phase = phase;
+    _alpha = alpha;
     return self;
 }
 

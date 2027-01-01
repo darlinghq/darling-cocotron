@@ -23,6 +23,8 @@
 #import <Onyx2D/O2ClipPhase.h>
 #import <Onyx2D/O2ClipState.h>
 #import <Onyx2D/O2Color.h>
+#import <Onyx2D/O2Pattern.h>
+#import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2Context_builtin.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2GraphicsState.h>
@@ -651,6 +653,83 @@ ONYX2D_STATIC void resolveRGBA(O2Context_builtin *self, O2ColorRef color,
     }
 }
 
+/* The paint of a pattern colour: one step of the tiling, drawn at the resolution it has on the device and repeated.
+   Pattern space hangs off the default user space of the context, so the CTM neither moves nor scales it; the phase is
+   an offset in that space. Observed on macOS 26.7.3 with our own patterns in a bitmap context. */
+ONYX2D_STATIC O2Paint *createPatternPaint(O2Context_builtin *self, O2ColorRef color) {
+    // A tile side in pixels; a larger step is drawn at a lower resolution
+    const double maxSide = 2048;
+    // Cells drawn over one step along an axis, when the step is smaller than the cell
+    const double maxOverlap = 16;
+
+    O2GState *gState = O2ContextCurrentGState(self);
+    O2PatternRef pattern = O2ColorGetPattern(color);
+    O2Rect bounds = [pattern bounds];
+    O2Float xStep = fabs([pattern xstep]), yStep = fabs([pattern ystep]);
+    O2Size phase = O2GStatePatternPhase(gState);
+    O2AffineTransform baseToDevice = O2AffineTransformConcat(O2AffineTransformInvert(gState->_userSpaceTransform),
+                                                             gState->_deviceSpaceTransform);
+    O2AffineTransform patternToBase = O2AffineTransformConcat(
+            [pattern matrix], O2AffineTransformMakeTranslation(phase.width, phase.height));
+    O2AffineTransform toDevice = O2AffineTransformConcat(patternToBase, baseToDevice);
+    double width = hypot(toDevice.a, toDevice.b) * xStep;
+    double height = hypot(toDevice.c, toDevice.d) * yStep;
+    double det = (double) toDevice.a * toDevice.d - (double) toDevice.b * toDevice.c;
+
+    // Nothing to tile: paint nothing
+    if (!(width > 0 && height > 0 && isfinite(width) && isfinite(height) && isfinite(det) && det != 0))
+        return [[O2Paint_color alloc] initWithGray: 0 alpha: 0 surfaceToPaintTransform: O2AffineTransformIdentity];
+
+    // (the small number keeps a side that is whole but for rounding from gaining a pixel)
+    O2Size size = O2SizeMake(MAX(1, ceil(MIN(width, maxSide) - 0.001)), MAX(1, ceil(MIN(height, maxSide) - 0.001)));
+    O2ContextRef context = [self createCompatibleContextWithSize: size unused: nil];
+    O2Float alpha = O2ColorGetAlpha(color) * gState->_alpha;
+
+    O2ContextClearRect(context, O2RectMake(0, 0, size.width, size.height));
+    O2ContextConcatCTM(context, O2AffineTransformMakeScale(size.width / xStep, size.height / yStep));
+    O2ContextConcatCTM(context, O2AffineTransformMakeTranslation(-bounds.origin.x, -bounds.origin.y));
+
+    O2ColorSpaceRef baseSpace = O2ColorSpaceGetBaseColorSpace(O2ColorGetColorSpace(color));
+
+    if (!O2PatternIsColored(pattern) && baseSpace != NULL) {
+        // The callback starts with the given colour for fills and strokes
+        O2ColorRef base = O2ColorCreate(baseSpace, O2ColorGetComponents(color));
+        O2ColorRef opaque = O2ColorCreateCopyWithAlpha(base, 1);
+
+        O2ContextSetFillColorWithColor(context, opaque);
+        O2ContextSetStrokeColorWithColor(context, opaque);
+        O2ColorRelease(opaque);
+        O2ColorRelease(base);
+    }
+
+    // A step smaller than the cell lets the cells before it reach in; the later ones lie on top. The callback is not
+    // clipped to the bounds: macOS 26.7.3 showed what it drew outside bounds that are smaller than the step.
+    int columns = MAX(1, (int) MIN(ceil(bounds.size.width / xStep), maxOverlap));
+    int rows = MAX(1, (int) MIN(ceil(bounds.size.height / yStep), maxOverlap));
+
+    for (int row = 1 - rows; row <= 0; row++) {
+        for (int column = 1 - columns; column <= 0; column++) {
+            O2ContextSaveGState(context);
+            O2ContextConcatCTM(context, O2AffineTransformMakeTranslation(column * xStep, row * yStep));
+            [pattern drawInContext: context];
+            O2ContextRestoreGState(context);
+        }
+    }
+
+    // Device pixel -> pattern space -> pixel of the tile
+    O2AffineTransform patternToTile = O2AffineTransformConcat(
+            O2AffineTransformConcat(O2AffineTransformMakeTranslation(-bounds.origin.x, -bounds.origin.y),
+                                    O2AffineTransformMakeScale(size.width / xStep, size.height / yStep)),
+            O2AffineTransformMake(1, 0, 0, -1, 0, size.height));
+    O2Paint *result = [[O2Paint_pattern alloc]
+                  initWithImage: [(O2Context_builtin *) context surface]
+        surfaceToPaintTransform: O2AffineTransformConcat(O2AffineTransformInvert(toDevice), patternToTile)
+                          alpha: alpha];
+
+    O2ContextRelease(context);
+    return result;
+}
+
 ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
                                       O2AffineTransform surfaceToPaintMatrix)
 {
@@ -662,24 +741,7 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
         color = matchColorToSurface(self, color, &converted);
 
     if (pattern != NULL) {
-        O2GState *gState = O2ContextCurrentGState(self);
-        O2Size size = [pattern bounds].size;
-        O2Surface *surface = [self createSurfaceWithWidth: size.width
-                                                   height: size.height];
-        O2BitmapContext *context =
-                [[[self class] alloc] initWithSurface: surface flipped: NO];
-
-        O2ContextClearRect(context, O2RectMake(0, 0, size.width, size.height));
-        // do save/restore? probably pointless
-        [pattern drawInContext: context];
-
-        result = [[O2Paint_pattern alloc]
-                          initWithImage: surface
-                surfaceToPaintTransform: surfaceToPaintMatrix
-                                  phase: O2GStatePatternPhase(gState)];
-
-        O2ContextRelease(context);
-        [surface release];
+        result = createPatternPaint(self, color);
     } else {
         O2Float r, g, b, a;
         resolveRGBA(self, color, &r, &g, &b, &a);
