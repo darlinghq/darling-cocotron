@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSClipView.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSCursorRect.h>
@@ -540,12 +541,14 @@ typedef struct __VFlags {
         [coder encodeInt: vFlags forKey: @"NSvFlags"];
         [coder encodeRect: _frame forKey: @"NSFrame"];
         [coder encodeRect: _bounds forKey: @"NSBounds"];
-        [coder encodeInt: NS_EXTRA(NSView, self)->_tag forKey: @"NSTag"];
+        // A control has a tag of its own under this key.
+        if (![self isKindOfClass: [NSControl class]])
+            [coder encodeInt: NS_EXTRA(NSView, self)->_tag forKey: @"NSTag"];
         // TODO: do we need to order the subviews here in back-to-front order ourselves?
         [coder encodeObject: _subviews forKey: @"NSSubviews"];
-        [coder encodeObject: _window forKey: @"NSWindow"];
-        [coder encodeObject: _superview forKey: @"NSSuperview"];
-        [coder encodeObject: [self nextKeyView] forKey: @"NSNextKeyView"];
+        [coder encodeConditionalObject: _window forKey: @"NSWindow"];
+        [coder encodeConditionalObject: _superview forKey: @"NSSuperview"];
+        [coder encodeConditionalObject: [self nextKeyView] forKey: @"NSNextKeyView"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_shadow forKey: @"NSViewShadow"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_compositingFilter
                      forKey: @"NSViewCompositeFilter"];
