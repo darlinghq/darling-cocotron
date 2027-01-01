@@ -72,8 +72,10 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         BOOL _removesAutosavedContents; // autosavedContentsFileURL is a temporary file of -duplicateAndReturnError:
         NSOperationQueue *_presenterQueue; // made when first asked for: -presentedItemOperationQueue
         BOOL _autosaveFailureReported; // the user was told that autosaving fails
-    BOOL _savedForClosing;
+        BOOL _savedForClosing;
+        NSError *_oldWriterError; // from the default old writing methods
         NSDate *_recordedFileDate; // the file's date at the last load or save, or failed write of ours
+        BOOL _wroteAside; // the last save wrote beside the file, not into it
         NSDate *_agreedFileDate; // the date of the version the user agreed to overwrite
     NS_EXTRA_IVARS_END(NSDocument)
 }

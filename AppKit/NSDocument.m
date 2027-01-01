@@ -35,7 +35,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <dispatch/dispatch.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
 #include <sys/stat.h>
+#include <unistd.h>
 #include "darling-ustring.h"
 
 // Private: set on the document -duplicateAndReturnError: makes.
@@ -53,6 +57,91 @@ static void onMainThread(void (^work)(void)) {
         dispatch_async(dispatch_get_main_queue(), work);
 }
 #endif /* __BLOCKS__ */
+
+// The path with its symbolic links resolved, so that what a link points at is
+// written and the link stays. A path that does not exist stays as it is.
+static NSString *resolvedPath(NSString *path) {
+    char buffer[PATH_MAX];
+
+    if (path == nil ||
+        realpath([path fileSystemRepresentation], buffer) == NULL)
+        return path;
+    return [[NSFileManager defaultManager]
+            stringWithFileSystemRepresentation: buffer
+                                        length: strlen(buffer)];
+}
+
+// Applications that override the old writing methods are given an autosave as
+// Save To. AppKit release notes, OS X 10.8:
+// https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/
+static NSSaveOperationType operationForOldWriter(NSSaveOperationType operation) {
+    if (operation == NSAutosaveInPlaceOperation ||
+        operation == NSAutosaveElsewhereOperation ||
+        operation == NSAutosaveAsOperation)
+        return NSSaveToOperation;
+    return operation;
+}
+
+static NSError *fileError(NSInteger code, NSString *reason, NSString *path) {
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: code
+                   userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
+                                     reason, NSLocalizedDescriptionKey, path,
+                                     NSFilePathErrorKey, nil]];
+}
+
+// A system call's failure as a Cocoa error of writing the file; the text is ours.
+static NSError *writeError(int code, NSString *path) {
+    NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
+    NSInteger cocoaCode = NSFileWriteUnknownError;
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be saved.", nil, bundle, @"");
+
+    if (code == EACCES || code == EPERM) {
+        cocoaCode = NSFileWriteNoPermissionError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because the file does not "
+                @"allow writing.",
+                nil, bundle, @"");
+    } else if (code == EROFS) {
+        cocoaCode = NSFileWriteVolumeReadOnlyError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because its volume is read "
+                @"only.",
+                nil, bundle, @"");
+    } else if (code == ENOSPC || code == EDQUOT) {
+        cocoaCode = NSFileWriteOutOfSpaceError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because there is not enough "
+                @"space.",
+                nil, bundle, @"");
+    } else if (code == EISDIR) {
+        cocoaCode = NSFileWriteFileExistsError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because a folder with that "
+                @"name exists.",
+                nil, bundle, @"");
+    } else if (code == ENOENT) {
+        cocoaCode = NSFileNoSuchFileError;
+    }
+
+    return fileError(cocoaCode, reason, path);
+}
+
+// A folder that is no package: replacing it removes everything in it.
+static BOOL isPlainFolder(NSString *path) {
+    struct stat info;
+    NSNumber *isPackage = nil;
+
+    return stat([path fileSystemRepresentation], &info) == 0 &&
+           S_ISDIR(info.st_mode) &&
+           !([[NSURL fileURLWithPath: path isDirectory: YES]
+                     getResourceValue: &isPackage
+                               forKey: NSURLIsPackageKey
+                                error: NULL] &&
+             [isPackage boolValue]);
+}
 
 // Whether two paths name one file, through links and whatever the file system
 // makes of their case.
@@ -263,6 +352,39 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
                                                    forKey: NSLocalizedDescriptionKey]];
 }
 
+// A cancelled save says nothing.
+- (void) _presentSaveError: (NSError *) error {
+    if (!([[error domain] isEqualToString: NSCocoaErrorDomain] &&
+          [error code] == NSUserCancelledError))
+        [self presentError: error];
+}
+
+// The old writing methods answer only yes or no: what the default ones know
+// about a failure is kept for whoever called them.
+- (void) _setOldWriterError: (NSError *) error {
+    [error retain];
+    [NS_EXTRA(NSDocument, self)->_oldWriterError release];
+    NS_EXTRA(NSDocument, self)->_oldWriterError = error;
+}
+
+- (BOOL) _runOldWriterOnFile: (NSString *) path
+                      ofType: (NSString *) type
+               saveOperation: (NSSaveOperationType) operation
+                       error: (NSError **) error
+{
+    [self _setOldWriterError: nil];
+    if ([self writeWithBackupToFile: path
+                             ofType: type
+                      saveOperation: operation])
+        return YES;
+    if (error != NULL) {
+        NSError *known = [[NS_EXTRA(NSDocument, self)->_oldWriterError retain]
+                autorelease];
+        *error = known != nil ? known : [self _saveFailedError];
+    }
+    return NO;
+}
+
 // For a save that failed without saying why.
 - (NSError *) _saveFailedError {
     NSString *reason = NSLocalizedStringFromTableInBundle(
@@ -325,6 +447,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     [NS_EXTRA(NSDocument, self)->_fileModificationDate release];
     [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
     [NS_EXTRA(NSDocument, self)->_agreedFileDate release];
+    [NS_EXTRA(NSDocument, self)->_oldWriterError release];
     [NS_EXTRA(NSDocument, self)->_lastComponentOfFileName release];
     [NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL release];
     [NS_EXTRA(NSDocument, self)->_printInfo release];
@@ -724,6 +847,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 - (BOOL) _isWriteOfUnchangedFile: (NSString *) path info: (struct stat *) info {
     NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
 
+    NS_EXTRA(NSDocument, self)->_wroteAside = NO;
     return isSameFile(path, own) && ![self _isFileChangedByAnotherProcess] &&
            stat([own fileSystemRepresentation], info) == 0;
 }
@@ -736,7 +860,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     struct stat after;
     NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
 
-    if (stat([own fileSystemRepresentation], &after) != 0 ||
+    // A save that wrote beside the file left it alone: the date is not ours.
+    if (NS_EXTRA(NSDocument, self)->_wroteAside ||
+        stat([own fileSystemRepresentation], &after) != 0 ||
         after.st_dev != before->st_dev || after.st_ino != before->st_ino)
         return;
     [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
@@ -915,12 +1041,19 @@ static BOOL writesACopy(NSSaveOperationType operation) {
         if (wrapper == nil)
             return NO;
 
-        if (![wrapper writeToFile: [url path]
-                         atomically: YES
-                    updateFilenames: YES])
-            return NO;
+        // A subclass of the old kind, and any package on a slice without
+        // Blocks, has only the old method.
+        if (![wrapper respondsToSelector: @selector(writeToURL:options:
+                                                    originalContentsURL:error:)])
+            return [wrapper writeToFile: [url path]
+                             atomically: YES
+                        updateFilenames: YES];
 
-        return YES;
+        return [wrapper writeToURL: url
+                           options: NSFileWrapperWritingAtomic |
+                                    NSFileWrapperWritingWithNameUpdating
+               originalContentsURL: nil
+                             error: error];
     }
 }
 
@@ -933,14 +1066,185 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     BOOL status = NO;
     if ([self _isSelectorOverridden: @selector
                 (writeToFile:ofType:originalFile:saveOperation:)]) {
+        [self _setOldWriterError: nil];
         status = [self writeToFile: [url path]
                             ofType: type
                       originalFile: [contentsURL path]
-                     saveOperation: operation];
+                     saveOperation: operationForOldWriter(operation)];
+        if (!status && error != NULL)
+            *error = [[NS_EXTRA(NSDocument, self)->_oldWriterError retain]
+                    autorelease];
     } else {
         status = [self writeToURL: url ofType: type error: error];
     }
     return status;
+}
+
+// The document's file, or what it was last autosaved to.
+- (BOOL) _isOwnItem: (NSString *) target {
+    return [target isEqualToString:
+                   resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path])] ||
+           [target isEqualToString:
+                   resolvedPath([NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL path])];
+}
+
+// What may not be written is refused before any writer runs. Saving over the
+// document's own file needs write permission on it, as on macOS; another file
+// that is overwritten does not (hosted run 53089321108). A locked file
+// (chflags) is never replaced; Darling stores the flag without enforcing it,
+// and access() does not look at it. A folder that is not a
+// package or the document's own is never replaced: everything in it would be
+// removed. macOS replaces it (same run); we differ.
+- (BOOL) _mayWriteFile: (NSString *) path
+      forSaveOperation: (NSSaveOperationType) operation
+                 error: (NSError **) error
+{
+    NSString *target = resolvedPath(path);
+    BOOL own = [target isEqualToString:
+            resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path])];
+    int failure = 0;
+
+    struct stat info;
+
+    if (![self _isOwnItem: target] && isPlainFolder(target))
+        failure = EISDIR;
+    else if (stat([target fileSystemRepresentation], &info) == 0 &&
+             (info.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE)) != 0)
+        failure = EPERM;
+    else if (own &&
+             (operation == NSSaveOperation ||
+              operation == NSAutosaveInPlaceOperation) &&
+             access([target fileSystemRepresentation], W_OK) != 0 &&
+             (errno == EACCES || errno == EPERM || errno == EROFS))
+        failure = errno;
+
+    if (failure == 0)
+        return YES;
+    if (error != NULL)
+        *error = writeError(failure, path);
+    return NO;
+}
+
+// The document is written to a new item beside the file, which then takes its
+// place in one step: a writer that fails or stops half way leaves the file as it
+// was.
+- (BOOL) _writeSafelyToURL: (NSURL *) url
+                    ofType: (NSString *) type
+          forSaveOperation: (NSSaveOperationType) operation
+                     error: (NSError **) error
+{
+    if (![url isFileURL])
+        return [self writeToURL: url
+                             ofType: type
+                   forSaveOperation: operation
+                originalContentsURL: url
+                              error: error];
+
+    NS_EXTRA(NSDocument, self)->_wroteAside = YES;
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSString *target = resolvedPath([url path]);
+    NSString *original = resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path]);
+    if (original != nil && ![fileManager fileExistsAtPath: original])
+        original = nil;
+    if (![self _mayWriteFile: target forSaveOperation: operation error: error])
+        return NO;
+
+    // Beside the target, so that it is on the same volume.
+    NSString *pattern = [[target stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent: @".darling-save.XXXXXX"];
+    char directory[PATH_MAX];
+    strlcpy(directory, [pattern fileSystemRepresentation], sizeof(directory));
+    if (mkdtemp(directory) == NULL) {
+        if (error == NULL)
+            return NO;
+        // macOS: 513 for a folder that cannot be written into (same run).
+        if (errno == EACCES || errno == EPERM)
+            *error = fileError(
+                    NSFileWriteNoPermissionError,
+                    NSLocalizedStringFromTableInBundle(
+                            @"The document could not be saved because its "
+                            @"folder does not allow writing.",
+                            nil, [NSBundle bundleForClass: [NSDocument class]],
+                            @""),
+                    [target stringByDeletingLastPathComponent]);
+        else
+            *error = writeError(errno, target);
+        return NO;
+    }
+    NSString *folder = [fileManager
+            stringWithFileSystemRepresentation: directory
+                                        length: strlen(directory)];
+    NSString *item = [folder
+            stringByAppendingPathComponent: [target lastPathComponent]];
+    NSURL *itemURL = [NSURL fileURLWithPath: item];
+    // The document's URL as it is, a link not resolved, as macOS gives it.
+    NSURL *originalURL = original != nil
+            ? [[NS_EXTRA(NSDocument, self)->_fileURL retain] autorelease]
+            : nil;
+    NSError *failure = nil;
+    BOOL written = NO;
+
+    @try {
+        struct stat info;
+        NSDictionary *attributes = nil;
+
+        written = [self writeToURL: itemURL
+                               ofType: type
+                     forSaveOperation: operation
+                  originalContentsURL: originalURL
+                                error: &failure];
+        if (written && lstat([item fileSystemRepresentation], &info) != 0) {
+            failure = writeError(errno, target);
+            written = NO;
+        }
+        if (written) {
+            attributes = [self fileAttributesToWriteToURL: url
+                                                   ofType: type
+                                         forSaveOperation: operation
+                                      originalContentsURL: originalURL
+                                                    error: &failure];
+            written = attributes != nil;
+        }
+        if (written) {
+            // The document's own file keeps its metadata; anything else that
+            // is overwritten keeps nothing.
+            BOOL own = [target isEqualToString: original];
+            if (!own && [attributes count] != 0 &&
+                ![fileManager changeFileAttributes: attributes atPath: item]) {
+                failure = writeError(errno, target);
+                written = NO;
+            } else if (isPlainFolder(target) &&
+                       !([self _isOwnItem: target] &&
+                         lstat([item fileSystemRepresentation], &info) == 0 &&
+                         S_ISDIR(info.st_mode))) {
+                // Looked at again: the writer or another program can have put a
+                // folder there, also where the document's own file was. Only
+                // the document's own folder gives way, to a folder. What appears
+                // between this and the replacement is not noticed.
+                failure = writeError(EISDIR, target);
+                written = NO;
+            } else {
+                written = [fileManager
+                        replaceItemAtURL: [NSURL fileURLWithPath: target]
+                           withItemAtURL: itemURL
+                          backupItemName: nil
+                                 options: own ? 0 : NSFileManagerItemReplacementUsingNewMetadataOnly
+                        resultingItemURL: NULL
+                                   error: &failure];
+                // After the replacement, which copies the old permissions.
+                if (written && own && [attributes count] != 0 &&
+                    ![fileManager changeFileAttributes: attributes atPath: target])
+                    NSLog(@"%@: saved, but the file's attributes were not set",
+                          [self displayName]);
+            }
+        }
+    } @finally {
+        [fileManager removeItemAtPath: folder error: NULL];
+    }
+
+    if (!written && error != NULL)
+        *error = failure != nil ? failure : [self _saveFailedError];
+    return written;
 }
 
 - (BOOL) writeSafelyToURL: (NSURL *) url
@@ -948,24 +1252,24 @@ static BOOL writesACopy(NSSaveOperationType operation) {
          forSaveOperation: (NSSaveOperationType) operation
                     error: (NSError **) error
 {
-    if (![self writeToURL: url
-                             ofType: type
-                   forSaveOperation: operation
-                originalContentsURL: url
-                              error: error])
-        return NO;
+    // Documented for subclasses that override the old method.
+    if ([url isFileURL] &&
+        [self _isSelectorOverridden: @selector(writeWithBackupToFile:
+                                                             ofType:saveOperation:)]) {
+        if (![self _mayWriteFile: [url path]
+                forSaveOperation: operation
+                           error: error])
+            return NO;
+        return [self _runOldWriterOnFile: [url path]
+                                  ofType: type
+                           saveOperation: operationForOldWriter(operation)
+                                   error: error];
+    }
 
-    NSDictionary *attributes = [self fileAttributesToWriteToURL: url
-                                                         ofType: type
-                                               forSaveOperation: operation
-                                            originalContentsURL: url
-                                                          error: error];
-
-    if ([attributes count])
-        [[NSFileManager defaultManager] changeFileAttributes: attributes
-                                                      atPath: [url path]];
-
-    return YES;
+    return [self _writeSafelyToURL: url
+                            ofType: type
+                  forSaveOperation: operation
+                             error: error];
 }
 
 - (NSDictionary *) fileAttributesToWriteToURL: (NSURL *) url
@@ -1299,7 +1603,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                              error: &error];
 
     if (!success) {
-        [self presentError: error != nil ? error : [self _saveFailedError]];
+        [self _presentSaveError: error != nil ? error : [self _saveFailedError]];
     }
 
     if ([delegate respondsToSelector: selector]) {
@@ -1975,20 +2279,25 @@ struct CloseQuestion {
 {
     if (path != nil) {
         BOOL success = NO;
-        if ([self _refusesSaveOperation: operation toPath: path]) {
-            // Nothing is returned to carry the error.
-            NSLog(@"%@: %@", [self displayName],
-                  [[self _changedByAnotherProcessError] localizedDescription]);
-        } else {
+        NSError *failure = nil;
+        if ([self _refusesSaveOperation: operation toPath: path])
+            failure = [self _changedByAnotherProcessError];
+        else if ([self _mayWriteFile: path
+                    forSaveOperation: operation
+                               error: &failure]) {
             struct stat before;
             BOOL unchanged = [self _isWriteOfUnchangedFile: path info: &before];
 
-            success = [self writeWithBackupToFile: path
-                                           ofType: NS_EXTRA(NSDocument, self)->_fileType
-                                    saveOperation: operation];
+            success = [self _runOldWriterOnFile: path
+                                         ofType: NS_EXTRA(NSDocument, self)->_fileType
+                                  saveOperation: operationForOldWriter(operation)
+                                          error: &failure];
             if (!success && unchanged)
                 [self _recordDateOfFailedWrite: &before];
         }
+        // This method has no error to return.
+        if (!success)
+            [self _presentSaveError: failure];
 
         if (success && operation == NSAutosaveElsewhereOperation)
             [self updateChangeCount: NSChangeAutosaved];
@@ -2031,13 +2340,18 @@ struct CloseQuestion {
     return [data writeToFile: path atomically: YES];
 }
 
+// For an override that calls super.
 - (BOOL) writeToFile: (NSString *) path
                ofType: (NSString *) type
          originalFile: (NSString *) original
         saveOperation: (NSSaveOperationType) operation
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSError *error = nil;
+    BOOL written = [self writeToURL: [NSURL fileURLWithPath: path]
+                             ofType: type
+                              error: &error];
+    [self _setOldWriterError: error];
+    return written;
 }
 
 - (BOOL) writeToURL: (NSURL *) url ofType: (NSString *) type {
@@ -2045,19 +2359,19 @@ struct CloseQuestion {
     return 0;
 }
 
+// Not -writeSafelyToURL:, which calls this when it is overridden: an override
+// that calls super would come back here without end.
 - (BOOL) writeWithBackupToFile: (NSString *) path
                         ofType: (NSString *) type
                  saveOperation: (NSSaveOperationType) operation
 {
-    // move original to backup
-
-    if (![self writeToFile: path ofType: type])
-        return NO;
-
-    if (![self keepBackupFile]) {
-        // delete backup
-    }
-    return YES;
+    NSError *error = nil;
+    BOOL written = [self _writeSafelyToURL: [NSURL fileURLWithPath: path]
+                                    ofType: type
+                          forSaveOperation: operation
+                                     error: &error];
+    [self _setOldWriterError: error];
+    return written;
 }
 
 - (void) _setUntitledNumber: (int) number {
