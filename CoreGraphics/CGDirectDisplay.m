@@ -1314,6 +1314,10 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, 
     // The value is the one CGDisplayModeIsUsableForDesktopGUI gives for the mode.
     if ([legacy objectForKey: (NSString *) kCGDisplayModeUsableForDesktopGUI] == nil)
         [legacy setObject: (id) kCFBooleanTrue forKey: (NSString *) kCGDisplayModeUsableForDesktopGUI];
+    // Whether the mode can be set without asking the user to confirm it. The backends list only modes that the display
+    // reports as its own.
+    if ([legacy objectForKey: (NSString *) kCGDisplayModeIsSafeForHardware] == nil)
+        [legacy setObject: (id) kCFBooleanTrue forKey: (NSString *) kCGDisplayModeIsSafeForHardware];
     return legacy;
 }
 

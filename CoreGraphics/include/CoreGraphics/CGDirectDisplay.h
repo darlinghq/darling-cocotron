@@ -32,6 +32,7 @@ typedef int32_t CGDisplayCoord;
 #define kCGDisplaySamplesPerPixel CFSTR("SamplesPerPixel")
 #define kCGDisplayRefreshRate CFSTR("RefreshRate")
 #define kCGDisplayModeUsableForDesktopGUI CFSTR("UsableForDesktopGUI")
+#define kCGDisplayModeIsSafeForHardware CFSTR("kCGDisplayModeIsSafeForHardware")
 #define kCGDisplayIOFlags CFSTR("IOFlags")
 #define kCGDisplayBytesPerRow CFSTR("kCGDisplayBytesPerRow")
 #define kCGMaxDisplayReservationInterval 15
