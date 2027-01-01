@@ -237,6 +237,8 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero
                                              blur: 0.
                                             color: nil];
+    // The ring of a focus ring style goes around the group as a whole.
+    O2GStateSetFocusRing(O2ContextCurrentGState(self), nil, 0, 0);
     O2GStateSetAlpha(O2ContextCurrentGState(self), 1.);
 }
 
@@ -248,7 +250,10 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 
     O2Size size = [self size];
 
-    // The layer holds device pixels: composite it without the current user CTM.
+    // The layer holds device pixels, which go back where they are: neither the user CTM nor what the device transform has
+    // besides the flip (the scale of the display, the place of the content in a surface with a window frame) applies.
+    // That is in the base transform, whose units the offset of a shadow has.
+    O2AffineTransform devicePixels = O2AffineTransformMake(1, 0, 0, -1, 0, size.height);
     O2GState *gState = O2ContextCurrentGState(self);
     O2AffineTransform base = O2AffineTransformConcat(
             O2AffineTransformInvert(gState->_userSpaceTransform),
@@ -260,7 +265,7 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
             O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
         O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
                                 O2AffineTransformIdentity);
-        O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), base);
+        O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), devicePixels);
 
         if (O2ContextCurrentGState(self)->_shadowKernel) {
             O2Surface *shadow =
@@ -273,12 +278,39 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
             O2Size shadowOffset = O2ContextCurrentGState(self)->_shadowOffset;
             // the shadow itself and the group are painted without a shadow of their own
             [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero blur: 0. color: nil];
-            O2ContextDrawImage(self, O2RectMake(shadowOffset.width, shadowOffset.height, size.width, size.height), shadow);
+            O2Float shadowX = shadowOffset.width * base.a + shadowOffset.height * base.c;
+            O2Float shadowY = -(shadowOffset.width * base.b + shadowOffset.height * base.d);
+            O2ContextDrawImage(self, O2RectMake(shadowX, shadowY, size.width, size.height), shadow);
             [shadow release];
         }
 
-        O2ContextDrawLayerInRect(self, O2RectMake(0, 0, size.width, size.height),
-                                 layer);
+        O2Rect bounds = O2RectMake(0, 0, size.width, size.height);
+        O2GState *current = O2ContextCurrentGState(self);
+
+        if (current->_focusRingColor == nil) {
+            O2ContextDrawLayerInRect(self, bounds, layer);
+        } else {
+            // the ring around the group: below it, above it or in place of it
+            int ordering = current->_focusRingOrdering;
+            // like the group's surface, which has alpha where the context's own may have none
+            O2Surface *group = O2LayerGetSurface(layer);
+            O2Surface *ring = [[[self surfaceClass] alloc] initWithBytes: NULL
+                                                                   width: O2ImageGetWidth(group)
+                                                                  height: O2ImageGetHeight(group)
+                                                        bitsPerComponent: O2ImageGetBitsPerComponent(group)
+                                                             bytesPerRow: 0
+                                                              colorSpace: O2ImageGetColorSpace(group)
+                                                              bitmapInfo: O2ImageGetBitmapInfo(group)];
+
+            O2SurfaceFocusRing(ring, group, current->_focusRingRadius, current->_focusRingColor);
+            O2GStateSetFocusRing(current, nil, 0, 0);
+            if (ordering == 2)
+                O2ContextDrawLayerInRect(self, bounds, layer);
+            O2ContextDrawImage(self, bounds, ring);
+            if (ordering == 1)
+                O2ContextDrawLayerInRect(self, bounds, layer);
+            [ring release];
+        }
     } @finally {
         O2ContextRestoreGState(self);
         O2LayerRelease(layer);
