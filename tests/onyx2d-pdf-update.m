@@ -7,6 +7,7 @@
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFDocument.h>
+#import <Onyx2D/O2PDFObject_Integer.h>
 #import <Onyx2D/O2PDFObject_Name.h>
 #import <Onyx2D/O2PDFObject_R.h>
 #import <Onyx2D/O2PDFObject_Real.h>
@@ -17,6 +18,7 @@
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 // --- the fixtures, plain C ---
@@ -163,6 +165,11 @@ static NSData *update(const char *name, NSData *base) {
 
     O2PDFDictionary *annotation = [O2PDFDictionary pdfDictionary];
     [annotation setNameForKey: "Subtype" value: "Highlight"];
+    O2PDFReal rect[] = {20, 45, 120, 70}, quad[] = {20, 70, 120, 70, 20, 45, 120, 45};
+    [annotation setObjectForKey: "Rect" value: [O2PDFArray pdfArrayWithNumbers: rect count: 4]];
+    [annotation setObjectForKey: "QuadPoints" value: [O2PDFArray pdfArrayWithNumbers: quad count: 8]];
+    // Rounds up into the whole part.
+    [annotation setNumberForKey: "Near" value: -0.99999999999];
     [annotation setObjectForKey: "Contents"
                           value: [O2PDFString pdfObjectWithBytes: (const unsigned char *) "a)\\(\r\n\0z" length: 8]];
     [annotation setNumberForKey: "CA" value: 0.25];
@@ -191,6 +198,8 @@ static NSData *update(const char *name, NSData *base) {
     expect(name, "Rotate", [readPage getIntegerForKey: "Rotate" value: &rotate] && rotate == 90);
     expect(name, "Contents", [readMark getStringForKey: "Contents" value: &contents] && [contents length] == 8 &&
                                      memcmp([contents bytes], "a)\\(\r\n\0z", 8) == 0);
+    O2PDFReal near = 0;
+    expect(name, "a rounded number", [readMark getNumberForKey: "Near" value: &near] && near == -1);
     expect(name, "CA", [readMark getNumberForKey: "CA" value: &alpha] && alpha == 0.25);
     expect(name, "stream", [readMark getStreamForKey: "Data" value: &stream] && [[stream data] length] == 14 &&
                                    memcmp([[stream data] bytes], "x\0\nendstream\ny", 14) == 0);
@@ -216,6 +225,16 @@ static NSData *update(const char *name, NSData *base) {
     }
     printf("ran %s\n", name);
     return output;
+}
+
+// A file that can be updated, of which Onyx2D reads the start of the update elsewhere than written.
+static void taken(const char *name, NSData *base) {
+    O2PDFUpdate *writer = [[[O2PDFUpdate alloc] initWithDocument: open_(base)] autorelease];
+    [writer setObject: [O2PDFDictionary pdfDictionary] forNumber: 6];
+    NSData *output = [writer data];
+    expect(name, "not written", output != nil && [output length] > [base length]);
+    expect(name, "does not reopen", [open_(output) pageCount] == 1);
+    printf("ran %s\n", name);
 }
 
 // The writer gives nil, whether for the document or for the object.
@@ -271,8 +290,48 @@ int main(int argc, char **argv) {
     [loop addObject: loop];
     refused("an array that holds itself", base, 6, loop);
 
+    refused("a real too small to write", base, 6, [O2PDFObject_Real pdfObjectWithReal: 1e-12]);
+    refused("a name with #00", base, 6, [O2PDFObject_Name pdfObjectWithCString: "a#00"]);
+    refused("an integer the scanner could not hold", base, 6, [O2PDFObject_Integer pdfObjectWithInteger: NSIntegerMax]);
+
+    O2PDFUpdate *writer = [[[O2PDFUpdate alloc] initWithDocument: open_(base)] autorelease];
+    [writer reserveObjectNumber];
+    expect("a reserved number left unset", "not refused", [writer data] == nil);
+    printf("ran a reserved number left unset\n");
+
     build(&file, kTable, "/Encrypt << /Filter /Standard >> ");
     refused("an encrypted file", DATA, 6, null);
+    build(&file, kTable, "/Encrypt 40 0 R ");
+    refused("an Encrypt that leads nowhere", DATA, 6, null);
+    build(&file, kTable, "/Encrypt null ");
+    taken("an Encrypt of null", DATA);
+
+    // The writer has nothing to object to; the check of its output does.
+    build(&file, kTable, "");
+    memcpy(strstr(file.bytes, "/Root"), "/Toor", 5);
+    O2PDFDocument *rootless = open_(DATA);
+    writer = [[[O2PDFUpdate alloc] initWithDocument: rootless] autorelease];
+    [writer setObject: null forNumber: 6];
+    expect("a trailer without Root", "not refused", rootless != nil && writer != nil && [writer data] == nil);
+    printf("ran a trailer without Root\n");
+
+    // /Size above every entry: new numbers start there.
+    build(&file, kTable, "");
+    char *size = strstr(file.bytes, "/Size 9") + 6;
+    memmove(size + 1, size, file.bytes + file.length - size);
+    memcpy(size, "30", 2);
+    file.length++;
+    writer = [[[O2PDFUpdate alloc] initWithDocument: open_(DATA)] autorelease];
+    expect("Size above the entries", "a number below it", [writer reserveObjectNumber] == 30);
+    printf("ran Size above the entries\n");
+
+    // startxref names the end of line before the table.
+    build(&file, kTable, "");
+    char *start = strstr(file.bytes, "startxref\n") + 10;
+    char digits[16];
+    snprintf(digits, sizeof(digits), "%ld", strtol(start, NULL, 10) - 1);
+    memcpy(start, digits, strlen(digits));
+    taken("startxref before the table", DATA);
 
     // The entry of object 6 moved: the file still opens, the object is not where the table says.
     build(&file, kTable, "");

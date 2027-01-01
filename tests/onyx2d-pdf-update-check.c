@@ -6,8 +6,10 @@
 
 static int failures;
 
-// The base ends without an end of line after %%EOF. Its "xref" is at 12.
-static const char base[] = "%PDF-1.4\n%a\nxref\n0 1\n0000000000 65535 f \ntrailer\n<</Size 5>>\nstartxref\n12\n%%EOF";
+// The base ends without an end of line after %%EOF. It has an object at 12 and "xref" at 32, which its startxref
+// means by the end of line before it.
+static const char base[] = "%PDF-1.4\n%a\n1 0 obj\nnull\nendobj\nxref\n0 1\n0000000000 65535 f \ntrailer\n"
+                           "<</Size 5>>\nstartxref\n31\n%%EOF";
 // The writer is asked for the first two; `asked` is more where an object has to be missed.
 static const long numbers[] = {2, 4, 9};
 static size_t asked = 2;
@@ -56,12 +58,12 @@ static void build(int stream) {
             entries[i * 7 + 4] = offsets[i];
             entries[i * 7 + 6] = i == 1 ? 3 : 0;
         }
-        APPEND("5 0 obj\n<< /Index [ 2 1 4 2 ] /Length 21 /Type /XRef /W [ 1 4 2 ] /Prev 12 /Size 6 >>\nstream\n");
+        APPEND("5 0 obj\n<< /Index [ 2 1 4 2 ] /Length 21 /Type /XRef /W [ 1 4 2 ] /Root 1 0 R /Prev 32 /Size 6 >>\nstream\n");
         append(entries, sizeof(entries));
         APPEND("\nendstream\nendobj\n");
     } else {
         APPEND("xref\n2 1\n%010zu 00000 n\r\n4 1\n%010zu 00003 n\r\n", first, second);
-        APPEND("trailer\n<< /Root 1 0 R /Prev 12 /Size 5 >>\n");
+        APPEND("trailer\n<< /Root 1 0 R /Prev 32 /Size 5 >>\n");
     }
     APPEND("startxref\n%zu\n%%%%EOF\n", section);
 }
@@ -157,11 +159,15 @@ int main(void) {
         damaged(stream, "object with another number", "4 3 obj", "3 3 obj", "another number");
         damaged(stream, "no endobj", "endobj\n", "", "not spelled");
         damaged(stream, "name not escaped", "/B#20", "/B ", "not spelled");
-        damaged(stream, "/Prev off by one", "/Prev 12", "/Prev 11", "Prev");
-        damaged(stream, "/Prev outside the base", "/Prev 12", "/Prev 999999", "Prev");
-        damaged(stream, "/Prev dropped", "/Prev 12 ", "", "Prev");
+        damaged(stream, "/Prev off by one", "/Prev 32", "/Prev 31", "Prev");
+        damaged(stream, "/Prev outside the base", "/Prev 32", "/Prev 999999", "Prev");
+        damaged(stream, "/Prev at another part of the base", "/Prev 32", "/Prev 12", "Prev");
+        damaged(stream, "/Prev dropped", "/Prev 32 ", "", "Prev");
+        damaged(stream, "no Root", "/Root 1 0 R ", "", "Root");
+        damaged(stream, "Root twice", "/Root", "/Root 1 0 R /Root", "Root");
+        damaged(stream, "Encrypt added", "/Prev", "/Encrypt 1 0 R /Prev", "Encrypt");
         damaged(stream, "/Size not above the highest number", "/Size ", "/Size 4 /Was ", "Size");
-        damaged(stream, "/XRefStm carried", "/Prev", "/XRefStm 12 /Prev", "XRefStm");
+        damaged(stream, "/XRefStm carried", "/Prev", "/XRefStm 32 /Prev", "XRefStm");
         damaged(stream, "no newline at the end", "%%EOF\n", "%%EOF", "does not end");
         damaged(stream, "bytes after %%EOF", "%%EOF\n", "%%EOF\n\n", "does not end");
         build(stream);
