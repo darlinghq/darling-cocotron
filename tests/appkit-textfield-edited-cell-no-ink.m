@@ -88,7 +88,11 @@ static void checkField(NSWindow *window, NSTextField *field, NSTextField *other,
     [editor setSelectedRange: NSMakeRange(0, [[editor string] length])];
     [editor delete: nil];
     spin(0.3);
-    expect([render(field) isEqual: changed], kind, "typing and deleting leaves one placeholder");
+    // The clear caret still leaves a hole in the bitmap while it is on, so wait for it to blink off.
+    BOOL same = NO;
+    for (int i = 0; !same && i < 30; i++, spin(0.1))
+        same = [render(field) isEqual: changed];
+    expect(same, kind, "typing and deleting leaves one placeholder");
 
     [window makeFirstResponder: other];
     spin(0.3);
