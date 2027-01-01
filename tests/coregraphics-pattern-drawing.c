@@ -1,6 +1,7 @@
 // CFLAGS: -framework CoreGraphics -framework CoreFoundation
 // CGPattern drawing into a bitmap context, public API only. The expected pixels were read on macOS 26.7.3.
 #include <CoreGraphics/CoreGraphics.h>
+#include <float.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -19,8 +20,8 @@ static CGContextRef begin(void) {
 
 static int close2(int a, int b) { return a - b <= 2 && b - a <= 2; }
 
-// rows from the top, separated by spaces: . clear, R G B W K opaque, h half red, g half green, b half blue,
-// and in lower case with a 2 in front the quarter values
+// rows from the top, separated by spaces: . clear, R G B W K opaque, r g b half red, green and blue,
+// x y z quarter red, green and blue
 static void expect(CGContextRef context, const char *name, const char *rows) {
     static const struct { char code; unsigned char c[4]; } codes[] = {
             {'.', {0, 0, 0, 0}},        {'R', {255, 0, 0, 255}},  {'G', {0, 255, 0, 255}},
@@ -95,6 +96,49 @@ static void pictured(void *info, CGContextRef c) {
     CFRelease(copy);
 }
 
+static int calls, released;
+
+// one red unit at (-1, -1)
+static void before(void *info, CGContextRef c) {
+    fillRect(c, 1, 0, 0, CGRectMake(-1, -1, 1, 1));
+}
+
+// red all around, then a blue unit 15 units up and right of the origin
+static void coveringTop(void *info, CGContextRef c) {
+    fillRect(c, 1, 0, 0, CGRectMake(-32, -32, 64, 64));
+    fillRect(c, 0, 0, 1, CGRectMake(15, 15, 1, 1));
+}
+
+// red all around, then a blue unit at the origin
+static void covering(void *info, CGContextRef c) {
+    fillRect(c, 1, 0, 0, CGRectMake(-32, -32, 64, 64));
+    fillRect(c, 0, 0, 1, CGRectMake(0, 0, 1, 1));
+}
+
+static void dot(void *info, CGContextRef c) {
+    fillRect(c, 1, 0, 0, CGRectMake(0, 0, 1, 1));
+}
+
+// 3000 wide and black, with one unit stripes of red, green and blue at its far end
+static void stripes(void *info, CGContextRef c) {
+    fillRect(c, 0, 0, 0, CGRectMake(0, 0, 3000, 4));
+    for (int x = 2992; x < 3000; x++)
+        fillRect(c, x % 3 == 0, x % 3 == 1, x % 3 == 2, CGRectMake(x, x & 1, 1, 2));
+}
+
+static void thirtieth(void *info, CGContextRef c) {
+    calls++;
+    fillRect(c, 1, 0, 0, CGRectMake(30, 0, 1, 1));
+}
+
+// sets a colour in the context that is being filled, which releases that context's pattern colour
+static void replaces(void *info, CGContextRef c) {
+    CGContextSetRGBFillColor((CGContextRef) info, 0, 1, 0, 1);
+    fillRect(c, 1, 0, 0, CGRectMake(0, 0, 2, 1));
+}
+
+static void countRelease(void *info) { released++; }
+
 static CGPatternRef make(Draw draw, CGRect bounds, CGAffineTransform matrix, CGFloat xStep,
                          CGFloat yStep, bool colored) {
     CGPatternCallbacks callbacks = {0, draw, NULL};
@@ -133,6 +177,43 @@ static void uncolored(const char *name, Draw draw, const char *rows) {
     CGPatternRelease(pattern);
     CGColorSpaceRelease(space);
     expect(c, name, rows);
+}
+
+#define CLEAR "........ ........ ........ ........ ........ ........ ........ ........"
+#define CORNER "........ ........ ........ ........ GBBB.... BBBB.... BBBB.... RRBB...."
+#define LEFT "GBBB.... BBBB.... BBBB.... RRBB.... GBBB.... BBBB.... BBBB.... RRBB...."
+#define BOTTOM "........ ........ ........ ........ GBBBGBBB BBBBBBBB BBBBBBBB RRBBRRBB"
+#define STRIPES "KKKKKKKK KBKGKRKB GBRGBRGB GKRKBKGK KKKKKKKK KBKGKRKB GBRGBRGB GKRKBKGK"
+
+// A cell drawn 40 pixels from the first step that reaches it, across a bitmap of 40 by 1
+static void farCells(const char *name, CGFloat width) {
+    unsigned char row[40 * 4] = {0};
+    CGContextRef c = CGBitmapContextCreate(row, 40, 1, 8, sizeof(row), rgb, kCGImageAlphaPremultipliedLast);
+    setPattern(c, make(thirtieth, CGRectMake(0, 0, width, 1), CGAffineTransformIdentity, 1, 1, true), 1);
+    CGContextFillRect(c, CGRectMake(0, 0, 40, 1));
+    for (int x = 30; x < 40; x++) {
+        if (!close2(row[x * 4], 255) || !close2(row[x * 4 + 3], 255)) {
+            printf("FAIL %s: pixel %d is not red\n", name, x);
+            failures++;
+            break;
+        }
+    }
+    CGContextRelease(c);
+}
+
+// a fill in a pattern space that has no pattern to paint with
+static void nothing(const char *name, bool based, CGPatternRef pattern) {
+    CGContextRef c = begin();
+    CGColorSpaceRef space = CGColorSpaceCreatePattern(based ? rgb : NULL);
+    CGFloat green[4] = {0, 1, 0, 1};
+    CGContextSetFillColorSpace(c, space);
+    if (pattern != NULL) {
+        CGContextSetFillPattern(c, pattern, green);
+        CGPatternRelease(pattern);
+    }
+    CGContextFillRect(c, CGRectMake(0, 0, N, N));
+    CGColorSpaceRelease(space);
+    expect(c, name, CLEAR);
 }
 
 #define PLAIN "GBBBGBBB BBBBBBBB BBBBBBBB RRBBRRBB GBBBGBBB BBBBBBBB BBBBBBBB RRBBRRBB"
@@ -224,6 +305,88 @@ int main(void) {
     CGColorRelease(color);
     CGPatternRelease(pattern);
     CGColorSpaceRelease(space);
+
+    // A step far beyond the bitmap shows the cell once, unchanged
+    fill("step 4096", makeCell(id, 4096, 4096), id, CGSizeZero, CORNER);
+    fill("step 32768", makeCell(id, 32768, 32768), id, CGSizeZero, CORNER);
+    fill("step 1 << 22", makeCell(id, 1 << 22, 1 << 22), id, CGSizeZero, CORNER);
+    fill("step CGFLOAT_MAX", makeCell(id, CGFLOAT_MAX, CGFLOAT_MAX), id, CGSizeZero, CORNER);
+    fill("large step with a phase", makeCell(id, 4096, 4096), id, CGSizeMake(2, 1),
+         "........ ........ ........ ..GBBB.. ..BBBB.. ..BBBB.. ..RRBB.. ........");
+    fill("large step with a negative phase", makeCell(id, 1 << 22, 1 << 22), id, CGSizeMake(-2, -1),
+         "........ ........ ........ ........ ........ BB...... BB...... BB......");
+    fill("wide x step, small y step", makeCell(id, 1 << 22, 4), id, CGSizeZero, LEFT);
+    fill("small x step, wide y step", makeCell(id, 4, 1 << 22), id, CGSizeZero, BOTTOM);
+    fill("large step, matrix scale", makeCell(twice, 4096, 4096), id, CGSizeZero,
+         "GGBBBBBB GGBBBBBB BBBBBBBB BBBBBBBB BBBBBBBB BBBBBBBB RRRRBBBB RRRRBBBB");
+    fill("large step, drawing before the origin", make(before, CGRectMake(0, 0, 2, 2), id, 4096, 4096, true), id,
+         CGSizeMake(2, 2), "........ ........ ........ ........ ........ ........ .R...... ........");
+    fill("large step, later steps lie on top", make(covering, CGRectMake(0, 0, 2, 2), id, 4096, 4096, true), id,
+         CGSizeMake(2, 2), "RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRBRRRRR RRRRRRRR RRRRRRRR");
+    fill("large step that is the bounds, nothing is clipped", make(before, CGRectMake(0, 0, 16, 16), id, 16, 16, true),
+         id, CGSizeMake(4, 4), "........ ........ ........ ........ ...R.... ........ ........ ........");
+    fill("large step, the step before is covered", make(coveringTop, CGRectMake(0, 0, 16, 16), id, 16, 16, true), id,
+         CGSizeMake(4, 4), "RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR");
+    fill("detail at the end of a large cell", make(stripes, CGRectMake(0, 0, 3000, 4), id, 3000, 4, true), id,
+         CGSizeMake(-2992, 0), STRIPES);
+    fill("fractional step", make(dot, CGRectMake(0, 0, 1, 1), twice, 2.5, 2.5, true), id, CGSizeZero,
+         "........ RR...RR. RR...RR. ........ ........ ........ RR...RR. RR...RR.");
+    fill("bounds that are the step clip the cell", make(covering, CGRectMake(0, 0, 4, 4), id, 4, 4, true), id,
+         CGSizeZero, "RRRRRRRR RRRRRRRR RRRRRRRR BRRRBRRR RRRRRRRR RRRRRRRR RRRRRRRR BRRRBRRR");
+    fill("zero step", makeCell(id, 0, 4), id, CGSizeZero, CLEAR);
+    farCells("cells far before reach in", 32);
+    farCells("more cells than are drawn", 2000);
+
+    nothing("a pattern space without a pattern", false, NULL);
+    nothing("a based pattern space without a pattern", true, NULL);
+    nothing("a coloured pattern in a based space", true, makeCell(id, 4, 4));
+    uncolored("uncoloured, in a space with a base", dot,
+              "........ ........ ........ R...R... ........ ........ ........ R...R...");
+    c = begin();
+    space = CGColorSpaceCreatePattern(NULL);
+    pattern = make(dot, CGRectMake(0, 0, 4, 4), id, 4, 4, false);
+    CGContextSetFillColorSpace(c, space);
+    CGContextSetFillPattern(c, pattern, &one);
+    CGContextFillRect(c, CGRectMake(0, 0, N, N));
+    CGPatternRelease(pattern);
+    CGColorSpaceRelease(space);
+    expect(c, "uncoloured, in a space without a base",
+           "........ ........ ........ R...R... ........ ........ ........ R...R...");
+
+    // a layer
+    c = begin();
+    CGLayerRef layer = CGLayerCreateWithContext(c, CGSizeMake(6, 6), NULL);
+    setPattern(CGLayerGetContext(layer), makeCell(id, 4, 4), 1);
+    CGContextFillRect(CGLayerGetContext(layer), CGRectMake(0, 0, 6, 6));
+    CGContextDrawLayerAtPoint(c, CGPointMake(1, 1), layer);
+    CGLayerRelease(layer);
+    expect(c, "layer", "........ .BBBBBB. .RRBBRR. .GBBBGB. .BBBBBB. .BBBBBB. .RRBBRR. ........");
+
+    // an image is not painted with the fill colour, so its pattern is not run
+    c = begin();
+    calls = 0;
+    setPattern(c, make(thirtieth, CGRectMake(0, 0, 4, 4), id, 4, 4, true), 1);
+    pictured(NULL, c);
+    CGContextScaleCTM(c, 4, 4);
+    pictured(NULL, c);
+    CGContextRelease(c);
+    if (calls != 0) {
+        printf("FAIL an image under a pattern fill: %d callbacks\n", calls);
+        failures++;
+    }
+
+    // The callback replaces the colour that holds the pattern, which is still released just once. The bounds are two
+    // steps wide, so that an implementation that calls back per cell uses the pattern again after that.
+    c = begin();
+    CGPatternCallbacks callbacks = {0, replaces, countRelease};
+    pattern = CGPatternCreate(c, CGRectMake(0, 0, 8, 4), id, 4, 4, kCGPatternTilingConstantSpacing, true, &callbacks);
+    setPattern(c, pattern, 1);
+    CGContextFillRect(c, CGRectMake(0, 0, N, N));
+    expect(c, "callback replaces the fill colour", BOTTOM_OF_EACH("RR..RR.."));
+    if (released != 1) {
+        printf("FAIL release callback: called %d times\n", released);
+        failures++;
+    }
 
     CGColorSpaceRelease(rgb);
     if (failures == 0)
