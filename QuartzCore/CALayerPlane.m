@@ -43,6 +43,9 @@ CGRect CALayerPlaneFrameInRoot(CALayer *layer, CALayer *root) {
 
         rect.origin.x += position.x - anchor.x * layerBounds.size.width - layerBounds.origin.x - parentOrigin.x;
         rect.origin.y += position.y - anchor.y * layerBounds.size.height - layerBounds.origin.y - parentOrigin.y;
+        // A flipped parent counts from its top. What it holds stays upright.
+        if ([parent isGeometryFlipped])
+            rect.origin.y = [parent bounds].size.height - CGRectGetMaxY(rect);
         layer = parent;
     }
     return rect;
@@ -122,7 +125,7 @@ BOOL CALayerCanPresentOnOwnPlane(CALayer *layer, CALayer *root) {
         return NO;
 
     // Flipping the layer's own geometry moves its sublayers, not its drawable, which stays upright.
-    // CALayerPlaneFrameInRoot does not follow a flip, so sublayers or a flipped parent keep it composited.
+    // Where they are then is not worked out here, so sublayers keep such a layer composited.
     if (!layerIsPlain(layer) || ([layer isGeometryFlipped] && [[layer sublayers] count] > 0) || ![layer isOpaque] ||
         ([layer borderWidth] > 0 && colorIsVisible([layer borderColor])) || [layer shadowOpacity] > 0)
         return NO;
@@ -141,7 +144,7 @@ BOOL CALayerCanPresentOnOwnPlane(CALayer *layer, CALayer *root) {
         CALayer *parent = [current superlayer];
         if (parent == nil)
             return NO; // not in root's tree
-        if (!layerIsPlain(parent) || [parent isGeometryFlipped] || !CATransform3DIsIdentity([parent sublayerTransform]))
+        if (!layerIsPlain(parent) || !CATransform3DIsIdentity([parent sublayerTransform]))
             return NO;
 
         // Clipped by the parent's bounds: only a clip that leaves the whole
