@@ -84,6 +84,34 @@
     return _CGSOrderedToplevelWindowIDs();
 }
 
+#pragma mark - Keys
+
+// The window a key event is for: the one that the host sent it to (kCGSTouchWindowNumber, which macOS.backend sets on every key
+// event) and not the key window of the moment, which is one report of the host's focus late: keys typed in window A just
+// before the focus went to B are A's, and the keys right after FOCUS 1 are the window's that got it. A key window that the
+// program chose (it is not the window of the host's focus) keeps the keys, as AppKit does everywhere else.
+- (BOOL) windowNumber: (NSInteger *) windowNumber location: (NSPoint *) location forKeyEvent: (CGEventRef) event {
+    NSInteger number = (NSInteger) CGEventGetIntegerValueField(event, kCGSTouchWindowNumber);
+    MacOSWindow *named = nil;
+    for (CFIndex i = 0; number != 0 && i < CFArrayGetCount(_windows); i++) {
+        MacOSWindow *window = (MacOSWindow *) CFArrayGetValueAtIndex(_windows, i);
+        if ([window windowNumber] == number)
+            named = window;
+    }
+    NSWindow *target = [named keyEventWindow];
+    if (target == nil)
+        return [super windowNumber: windowNumber location: location forKeyEvent: event];
+    [named applyPendingFocusGain];
+    MacOSWindow *keyPlatform = (MacOSWindow *) [[NSApp keyWindow] _platformWindow];
+    if (keyPlatform != named && [keyPlatform isKindOfClass: [MacOSWindow class]] && ![keyPlatform applyPendingFocusGain])
+        return [super windowNumber: windowNumber location: location forKeyEvent: event];
+    if ([NSApp keyWindow] == nil)
+        return [super windowNumber: windowNumber location: location forKeyEvent: event];
+    *windowNumber = [target windowNumber];
+    *location = [target mouseLocationOutsideOfEventStream];
+    return YES;
+}
+
 #pragma mark - Clipboard, drag and drop, pointer and unsupported calls
 
 // NSPasteboard builds its pasteboards without asking the display.
