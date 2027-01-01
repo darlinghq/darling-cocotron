@@ -211,6 +211,7 @@ int main(void)
 		parent.layer.backgroundColor = CGColorCreateGenericRGB(1, 1, 1, 1);
 		window.contentView = parent;
 		spin(0.5);
+		parent.layer.geometryFlipped = YES;
 		CAMetalLayer *inner = [CAMetalLayer layer];
 		inner.device = device;
 		inner.framebufferOnly = NO;
