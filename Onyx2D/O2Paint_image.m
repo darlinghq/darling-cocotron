@@ -67,6 +67,22 @@ static inline void O2PaintApplyGlobalAlpha32f(O2argb32f *span, int length, float
     }
 }
 
+static void applyImageMask32f(O2Paint_image *paint, int x, int y, O2argb32f *span, int length, BOOL interpolate) {
+    if (paint->_mask == NULL)
+        return;
+
+    O2argb32f mask[64];
+    for (int done = 0; done < length; done += 64) {
+        int count = MIN(length - done, 64);
+        if (interpolate)
+            O2ImageBilinear_largb32f_PRE(paint->_mask, x + done, y, mask, count, paint->_surfaceToMask);
+        else
+            O2ImagePointSampling_largb32f_PRE(paint->_mask, x + done, y, mask, count, paint->_surfaceToMask);
+        for (int i = 0; i < count; i++)
+            span[done + i] = O2argb32fMultiplyByFloat(span[done + i], mask[i].r);
+    }
+}
+
 ONYX2D_STATIC int O2PaintReadResampledLowSpan_largb32f_PRE(O2Paint *selfX,
                                                            int x, int y,
                                                            O2argb32f *span,
@@ -76,6 +92,7 @@ ONYX2D_STATIC int O2PaintReadResampledLowSpan_largb32f_PRE(O2Paint *selfX,
 
     O2ImageBilinear_largb32f_PRE(self->_image, x, y, span, length,
                                  self->m_surfaceToPaintMatrix);
+    applyImageMask32f(self, x, y, span, length, YES);
     O2PaintApplyGlobalAlpha32f(span, length, self->_alpha);
     return length;
 }
@@ -89,6 +106,7 @@ ONYX2D_STATIC int O2PaintReadResampledNoneSpan_largb32f_PRE(O2Paint *selfX,
 
     O2ImagePointSampling_largb32f_PRE(self->_image, x, y, span, length,
                                       self->m_surfaceToPaintMatrix);
+    applyImageMask32f(self, x, y, span, length, NO);
     O2PaintApplyGlobalAlpha32f(span, length, self->_alpha);
     return length;
 }

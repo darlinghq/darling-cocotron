@@ -110,7 +110,8 @@ NSData *O2DCTDecode(NSData *data, size_t *pBytesPerRow) {
     }
 #ifdef LIBJPEG_PRESENT
     size_t width, height;
-    if (!O2JPEGGetDimensions(_jpg, &width, &height))
+    BOOL gray;
+    if (!O2JPEGGetHeader(_jpg, &width, &height, &gray))
         return NULL;
 #endif
     const unsigned char *data = CFDataGetBytePtr(_jpg);
@@ -124,6 +125,8 @@ NSData *O2DCTDecode(NSData *data, size_t *pBytesPerRow) {
                    forKey: kO2ImagePropertyPixelWidth];
     [properties setObject: [NSNumber numberWithUnsignedLongLong: height]
                    forKey: kO2ImagePropertyPixelHeight];
+    [properties setObject: gray ? @"Gray" : @"RGB" forKey: @"ColorModel"];
+    [properties setObject: [NSNumber numberWithInt: 8] forKey: @"Depth"];
     return (CFDictionaryRef) properties;
 #else
     return (CFDictionaryRef)[[exif tags] copy];
@@ -133,6 +136,8 @@ NSData *O2DCTDecode(NSData *data, size_t *pBytesPerRow) {
 - (O2ImageRef) createImageAtIndex: (NSUInteger) index
                           options: (CFDictionaryRef) options
 {
+    if (index != 0)
+        return nil;
     O2ImageDecoderRef decoder = createImageDecoderWithDataProvider(_provider);
     if (decoder == nil)
         return NULL;
