@@ -20,6 +20,8 @@ static void report(BOOL ok, const char *what) {
         fail = 1;
 }
 
+static int ephemeralBad;
+
 typedef struct {
     NSUserDefaults *defaults;
     NSUserDefaultsController *controller;
@@ -51,6 +53,169 @@ typedef struct {
     }
 }
 @end
+
+// Defaults that hold their values in memory and post nothing, so that the test
+// alone decides when the proxy hears of a change.
+@interface FakeDefaults : NSUserDefaults {
+@public
+    NSMutableDictionary *values;
+    // Where set, what dictionaryRepresentation gives instead of values.
+    NSDictionary *representation;
+    BOOL notifyBeforeStoring;
+}
+@end
+
+static void changed(NSUserDefaults *defaults) {
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSUserDefaultsDidChangeNotification
+                                                        object: defaults];
+}
+
+@implementation FakeDefaults
+- (id) init {
+    if ((self = [super init]) != nil)
+        values = [NSMutableDictionary new];
+    return self;
+}
+- (void) dealloc {
+    [values release];
+    [representation release];
+    [super dealloc];
+}
+- (id) objectForKey: (NSString *) key {
+    return [[[values objectForKey: key] retain] autorelease];
+}
+- (NSDictionary *) dictionaryRepresentation {
+    return [[(representation != nil ? representation : values) copy] autorelease];
+}
+- (void) setObject: (id) value forKey: (NSString *) key {
+    if (notifyBeforeStoring) {
+        notifyBeforeStoring = NO;
+        changed(self);
+    }
+    if (value != nil)
+        [values setObject: value forKey: key];
+    else
+        [values removeObjectForKey: key];
+}
+- (void) removeObjectForKey: (NSString *) key {
+    [self setObject: nil forKey: key];
+}
+@end
+
+// Edits another key while the first change it hears of is being delivered.
+@interface EditingObserver : NSObject {
+@public
+    id proxy;
+    int count;
+}
+@end
+
+@implementation EditingObserver
+- (void) observeValueForKeyPath: (NSString *) keyPath
+                       ofObject: (id) object
+                         change: (NSDictionary *) change
+                        context: (void *) context
+{
+    (void)keyPath; (void)object; (void)change; (void)context;
+    if (count++ == 0)
+        [proxy setValue: @"edit" forKey: @"Other"];
+}
+@end
+
+static void testSearchOrder(void) {
+    FakeDefaults *defaults = [FakeDefaults new];
+    [defaults->values setObject: @"argument" forKey: @"Overridden"];
+    [defaults->values setObject: @"global" forKey: @"Global"];
+    defaults->representation = [@{ @"Overridden": @"stored" } retain];
+    NSUserDefaultsController *controller =
+            [[NSUserDefaultsController alloc] initWithDefaults: defaults initialValues: nil];
+    id proxy = [controller values];
+    [proxy valueForKey: @"Overridden"];
+    [proxy valueForKey: @"Global"];
+    UDKVOObserver *observer = [UDKVOObserver new];
+    [proxy addObserver: observer forKeyPath: @"Overridden" options: 0 context: NULL];
+    [proxy addObserver: observer forKeyPath: @"Global" options: 0 context: NULL];
+    changed(defaults);
+    report(observer->count == 0 &&
+           [[proxy valueForKey: @"Overridden"] isEqual: @"argument"] &&
+           [[proxy valueForKey: @"Global"] isEqual: @"global"],
+           "an update reads values in the order of objectForKey:");
+    [proxy removeObserver: observer forKeyPath: @"Overridden"];
+    [proxy removeObserver: observer forKeyPath: @"Global"];
+    [observer release];
+    [controller release];
+    [defaults release];
+}
+
+static void testEditDuringUpdate(void) {
+    FakeDefaults *defaults = [FakeDefaults new];
+    [defaults->values setObject: @"old" forKey: @"First"];
+    [defaults->values setObject: @"old" forKey: @"Second"];
+    NSUserDefaultsController *controller =
+            [[NSUserDefaultsController alloc] initWithDefaults: defaults initialValues: nil];
+    id proxy = [controller values];
+    [proxy valueForKey: @"First"];
+    [proxy valueForKey: @"Second"];
+    EditingObserver *observer = [EditingObserver new];
+    observer->proxy = proxy;
+    [proxy addObserver: observer forKeyPath: @"First" options: 0 context: NULL];
+    [proxy addObserver: observer forKeyPath: @"Second" options: 0 context: NULL];
+    [defaults->values setObject: @"new" forKey: @"First"];
+    [defaults->values setObject: @"new" forKey: @"Second"];
+    changed(defaults);
+    report([[proxy valueForKey: @"First"] isEqual: @"new"] &&
+           [[proxy valueForKey: @"Second"] isEqual: @"new"],
+           "an edit during an update leaves no key stale");
+    [proxy removeObserver: observer forKeyPath: @"First"];
+    [proxy removeObserver: observer forKeyPath: @"Second"];
+    [observer release];
+    [controller release];
+    [defaults release];
+}
+
+static void testUpdateDuringWrite(void) {
+    FakeDefaults *defaults = [FakeDefaults new];
+    [defaults->values setObject: @"old" forKey: @"Written"];
+    NSUserDefaultsController *controller =
+            [[NSUserDefaultsController alloc] initWithDefaults: defaults initialValues: nil];
+    id proxy = [controller values];
+    [proxy valueForKey: @"Written"];
+    UDKVOObserver *observer = [UDKVOObserver new];
+    [proxy addObserver: observer forKeyPath: @"Written" options: 0 context: NULL];
+    defaults->notifyBeforeStoring = YES;
+    [proxy setValue: @"new" forKey: @"Written"];
+    report(observer->count == 1 && [[proxy valueForKey: @"Written"] isEqual: @"new"],
+           "an update during a write does not put the old value back");
+    [proxy removeObserver: observer forKeyPath: @"Written"];
+    [observer release];
+    [controller release];
+    [defaults release];
+}
+
+static void testUnsavedEdits(void) {
+    FakeDefaults *defaults = [FakeDefaults new];
+    [defaults->values setObject: @"stored" forKey: @"Edited"];
+    [defaults->values setObject: @"stored" forKey: @"Deleted"];
+    NSUserDefaultsController *controller =
+            [[NSUserDefaultsController alloc] initWithDefaults: defaults initialValues: nil];
+    [controller setAppliesImmediately: NO];
+    id proxy = [controller values];
+    [proxy setValue: @"edit" forKey: @"Edited"];
+    [proxy setValue: nil forKey: @"Deleted"];
+    [defaults->values setObject: @"elsewhere" forKey: @"Edited"];
+    [defaults->values setObject: @"elsewhere" forKey: @"Deleted"];
+    changed(defaults);
+    report([[proxy valueForKey: @"Edited"] isEqual: @"edit"] &&
+           [proxy valueForKey: @"Deleted"] == nil && [controller hasUnappliedChanges],
+           "unsaved edits survive a change of the defaults");
+    [controller revert: nil];
+    changed(defaults);
+    report([[proxy valueForKey: @"Edited"] isEqual: @"elsewhere"] &&
+           [[proxy valueForKey: @"Deleted"] isEqual: @"elsewhere"],
+           "revert: ends the unsaved edits");
+    [controller release];
+    [defaults release];
+}
 
 static void *defaultsWorker(void *ctx) {
     WorkerArgs *args = (WorkerArgs *)ctx;
@@ -93,7 +258,8 @@ static void *ephemeralWorker(void *ctx) {
             [[NSNotificationCenter defaultCenter]
                     postNotificationName: NSUserDefaultsDidChangeNotification
                                   object: defaults];
-            (void)[proxy valueForKey: @"UDProxyEphemeralKey"];
+            if ([proxy valueForKey: @"UDProxyEphemeralKey"] != nil)
+                __sync_or_and_fetch(&ephemeralBad, 1);
             [proxy release];
         }
     }
@@ -104,8 +270,15 @@ int main(void) {
     @autoreleasepool {
         NSString *suite = [NSString stringWithFormat: @"org.darlinghq.udproxy-test-%d", (int)getpid()];
         NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName: suite];
+        testSearchOrder();
+        testEditDuringUpdate();
+        testUpdateDuringWrite();
+        testUnsavedEdits();
+
+        // Sections 1 to 5 use defaults that post nothing on their own.
+        FakeDefaults *fake = [FakeDefaults new];
         NSUserDefaultsController *controller =
-                [[NSUserDefaultsController alloc] initWithDefaults: defaults
+                [[NSUserDefaultsController alloc] initWithDefaults: fake
                                                      initialValues: @{ @"UDProxyInitKey": @"initVal" }];
 
         id values = [controller values];
@@ -113,7 +286,8 @@ int main(void) {
         // 1. nil key guards.
         report([values valueForKey: nil] == nil, "valueForKey:nil returns nil");
         [values setValue: @"ignored" forKey: nil];
-        report(YES, "setValue:forKey:nil does not crash");
+        report([fake->values count] == 0 && ![controller hasUnappliedChanges],
+               "setValue: with a nil key changes nothing");
 
         // 2. initialValues fallback & stability across unrelated notifications.
         report([[values valueForKey: @"UDProxyInitKey"] isEqualToString: @"initVal"],
@@ -123,9 +297,9 @@ int main(void) {
 
         UDKVOObserver *initObs = [[UDKVOObserver alloc] init];
         [values addObserver: initObs forKeyPath: @"UDProxyInitKey" options: 0 context: NULL];
-        [defaults setObject: @"other-val-0123456789" forKey: @"UDProxyUnrelatedKey"];
+        [fake setObject: @"other-val-0123456789" forKey: @"UDProxyUnrelatedKey"];
         [[NSNotificationCenter defaultCenter] postNotificationName: NSUserDefaultsDidChangeNotification
-                                                            object: defaults];
+                                                            object: fake];
         report(initObs->count == 0,
                "unrelated defaults notification does not fire KVO for initialValues-backed key");
         report([[values valueForKey: @"UDProxyInitKey"] isEqualToString: @"initVal"],
@@ -135,7 +309,7 @@ int main(void) {
 
         // 3. setValue:forKey: and setValue:nil forKey: with appliesImmediately == YES.
         [values setValue: @"hello-world-heap-string-0123456789" forKey: @"UDProxyNilKey"];
-        report([[defaults objectForKey: @"UDProxyNilKey"] isEqualToString: @"hello-world-heap-string-0123456789"],
+        report([[fake objectForKey: @"UDProxyNilKey"] isEqualToString: @"hello-world-heap-string-0123456789"],
                "setValue:forKey: writes to defaults when appliesImmediately is YES");
 
         BOOL threw = NO;
@@ -145,21 +319,21 @@ int main(void) {
             (void)ex;
             threw = YES;
         }
-        report(!threw && [defaults objectForKey: @"UDProxyNilKey"] == nil && [values valueForKey: @"UDProxyNilKey"] == nil,
+        report(!threw && [fake objectForKey: @"UDProxyNilKey"] == nil && [values valueForKey: @"UDProxyNilKey"] == nil,
                "setValue:nil forKey: removes key without throwing");
 
         // 4. External removal from defaults updates cached proxy and fires exactly one KVO notification.
-        [defaults setObject: @"initial-external-heap-string-012345" forKey: @"UDProxyRemovedKey"];
+        [fake setObject: @"initial-external-heap-string-012345" forKey: @"UDProxyRemovedKey"];
         [[NSNotificationCenter defaultCenter] postNotificationName: NSUserDefaultsDidChangeNotification
-                                                            object: defaults];
+                                                            object: fake];
         report([[values valueForKey: @"UDProxyRemovedKey"] isEqualToString: @"initial-external-heap-string-012345"],
                "proxy caches value after external defaults change");
 
         UDKVOObserver *obs = [[UDKVOObserver alloc] init];
         [values addObserver: obs forKeyPath: @"UDProxyRemovedKey" options: 0 context: NULL];
-        [defaults removeObjectForKey: @"UDProxyRemovedKey"];
+        [fake removeObjectForKey: @"UDProxyRemovedKey"];
         [[NSNotificationCenter defaultCenter] postNotificationName: NSUserDefaultsDidChangeNotification
-                                                            object: defaults];
+                                                            object: fake];
         report(obs->count == 1, "removing key from defaults notifies KVO observer exactly once");
         report([values valueForKey: @"UDProxyRemovedKey"] == nil,
                "removing key from defaults evicts cached value from proxy");
@@ -168,21 +342,21 @@ int main(void) {
 
         // 5. appliesImmediately == NO: deferred setValue:nil, hasUnappliedChanges, save, revert.
         [controller setAppliesImmediately: NO];
-        [defaults setObject: @"persisted-val-0123456789" forKey: @"UDProxyDeferredKey"];
+        [fake setObject: @"persisted-val-0123456789" forKey: @"UDProxyDeferredKey"];
         [[NSNotificationCenter defaultCenter] postNotificationName: NSUserDefaultsDidChangeNotification
-                                                            object: defaults];
+                                                            object: fake];
         [values setValue: nil forKey: @"UDProxyDeferredKey"];
         report([values valueForKey: @"UDProxyDeferredKey"] == nil,
                "appliesImmediately=NO setValue:nil returns nil before save");
-        report([[defaults objectForKey: @"UDProxyDeferredKey"] isEqualToString: @"persisted-val-0123456789"],
+        report([[fake objectForKey: @"UDProxyDeferredKey"] isEqualToString: @"persisted-val-0123456789"],
                "appliesImmediately=NO setValue:nil does not mutate defaults before save");
         report([controller hasUnappliedChanges],
                "appliesImmediately=NO setValue:nil reports hasUnappliedChanges");
         [controller save: nil];
-        report([defaults objectForKey: @"UDProxyDeferredKey"] == nil && ![controller hasUnappliedChanges],
+        report([fake objectForKey: @"UDProxyDeferredKey"] == nil && ![controller hasUnappliedChanges],
                "save: removes pending nil key from defaults and clears hasUnappliedChanges");
 
-        [defaults setObject: @"before-revert-0123456789" forKey: @"UDProxyDeferredKey"];
+        [fake setObject: @"before-revert-0123456789" forKey: @"UDProxyDeferredKey"];
         [values setValue: @"unapplied-edit-0123456789" forKey: @"UDProxyDeferredKey"];
         report([controller hasUnappliedChanges], "unapplied edit sets hasUnappliedChanges");
         [controller revert: nil];
@@ -190,6 +364,11 @@ int main(void) {
                ![controller hasUnappliedChanges],
                "revert: restores defaults value and clears hasUnappliedChanges");
         [controller setAppliesImmediately: YES];
+
+        [controller release];
+        [fake release];
+        controller = [[NSUserDefaultsController alloc] initWithDefaults: defaults initialValues: nil];
+        values = [controller values];
 
         // 6. Concurrent multi-threaded NSUserDefaultsDidChangeNotification + KVC + re-entrant KVO stress.
         UDKVOObserver *stressObs = [[UDKVOObserver alloc] init];
@@ -240,6 +419,7 @@ int main(void) {
         report(consistent, "post-stress proxy values match NSUserDefaults on all keys");
 
         // 7. Concurrent controller dealloc while retained proxies receive notifications.
+        [defaults setObject: @"ephemeral-0123456789" forKey: @"UDProxyEphemeralKey"];
         pthread_t ephThreads[2];
         BOOL ephCreated[2] = {
             pthread_create(&ephThreads[0], NULL, ephemeralWorker, defaults) == 0,
@@ -250,7 +430,7 @@ int main(void) {
             pthread_join(ephThreads[0], NULL);
         if (ephCreated[1])
             pthread_join(ephThreads[1], NULL);
-        report(YES, "concurrent controller dealloc with retained proxies completes safely");
+        report(ephemeralBad == 0, "a proxy that outlives its controller gives nil");
 
         [controller release];
         [defaults removePersistentDomainForName: suite];
