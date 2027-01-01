@@ -462,6 +462,99 @@ static void testTypedTextStays(void) {
     expect([[view string] isEqualToString: @"\tx"], "an empty marker removes nothing");
 }
 
+static NSString *marker(NSString *format) {
+    return [[[[NSTextList alloc] initWithMarkerFormat: format options: 0] autorelease] markerForItemNumber: 1];
+}
+
+// The controls the checks above leave out. Which fonts there are is the system's matter, so they are looked up.
+static void testOtherControls(void) {
+    NSTextView *view = textView(@"item");
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease];
+    BarUndoDelegate *delegate = [[[BarUndoDelegate alloc] init] autorelease];
+    [view setDelegate: (id) delegate];
+    [view setAllowsUndo: YES];
+    [scrollView setDocumentView: view];
+    [view setUsesInspectorBar: YES];
+    NSView *bar = barOf(scrollView);
+
+    [view setSelectedRange: NSMakeRange(0, 4)];
+    choose(control(bar, @"List"), @"Bullets");
+    [[delegate undoManagerForTextView: view] undo];
+    expect([[view string] isEqualToString: @"item"], "undo takes a list away");
+
+    [view setSelectedRange: NSMakeRange(0, 4)];
+    NSPopUpButton *faces = control(bar, @"Typeface");
+    NSString *face = nil;
+    for (NSInteger i = 0; i < [faces numberOfItems] && face == nil; i++) {
+        NSString *name = [[faces itemAtIndex: i] representedObject];
+        if (i != [faces indexOfSelectedItem] && [[[NSFont fontWithName: name size: 12] fontName] isEqualToString: name]) {
+            face = name;
+            [faces selectItemAtIndex: i];
+            [faces sendAction: [faces action] to: [faces target]];
+        }
+    }
+    expect(face != nil && [[attribute(view, NSFontAttributeName, 0) fontName] isEqualToString: face],
+           "Typeface changes the selection");
+
+    NSPopUpButton *fonts = control(bar, @"Font");
+    NSString *current = [attribute(view, NSFontAttributeName, 0) familyName];
+    NSString *family = nil;
+    for (NSString *title in [fonts itemTitles]) {
+        NSFont *other = [[NSFontManager sharedFontManager] convertFont: attribute(view, NSFontAttributeName, 0)
+                                                              toFamily: title];
+        if (![title isEqualToString: current] && [[other familyName] isEqualToString: title]) {
+            family = title;
+            break;
+        }
+    }
+    if (family != nil)
+        choose(fonts, family);
+    expect(family != nil && [[attribute(view, NSFontAttributeName, 0) familyName] isEqualToString: family],
+           "Font changes the family");
+
+    [[view textStorage] addAttribute: NSFontAttributeName value: [NSFont fontWithName: @"Helvetica" size: 12]
+                               range: NSMakeRange(0, 4)];
+    [view setSelectedRange: NSMakeRange(0, 4)];
+    [(NSButton *) control(bar, @"Italic") performClick: nil];
+    expect(([[NSFontManager sharedFontManager] traitsOfFont: attribute(view, NSFontAttributeName, 0)] &
+            NSItalicFontMask) != 0,
+           "Italic makes the selection italic");
+    [(NSButton *) control(bar, @"Underline") performClick: nil];
+    expect([attribute(view, NSUnderlineStyleAttributeName, 0) integerValue] != 0, "Underline underlines it");
+
+    choose(control(bar, @"List"), @"Dashes");
+    expect([[view string] isEqualToString: [marker(NSTextListMarkerHyphen) stringByAppendingString: @"\titem"]],
+           "Dashes marks the paragraph");
+    [view setSelectedRange: NSMakeRange(0, [[view string] length])];
+    choose(control(bar, @"List"), @"Letters");
+    expect([[view string] isEqualToString: @"a.\titem"], "Letters replaces the dash");
+
+    [view setSelectedRange: NSMakeRange([[view string] length], 0)];
+    choose(control(bar, @"Line spacing"), @"1.5");
+    expect([(NSParagraphStyle *) [[view typingAttributes] objectForKey: NSParagraphStyleAttributeName]
+                           lineHeightMultiple] == 1.5,
+           "a spacing chosen at a caret is the typing style");
+
+    [[view textStorage] addAttribute: NSForegroundColorAttributeName value: [NSColor blueColor]
+                               range: NSMakeRange(0, 2)];
+    [view setSelectedRange: NSMakeRange(0, 2)];
+    NSColorWell *well = control(bar, @"Text colour");
+    [well activate: YES];
+    [view setSelectedRange: NSMakeRange(3, 2)];
+    expect(![well isActive] && [attribute(view, NSForegroundColorAttributeName, 0) isEqual: [NSColor blueColor]] &&
+                   ![attribute(view, NSForegroundColorAttributeName, 3) isEqual: [NSColor blueColor]],
+           "a new selection closes an open well and keeps its colours");
+    [[NSColorPanel sharedColorPanel] orderOut: nil];
+
+    [[view textStorage] addAttribute: NSBackgroundColorAttributeName value: [NSColor yellowColor]
+                               range: NSMakeRange(0, 2)];
+    [view setSelectedRange: NSMakeRange(0, 2)];
+    NSColorWell *highlight = control(bar, @"Highlight colour");
+    [highlight setColor: [NSColor colorWithDeviceRed: 0 green: 0 blue: 0 alpha: 0]];
+    [highlight sendAction: [highlight action] to: [highlight target]];
+    expect(attribute(view, NSBackgroundColorAttributeName, 0) == nil, "a transparent colour takes the highlight away");
+}
+
 // Opening a colour well is no choice of a colour.
 static void testColorWells(void) {
     NSTextView *view = textView(@"abcdef");
@@ -599,6 +692,7 @@ int main(void) {
     testViewGoesFirst();
     testRefusedAndNoList();
     testTypedTextStays();
+    testOtherControls();
     testColorWells();
 
     fprintf(stderr, "%d failures\n", failures);
