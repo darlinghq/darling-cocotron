@@ -3,7 +3,6 @@
 // Collection layouts describe their elements independently of view reuse.
 // Snapshot changes keep identifiers attached to their views across moves.
 #import <AppKit/AppKit.h>
-#import <AppKit/NSDiffableDataSourceSnapshot.h>
 #include <stdio.h>
 
 static int failures;
