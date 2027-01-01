@@ -966,8 +966,7 @@ static BOOL arrayIsMutable(id array) {
 }
 
 // QUIRK: the index counts the children as they are before the move, as the child index of a drop does: the first of four children
-// moved to index 2 becomes the second. Each of several nodes is moved to the same index path, so they end up in the opposite
-// order. The selection stays with the selected objects. Not documented. Evidence: black-box observation on macOS 26.7.3 and
+// moved to index 2 becomes the second. Several nodes end up next to each other, in the order given. The selection stays with the selected objects. Not documented. Evidence: black-box observation on macOS 26.7.3 and
 // 10.14.4 (tier 2). Test: tests/appkit-tree-controller-editing.m
 - (void) moveNodes: (NSArray *) nodes toIndexPath: (NSIndexPath *) path {
     if ([nodes count] == 0 || path == nil)
@@ -983,8 +982,8 @@ static BOOL arrayIsMutable(id array) {
 
     NSMutableDictionary *edits = [NSMutableDictionary dictionary];
     NSTreeControllerEdit *target = [self _editOfParent: destination inEdits: edits];
+    NSUInteger index = [path indexAtPosition: [path length] - 1];
     for (_NSTreeControllerNode *node in nodes) {
-        NSUInteger index = [path indexAtPosition: [path length] - 1];
         NSTreeControllerEdit *source = [self _editOfParent: (_NSTreeControllerNode *) [node parentNode] inEdits: edits];
         if ([source->nodes indexOfObjectIdenticalTo: node] == NSNotFound)
             source = target; // named twice
@@ -992,6 +991,7 @@ static BOOL arrayIsMutable(id array) {
             index--;
         [self _removeNode: node inEdit: source];
         [self _insertNode: node atIndex: index inEdit: target];
+        index++; // the next one goes after it
     }
     [self _applyTreeEdits: edits selectingNode: nil removedNodes: nil];
 }
