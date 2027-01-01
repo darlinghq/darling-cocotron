@@ -209,6 +209,7 @@ static uint64_t sOrderCounter;
     [_uiInputRegion release];
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [[_waylandConnection renderManager] destroySurface: _surface];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -939,6 +940,7 @@ static const CGFloat kTitleStripHeight = 22;
         WaylandMarshal(_titleSubsurface, WP_SUBSURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
     _titleSubsurface = NULL;
+    [_waylandConnection forgetDetachedPointerSurface: _titleSurface];
     if (_titleSurface != NULL)
         WaylandMarshal(_titleSurface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -1153,6 +1155,7 @@ static const CGFloat kTitleStripHeight = 22;
     _representationSurface = NULL;
     [self presentTeardown];
     [[_waylandConnection renderManager] destroySurface: _surface];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -1491,6 +1494,8 @@ static const CGFloat kTitleStripHeight = 22;
 // What the root of the tree the window is attached to shows of itself: the geometry is told when a window is attached.
 - (void) attachedToRoot {
     CGSWindowWayland *root = [self subsurfaceRoot];
+    if (root != self)
+        [_waylandConnection pointerSurface: _surface attachedTo: root->_surface offset: [self offsetInSubsurfaceRoot]];
     if (root == self || root->_role != CGSWaylandRoleToplevel)
         return;
     CGSize size = root->_ui ? (root->_uiCommittedSize.width >= 1 ? root->_uiCommittedSize : root->_uiFrame.size)
@@ -2042,6 +2047,18 @@ static const CGFloat kTitleStripHeight = 22;
     _surfaceCommitObserver = observer;
 }
 
+// While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
+// one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
+// presents may itself wait for something of the caller.
+- (BOOL) commitPendingState {
+    if (pthread_mutex_trylock(&_uiFrameLock) != 0)
+        return NO;
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    pthread_mutex_unlock(&_uiFrameLock);
+    return YES;
+}
+
 - (void) commitUISurface {
     if (_surface == NULL)
         return;
@@ -2049,17 +2066,9 @@ static const CGFloat kTitleStripHeight = 22;
     const BOOL onMainThread = [NSThread isMainThread];
     if (_uiMouseWhereDrawn && onMainThread)
         [self updateInputRegion];
-    union wl_argument none[1] = {{.o = NULL}};
-    // While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
-    // one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
-    // presents may itself wait for something of the caller.
-    if (pthread_mutex_trylock(&_uiFrameLock) == 0) {
-        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
-        pthread_mutex_unlock(&_uiFrameLock);
-    } else if (_uiMouseWhereDrawn) {
-        // Its commit may be out already: ask for another one.
+    // The commit of the other thread may be out already: ask for another one.
+    if (![self commitPendingState] && _uiMouseWhereDrawn)
         [self frameOfOtherThreadCommitted];
-    }
     [_surfaceCommitObserver didCommitParentSurface: token];
     if (_uiMouseWhereDrawn && !onMainThread)
         [self frameOfOtherThreadCommitted];
@@ -2386,6 +2395,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [self presentTeardown];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});

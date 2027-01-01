@@ -41,6 +41,8 @@
 // rectangles) of every window: one thread can mark a frame while another one presents. Held for a few instructions, never
 // during a copy or a request.
 static pthread_mutex_t sMarksLock = PTHREAD_MUTEX_INITIALIZER;
+// _uiSizeSync. Another thread may present and the main thread hears the answers; held for a moment only.
+static pthread_mutex_t sSizeSyncLock = PTHREAD_MUTEX_INITIALIZER;
 
 static inline CGRect unionDirtyRect(CGRect existing, CGRect added) {
     return CGRectIsNull(existing) ? added : CGRectUnion(existing, added);
@@ -126,6 +128,13 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 
 - (CGSize) presentedBackingLogicalSize {
     return _uiCommittedSize;
+}
+
+- (BOOL) presentedBackingSizeReachedWindowSystem {
+    pthread_mutex_lock(&sSizeSyncLock);
+    BOOL reached = _uiSizeSync == NULL;
+    pthread_mutex_unlock(&sSizeSyncLock);
+    return reached;
 }
 
 - (void) setPresentedBackingScale: (uint32_t) scale120 integerScale: (int32_t) integerScale logicalSize: (CGSize) logicalSize {
@@ -228,6 +237,9 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
         WL.wl_proxy_destroy(_uiFrameCallback);
         _uiFrameCallback = NULL;
     }
+    pthread_mutex_lock(&sSizeSyncLock);
+    [self forgetSizeSync];
+    pthread_mutex_unlock(&sSizeSyncLock);
     for (int i = 0; i < 2; i++)
         discardBuffer(_waylandConnection, &_uiBuffers[i]);
     _uiConfigureApplied = _uiConfigureUnapplied = NO;
@@ -285,23 +297,6 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
     _uiDrawnRects = NULL;
     _uiDrawnRectCount = 0;
     [self setInputRegion: nil];
-}
-
-// Whether nothing at all is drawn in a part of the backing, which is most of a clear window.
-static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, size_t height) {
-    const uint8_t alphaBytes[4] = {0, 0, 0, 255};
-    uint32_t alpha;
-    memcpy(&alpha, alphaBytes, 4);
-    for (; height > 0; height--, bytes += rowBytes) {
-        uint32_t any = 0, pixel;
-        for (size_t i = 0; i < width; i++) {
-            memcpy(&pixel, bytes + i * 4, 4);
-            any |= pixel;
-        }
-        if (any & alpha)
-            return NO;
-    }
-    return YES;
 }
 
 - (void) drawnMaskPauseExpired {
@@ -389,33 +384,8 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
     }
     if (CGRectIsEmpty(part))
         return;
-    const uint8_t limit = kCGSDrawnAlphaByte;
-    size_t right = MIN(width, ((size_t) CGRectGetMaxX(part) + cell - 1) / cell);
-    size_t bottom = MIN(height, ((size_t) CGRectGetMaxY(part) + cell - 1) / cell);
-    const size_t left = (size_t) part.origin.x / cell;
-    for (size_t y = (size_t) part.origin.y / cell; y < bottom; y++) {
-        const uint8_t *rows = bytes + y * cell * rowBytes;
-        const size_t rowCount = MIN(cell, pixelsHigh - y * cell);
-        for (size_t x = left; x < right; x++) {
-            // A look at 16 cells at once
-            size_t next = MIN(x + 16, right);
-            if ((x - left) % 16 == 0 &&
-                allTransparent(rows + x * cell * 4, rowBytes, MIN(next * cell, pixelsWide) - x * cell, rowCount)) {
-                memset(_uiDrawnMask + y * width + x, 0, next - x);
-                x = next - 1;
-                continue;
-            }
-            size_t pixels = MIN(cell, pixelsWide - x * cell);
-            uint8_t drawn = 0;
-            for (size_t row = 0; row < rowCount && !drawn; row++) {
-                // The alpha is the last byte of a pixel.
-                const uint8_t *alpha = rows + row * rowBytes + x * cell * 4 + 3;
-                for (size_t i = 0; i < pixels; i++)
-                    drawn |= alpha[i * 4] >= limit;
-            }
-            _uiDrawnMask[y * width + x] = drawn ? 255 : 0;
-        }
-    }
+    CGSDrawnMaskReduce(bytes, rowBytes, pixelsWide, pixelsHigh, cell, (size_t) part.origin.x, (size_t) part.origin.y,
+                       (size_t) CGRectGetMaxX(part), (size_t) CGRectGetMaxY(part), _uiDrawnMask);
     free(_uiDrawnRects);
     _uiDrawnRects = CGSDrawnMaskCopyRects(_uiDrawnMask, width, height, (double) cell * logicalWidth / pixelsWide,
                                           &_uiDrawnRectCount);
@@ -650,6 +620,35 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
     [self presentBackingIfPossible];
 }
 
+// The compositor answers in order: a configure received before the answer to a sync was sent before the compositor saw
+// anything that follows the sync. The sync goes out before the commit, not after it, as a configure sent while the commit
+// is handled answers the new size.
+- (void) syncBeforeSizeCommit {
+    union wl_argument args[1] = {{.o = NULL}};
+    pthread_mutex_lock(&sSizeSyncLock);
+    [self forgetSizeSync];
+    _uiSizeSync = [_waylandConnection createObject: (struct wl_proxy *) _waylandConnection->_wlDisplay
+                                            opcode: WP_DISPLAY_SYNC
+                                         interface: &wl_callback_interface
+                                         arguments: args
+                                              kind: CGSWaylandObjectSizeSync
+                                            object: self];
+    pthread_mutex_unlock(&sSizeSyncLock);
+}
+
+- (void) forgetSizeSync {
+    if (_uiSizeSync != NULL)
+        WL.wl_proxy_destroy(_uiSizeSync);
+    _uiSizeSync = NULL;
+}
+
+- (void) sizeSyncDone: (struct wl_proxy *) sync {
+    pthread_mutex_lock(&sSizeSyncLock);
+    if (sync == _uiSizeSync)
+        [self forgetSizeSync];
+    pthread_mutex_unlock(&sSizeSyncLock);
+}
+
 #pragma mark - Presenting
 
 - (struct wl_proxy *) newFrameCallback {
@@ -822,6 +821,8 @@ static BOOL allTransparent(const uint8_t *bytes, size_t rowBytes, size_t width, 
     }
 
     BOOL first = _uiCommittedSize.width < 1;
+    if (!CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(logicalWidth, logicalHeight)))
+        [self syncBeforeSizeCommit];
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
     if (_uiFrameCallback != NULL)
         WL.wl_proxy_destroy(_uiFrameCallback);

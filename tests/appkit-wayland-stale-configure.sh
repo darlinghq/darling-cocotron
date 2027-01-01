@@ -39,4 +39,8 @@ cat "$work/server.out"
 grep -q '^PASS$' "$out" || { echo "FAIL: the program failed"; exit 1; }
 # The compositor saw the window's buffers: the wide one, which was not given up for the configure.
 grep -q '^BUFFER 462 ' "$work/server.out" || { echo "FAIL: the compositor never saw a buffer of the size the application chose"; exit 1; }
+# The configure with the older size was sent, and the client never went back to that size.
+sed -n '/^STALE 342 /,$p' "$work/server.out" > "$work/after"
+grep -q '^BUFFER 442 ' "$work/after" || { echo "FAIL: the compositor sent no configure before it saw the 430 wide window"; exit 1; }
+if grep -q '^BUFFER 342 ' "$work/after"; then echo "FAIL: the window went back to the older size"; exit 1; fi
 echo "PASS: the window kept the size the application chose against a configure for an older state and obeyed the answer to it"

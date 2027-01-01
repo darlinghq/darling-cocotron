@@ -50,6 +50,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     NS_EXTRA(CAShapeLayer, self)->_miterLimit = 10;
     NS_EXTRA(CAShapeLayer, self)->_lineCap = [kCALineCapButt copy];
     NS_EXTRA(CAShapeLayer, self)->_lineJoin = [kCALineJoinMiter copy];
+    NS_EXTRA(CAShapeLayer, self)->_drawnExtent = CGRectNull;
     NS_EXTRA(CALayer, self)->_needsDisplay = YES;
 }
 
@@ -154,7 +155,6 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [NS_EXTRA(CAShapeLayer, self)->_lineCap release];
     [NS_EXTRA(CAShapeLayer, self)->_lineJoin release];
     [NS_EXTRA(CAShapeLayer, self)->_lineDashPattern release];
-    [NS_EXTRA(CAShapeLayer, self)->_drawnValues release];
     [super dealloc];
 }
 
@@ -293,7 +293,8 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 // The animations of a shape property do not change the layer itself: what they give at this time is
 // in a presentation copy, which -display draws and whose path the extent has to hold.
 - (void) _setDrawnValues: (CAShapeLayer *) values {
-    CAReplaceObject((id *) &NS_EXTRA(CAShapeLayer, self)->_drawnValues, [values retain]);
+    // Only the extent: a presentation copy retains its model, so keeping it would leak both.
+    NS_EXTRA(CAShapeLayer, self)->_drawnExtent = values != nil ? [values _pathExtent] : CGRectNull;
 }
 
 // QUIRK: a negative lineWidth strokes like a width of 1 (see the same quirk in
@@ -333,11 +334,9 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
 - (CGRect) _contentsExtent {
     // The model's path too: -renderInContext: draws that one.
     CGRect box = [self _pathExtent];
-    if (NS_EXTRA(CAShapeLayer, self)->_drawnValues != nil) {
-        CGRect drawn = [NS_EXTRA(CAShapeLayer, self)->_drawnValues _pathExtent];
-        if (!CGRectIsNull(drawn))
-            box = CGRectIsNull(box) ? drawn : CGRectUnion(box, drawn);
-    }
+    CGRect drawn = NS_EXTRA(CAShapeLayer, self)->_drawnExtent;
+    if (!CGRectIsNull(drawn))
+        box = CGRectIsNull(box) ? drawn : CGRectUnion(box, drawn);
     if (CGRectIsNull(box))
         return CGRectZero;
 

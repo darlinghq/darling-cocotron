@@ -21,8 +21,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface O2PDFObject_Integer : O2PDFObject {
     O2PDFInteger _value;
+    long long _exactValue;
 }
 
 + pdfObjectWithInteger: (O2PDFInteger) value;
+// for a number that does not fit O2PDFInteger: value is the nearest one that does
++ pdfObjectWithInteger: (O2PDFInteger) value exactValue: (long long) exact;
+- (long long) exactValue;
 
 @end

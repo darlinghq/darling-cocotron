@@ -115,6 +115,7 @@ static const char kCAMetalLayerInternalKey = 0;
 			internal = (CAMetalLayerInternal *)objc_getAssociatedObject(self, &kCAMetalLayerInternalKey);
 			if (!internal) {
 				internal = [[CAMetalLayerInternal alloc] init];
+				[internal setOwner:self];
 				[internal setOpaque:[self isOpaque]];
 				if (NS_EXTRA(CALayer, self)->_context) {
 					[internal _setContext:NS_EXTRA(CALayer, self)->_context];
@@ -207,6 +208,12 @@ static const char kCAMetalLayerInternalKey = 0;
 	[internal setHiddenDrawableRefreshRate: millihertz];
 }
 
+// Darling's own, which its tests ask: whether the layer is shown on a native surface of its own.
+- (BOOL)presentsThroughSwapchain
+{
+	return [[self _metalInternal] presentsThroughSwapchain];
+}
+
 - (void)prepareRender
 {
 	if ([self class] != [CAMetalLayerInternal class]) {
@@ -228,6 +235,14 @@ static const char kCAMetalLayerInternalKey = 0;
 		return [[self _metalInternal] _drawLayerContents:bounds opacity:opacity flipped:flipped];
 	}
 	return NO;
+}
+
+- (unsigned long)_drawnContentsState
+{
+	if ([self class] != [CAMetalLayerInternal class]) {
+		return [[self _metalInternal] _drawnContentsState];
+	}
+	return 0;
 }
 
 - (BOOL)_drawLayerContents:(CGRect)bounds opacity:(CGFloat)opacity
@@ -761,6 +776,7 @@ struct CAMetalPresentationTimerTarget {
 	}
 	[self tearDownSwapchain];
 	eraseSwapchainTransitionMutex(self);
+	objc_storeWeak(&_owner, nil);
 	[_device release];
 	if (_colorspace) {
 		CGColorSpaceRelease(_colorspace);
@@ -1158,7 +1174,19 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // the layer may be on its own plane, which it is only when nothing between it and the root is transformed.
 - (CGRect)frameInContext
 {
-	return CALayerPlaneFrameInRoot(self, [NS_EXTRA(CALayer, self)->_context layer]);
+	return CALayerPlaneFrameInRoot([self layerInTree], [NS_EXTRA(CALayer, self)->_context layer]);
+}
+
+- (void)setOwner: (CAMetalLayer*)owner
+{
+	objc_storeWeak(&_owner, owner);
+}
+
+// The layer whose place and state in the tree say how this one is shown.
+- (CALayer*)layerInTree
+{
+	CALayer* owner = objc_loadWeak(&_owner);
+	return owner != nil ? owner : self;
 }
 
 - (BOOL)presentsThroughSwapchain
@@ -1985,7 +2013,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// while that looks the same as compositing it: nothing drawn over it, no transform, opacity or clip
 	// that a plane cannot show. Decided again every pass, as views move, hide and stack differently.
 	CALayerContext* context = NS_EXTRA(CALayer, self)->_context;
-	_planeAllowed = !forcesOpenGLPresentation() && !_showsFrameFromBefore && CALayerCanPresentOnOwnPlane(self, [context layer]);
+	_planeAllowed = !forcesOpenGLPresentation() && !_showsFrameFromBefore && CALayerCanPresentOnOwnPlane([self layerInTree], [context layer]);
 
 	if ([self presentsThroughSwapchain]) {
 		if (_planeAllowed) {
@@ -2148,6 +2176,16 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 - (NSNumber*)_textureId
 {
 	return [NSNumber numberWithUnsignedInt: _tex];
+}
+
+// Each present that was taken, and what else -_drawLayerContents:opacity:flipped: goes by.
+- (unsigned long)_drawnContentsState
+{
+	[_drawableCondition lock];
+	unsigned long state = _takenPresentCount;
+	[_drawableCondition unlock];
+	state = state * 31 + _tex;
+	return state * 4 + (_texWritten ? 2 : 0) + ([self presentsThroughSwapchain] ? 1 : 0);
 }
 
 // -prepareRender copies the queued drawable into _tex, so drawing the layer is

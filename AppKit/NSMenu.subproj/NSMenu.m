@@ -249,43 +249,23 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                 withEvent: (NSEvent *) event
                   forView: (NSView *) view
 {
-    // From before the first validation (-menuNeedsUpdate:, -validateMenuItem:) until the menu window has closed.
-    setPresentingView(menu, view);
-    [menu update];
-    if ([[menu itemArray] count] > 0) {
-        NSPoint point = [event locationInWindow];
-        NSWindow *window = [event window];
-        NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: menu];
-        NSMenuView *menuView = [menuWindow menuView];
-        NSMenuItem *item;
+    NSPoint point = [[event window] convertBaseToScreen: [event locationInWindow]];
+    NSMenuItem *item = [menu _trackPositioningItem: nil
+                                     atScreenPoint: point
+                                        cellHeight: 0
+                                            inView: view
+                                       contextMenu: YES
+                                             event: event];
 
-        // The view whose contextual menu this is gets told when it opens and
-        // when it has closed, before the chosen item's action is sent.
-        [view willOpenMenu: menu withEvent: event];
+    if (item != nil) {
+        NSMenu *owner = [item menu] != nil ? [item menu] : menu;
+        NSInteger index = [owner indexOfItem: item];
 
-        [menuWindow setReleasedWhenClosed: YES];
-        [menuWindow setFrameTopLeftPoint: [window convertBaseToScreen: point]];
-        [menuWindow setFrame: _NSMenuFrameOnScreen([menuWindow frame], [window convertBaseToScreen: point]) display: NO];
-        [menuWindow orderFront: nil];
-
-        item = [menuView trackForEvent: event];
-
-        [menuWindow close];
-        setPresentingView(menu, nil);
-
-        [view didCloseMenu: menu withEvent: event];
-
-        if (item != nil) {
-            NSMenu *owner = [item menu] != nil ? [item menu] : menu;
-            NSInteger index = [owner indexOfItem: item];
-
-            if (index >= 0)
-                [owner performActionForItemAtIndex: index];
-            else
-                [NSApp sendAction: [item action] to: [item target] from: item];
-        }
+        if (index >= 0)
+            [owner performActionForItemAtIndex: index];
+        else
+            [NSApp sendAction: [item action] to: [item target] from: item];
     }
-    setPresentingView(menu, nil);
 }
 
 // Shows the menu as a pop-up menu and tracks it until an item is chosen or
@@ -326,6 +306,26 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                             cellHeight: (CGFloat) cellHeight
                                 inView: (NSView *) view
 {
+    return [self _trackPositioningItem: item
+                         atScreenPoint: screenPoint
+                            cellHeight: cellHeight
+                                inView: view
+                           contextMenu: NO
+                                 event: nil];
+}
+
+// The same. For a context menu the view is told when the menu opens and when it has closed, and tracking starts
+// from `event`.
+- (NSMenuItem *) _trackPositioningItem: (NSMenuItem *) item
+                         atScreenPoint: (NSPoint) screenPoint
+                            cellHeight: (CGFloat) cellHeight
+                                inView: (NSView *) view
+                           contextMenu: (BOOL) contextMenu
+                                 event: (NSEvent *) event
+{
+    // A delegate may replace the view's menu, and with that release this one, while it is being opened.
+    [[self retain] autorelease];
+
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 
     // As on macOS: the begin notification, then -menuNeedsUpdate:, then
@@ -342,9 +342,43 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [center postNotificationName: NSMenuDidBeginTrackingNotification object: self];
     if (cellHeight <= 0)
         [self _updateWithoutSubmenus];
-    if ([self numberOfItems] == 0) {
+    // A context menu that is empty so far goes on: the view may still add items.
+    if (!contextMenu && [self numberOfItems] == 0) {
         setPresentingView(self, nil);
         _NSMenuTrackingEnd(session);
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSMenuDidEndTrackingNotification
+                              object: self];
+        return nil;
+    }
+
+    // The order of a context menu was observed on macOS 26.7.3: cancelled in -menuNeedsUpdate: or -menuWillOpen:,
+    // what would follow is left out, -menuDidClose: too. Unlike there, the view is then not told that it opens. A
+    // cancel in -willOpenMenu:withEvent: is treated the same way; that is a guess, it was not measured.
+    id<NSMenuDelegate> delegate = [self delegate];
+    BOOL cancelled = contextMenu && _NSMenuTrackingCancelRequested(session);
+
+    if (!cancelled) {
+        if ([delegate respondsToSelector: @selector(menuWillOpen:)])
+            [delegate menuWillOpen: self];
+        cancelled = _NSMenuTrackingCancelRequested(session);
+    }
+    // Before the window is sized: the view may still change the items.
+    if (contextMenu && !cancelled) {
+        [view willOpenMenu: self withEvent: event];
+        [self _validateItems];
+        cancelled = _NSMenuTrackingCancelRequested(session);
+    }
+
+    // Nothing is shown.
+    if (cancelled || (contextMenu && [self numberOfItems] == 0)) {
+        setPresentingView(self, nil);
+        _NSMenuTrackingEnd(session);
+        // Not `delegate`: the calls above may have replaced and released it.
+        if (!cancelled && [[self delegate] respondsToSelector: @selector(menuDidClose:)])
+            [[self delegate] menuDidClose: self];
+        if (contextMenu)
+            [view didCloseMenu: self withEvent: event];
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSMenuDidEndTrackingNotification
                               object: self];
@@ -373,21 +407,6 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     NSRect frame = NSMakeRect(screenPoint.x - anchor.x, screenPoint.y + anchor.y - size.height, size.width, size.height);
 
     frame = _NSMenuFrameOnScreen(frame, screenPoint);
-
-    id<NSMenuDelegate> delegate = [self delegate];
-    if ([delegate respondsToSelector: @selector(menuWillOpen:)])
-        [delegate menuWillOpen: self];
-
-    // Cancelled from the delegate: nothing was shown.
-    if (_NSMenuTrackingCancelRequested(session)) {
-        setPresentingView(self, nil);
-        [menuWindow release];
-        _NSMenuTrackingEnd(session);
-        [[NSNotificationCenter defaultCenter]
-                postNotificationName: NSMenuDidEndTrackingNotification
-                              object: self];
-        return nil;
-    }
 
     [menuWindow setReleasedWhenClosed: YES];
     [menuWindow setFrame: frame display: NO];
@@ -421,7 +440,10 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                                       clickCount: 1
                                         pressure: 0];
 
-    NSMenuItem *chosen = [menuView _trackForEvent: start session: session];
+    NSMenuItem *chosen = [menuView _trackForEvent: event != nil ? event : start
+                                          session: session
+                                      contextView: contextMenu ? view : nil
+                                            event: event];
 
     [menuWindow close];
     setPresentingView(self, nil);

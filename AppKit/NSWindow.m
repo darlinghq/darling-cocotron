@@ -217,6 +217,7 @@ const NSNotificationName NSWindowDidExitVersionBrowserNotification =
 - (void) _updateMenuViewForFullScreen;
 - (BOOL) _participatesInTabbing;
 - (void) _titlebarVisibilityChanged;
+- (void) _updateTitlebarContents;
 - (void) _toolbarStyleMayHaveChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
@@ -606,6 +607,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @optional
 - (BOOL) isFullScreen;
 - (BOOL) frameSizeIsForced;
+- (BOOL) hasCompositorBoundSize;
 // The size of the frame when the user's resize began.
 - (NSSize) resizeStartFrameSize;
 - (BOOL) takeKeyRequest;
@@ -694,10 +696,20 @@ static void updateWindowDelegateNotifications(NSWindow *window, id oldDelegate, 
     NSDelegateNotificationsAdd(newDelegate, window, notes);
 }
 
+// The window system's border, none without a display (a message to nil would give a zero rectangle).
+static NSRect insetForNativeBorder(NSRect rect, NSUInteger styleMask) {
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display insetRect: rect forNativeWindowBorderWithStyle: styleMask] : rect;
+}
+
+static NSRect outsetForNativeBorder(NSRect rect, NSUInteger styleMask) {
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display outsetRect: rect forNativeWindowBorderWithStyle: styleMask] : rect;
+}
+
 // -contentRectForFrameRect:, without sending it to a subclass.
 static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
-    NSRect result = [[NSDisplay currentDisplay] insetRect: frameRect
-                           forNativeWindowBorderWithStyle: NS_EXTRA(NSWindow, window)->_styleMask];
+    NSRect result = insetForNativeBorder(frameRect, NS_EXTRA(NSWindow, window)->_styleMask);
 
     if ([window hasMainMenu]) {
         result.size.height -= [NSMainMenuView menuHeight];
@@ -714,12 +726,12 @@ static NSRect contentRectInFrame(NSWindow *window, NSRect frameRect) {
 
 // Observers of a view's effectiveAppearance are told when the appearance of its window changes, except where a view has an
 // appearance of its own.
-static void propagateAppearanceChangeToView(NSView *view) {
+void propagateAppearanceChangeToView(NSView *view) {
     if (view == nil || [view appearance] != nil)
         return;
     [view viewDidChangeEffectiveAppearance];
     [view setNeedsDisplay: YES];
-    for (NSView *subview in [view subviews])
+    for (NSView *subview in [[[view subviews] copy] autorelease])
         propagateAppearanceChangeToView(subview);
 }
 
@@ -1044,8 +1056,7 @@ static BOOL menuStripMainTouched;
 + (NSRect) frameRectForContentRect: (NSRect) contentRect
                          styleMask: (NSWindowStyleMask) styleMask
 {
-    NSRect result = [[NSDisplay currentDisplay] outsetRect: contentRect
-                            forNativeWindowBorderWithStyle: styleMask];
+    NSRect result = outsetForNativeBorder(contentRect, styleMask);
 
     if ([self _reservesMenuStripForStyleMask: styleMask])
         result.size.height += [NSMainMenuView menuHeight];
@@ -1056,8 +1067,7 @@ static BOOL menuStripMainTouched;
 + (NSRect) contentRectForFrameRect: (NSRect) frameRect
                          styleMask: (NSWindowStyleMask) styleMask
 {
-    NSRect result = [[NSDisplay currentDisplay] insetRect: frameRect
-                           forNativeWindowBorderWithStyle: styleMask];
+    NSRect result = insetForNativeBorder(frameRect, styleMask);
 
     if ([self _reservesMenuStripForStyleMask: styleMask])
         result.size.height -= [NSMainMenuView menuHeight];
@@ -1520,11 +1530,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) setStyleMask: (NSWindowStyleMask) mask {
     NSWindowStyleMask changed = NS_EXTRA(NSWindow, self)->_styleMask ^ mask;
     NS_EXTRA(NSWindow, self)->_styleMask = mask;
-    // The close button stays the same object, and -performClose: asks it. GUESS: this also enables a button that the
-    // application had disabled before.
-    if (changed & NSWindowStyleMaskClosable)
-        [NS_EXTRA(NSWindow, self)->_standardWindowButtons[NSWindowCloseButton]
-                setEnabled: (mask & NSWindowStyleMaskClosable) != 0];
+    // The buttons stay the same objects, and -performClose: asks the close button. GUESS: this also enables a button
+    // that the application had disabled before.
+    static const NSWindowStyleMask enabling[] = {NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable,
+                                                 NSWindowStyleMaskResizable};
+    for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++)
+        if (changed & enabling[kind])
+            [NS_EXTRA(NSWindow, self)->_standardWindowButtons[kind] setEnabled: (mask & enabling[kind]) != 0];
     // Update the fullscreen menu strip before _updatePlatformTitlebarKindForStyleMask: runs
     // _updateMenuViewForInvisibleTitlebar with the previous frame size.
     [self _updateMenuViewForFullScreen];
@@ -1539,7 +1551,8 @@ static NSArray *onScreenWindowDescriptions(void) {
         [_backgroundView addSubview: [_toolbar _view]];
     }
     [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
-    [self _contentLayoutRectMayHaveChanged];
+    // Who draws the buttons may have changed with the mask.
+    [self _updateTitlebarContents];
     [_backgroundView setNeedsDisplay: YES]; // FIXME: verify this is done
 }
 
@@ -1935,7 +1948,9 @@ static void observeThreads(void) {
 }
 
 - (void) _makeSureIsOnAScreen {
-    if (!NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen || ![self isVisible] || [self isMiniaturized]) {
+    // Without screens there is nowhere to move the window to.
+    if (!NS_EXTRA(NSWindow, self)->_makeSureIsOnAScreen || ![self isVisible] || [self isMiniaturized] ||
+        [[NSScreen screens] count] == 0) {
         return;
     }
 
@@ -2686,6 +2701,15 @@ static void observeThreads(void) {
     NS_EXTRA(NSWindow, self)->_isOpaque = value;
     [_platformWindow setOpaque: NS_EXTRA(NSWindow, self)->_isOpaque];
     [_backgroundView setNeedsDisplay: YES];
+    // A drawing that the main thread is in the middle of can still have the old value, and takes this back at its end.
+    // One request is enough, however many calls there are until it comes to it.
+    if (![NSThread isMainThread] && !__atomic_exchange_n(&NS_EXTRA(NSWindow, self)->_redrawPending, 1, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: @selector(_redrawBackground) withObject: nil waitUntilDone: NO];
+}
+
+- (void) _redrawBackground {
+    __atomic_store_n(&NS_EXTRA(NSWindow, self)->_redrawPending, 0, __ATOMIC_RELEASE);
+    [_backgroundView setNeedsDisplay: YES];
 }
 
 - (void) setParentWindow: (NSWindow *) value {
@@ -2941,7 +2965,8 @@ static void observeThreads(void) {
 - (NSInteger) windowNumber {
     // A deferred window has no window device, and so no number, until it is
     // first ordered in; asking for the number must not create the device.
-    if (NS_EXTRA(NSWindow, self)->_isDeferred && _platformWindow == nil)
+    // A shown window without a display has no device either, and number 0.
+    if (NS_EXTRA(NSWindow, self)->_isDeferred && _platformWindow == nil && !NS_EXTRA(NSWindow, self)->_isVisible)
         return -1;
     return [[self _platformWindow] windowNumber];
 }
@@ -3316,6 +3341,11 @@ static void observeThreads(void) {
 // title bar, the title's visibility and the standard buttons.
 - (void) _titlebarVisibilityChanged {
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    [self _updateTitlebarContents];
+}
+
+// The standard buttons, and what makes room for them, where the frame view shows them and where it does not.
+- (void) _updateTitlebarContents {
     if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
         [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
     if (_toolbar != nil && [self _hasFullSizeContentView]) {
@@ -3383,8 +3413,7 @@ static void observeThreads(void) {
     // hasMainMenu is an instance method so we can't just use the class method
     //  frameRectForContentRect:styleMask:
 
-    NSRect result = [[NSDisplay currentDisplay] outsetRect: contentRect
-                            forNativeWindowBorderWithStyle: [self styleMask]];
+    NSRect result = outsetForNativeBorder(contentRect, [self styleMask]);
 
     if ([self hasMainMenu]) {
         result.size.height += [NSMainMenuView menuHeight];
@@ -4179,16 +4208,73 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [(_backgroundView != nil ? _backgroundView : _contentView) updateConstraintsForSubtreeIfNeeded];
 }
 
+// GUESS: Leading and Top defaults; Apple documents none (not probed on macOS).
+- (NSLayoutAttribute) anchorAttributeForOrientation:
+        (NSLayoutConstraintOrientation) orientation
+{
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        if (!NS_EXTRA(NSWindow, self)->_hasHorizontalAnchorAttribute)
+            return NSLayoutAttributeLeading;
+        return NS_EXTRA(NSWindow, self)->_horizontalAnchorAttribute;
+    }
+    if (orientation == NSLayoutConstraintOrientationVertical) {
+        if (!NS_EXTRA(NSWindow, self)->_hasVerticalAnchorAttribute)
+            return NSLayoutAttributeTop;
+        return NS_EXTRA(NSWindow, self)->_verticalAnchorAttribute;
+    }
+    return NSLayoutAttributeNotAnAttribute;
+}
+
+// GUESS: cross-axis/invalid attributes are ignored rather than raising (not probed on macOS).
+- (void) setAnchorAttribute: (NSLayoutAttribute) attr
+             forOrientation: (NSLayoutConstraintOrientation) orientation
+{
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        switch (attr) {
+            case NSLayoutAttributeLeft:
+            case NSLayoutAttributeRight:
+            case NSLayoutAttributeLeading:
+            case NSLayoutAttributeTrailing:
+            case NSLayoutAttributeCenterX:
+            case NSLayoutAttributeNotAnAttribute:
+                NS_EXTRA(NSWindow, self)->_horizontalAnchorAttribute = attr;
+                NS_EXTRA(NSWindow, self)->_hasHorizontalAnchorAttribute = YES;
+                break;
+            default:
+                break;
+        }
+    } else if (orientation == NSLayoutConstraintOrientationVertical) {
+        switch (attr) {
+            case NSLayoutAttributeTop:
+            case NSLayoutAttributeBottom:
+            case NSLayoutAttributeCenterY:
+            case NSLayoutAttributeNotAnAttribute:
+                NS_EXTRA(NSWindow, self)->_verticalAnchorAttribute = attr;
+                NS_EXTRA(NSWindow, self)->_hasVerticalAnchorAttribute = YES;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 /* Resizes the window to the size its content view's constraints ask for. The window resists
    resizing at NSLayoutPriorityWindowSizeStayPut, so constraints of a higher priority (including
-   required ones) win, even over the minimum and maximum content sizes. The top left corner stays
-   where it is. Nothing is done when no layout input changed since the last fit, nor when all that changed
+   required ones) win, even over the minimum and maximum content sizes. The frame edges anchored by
+   -anchorAttributeForOrientation: stay fixed (leading and top by default).
+   Nothing is done when no layout input changed since the last fit, nor when all that changed
    is an intrinsic size that was invalidated and is the same when read again.
    A full screen window keeps the size of the screen (macOS shows a smaller window there; with X11 it would leave full
    screen), and a window whose size the window system refused to change is not asked for the same change again. */
 - (void) _fitContentSizeToConstraints {
     if (_contentView == nil || [self isMiniaturized] ||
         (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen))
+        return;
+    // Do not fight a compositor-bound (maximized/tiled/fullscreen) window size; leave the fit
+    // generation untouched so leaving that state can fit constraints again.
+    id<NSWindowPlatformWindowQueries> platform = (id<NSWindowPlatformWindowQueries>) _platformWindow;
+    if ([platform respondsToSelector: @selector(hasCompositorBoundSize)] &&
+        [platform hasCompositorBoundSize])
         return;
     if (DarlingLayoutLastGeneration(_contentView, DarlingLayoutKindWindowFit) == DarlingLayoutGeneration())
         return;
@@ -4221,7 +4307,28 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_fitFromSize = content.size;
     content.size = size;
     NSRect frame = [self frameRectForContentRect: content];
-    frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
+    // GUESS: NSLayoutAttributeNotAnAttribute falls back to physical minX/maxY (not probed on macOS RTL).
+    NSLayoutAttribute horiz = [self anchorAttributeForOrientation: NSLayoutConstraintOrientationHorizontal];
+    BOOL rtl = ([self windowTitlebarLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft);
+    if (horiz == NSLayoutAttributeRight ||
+        (horiz == NSLayoutAttributeTrailing && !rtl) ||
+        (horiz == NSLayoutAttributeLeading && rtl)) {
+        frame.origin.x = NSMaxX(_frame) - NSWidth(frame);
+    } else if (horiz == NSLayoutAttributeCenterX) {
+        // Flooring each half makes successive resizes add up to the same origin whatever the path.
+        frame.origin.x = NSMinX(_frame) + floor(NSWidth(_frame) * 0.5) - floor(NSWidth(frame) * 0.5);
+    } else {
+        frame.origin.x = NSMinX(_frame);
+    }
+
+    NSLayoutAttribute vert = [self anchorAttributeForOrientation: NSLayoutConstraintOrientationVertical];
+    if (vert == NSLayoutAttributeBottom) {
+        frame.origin.y = NSMinY(_frame);
+    } else if (vert == NSLayoutAttributeCenterY) {
+        frame.origin.y = NSMinY(_frame) + floor(NSHeight(_frame) * 0.5) - floor(NSHeight(frame) * 0.5);
+    } else {
+        frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
+    }
     [self setFrame: frame display: YES];
     // The window now has the size the constraints ask for, so the frame changes that follow
     // from it do not call for another fit; they are still new input for the layout pass.
@@ -6208,6 +6315,24 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) setTitlebarHandlesDoubleClickWhenTransparent: (BOOL) handles {
     NS_EXTRA(NSWindow, self)->_titlebarHandlesDoubleClickWhenTransparent = handles != NO;
+}
+
+// SPI. GUESS: private AppKit selectors (not in public headers; defaults not verified on macOS; stored only).
+// Test: tests/appkit-window-titlebar-height-and-button-offset.m
+- (CGFloat) titlebarHeight {
+    return NS_EXTRA(NSWindow, self)->_titlebarHeight;
+}
+
+- (void) setTitlebarHeight: (CGFloat) height {
+    NS_EXTRA(NSWindow, self)->_titlebarHeight = height;
+}
+
+- (NSPoint) standardWindowButtonGroupOffset {
+    return NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset;
+}
+
+- (void) setStandardWindowButtonGroupOffset: (NSPoint) offset {
+    NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset = offset;
 }
 
 // QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it

@@ -60,6 +60,7 @@
 #import "NSRulerMarker+NSTextExtensions.h"
 #import <AppKit/NSTextView+Placeholder.h>
 #import <AppKit/NSLinkedOnOrAfter.h>
+#import "NSTextInspectorBarView.h"
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
 #import <AppKit/NSPrivateConstants.h>
@@ -92,6 +93,10 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 @end
 
 @interface NSTextView ()
+- (void) _updateInspectorBar;
+- (void) _detachInspectorBar;
+- (NSArray *) _textViewsSharingLayoutManager;
+- (void) _takeInspectorBarSetting;
 // NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
@@ -416,8 +421,13 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
-    if (storage == nil && ![self _usesClientTextKit2Stack])
+    if (storage == nil && ![self _usesClientTextKit2Stack]) {
+        // The view takes the setting of the views already there now: when the storage arrives, the first of them takes it
+        // from this one.
+        if ([[self _textViewsSharingLayoutManager] count] > 1)
+            [self _takeInspectorBarSetting];
         return;
+    }
     [self _retainClientTextKit2Storage: storage];
     // A view that owns its text network keeps owning it when the storage changes.
     if (NS_EXTRA(NSTextView, self)->_ownsTextStorage) {
@@ -454,6 +464,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     }
     // After the storage is taken: every move of a container to another layout manager ends here.
     [self _leaveMovedClientTextKit2Stack];
+    [self _takeInspectorBarSetting];
 }
 
 - (void) replaceTextStorage: (NSTextStorage *) textStorage {
@@ -685,6 +696,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [NS_EXTRA(NSTextView, self)->_undoTyping release];
     [NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales release];
     [_NSFindPanelController forgetTarget: self];
+    // The scroll view can outlive this view.
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView removeTextView: self];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView release];
     [NS_EXTRA(NSTextView, self)->_textFinder setClient: nil];
     [NS_EXTRA(NSTextView, self)->_textFinder release];
     NS_EXTRA_FREE(NSTextView, self);
@@ -827,6 +841,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         }
         NS_EXTRA(NSTextView, self)->_textStorage = [self _textStorageOfContainer: NS_EXTRA(NSTextView, self)->_textContainer];
         [self _updateTextKit2ObjectsForReplacedContainer];
+        [self _takeInspectorBarSetting];
     }
 }
 
@@ -910,6 +925,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (void) setSelectedTextAttributes: (NSDictionary *) attributes {
     [NS_EXTRA(NSTextView, self)->_selectedTextAttributes autorelease];
     NS_EXTRA(NSTextView, self)->_selectedTextAttributes = [attributes retain];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setLinkTextAttributes: (NSDictionary *) attributes {
@@ -1494,6 +1510,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
         [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
         NS_EXTRA(NSTextView, self)->_insertionPointTimer = nil;
+
+        // Zero without a display: a repeating timer of no interval never lets the run loop sleep.
+        if (interval <= 0)
+            return;
 
         NS_EXTRA(NSTextView, self)->_insertionPointTimer =
                 [[NSTimer scheduledTimerWithTimeInterval: interval
@@ -3319,6 +3339,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (flag)
         NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     [self updateDragTypeRegistration];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setSelectable: (BOOL) flag {
@@ -3327,14 +3348,17 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         NS_EXTRA(NSTextView, self)->_isEditable = NO;
         [self updateDragTypeRegistration];
     }
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setRichText: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isRichText = flag;
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setFieldEditor: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isFieldEditor = flag;
+    [self _updateInspectorBar];
 }
 
 - (void) setFont: (NSFont *) font {
@@ -3434,12 +3458,14 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 - (void) setDrawsBackground: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_drawsBackground = flag;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     color = [color copy];
     [NS_EXTRA(NSTextView, self)->_backgroundColor release];
     NS_EXTRA(NSTextView, self)->_backgroundColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 // Whether the view resizes to fit its text is independent of whether its text
@@ -3700,6 +3726,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (BOOL) becomeFirstResponder {
+    [self _updateInspectorBar];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView setClient: self];
     [self updateInsertionPointStateAndRestartTimer: YES];
     if (![self needsDisplay] && [self shouldDrawInsertionPoint])
         [self _displayInsertionPointWithState: YES];
@@ -5494,6 +5522,33 @@ enum {
     return NS_EXTRA(NSTextView, self)->_usesFindBar;
 }
 
+// The text views of one layout manager, such as the pages of a document, share usesInspectorBar: Darling's own choice.
+- (NSArray *) _textViewsSharingLayoutManager {
+    NSMutableArray *views = [NSMutableArray arrayWithObject: self];
+
+    // A TextKit 2 client's container may forbid -layoutManager.
+    if ([self _usesClientTextKit2Stack])
+        return views;
+    for (NSTextContainer *container in [[NS_EXTRA(NSTextView, self)->_textContainer layoutManager] textContainers]) {
+        NSTextView *view = [container textView];
+        if (view != nil && view != self)
+            [views addObject: view];
+    }
+    return views;
+}
+
+// A view that joins a layout manager takes the setting of the views already there; with none it keeps its own.
+- (void) _takeInspectorBarSetting {
+    // Not left to the caller's pool: the list holds this view, which can be released right after it is set up.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSArray *views = [self _textViewsSharingLayoutManager];
+
+    if ([views count] > 1)
+        NS_EXTRA(NSTextView, self)->_usesInspectorBar = NS_EXTRA(NSTextView, [views objectAtIndex: 1])->_usesInspectorBar;
+    [self _updateInspectorBar];
+    [pool drain];
+}
+
 - (BOOL) usesInspectorBar {
     return NS_EXTRA(NSTextView, self)->_usesInspectorBar;
 }
@@ -5510,7 +5565,74 @@ enum {
 }
 
 - (void) setUsesInspectorBar: (BOOL) value {
-    NS_EXTRA(NSTextView, self)->_usesInspectorBar = value;
+    NSArray *views = [self _textViewsSharingLayoutManager];
+
+    for (NSTextView *view in views)
+        NS_EXTRA(NSTextView, view)->_usesInspectorBar = value;
+    for (NSTextView *view in views)
+        [view _updateInspectorBar];
+}
+
+- (void) _detachInspectorBar {
+    _NSTextInspectorBarView *bar = NS_EXTRA(NSTextView, self)->_inspectorBarView;
+    if (bar == nil)
+        return;
+
+    NS_EXTRA(NSTextView, self)->_inspectorBarView = nil;
+    [bar removeTextView: self];
+    // The bar passes to another text view of the scroll view that uses it, and goes away with the last one.
+    if ([bar client] == nil) {
+        if ([bar anyTextView] != nil)
+            [bar setClient: [bar anyTextView]];
+        else if ([[bar superview] isKindOfClass: [NSScrollView class]])
+            [(NSScrollView *) [bar superview] _setInspectorBarView: nil];
+    }
+    [bar release];
+}
+
+// One bar per scroll view. Of several text views in it, the one that last became first responder drives it.
+- (void) _updateInspectorBar {
+    NSScrollView *scrollView = [self enclosingScrollView];
+    _NSTextInspectorBarView *bar = [scrollView _inspectorBarView];
+
+    if (scrollView == nil || [self isFieldEditor] || ![self usesInspectorBar]) {
+        [self _detachInspectorBar];
+        return;
+    }
+    if (bar == nil) {
+        bar = [[[_NSTextInspectorBarView alloc]
+                initWithFrame: NSMakeRect(0, 0, 0, [_NSTextInspectorBarView barHeight])] autorelease];
+        [scrollView _setInspectorBarView: bar];
+    }
+    if (NS_EXTRA(NSTextView, self)->_inspectorBarView != bar) {
+        [self _detachInspectorBar];
+        NS_EXTRA(NSTextView, self)->_inspectorBarView = [bar retain];
+        [bar addTextView: self];
+    }
+    if ([bar client] == nil || [[self window] firstResponder] == self)
+        [bar setClient: self];
+    [bar update];
+}
+
+- (void) viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    [self _updateInspectorBar];
+}
+
+// A window that is deallocated takes its views out when their text storage may be gone already. With no window, a view
+// that keeps its bar must therefore not update it.
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    _NSTextInspectorBarView *bar = NS_EXTRA(NSTextView, self)->_inspectorBarView;
+
+    if ([self window] != nil || [[self enclosingScrollView] _inspectorBarView] != bar)
+        [self _updateInspectorBar];
+}
+
+- (void) viewWillMoveToSuperview: (NSView *) superview {
+    if (superview == nil)
+        [self _detachInspectorBar];
+    [super viewWillMoveToSuperview: superview];
 }
 
 - (BOOL) isGrammarCheckingEnabled {

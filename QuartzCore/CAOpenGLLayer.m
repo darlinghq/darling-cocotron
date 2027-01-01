@@ -523,6 +523,7 @@ static CGImageRef copyCurrentFBOImage(int width, int height, BOOL opaque) {
     BOOL opaque = [self isOpaque];
     GLboolean blendWasEnabled = glIsEnabled(GL_BLEND);
     GLboolean alphaTestWasEnabled = glIsEnabled(GL_ALPHA_TEST);
+    GLboolean vertexArrayWasEnabled = glIsEnabled(GL_VERTEX_ARRAY);
     GLint blendSrcRGB, blendDstRGB, blendSrcAlpha, blendDstAlpha;
     GLboolean colorMask[4];
     GLfloat blendColor[4];
@@ -591,7 +592,9 @@ static CGImageRef copyCurrentFBOImage(int width, int height, BOOL opaque) {
         glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
     }
 
-    glDisableClientState(GL_VERTEX_ARRAY);
+    // The renderer draws the layers that follow from the vertex array too.
+    if (!vertexArrayWasEnabled)
+        glDisableClientState(GL_VERTEX_ARRAY);
     glDisableClientState(GL_TEXTURE_COORD_ARRAY);
     glDisable(GL_TEXTURE_2D);
 

@@ -1,8 +1,10 @@
 // Copyright (C) 2026 Lubos Dolezel
 #import "_NSSavePanelNavigation.h"
+#import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSTextFieldCell.h>
@@ -17,6 +19,8 @@
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSWorkspace.h>
 #import <objc/runtime.h>
+#import "../NSColor.subproj/NSColor_dynamic.h"
+#import "../NSImage+TemplateDrawing.h"
 
 static const char navigationKey;
 static const char delegateEnabledCacheKey;
@@ -24,9 +28,30 @@ static const char delegateCacheOwnerKey;
 
 static const CGFloat contentWidth = 660, contentHeight = 460;
 static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
+// Our own choice: the Kind column's starting width, and its widest, beyond which names get the room.
+static const CGFloat kindColumnWidth = 180, kindColumnMaxWidth = 260;
+// The message: measured on macOS 10.14.4, 16 points below the top of the content and 18 from each side, centred,
+// in the small system font.
+static const CGFloat messageTop = 16, messageInset = 18, messageSidebarGap = 8;
+// The file list is never made lower than this for a long message; the message is cut off instead.
+static const CGFloat messageListHeight = 100;
+
+@interface NSColor_dynamic (NSSavePanelSidebar)
++ (NSColor *) _colorWithName: (NSColorName) name light: (NSColor *) light dark: (NSColor *) dark;
+@end
+
+// The sidebar's colours: greys of their own in the light appearance, the appearance's colours under DarkAqua.
+// QUIRK: the dark sidebar is the grey 59. Evidence: black-box samples of the open panel's window image on macOS
+// 10.14.4 with the panel in DarkAqua (tier 2; the sidebar is a translucent material there, the file list is 40).
+// Test: tests/appkit-save-panel-dark-sidebar.m, its check of the dark sidebar's grey
+static NSColor *sidebarBackgroundColor(void) {
+    return [NSColor_dynamic _colorWithName: @"_savePanelSidebarColor"
+                                     light: [NSColor colorWithCalibratedWhite: 0.92 alpha: 1.0]
+                                      dark: [NSColor colorWithSRGBRed: 59.0 / 255 green: 59.0 / 255 blue: 59.0 / 255 alpha: 1.0]];
+}
 
 // The sidebar's table: a source list, whose selected row is a soft gray band
-// with the text staying dark, on a light gray background, as in macOS's panels.
+// with the text staying in the text colour, as in macOS's panels.
 @interface _NSSavePanelSidebarTableView : NSTableView
 @end
 
@@ -68,12 +93,29 @@ static const CGFloat sidebarTextCellInset = 2;
     if (_icon != nil) {
         NSRect iconRect = NSMakeRect(NSMinX(frame) + sidebarIconInset,
                                      floor(NSMidY(frame) - sidebarIconSize / 2), sidebarIconSize, sidebarIconSize);
-        [_icon drawInRect: iconRect
-                 fromRect: NSZeroRect
-                operation: NSCompositeSourceOver
-                 fraction: 1.0
-           respectFlipped: YES
-                    hints: nil];
+        NSString *appearance = [[view effectiveAppearance]
+                bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua,
+                                                                              NSAppearanceNameDarkAqua, nil]];
+        if ([_icon isTemplate] && [appearance isEqualToString: NSAppearanceNameDarkAqua]) {
+            // a template drawn as it is would be black on the dark sidebar; tinted as an image view tints it
+            [NSGraphicsContext saveGraphicsState];
+            CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+            if ([view isFlipped]) {
+                CGContextTranslateCTM(context, 0, NSMinY(iconRect) + NSMaxY(iconRect));
+                CGContextScaleCTM(context, 1, -1);
+            }
+            [_icon _drawTemplateInRect: iconRect
+                                 color: [NSColor colorWithCalibratedWhite: 1.0 alpha: 0.5]
+                              fraction: 1.0];
+            [NSGraphicsContext restoreGraphicsState];
+        } else {
+            [_icon drawInRect: iconRect
+                     fromRect: NSZeroRect
+                    operation: NSCompositeSourceOver
+                     fraction: 1.0
+               respectFlipped: YES
+                        hints: nil];
+        }
         CGFloat taken = sidebarIconInset + sidebarIconSize + sidebarIconGap - sidebarTextCellInset;
         frame.origin.x += taken;
         frame.size.width -= taken;
@@ -92,7 +134,11 @@ static const CGFloat sidebarTextCellInset = 2;
                                        row: (NSInteger) row
                                     inRect: (NSRect) rect
 {
-    [[NSColor colorWithCalibratedWhite: 0.80 alpha: 1.0] setFill];
+    // the dark grey is that of an unfocused source list's selection (see _NSTableSelectionColor())
+    [[NSColor_dynamic _colorWithName: @"_savePanelSidebarSelectionColor"
+                               light: [NSColor colorWithCalibratedWhite: 0.80 alpha: 1.0]
+                                dark: [NSColor colorWithCatalogName: @"System"
+                                                          colorName: @"_sourceListUnemphasizedSelectionColor"]] setFill];
     NSRectFill(rect);
 }
 @end
@@ -165,6 +211,11 @@ static const CGFloat sidebarTextCellInset = 2;
     _content = nil;
     _listScroll = nil;
     _sidebarScroll = nil;
+    _messageLabel = nil;
+    [_topViews release];
+    [_topInsets release];
+    _topViews = nil;
+    _topInsets = nil;
     [_list setDataSource: nil];
     [_list setDelegate: nil];
     [_list setTarget: nil];
@@ -341,18 +392,20 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
                                     @"Kind", nil, bundle,
                                     @"The kind column of a file panel")];
     [[kindColumn dataCell] setLineBreakMode: NSLineBreakByTruncatingTail];
-    [kindColumn setWidth: 110];
-    [kindColumn setMinWidth: 60];
+    [kindColumn setWidth: kindColumnWidth];
+    [kindColumn setMinWidth: 140];
+    [kindColumn setMaxWidth: kindColumnMaxWidth];
     [kindColumn setEditable: NO];
     [nameColumn setEditable: NO];
     [_list addTableColumn: kindColumn];
-    [nameColumn setWidth: right - listX - 110 - 4 - 16];
+    // less two 3-point intercell spacings, the 2-point border and the 15-point scroller
+    [nameColumn setWidth: right - listX - kindColumnWidth - 6 - 17];
     if ([_list headerView] == nil) {
         NSTableHeaderView *header = [[[NSTableHeaderView alloc]
                 initWithFrame: NSMakeRect(0, 0, right - listX, 17)] autorelease];
         [_list setHeaderView: header];
     }
-    [_list setColumnAutoresizingStyle: NSTableViewFirstColumnOnlyAutoresizingStyle];
+    [_list setColumnAutoresizingStyle: NSTableViewUniformColumnAutoresizingStyle];
     [_list setIndentationPerLevel: 0];
     [_list setAllowsTypeSelect: YES];
     [_list setDataSource: _source];
@@ -381,8 +434,8 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     [placeColumn setEditable: NO];
     [_sidebar addTableColumn: placeColumn];
     [_sidebar setHeaderView: nil];
-    [_sidebar setBackgroundColor: [NSColor colorWithCalibratedWhite: 0.92 alpha: 1.0]];
-    [sidebarScroll setBackgroundColor: [NSColor colorWithCalibratedWhite: 0.92 alpha: 1.0]];
+    [_sidebar setBackgroundColor: sidebarBackgroundColor()];
+    [sidebarScroll setBackgroundColor: sidebarBackgroundColor()];
     [_sidebar setRowHeight: 24];
     [_sidebar setAllowsEmptySelection: YES];
     [_sidebar setAllowsMultipleSelection: NO];
@@ -396,6 +449,15 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     _sidebarScroll = sidebarScroll;
     _baseSize = NSMakeSize(contentWidth, contentHeight);
     _listTopInset = contentHeight - NSMaxY([listScroll frame]);
+    // The views that keep their distance from the top, and that distance without a message.
+    _topViews = [[NSMutableArray alloc] init];
+    _topInsets = [[NSMutableArray alloc] init];
+    for (NSView *view in [content subviews]) {
+        if (([view autoresizingMask] & NSViewMinYMargin) == 0)
+            continue;
+        [_topViews addObject: view];
+        [_topInsets addObject: [NSNumber numberWithDouble: contentHeight - NSMaxY([view frame])]];
+    }
     // The window system may answer a resize later than the call (Wayland): the layout is applied again
     // whenever the panel's size changes.
     [[NSNotificationCenter defaultCenter] addObserver: self
@@ -403,7 +465,55 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
                                                  name: NSWindowDidResizeNotification
                                                object: _panel];
 
+    [self messageDidChange];
     [self directoryDidChange];
+}
+
+#pragma mark - The message
+
+// NSSavePanel.message: text across the top of the panel, above everything else, wrapped to the panel's width. An
+// empty or nil message takes no room. The panel keeps its size and the file list gives up the height.
+// GUESS: macOS 10.14.4 instead widens the panel until a long message fits on one line, without limit (3361 points
+// for 540 characters on a 1280 point screen); wrapping keeps the panel and its buttons on the screen.
+- (void) messageDidChange {
+    if (_content == nil)
+        return;
+    NSString *message = [_panel message];
+    if ([message length] > 0) {
+        if (_messageLabel == nil) {
+            _messageLabel = [[[NSTextField alloc] initWithFrame: NSZeroRect] autorelease];
+            [_messageLabel setEditable: NO];
+            [_messageLabel setSelectable: NO];
+            [_messageLabel setBezeled: NO];
+            [_messageLabel setDrawsBackground: NO];
+            [_messageLabel setFont: [NSFont systemFontOfSize: [NSFont smallSystemFontSize]]];
+            [_messageLabel setTextColor: [NSColor controlTextColor]];
+            [_messageLabel setAlignment: NSCenterTextAlignment];
+            [[_messageLabel cell] setLineBreakMode: NSLineBreakByWordWrapping];
+            [_content addSubview: _messageLabel];
+        }
+        [_messageLabel setStringValue: message];
+    } else if (_messageLabel != nil) {
+        [_messageLabel removeFromSuperview];
+        _messageLabel = nil;
+    }
+    [self _placeViews];
+}
+
+// Places the message and returns the height it takes from the top of the panel.
+- (CGFloat) _placeMessage: (NSSize) content listBottom: (CGFloat) listBottom {
+    if (_messageLabel == nil)
+        return 0;
+    CGFloat width = MAX(content.width - 2 * messageInset, 1);
+    CGFloat height = ceil([[_messageLabel cell] cellSizeForBounds: NSMakeRect(0, 0, width, 10000)].height);
+    CGFloat room = content.height - listBottom - _listTopInset - messageListHeight - messageTop;
+    height = MAX(MIN(height, room), 0);
+    NSRect frame = NSMakeRect(messageInset, content.height - messageTop - height, width, height);
+    if (!NSEqualRects(frame, [_messageLabel frame])) {
+        [_messageLabel setFrame: frame];
+        [_messageLabel setNeedsDisplay: YES];
+    }
+    return messageTop + height;
 }
 
 #pragma mark - The accessory view
@@ -472,14 +582,24 @@ static CGFloat accessoryAreaBottom(void) {
     BOOL shown = [self _accessoryIsShown];
     NSSize content = [_content frame].size;
     CGFloat listBottom = accessoryAreaBottom() + _reservedSize.height;
+    CGFloat message = [self _placeMessage: content listBottom: listBottom];
+    NSUInteger i, count = [_topViews count];
+    for (i = 0; i < count; i++) {
+        NSView *view = [_topViews objectAtIndex: i];
+        NSRect frame = [view frame];
+        frame.origin.y = content.height - message - [[_topInsets objectAtIndex: i] doubleValue] - NSHeight(frame);
+        if (!NSEqualRects(frame, [view frame]))
+            [view setFrame: frame];
+    }
     NSRect listFrame = [_listScroll frame];
     listFrame.origin.y = listBottom;
-    listFrame.size.height = MAX(content.height - _listTopInset - listBottom, 0);
+    listFrame.size.height = MAX(content.height - message - _listTopInset - listBottom, 0);
     if (!NSEqualRects(listFrame, [_listScroll frame]))
         [_listScroll setFrame: listFrame];
     NSRect sidebarFrame = [_sidebarScroll frame];
     sidebarFrame.origin.y = shown ? listBottom : 0;
-    sidebarFrame.size.height = MAX(content.height - sidebarFrame.origin.y, 0);
+    CGFloat sidebarTop = content.height - (message > 0 ? message + messageSidebarGap : 0);
+    sidebarFrame.size.height = MAX(sidebarTop - sidebarFrame.origin.y, 0);
     if (!NSEqualRects(sidebarFrame, [_sidebarScroll frame]))
         [_sidebarScroll setFrame: sidebarFrame];
     if (_accessoryHost != nil && shown) {
@@ -1082,7 +1202,9 @@ static CGFloat accessoryAreaBottom(void) {
                     row: (NSInteger) row
 {
     if (tableView == _sidebar) {
-        [cell setTextColor: [NSColor blackColor]];
+        [cell setTextColor: [NSColor_dynamic _colorWithName: @"_savePanelSidebarTextColor"
+                                                      light: [NSColor blackColor]
+                                                       dark: [NSColor controlTextColor]]];
         NSMutableDictionary *place = [_places objectAtIndex: row];
         NSImage *icon = [place objectForKey: @"icon"];
         if (icon == nil) {

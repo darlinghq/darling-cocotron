@@ -57,6 +57,7 @@ typedef enum {
 - (BOOL) authenticatePassword: (const char *) password isOwner: (BOOL *) isOwner;
 
 // The permission bits of the user password (ISO 32000-1 table 22).
+- (int) revision;
 - (int32_t) permissions;
 
 - (O2PDFCryptMethod) stringMethod;

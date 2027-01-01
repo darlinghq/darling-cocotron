@@ -45,6 +45,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (int) _stockToggleKind;
 - (NSEdgeInsets) _toggleAlignmentInsets;
 - (BOOL) _hasStockTexturedRoundedBezel;
+- (BOOL) _getSquareBezelAlignmentInsets: (NSEdgeInsets *) insets;
 @end
 
 @interface NSButtonCell (NSButtonLayoutPriorities)
@@ -249,6 +250,9 @@ static char bezelColorKey;
         return [cell _toggleAlignmentInsets];
     if ([cell isKindOfClass: [NSButtonCell class]] && [cell _hasStockTexturedRoundedBezel])
         return NSEdgeInsetsMake(0, 0, 1, 0);
+    NSEdgeInsets insets;
+    if ([cell isKindOfClass: [NSButtonCell class]] && [cell _getSquareBezelAlignmentInsets: &insets])
+        return insets;
     return [super alignmentRectInsets];
 }
 
@@ -282,6 +286,7 @@ static char bezelColorKey;
 
 - (void) setImageScaling: (NSImageScaling) value {
     [_cell setImageScaling: value];
+    [self setNeedsDisplay: YES];
 }
 
 - (NSString *) title {

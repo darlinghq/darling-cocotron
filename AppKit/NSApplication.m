@@ -168,6 +168,10 @@ const NSAppKitVersion NSAppKitVersionNumber = 1504; // macOS 10.12
 
 NSApplication *NSApp = nil;
 
+// Preview imports this variable. Measured on macOS 26.7.3: nil before +sharedApplication, an NSRecursiveLock
+// afterwards (cristim/darling Actions run 53083045395). AppKit itself does not use the lock.
+NSRecursiveLock *_NSAppKitGlobalLock = nil;
+
 @interface NSDocumentController (forward)
 - (void) _updateRecentDocumentsMenu;
 @end
@@ -619,6 +623,8 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    if (_NSAppKitGlobalLock == nil)
+        _NSAppKitGlobalLock = [[NSRecursiveLock alloc] init];
     // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
     // sent before this process listens is lost.
     observeProcessCommands(self);
@@ -635,6 +641,7 @@ static void registerApplicationBundle(void) {
     NS_EXTRA(NSApplication, self)->_servicesMenu = nil;
     NS_EXTRA(NSApplication, self)->_appleMenu = nil;
     NS_EXTRA(NSApplication, self)->_helpMenu = nil;
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = nil;
 
     NS_EXTRA(NSApplication, self)->_dockTile = [[NSDockTile alloc] initWithOwner: self];
     NS_EXTRA(NSApplication, self)->_modalStack = [NSMutableArray new];
@@ -3460,6 +3467,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) arrangeInFront: sender {
+    if ([[NSScreen screens] count] == 0)
+        return;
 #define CASCADE_DELTA 20 // ? isn't there a call for this?
     NSMutableArray *visibleWindows = [NSMutableArray new];
     NSRect rect = [[[NSScreen screens] objectAtIndex: 0] frame], winRect;
@@ -3532,6 +3541,20 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     [menu _setMenuName: @"_NSHelpMenu"];
 
     NS_EXTRA(NSApplication, self)->_helpMenu = [menu retain];
+}
+
+// Interface Builder connects NSApplication's dockMenu outlet via KVC.
+- (NSMenu *) _dockMenu {
+    return NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+}
+
+- (void) _setDockMenu: (NSMenu *) menu {
+    NSMenu *old = NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+    if (old == menu) {
+        return;
+    }
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = [menu retain];
+    [old release];
 }
 
 - servicesProvider {

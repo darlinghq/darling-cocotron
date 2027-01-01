@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarItemView.h>
 #import <AppKit/NSToolbarView.h>
+#import "../NSImage+TemplateDrawing.h"
 #import <Foundation/NSSet.h>
 
 const NSToolbarItemIdentifier NSToolbarCustomizeToolbarItemIdentifier =
@@ -695,6 +696,14 @@ static NSView *copyToolbarItemView(NSView *view) {
     }
 }
 
+// The item keeps the height a label would need, so a later label fits; until then its content is centred in it.
+- (BOOL) _hasNoLabelToShow {
+    NSToolbarDisplayMode mode = [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode];
+
+    return mode != NSToolbarDisplayModeIconOnly && mode != NSToolbarDisplayModeLabelOnly &&
+           [self _labelSize].width == 0;
+}
+
 - (NSSize) sizeForSizeMode: (NSToolbarSizeMode) sizeMode
                displayMode: (NSToolbarDisplayMode) displayMode
                    minSize: (NSSize) minSize
@@ -838,24 +847,26 @@ static NSView *copyToolbarItemView(NSView *view) {
                 imageRect.size = _NSToolbarIconSizeRegular;
 
             imageRect.origin.y = bounds.origin.y + labelHeight;
+            if ([self _hasNoLabelToShow])
+                imageRect.origin.y = bounds.origin.y + floor((bounds.size.height - imageRect.size.height) / 2);
             imageRect.origin.x =
                     bounds.origin.x +
                     floor((bounds.size.width - imageRect.size.width) / 2);
-            CGContextRef ctx = NULL;
-            if ([self isEnabled] == NO) {
-                ctx = [[NSGraphicsContext currentContext] graphicsPort];
-                CGContextClipToRect(ctx, imageRect);
-                CGContextBeginTransparencyLayer(ctx, NULL);
+            CGFloat fraction = highlighted ? 0.5 : 1.0;
+            if ([image isTemplate]) {
+                // A template has no colour of its own, so it takes the colour of the label.
+                NSColor *color = [self isEnabled] ? [NSColor controlTextColor]
+                                                  : [NSColor disabledControlTextColor];
+                [image _drawTemplateInRect: imageRect color: color fraction: fraction];
+            } else {
+                // Measured on macOS 26.1: a disabled image is lighter than an enabled one. 0.75 is our estimate.
+                if ([self isEnabled] == NO)
+                    fraction *= 0.75;
+                [image drawInRect: imageRect
+                         fromRect: NSZeroRect
+                        operation: NSCompositeSourceOver
+                         fraction: fraction];
             }
-            [image drawInRect: imageRect
-                     fromRect: NSZeroRect
-                    operation: NSCompositeSourceOver
-                     fraction: highlighted ? 0.5 : 1.0];
-            if ([self isEnabled] == NO) {
-                [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.33] set];
-                NSRectFillUsingOperation(imageRect, NSCompositeSourceAtop);
-            }
-            CGContextEndTransparencyLayer(ctx);
         }
     }
 }

@@ -99,6 +99,7 @@ typedef enum {
     CGSWaylandObjectForeignToplevelHandle,
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
+    CGSWaylandObjectSizeSync,        // the sync before the commit of a UI layer window's new size
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
     CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
     CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
@@ -384,6 +385,8 @@ typedef enum {
 - (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to;
 // A surface at `offset` in `root`'s surface is no longer attached there.
 - (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) pointerSurface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) forgetDetachedPointerSurface: (struct wl_proxy *) surface;
 // Windows were attached, moved, restacked or removed: the surface under a still pointer may be another one.
 - (void) pointerTargetsChanged;
 // The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).
