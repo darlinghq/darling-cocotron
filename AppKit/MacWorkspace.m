@@ -724,7 +724,13 @@ static NSImage *DeclaredIconForType(NSString *identifier) {
     }
 
     if (application != nil) {
-        appURL = [NSURL fileURLWithPath:application];
+        // A name that finds nothing must not be taken as a file in the current folder
+        NSString *applicationPath = [self fullPathForApplication: application];
+        if (applicationPath == nil)
+            return NO;
+        appURL = [NSURL fileURLWithPath: applicationPath];
+    } else if (path == nil) {
+        return NO;
     }
 
     LSLaunchURLSpec spec;
@@ -1119,13 +1125,48 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
     return YES;
 }
 
+// The type is the file type constant for a mount point, an application or another folder, and the name extension of a
+// file (NSPlainFileType, which is empty, without one). HFS type codes are not read (NSHFSTypeOfFile gives none).
 - (BOOL) getInfoForFile: (NSString *) path
             application: (NSString **) application
                    type: (NSString **) type
 {
-    // TODO: call LSGetApplicationForURL()
-    NSUnimplementedMethod();
-    return NO;
+    if (application != NULL)
+        *application = nil;
+    if (type != NULL)
+        *type = nil;
+
+    // Full paths only: anything else would be looked for in the current folder
+    BOOL isDirectory = NO;
+    if (![path hasPrefix: @"/"] || ![[NSFileManager defaultManager] fileExistsAtPath: path isDirectory: &isDirectory])
+        return NO;
+
+    NSURL *url = [NSURL fileURLWithPath: path isDirectory: isDirectory];
+    NSNumber *isVolume = nil;
+    if (isDirectory)
+        [url getResourceValue: &isVolume forKey: NSURLIsVolumeKey error: NULL];
+    // Assumption: a folder named .app is an application. The documentation says nothing of other packages, so they answer as folders.
+    BOOL isApplication = isDirectory && [[path pathExtension] caseInsensitiveCompare: @"app"] == NSOrderedSame;
+
+    // Assumption: an application is what opens itself.
+    NSString *opener = isApplication ? path : [[self URLForApplicationToOpenURL: url] path];
+    // Documented: NO without an associated application (folders and volumes have the Finder)
+    if (opener == nil)
+        return NO;
+
+    if (application != NULL)
+        *application = opener;
+    if (type != NULL) {
+        if ([isVolume boolValue])
+            *type = NSFilesystemFileType;
+        else if (isApplication)
+            *type = NSApplicationFileType;
+        else if (isDirectory)
+            *type = NSDirectoryFileType;
+        else
+            *type = [[path pathExtension] length] > 0 ? [path pathExtension] : NSPlainFileType;
+    }
+    return YES;
 }
 
 - (void) checkForRemovableMedia {
@@ -1346,10 +1387,10 @@ static BOOL eject_request_wait(struct eject_request *request) {
 }
 
 - (NSString *) absolutePathForAppBundleWithIdentifier: (NSString *) identifier {
-    // TODO: call LSFindApplicationForInfo() /
-    // LSCopyApplicationURLsForBundleIdentifier()
-    NSUnimplementedMethod();
-    return NULL;
+    // Classic applications are registered with an empty identifier
+    if ([identifier length] == 0)
+        return nil;
+    return [[self URLForApplicationWithBundleIdentifier: identifier] path];
 }
 
 - (NSString *) pathForApplication: (NSString *) application {
@@ -1357,10 +1398,29 @@ static BOOL eject_request_wait(struct eject_request *request) {
     return NULL;
 }
 
+// The documented keys, as far as they are known: there are no process serial numbers to give.
+static NSDictionary *applicationDictionary(NSRunningApplication *application) {
+    NSMutableDictionary *info = [NSMutableDictionary
+            dictionaryWithObject: [NSNumber numberWithInt: [application processIdentifier]]
+                          forKey: @"NSApplicationProcessIdentifier"];
+    NSURL *url = [application bundleURL];
+    // Assumption: the name is CFBundleName, else the bundle's file name; a program outside a bundle has its own.
+    NSString *name = url != nil ? [[NSBundle bundleWithURL: url] objectForInfoDictionaryKey: @"CFBundleName"] : nil;
+    if (name == nil)
+        name = url != nil ? [[[url path] lastPathComponent] stringByDeletingPathExtension] : [application localizedName];
+    [info setValue: name forKey: @"NSApplicationName"];
+    [info setValue: [url path] forKey: @"NSApplicationPath"];
+    [info setValue: [application bundleIdentifier] forKey: @"NSApplicationBundleIdentifier"];
+    return info;
+}
+
 - (NSArray *) launchedApplications {
-    // TODO: call _LSCopyRunningApplicationArray()
-    NSUnimplementedMethod();
-    return [NSArray array];
+    NSMutableArray *result = [NSMutableArray array];
+    for (NSRunningApplication *application in [self runningApplications])
+        // Assumption: programs that are background only are left out, and agents (LSUIElement) are listed.
+        if ([application activationPolicy] != NSApplicationActivationPolicyProhibited)
+            [result addObject: applicationDictionary(application)];
+    return result;
 }
 
 - (BOOL) launchApplication: (NSString *) application {
@@ -1382,9 +1442,8 @@ static BOOL eject_request_wait(struct eject_request *request) {
 }
 
 - (NSDictionary *) activeApplication {
-    // TODO: call _LSCopyFrontApplication() and _LSCopyApplicationInformation()
-    NSUnimplementedMethod();
-    return NULL;
+    NSRunningApplication *front = [self frontmostApplication];
+    return front != nil ? applicationDictionary(front) : nil;
 }
 
 - (void) hideOtherApplications {
@@ -1757,26 +1816,41 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     return [(NSURL *) url autorelease];
 }
 
+// appName is a full path or the name of a registered application, either with or without ".app".
 - (NSString *) fullPathForApplication: (NSString *) appName {
-    // If absolute, return as-is
-    if ([appName isAbsolutePath])
-        return appName;
-
-    // If it doesn't have an suffix, add .app
-    if ([[appName pathExtension] isEqualToString: @""])
-        appName = [appName stringByAppendingPathExtension: @"app"];
-
-    CFURLRef url;
-    OSStatus status = LSFindApplicationForInfo(
-            kLSUnknownCreator, NULL, (CFStringRef) appName, NULL, &url);
-
-    if (status != noErr)
+    if ([appName length] == 0)
         return nil;
 
-    NSString *path = [(NSURL *) url path];
-    CFRelease(url);
+    // A full path is the caller's own choice, ".." included: what it names, else the same with ".app"
+    if ([appName hasPrefix: @"/"]) {
+        NSFileManager *fileManager = [NSFileManager defaultManager];
+        if ([fileManager fileExistsAtPath: appName])
+            return appName;
+        NSString *bundlePath = [appName stringByAppendingPathExtension: @"app"];
+        return [fileManager fileExistsAtPath: bundlePath] ? bundlePath : nil;
+    }
 
-    return path;
+    // A relative path is not a name
+    if ([appName rangeOfString: @"/"].location != NSNotFound)
+        return nil;
+
+    NSArray *names = [[appName pathExtension] caseInsensitiveCompare: @"app"] == NSOrderedSame
+            ? [NSArray arrayWithObject: appName]
+            : [NSArray arrayWithObjects: [appName stringByAppendingPathExtension: @"app"], appName, nil];
+
+    for (NSString *name in names) {
+        // Launch Services matches the end of a path: the slash keeps "Edit" from finding "TextEdit". The comparison
+        // rejects what "%" or "_" matched in a Launch Services that reads them as wildcards.
+        CFURLRef url = NULL;
+        if (LSFindApplicationForInfo(kLSUnknownCreator, NULL, (CFStringRef) [@"/" stringByAppendingString: name], NULL,
+                                     &url) != noErr)
+            continue;
+        NSString *path = [[(NSURL *) url autorelease] path];
+        // Assumption: names are compared without regard to case.
+        if ([[path lastPathComponent] caseInsensitiveCompare: name] == NSOrderedSame)
+            return path;
+    }
+    return nil;
 }
 
 @end
