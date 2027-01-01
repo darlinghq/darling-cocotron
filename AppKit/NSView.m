@@ -6096,6 +6096,10 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     return [NSArray array];
 }
 
+- (void) _layoutEngineListsChanged {
+    layoutInputsChanged(self);
+}
+
 - (NSArray *) layoutGuides {
     NSArray *guides = installedViewLayoutGuides(self, NO);
     return guides ? [[guides copy] autorelease] : [NSArray array];

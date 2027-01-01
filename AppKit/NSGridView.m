@@ -1430,6 +1430,8 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
         [self _rebuildConstraints];
     } @finally {
         _flagDepth--;
+        // A layout made during the rebuild read half-made lists, and no later listed constraint may tell of the rest.
+        [self _layoutEngineListsChanged];
     }
     // Last: the -removeConstraint: calls above flag the view again, and NSView's update clears the flag.
     [super updateConstraints];
