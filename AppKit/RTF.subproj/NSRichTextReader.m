@@ -104,6 +104,7 @@ static const NSString *kStateAttributesKey = @"attributes";
 }
 
 - (void) dealloc {
+    [_data release];
     [_bufferIn release];
     [_imageDirectory release];
     [_attachmentWrappers release];

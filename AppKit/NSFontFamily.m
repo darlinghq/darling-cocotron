@@ -176,7 +176,7 @@ static NSUInteger listedGeneration = 0;
 }
 
 + (NSArray *) allFontFamilyNames {
-    NSMutableArray *result = [NSMutableArray new];
+    NSMutableArray *result = [NSMutableArray array];
     NSArray *families = [self fontFamilies];
     int i, count = [families count];
 
