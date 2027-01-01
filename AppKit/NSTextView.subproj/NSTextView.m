@@ -91,6 +91,7 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 @end
 
 @interface NSTextView ()
+- (void) _drawPlaceholderForEmptyText;
 // NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
@@ -1339,6 +1340,8 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
+    // as in -drawRect:, under the text; it draws only while there is none
+    [self _drawPlaceholderForEmptyText];
 
     if ([self _drawTextWithTextLayoutManagerInRect: rect usingViewport: NO]) {
         if (turnedOn)

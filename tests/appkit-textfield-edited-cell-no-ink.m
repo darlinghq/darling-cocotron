@@ -15,6 +15,7 @@
 @interface NSTextView (Private)
 - (void) _displayInsertionPointWithState: (BOOL) on;
 - (NSRect) _viewRectForCharacterRange: (NSRange) range;
+- (void) _setPlaceholderForEmptyText: (NSAttributedString *) placeholder;
 @end
 
 static int failures;
@@ -179,6 +180,42 @@ static void checkSecureField(NSWindow *window, NSTextField *field)
     [field removeFromSuperview];
 }
 
+// The caret is erased by painting the background over it: the placeholder under it has to stay. It is
+// drawn and erased in each column of the start of the placeholder, so that some of them cross its ink.
+static void checkCaretOverPlaceholder(void)
+{
+    NSTextView *view = [[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 200, 24)];
+    NSData *blank = render(view);
+    [view _setPlaceholderForEmptyText: [[NSAttributedString alloc]
+            initWithString: @"Search"
+                attributes: [NSDictionary dictionaryWithObject: [NSFont systemFontOfSize: 13]
+                                                        forKey: NSFontAttributeName]]];
+    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect: [view bounds]];
+    [view cacheDisplayInRect: [view bounds] toBitmapImageRep: rep];
+    NSData *shown = [NSData dataWithBytes: [rep bitmapData] length: [rep bytesPerRow] * [rep pixelsHigh]];
+    expect(![shown isEqual: blank], "text view", "the placeholder is shown");
+
+    CGContextRef port = [[NSGraphicsContext graphicsContextWithBitmapImageRep: rep] graphicsPort];
+    CGContextTranslateCTM(port, 0, NSHeight([view bounds]));
+    CGContextScaleCTM(port, 1, -1);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithCGContext: port flipped: YES]];
+    NSRect caret = [view _viewRectForCharacterRange: NSMakeRange(0, 0)];
+    int drawn = 0;
+    for (int column = 0; column < 12; column++) {
+        NSRect rect = NSMakeRect(floor(NSMinX(caret)) + column, floor(NSMinY(caret)), 1, ceil(NSHeight(caret)));
+        [view drawInsertionPointInRect: rect color: [NSColor blackColor] turnedOn: YES];
+        drawn += memcmp([rep bitmapData], [shown bytes], [shown length]) != 0;
+        [view drawInsertionPointInRect: rect color: [NSColor blackColor] turnedOn: NO];
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    expect(drawn == 12, "text view", "the caret is drawn in each column");
+    NSData *erased = [NSData dataWithBytes: [rep bitmapData] length: [rep bytesPerRow] * [rep pixelsHigh]];
+    expect([erased isEqual: shown], "text view", "drawing and erasing the caret leaves the placeholder");
+    if (![erased isEqual: shown])
+        printDifference(view, shown, erased);
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -210,6 +247,8 @@ int main(void)
         NSSearchField *search = [[NSSearchField alloc] initWithFrame: NSMakeRect(20, 50, 260, 24)];
         [[search cell] setPlaceholderString: @"Search"];
         checkField(window, search, other, "search field");
+
+        checkCaretOverPlaceholder();
 
         [window close];
         printf("%s\n", failures ? "FAIL" : "PASS");
