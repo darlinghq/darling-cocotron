@@ -20,12 +20,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
 
 @class O2PDFPage, O2PDFStream, O2PDFDictionary, O2PDFArray, NSArray,
-        O2PDFObject;
+        O2PDFObject, O2PDFDocument;
 
 @interface O2PDFContentStream : NSObject {
     NSArray *_streams;
     O2PDFDictionary *_resources;
     O2PDFContentStream *_parent;
+    O2PDFDocument *_document;
+    NSUInteger _savedStates;
+    NSUInteger _nestedForms; // counted on the page's stream
 }
 
 - initWithPage: (O2PDFPage *) page;
@@ -34,11 +37,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
            parent: (O2PDFContentStream *) parent;
 
 - (NSArray *) streams;
+// Of the page the stream, or a parent of it, was made from.
+- (O2PDFDocument *) document;
 - (id) resourceForCategory: (const char *) category name: (const char *) name;
 
-- (void) replaceResource: (O2PDFObject *) object
-             forCategory: (const char *) category
-                    name: (const char *) name
-              withObject: (id) replacement;
+- (BOOL) mayDrawForm: (O2PDFStream *) form;
+// The q operators of this stream that no Q has answered yet. restoreState is NO when there is none.
+- (void) saveState;
+- (BOOL) restoreState;
 
 @end

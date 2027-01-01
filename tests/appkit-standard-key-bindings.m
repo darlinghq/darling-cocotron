@@ -59,6 +59,22 @@ int main(void) {
         expectCommands(view, NSEndFunctionKey, 119, shift, @"moveToEndOfDocumentAndModifySelection:");
         expectCommands(view, NSPageUpFunctionKey, 116, 0, @"scrollPageUp:");
         expectCommands(view, NSPageDownFunctionKey, 121, option, @"pageDown:");
+        expectCommands(view, NSDeleteCharacter, 51, 0, @"deleteBackward:");
+        expectCommands(view, NSDeleteCharacter, 51, shift, @"deleteBackward:");
+        expectCommands(view, NSDeleteCharacter, 51, option, @"deleteWordBackward:");
+        expectCommands(view, NSDeleteCharacter, 51, option | shift, @"deleteWordBackward:");
+        expectCommands(view, NSDeleteCharacter, 51, command, @"deleteToBeginningOfLine:");
+        expectCommands(view, NSCarriageReturnCharacter, 36, 0, @"insertNewline:");
+        expectCommands(view, NSCarriageReturnCharacter, 36, shift, @"insertNewline:");
+        expectCommands(view, NSCarriageReturnCharacter, 36, option, @"insertNewlineIgnoringFieldEditor:");
+        expectCommands(view, NSCarriageReturnCharacter, 36, option | shift, @"insertNewlineIgnoringFieldEditor:");
+        expectCommands(view, NSEnterCharacter, 76, NSEventModifierFlagNumericPad, @"insertNewline:");
+        expectCommands(view, NSEnterCharacter, 76, NSEventModifierFlagNumericPad | option, @"insertNewlineIgnoringFieldEditor:");
+        expectCommands(view, NSTabCharacter, 48, option, @"insertTabIgnoringFieldEditor:");
+        expectCommands(view, NSTabCharacter, 48, option | shift, @"insertTabIgnoringFieldEditor:");
+        expectCommands(view, 0x1b, 53, shift, @"cancelOperation:");
+        expectCommands(view, 0x1b, 53, option, @"complete:");
+        expectCommands(view, 0x1b, 53, option | shift, @"complete:");
         /* The character a letter gives with Control held, and the letter itself, are both this key. */
         const struct { char letter; unsigned short code; NSString *expected; } emacs[] = {
             { 'b', 11, @"moveBackward:" }, { 'd', 2, @"deleteForward:" }, { 'e', 14, @"moveToEndOfParagraph:" },

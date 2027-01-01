@@ -50,6 +50,8 @@
                proxy: (struct wl_proxy *) proxy
            arguments: (union wl_argument *) args;
 - (void) stop;
+// Whether the compositor lists any toplevel, of any client, as activated.
+- (BOOL) listsActivatedToplevel;
 
 @end
 

@@ -19,6 +19,7 @@
 
 #import <AppKit/NSTouchBarItem.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import "NSStubForwarding-Private.h"
 
 NSTouchBarItemIdentifier const NSTouchBarItemIdentifierFixedSpaceLarge =
         @"NSTouchBarItemIdentifierFixedSpaceLarge";
@@ -61,20 +62,36 @@ const NSSliderAccessoryWidth NSSliderAccessoryWidthWide = 72.0;
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSTouchBarItem, visibilityPriority, _visibilityPriority,
                            NSTouchBarItemPriority, visibilityPriority, setVisibilityPriority:)
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 - (instancetype) initWithIdentifier: (NSTouchBarItemIdentifier) identifier {
     if ((self = [super init]) != nil)
         _identifier = [identifier copy];
     return self;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super init]) != nil) {
+        // The keys are those of an archive made by macOS 26.7.3 and 27.3; archives that omit
+        // them (including nibs using private keys) still decode a valid item
+        // instead of falling through NS_STUB_FORWARDING and returning nil.
+        if ([coder allowsKeyedCoding]) {
+            if ([coder containsValueForKey: @"NSTouchBarItemIdentifier"])
+                _identifier = [[coder decodeObjectForKey: @"NSTouchBarItemIdentifier"] copy];
+            if ([coder containsValueForKey: @"NSTouchBarItemVisibilityPriority"])
+                [self setVisibilityPriority: [coder decodeFloatForKey: @"NSTouchBarItemVisibilityPriority"]];
+        }
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding]) {
+        if (_identifier != nil)
+            [coder encodeObject: _identifier forKey: @"NSTouchBarItemIdentifier"];
+        if ([self visibilityPriority] != NSTouchBarItemPriorityNormal)
+            [coder encodeFloat: [self visibilityPriority] forKey: @"NSTouchBarItemVisibilityPriority"];
+    }
 }
 
 - (void) dealloc {
@@ -87,42 +104,18 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSTouchBarItem, visibilityPriority, _visibilityPriori
 
 @implementation NSColorPickerTouchBarItem
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
 
 @implementation NSSharingServicePickerTouchBarItem
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
 
 @implementation NSSliderTouchBarItem
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

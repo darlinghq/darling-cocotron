@@ -68,6 +68,8 @@ static NSSize menuSize(NSMenu *m) {
 
 // Heights of NSMenu's size on macOS 10.14.4 for menus of known content (NSMenu size, x86_64).
 static void testSizes(void) {
+    CGFloat width = menuSize(makeMenu(0)).width;
+    CHECK(width == floor(width), "representative menu: width %.4f is not whole", width);
     CHECK(NEAR(menuSize(makeMenu(1)).height, 29, 0.5), "one item: height %.1f, expected 29", menuSize(makeMenu(1)).height);
     CHECK(NEAR(menuSize(makeMenu(3)).height, 86, 0.5), "four items: height %.1f, expected 86", menuSize(makeMenu(3)).height);
     CHECK(NEAR(menuSize(makeMenu(2)).height, 2290, 0.5), "120 items: height %.1f, expected 2290", menuSize(makeMenu(2)).height);

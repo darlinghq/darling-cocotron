@@ -23,7 +23,7 @@
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSWindow.h>
 
-@class NSView, NSViewController;
+@class NSSplitViewItemAccessoryViewController, NSView, NSViewController;
 
 typedef NS_ENUM(NSInteger, NSSplitViewItemBehavior) {
     NSSplitViewItemBehaviorDefault,
@@ -58,6 +58,11 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
     NSTitlebarSeparatorStyle _titlebarSeparatorStyle;
     BOOL _automaticallyAdjustsSafeAreaInsets;
     NSView *_hostView;
+    NSMutableArray *_topAccessories;
+    NSMutableArray *_bottomAccessories;
+    BOOL _hasBaseVibrancyEffect;
+    BOOL _autoCollapsed;
+    BOOL _applyingAutoCollapse;
     NS_EXTRA_IVARS_END(NSSplitViewItem)
 }
 
@@ -79,8 +84,6 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 @property BOOL canCollapse;
 @property NSLayoutPriority holdingPriority;
 
-// Stored only: the split view controller does not apply the thickness limits or the
-// collapse behavior, and the spring-loaded and full-height flags have no effect.
 // Both limits default to NSSplitViewItemUnspecifiedDimension (270 for an inspector,
 // a minimum of 140 for a sidebar and of 200 for a content list); assigning
 // NSSplitViewItemUnspecifiedDimension stores it, which sets no limit.
@@ -94,6 +97,19 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 @property NSTitlebarSeparatorStyle titlebarSeparatorStyle;
 // Default NO.
 @property BOOL automaticallyAdjustsSafeAreaInsets;
+
+// Accessory views above and below the item's view (macOS 26). Here they take their height from the item and the item's
+// view gets the rest. macOS 26.7.3 lets the view extend under them and gives it safe area insets instead.
+@property(nonatomic, copy) NSArray<NSSplitViewItemAccessoryViewController *> *topAlignedAccessoryViewControllers API_AVAILABLE(macos(26.0));
+@property(nonatomic, copy) NSArray<NSSplitViewItemAccessoryViewController *> *bottomAlignedAccessoryViewControllers API_AVAILABLE(macos(26.0));
+- (void) addTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) viewController API_AVAILABLE(macos(26.0));
+- (void) insertTopAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) viewController
+                                         atIndex: (NSInteger) index API_AVAILABLE(macos(26.0));
+- (void) removeTopAlignedAccessoryViewControllerAtIndex: (NSInteger) index API_AVAILABLE(macos(26.0));
+- (void) addBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) viewController API_AVAILABLE(macos(26.0));
+- (void) insertBottomAlignedAccessoryViewController: (NSSplitViewItemAccessoryViewController *) viewController
+                                            atIndex: (NSInteger) index API_AVAILABLE(macos(26.0));
+- (void) removeBottomAlignedAccessoryViewControllerAtIndex: (NSInteger) index API_AVAILABLE(macos(26.0));
 
 // Changes apply immediately; there are no animations.
 - (instancetype) animator;

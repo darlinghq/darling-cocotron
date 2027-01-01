@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSImageSystemTemplates.h"
+#import "NSSVGDocumentImageRep.h"
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSCachedImageRep.h>
@@ -329,6 +330,10 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 }
 @end
 
+@interface NSBundle (NSImageFiles)
+- (NSImage *) _imageFromFilesNamed: (NSString *) name;
+@end
+
 @interface NSImage (NineParts)
 - (BOOL) _drawNinePartInRect: (NSRect) rect
                     fromRect: (NSRect) source
@@ -352,6 +357,8 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 - (NSDictionary *) _scaleHint: (CGFloat) scale;
 - (BOOL) _focusBitmapHasNoAlphaForOldPrograms;
 @end
+
+static NSSize destinationScale(NSGraphicsContext *context, NSDictionary *hints);
 
 @implementation NSImage
 
@@ -446,20 +453,15 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
 
         for (i = 0; i < count; i++) {
             NSBundle *bundle = [bundles objectAtIndex: i];
-            NSString *path = [bundle pathForImageResource: name];
-
-            if (path != nil) {
-                image = [[[NSImage alloc] initWithContentsOfFile: path]
-                        autorelease];
+            image = [bundle _imageFromFilesNamed: name];
+            if (image) {
                 [image setName: name];
-                if (image) {
-                    // Images whose name ends in "Template" are template images.
-                    // So are the default state images of menu items.
-                    if ([name hasSuffix: @"Template"] || [name isEqualToString: @"NSMenuCheckmark"] ||
-                        [name isEqualToString: @"NSMenuMixedState"])
-                        [image setTemplate: YES];
-                    break;
-                }
+                // Images whose name ends in "Template" are template images.
+                // So are the default state images of menu items.
+                if ([name hasSuffix: @"Template"] || [name isEqualToString: @"NSMenuCheckmark"] ||
+                    [name isEqualToString: @"NSMenuMixedState"])
+                    [image setTemplate: YES];
+                break;
             }
         }
     }
@@ -797,6 +799,53 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     return self;
 }
 
+// The image of an icon of Icon Services is 32 points, with a representation for each size that the icon can be drawn
+// at; no icon fails an assertion. Black-box observation on macOS 26.7.3. Test: appkit-image-iconref.
+- initWithIconRef: (struct OpaqueIconRef *) iconRef {
+    NSParameterAssert(iconRef != NULL);
+
+    // The icon family of all the data holds the larger sizes as PNG images, named by their type.
+    static const struct {
+        char type[5];
+        unsigned points;
+    } pictures[] = { { "ic11", 16 }, { "ic12", 32 }, { "ic07", 128 }, { "ic13", 128 },
+                     { "ic08", 256 }, { "ic14", 256 }, { "ic09", 512 }, { "ic10", 512 } };
+    IconFamilyHandle family = NULL;
+    if (IconRefToIconFamily(iconRef, kSelectorAllAvailableData, &family) != noErr) {
+        [self release];
+        return nil;
+    }
+    self = [self initWithSize: NSMakeSize(32, 32)];
+
+    const uint8_t *bytes = (const uint8_t *) *family;
+    size_t length = GetHandleSize((Handle) family);
+    size_t offset = 8;
+    while (offset + 8 <= length) {
+        size_t chunk = ((size_t) bytes[offset + 4] << 24) | ((size_t) bytes[offset + 5] << 16) |
+                       ((size_t) bytes[offset + 6] << 8) | bytes[offset + 7];
+        if (chunk < 8 || chunk > length - offset)
+            break;
+        for (size_t i = 0; i < sizeof(pictures) / sizeof(pictures[0]); i++) {
+            if (memcmp(bytes + offset, pictures[i].type, 4) != 0)
+                continue;
+            NSData *data = [NSData dataWithBytes: bytes + offset + 8 length: chunk - 8];
+            NSBitmapImageRep *rep = [NSBitmapImageRep imageRepWithData: data];
+            if (rep != nil) {
+                [rep setSize: NSMakeSize(pictures[i].points, pictures[i].points)];
+                [self addRepresentation: rep];
+            }
+        }
+        offset += chunk;
+    }
+    DisposeHandle((Handle) family);
+
+    if ([[self representations] count] == 0) {
+        [self release];
+        return nil;
+    }
+    return self;
+}
+
 - initWithData: (NSData *) data {
     Class repClass = [NSImageRep imageRepClassForData: data];
     NSArray *reps = nil;
@@ -847,6 +896,16 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
 
     [NS_EXTRA(NSImage, self)->_representations addObjectsFromArray: reps];
 
+    // "name@2x.png" has two pixels for each point.
+    NSString *name = [[path lastPathComponent] stringByDeletingPathExtension];
+    CGFloat scale = [name hasSuffix: @"@2x"] ? 2 : [name hasSuffix: @"@3x"] ? 3 : 1;
+    if (scale > 1) {
+        for (NSImageRep *rep in reps) {
+            if ([rep isKindOfClass: [NSBitmapImageRep class]])
+                [rep setSize: NSMakeSize([rep pixelsWide] / scale, [rep pixelsHigh] / scale)];
+        }
+    }
+
     return self;
 }
 
@@ -878,7 +937,11 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     NSSize size = (proposedDestRect != NULL) ? proposedDestRect->size : [self size];
     if (!(size.width > 0 && size.height > 0 && isfinite(size.width) && isfinite(size.height)))
         return NULL;
-    size_t width = ceil(size.width), height = ceil(size.height);
+    // The rect is in the coordinates of the context or of the transform hint, and the image gets their pixels.
+    // Without both it has a pixel for each point (macOS takes the scale of the screen).
+    NSSize scale = context != nil || [hints objectForKey: NSImageHintCTM] != nil ? destinationScale(context, hints)
+                                                                                 : NSMakeSize(1, 1);
+    size_t width = ceil(size.width * scale.width - 1e-6), height = ceil(size.height * scale.height - 1e-6);
 
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     // An explicit byte order: Onyx2D stores the default order as ABGR, unlike Apple's RGBA.
@@ -888,12 +951,13 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     if (bitmap == NULL)
         return NULL;
     CGContextClearRect(bitmap, CGRectMake(0, 0, width, height));
+    CGContextScaleCTM(bitmap, width / size.width, height / size.height);
 
     // The thread dictionary may be the only owner of the current context.
     NSGraphicsContext *previous = [[NSGraphicsContext currentContext] retain];
     [NSGraphicsContext setCurrentContext:
             [NSGraphicsContext graphicsContextWithGraphicsPort: bitmap flipped: NO]];
-    [self drawInRect: NSMakeRect(0, 0, width, height)
+    [self drawInRect: NSMakeRect(0, 0, size.width, size.height)
             fromRect: NSZeroRect
            operation: NSCompositeSourceOver
             fraction: 1.0];
@@ -1739,11 +1803,14 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
                                 NSStringFromSize(size)];
             return;
         }
-        [snapshot setSize: size];
-
         NSImageRep *uncached = [self _bestUncachedRepresentationForDevice: nil];
         NS_EXTRA(NSImage, self)->_focusSnapshotDropsAlpha = [self _focusBitmapHasNoAlphaForOldPrograms];
+        // macOS does not scale the context of an image whose size is not a whole number of points (macOS 26.7.3,
+        // tests/appkit-bitmap-size-in-points.m). The context takes its scale from the bitmap's size when it is made,
+        // so that size is the pixel count until then.
+        [snapshot setSize: NSMakeSize([snapshot pixelsWide], [snapshot pixelsHigh])];
         [self lockFocusOnRepresentation: snapshot];
+        [snapshot setSize: size];
         // Remembered before drawing, so that focus changes made by the drawing itself pair up.
         NS_EXTRA(NSImage, self)->_focusSnapshot = [snapshot retain];
         NS_EXTRA(NSImage, self)->_focusSnapshotContext = [NSGraphicsContext currentContext];
@@ -1926,7 +1993,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
        other cases which are not right here.
      */
 
-    NSSize size = [self size];
+    NSSize size = NSIsEmptyRect(source) ? [self size] : source.size;
     NSRect rect = NSMakeRect(point.x, point.y, size.width, size.height);
 
     NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
@@ -1957,7 +2024,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
     [self compositeToPoint: point
                   fromRect: NSZeroRect
                  operation: operation
-                  fraction: 1.0];
+                  fraction: fraction];
 }
 
 - (void) dissolveToPoint: (NSPoint) point fraction: (CGFloat) fraction {
@@ -1968,7 +2035,8 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
                 fromRect: (NSRect) rect
                 fraction: (CGFloat) fraction
 {
-    [self drawAtPoint: point fromRect: rect operation: NSCompositeSourceOver fraction: fraction];
+    // macOS places it as compositeToPoint: does, above the point and upright in a flipped view
+    [self compositeToPoint: point fromRect: rect operation: NSCompositeSourceOver fraction: fraction];
 }
 
 - (void) drawAtPoint: (NSPoint) point
@@ -1976,7 +2044,7 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
            operation: (NSCompositingOperation) operation
             fraction: (CGFloat) fraction
 {
-    NSSize size = [self size];
+    NSSize size = NSIsEmptyRect(source) ? [self size] : source.size;
 
     [self drawInRect: NSMakeRect(point.x, point.y, size.width, size.height)
              fromRect: source
@@ -1987,12 +2055,15 @@ static CGFloat repScale(NSImageRep *rep, NSSize imageSize) {
 /* NSImage.h declares -[NSImage drawInRect:] but nothing implemented it: only the
  * fromRect:operation:fraction: variants below existed, so calling it raised
  * "unrecognized selector". Any app drawing an image the ordinary way hit that. An empty
- * source rect is how the variant below spells "the whole image". */
+ * source rect is how the variant below spells "the whole image". Unlike that
+ * variant, macOS draws this one upright in a flipped view. */
 - (void) drawInRect: (NSRect) rect {
     [self drawInRect: rect
             fromRect: NSZeroRect
            operation: NSCompositeSourceOver
-            fraction: 1.0];
+            fraction: 1.0
+      respectFlipped: YES
+               hints: nil];
 }
 
 // Bounds on the pre-scaled representations kept per image. The count bounds
@@ -2291,6 +2362,18 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
             }
         }
 
+        // An SVG document is drawn at the size of the destination, and keeps the pixels of that itself.
+        NSRect repRect = rect;
+        BOOL isSVG = !NS_EXTRA(NSImage, self)->_isFlipped && [any isKindOfClass: [NSSVGDocumentImageRep class]];
+        if (isSVG) {
+            cachedRep = any;
+            if (!drawFullImage) {
+                CGFloat scaleX = rect.size.width / source.size.width, scaleY = rect.size.height / source.size.height;
+                repRect = NSMakeRect(rect.origin.x - source.origin.x * scaleX, rect.origin.y - source.origin.y * scaleY,
+                                     fullRect.size.width * scaleX, fullRect.size.height * scaleY);
+            }
+        }
+
         if (cachedRep == nil) {
             // Looks like we need to create a cached rep for this image
             NSImageRep *uncached = any;
@@ -2495,7 +2578,9 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
         }
         [[NSGraphicsContext currentContext] setCompositingOperation: operation];
 
-        [self drawRepresentation: cachedRep inRect: rect];
+        if (isSVG && !drawFullImage)
+            CGContextClipToRect(context, CGRectStandardize(NSRectToCGRect(rect)));
+        [self drawRepresentation: cachedRep inRect: repRect];
 
         CGContextRestoreGState(context);
 
@@ -3078,7 +3163,7 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 
 @implementation NSBundle (NSImage)
 
-- (NSString *) pathForImageResource: (NSString *) name {
+- (NSString *) _pathForImageFileNamed: (NSString *) name {
     NSString *extension = [name pathExtension];
     if (extension && extension.length) {
         NSString *baseName = [name stringByDeletingPathExtension];
@@ -3099,8 +3184,75 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
             return path;
     }
 
+    // An extension written in capitals ("icon.PDF") is found on macOS, whose file system ignores case by default.
+    for (i = 0; i < count; i++) {
+        NSString *path = [self pathForResource: name ofType: [[types objectAtIndex: i] uppercaseString]];
+
+        if (path != nil)
+            return path;
+    }
+
     return [self pathForResource: [name stringByDeletingPathExtension]
                           ofType: [name pathExtension]];
+}
+
+static void addScaledFileNames(NSMutableSet *names, NSString *folder, BOOL localized) {
+    for (NSString *file in [[NSFileManager defaultManager] contentsOfDirectoryAtPath: folder error: NULL]) {
+        NSString *name = [file stringByDeletingPathExtension];
+        if ([name hasSuffix: @"@2x"] || [name hasSuffix: @"@3x"])
+            [names addObject: name];
+        else if (localized && [[file pathExtension] isEqualToString: @"lproj"])
+            addScaledFileNames(names, [folder stringByAppendingPathComponent: file], NO);
+    }
+}
+
+// The names of the files for scales of 2 and 3 in all localizations, without their extensions. Listed once, because
+// most images have no such file and looking for one means a search for each image type.
+- (NSSet *) _scaledFileNames {
+    static char key;
+    NSSet *result = objc_getAssociatedObject(self, &key);
+
+    if (result == nil) {
+        NSMutableSet *names = [NSMutableSet set];
+        addScaledFileNames(names, [self resourcePath], YES);
+        objc_setAssociatedObject(self, &key, names, OBJC_ASSOCIATION_RETAIN);
+        result = names;
+    }
+    return result;
+}
+
+- (NSString *) _pathForImageFileNamed: (NSString *) name scale: (int) scale {
+    if (scale == 1 || name == nil)
+        return [self _pathForImageFileNamed: name];
+
+    NSString *scaled = [name stringByAppendingFormat: @"@%dx", scale];
+    // The list has no files of other folders.
+    if ([name rangeOfString: @"/"].location == NSNotFound && ![[self _scaledFileNames] containsObject: scaled])
+        return nil;
+    return [self _pathForImageFileNamed: scaled];
+}
+
+// The file for a scale of 1, else the one for 2 or 3.
+- (NSString *) pathForImageResource: (NSString *) name {
+    NSString *path = nil;
+    for (int scale = 1; path == nil && scale <= 3; scale++)
+        path = [self _pathForImageFileNamed: name scale: scale];
+    return path;
+}
+
+// One image with the bitmaps of "name@3x", "name@2x" and "name", which can be files of different types.
+- (NSImage *) _imageFromFilesNamed: (NSString *) name {
+    NSImage *result = nil;
+
+    for (int scale = 3; scale >= 1; scale--) {
+        NSString *path = [self _pathForImageFileNamed: name scale: scale];
+        NSImage *image = path != nil ? [[[NSImage alloc] initWithContentsOfFile: path] autorelease] : nil;
+        if (result == nil)
+            result = image;
+        else
+            [result addRepresentations: [image representations]];
+    }
+    return result;
 }
 
 - (NSURL *) URLForImageResource: (NSString *) name {
@@ -3110,12 +3262,10 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     return [NSURL fileURLWithPath: path];
 }
 
-// An image file of the bundle, else an image set of its asset catalog.
+// The image files of the bundle, else an image set of its asset catalog.
 - (NSImage *) imageForResource: (NSString *) name {
-    NSString *path = [self pathForImageResource: name];
-    if (path == nil)
-        return [[NSAssetCatalog catalogForBundle: self] imageNamed: name];
-    return [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
+    NSImage *image = [self _imageFromFilesNamed: name];
+    return image != nil ? image : [[NSAssetCatalog catalogForBundle: self] imageNamed: name];
 }
 
 @end
@@ -3134,3 +3284,76 @@ NSString *const NSImageNameTouchBarCloseTemplate = @"NSTouchBarCloseTemplate";
 }
 
 @end
+
+#if __OBJC2__ && __BLOCKS__
+@implementation NSImage (NSItemProvider)
+
+// QUIRK: these are the image types without the vector formats PDF and SVG, JPEG, PNG and GIF first. public.image is not
+// listed, so a provider that has registered nothing more specific cannot give an image. Undocumented; black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-image-item-provider.m
++ (NSArray<NSString *> *) readableTypeIdentifiersForItemProvider {
+    // The order decides what is read, and +imageTypes has none.
+    NSMutableArray *rest = [NSMutableArray arrayWithArray: [self imageTypes]];
+    [rest removeObject: @"com.adobe.pdf"];
+    [rest removeObject: @"public.svg-image"];
+    [rest sortUsingSelector: @selector(compare:)];
+    NSMutableArray *types = [NSMutableArray array];
+    for (NSString *type in [NSArray arrayWithObjects: @"public.jpeg", @"public.png", @"com.compuserve.gif",
+                                                      @"public.tiff", nil]) {
+        if ([rest containsObject: type]) {
+            [types addObject: type];
+            [rest removeObject: type];
+        }
+    }
+    [types addObjectsFromArray: rest];
+    return types;
+}
+
+// QUIRK: data that is not an image gives NSItemProviderUnavailableCoercionError. Undocumented; black-box observation on
+// macOS 26.7.3 (tier 2). Test: tests/appkit-image-item-provider.m
++ (instancetype) objectWithItemProviderData: (NSData *) data
+                             typeIdentifier: (NSString *) typeIdentifier
+                                      error: (NSError **) outError
+{
+    NSImage *image = [[[self alloc] initWithData: data] autorelease];
+    if (image == nil && outError != NULL)
+        *outError = [NSError errorWithDomain: NSItemProviderErrorDomain
+                                        code: NSItemProviderUnavailableCoercionError
+                                    userInfo: nil];
+    return image;
+}
+
+// Highest fidelity first, as documented: TIFF holds every representation, JPEG has no transparency. macOS lists more
+// types, and in another order.
++ (NSArray<NSString *> *) writableTypeIdentifiersForItemProvider {
+    return [NSArray arrayWithObjects: @"public.tiff", @"public.png", @"public.jpeg", nil];
+}
+
+- (NSProgress *) loadDataWithTypeIdentifier: (NSString *) typeIdentifier
+           forItemProviderCompletionHandler: (void (^)(NSData *, NSError *)) completionHandler
+{
+    NSData *data = nil;
+    BOOL png = [typeIdentifier isEqualToString: @"public.png"];
+    if ([typeIdentifier isEqualToString: @"public.tiff"])
+        data = [self TIFFRepresentation];
+    else if (png || [typeIdentifier isEqualToString: @"public.jpeg"]) {
+        // These hold one bitmap: the one with the most pixels.
+        NSBitmapImageRep *best = nil;
+        for (NSBitmapImageRep *rep in [NSBitmapImageRep imageRepsWithData: [self TIFFRepresentation]]) {
+            if (best == nil || [rep pixelsWide] * [rep pixelsHigh] > [best pixelsWide] * [best pixelsHigh])
+                best = rep;
+        }
+        data = [best representationUsingType: png ? NSPNGFileType : NSJPEGFileType
+                                  properties: [NSDictionary dictionary]];
+    }
+    NSError *error = nil;
+    if (data == nil)
+        error = [NSError errorWithDomain: NSItemProviderErrorDomain
+                                    code: NSItemProviderItemUnavailableError
+                                userInfo: nil];
+    completionHandler(data, error);
+    return nil;
+}
+
+@end
+#endif /* __OBJC2__ && __BLOCKS__ */

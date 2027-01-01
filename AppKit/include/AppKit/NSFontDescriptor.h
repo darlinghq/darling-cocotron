@@ -126,6 +126,13 @@ APPKIT_EXPORT const NSFontWeight NSFontWeightBold;
 APPKIT_EXPORT const NSFontWeight NSFontWeightMedium;
 APPKIT_EXPORT const NSFontWeight NSFontWeightRegular;
 
+typedef CGFloat NSFontWidth NS_TYPED_EXTENSIBLE_ENUM;
+
+APPKIT_EXPORT const NSFontWidth NSFontWidthCompressed API_AVAILABLE(macos(13.0));
+APPKIT_EXPORT const NSFontWidth NSFontWidthCondensed API_AVAILABLE(macos(13.0));
+APPKIT_EXPORT const NSFontWidth NSFontWidthStandard API_AVAILABLE(macos(13.0));
+APPKIT_EXPORT const NSFontWidth NSFontWidthExpanded API_AVAILABLE(macos(13.0));
+
 typedef NSString *NSFontDescriptorSystemDesign NS_TYPED_ENUM
         NS_SWIFT_NAME(NSFontDescriptor.SystemDesign);
 
@@ -142,7 +149,7 @@ typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
     NS_LEGACY_IVAR_PAD(_NSFontDescriptorReserved, 20)
 }
 
-- initWithFontAttributes: (NSDictionary *) attributes;
+- (nonnull instancetype) initWithFontAttributes: (nonnull NSDictionary<NSFontDescriptorAttributeName, id> *) attributes;
 
 + fontDescriptorWithFontAttributes: (NSDictionary *) attributes;
 + fontDescriptorWithName: (NSString *) name
@@ -155,16 +162,16 @@ typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
 
 - (nullable id) objectForKey: (NSFontDescriptorAttributeName) attributeKey;
 
-- (CGFloat) pointSize;
+@property (readonly) CGFloat pointSize;
 - (NSAffineTransform *) matrix;
 - (NSFontSymbolicTraits) symbolicTraits;
 
-- (NSFontDescriptor *) fontDescriptorByAddingAttributes:
-        (NSDictionary *) attributes;
+- (nonnull NSFontDescriptor *) fontDescriptorByAddingAttributes:
+        (nonnull NSDictionary<NSFontDescriptorAttributeName, id> *) attributes;
 - (NSFontDescriptor *) fontDescriptorWithFace: (NSString *) face;
 - (NSFontDescriptor *) fontDescriptorWithFamily: (NSString *) family;
 - (NSFontDescriptor *) fontDescriptorWithMatrix: (NSAffineTransform *) matrix;
-- (NSFontDescriptor *) fontDescriptorWithSize: (CGFloat) pointSize;
+- (nonnull NSFontDescriptor *) fontDescriptorWithSize: (CGFloat) pointSize;
 - (NSFontDescriptor *) fontDescriptorWithSymbolicTraits:
         (NSFontSymbolicTraits) traits;
 - (nullable NSFontDescriptor *) fontDescriptorWithDesign:

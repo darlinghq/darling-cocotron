@@ -53,3 +53,8 @@ void O2ImageDestinationAddImageFromSource(O2ImageDestinationRef self,
                                           CFDictionaryRef properties);
 
 bool O2ImageDestinationFinalize(O2ImageDestinationRef self);
+
+// Writes the file the source was made from, byte for byte, and completes the
+// destination. False when their types differ or an image was added before.
+bool O2ImageDestinationCopyImageSource(O2ImageDestinationRef self,
+                                       O2ImageSourceRef imageSource);

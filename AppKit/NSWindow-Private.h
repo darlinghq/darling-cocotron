@@ -51,24 +51,49 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // The CGSToplevelTitlebarKind of the window, and telling the platform window of it.
 - (int) _titlebarKindForStyleMask: (NSUInteger) styleMask;
 - (void) _updatePlatformTitlebarKindForStyleMask: (NSUInteger) styleMask;
+// The window's effective appearance is another one (its own, its source's or the application's changed): its views are told
+// and drawn again, and the window system's frame follows.
+- (void) _effectiveAppearanceDidChange;
 // What the window is to the window system: a DarlingWindowPresentation (see
 // DarlingWindowPresentation.h), decided from the window's current state.
 - (int) _windowPresentation;
+- (BOOL) _floatsAboveApplications;
 // The smallest and largest frame sizes that user resizing is limited to: minSize and maxSize, but
 // only in a dimension where the content limit is set, so that the title bar a window always has is not
 // a limit of its own. A 0 minimum or a maximum of FLT_MAX or more (or of 0 or less) is no limit.
 - (NSSize) _minFrameSize;
+// The aspect ratio a user's resize keeps (NSZeroSize for none), of the frame less `border`.
+- (NSSize) _resizeAspectRatioWithBorder: (NSSize *) border;
 - (NSSize) _maxFrameSize;
 - (CGContextRef) cgContext;
 - (BOOL) _isActive;
+// Whether this is a panel that becomes the key window without making its application the active one
+// (NSWindowStyleMaskNonactivatingPanel, which only panels can have). NO on a display that does not give a window of an
+// inactive application the keyboard when it asks, or does not say whose window has it (Wayland): there such a panel
+// is like any other.
+- (BOOL) _isNonactivatingPanel;
 - (void) _scheduleKeyViewLoopRecalculation;
 - (void) _flushKeyViewLoop;
 - (BOOL) _awaitsPlatformActivation;
+- (NSResponder *) _currentFirstResponder;
 - (BOOL) _isHiddenForDeactivation;
+// Whether the window takes the mouse only where it draws something (see CoreGraphics/CGSDrawnMask.h).
+- (BOOL) _takesMouseWhereDrawn;
+// For an alert's window, see -_updateLevelForActivation
+- (void) _setNormalLevelWhileInactive;
+- (void) _updateLevelForActivation;
+// Tells the window system what the window is now: whether it is listed in the task bar and whether it takes the input focus.
+- (void) _updatePlatformPresentation;
 // Whether the window is being closed on behalf of the user (see
 // -_closeOnBehalfOfUser) at this moment.
 - (BOOL) _isClosingByUser;
 - (void) _closeOnBehalfOfUser;
+// Clicks the button that has the Escape key. Returns NO when there is none.
+- (BOOL) _clickCancelButton;
+- (BOOL) _allowsCloseByUser; // asks the delegate
+// What -performClose: and -_close: do
+- (void) _askToCloseByUser;
+- (void) _close: (id) sender;
 - (void) _setVisible: (BOOL) visible;
 // Whether the window is shown and not miniaturized, which is when the views
 // in it count as appeared for their view controllers.

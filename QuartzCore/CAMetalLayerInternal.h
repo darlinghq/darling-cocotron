@@ -26,8 +26,17 @@
 
 #include <memory>
 #include <array>
+#include <atomic>
+#include <condition_variable>
+#include <mutex>
+#include <unordered_map>
+
+#import <dispatch/dispatch.h>
+
+#include "CAMetalPresentationScheduler.h"
 
 class CAMetalDrawableActual;
+class CAMetalDrawableBase;
 
 namespace IndiumKit {
 	class Layer;
@@ -57,14 +66,24 @@ namespace IndiumKit {
 	NSUInteger _takenPresentCount;
 	uint8_t _usableDrawablesBitmap;
 	NSCondition* _drawableCondition;
+	// Hidden composited drawables do not reach the display's pacing. Guarded by _drawableCondition.
+	CFTimeInterval _hiddenDrawableInterval;
+	CFTimeInterval _lastHiddenDrawableTime;
 	// YES while the main thread waits for a drawable in -nextDrawable; guarded by _drawableCondition.
 	BOOL _mainThreadWaitingForDrawable;
 	std::shared_ptr<CAMetalDrawableActual> _lastPresentedDrawable;
+	// The last frame presented while the layer was in no window, and the serial queue that reports such frames as
+	// dropped; guarded by _drawableCondition.
+	std::shared_ptr<CAMetalDrawableActual> _frameWithoutWindow;
+	dispatch_queue_t _dropQueue;
 
 	GLuint _tex;
 	// Whether _tex holds a frame: a texture that was just made reads as magenta on some drivers (Asahi, Mesa), and is
 	// not drawn until a drawable was copied into it.
 	BOOL _texWritten;
+	// The layer came into its window with a frame that was presented before. Its own plane would be empty until the
+	// next present, so such a layer is composited until its drawables change size or it leaves the window.
+	BOOL _showsFrameFromBefore;
 
 	// Whether the drawables share their images with GL as DMA-BUFs (CAMetalZeroCopy.h): when the path is turned off, the
 	// next render pass makes them again for the CPU path.
@@ -77,6 +96,10 @@ namespace IndiumKit {
 	// the GL context _glImportsSemaphores was found for
 	CGLContextObj _semaphoreProbeContext;
 	BOOL _glImportsSemaphores;
+
+	// For a subclass of CAMetalLayer, which is the layer in the tree while this one does its Metal work: that
+	// layer (weak). nil where this layer is in the tree itself.
+	CAMetalLayer* _owner;
 
 	// Presenting through a Vulkan swapchain on a native window instead of through the layer context's
 	// OpenGL rendering: the swapchain's layer (null in the OpenGL mode), the provider of the native
@@ -106,15 +129,38 @@ namespace IndiumKit {
 	// Whether the layer, where it is in its tree, may be shown on a native surface of its own above the
 	// composited tree (CALayerCanPresentOnOwnPlane). Decided by every render pass, on the main thread.
 	BOOL _planeAllowed;
+
+	std::mutex _presentationMutex;
+	std::condition_variable _presentationCondition;
+	std::unique_ptr<CAMetalPresentationScheduler> _presentationScheduler;
+	std::unordered_map<uint64_t, std::shared_ptr<CAMetalDrawableBase>> _scheduledPresentations;
+	uint64_t _nextPresentationToken;
+	std::atomic<uint64_t> _presentationEpoch;
+	dispatch_source_t _presentationTimer;
+	CFTimeInterval _armedPresentationDeadline;
 }
 
-- (void)queuePresent: (NSUInteger)drawableID;
-- (void)releaseDrawable: (NSUInteger)drawableID;
-- (void)releaseDisplayedDrawable;
+- (id<CAMetalDrawable>)nextDrawableForLayer: (CAMetalLayer*)layer;
+- (void)setOwner: (CAMetalLayer*)owner;
+- (void)setHiddenDrawableRefreshRate: (uint32_t)millihertz;
+- (void)queuePresent: (CAMetalDrawableActual*)drawable;
+- (void)releaseDrawable: (CAMetalDrawableActual*)drawable;
 // A drawable from the swapchain is no longer in use.
 - (void)releaseSwapchainDrawable;
 // Whether the layer presents through a swapchain on a native window.
 - (BOOL)presentsThroughSwapchain;
+- (CALayer*)layerInTree;
+
+- (uint64_t)presentationEpoch;
+- (uint64_t)scheduleDrawable: (std::shared_ptr<CAMetalDrawableBase>)drawable
+                      timing: (CAMetalPresentationScheduler::Timing)timing
+                       value: (CFTimeInterval)value
+                       ready: (BOOL)ready;
+- (void)presentationReady: (uint64_t)token;
+- (void)cancelPresentation: (uint64_t)token;
+- (void)presentationFinished: (uint64_t)token time: (CFTimeInterval)time;
+- (void)finishCompositedPresent: (BOOL)displayed;
+- (void)dropQueuedPresents;
 
 - (BOOL)hasQueuedDrawables;
 

@@ -29,6 +29,7 @@
 
 #import <Foundation/NSObject.h>
 #import <CoreFoundation/CFRunLoop.h>
+#import <CoreGraphics/CGEvent.h>
 #include <stdint.h>
 #include <wayland-util.h>
 
@@ -52,6 +53,9 @@ struct wl_proxy;
     struct wl_proxy *_modifierSync;
     int _modifierKeycode;
     BOOL _hasModifierKeycode, _syncModifierFlags, _classifyHeldKeys;
+    // The pending modifier key is the return of a posted event (CGSWaylandInputTakeEcho()).
+    BOOL _modifierIsEcho;
+    CGEventRef _modifierPosted;
     int32_t _repeatRate, _repeatDelay;
     uint32_t _repeatKeycode;
     CFRunLoopTimerRef _repeatTimer;

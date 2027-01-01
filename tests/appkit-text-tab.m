@@ -30,14 +30,14 @@ static void testTextTab(void)
     NSTextTab *tab = [[NSTextTab alloc] initWithTextAlignment:NSTextAlignmentRight location:40 options:options];
     expect(tab.alignment == NSTextAlignmentRight && tab.location == 40, @"alignment and location are stored");
     expect([tab.options isEqual:options], @"options are stored");
-    expect(tab.tabStopType == NSDecimalTabStopType, @"right tab with terminators is a decimal tab");
+    expect(tab.tabStopType == NSRightTabStopType, @"right tab with terminators stays a right tab");
 
     NSTextTab *center = [[NSTextTab alloc] initWithType:NSCenterTabStopType location:10];
     expect(center.alignment == NSTextAlignmentCenter && center.options.count == 0, @"legacy center tab");
     NSTextTab *decimal = [[NSTextTab alloc] initWithType:NSDecimalTabStopType location:10];
-    expect(decimal.alignment == NSTextAlignmentRight && decimal.tabStopType == NSDecimalTabStopType &&
+    expect(decimal.alignment == NSTextAlignmentNatural && decimal.tabStopType == NSDecimalTabStopType &&
                decimal.options[NSTabColumnTerminatorsAttributeName] != nil,
-           @"legacy decimal tab is right-aligned with terminators");
+           @"legacy decimal tab is natural-aligned with terminators");
     expect([center compare:tab] == NSOrderedAscending, @"tabs order by location");
 
     // A decimal tab's character set is not archived here: Darling's Foundation

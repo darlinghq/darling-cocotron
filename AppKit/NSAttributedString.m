@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSPasteboard.h>
+#import <AppKit/NSPrivateConstants.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSRichTextReader.h>
 #import <AppKit/NSRichTextWriter.h>
@@ -569,12 +570,12 @@ static NSString *HTMLToPlainText(NSString *html)
     NSUInteger location = range.location, end = NSMaxRange(range);
     if (range.length > 0 && location >= length)
         [NSException raise: NSRangeException
-                    format: @"-[NSAttributedString containsAttachmentsInRange:]: range {%lu, %lu} out of bounds; string length %lu",
+                    format: @"{%lu, %lu} is not inside this attributed string of %lu characters",
                             (unsigned long) range.location, (unsigned long) range.length, (unsigned long) length];
     while (location < end) {
         if (location >= length)
             [NSException raise: NSRangeException
-                        format: @"-[NSAttributedString containsAttachmentsInRange:]: range {%lu, %lu} out of bounds; string length %lu",
+                        format: @"{%lu, %lu} is not inside this attributed string of %lu characters",
                                 (unsigned long) range.location, (unsigned long) range.length, (unsigned long) length];
         NSRange effectiveRange;
         if ([self attribute: NSAttachmentAttributeName
@@ -715,7 +716,7 @@ static NSSet *fontAttributeKeys(void) {
     // The attribute lookup below does not check the index itself.
     if (location >= [self length])
         [NSException raise: NSRangeException
-                    format: @"-[NSAttributedString URLAtIndex:effectiveRange:]: Range or index out of bounds"];
+                    format: @"The index is not inside the attributed string"];
     id link = [self attribute: NSLinkAttributeName
                       atIndex: location
         longestEffectiveRange: &range
@@ -735,81 +736,37 @@ static NSSet *fontAttributeKeys(void) {
     return url;
 }
 
-/* as usual, the documentation says one thing and the system behaves
- * differently, this is the way i think it should work... (dwy 5/11/2003) */
+// A letter or digit, or a full stop or apostrophe between two of them ("a.b", "don't"), as on macOS 26.
+static BOOL isWordCharacter(NSString *string, NSUInteger index)
+{
+    NSCharacterSet *alphanumeric = [NSCharacterSet alphanumericCharacterSet];
+    unichar character = [string characterAtIndex: index];
+    if ([alphanumeric characterIsMember: character])
+        return YES;
+    return (character == '.' || character == '\'' || character == 0x2019) && index > 0 && index + 1 < [string length] &&
+           [alphanumeric characterIsMember: [string characterAtIndex: index - 1]] &&
+           [alphanumeric characterIsMember: [string characterAtIndex: index + 1]];
+}
+
+// The end of the word at the index or after it, or the start of the word before it.
 - (NSUInteger) nextWordFromIndex: (NSUInteger) location
                          forward: (BOOL) forward
 {
-    NSCharacterSet *alpha = [NSCharacterSet alphanumericCharacterSet];
     NSString *string = [self string];
-    int i = location, length = [self length];
-    enum {
-        STATE_INIT,  // skipping all whitespace
-        STATE_ALNUM, // body of word
-        STATE_SPACE  // word delimiter
-    } state = STATE_ALNUM;
-
-    if (location == 0 && forward == NO) {
-        //        NSLog(@"sanity check: location == 0 && forward == NO");
-        return location;
-    }
-    if (location >= [self length]) {
-        //        NSLog(@"sanity check: location >= [self length] && forward ==
-        //        YES");
-        if (forward == YES)
-            return [self length];
-        else
-            location = [self length] - 1;
-    }
+    NSUInteger length = [string length], index = MIN(location, length);
 
     if (forward) {
-        if (![alpha characterIsMember: [string characterAtIndex: location]])
-            state = STATE_INIT;
-
-        for (; i < length; ++i) {
-            unichar ch = [string characterAtIndex: i];
-            switch (state) {
-            case STATE_INIT:
-                if (![alpha characterIsMember: ch])
-                    state = STATE_ALNUM;
-                break;
-            case STATE_ALNUM:
-                if ([alpha characterIsMember: ch])
-                    state = STATE_SPACE;
-                break;
-            case STATE_SPACE:
-                if (![alpha characterIsMember: ch])
-                    return i;
-            }
-        }
-
-        return length;
+        while (index < length && !isWordCharacter(string, index))
+            index++;
+        while (index < length && isWordCharacter(string, index))
+            index++;
     } else {
-        i--;
-        if (![alpha characterIsMember: [string characterAtIndex: location]])
-            state = STATE_INIT;
-
-        for (; i >= 0; i--) {
-            unichar ch = [string characterAtIndex: i];
-            switch (state) {
-            case STATE_INIT:
-                if (![alpha characterIsMember: ch])
-                    state = STATE_ALNUM;
-                break;
-            case STATE_ALNUM:
-                if ([alpha characterIsMember: ch])
-                    state = STATE_SPACE;
-                break;
-            case STATE_SPACE:
-                if (![alpha characterIsMember: ch])
-                    return i + 1;
-            }
-        }
-
-        return 0;
+        while (index > 0 && !isWordCharacter(string, index - 1))
+            index--;
+        while (index > 0 && isWordCharacter(string, index - 1))
+            index--;
     }
-
-    return NSNotFound;
+    return index;
 }
 
 #pragma mark -
@@ -1033,11 +990,6 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
     [drawer drawAttributedString: self atPoint: point inSize: NSZeroSize];
 }
 
-- (void) drawInRect: (NSRect) rect {
-    NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
-    [drawer drawAttributedString: self inRect: rect];
-}
-
 - (NSSize) size {
     NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
     NSSize size = [drawer sizeOfAttributedString: self inSize: NSZeroSize];
@@ -1117,3 +1069,6 @@ static BOOL paragraphContainsTextList(NSArray *lists, NSTextList *list) {
 }
 
 @end
+
+// Measured on macOS 26.7.3.
+NSString *const NSReaderDelegateDocumentOption = @"ReaderDelegate";

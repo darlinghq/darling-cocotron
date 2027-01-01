@@ -116,10 +116,16 @@ static void foreignWithHotJournal(void) {
     CHECK([[NSData dataWithContentsOfURL:hot] isEqual:before] && [journalOf(hot) isEqual:journal]);
 }
 
+// The options for a store with a rollback journal; a store keeps a write-ahead log otherwise.
+static NSDictionary *journalled(void) {
+    return [NSDictionary dictionaryWithObject:[NSDictionary dictionaryWithObject:@"DELETE" forKey:@"journal_mode"]
+                                       forKey:NSSQLitePragmasOption];
+}
+
 static void storeWithHotJournal(void) {
     NSURL *url = temporary(@"crashed");
     NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
-    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:nil error:NULL];
+    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:journalled() error:NULL];
     CHECK(store != nil);
     NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
     [context setPersistentStoreCoordinator:coordinator];
@@ -132,7 +138,7 @@ static void storeWithHotJournal(void) {
 
     sqlite3 *writer = NULL;
     CHECK(sqlite3_open([[url path] fileSystemRepresentation], &writer) == SQLITE_OK);
-    NSURL *hot = interrupted(url, writer, "UPDATE darling_metadata SET revision=revision+100; DELETE FROM darling_values");
+    NSURL *hot = interrupted(url, writer, "UPDATE Z_PRIMARYKEY SET Z_MAX=Z_MAX+100; DELETE FROM ZITEM");
     sqlite3_close(writer);
 
     coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
@@ -183,7 +189,7 @@ static void killedInCommit(NSURL *url, const char *change, BOOL ours) {
             continue;
         }
         NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
-        CHECK([coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:state options:nil error:NULL] != nil);
+        CHECK([coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:state options:journalled() error:NULL] != nil);
         NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
         [context setPersistentStoreCoordinator:coordinator];
         NSArray *items = [context executeFetchRequest:[NSFetchRequest fetchRequestWithEntityName:@"Item"] error:NULL];
@@ -194,7 +200,7 @@ static void killedInCommit(NSURL *url, const char *change, BOOL ours) {
 static void interruptedCommits(void) {
     NSURL *url = temporary(@"commit ours");
     NSPersistentStoreCoordinator *coordinator = [[[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:model()] autorelease];
-    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:nil error:NULL];
+    NSPersistentStore *store = [coordinator addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:url options:journalled() error:NULL];
     CHECK(store != nil);
     NSManagedObjectContext *context = [[[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType] autorelease];
     [context setPersistentStoreCoordinator:coordinator];
@@ -204,8 +210,8 @@ static void interruptedCommits(void) {
     }
     CHECK([context save:NULL]);
     CHECK([coordinator removePersistentStore:store error:NULL]);
-    killedInCommit(url, "UPDATE darling_metadata SET revision=revision+100; CREATE TABLE extra(b); "
-                        "UPDATE darling_values SET bytes_value=zeroblob(1000); INSERT INTO extra SELECT randomblob(3000) FROM darling_values",
+    killedInCommit(url, "UPDATE Z_PRIMARYKEY SET Z_MAX=Z_MAX+100; CREATE TABLE extra(b); "
+                        "UPDATE ZITEM SET ZNAME=zeroblob(1000); INSERT INTO extra SELECT randomblob(3000) FROM ZITEM",
                    YES);
 
     NSURL *other = temporary(@"commit foreign");
@@ -224,12 +230,39 @@ static void interruptedCommits(void) {
     CHECK([[NSData dataWithContentsOfURL:empty] length] == 0);
 }
 
+// A store of Darling's earlier layout from before it kept the numbers of deleted objects: a dump of one.
+static const char oldItemStore[] =
+    "BEGIN TRANSACTION; "
+    "CREATE TABLE darling_metadata(format TEXT NOT NULL,version INTEGER NOT NULL,uuid TEXT NOT NULL,model BLOB NOT NULL,revis"
+    "ion INTEGER NOT NULL); "
+    "INSERT INTO darling_metadata VALUES('DarlingCoreData',1,'27CC2BC0-DADC-4619-A9A9-D006A45421B8',x'62706c6973743030a101a30"
+    "20304544974656d5f100f4e534d616e616765644f626a656374a105a6060708090a0b546e616d650908596174747269627574651102bca0080a0e132"
+    "5272e3334353f420000000000000101000000000000000c00000000000000000000000000000043',1); "
+    "CREATE TABLE darling_objects(identifier TEXT PRIMARY KEY,entity TEXT NOT NULL,revision INTEGER NOT NULL); "
+    "INSERT INTO darling_objects VALUES('Item/1','Item',1); "
+    "CREATE TABLE darling_values(object TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT N"
+    "ULL,kind INTEGER NOT NULL,integer_value INTEGER,real_value REAL,bytes_value BLOB,PRIMARY KEY(object,key)); "
+    "INSERT INTO darling_values VALUES('Item/1','name',700,NULL,NULL,x'6b657074'); "
+    "CREATE TABLE darling_edges(source TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NU"
+    "LL,target TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,PRIMARY KEY(source,key,target)); "
+    "CREATE TABLE darling_version_hashes(entity TEXT PRIMARY KEY,hash BLOB NOT NULL); "
+    "INSERT INTO darling_version_hashes VALUES('Item',x'0043a528406b1ba87901b834b3d59dfcfb196189ae35687ca42d72b937ae3578'); "
+    "CREATE TABLE darling_user_metadata(plist BLOB NOT NULL); "
+    "INSERT INTO darling_user_metadata VALUES(x'62706c6973743030d008000000000000010100000000000000010000000000000000000000000"
+    "0000009'); "
+    "COMMIT; ";
+
 static void storeWithoutCounters(void) {
+    if (![[NSFileManager defaultManager] fileExistsAtPath:@"/Volumes/SystemRoot"])
+        return; // only Darling had such stores
     NSURL *url = temporary(@"old");
-    CHECK(openStore(url) == 0);
     sqlite3 *database = NULL;
     CHECK(sqlite3_open([[url path] fileSystemRepresentation], &database) == SQLITE_OK);
-    run(database, "DROP TABLE darling_counters");
+    run(database, oldItemStore);
+    sqlite3_close(database);
+    CHECK(openStore(url) == 0);
+    CHECK(sqlite3_open([[url path] fileSystemRepresentation], &database) == SQLITE_OK);
+    run(database, "SELECT 1/(ZNAME='kept') FROM ZITEM");
     sqlite3_close(database);
     CHECK(openStore(url) == 0);
 }

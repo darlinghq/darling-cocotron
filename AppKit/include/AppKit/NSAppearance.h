@@ -19,6 +19,7 @@
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
@@ -37,6 +38,7 @@ APPKIT_EXPORT const NSAppearanceName NSAppearanceNameAccessibilityHighContrastVi
 APPKIT_EXPORT const NSAppearanceName NSAppearanceNameAccessibilityHighContrastVibrantDark;
 
 APPKIT_EXPORT const NSAppearanceName NSAppearanceNameControlStrip; // Undocumented
+APPKIT_EXPORT const NSAppearanceName NSAppearanceNameFunctionRow; // Undocumented
 
 // Undocumented: whether the macOS 26 system design is in use.
 APPKIT_EXPORT BOOL NSSolariumEnabled(void);

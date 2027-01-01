@@ -20,6 +20,8 @@
 #import <Foundation/Foundation.h>
 #import <QuartzCore/CADisplayLink.h>
 
+@class NSScreen;
+
 @interface CADisplayLink (AppKitRefreshRate)
 #if __BLOCKS__
 - (void)_setRefreshRateProvider:(double (^)(void))provider;
@@ -29,9 +31,12 @@
 // The callback target behind -[NSView displayLinkWithTarget:selector:] and
 // -[NSWindow displayLinkWithTarget:selector:]: it forwards a frame to the real
 // target while the owner (a view or a window, held weakly) is shown on a
-// screen, and gives the link the refresh rate of that screen.
+// screen, and gives the link the refresh rate of that screen. For
+// -[NSScreen displayLinkWithTarget:selector:] the owner is the screen, which is
+// retained: AppKit replaces its screens when the displays change.
 @interface _NSDisplayLinkTarget : NSObject {
     NSHashTable *_owner;
+    NSScreen *_screen;
     id _target;
     SEL _selector;
 }

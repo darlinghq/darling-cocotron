@@ -556,7 +556,10 @@ static NSString *extensionForAllowedType(NSString *type) {
         if (![path isAbsolutePath])
             path = [[self _selectedDirectory]
                     stringByAppendingPathComponent:
-                            [name stringByReplacingOccurrencesOfString: @"/" withString: @":"]];
+                            [name stringByReplacingOccurrencesOfString: @"/"
+                                                                withString: @":"
+                                                                   options: NSLiteralSearch
+                                                                     range: NSMakeRange(0, [name length])]];
         NSString *target = [[path stringByDeletingLastPathComponent]
                 stringByAppendingPathComponent:
                         [self _nameWithAllowedExtension: [path lastPathComponent]]];
@@ -748,7 +751,8 @@ static NSString *extensionForAllowedType(NSString *type) {
 }
 
 // The panel is centred on its screen and no larger than it: a panel laid out for a larger screen would have its
-// buttons outside a small one.
+// buttons outside a small one. It never gets smaller than its minimum size, at which its parts still
+// have room: on a screen smaller than that the names of the files could not be read.
 - (void) _centerOnScreen {
     NSScreen *screen = [self screen];
     if (screen == nil && [[NSScreen screens] count] > 0)
@@ -757,8 +761,9 @@ static NSString *extensionForAllowedType(NSString *type) {
         NSSize available = [screen visibleFrame].size;
         NSRect frame = [self frame];
         if (frame.size.width > available.width || frame.size.height > available.height) {
-            frame.size.width = MIN(frame.size.width, available.width);
-            frame.size.height = MIN(frame.size.height, available.height);
+            NSSize least = [self minSize];
+            frame.size.width = MAX(MIN(frame.size.width, available.width), least.width);
+            frame.size.height = MAX(MIN(frame.size.height, available.height), least.height);
             [self setFrame: frame display: NO];
         }
     }
@@ -830,6 +835,7 @@ static NSString *extensionForAllowedType(NSString *type) {
             _message = [message copy];
         }
     }
+    [[_NSSavePanelNavigation navigationForPanel: self] messageDidChange];
 }
 
 - (NSString *) message; {

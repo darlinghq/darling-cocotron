@@ -340,6 +340,42 @@ static BOOL SetIcnsResourceFork(NSString *path, NSArray *elements) {
     return NO;
 }
 
+static CFDataRef (*CopyClassicIconData)(const char *);
+static pthread_once_t CopyClassicIconOnce = PTHREAD_ONCE_INIT;
+
+static void CopyClassicIconLookup(void) {
+    CopyClassicIconData = (CFDataRef (*)(const char *)) dlsym(RTLD_DEFAULT, "_LSCopyClassicIconData");
+}
+
+// The icon that a file of the classic Mac OS brings in its resource fork, as Icon Services draws it; nil if it has
+// none. Looked up at run time for the same reason as -_LSCopyIconURLForContentType below.
+static NSImage *ClassicIconForPath(NSString *path) {
+    pthread_once(&CopyClassicIconOnce, CopyClassicIconLookup);
+    if (CopyClassicIconData == NULL)
+        return nil;
+
+    CFDataRef classic = CopyClassicIconData([path fileSystemRepresentation]);
+    if (classic == NULL)
+        return nil;
+
+    // The bitmaps of the classic system are turned into images by Icon Services; a family of every size it can give
+    // has them as a PNG image too
+    IconRef icon = NULL;
+    IconFamilyHandle family = NULL;
+    NSImage *image = nil;
+    if (GetIconRefFromIconFamilyPtr((const IconFamilyResource *) CFDataGetBytePtr(classic), CFDataGetLength(classic),
+                &icon) == noErr &&
+            IconRefToIconFamily(icon, kSelectorAllAvailableData, &family) == noErr) {
+        image = ImageFromIcnsData([NSData dataWithBytes: *family length: GetHandleSize((Handle) family)]);
+        [image setSize: NSMakeSize(32, 32)];
+        DisposeHandle((Handle) family);
+    }
+    if (icon != NULL)
+        ReleaseIconRef(icon);
+    CFRelease(classic);
+    return image;
+}
+
 @implementation NSWorkspace (macos)
 
 + allocWithZone: (NSZone *) zone {
@@ -393,8 +429,14 @@ static NSImage *VolumeIconForPath(NSString *path) {
         [WorkspaceIconCache() setObject: custom forKey: path];
         return custom;
     }
-    if (!isDirectory)
+    if (!isDirectory) {
+        NSImage *classic = ClassicIconForPath(path);
+        if (classic != nil) {
+            [WorkspaceIconCache() setObject: classic forKey: path];
+            return classic;
+        }
         return [self _iconByTypeForPath: path isDirectory: NO];
+    }
 
     NSImage *volumeIcon = VolumeIconForPath(path);
     if (volumeIcon != nil)
@@ -1014,7 +1056,7 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
 
     for (NSString *name in files) {
         if (![name isKindOfClass: [NSString class]] || [name length] == 0 ||
-            [name rangeOfString: @"/"].location != NSNotFound ||
+            [name rangeOfString: @"/" options: NSLiteralSearch].location != NSNotFound ||
             [name isEqualToString: @"."] || [name isEqualToString: @".."])
             return NO;
     }
@@ -1321,11 +1363,6 @@ static BOOL eject_request_wait(struct eject_request *request) {
     return [NSArray array];
 }
 
-- (NSArray *) runningApplications {
-    NSUnimplementedMethod();
-    return [NSArray array];
-}
-
 - (BOOL) launchApplication: (NSString *) application {
     return [self _openFile: nil
             withApplication: application
@@ -1432,22 +1469,25 @@ static BOOL applicationExists(NSURL *applicationURL) {
 }
 
 // Launches the application (nil: the default one of each item) with the items (none: just launches) and returns it,
-// whatever becomes of its process. Nil without an error means that the host's desktop opened the item, so there is no process.
+// whatever becomes of its process. The event (or nil) is the first one the application gets, before the items; one
+// that is running gets it too (observed on macOS 26.7.3). Nil without an error means that the host's desktop opened the
+// item, so there is no process.
 // QUIRK: an application that exits at once, or that never connects to the window system, is still returned, without an error.
 // Not documented. Evidence: black-box observation of launchApplicationAtURL:options:configuration:error: and
 // openApplicationAtURL:configuration:completionHandler: on macOS 15.8.3 and 26.7.3 (tier 2).
 // Test: tests/appkit-workspace-launch-result.m
 static NSRunningApplication *launchApplication(NSURL *applicationURL, NSArray<NSURL *> *items, LSLaunchFlags flags,
                                                NSArray<NSString *> *arguments,
-                                               NSDictionary<NSString *, NSString *> *environment, NSError **error) {
+                                               NSDictionary<NSString *, NSString *> *environment,
+                                               NSAppleEventDescriptor *event, NSError **error) {
     LSLaunchURLSpec spec = {
         .appURL = (CFURLRef) [applicationURL absoluteURL],
         .itemURLs = (CFArrayRef) items,
         .launchFlags = flags,
     };
     pid_t pid = 0;
-    OSStatus status = _LSOpenFromURLSpecWithParameters(&spec, (CFArrayRef) arguments, (CFDictionaryRef) environment,
-                                                       NULL, &pid);
+    OSStatus status = _LSOpenFromURLSpecWithInitialEvent(&spec, (CFArrayRef) arguments, (CFDictionaryRef) environment,
+                                                         [event aeDesc], NULL, &pid);
 
     if (error != NULL)
         *error = status == noErr ? nil : errorForLaunchStatus(status, applicationURL != nil ? applicationURL : [items firstObject]);
@@ -1477,6 +1517,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
     LSLaunchFlags flags = launchFlagsForConfiguration(configuration);
     NSArray<NSString *> *arguments = [argumentsForConfiguration(configuration) copy];
     NSDictionary<NSString *, NSString *> *environment = [environmentForConfiguration(configuration) copy];
+    NSAppleEventDescriptor *event = [[configuration appleEvent] copy];
     NSArray *items = [urls copy];
     NSURL *application = [applicationURL retain];
     void (^handler)(NSRunningApplication *, NSError *) = [completionHandler copy];
@@ -1487,7 +1528,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
         NSDate *start = [NSDate date];
 
         if (applicationExists(application))
-            running = launchApplication(application, items, flags, arguments, environment, &error);
+            running = launchApplication(application, items, flags, arguments, environment, event, &error);
         else
             error = errorForMissingApplication(application);
         // QUIRK: the handler runs once a new process connected to the window system or ended, and after 30 s when it
@@ -1509,6 +1550,7 @@ static void runOnConcurrentQueue(dispatch_block_t block) {
         [handler release];
         [application release];
         [items release];
+        [event release];
         [environment release];
         [arguments release];
     });
@@ -1529,7 +1571,8 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
                         NSWorkspaceLaunchAndHideOthers));
     return launchApplication(applicationURL, items, flags,
                              [configuration objectForKey: NSWorkspaceLaunchConfigurationArguments],
-                             [configuration objectForKey: NSWorkspaceLaunchConfigurationEnvironment], error);
+                             [configuration objectForKey: NSWorkspaceLaunchConfigurationEnvironment],
+                             [configuration objectForKey: NSWorkspaceLaunchConfigurationAppleEvent], error);
 }
 
 - (NSRunningApplication *) openURL: (NSURL *) url

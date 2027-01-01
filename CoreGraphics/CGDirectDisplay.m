@@ -38,6 +38,7 @@
 #include <stdlib.h>
 #include <sys/mman.h>
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+#include <dispatch/dispatch.h>
 #include <screen_capture_backend.h>
 #endif
 
@@ -57,6 +58,18 @@ static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *
 static uint32_t framebufferDepthOverride(CGDirectDisplayID display);
 static BOOL framebufferIsLive(void);
 static unsigned listedBitsPerPixel(NSDictionary *mode);
+
+// The display calls are C functions, and a program that calls them need not have an autorelease pool that is ever drained: an
+// event loop of its own that asks for the bounds of the display each time round has none. What a call makes to find its
+// answer (the descriptions of the displays) is therefore released when the call returns. What it returns is a plain value or
+// an object with a reference of its own. At the start of the function: the returned expression is evaluated before the pool
+// is drained.
+#define DRAIN_AUTORELEASED_ON_RETURN \
+    NSAutoreleasePool *callPool __attribute__((cleanup(drainCallPool), unused)) = [[NSAutoreleasePool alloc] init]
+
+static void drainCallPool(NSAutoreleasePool **pool) {
+    [*pool drain];
+}
 
 // The displays are the ones the window system connection of this process reports (see
 // -[CGSConnection createScreens]); CoreGraphics knows nothing of the frameworks above it.
@@ -103,13 +116,18 @@ __attribute__((visibility("default"))) uint32_t _CGSDisplayFramebufferGeneration
 // that of the display itself. The screen can be shown at an integer scale (_CGSDisplaySetScreenWindowScale): each of its
 // pixels is then a square of scale by scale pixels of the window (nearest neighbour), and the pointer's position in the
 // window is divided by the scale; the display, its framebuffer and the pointer keep the screen's own size and coordinates.
+// The scales across and down can differ (_CGSDisplaySetScreenWindowScales), for a screen whose pixels were not square.
+typedef struct {
+    unsigned across, down;
+} CGSScreenScale;
+
 static pthread_mutex_t gScreenWindowLock = PTHREAD_MUTEX_INITIALIZER;
 static CGSWindow *gScreenWindow;            // retained; nil while the displays are the window system's
 static CGDirectDisplayID gScreenDisplay;
 static CGSize gScreenSize;
-static unsigned gScreenScale = 1;
+static CGSScreenScale gScreenScale = {1, 1};
 
-static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, unsigned *scale);
+static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, CGSScreenScale *scale);
 
 // The logical screen (_CGSDisplaySetLogicalSize): a screen of the process that is not a window of its own. The display is
 // of the size given at (0, 0) of the global space of the process, and the windows of the process stay windows of the
@@ -138,7 +156,7 @@ static CGSWindow *copyScreenWindow(CGDirectDisplayID *display, CGSize *size) {
     return copyScreenWindowScaled(display, size, NULL);
 }
 
-static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, unsigned *scale) {
+static CGSWindow *copyScreenWindowScaled(CGDirectDisplayID *display, CGSize *size, CGSScreenScale *scale) {
     pthread_mutex_lock(&gScreenWindowLock);
     if (scale != NULL)
         *scale = gScreenScale;
@@ -191,10 +209,10 @@ static NSArray<CGSScreen *> *activeScreens(BOOL *connected) {
 
 // The top left of the screen window's content in the window system's global space and the scale it shows the screen at, or NO
 // when there is no screen window.
-static BOOL screenWindowOrigin(CGPoint *origin, unsigned *scale) {
+static BOOL screenWindowOrigin(CGPoint *origin, CGSScreenScale *scale) {
     CGSWindow *window = copyScreenWindowScaled(NULL, NULL, scale);
     if (window == nil && copyLogicalScreen(NULL, NULL, origin)) {
-        *scale = 1;
+        *scale = (CGSScreenScale) {1, 1};
         return YES;
     }
     CGRect frame;
@@ -209,25 +227,26 @@ static BOOL screenWindowOrigin(CGPoint *origin, unsigned *scale) {
 // screen window's content while there is one). NO, and the point as it is, when there is no screen window.
 __attribute__((visibility("hidden"))) BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint *point) {
     CGPoint origin;
-    unsigned scale;
+    CGSScreenScale scale;
     *point = global;
     if (!screenWindowOrigin(&origin, &scale))
         return NO;
-    *point = CGPointMake(floor((global.x - origin.x) / scale), floor((global.y - origin.y) / scale));
+    *point = CGPointMake(floor((global.x - origin.x) / scale.across), floor((global.y - origin.y) / scale.down));
     return YES;
 }
 
 static CGPoint globalFromScreenWindowPoint(CGPoint point) {
     CGPoint origin;
-    unsigned scale;
+    CGSScreenScale scale;
     if (!screenWindowOrigin(&origin, &scale))
         return point;
-    return CGPointMake(point.x * scale + origin.x, point.y * scale + origin.y);
+    return CGPointMake(point.x * scale.across + origin.x, point.y * scale.down + origin.y);
 }
 
 static void framebufferScreenWindowChanged(CGDirectDisplayID display);
 
 CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (wid == 0) {
         pthread_mutex_lock(&gScreenWindowLock);
         CGSWindow *old = gScreenWindow;
@@ -252,7 +271,7 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
     if (size.width < 1 || size.height < 1 || size.width > available.width || size.height > available.height)
         return kCGErrorRangeCheck;
     CGSConnection *connection = _CGSConnectionForID(cid);
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGSWindow *window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
 
@@ -267,7 +286,7 @@ CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID ci
     gScreenWindow = window;
     gScreenDisplay = display;
     gScreenSize = size;
-    gScreenScale = 1;
+    gScreenScale = (CGSScreenScale) {1, 1};
     pthread_mutex_unlock(&gScreenWindowLock);
     [old release];
     // A screen as large as the display is the display: the window covers it, without a frame of the window system.
@@ -285,7 +304,12 @@ void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID display, boolean_t sho
 }
 
 CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale) {
-    if (scale < 1 || scale > 8)
+    return _CGSDisplaySetScreenWindowScales(display, scale, scale);
+}
+
+CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t across, uint32_t down) {
+    DRAIN_AUTORELEASED_ON_RETURN;
+    if (across < 1 || across > 8 || down < 1 || down > 8)
         return kCGErrorRangeCheck;
     BOOL connected;
     NSArray<CGSScreen *> *screens = windowSystemScreens(&connected);
@@ -298,14 +322,14 @@ CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scal
         return kCGErrorIllegalArgument;
     }
     CGSize available = [real bounds].size;
-    if (size.width * scale > available.width || size.height * scale > available.height) {
+    if (size.width * across > available.width || size.height * down > available.height) {
         [window release];
         return kCGErrorRangeCheck;
     }
     pthread_mutex_lock(&gScreenWindowLock);
-    gScreenScale = scale;
+    gScreenScale = (CGSScreenScale) {across, down};
     pthread_mutex_unlock(&gScreenWindowLock);
-    if (size.width * scale == available.width && size.height * scale == available.height)
+    if (size.width * across == available.width && size.height * down == available.height)
         [window setToplevelFullscreen: YES force: YES];
     [window release];
     framebufferScreenWindowChanged(display);
@@ -313,6 +337,7 @@ CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scal
 }
 
 CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display, CGSize size) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (size.width == 0 && size.height == 0) {
         pthread_mutex_lock(&gScreenWindowLock);
         CGDirectDisplayID old = gLogicalDisplay;
@@ -379,6 +404,7 @@ static BOOL copyScreenWindowPlace(CGDirectDisplayID *display, CGSize *size, CGPo
 }
 
 CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGDirectDisplayID logical;
     CGSize size;
     CGPoint where;
@@ -419,6 +445,7 @@ static id<CGSPointerController> pointerController(void) {
 }
 
 CGDirectDisplayID CGMainDisplayID(void) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSArray<CGSScreen *> *screens = activeScreens(NULL);
 
     return [screens count] > 0 ? [[screens objectAtIndex: 0] displayID]
@@ -459,6 +486,7 @@ static void deliverDisplayIDs(const CGDirectDisplayID *ids, uint32_t total,
 
 // The online displays are the active ones: the backends list only outputs that show something.
 static CGError listDisplays(uint32_t maxDisplays, CGDirectDisplayID *out, uint32_t *count) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -540,6 +568,7 @@ static CGError displaysMatching(CGPoint point, CGRect rect, BOOL isPoint,
                                 uint32_t maxDisplays, CGDirectDisplayID *displays,
                                 uint32_t *matchingDisplayCount)
 {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -579,6 +608,7 @@ CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays,
 }
 
 CGRect CGDisplayBounds(CGDirectDisplayID displayIndex) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayIndex);
 
     return screen != nil ? [screen bounds] : CGRectZero;
@@ -708,6 +738,7 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
 // (tier 2). Test: tests/coregraphics-display-configuration.c.
 // GUESS: the null display answers the queries like any other ID that is no display.
 static boolean_t falseForDisplay(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     return screenForDisplayID(activeScreens(NULL), display) != nil ? 0 : (boolean_t) -1;
 }
 
@@ -732,6 +763,7 @@ CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
 // NULL for a display that does not exist, as on macOS 10.14.4 and 26.7.3 (observed through the public API;
 // tests/coregraphics-displays-without-appkit.m).
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID displayId) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayId);
     NSDictionary *current = [screen currentModeDictionary];
     if (current == nil)
@@ -826,6 +858,7 @@ const CFStringRef kCGSDisplayColorTargetMaxFALLKey = CFSTR("TargetMaxFALL");
 CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
                                         CFDictionaryRef options)
 {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSUInteger current = 0;
     NSArray *modes = backendModesForDisplay(displayIndex, &current);
     if (modes == nil)
@@ -838,6 +871,7 @@ CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
 }
 
 double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     CGFloat scale = [screen backingScale];
 
@@ -845,6 +879,7 @@ double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display) {
 }
 
 bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || ![screen hasNativeFrame] || frame == NULL)
@@ -853,19 +888,31 @@ bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame) {
     return true;
 }
 
+CGRect _CGSDisplayFreeArea(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
+    CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
+
+    if (screen == nil)
+        return CGRectNull;
+    return CGRectIsEmpty([screen freeArea]) ? [screen bounds] : [screen freeArea];
+}
+
 CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFDataRef) [[screen edid] retain];
 }
 
 CFStringRef _CGSDisplayCopyOutputName(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFStringRef) [[screen name] retain];
 }
 
 CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFDictionaryRef) [[screen colorInfo] retain];
@@ -929,6 +976,7 @@ static CFUUIDRef createUUID(NSData *data) {
 }
 
 CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
 
     for (NSUInteger i = 0; i < [screens count]; i++) {
@@ -939,6 +987,7 @@ CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
 }
 
 CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (uuid == NULL)
         return kCGNullDirectDisplay;
     CFUUIDBytes wanted = CFUUIDGetUUIDBytes(uuid);
@@ -982,6 +1031,7 @@ static bool screenSizeFromEDID(const uint8_t *bytes, size_t length,
 }
 
 CGSize CGDisplayScreenSize(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     /* Zero for an invalid display, as documented. Callers that divide by this
      * size must handle 0; an unknown id is not silently answered for the main
      * display. */
@@ -1162,6 +1212,7 @@ CGError CGWarpMouseCursorPosition(CGPoint newCursorPosition) {
 }
 
 CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID displayID, CGPoint newCursorPosition) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     // The point is relative to the upper-left corner of that display.
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayID);
     if (!screen || CGRectIsEmpty([screen bounds]))
@@ -1292,6 +1343,14 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, 
         [legacy setObject: [NSNumber numberWithDouble: 0.0] forKey: (NSString *) kCGDisplayRefreshRate];
     if ([legacy objectForKey: (NSString *) kCGDisplayIOFlags] == nil)
         [legacy setObject: modeIOFlags(isDefault) forKey: (NSString *) kCGDisplayIOFlags];
+    // A CFBoolean in the dictionary of every mode: programs hand it to CFBooleanGetValue without looking.
+    // The value is the one CGDisplayModeIsUsableForDesktopGUI gives for the mode.
+    if ([legacy objectForKey: (NSString *) kCGDisplayModeUsableForDesktopGUI] == nil)
+        [legacy setObject: (id) kCFBooleanTrue forKey: (NSString *) kCGDisplayModeUsableForDesktopGUI];
+    // Whether the mode can be set without asking the user to confirm it. The backends list only modes that the display
+    // reports as its own.
+    if ([legacy objectForKey: (NSString *) kCGDisplayModeIsSafeForHardware] == nil)
+        [legacy setObject: (id) kCFBooleanTrue forKey: (NSString *) kCGDisplayModeIsSafeForHardware];
     return legacy;
 }
 
@@ -1369,6 +1428,7 @@ CFDictionaryRef CGDisplayCurrentMode(CGDirectDisplayID display) {
 }
 
 static size_t legacyModeNumber(CGDirectDisplayID display, CFStringRef key) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     return [[legacyCurrentMode(display) objectForKey: (NSString *) key] unsignedLongValue];
 }
 
@@ -1896,6 +1956,8 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
     initDisplayState();
     @synchronized(gDisplayStateLock) {
         [stateForDisplay(display) setObject: [NSNumber numberWithBool: YES] forKey: @"captured"];
+        // The frameworks take the menu bar off the display on the next pass of the main run loop
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     return kCGErrorSuccess;
 }
@@ -1916,6 +1978,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
         NSMutableDictionary *state = [gDisplayState objectForKey: [NSNumber numberWithUnsignedInt: display]];
         known = [state objectForKey: @"captured"] != nil || [state objectForKey: @"original"] != nil;
         [state removeObjectForKey: @"captured"];
+        CFRunLoopWakeUp(CFRunLoopGetMain());
     }
     if (!known)
         return kCGErrorIllegalArgument;
@@ -1947,6 +2010,7 @@ CGError CGReleaseAllDisplays(void) {
             if ([state objectForKey: @"captured"] || [state objectForKey: @"original"])
                 any = YES;
             [state removeObjectForKey: @"captured"];
+            CFRunLoopWakeUp(CFRunLoopGetMain());
         }
     }
     for (NSNumber *key in ids)
@@ -2024,6 +2088,9 @@ typedef struct {
     uint64_t shownWrites;
     uint64_t reportedWrites;
     unsigned modeWidth, modeHeight; // the size of the display that the last frame saw
+    CGSFramebufferRowConverter converter; // makes the rows shown in the screen window (_CGSDisplaySetFramebufferRowConverter)
+    void *converterInfo;
+    NSMutableData *expanded; // the picture for the screen window when its rows are not those of backing at one scale
 } DisplayFramebuffer;
 
 static DisplayFramebuffer gFramebuffers[16];
@@ -2452,6 +2519,53 @@ CGError _CGSDisplaySetFramebufferPalette(CGDirectDisplayID display, const uint32
     return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
 }
 
+CGError _CGSDisplaySetFramebufferRowConverter(CGDirectDisplayID display, CGSFramebufferRowConverter converter, void *info) {
+    if (!framebufferIsLive())
+        return kCGErrorNoneAvailable;
+    pthread_mutex_lock(&gFramebufferLock);
+    DisplayFramebuffer *entry = framebufferEntry(display, YES);
+    if (entry != NULL) {
+        entry->converter = converter;
+        entry->converterInfo = info;
+        entry->repaint = YES;
+    }
+    pthread_mutex_unlock(&gFramebufferLock);
+    _CGSDisplayFramebufferTouched();
+    return entry != NULL ? kCGErrorSuccess : kCGErrorFailure;
+}
+
+// With the lock held: the rows from top to bottom (exclusive) of the block, as the screen window shows them, in the picture that has
+// each pixel of the screen scale.across times across and scale.down times down. The rows come from the converter of the layer above
+// when there is one, else from the backing. NO without memory.
+static BOOL framebufferExpand(DisplayFramebuffer *entry, unsigned width, unsigned height, CGSScreenScale scale, unsigned top,
+                              unsigned bottom) {
+    size_t across = (size_t) width * scale.across, length = across * 4 * height * scale.down;
+    BOOL fresh = [entry->expanded length] != length;
+    if (fresh) {
+        [entry->expanded release];
+        entry->expanded = [[NSMutableData alloc] initWithLength: length];
+        top = 0;
+        bottom = height;
+    }
+    uint32_t *picture = [entry->expanded mutableBytes];
+    if (picture == NULL)
+        return NO;
+    const uint32_t *backing = [entry->backing bytes];
+    for (unsigned y = top; y < bottom; y++) {
+        uint32_t *row = picture + (size_t) y * scale.down * across;
+        if (entry->converter != NULL) {
+            entry->converter(entry->converterInfo, entry->shadow + (size_t) y * entry->shownRowBytes, y, row, (uint32_t) across);
+        } else {
+            const uint32_t *from = backing + (size_t) y * width;
+            for (size_t x = 0; x < across; x++)
+                row[x] = from[x / scale.across];
+        }
+        for (unsigned k = 1; k < scale.down; k++)
+            memcpy(row + k * across, row, across * 4);
+    }
+    return YES;
+}
+
 // With the lock held: the palette of an 8-bit block that has none yet is the standard 8-bit table of the Macs of that time.
 static void framebufferDefaultPalette(DisplayFramebuffer *entry) {
     if (entry->paletteSet)
@@ -2814,7 +2928,7 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
         if (last > right) right = last;
     }
     entry->repaint = NO;
-    unsigned scale = 1;
+    CGSScreenScale scale = {1, 1};
     CGSWindow *screenWindow = copyScreenWindowScaled(NULL, NULL, &scale);
     if (screenWindow != nil) {
         // The screen in a window (see _CGSDisplaySetScreenWindow) is one retained surface: only what changed is copied into the
@@ -2825,16 +2939,36 @@ static BOOL presentFramebufferPass(CGDirectDisplayID display) {
         entry->window = nil;
         entry->windowShown = NO;
         NSMutableData *pixels = bottom > top && right > left ? [entry->backing retain] : nil;
+        CGRect changed = CGRectMake(left, top, right - left, bottom - top);
+        unsigned shownWidth = width, shownHeight = height, shownScale = scale.across;
+        if (pixels != nil && (scale.across != scale.down || entry->converter != NULL)) {
+            // The rows of the converter depend on more than the pixels that changed, so all of a changed row is drawn again.
+            if (!framebufferExpand(entry, width, height, scale, top, bottom)) {
+                entry->repaint = YES;
+                pthread_mutex_unlock(&gFramebufferLock);
+                [pixels release];
+                [screenWindow release];
+                [own release];
+                [pool release];
+                return NO;
+            }
+            [pixels release];
+            pixels = [entry->expanded retain];
+            shownWidth = width * scale.across;
+            shownHeight = height * scale.down;
+            shownScale = 1;
+            changed = CGRectMake(0, top * scale.down, shownWidth, (bottom - top) * scale.down);
+        }
         pthread_mutex_unlock(&gFramebufferLock);
         if (own != nil) {
             [own orderWindow: kCGSOrderOut relativeTo: nil];
             [own release];
         }
         if (pixels != nil && [screenWindow drawPixels: [pixels bytes]
-                                                width: width
-                                               height: height
-                                                scale: scale
-                                              changed: CGRectMake(left, top, right - left, bottom - top)] != kCGErrorSuccess) {
+                                                width: shownWidth
+                                               height: shownHeight
+                                                scale: shownScale
+                                              changed: changed] != kCGErrorSuccess) {
             // Not drawn: the next pass gives the window all of it
             pthread_mutex_lock(&gFramebufferLock);
             entry = framebufferEntry(display, NO);
@@ -3028,14 +3162,97 @@ CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
     return CGColorSpaceCreateDeviceRGB();
 }
 
+// The screen under `rect` as the window system gives it, NULL where it does not: a ScreenCast portal is then asked.
+CGImageRef CGSCopyFilteredScreenImage(CGRect rect, bool showsCursor, CFDictionaryRef filter, bool again) {
+    CGSConnection *connection = _CGSConnectionForID(CGSMainConnectionID());
+    return [connection newImageOfScreenRect: rect showsCursor: showsCursor filter: (NSDictionary *) filter
+        again: again];
+}
+
+CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor) {
+    return CGSCopyFilteredScreenImage(rect, showsCursor, NULL, false);
+}
+
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+// `rect` in the desktop's global space, in which a ScreenCast portal tells where its streams are.
+__attribute__((visibility("hidden"))) CGRect CGSDesktopRect(CGRect rect) {
+    CGPoint origin = [[windowSystemScreens(NULL) firstObject] desktopOrigin];
+    return CGRectOffset(rect, origin.x, origin.y);
+}
+
+// `rect` of a display with these bounds, both in points, in the pixels of a captured frame of that display.
+__attribute__((visibility("hidden"))) CGRect CGSCaptureFrameRect(const struct darling_screen_capture_frame *frame,
+        CGRect rect, CGRect bounds) {
+    CGFloat x = frame->width / bounds.size.width, y = frame->height / bounds.size.height;
+    CGFloat left = floor((rect.origin.x - bounds.origin.x) * x), top = floor((rect.origin.y - bounds.origin.y) * y);
+    CGFloat right = MIN(ceil((CGRectGetMaxX(rect) - bounds.origin.x) * x), frame->width);
+    CGFloat bottom = MIN(ceil((CGRectGetMaxY(rect) - bounds.origin.y) * y), frame->height);
+    return CGRectMake(left, top, right - left, bottom - top);
+}
+
+static bool nearSize(CGSize a, CGSize b) {
+    return fabs(a.width - b.width) <= 1 && fabs(a.height - b.height) <= 1; // fractional scales are rounded
+}
+
+static bool nearPoint(CGPoint a, CGPoint b) {
+    return fabs(a.x - b.x) <= 1 && fabs(a.y - b.y) <= 1;
+}
+
+static CGRect wholeDesktop(void) {
+    CGDisplayGeometryRect desktop = desktopBounds(windowSystemScreens(NULL));
+    return CGRectMake(desktop.x, desktop.y, desktop.width, desktop.height);
+}
+
+// The user can share the whole desktop instead of the display with these bounds. *shown is then the desktop's rectangle, of
+// which the display is a part, else CGRectNull. False when it is not certain what the picture shows. A portal need not tell a
+// position. It should tell the size in points, but there are some that tell it in pixels, with 0, 0 as the position of
+// everything. So a stream with the size of another display is never taken for the desktop, and a part of the desktop is not used.
+__attribute__((visibility("hidden"))) bool CGSCaptureShownRect(struct darling_screen_capture_stream *stream, CGRect bounds,
+        CGRect *shown) {
+    NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
+    int32_t x, y;
+    uint32_t width, height;
+    bool placed = darling_screen_capture_place(stream, &x, &y, &width, &height) != 0;
+    *shown = CGRectNull;
+    if ([screens count] <= 1)
+        return true;
+
+    CGPoint origin = [[screens firstObject] desktopOrigin];
+    CGRect told = CGRectMake(x - origin.x, y - origin.y, width, height), desktop = wholeDesktop();
+    bool same = false, other = false;
+    for (CGSScreen *screen in screens) {
+        CGRect rect = [screen bounds];
+        NSDictionary *mode = [screen currentModeDictionary];
+        CGFloat wide = [[mode objectForKey: @"PixelWidth"] doubleValue], high = [[mode objectForKey: @"PixelHeight"] doubleValue];
+        bool points = nearSize(told.size, rect.size);
+        bool pixels = nearSize(told.size, CGSizeMake(wide, high)) || nearSize(told.size, CGSizeMake(high, wide));
+        if (CGRectEqualToRect(rect, bounds) && (placed ? nearPoint(told.origin, rect.origin) && (points || pixels) : points))
+            same = true;
+        else if (points || pixels)
+            other = true;
+    }
+    bool whole = nearSize(told.size, desktop.size) && (!placed || nearPoint(told.origin, desktop.origin));
+    if (same)
+        return !whole || CGRectEqualToRect(desktop, bounds);
+    if (!whole || other)
+        return false;
+    *shown = desktop;
+    return true;
+}
+
+// Whether a frame is a picture of the desktop with the bounds `shown`: not when the displays have changed since then.
+__attribute__((visibility("hidden"))) bool CGSCaptureFrameFits(const struct darling_screen_capture_frame *frame, CGRect shown) {
+    CGFloat x = frame->width / shown.size.width, y = frame->height / shown.size.height;
+    return CGRectEqualToRect(shown, wholeDesktop()) && fabs(x - y) * MIN(shown.size.width, shown.size.height) <= 1 + 2 * MAX(x, y);
+}
+
 // One captured frame, converted into the caller's pixels by the stream's frame callback.
 typedef struct {
     pthread_mutex_t lock;
     pthread_cond_t cond;
     uint8_t *pixels;
     size_t width, height, bytesPerRow;
-    CGRect captureRect, bounds;
+    CGRect captureRect, bounds, shown;
     int done, converted;
 } CGDisplayImageGrab;
 
@@ -3044,11 +3261,13 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 
     pthread_mutex_lock(&grab->lock);
     if (!grab->done) {
-        grab->converted = darling_screen_capture_convert_bgra_rect(frame, grab->pixels, (uint32_t) grab->bytesPerRow,
+        bool whole = !CGRectIsNull(grab->shown);
+        CGRect source = CGSCaptureFrameRect(frame, grab->captureRect, whole ? grab->shown : grab->bounds);
+        grab->converted = (!whole || CGSCaptureFrameFits(frame, grab->shown)) &&
+            darling_screen_capture_convert_bgra_rect(frame, grab->pixels, (uint32_t) grab->bytesPerRow,
             (uint32_t) grab->width, (uint32_t) grab->height,
-            (int32_t) (grab->captureRect.origin.x - grab->bounds.origin.x),
-            (int32_t) (grab->captureRect.origin.y - grab->bounds.origin.y),
-            (uint32_t) grab->captureRect.size.width, (uint32_t) grab->captureRect.size.height,
+            (int32_t) source.origin.x, (int32_t) source.origin.y,
+            (uint32_t) source.size.width, (uint32_t) source.size.height,
             0, 0, (uint32_t) grab->width, (uint32_t) grab->height) == 0;
         grab->done = 1;
         pthread_cond_signal(&grab->cond);
@@ -3057,10 +3276,16 @@ static void CGDisplayImageGrabFrame(const struct darling_screen_capture_frame *f
 }
 #endif
 
-CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
+// The part of `rect` that is on the display, NULL when the display cannot be read.
+__attribute__((visibility("hidden"))) CGImageRef CGSCopyDisplayImage(CGDirectDisplayID display, CGRect rect, bool showsCursor) {
     CGRect bounds = CGDisplayBounds(display);
     CGRect captureRect = CGRectIntersection(rect, bounds);
+    if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect))
+        return NULL;
+    CGImageRef screen = CGSCopyScreenImage(captureRect, false);
+    if (screen != NULL)
+        return screen;
+#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
     struct darling_screen_capture_stream *stream = NULL;
     CGDisplayImageGrab grab;
     CGColorSpaceRef space = NULL;
@@ -3068,8 +3293,6 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
     CGImageRef image = NULL;
     int result;
 
-    if (CGRectIsNull(captureRect) || CGRectIsEmpty(captureRect))
-        return NULL;
     memset(&grab, 0, sizeof(grab));
     grab.width = (size_t) captureRect.size.width;
     grab.height = (size_t) captureRect.size.height;
@@ -3084,14 +3307,19 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
 
     {
         struct darling_screen_capture_callbacks callbacks;
+        CGRect desktop = CGSDesktopRect(bounds);
+        uint32_t displays = 0;
+        CGGetOnlineDisplayList(0, NULL, &displays);
         memset(&callbacks, 0, sizeof(callbacks));
         callbacks.frame = CGDisplayImageGrabFrame;
-        result = darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y,
-            (uint32_t) bounds.size.width, (uint32_t) bounds.size.height, 1,
+        // Where the portal tells where its streams are and none is this display's, there is no picture of it.
+        result = darling_screen_capture_open_display((int32_t) desktop.origin.x, (int32_t) desktop.origin.y,
+            (uint32_t) desktop.size.width, (uint32_t) desktop.size.height, displays <= 1, showsCursor,
             darling_screen_capture_supports_hdr() ? 1 : 0, &callbacks, &grab, &stream);
     }
     if (result == 0 && stream != NULL) {
-        if (darling_screen_capture_start(stream, 1) == 0 && darling_screen_capture_wait(stream, 5000) == 0) {
+        if (CGSCaptureShownRect(stream, bounds, &grab.shown) && darling_screen_capture_start(stream, 1) == 0 &&
+            darling_screen_capture_wait(stream, 5000) == 0) {
             // The stream is streaming before its first frame arrives; give the compositor a few seconds.
             struct timespec deadline;
             clock_gettime(CLOCK_REALTIME, &deadline);
@@ -3124,6 +3352,10 @@ CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
 #endif
 }
 
+CGImageRef CGDisplayCreateImageForRect(CGDirectDisplayID display, CGRect rect) {
+    return CGSCopyDisplayImage(display, rect, true);
+}
+
 CGImageRef CGDisplayCreateImage(CGDirectDisplayID displayID) {
     return CGDisplayCreateImageForRect(displayID, CGDisplayBounds(displayID));
 }
@@ -3138,21 +3370,53 @@ bool CGDisplayUsesForceToGray(void) {
     return false;
 }
 
-bool CGPreflightScreenCaptureAccess(void) {
+// Darling keeps no screen recording permission of its own, so these functions answer whether the screen
+// can be captured: the backend reads it itself, or the capture backend is built in and the host has not
+// refused. A window of the process itself is captured without asking them, as on macOS.
+// Test: tests/coregraphics-screen-capture-access.m
+
+static bool backendReadsScreen(CGSConnection *connection) {
+    return [connection canReadScreen];
+}
+
 #if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    return darling_screen_capture_permitted() != 0;
+// What the host said when asked for a capture session: 0 (also until it has answered) or a negative errno.
+static int captureRequestResult;
+
+bool CGPreflightScreenCaptureAccess(void) {
+    if (backendReadsScreen(_CGSConnectionForID(CGSMainConnectionID())))
+        return true;
+    return __atomic_load_n(&captureRequestResult, __ATOMIC_ACQUIRE) == 0;
+}
+
+// Like macOS, returns without waiting for the user's answer to the host's dialog.
+bool CGRequestScreenCaptureAccess(void) {
+    static dispatch_once_t once;
+    if (!backendReadsScreen(_CGSConnectionForID(CGSMainConnectionID()))) {
+        dispatch_once(&once, ^{
+            dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+                __atomic_store_n(&captureRequestResult, darling_screen_capture_request_access(), __ATOMIC_RELEASE);
+            });
+        });
+    }
+    return CGPreflightScreenCaptureAccess();
+}
 #else
+bool CGPreflightScreenCaptureAccess(void) {
+    CGSConnection *connection = _CGSConnectionForID(CGSMainConnectionID());
+    if (backendReadsScreen(connection))
+        return true;
+    // No block here: the PowerPC slice is compiled without them.
+    static int said;
+    if (connection != nil && !__atomic_exchange_n(&said, 1, __ATOMIC_RELAXED))
+        NSLog(@"Screen capture is off on this window system: build Darling with -DENABLE_PIPEWIRE_CAPTURE=ON to turn it on.");
     return false;
-#endif
 }
 
 bool CGRequestScreenCaptureAccess(void) {
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    return darling_screen_capture_request_access() == 0;
-#else
-    return false;
-#endif
+    return CGPreflightScreenCaptureAccess();
 }
+#endif
 
 id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
     if (!screenForDisplayID(activeScreens(NULL), displayID))
@@ -3180,6 +3444,7 @@ id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
 // kCGErrorIllegalArgument (macOS was not asked).
 // The numbering is the backend's, without the 16-bit entries CGDisplayAvailableModes adds for old SDKs.
 CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || mode == NULL)
@@ -3196,6 +3461,7 @@ CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
 // GUESS: an unknown display returns kCGErrorIllegalArgument (matching CGSGetCurrentDisplayMode).
 // Test: tests/coregraphics-cgs-display-modes-count.c
 CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || count == NULL)
@@ -3219,12 +3485,16 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // 8, 3, the refresh rate in Hz, and the pixel encoding string "--------RRRRRRRRGGGGGGGGBBBBBBBB" at byte 48. This is what
 // macOS 10.14.4 and macOS 26.7.3 answered for a display with 8 bits per colour channel, which is what Darling's displays
 // have; macOS 26.1 (probe X81) answered a different record, with 1, 8 bytes a pixel and a 10-bit encoding, for a display
-// with 10 bits per channel. Bytes 40..47 differ per mode and their meaning is unknown: left zero. GUESS: what macOS
-// leaves untouched past the record is left untouched (X81 dumped only bytes 0..95). A mode number the display does not
-// have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered 1001); GUESS: the same for
-// one past the last mode.
+// with 10 bits per channel. Bytes 40 and 44 differ per mode: on a built-in Retina display, macOS 26.1 answered 162 and
+// 156 for the 960x600 mode, 303 and 303 for the 1800x1169 mode. INFERRED: they are the horizontal and vertical resolution
+// in pixels per inch, rounded up, as at two pixels per point all four then fit one panel, about 302 x 196 mm. The float at
+// byte 208, the last of the 212 bytes Preview asks for, was 1 on macOS 26.7.3 on a display at 73 pixels per inch.
+// INFERRED: it is the pixels per point of the mode. Bytes 96..207 are not known and left untouched. A mode
+// number the display does not have gives kCGErrorIllegalArgument for a negative number (macOS 10.14.4 and 26.7.3 answered
+// 1001); GUESS: the same for one past the last mode.
 // Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     NSArray *modes = [screen modes];
 
@@ -3244,7 +3514,22 @@ CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int mode
     record[7] = 8;
     record[8] = 3;
     record[9] = (uint32_t) [[mode valueForKey: @"RefreshRate"] doubleValue];
+    uint32_t pixelWidth = [[mode valueForKey: @"PixelWidth"] ?: [mode valueForKey: @"Width"] unsignedIntValue];
+    uint32_t pixelHeight = [[mode valueForKey: @"PixelHeight"] ?: [mode valueForKey: @"Height"] unsignedIntValue];
+    CGSize size = CGDisplayScreenSize(display);
+    // Without an EDID the size is estimated from the bounds, which are turned with the display; the modes' pixels are not
+    NSDictionary *current = [screen currentModeDictionary];
+    double wider = [[current valueForKey: @"PixelWidth"] doubleValue] - [[current valueForKey: @"PixelHeight"] doubleValue];
+    if (wider * (size.width - size.height) < 0)
+        size = CGSizeMake(size.height, size.width);
+    // Never 0, in case a caller divides by it. The small term keeps an exact 72 from being rounded up to 73
+    record[10] = size.width > 0 ? (uint32_t) ceil(pixelWidth * 25.4 / size.width - 1e-6) : 72;
+    record[11] = size.height > 0 ? (uint32_t) ceil(pixelHeight * 25.4 / size.height - 1e-6) : 72;
     memcpy((char *) record + 48, "--------RRRRRRRRGGGGGGGGBBBBBBBB", 32);
     memcpy(buffer, record, length < (int) sizeof(record) ? (size_t) (length > 0 ? length : 0) : sizeof(record));
+    if (length >= 212) {
+        float scale = width > 0 ? (float) pixelWidth / width : 1;
+        memcpy((char *) buffer + 208, &scale, sizeof(scale));
+    }
     return kCGErrorSuccess;
 }

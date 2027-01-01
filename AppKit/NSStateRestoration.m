@@ -69,7 +69,7 @@ static BOOL DefaultsFlag(NSString *key) {
 // directory instead. nil when the application has no usable bundle identifier.
 static NSString *SavedStateDirectory(BOOL ignoringSavedState) {
     NSString *identifier = [[NSBundle mainBundle] bundleIdentifier];
-    if ([identifier length] == 0 || [identifier rangeOfString: @"/"].location != NSNotFound)
+    if ([identifier length] == 0 || [identifier rangeOfString: @"/" options: NSLiteralSearch].location != NSNotFound)
         return nil;
     NSString *name = [identifier stringByAppendingString: @".savedState"];
     if (ignoringSavedState)
@@ -245,6 +245,13 @@ static BOOL WindowIsSaved(NSWindow *window) {
     id delegate = [self delegate];
     return [delegate respondsToSelector: @selector(applicationSupportsSecureRestorableState:)] &&
            [delegate applicationSupportsSecureRestorableState: self];
+}
+
+// QUIRK: whether this session's windows are restored next time, which NSQuitAlwaysKeepsWindows alone decides:
+// ApplePersistenceIgnoreState describes this launch and does not turn it off. Not documented; black-box
+// observation on macOS 26.7.3 through the runtime (tier 2). Test: tests/appkit-window-restoration-persistence.m
+- (BOOL) shouldRestoreStateOnNextLaunch {
+    return DefaultsFlag(@"NSQuitAlwaysKeepsWindows");
 }
 
 // Called when the application starts to terminate, before the delegate is asked whether it

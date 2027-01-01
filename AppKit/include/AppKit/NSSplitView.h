@@ -77,48 +77,49 @@ typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
 @property(null_unspecified, nonatomic, copy) NSString *autosaveName;
 
 /* Get the minimum or maximum possible position of a divider */
-- (CGFloat) minPossiblePositionOfDividerAtIndex: (int) index;
-- (CGFloat) maxPossiblePositionOfDividerAtIndex: (int) index;
+- (CGFloat) minPossiblePositionOfDividerAtIndex: (NSInteger) index;
+- (CGFloat) maxPossiblePositionOfDividerAtIndex: (NSInteger) index;
 
 /** Set the position of a divider */
-- (void) setPosition: (CGFloat) position ofDividerAtIndex: (int) index;
+- (void) setPosition: (CGFloat) position ofDividerAtIndex: (NSInteger) index;
 
 @end
 
 // nb. it looks like the API for this is changed in MacOS X, replacing
 // splitView:constrainMix:max:ofSubviewAt with two individual methods for each.
 @protocol NSSplitViewDelegate <NSObject>
+@optional
 - (BOOL) splitView: (NSSplitView *) splitView
         canCollapseSubview: (NSView *) subview;
 - (BOOL) splitView: (NSSplitView *) splitView
                  shouldCollapseSubview: (NSView *) subview
-        forDoubleClickOnDividerAtIndex: (int) index;
+        forDoubleClickOnDividerAtIndex: (NSInteger) index;
 - (CGFloat) splitView: (NSSplitView *) splitView
         constrainMinCoordinate: (CGFloat) proposedMinimumPosition
-                   ofSubviewAt: (int) index;
+                   ofSubviewAt: (NSInteger) index;
 - (CGFloat) splitView: (NSSplitView *) splitView
         constrainMaxCoordinate: (CGFloat) proposedMaximumPosition
-                   ofSubviewAt: (int) index;
+                   ofSubviewAt: (NSInteger) index;
 
 - (void) splitView: (null_unspecified NSSplitView *) splitView
         constrainMinCoordinate: (null_unspecified CGFloat *) min
                  maxCoordinate: (null_unspecified CGFloat *) max
-                   ofSubviewAt: (int) index;
+                   ofSubviewAt: (NSInteger) index;
 - (CGFloat) splitView: (NSSplitView *) splitView
         constrainSplitPosition: (CGFloat) pos
-                   ofSubviewAt: (int) index;
+                   ofSubviewAt: (NSInteger) index;
 - (void) splitView: (NSSplitView *) splitView
         resizeSubviewsWithOldSize: (NSSize) size;
 
 - (BOOL) splitView: (NSSplitView *) splitView
         shouldAdjustSizeOfSubview: (NSView *) view;
 - (BOOL) splitView: (NSSplitView *) splitView
-        shouldHideDividerAtIndex: (int) index;
+        shouldHideDividerAtIndex: (NSInteger) index;
 
 - (NSRect) splitView: (NSSplitView *) splitView
            effectiveRect: (NSRect) proposedEffectiveRect
             forDrawnRect: (NSRect) drawnRect
-        ofDividerAtIndex: (int) index;
+        ofDividerAtIndex: (NSInteger) index;
 - (NSRect) splitView: (NSSplitView *) splitView
         additionalEffectiveRectOfDividerAtIndex: (NSInteger) index;
 

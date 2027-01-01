@@ -24,27 +24,37 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @class NSImage, NSColor, NSEvent;
 
 // macOS 15: the edge or corner of a rectangular frame a resize cursor is for, and the directions the frame can
-// resize in. The documentation names the cases and gives no raw values. GUESS (not in the public documentation, not
-// observed): the raw values follow the order of the documentation's table of cursors (top, bottom, left, right, topLeft,
-// topRight, bottomLeft, bottomRight; an earlier draft used top, left, bottom, right) and the bits are inward 1,
-// outward 2. The Swift name is the documented NSCursor.FrameResizePosition (Journal imports Swift symbols that name it).
+// resize in, with the values of the SDK. The Swift name is the documented NSCursor.FrameResizePosition.
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSUInteger, NSCursorFrameResizePosition) {
-    NSCursorFrameResizePositionTop,
-    NSCursorFrameResizePositionBottom,
-    NSCursorFrameResizePositionLeft,
-    NSCursorFrameResizePositionRight,
-    NSCursorFrameResizePositionTopLeft,
-    NSCursorFrameResizePositionTopRight,
-    NSCursorFrameResizePositionBottomLeft,
-    NSCursorFrameResizePositionBottomRight,
+    NSCursorFrameResizePositionTop = 1 << 0,
+    NSCursorFrameResizePositionLeft = 1 << 1,
+    NSCursorFrameResizePositionBottom = 1 << 2,
+    NSCursorFrameResizePositionRight = 1 << 3,
+    NSCursorFrameResizePositionTopLeft = NSCursorFrameResizePositionTop | NSCursorFrameResizePositionLeft,
+    NSCursorFrameResizePositionTopRight = NSCursorFrameResizePositionTop | NSCursorFrameResizePositionRight,
+    NSCursorFrameResizePositionBottomLeft = NSCursorFrameResizePositionBottom | NSCursorFrameResizePositionLeft,
+    NSCursorFrameResizePositionBottomRight = NSCursorFrameResizePositionBottom | NSCursorFrameResizePositionRight,
 } NS_SWIFT_NAME(NSCursor.FrameResizePosition);
 
 typedef NS_OPTIONS(NSUInteger, NSCursorFrameResizeDirections) {
     NSCursorFrameResizeDirectionsInward = 1 << 0,
     NSCursorFrameResizeDirectionsOutward = 1 << 1,
     NSCursorFrameResizeDirectionsAll = NSCursorFrameResizeDirectionsInward | NSCursorFrameResizeDirectionsOutward,
+};
+
+// macOS 15: the directions a column or a row can be resized in.
+typedef NS_OPTIONS(NSUInteger, NSHorizontalDirections) {
+    NSHorizontalDirectionsLeft = 1 << 0,
+    NSHorizontalDirectionsRight = 1 << 1,
+    NSHorizontalDirectionsAll = NSHorizontalDirectionsLeft | NSHorizontalDirectionsRight,
+};
+
+typedef NS_OPTIONS(NSUInteger, NSVerticalDirections) {
+    NSVerticalDirectionsUp = 1 << 0,
+    NSVerticalDirectionsDown = 1 << 1,
+    NSVerticalDirectionsAll = NSVerticalDirectionsUp | NSVerticalDirectionsDown,
 };
 
 @interface NSCursor : NSObject <NSCoding> {
@@ -78,6 +88,13 @@ typedef NS_OPTIONS(NSUInteger, NSCursorFrameResizeDirections) {
 @property(class, readonly, retain, nonnull) NSCursor *resizeRightCursor;
 @property(class, readonly, retain, nonnull) NSCursor *resizeUpCursor;
 @property(class, readonly, retain, nonnull) NSCursor *resizeUpDownCursor;
+
+@property(class, readonly, retain, nonnull) NSCursor *columnResizeCursor;
+@property(class, readonly, retain, nonnull) NSCursor *rowResizeCursor;
+
+// nil without a direction
++ (nullable NSCursor *) columnResizeCursorInDirections: (NSHorizontalDirections) directions;
++ (nullable NSCursor *) rowResizeCursorInDirections: (NSVerticalDirections) directions;
 
 // The cursor for resizing a frame from an edge or corner; directions must not be empty.
 + (NSCursor *) frameResizeCursorFromPosition: (NSCursorFrameResizePosition) position

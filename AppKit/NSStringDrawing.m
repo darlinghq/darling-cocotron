@@ -36,13 +36,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @property BOOL wrapsForTruncationMode;
 @property NSInteger numberOfLineFragments;
 @property BOOL hasTruncatedRanges;
+@property BOOL wantsBaselineOffset;
+@property CGFloat firstBaselineOffset;
+@property CGFloat baselineOffset;
 @end
 
 // The drawing and measuring entry points all funnel into the helpers below.
-// Without NSStringDrawingUsesLineFragmentOrigin the text is a single
-// unwrapped line whose baseline sits at the rect origin; with it the rect
+// drawInRect: draws with the line fragment origin, and nothing into a rect that
+// has no width or height.
+// Without NSStringDrawingUsesLineFragmentOrigin only the first line of the text
+// counts, unwrapped and with its baseline at the rect origin; with it the rect
 // origin is the top-left of the first line fragment and the text wraps to the
-// rect width.
+// rect width. Lines start at the top of the rect in flipped and unflipped
+// contexts. Text too large for a rect that has both a width and a height is
+// clipped to it.
 //
 // The line break mode of the paragraph style of the first character decides how a
 // line that is too wide ends: the word and character wrapping modes wrap it,
@@ -68,18 +75,6 @@ static NSSize limitedSize(NSSize size) {
     if (size.height <= 0)
         size.height = NSStringDrawerLargeDimension;
     return size;
-}
-
-static NSFont *firstFont(NSAttributedString *text) {
-    NSFont *font = nil;
-    if ([text length] > 0)
-        font = [text attribute: NSFontAttributeName atIndex: 0 effectiveRange: NULL];
-    return font != nil ? font : [NSFont systemFontOfSize: 12];
-}
-
-// Distance from the baseline to the bottom of the line fragment.
-static CGFloat lineDescent(NSAttributedString *text) {
-    return ceil(-[firstFont(text) descender]);
 }
 
 static BOOL isTruncatingMode(NSLineBreakMode mode) {
@@ -134,6 +129,14 @@ static NSUInteger paragraphEnd(NSString *string, NSUInteger index, NSUInteger *c
     }
     *contentsEnd = length;
     return length;
+}
+
+// The text before its first line break.
+static NSAttributedString *firstLine(NSAttributedString *text) {
+    static const unichar breaks[] = {'\n', '\f', '\r', 0x85, 0x2028, 0x2029};
+    NSString *characters = [NSString stringWithCharacters: breaks length: sizeof(breaks) / sizeof(breaks[0])];
+    NSUInteger end = [[text string] rangeOfCharacterFromSet: [NSCharacterSet characterSetWithCharactersInString: characters]].location;
+    return end == NSNotFound ? text : [text attributedSubstringFromRange: NSMakeRange(0, end)];
 }
 
 // Each paragraph that is wider than the width becomes one line ending in an ellipsis.
@@ -195,6 +198,11 @@ static NSAttributedString *endedAtLine(NSAttributedString *text, NSRange line, C
 
 // Bounds of the ink of a single line, with the baseline at y == 0, y up.
 static NSRect inkBounds(NSAttributedString *text) {
+    // the glyphs of the text system, which draws this string: one per character
+    NSMutableAttributedString *plain = [[text mutableCopy] autorelease];
+    [plain addAttribute: @"KTDefaultFeaturesDisabled" value: [NSNumber numberWithBool: YES]
+                  range: NSMakeRange(0, [plain length])];
+    text = plain;
     CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) text);
     NSRect bounds = NSZeroRect;
     BOOL any = NO;
@@ -231,6 +239,8 @@ typedef struct {
     NSSize size;
     NSUInteger lines;
     BOOL truncated;
+    // Distances from the top of the text to the baselines of its first and last line.
+    CGFloat firstBaseline, lastBaseline;
 } TextLayout;
 
 // Lays the text out in the size with the line limit and truncation described at the top. *drawn
@@ -242,10 +252,11 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
     NSLineBreakMode mode = lineBreakModeOf(text);
     BOOL truncatingMode = isTruncatingMode(mode);
     NSSize limit = limitedSize(size);
-    TextLayout layout = {NSZeroSize, 0, NO};
+    TextLayout layout = {NSZeroSize, 0, NO, 0, 0};
 
     if ((options & NSStringDrawingUsesLineFragmentOrigin) == 0) {
         // One line that is cut off at the width, or ends in an ellipsis there.
+        text = firstLine(text);
         if (truncatingMode)
             text = ellipsizedParagraphs(text, size.width, mode, &layout.truncated);
         *drawn = text;
@@ -255,7 +266,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                 maximumNumberOfLines: 0
                                        lastLineRange: NULL
                                        hasHiddenText: NULL
-                                       numberOfLines: &lines];
+                                       numberOfLines: &lines
+                                       firstBaseline: &layout.firstBaseline
+                                        lastBaseline: &layout.lastBaseline];
         layout.lines = lines;
         return layout;
     }
@@ -274,7 +287,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                 maximumNumberOfLines: 0
                                        lastLineRange: NULL
                                        hasHiddenText: NULL
-                                       numberOfLines: &lines];
+                                       numberOfLines: &lines
+                                       firstBaseline: &layout.firstBaseline
+                                        lastBaseline: &layout.lastBaseline];
     } else {
         // The truncating modes wrap here, and only the last line is truncated below. A context that
         // wraps for truncation makes the lines of the clipping mode wrap as well.
@@ -287,7 +302,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                 maximumNumberOfLines: maximumLines
                                        lastLineRange: &last
                                        hasHiddenText: &hidden
-                                       numberOfLines: &lines];
+                                       numberOfLines: &lines
+                                       firstBaseline: &layout.firstBaseline
+                                        lastBaseline: &layout.lastBaseline];
         if (hidden && (truncatingMode || (options & NSStringDrawingTruncatesLastVisibleLine) != 0)) {
             string = endedAtLine(string, last, limit.width, truncatingMode ? mode : NSLineBreakByTruncatingTail);
             layout.size = [drawer sizeOfAttributedString: string
@@ -295,7 +312,9 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
                                     maximumNumberOfLines: maximumLines
                                            lastLineRange: NULL
                                            hasHiddenText: NULL
-                                           numberOfLines: &lines];
+                                           numberOfLines: &lines
+                                           firstBaseline: &layout.firstBaseline
+                                            lastBaseline: &layout.lastBaseline];
             layout.truncated = YES;
         }
         *drawn = string;
@@ -311,6 +330,7 @@ static TextLayout layoutText(NSAttributedString *text, NSSize size, NSStringDraw
 static NSRect boundsOf(NSAttributedString *text, NSSize size, NSStringDrawingOptions options,
                        NSStringDrawingContext *context, NSAttributedString **drawn, TextLayout *result) {
     BOOL lineFragmentOrigin = (options & NSStringDrawingUsesLineFragmentOrigin) != 0;
+    BOOL empty = [text length] == 0;
     NSAttributedString *laidOut = text;
     TextLayout layout = layoutText(text, size, options, context, &laidOut);
     text = laidOut;
@@ -320,14 +340,17 @@ static NSRect boundsOf(NSAttributedString *text, NSSize size, NSStringDrawingOpt
         *result = layout;
 
     NSSize used = layout.size;
-    if (!lineFragmentOrigin)
+    // A text that starts with a line break has nothing before it; an empty one is as high as a line of the default font, as on macOS 26.
+    if (!lineFragmentOrigin && (empty || [text length] > 0))
         used = sizeOf(text, NSZeroSize);
     NSRect bounds;
-    if (lineFragmentOrigin) {
+    if (empty && !lineFragmentOrigin) {
+        bounds = NSMakeRect(0, -ceil(-[[NSFont systemFontOfSize: 12] descender]), 0, used.height);
+    } else if (lineFragmentOrigin) {
         bounds = NSMakeRect(0, 0, used.width, used.height);
     } else {
         CGFloat width = size.width > 0 ? MIN(used.width, size.width) : used.width;
-        bounds = NSMakeRect(0, -lineDescent(text), width, used.height);
+        bounds = NSMakeRect(0, layout.firstBaseline - used.height, width, used.height);
     }
 
     if ((options & NSStringDrawingUsesDeviceMetrics) != 0 && [text length] > 0) {
@@ -349,6 +372,9 @@ static void report(NSStringDrawingContext *context, NSRect bounds, TextLayout la
     [context setTotalBounds: bounds];
     [context setNumberOfLineFragments: (NSInteger) layout.lines];
     [context setHasTruncatedRanges: layout.truncated];
+    BOOL baselines = [context wantsBaselineOffset];
+    [context setFirstBaselineOffset: baselines ? layout.firstBaseline : 0];
+    [context setBaselineOffset: baselines ? layout.lastBaseline : 0];
 }
 
 static NSRect boundingRect(NSAttributedString *text, NSSize size, NSStringDrawingOptions options,
@@ -374,24 +400,33 @@ static void drawInRect(NSAttributedString *text, NSRect rect, NSStringDrawingOpt
     if ((options & NSStringDrawingUsesLineFragmentOrigin) != 0) {
         NSSize limit = limitedSize(rect.size);
         NSSize used = layout.size;
-        NSPoint point = flipped ? rect.origin : NSMakePoint(rect.origin.x, NSMaxY(rect) - used.height);
         // A container as tall as the kept lines, so no clipped extra line is drawn.
+        NSSize container = NSMakeSize(limit.width, used.height);
+        // Unflipped, the first line is at the top of the rect. A rect without a height has the text end at its origin.
+        // The layout can be higher than the kept lines, by the spacing after them.
+        NSPoint point = rect.origin;
+        if (!flipped)
+            point.y = (rect.size.height > 0 ? NSMaxY(rect) : rect.origin.y + used.height) -
+                      [drawer sizeOfAttributedString: drawn inSize: container].height;
         CGContextRef port = NSCurrentGraphicsPort();
         CGContextSaveGState(port);
-        // Clipped lines are cut off at the sides of the rect; the height is the kept lines'.
-        if (lineBreakModeOf(drawn) == NSLineBreakByClipping && rect.size.width > 0)
+        // Text that fits is not clipped, so that antialiasing and glyphs reaching out of
+        // their line are kept at the edges of a rect of just its size.
+        if (rect.size.width > 0 && rect.size.height > 0 &&
+            (used.width > rect.size.width || used.height > rect.size.height))
+            CGContextClipToRect(port, NSRectToCGRect(rect));
+        else if (rect.size.width > 0 && lineBreakModeOf(drawn) == NSLineBreakByClipping)
             CGContextClipToRect(port, CGRectMake(rect.origin.x, rect.origin.y - NSStringDrawerLargeDimension,
                                                  rect.size.width, 3 * NSStringDrawerLargeDimension));
-        [drawer drawAttributedString: drawn atPoint: point inSize: NSMakeSize(limit.width, used.height)];
+        [drawer drawAttributedString: drawn atPoint: point inSize: container];
         CGContextRestoreGState(port);
         return;
     }
 
     // Single line with its baseline on the rect origin, clipped to the width.
     NSSize used = sizeOf(drawn, NSZeroSize);
-    CGFloat descent = lineDescent(drawn);
     NSPoint point = rect.origin;
-    point.y = flipped ? rect.origin.y - (used.height - descent) : rect.origin.y - descent;
+    point.y += flipped ? -layout.firstBaseline : layout.firstBaseline - used.height;
 
     CGContextRef port = NSCurrentGraphicsPort();
     CGContextSaveGState(port);
@@ -402,9 +437,28 @@ static void drawInRect(NSAttributedString *text, NSRect rect, NSStringDrawingOpt
     CGContextRestoreGState(port);
 }
 
+// drawInRect:, which draws nothing into a rect without a width or a height.
+static void drawWithin(NSAttributedString *text, NSRect rect) {
+    if (rect.size.width > 0 && rect.size.height > 0)
+        drawInRect(text, rect, NSStringDrawingUsesLineFragmentOrigin, nil);
+}
+
 static NSAttributedString *attributedString(NSString *string, NSDictionary *attributes) {
     return [[[NSAttributedString alloc] initWithString: string
                                             attributes: attributes] autorelease];
+}
+
+// An empty string has no characters to carry the attributes. It has no width, and the height and descender of a line
+// with them, as on macOS 26 (black-box). Test: tests/appkit-string-drawing-baselines.m
+static NSRect boundingRectOfString(NSString *string, NSDictionary *attributes, NSSize size,
+                                   NSStringDrawingOptions options, NSStringDrawingContext *context) {
+    BOOL empty = [string length] == 0;
+    TextLayout layout;
+    NSRect bounds = boundsOf(attributedString(empty ? @" " : string, attributes), size, options, context, NULL, &layout);
+    if (empty)
+        bounds.size.width = 0;
+    report(context, bounds, layout);
+    return bounds;
 }
 
 @implementation NSString (NSStringDrawing)
@@ -419,16 +473,14 @@ static NSAttributedString *attributedString(NSString *string, NSDictionary *attr
 }
 
 - (void) drawInRect: (NSRect) rect withAttributes: (NSDictionary *) attributes {
-    [[NSStringDrawer sharedStringDrawer] drawString: self
-                                     withAttributes: attributes
-                                             inRect: rect];
+    drawWithin(attributedString(self, attributes), rect);
 }
 
 - (NSSize) sizeWithAttributes: (NSDictionary *) attributes {
-    NSRect rect = [self boundingRectWithSize: NSZeroSize
-                                     options: 0
-                                  attributes: attributes];
-    return rect.size;
+    NSSize size = sizeOf(attributedString([self length] > 0 ? self : @" ", attributes), NSZeroSize);
+    if ([self length] == 0)
+        size.width = 0;
+    return size;
 }
 
 - (NSRect) boundingRectWithSize: (NSSize) size
@@ -436,7 +488,7 @@ static NSAttributedString *attributedString(NSString *string, NSDictionary *attr
                      attributes: (NSDictionary *) attributes
                         context: (NSStringDrawingContext *) context
 {
-    return boundingRect(attributedString(self, attributes), size, options, context);
+    return boundingRectOfString(self, attributes, size, options, context);
 }
 
 - (NSRect) boundingRectWithSize: (NSSize) size
@@ -472,8 +524,7 @@ static NSAttributedString *attributedString(NSString *string, NSDictionary *attr
 }
 
 - (void) drawInRect: (NSRect) rect {
-    [[NSStringDrawer sharedStringDrawer] drawAttributedString: self
-                                                       inRect: rect];
+    drawWithin(self, rect);
 }
 
 - (void) drawWithRect: (NSRect) rect

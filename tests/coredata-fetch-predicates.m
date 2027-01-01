@@ -211,6 +211,31 @@ static void exercise(void) {
     got = run(@"Author", @"born", @"name", nil, 4, 0);
     CHECK([got isEqualToString:@"Dave,Émile"]);
 
+    // Unsaved objects are matched in memory, also over SQLite: their nil title is not 'Red'. Saved book 500 is as before.
+    NSFetchRequest *grey = [NSFetchRequest fetchRequestWithEntityName:@"Book"];
+    grey.predicate = [NSPredicate predicateWithFormat:@"pages == 400"];
+    [[[gContext executeFetchRequest:grey error:NULL] firstObject] setValue:nil forKey:@"title"];
+    make(gContext, @"Book", @{@"pages": @600});
+    NSManagedObjectContext *saving = gContext;
+    NSManagedObjectContext *child = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+    child.parentContext = saving;
+    for (NSManagedObjectContext *context in @[saving, child]) {
+        gContext = context;
+        BOOK(@"title != 'Red'", SQL_OR_MEM(@"200,300,400,600", @"200,300,400,500,600"));
+        BOOK(@"NOT (title == 'Red')", SQL_OR_MEM(@"200,300,400,600", @"200,300,400,500,600"));
+    }
+    gContext = saving;
+    [gContext rollback];
+
+    NSManagedObjectContext *queued = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
+    queued.persistentStoreCoordinator = saving.persistentStoreCoordinator;
+    [queued performBlockAndWait:^{ make(queued, @"Book", @{@"pages": @600}); }];
+    child = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+    child.parentContext = queued;
+    gContext = child;
+    BOOK(@"title != 'Red'", SQL_OR_MEM(@"200,300,400,600", @"200,300,400,500,600"));
+    gContext = saving;
+
     // Pending changes take part in the result.
     make(gContext, @"Author", @{@"name": @"Zed", @"born": @1955});
     AUTH(@"born > 1952 AND born < 1958", @"Zed");

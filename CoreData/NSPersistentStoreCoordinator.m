@@ -21,6 +21,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSManagedObjectID-Private.h"
 #import "NSXMLPersistentStore.h"
 #import "NSSQLitePersistentStore.h"
+#import "NSManagedObjectContext-Private.h"
+#import <CoreData/NSFetchRequest.h>
+#import <CoreData/NSCoreDataAdditions.h>
+#import <CoreData/NSManagedObjectContext.h>
+#import <Foundation/NSException.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/CoreDataErrors.h>
 #import <CoreData/NSManagedObjectModel.h>
@@ -67,6 +72,16 @@ NSString *const NSPersistentStoreTimeoutOption = @"NSPersistentStoreTimeoutOptio
 NSString *const NSStoreModelVersionHashesKey = @"NSStoreModelVersionHashes";
 NSString *const NSStoreModelVersionIdentifiersKey = @"NSStoreModelVersionIdentifiers";
 NSString *const NSPersistentStoreConnectionPoolMaxSizeKey = @"NSPersistentStoreConnectionPoolMaxSize";
+
+@interface NSPersistentStore (DarlingDetach)
+- (void) _detachFromCoordinator;
+@end
+
+static BOOL coordinatorError(NSError **error, NSInteger code) {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: nil];
+    return NO;
+}
 
 @implementation NSPersistentStoreCoordinator
 
@@ -138,6 +153,25 @@ static char CoordinatorQueueKey;
         _name = copied;
     }
     [old release];
+}
+
+// QUIRK: the request's entity is not looked up by name here: a fetch request made from a name raises
+// NSObjectInaccessibleException, an asynchronous fetch NSInvalidArgumentException, and a fetch gives a plain array.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/coredata-execute-request.m
+- (id) executeRequest: (NSPersistentStoreRequest *) request
+          withContext: (NSManagedObjectContext *) context
+                error: (NSError **) error
+{
+    if ([request isKindOfClass: [NSFetchRequest class]]) {
+        [(NSFetchRequest *) request entity];
+        return [context executeFetchRequest: (NSFetchRequest *) request error: error];
+    }
+#if __BLOCKS__ // the ppc slice has no asynchronous fetches
+    if ([request isKindOfClass: [NSAsynchronousFetchRequest class]])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"a persistent store coordinator takes no asynchronous fetch request"];
+#endif
+    return [context _executeRequest: request error: error];
 }
 
 - (NSManagedObjectModel *) managedObjectModel {
@@ -214,6 +248,12 @@ static char CoordinatorQueueKey;
 - (BOOL) removePersistentStore: (NSPersistentStore *) store
                          error: (NSError **) error
 {
+    // A store of another coordinator, or one already removed, is left alone.
+    @synchronized (self) {
+        if ([_stores indexOfObjectIdenticalTo: store] == NSNotFound)
+            return coordinatorError(error, NSCoreDataError);
+    }
+
     NSArray *remove = [NSArray arrayWithObject: store];
     NSDictionary *userInfo =
             [NSDictionary dictionaryWithObject: remove
@@ -228,6 +268,7 @@ static char CoordinatorQueueKey;
                         userInfo: userInfo];
 
     @synchronized (self) {
+        [store _detachFromCoordinator];
         [_stores removeObjectIdenticalTo: store];
     }
 
@@ -242,12 +283,6 @@ static char CoordinatorQueueKey;
 {
     NSUnimplementedMethod();
     return nil;
-}
-
-static BOOL coordinatorError(NSError **error, NSInteger code) {
-    if (error != NULL)
-        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: code userInfo: nil];
-    return NO;
 }
 
 static BOOL replaceFileStore(NSURL *destinationURL, NSURL *sourceURL, NSError **error) {
@@ -394,10 +429,14 @@ static BOOL replaceFileStore(NSURL *destinationURL, NSURL *sourceURL, NSError **
     if (attached != nil) {
         if (![[attached type] isEqual: storeType])
             return coordinatorError(error, NSPersistentStoreTypeMismatchError);
+        // QUIRK: a store that was attached at the replaced URL is no longer one of the coordinator's afterwards; the
+        // program adds it again. Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3.
+        // Test: coredata-replace-store.m.
         if ([attached isKindOfClass: [NSSQLitePersistentStore class]])
             return [(NSSQLitePersistentStore *)attached _replaceDatabaseFromURL: sourceURL
                                                                  sourceOptions: sourceOptions
-                                                                         error: error];
+                                                                         error: error] &&
+                    [self removePersistentStore: attached error: error];
         return coordinatorError(error, NSPersistentStoreOperationError);
     }
 

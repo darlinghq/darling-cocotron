@@ -6,10 +6,10 @@
 #import <AppKit/NSAccessibilityConstants.h>
 #import <AppKit/NSAccessibilityProtocols.h>
 
-// Private: AppKit exports it but it is not in the public documentation. The declaration (element in, nullable
-// array of action names out) is from the open-source OpenSwiftUI shim for AppKit's private API. A call prints its
-// name and aborts.
+// Private: the names of an element's actions and attributes, and whether it is an element for accessibility.
 APPKIT_EXPORT NSArray *NSAccessibilityEntryPointActionNames(id element);
+APPKIT_EXPORT NSArray *NSAccessibilityEntryPointAttributeNames(id element);
+APPKIT_EXPORT BOOL NSAccessibilityEntryPointIsAccessibilityElement(id element);
 
 // Private: AppKit SPI entry points absent from public macOS SDK headers; signatures inferred from the
 // corresponding NSObject (NSAccessibility) methods.
@@ -61,6 +61,8 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalC
 - (BOOL) accessibilityIsIgnored;
 // The element of the application that has the keyboard focus for accessibility, NSApplication's answer to it.
 - accessibilityFocusedUIElement;
+// The deepest element at a point of the screen. The one that is asked contains the point.
+- accessibilityHitTest: (NSPoint) point;
 @end
 
 // There is no accessibility server: overrides aren't kept.

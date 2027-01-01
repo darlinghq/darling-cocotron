@@ -26,6 +26,14 @@
     return self;
 }
 
+- initInside: (CATransactionGroup *) outer {
+    if (outer == nil)
+        return [self initImplicit: NO];
+    _values = [outer->_values mutableCopy];
+    _inheritsCompletionBlock = YES;
+    return self;
+}
+
 - (BOOL) isImplicit {
     return _implicit;
 }
@@ -43,10 +51,18 @@
 }
 
 - (void) setValue: value forKey: (NSString *) key {
+    if ([key isEqualToString: kCATransactionCompletionBlock])
+        _inheritsCompletionBlock = NO;
     if (value == nil)
         [_values removeObjectForKey: key];
     else
         [_values setObject: value forKey: key];
+}
+
+- ownCompletionBlock {
+    return _inheritsCompletionBlock
+            ? nil
+            : [_values objectForKey: kCATransactionCompletionBlock];
 }
 
 @end

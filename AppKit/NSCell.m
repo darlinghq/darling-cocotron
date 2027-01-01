@@ -36,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+#import "NSAccessibilityServer.h"
 #import "NSCellUndoManager.h"
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSTextView+Placeholder.h>
@@ -345,7 +346,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         [self setFormatter: [keyed decodeObjectForKey: @"NSFormatter"]];
 
         if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+            NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
     } else {
         NSInteger version = [coder versionForClassName: @"NSCell"];
         if (version < 55)
@@ -397,7 +398,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         [self setRepresentedObject: o3];
 
         if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+            NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
     }
     return self;
 }
@@ -434,7 +435,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 - initTextCell: (NSString *) string {
     NS_EXTRA(NSCell, self)->_focusRingType = [[self class] defaultFocusRingType];
     NS_EXTRA(NSCell, self)->_state = NSControlStateValueOff;
-    NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: 0] retain];
+    NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: 0] retain];
     NS_EXTRA(NSCell, self)->_objectValue = [string copy];
     NS_EXTRA(NSCell, self)->_image = nil;
     NS_EXTRA(NSCell, self)->_cellType = NSTextCellType;
@@ -448,6 +449,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
     NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
     NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
     NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
+    NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionNatural;
     return self;
 }
 
@@ -470,6 +472,7 @@ static void initImageCellState(NSCell *self, NSImage *image) {
     NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
     NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
     NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
+    NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionNatural;
 }
 
 - initImageCell: (NSImage *) image {
@@ -803,6 +806,7 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 
         [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
         [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+        [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
         return [[[NSAttributedString alloc] initWithString: [self stringValue]
@@ -1164,6 +1168,8 @@ static BOOL bindingValueIsTrue(id value) {
 }
 
 - (void) setObjectValue: (id<NSCopying>) value {
+    BOOL tell = _NSAccessibilityValueIsObserved() && ![(id) value isEqual: NS_EXTRA(NSCell, self)->_objectValue];
+
     value = [value copyWithZone: NULL];
 
     [[self controlView] willChangeValueForKey: @"objectValue"];
@@ -1178,6 +1184,8 @@ static BOOL bindingValueIsTrue(id value) {
     } else {
         [[self controlView] setNeedsDisplay: YES];
     }
+    if (tell)
+        _NSAccessibilityCellValueChanged(self);
 }
 
 - (void) setStringValue: (NSString *) value {

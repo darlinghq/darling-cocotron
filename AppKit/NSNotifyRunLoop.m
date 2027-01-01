@@ -19,7 +19,6 @@
 
 #import "NSNotifyRunLoop.h"
 
-#if !__BLOCKS__
 #include <notify.h>
 #include <pthread.h>
 #include <stdlib.h>
@@ -107,4 +106,3 @@ void _NSCancelNotifyObservation(int token) {
     pthread_mutex_unlock(&observationsLock);
     notify_cancel(token);
 }
-#endif

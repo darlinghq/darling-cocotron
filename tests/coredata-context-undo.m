@@ -77,7 +77,18 @@ int main(int argc, char **argv) {
         [undoManager endUndoGrouping];
         CHECK([undoManager canUndo]);
         CHECK([[context updatedObjects] containsObject:note] && [context hasChanges]);
+        [context processPendingChanges];
+        __block BOOL reported = NO;
+        id token = [[NSNotificationCenter defaultCenter]
+            addObserverForName:NSManagedObjectContextObjectsDidChangeNotification object:context queue:nil
+            usingBlock:^(NSNotification *change) {
+                if ([change.userInfo[NSUpdatedObjectsKey] containsObject:note]) reported = YES;
+            }];
         [context undo];
+        [context processPendingChanges];
+        [[NSNotificationCenter defaultCenter] removeObserver:token];
+        /* the undone object is reported as updated, though it equals its saved state again */
+        CHECK(reported);
         CHECK([[note valueForKey:@"text"] isEqual:@"a"]);
         CHECK(![undoManager canUndo] && [undoManager canRedo]);
         CHECK(![[context updatedObjects] containsObject:note]);

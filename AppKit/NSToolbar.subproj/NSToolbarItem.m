@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarItemView.h>
 #import <AppKit/NSToolbarView.h>
+#import "../NSImage+TemplateDrawing.h"
 #import <Foundation/NSSet.h>
 
 const NSToolbarItemIdentifier NSToolbarCustomizeToolbarItemIdentifier =
@@ -672,6 +673,16 @@ static NSView *copyToolbarItemView(NSView *view) {
     }
 }
 
+// The room the label needs: as wide as the widest of the label and the possible labels.
+- (NSSize) _labelSizeForSizeMode: (NSToolbarSizeMode) sizeMode {
+    NSDictionary *attributes = [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode: sizeMode];
+    NSSize size = [NS_EXTRA(NSToolbarItem, self)->_label sizeWithAttributes: attributes];
+
+    for (NSString *label in NS_EXTRA(NSToolbarItem, self)->_possibleLabels)
+        size.width = MAX(size.width, [label sizeWithAttributes: attributes].width);
+    return size;
+}
+
 - (NSSize) _labelSize {
     switch ([NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode]) {
     case NSToolbarDisplayModeIconOnly:
@@ -681,10 +692,16 @@ static NSView *copyToolbarItemView(NSView *view) {
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-        return [NS_EXTRA(NSToolbarItem, self)->_label
-                sizeWithAttributes: [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode:
-                                                      [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]]];
+        return [self _labelSizeForSizeMode: [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]];
     }
+}
+
+// The item keeps the height a label would need, so a later label fits; until then its content is centred in it.
+- (BOOL) _hasNoLabelToShow {
+    NSToolbarDisplayMode mode = [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode];
+
+    return mode != NSToolbarDisplayModeIconOnly && mode != NSToolbarDisplayModeLabelOnly &&
+           [self _labelSize].width == 0;
 }
 
 - (NSSize) sizeForSizeMode: (NSToolbarSizeMode) sizeMode
@@ -715,9 +732,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     if (maxSize.height > 0 && result.height > maxSize.height)
         result.height = maxSize.height;
 
-    NSSize labelSize = [NS_EXTRA(NSToolbarItem, self)->_label
-            sizeWithAttributes: [NS_EXTRA(NSToolbarItem, self)->_toolbar
-                                        _labelAttributesForSizeMode: sizeMode]];
+    NSSize labelSize = [self _labelSizeForSizeMode: sizeMode];
     labelSize.width += 8; // label margins
 
     CGFloat labelHeight = labelSize.height > 0 ? labelSize.height + 4 : 0;
@@ -832,24 +847,26 @@ static NSView *copyToolbarItemView(NSView *view) {
                 imageRect.size = _NSToolbarIconSizeRegular;
 
             imageRect.origin.y = bounds.origin.y + labelHeight;
+            if ([self _hasNoLabelToShow])
+                imageRect.origin.y = bounds.origin.y + floor((bounds.size.height - imageRect.size.height) / 2);
             imageRect.origin.x =
                     bounds.origin.x +
                     floor((bounds.size.width - imageRect.size.width) / 2);
-            CGContextRef ctx = NULL;
-            if ([self isEnabled] == NO) {
-                ctx = [[NSGraphicsContext currentContext] graphicsPort];
-                CGContextClipToRect(ctx, imageRect);
-                CGContextBeginTransparencyLayer(ctx, NULL);
+            CGFloat fraction = highlighted ? 0.5 : 1.0;
+            if ([image isTemplate]) {
+                // A template has no colour of its own, so it takes the colour of the label.
+                NSColor *color = [self isEnabled] ? [NSColor controlTextColor]
+                                                  : [NSColor disabledControlTextColor];
+                [image _drawTemplateInRect: imageRect color: color fraction: fraction];
+            } else {
+                // Measured on macOS 26.1: a disabled image is lighter than an enabled one. 0.75 is our estimate.
+                if ([self isEnabled] == NO)
+                    fraction *= 0.75;
+                [image drawInRect: imageRect
+                         fromRect: NSZeroRect
+                        operation: NSCompositeSourceOver
+                         fraction: fraction];
             }
-            [image drawInRect: imageRect
-                     fromRect: NSZeroRect
-                    operation: NSCompositeSourceOver
-                     fraction: highlighted ? 0.5 : 1.0];
-            if ([self isEnabled] == NO) {
-                [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.33] set];
-                NSRectFillUsingOperation(imageRect, NSCompositeSourceAtop);
-            }
-            CGContextEndTransparencyLayer(ctx);
         }
     }
 }
@@ -939,14 +956,28 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (NSSet<NSString *> *) possibleLabels {
-    NSSet *labels = NS_EXTRA(NSToolbarItem, self)->_possibleLabels;
-    return labels != nil ? labels : [NSSet set];
+    return [NSSet setWithArray: [self _allPossibleLabelsToFit]];
 }
 
 - (void) setPossibleLabels: (NSSet<NSString *> *) labels {
+    [self _setAllPossibleLabelsToFit: [labels allObjects]];
+}
+
+// QUIRK: the private array form of possibleLabels: each setter replaces what the other set, it is empty
+// by default, and the item is wide enough for the widest of them. Tier 2 (black-box), macOS 26.
+// Test: tests/appkit-private-messages.m
+- (NSArray *) _allPossibleLabelsToFit {
+    NSArray *labels = NS_EXTRA(NSToolbarItem, self)->_possibleLabels;
+    return labels != nil ? labels : [NSArray array];
+}
+
+- (void) _setAllPossibleLabelsToFit: (NSArray *) labels {
     labels = [labels copy];
     [NS_EXTRA(NSToolbarItem, self)->_possibleLabels release];
     NS_EXTRA(NSToolbarItem, self)->_possibleLabels = labels;
+    if (!NS_EXTRA(NSToolbarItem, self)->_hidden &&
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeIconOnly)
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
 }
 
 - (NSColor *) backgroundTintColor {

@@ -29,10 +29,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSWindow.h>
 #import "NSViewLayoutInternal.h"
+#import "../NSWindowFullSizeContent.h"
 
 @interface NSToolbarItem (private)
 - (void) drawInRect: (NSRect) bounds highlighted: (BOOL) highlighted;
 - (NSSize) _labelSize;
+- (BOOL) _hasNoLabelToShow;
 - (BOOL) _sizeFollowsView;
 - (NSSize) _viewSize;
 - (NSView *) _contentView;
@@ -97,8 +99,8 @@ static NSString *const NSToolbarItemViewSubviewConstraintIdentifier = @"NSToolba
     CGFloat labelHeight = [_toolbarItem _labelSize].height;
 
     // The label is drawn at the bottom, 4 points below the view (see -[NSToolbarItem drawInRect:]);
-    // without a label (icon-only mode) the view has the whole height.
-    if (labelHeight > 0) {
+    // without a label (none to show, or icon-only mode) the view has the whole height.
+    if (labelHeight > 0 && ![_toolbarItem _hasNoLabelToShow]) {
         rect.size.height -= labelHeight + 4;
         rect.origin.y += labelHeight + 4;
     }
@@ -147,7 +149,11 @@ static NSSize followViewSize(NSToolbarItem *item, NSRect availableRect) {
                                                         minSize.width, maxSize.width, NSWidth(availableRect));
         }
         if (mask & NSViewHeightSizable) {
-            viewRect.size.height = clampToolbarDimension(NSHeight(availableRect),
+            CGFloat height = NSHeight(availableRect);
+            // The unused label room centres the view; it does not stretch it.
+            if ([_toolbarItem _hasNoLabelToShow] && [_toolbarItem _labelSize].height > 0)
+                height -= [_toolbarItem _labelSize].height + 4;
+            viewRect.size.height = clampToolbarDimension(height,
                                                          minSize.height, maxSize.height, NSHeight(availableRect));
         }
     }
@@ -385,7 +391,17 @@ const CGFloat kEdgeThickness = 2.f;
     [_toolbarItem drawInRect: [self bounds] highlighted: _isHighlighted];
 }
 
+- (NSToolbarItem *) toolbarItem {
+    return _toolbarItem;
+}
+
 - (void) mouseDown: (NSEvent *) event {
+    // A space over a full-size content view is an empty part of the title bar.
+    if ([[self window] _hasFullSizeContentView] && [_toolbarItem view] == nil && [_toolbarItem action] == NULL &&
+        [_toolbarItem image] == nil && ![[_toolbarItem toolbar] customizationPaletteIsRunning]) {
+        [super mouseDown: event];
+        return;
+    }
     if (![_toolbarItem isEnabled])
         return;
 

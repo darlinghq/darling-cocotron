@@ -1,5 +1,6 @@
 #import <CoreText/CTFontDescriptor.h>
 #import <CoreText/CTFont.h>
+#import <CoreText/CTFontManager.h>
 #import "KTFontDescriptor.h"
 #import "CTFontSPI.h"
 #import <Foundation/Foundation.h>
@@ -33,6 +34,8 @@ const CFStringRef kCTFontPriorityAttribute = CFSTR("NSCTFontPriorityAttribute");
 const CFStringRef kCTFontDownloadableAttribute = CFSTR("NSCTFontDownloadableAttribute");
 const CFStringRef kCTFontDownloadedAttribute = CFSTR("NSCTFontDownloadedAttribute");
 const CFStringRef kCTFontDescriptorLanguageAttribute = CFSTR("CTFontDescriptorLanguageAttribute");
+// Not documented. Value printed on macOS 26.7.3. Without effect: Darling downloads no fonts.
+const CFStringRef kCTFontAllowCellularDownloadAttribute = CFSTR("CTFontAllowCellularDownloadAttribute");
 __attribute__((visibility("hidden")))
 const CFStringRef KTFontSystemUIAttribute = CFSTR("KTFontSystemUIAttribute");
 __attribute__((visibility("hidden")))
@@ -279,6 +282,8 @@ static id installedFaceAttribute(KTFontDescriptor *descriptor, CFStringRef attri
         faceKey = "style";
     else if (CFEqual(attribute, kCTFontURLAttribute))
         faceKey = "path";
+    else if (CFEqual(attribute, kCTFontTraitsAttribute))
+        faceKey = "weight";
     if (faceKey == NULL || [descriptor fontData] != nil)
         return nil;
 
@@ -287,13 +292,23 @@ static id installedFaceAttribute(KTFontDescriptor *descriptor, CFStringRef attri
         name = stringAttribute([descriptor attributes], kCTFontPostScriptNameAttribute);
     if (name == nil)
         return nil;
-    NSArray *faces = O2FontCopyInstalledFaces(nil, name, nil, nil);
+    // A system font is described by the face that draws it.
+    NSArray *faces = O2FontCopyInstalledFaces(nil, O2FontFaceNameForSystemName(name), nil, nil);
     id value = nil;
     if ([faces count] > 0)
         value = [[faces objectAtIndex: 0] objectForKey: [NSString stringWithUTF8String: faceKey]];
-    [faces release];
     if (value != nil && strcmp(faceKey, "path") == 0)
-        value = [NSURL fileURLWithPath: value];
+        value = [NSURL fileURLWithPath: value isDirectory: NO];
+    if (value != nil && strcmp(faceKey, "weight") == 0) {
+        NSDictionary *face = [faces objectAtIndex: 0];
+        value = [NSDictionary dictionaryWithObjectsAndKeys:
+                [face objectForKey: @"symbolicTraits"], (NSString *) kCTFontSymbolicTrait,
+                value, (NSString *) kCTFontWeightTrait,
+                [face objectForKey: @"width"], (NSString *) kCTFontWidthTrait,
+                [face objectForKey: @"slant"], (NSString *) kCTFontSlantTrait, nil];
+    }
+    [[value retain] autorelease];
+    [faces release];
     return value;
 }
 
@@ -322,6 +337,40 @@ static id attributeOrAlias(NSDictionary *attributes, CFStringRef attribute)
     return value;
 }
 
+static NSString *familyOfFont(KTFontDescriptor *descriptor);
+
+// The value of kCTFontPriorityAttribute: where the font that the descriptor stands for comes from; nil if there is none.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). A descriptor made from font data or read from a file has the
+// process priority, registered or not; a font registered for the process has it too, one registered for the user or the
+// session the dynamic one; the fonts that come with the system have the system priority; a name that no font has gives
+// NULL. The number is a kCFNumberSInt64Type, and CTFontDescriptorCopyAttributes leaves the attribute out.
+// macOS also gives fonts in /Library/Fonts and ~/Library/Fonts the computer and user priorities; no font of these
+// directories is installed here. All fonts of the host count as fonts of the system.
+// Not probed: the fonts that an application's Info.plist names, a descriptor kept after its file was unregistered or
+// disabled, and one that has only the URL of an unregistered file. All give the system priority here.
+// Difference: a descriptor that only names a font registered for the user or the session has the dynamic priority here;
+// macOS gave the process one, in the process that registered the font.
+// Test: tests/coretext-font-priority.m
+static NSNumber *priorityOfFont(KTFontDescriptor *descriptor)
+{
+    if ([descriptor fontData] != nil)
+        return [NSNumber numberWithLongLong: kCTFontPriorityProcess];
+    id url = [[descriptor attributes] objectForKey: (NSString *) kCTFontURLAttribute];
+    if (url == nil) {
+        NSArray *matches = [(NSArray *) CTFontDescriptorCreateMatchingFontDescriptors((CTFontDescriptorRef) descriptor, NULL) autorelease];
+        if ([matches count] > 0)
+            url = [[descriptorObject((CTFontDescriptorRef) [matches objectAtIndex: 0]) attributes]
+                    objectForKey: (NSString *) kCTFontURLAttribute];
+        // the system font, or the name of a font that every macOS has and another one stands in for
+        else if (!CTFontDescriptorIsSystemUIFont((CTFontDescriptorRef) descriptor) && familyOfFont(descriptor) == nil)
+            return nil;
+    }
+    int scope = [url isKindOfClass: [NSURL class]] ? O2FontRegistrationScopeOfFontFile([url path]) : 0;
+    if (scope == kCTFontManagerScopeProcess)
+        return [NSNumber numberWithLongLong: kCTFontPriorityProcess];
+    return [NSNumber numberWithLongLong: scope == kCTFontManagerScopeNone ? kCTFontPrioritySystem : kCTFontPriorityDynamic];
+}
+
 CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFStringRef attribute)
 {
     if (descriptor == NULL || attribute == NULL)
@@ -341,6 +390,8 @@ CFTypeRef CTFontDescriptorCopyAttribute(CTFontDescriptorRef descriptor, CFString
     // Test: tests/coretext-manager-register-font-urls.m (the quirk checks).
     if (value == nil && (CFEqual(attribute, kCTFontDownloadableAttribute) || CFEqual(attribute, kCTFontDownloadedAttribute)))
         value = [NSNumber numberWithInt: 0];
+    if (value == nil && CFEqual(attribute, kCTFontPriorityAttribute))
+        value = priorityOfFont(object);
     return (CFTypeRef) [value retain];
 }
 
@@ -497,14 +548,16 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
             if (slant != nil)
                 [traits setObject: slant forKey: (NSString *) kCTFontSlantTrait];
             [attributes setObject: traits forKey: (NSString *) kCTFontTraitsAttribute];
-            [attributes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait([weight doubleValue])]
+            [attributes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait([weight doubleValue],
+                                                                                  [[face objectForKey: @"family"]
+                                                                                          isEqual: @".AppleSystemUIFont"])]
                            forKey: (NSString *) kCTFontCSSWeightAttribute];
             if (width != nil)
                 [attributes setObject: [NSNumber numberWithDouble: KTFontCSSWidthForWidthTrait([width doubleValue])]
                                forKey: (NSString *) kCTFontCSSWidthAttribute];
         }
         if ((value = [face objectForKey: @"path"]) != nil)
-            [attributes setObject: [NSURL fileURLWithPath: value]
+            [attributes setObject: [NSURL fileURLWithPath: value isDirectory: NO]
                            forKey: (NSString *) kCTFontURLAttribute];
 
         // The point size is part of the request, not of the face.
@@ -619,13 +672,13 @@ CTFontDescriptorRef CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescripto
             [traits setObject: [NSNumber numberWithDouble: kCTFontWeightBold]
                        forKey: (NSString *) kCTFontWeightTrait];
             if (hasCSSWeight)
-                [changes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait(kCTFontWeightBold)]
+                [changes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait(kCTFontWeightBold, NO)]
                             forKey: (NSString *) kCTFontCSSWeightAttribute];
         } else if (!wantBold && wasBold) {
             [traits setObject: [NSNumber numberWithDouble: kCTFontWeightRegular]
                        forKey: (NSString *) kCTFontWeightTrait];
             if (hasCSSWeight)
-                [changes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait(kCTFontWeightRegular)]
+                [changes setObject: [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait(kCTFontWeightRegular, NO)]
                             forKey: (NSString *) kCTFontCSSWeightAttribute];
         }
     }
@@ -848,7 +901,7 @@ CTFontDescriptorRef CTFontDescriptorCreateWithTextStyle(CFStringRef style, CFStr
         [traits setObject: [NSNumber numberWithUnsignedInt: symbolic] forKey: (NSString *) kCTFontSymbolicTrait];
         NSDictionary *changes = [NSDictionary dictionaryWithObjectsAndKeys:
                 traits, (NSString *) kCTFontTraitsAttribute,
-                [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait(weight)], (NSString *) kCTFontCSSWeightAttribute,
+                [NSNumber numberWithDouble: KTFontCSSWeightForWeightTrait(weight, YES)], (NSString *) kCTFontCSSWeightAttribute,
                 nil];
         [traits release];
         CTFontDescriptorRef weighted = CTFontDescriptorCreateCopyWithAttributes(descriptor, (CFDictionaryRef) changes);

@@ -35,9 +35,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSData *) PDFRepresentation;
 
-- (int) pageCount;
-- (int) currentPage;
+- (NSInteger) pageCount;
+- (NSInteger) currentPage;
 
-- (void) setCurrentPage: (int) page;
+- (void) setCurrentPage: (NSInteger) page;
 
 @end

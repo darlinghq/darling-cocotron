@@ -29,6 +29,7 @@ set_property(SOURCE
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
@@ -64,6 +65,7 @@ set_property(SOURCE
 	CGSubWindow.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSRegion.m
@@ -103,6 +105,7 @@ set(CoreGraphics_sources
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
@@ -142,6 +145,7 @@ set(CoreGraphics_sources
 	CGDisplayFade.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSKeyboardLayout.m
@@ -162,12 +166,13 @@ set(CoreGraphics_sources
 	DarlingFileURIList.m
 	CGSSpaceSPI.c
 	CGBitmapContextSPI.c
-	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
 	CGEventSource.m
 	CGEventTap.m
 	CGEventStream.m
+	CGEventPort.m
+	CGSecureEventInput.m
 	CGSVirtualHID.m
 	CGSTabletEvent.m
 	CGEventObjC.m
@@ -214,6 +219,8 @@ endif ()
 
 # NSBundle finds the backends through the framework's Resources link.
 InstallSymlink("Versions/Current/Resources" "${CMAKE_INSTALL_PREFIX}/libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Resources")
+install(FILES SecureEventInput.lock
+	DESTINATION libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/Resources)
 
 # Since macOS 14 the CoreGraphics Swift overlay is part of CoreGraphics.framework, so applications bind symbols such
 # as $sSo12CGContextRefa12CoreGraphicsE7addLine2toySo7CGPointV_tF to CoreGraphics. CoreGraphics therefore re-exports
@@ -281,10 +288,13 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSConnectionWayland.m
 	CGSWaylandKeyboard.m
 	CGSWaylandForeignToplevels.m
+	CGSWaylandFreeArea.m
 	CGSWaylandPointer.m
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m
 	CGSWaylandDrag.m
+	CGSWaylandInput.m
+	CGSWaylandPortal.m
 	CGSWaylandPortalShortcuts.m
 	CGSWaylandTouch.m
 	CGSWaylandInputMethod.m
@@ -326,7 +336,7 @@ if (DARLING_PPC)
 	# The X11 window-server backend. Its key composition (libxkbcommon) and the Wayland backend are left out.
 	set(x11_backend_ppc_sources "")
 	foreach (source IN ITEMS CGSConnectionX11.m CGSX11Keyboard.m CGSX11Pointer.m CGSX11Selection.m CGSX11Drag.m
-			CGSX11InputMethod.m CGSX11Touch.m CGSX11Tablet.m CGSWindowX11.m CGSSurfaceX11.m)
+			CGSX11InputMethod.m CGSX11Touch.m CGSX11Tablet.m CGSWindowX11.m CGSSurfaceX11.m CGSX11ScreenImage.m CGSX11EventInjector.m)
 		list(APPEND x11_backend_ppc_sources "${cg_ppc_mirror}/X11.backend/${source}")
 	endforeach ()
 	# The Wayland backend's: its own sources, the key composition and the client glue it shares with AppKit's backend

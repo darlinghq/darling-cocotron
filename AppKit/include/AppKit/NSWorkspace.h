@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSImage, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
+@class NSColor, NSImage, NSScreen, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, NSAppleEventDescriptor, UTType;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -176,6 +176,10 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path;
 - (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error;
+// The names and colors of the Finder's labels, indexed by label number
+@property(readonly, copy) NSArray<NSString *> *fileLabels;
+@property(readonly, copy) NSArray<NSColor *> *fileLabelColors;
+
 #if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler;
@@ -205,6 +209,8 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 - (void) findApplications;
 - (nullable NSDictionary *) activeApplication;
 - (void) hideOtherApplications;
+
+- (nullable NSURL *) desktopImageURLForScreen: (NSScreen *) screen;
 
 - (NSInteger) extendPowerOffBy: (NSInteger) milliseconds;
 

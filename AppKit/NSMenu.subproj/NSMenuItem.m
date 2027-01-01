@@ -99,6 +99,16 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
         [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_representedObject forKey: @"NSRepObject"];
     if (!NS_EXTRA(NSMenuItem, self)->_enabled)
         [coder encodeBool: YES forKey: @"NSIsDisabled"];
+    if (NS_EXTRA(NSMenuItem, self)->_state != NSControlStateValueOff)
+        [coder encodeInt: (int) NS_EXTRA(NSMenuItem, self)->_state forKey: @"NSState"];
+    if (NS_EXTRA(NSMenuItem, self)->_indentationLevel != 0)
+        [coder encodeInt: (int) NS_EXTRA(NSMenuItem, self)->_indentationLevel forKey: @"NSIndent"];
+    if (NS_EXTRA(NSMenuItem, self)->_hidden)
+        [coder encodeBool: YES forKey: @"NSIsHidden"];
+    if (NS_EXTRA(NSMenuItem, self)->_image != nil)
+        [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_image forKey: @"NSImage"];
+    if ([self isSeparatorItem])
+        [coder encodeBool: YES forKey: @"NSIsSeparator"];
 }
 
 // Sets the defaults of a new item. -initWithCoder: calls this instead of the overridable
@@ -111,7 +121,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, self)->_keyEquivalent = [keyEquivalent copy];
     NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask = NSCommandKeyMask;
     NS_EXTRA(NSMenuItem, self)->_mnemonic = @"";
-    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = 0;
+    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = NSNotFound;
     NS_EXTRA(NSMenuItem, self)->_submenu = nil;
     NS_EXTRA(NSMenuItem, self)->_tag = -1;
     NS_EXTRA(NSMenuItem, self)->_indentationLevel = 0;
@@ -346,7 +356,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     return NS_EXTRA(NSMenuItem, self)->_mnemonic;
 }
 
-- (unsigned) mnemonicLocation {
+- (NSUInteger) mnemonicLocation {
     return NS_EXTRA(NSMenuItem, self)->_mnemonicLocation;
 }
 
@@ -451,7 +461,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, self)->_mnemonic = mnemonic;
 }
 
-- (void) setMnemonicLocation: (unsigned) location {
+- (void) setMnemonicLocation: (NSUInteger) location {
     NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = location;
 }
 

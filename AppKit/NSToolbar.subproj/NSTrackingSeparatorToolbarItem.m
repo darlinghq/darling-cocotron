@@ -19,8 +19,8 @@
 
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 
-// Stores the split view and divider it names; the toolbar does not yet align
-// itself with that divider. The split view is retained, as documented.
+// Stores the split view and divider it names; the toolbar view aligns the item with that divider. The split view is
+// retained, as documented.
 @implementation NSTrackingSeparatorToolbarItem
 @synthesize splitView = _splitView;
 @synthesize dividerIndex = _dividerIndex;

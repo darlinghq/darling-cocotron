@@ -1,7 +1,7 @@
 // CFLAGS: -framework CoreData -framework Foundation
 // The SQLite store keeps decimal attributes, also inherited ones with a default in a store whose configuration has the
-// sub-entity without its parent. Darling keeps all their digits and refuses what it cannot hold; macOS 26.7.3 keeps the
-// precision of a double, so the exact digits and the refusals are checked on Darling only. Public API only.
+// sub-entity without its parent. As on macOS (10.14.4 and 26.7.3) a double or a 64-bit integer is kept of them: the
+// object that saved one has its digits until it is read again. A number that is none reads as NaN. Public API only.
 #import <CoreData/CoreData.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -11,6 +11,12 @@ static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
 
 static NSString *const digits = @"12345678901234567890.123456789";
+
+// What a store that keeps doubles may give back.
+static BOOL near(id amount, NSString *digits) {
+    double wanted = [digits doubleValue];
+    return fabs([amount doubleValue] - wanted) <= fabs(wanted) * 1e-12;
+}
 
 // -stringValue of an older Foundation prints 6 digits only.
 static NSString *text(id number) {
@@ -90,14 +96,12 @@ static void checkStore(NSString *configuration, BOOL older) {
     CHECK([found count] == 1);
     id amount = [[found firstObject] valueForKey: @"amount"];
     CHECK([amount isKindOfClass: [NSDecimalNumber class]]);
-    double wanted = [digits doubleValue];
-    CHECK(onDarling() ? [text(amount) isEqual: digits] : fabs([amount doubleValue] - wanted) <= wanted * 1e-12);
+    CHECK(near(amount, digits));
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
-// Saves a row, then another with `value`, and reads that back. A value the store cannot hold (no expected one) fails the
-// save with an error, and leaves the context its changes and the store its rows.
-static void checkValue(NSNumber *value, NSDecimalNumber *expected) {
+// Saves a row, then another with `value`, and reads that back.
+static void checkValue(NSNumber *value) {
     NSURL *url = newStore();
     NSManagedObjectContext *context = contextFor(model(YES), nil, url);
     NSDecimalNumber *half = [NSDecimalNumber decimalNumberWithString: @"0.5" locale: nil];
@@ -109,21 +113,20 @@ static void checkValue(NSNumber *value, NSDecimalNumber *expected) {
     NSManagedObject *child = [NSEntityDescription insertNewObjectForEntityForName: @"Child" inManagedObjectContext: context];
     [child setValue: value forKey: @"amount"];
     [child setValue: @"second" forKey: @"extra"];
-    if (expected == nil) {
-        error = nil;
-        CHECK(![context save: &error] && error != nil);
-        CHECK([context hasChanges] && [[context insertedObjects] containsObject: child]);
-    } else {
-        CHECK([context save: &error]);
-    }
+    CHECK([context save: &error]);
+    if ([value isKindOfClass: [NSDecimalNumber class]])
+        CHECK([text([child valueForKey: @"amount"]) isEqual: text(value)]);
     context = contextFor(model(YES), nil, url);
     NSFetchRequest *request = [NSFetchRequest fetchRequestWithEntityName: @"Child"];
     [request setSortDescriptors: @[[NSSortDescriptor sortDescriptorWithKey: @"extra" ascending: YES]]];
     NSArray *found = [context executeFetchRequest: request error: &error];
-    CHECK([found count] == (expected == nil ? 1 : 2));
-    NSDecimal read = [[[found lastObject] valueForKey: @"amount"] decimalValue];
-    NSDecimal wanted = [(expected ?: half) decimalValue];
-    CHECK(NSDecimalCompare(&read, &wanted) == NSOrderedSame);
+    CHECK([found count] == 2);
+    id read = [[found lastObject] valueForKey: @"amount"];
+    double wanted = [value doubleValue];
+    if (isnan(wanted) || fabs(wanted) > [[NSDecimalNumber maximumDecimalNumber] doubleValue])
+        CHECK([read isEqual: [NSDecimalNumber notANumber]]);
+    else
+        CHECK(fabs([read doubleValue] - wanted) <= fabs(wanted) * 1e-12);
     [[NSFileManager defaultManager] removeItemAtURL: url error: NULL];
 }
 
@@ -187,18 +190,15 @@ int main(void) {
         checkStore(nil, NO);
         checkStore(@"ChildOnly", YES);
         NSString *wide = @"12345678901234567890123456789.012345678";
-        if (onDarling()) {
+        NSDecimalNumber *thirds = [[[NSDecimalNumber decimalNumberWithString: @"10" locale: nil]
+            decimalNumberByDividingBy: [NSDecimalNumber decimalNumberWithString: @"3" locale: nil]]
+            decimalNumberByMultiplyingBy: [NSDecimalNumber decimalNumberWithString: @"4" locale: nil]];
+        if (onDarling())
             CHECK([text(longMantissa()) isEqual: @"225000000000000000030000000000000000001"]);
-            NSDecimalNumber *thirds = [[[NSDecimalNumber decimalNumberWithString: @"10" locale: nil]
-                decimalNumberByDividingBy: [NSDecimalNumber decimalNumberWithString: @"3" locale: nil]]
-                decimalNumberByMultiplyingBy: [NSDecimalNumber decimalNumberWithString: @"4" locale: nil]];
-            for (NSDecimalNumber *value in @[[NSDecimalNumber decimalNumberWithString: wide locale: nil], longMantissa(), thirds,
-                                             [NSDecimalNumber maximumDecimalNumber], [NSDecimalNumber minimumDecimalNumber]])
-                checkValue(value, value);
-            checkValue([NSNumber numberWithDouble: 1e200], nil);
-            checkValue([NSDecimalNumber notANumber], nil);
-            checkValue([NSNumber numberWithDouble: 0.5], [NSDecimalNumber decimalNumberWithString: @"0.5" locale: nil]);
-        }
+        for (NSNumber *value in @[[NSDecimalNumber decimalNumberWithString: wide locale: nil], longMantissa(), thirds,
+                                  [NSNumber numberWithDouble: 1e200], [NSDecimalNumber notANumber],
+                                  [NSNumber numberWithDouble: 0.5]])
+            checkValue(value);
         checkSort();
         checkXML([NSDecimalNumber decimalNumberWithString: wide locale: nil]);
         if (onDarling())    // beyond what a decimal holds. GUESS: this is the value macOS 26.7.3 does not give back

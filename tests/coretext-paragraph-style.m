@@ -55,10 +55,14 @@ int main(void) {
     CHECK(!CTParagraphStyleGetValueForSpecifier(style, 99, sizeof(buffer), buffer));
     for (size_t i = 0; i < sizeof(buffer); ++i) CHECK(buffer[i] == 0);
     for (unsigned spec = 14; spec <= 16; ++spec) {
-        CGFloat number = 99;
-        CHECK(!CTParagraphStyleGetValueForSpecifier(style, spec, sizeof(number), &number) && number == 99);
-        CTParagraphStyleSetting unsupported = {spec, sizeof(number), &number};
-        CHECK(CTParagraphStyleCreate(&unsupported, 1) == NULL);
+        // The line spacing limits and the adjustment: macOS 26.7.3 takes negative values too, and has 10000000 as
+        // the maximum of a style that sets none.
+        CGFloat number = 99, given = -1.5;
+        CHECK(CTParagraphStyleGetValueForSpecifier(style, spec, sizeof(number), &number) && number == (spec == 14 ? 10000000 : 0));
+        CTParagraphStyleSetting spacing = {spec, sizeof(given), &given};
+        CTParagraphStyleRef spaced = CTParagraphStyleCreate(&spacing, 1);
+        CHECK(spaced && CTParagraphStyleGetValueForSpecifier(spaced, spec, sizeof(number), &number) && number == given);
+        CFRelease(spaced);
     }
     CFRelease(style);
     for (unsigned spec = 1; spec <= 12; ++spec) {

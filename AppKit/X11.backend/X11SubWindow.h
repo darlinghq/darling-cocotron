@@ -1,3 +1,4 @@
+#import <CoreGraphics/CGSDrawnMask.h>
 #import <CoreGraphics/CGSubWindow.h>
 #import <QuartzCore/CAMetalLayerSurface.h>
 #import <X11/Xlib.h>
@@ -13,11 +14,14 @@
     CGRect _clipRect;      // what shows of _frame, in the same coordinates; CGRectInfinite shows all of it
     BOOL _visible;
     BOOL _mapped;
+    BOOL _awaitsFirstPresent;
     BOOL _allowsParentDrawable;
     BOOL _usingParentDrawable;
     BOOL _syncsToDisplay;
     // The child windows Metal layers present to, by layer (not retained): Window values.
     NSMapTable *_metalWindows;
+    // The frames those layers gave them (NSValues), by layer.
+    NSMapTable *_metalFrames;
     // All live X11 child Windows created for Metal layers, including detached ones
     // awaiting deferred destruction after swapchain/VkSurfaceKHR teardown.
     NSMutableSet *_ownedMetalWindows;
@@ -25,6 +29,11 @@
     NSData *_backdropPixels;
     size_t _backdropBytesPerRow;
     CGRect _backdropPixelsRect;
+    // What the owner draws, in points of the whole frame, for a drawable of this size; NULL: not known, all of it. On the
+    // main thread.
+    CGSDrawnRect *_drawnRects;
+    size_t _drawnRectCount;
+    CGSize _drawnRectsSize;
 }
 
 - initWithParentWindow: (X11Window *) parent frame: (CGRect) frame;
@@ -35,4 +44,8 @@
 - (CGFloat) backingScaleFactor;
 - (CGSize) drawablePixelSize;
 
+// The window that holds this one has a new height (see -[X11Window placeSubWindows]).
+- (void) parentHeightDidChange;
+// Appends where this subwindow draws something, in points from the upper left corner of the parent (CGSDrawnRect).
+- (void) appendDrawnRectsTo: (NSMutableData *) rects;
 @end

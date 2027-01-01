@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Defines_FreeType.h>
 #import <Onyx2D/O2Font.h>
+#import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSIndexSet.h>
@@ -24,6 +25,15 @@
 #define O2FONT_GLYPH_CACHE_BYTES_LIMIT (16 * 1024 * 1024)
 
 @class O2FreeTypeCachedGlyph;
+
+/* The picture of a glyph that a colour font holds as a bitmap (an emoji), and where it goes in font units. */
+@interface O2FreeTypeColorGlyph : NSObject {
+  @public
+    O2ImageRef image;
+    O2Rect rect;
+}
+@end
+
 typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
 
 @interface O2Font_freetype : O2Font {
@@ -47,17 +57,45 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     O2Glyph _asciiGlyphs[128];
     int _asciiGlyphsReady;
     BOOL _hasKerning;
+    // The colour emoji font that stands in for Apple Color Emoji: the PostScript name of Apple's it was asked for
+    // with, nil for any other font.
+    NSString *_emojiName;
+    // A face of the bundled system font: its PostScript name, nil for any other font.
+    NSString *_systemFaceName;
+    double _opticalSize;
+    BOOL _explicitOpticalSize;
+    BOOL _tabularDigits;
+    // O2FreeTypeColorGlyph by glyph and how often its picture was halved.
+    NSMutableDictionary *_colorGlyphs;
+    // Of _face, which frees it: the size that colour bitmaps are selected in.
+    FT_Size _colorSize;
 }
 
 - (instancetype) initWithFace: (FT_Face) face;
+- (void) useSystemLineMetrics;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider;
 - (instancetype) initWithDataProvider: (O2DataProviderRef) provider
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+/* Whether both draw the same glyphs under the same name: the same face of the same file or data, with the same settings. */
+- (BOOL) isSameFaceAs: (O2Font_freetype *) other;
+/* The same for fonts that are the same face. */
+- (NSUInteger) faceHash;
+/* The glyph of a character, the tabular figure for a digit where the font asks for digits of one width. */
+- (FT_UInt) glyphForCodePoint: (FT_ULong) code;
+/* An owned font of the bundled system font with the optical size of this point size, or nil when this font is not of
+ * it, has that optical size already or was given one explicitly. */
+- (O2Font_freetype *) copyForPointSize: (CGFloat) size;
 /* The glyph of each UTF-16 code unit (a character of the Basic Multilingual Plane): 0 when the font has none. */
 - (void) getGlyphs: (O2Glyph *) glyphs forCodePoints: (uint16_t *) codes length: (NSInteger) length;
 - (BOOL) hasKerning;
+/* Whether the font holds colour bitmaps. Layered outlines (COLR) and SVG glyphs are not among them. */
+- (BOOL) hasColorBitmaps;
+- (BOOL) hasColorBitmapForGlyph: (O2Glyph) glyph;
+/* The colour bitmap of a glyph as a new owned object, its picture less than twice as large as text of that many
+ * pixels per em needs where the font has one that large; nil when the glyph has no colour bitmap. */
+- (O2FreeTypeColorGlyph *) copyColorGlyph: (O2Glyph) glyph pixelsPerEm: (O2Float) pixelsPerEm;
 - (BOOL) getASCIIGlyphs: (O2Glyph *) glyphs
           forCharacters: (const unichar *) characters
                  length: (NSUInteger) length;
@@ -129,6 +167,10 @@ NSArray *O2FontCopyDisabledFontFilesNamed(NSString *postScriptName);
  * not exist any more), else 2 (user) for an installed font file, else 0 (none). */
 int O2FontScopeOfFontFile(NSString *path);
 
+/* The scope that the file at a guest path is registered with, 0 (none) if it is not registered or is disabled:
+ * unlike O2FontScopeOfFontFile it tells a file registered for the user from an installed one. */
+int O2FontRegistrationScopeOfFontFile(NSString *path);
+
 /* Removes files that O2FontRegisterFontFile added, given by any path to them; they need not exist any more.
  * Returns the indexes of the paths that were not registered; a disabled file counts as one and stays. */
 NSIndexSet *O2FontUnregisterFontFiles(NSArray *paths);
@@ -168,14 +210,28 @@ NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSStrin
  * for every other name, including installed families and unknown names. The caller owns the
  * returned string. */
 NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family);
+/* Whether the file of an installed font is fixed-pitch: its 'post' table says so, or it stands in for a fixed-pitch font of
+ * macOS and its characters have one width. NO for a font made from data. */
+BOOL O2FontFileIsFixedPitch(O2FontRef font);
+/* Whether a font name has a face: that of an installed or registered font with this PostScript or full name, or the one
+ * that stands in for a font every macOS has. Any other name still gives a font, fontconfig's closest match. */
+BOOL O2FontHasFaceForName(NSString *name);
 NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void);
+
+/* Where no font of Apple's names is installed, the installed colour emoji font is Apple Color Emoji: opened by
+ * that name (or by that of its UI variant, .AppleColorEmojiUI) it reports Apple's names. */
+BOOL O2FontIsEmojiStandIn(O2FontRef font);
+/* That font, as an owned object, when it has a glyph for every code point; NULL when it does not or there is no
+ * stand-in. With ui it is the UI variant. */
+O2FontRef O2FontCreateEmojiStandInCovering(const uint32_t *codePoints, size_t count, BOOL ui);
 
 // Returns an owned font covering all supplied Unicode scalar values, or nil. The language (a
 // BCP 47 tag such as "zh-Hant-TW", or NULL) is passed on to fontconfig, whose configuration
 // decides which faces suit it.
+// With emoji, only a font with color bitmaps is taken, with or without outlines.
 O2FontRef O2FontCreateWithCodePointCoverage(const uint32_t *codePoints,
                                            size_t count, FT_Face baseFace,
-                                           const char *language);
+                                           const char *language, bool emoji);
 
 /* How a glyph is rendered. The fractional part of the pen position is
  * rendered into the bitmap as one of O2FreeTypeSubpixelSteps(quantized)

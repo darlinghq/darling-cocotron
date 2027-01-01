@@ -17,9 +17,11 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#include <math.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import "NSLayoutConstraintInternal.h"
+#import "DarlingLayoutEngine.h"
 #import "DarlingLayoutItem.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCoder.h>
@@ -68,6 +70,25 @@ static BOOL _NSLayoutItemIsLegal(id item)
     return [item respondsToSelector:@selector(superview)] || [item respondsToSelector:@selector(owningView)];
 }
 
+// QUIRK: a constant further from zero than the limit becomes the limit, which is logged once, and one that is infinite or
+// not a number raises NSInternalInconsistencyException. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-layout-huge-sizes.m
+static CGFloat _NSLayoutLegalConstant(CGFloat constant)
+{
+    static BOOL logged;
+
+    if (isnan(constant) || isinf(constant))
+        [NSException raise:NSInternalInconsistencyException format:@"%g is no constant of a layout constraint", (double)constant];
+    if (constant >= -DarlingLayoutConstantLimit && constant <= DarlingLayoutConstantLimit)
+        return constant;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"The constant %g of a layout constraint is beyond the limit; %g is used in its place. This is logged once.",
+              (double)constant, constant < 0 ? -DarlingLayoutConstantLimit : DarlingLayoutConstantLimit);
+    }
+    return constant < 0 ? -DarlingLayoutConstantLimit : DarlingLayoutConstantLimit;
+}
+
 // A model of a layout constraint: it stores and archives the constraint's description.
 // AppKit owns the installed constraint and applies its layout equations.
 @implementation NSLayoutConstraint
@@ -110,6 +131,7 @@ static BOOL _NSLayoutItemIsLegal(id item)
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = 1;
         NS_EXTRA(NSLayoutConstraint, self)->_priority = NSLayoutPriorityRequired;
         NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = 1.0;
+        NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     }
     return self;
 }
@@ -131,12 +153,30 @@ static BOOL _NSLayoutItemIsLegal(id item)
         NS_EXTRA(NSLayoutConstraint, self)->_secondItem = secondItem;
         NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute = secondAttribute;
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = multiplier;
-        NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+        NS_EXTRA(NSLayoutConstraint, self)->_constant = _NSLayoutLegalConstant(constant);
         // Retained, unlike the public items: the private item is often the constraint's only link to it. An
         // NSLayoutGuide holds no constraints (AppKit/include/AppKit/NSLayoutGuide.h:27-32). A solver item must never
         // be a view that could own the constraint, or the view and the constraint retain each other.
         NS_EXTRA(NSLayoutConstraint, self)->_solverItem = [solverItem retain];
         NS_EXTRA(NSLayoutConstraint, self)->_solverAttribute = solverAttribute;
+    }
+    return self;
+}
+
+- (instancetype)_initWithAnchor:(NSLayoutAnchor *)anchor
+                      relatedBy:(NSLayoutRelation)relation
+                       toAnchor:(NSLayoutAnchor *)secondAnchor
+                     multiplier:(CGFloat)multiplier
+                       constant:(CGFloat)constant
+{
+    if ((self = [self _initWithItem:[anchor item] attribute:[anchor attribute] relatedBy:relation
+                             toItem:[secondAnchor item] attribute:[secondAnchor attribute]
+                         multiplier:multiplier constant:constant
+                         solverItem:nil solverAttribute:NSLayoutAttributeNotAnAttribute])) {
+        if ([anchor _distanceStart] != nil)
+            NS_EXTRA(NSLayoutConstraint, self)->_firstDistance = [anchor retain];
+        if ([secondAnchor _distanceStart] != nil)
+            NS_EXTRA(NSLayoutConstraint, self)->_secondDistance = [secondAnchor retain];
     }
     return self;
 }
@@ -224,6 +264,8 @@ static BOOL _NSLayoutItemIsLegal(id item)
 - (void)dealloc
 {
     [NS_EXTRA(NSLayoutConstraint, self)->_solverItem release];
+    [NS_EXTRA(NSLayoutConstraint, self)->_firstDistance release];
+    [NS_EXTRA(NSLayoutConstraint, self)->_secondDistance release];
     [NS_EXTRA(NSLayoutConstraint, self)->_identifier release];
     [NS_EXTRA(NSLayoutConstraint, self)->_symbolicConstant release];
     NS_EXTRA_FREE(NSLayoutConstraint, self);
@@ -256,8 +298,25 @@ static NSLayoutAnchor *anchorFor(id item, NSLayoutAttribute attribute)
     return item == nil ? nil : [[[cls alloc] initWithItem:item attribute:attribute] autorelease];
 }
 
-- (NSLayoutAnchor *)firstAnchor { return anchorFor([self firstItem], [self firstAttribute]); }
-- (NSLayoutAnchor *)secondAnchor { return anchorFor([self secondItem], [self secondAttribute]); }
+- (NSLayoutAnchor *)firstAnchor { return [self _firstDistance] ?: anchorFor([self firstItem], [self firstAttribute]); }
+- (NSLayoutAnchor *)secondAnchor { return [self _secondDistance] ?: anchorFor([self secondItem], [self secondAttribute]); }
+
+- (NSLayoutAnchor *)_firstDistance { return NS_EXTRA(NSLayoutConstraint, self)->_firstDistance; }
+- (NSLayoutAnchor *)_secondDistance { return NS_EXTRA(NSLayoutConstraint, self)->_secondDistance; }
+
+- (NSUInteger)_getItems:(id *)items
+{
+    NSLayoutAnchor *first = [self _firstDistance], *second = [self _secondDistance];
+    NSUInteger count = 0;
+
+    items[count++] = first ? [[first _distanceStart] item] : [self firstItem];
+    if (first)
+        items[count++] = [[first _distanceEnd] item];
+    items[count++] = second ? [[second _distanceStart] item] : [self secondItem];
+    if (second)
+        items[count++] = [[second _distanceEnd] item];
+    return count;
+}
 
 - (id)_solverItem
 {
@@ -284,9 +343,11 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
 - (CGFloat)constant { return NS_EXTRA(NSLayoutConstraint, self)->_constant; }
 - (void)setConstant:(CGFloat)constant
 {
+    constant = _NSLayoutLegalConstant(constant);
     if (NS_EXTRA(NSLayoutConstraint, self)->_constant == constant)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
@@ -301,6 +362,7 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_priority == priority)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_priority = priority;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
@@ -312,7 +374,16 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_tierWeight == weight)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = weight;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
+}
+
+- (uint64_t)_layoutRevision { return NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision; }
+
+static void setActive(NSLayoutConstraint *self, BOOL active)
+{
+    NS_EXTRA(NSLayoutConstraint, self)->_active = active;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
 }
 
 - (NSString *)identifier { return NS_EXTRA(NSLayoutConstraint, self)->_identifier; }
@@ -325,8 +396,8 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
 
 - (BOOL)isActive { return NS_EXTRA(NSLayoutConstraint, self)->_active; }
 
-// Activation installs the constraint on the closest common ancestor of its two
-// items (the first item itself for a one-item constraint; the solved first item,
+// Activation installs the constraint on the closest common ancestor of its
+// items, two or with distances up to four (the first item itself for a one-item constraint; the solved first item,
 // which a view's private constraint has in place of a nil one) and raises if the
 // items are not in one hierarchy (NSGenericException). The view's -addConstraint: links the
 // constraint back through -_attachToOwner:.
@@ -343,7 +414,7 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
             constraintDidChange(owner, self);
         } else if (owner != nil)
             [owner removeConstraint:self];
-        NS_EXTRA(NSLayoutConstraint, self)->_active = NO;
+        setActive(self, NO);
         return;
     }
     if (NS_EXTRA(NSLayoutConstraint, self)->_active && NS_EXTRA(NSLayoutConstraint, self)->_owner != nil)
@@ -364,11 +435,12 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
             [NSException raise:NSInternalInconsistencyException
                         format:@"Unknown layout attribute %ld: %@", (long)attributes[i], self];
 
-    id owner = [self _solverItem];
-    if (NS_EXTRA(NSLayoutConstraint, self)->_secondItem != nil) {
-        while (owner != nil && !_NSLayoutItemIsWithin(NS_EXTRA(NSLayoutConstraint, self)->_secondItem, owner))
+    id items[4];
+    NSUInteger count = [self _getItems:items];
+    id owner = NS_EXTRA(NSLayoutConstraint, self)->_solverItem ?: items[0];
+    for (NSUInteger i = 1; i < count; i++)
+        while (items[i] != nil && owner != nil && !_NSLayoutItemIsWithin(items[i], owner))
             owner = _NSLayoutItemParent(owner);
-    }
     // A layout guide holds no constraints itself: they live on the view that owns it.
     while (owner != nil && ![owner respondsToSelector:@selector(addConstraint:)])
         owner = _NSLayoutItemParent(owner);
@@ -388,14 +460,14 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
         [NS_EXTRA(NSLayoutConstraint, self)->_owner removeConstraint:self];
     NS_EXTRA(NSLayoutConstraint, self)->_owner = owner;
     NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = nil;
-    NS_EXTRA(NSLayoutConstraint, self)->_active = YES;
+    setActive(self, YES);
 }
 
 - (void)_detachFromOwner:(id)owner
 {
     if (NS_EXTRA(NSLayoutConstraint, self)->_owner == owner) {
         NS_EXTRA(NSLayoutConstraint, self)->_owner = nil;
-        NS_EXTRA(NSLayoutConstraint, self)->_active = NO;
+        setActive(self, NO);
     }
     if (NS_EXTRA(NSLayoutConstraint, self)->_privateOwner == owner)
         NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = nil;
@@ -411,6 +483,33 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     return [NSString stringWithFormat:@"<%@ %p %@.%ld %s %@.%ld * %g + %g @%g>", [self class], self,
             [NS_EXTRA(NSLayoutConstraint, self)->_firstItem class], (long)NS_EXTRA(NSLayoutConstraint, self)->_firstAttribute, relation, [NS_EXTRA(NSLayoutConstraint, self)->_secondItem class], (long)NS_EXTRA(NSLayoutConstraint, self)->_secondAttribute,
             NS_EXTRA(NSLayoutConstraint, self)->_multiplier, NS_EXTRA(NSLayoutConstraint, self)->_constant, NS_EXTRA(NSLayoutConstraint, self)->_priority];
+}
+
+- (instancetype)animator
+{
+    return self;
+}
+
+- (NSDictionary *)animations
+{
+    return [NSDictionary dictionary];
+}
+
+- (void)setAnimations:(NSDictionary *)animations
+{
+    (void)animations;
+}
+
+- (id)animationForKey:(NSString *)key
+{
+    (void)key;
+    return nil;
+}
+
++ (id)defaultAnimationForKey:(NSString *)key
+{
+    (void)key;
+    return nil;
 }
 
 @end
@@ -479,8 +578,8 @@ static NSString *vflName(VFLParser *p) {
     return [p->format substringWithRange: NSMakeRange(start, p->position - start)];
 }
 
-// A number (signed only inside parentheses, where '-' can't be a
-// connection), a metric name or, when allowView, a view name.
+// A number (signed only inside parentheses or after a relation, where '-'
+// can't be a connection), a metric name or, when allowView, a view name.
 static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) {
     unichar c = vflPeek(p);
     if (vflIsNameStart(c)) {
@@ -511,8 +610,9 @@ static CGFloat vflValue(VFLParser *p, BOOL allowSign, BOOL allowView, id *view) 
     return [[p->format substringWithRange: NSMakeRange(start, p->position - start)] doubleValue];
 }
 
-// "(pred, pred)" or, without parentheses, a single number or metric. allowView
-// marks the list inside a view's brackets, where predicates may name views.
+// "(pred, pred)" or, without parentheses, a single number or metric with an
+// optional relation and "@priority". allowView marks the list inside a view's
+// brackets, where predicates may name views.
 static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     BOOL parens = vflPeek(p) == '(';
     if (parens)
@@ -520,7 +620,13 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
     for (;;) {
         VFLPredicate pred = {NSLayoutRelationEqual, 0, nil, NSLayoutPriorityRequired};
         unichar r = vflPeek(p);
-        if (parens && (r == '=' || r == '<' || r == '>')) {
+        // QUIRK: one relation may also precede a spacing without parentheses, as in
+        // "->=8-", and then the value may be signed; the documented grammar has
+        // relations only inside parentheses. Lists still need them. Evidence:
+        // black-box observation through the public API on macOS 26.7.3 and 10.14.4
+        // (tier 2). Test: appkit-visual-format.m (bare relation).
+        BOOL related = r == '=' || r == '<' || r == '>';
+        if (related) {
             if (p->position + 1 >= p->length ||
                 [p->format characterAtIndex: p->position + 1] != '=')
                 vflFail(p, @"expected ==, <= or >=");
@@ -530,11 +636,19 @@ static void vflPredicates(VFLParser *p, BOOL allowView, NSMutableData *out) {
                 pred.relation = NSLayoutRelationGreaterThanOrEqual;
             p->position += 2;
         }
-        pred.constant = vflValue(p, parens, allowView && parens, &pred.view);
-        if (parens && vflPeek(p) == '@') {
+        pred.constant = vflValue(p, parens || related, allowView && parens, &pred.view);
+        // QUIRK: a priority may follow a spacing without parentheses, although the
+        // documented grammar has it only inside them. Evidence: black-box
+        // observation through the public API on macOS 26.7.3 and 10.14.4 (tier 2).
+        // Test: appkit-visual-format.m (bare priority).
+        if (vflPeek(p) == '@') {
             id unused = nil;
             p->position++;
             pred.priority = vflValue(p, NO, NO, &unused);
+            // A format reports a priority out of range itself, not as
+            // -setPriority: does.
+            if (!(pred.priority > 0 && pred.priority <= NSLayoutPriorityRequired))
+                vflFail(p, @"expected a priority above 0 and up to 1000");
         }
         [out appendBytes: &pred length: sizeof(pred)];
         if (!parens || vflPeek(p) != ',')

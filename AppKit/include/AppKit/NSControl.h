@@ -44,6 +44,21 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
     NSTintProminenceSecondary = 3,
 };
 
+typedef NS_OPTIONS(NSUInteger, NSControlEvents) {
+    NSControlEventTrackingBegan = 1 << 0,
+    NSControlEventTrackingInside = 1 << 2,
+    NSControlEventTrackingOutside = 1 << 3,
+    NSControlEventTrackingEntered = 1 << 4,
+    NSControlEventTrackingExited = 1 << 5,
+    NSControlEventTrackingEndedInside = 1 << 6,
+    NSControlEventTrackingEndedOutside = 1 << 7,
+    NSControlEventTrackingCancelled = 1 << 8,
+
+    NSControlEventAllTrackingEvents = 0x00000FFF,
+    NSControlEventSystemReserved = 0xF0000000,
+    NSControlEventAllEvents = 0xFFFFFFFF,
+} API_AVAILABLE(macos(11.0));
+
 // Legacy ObjC ABI (i386): instance size must stay 0x5c, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
@@ -61,6 +76,9 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
         NSInteger _segmentDistributionFromFill; // segmentDistribution - NSSegmentDistributionFill (zero is the default)
         NSTintProminence _tintProminence;
         BOOL _celllessDisabled; // zero-initialized NO means enabled by default when _cell == nil
+        BOOL _ignoresMultiClick;
+        NSMutableArray *_controlTargets;
+        NSInteger _toolbarAppearance; // GUESS: private toolbar appearance value stored as scalar
     NS_EXTRA_IVARS_END(NSControl)
 }
 
@@ -78,6 +96,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
 @property (nullable, retain) NSFont *font;
 @property(null_unspecified, nonatomic, retain) NSImage *image;
 @property(nonatomic) NSTextAlignment alignment;
+@property(nonatomic) NSWritingDirection baseWritingDirection;
 @property(nonatomic, getter=isEnabled) BOOL enabled;
 @property(getter=isHighlighted) BOOL highlighted;
 @property(nonatomic, getter=isEditable) BOOL editable;
@@ -87,6 +106,7 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
 @property(nonatomic, getter=isBezeled) BOOL bezeled;
 @property(nonatomic, getter=isContinuous) BOOL continuous;
 @property(nonatomic) BOOL refusesFirstResponder;
+@property BOOL ignoresMultiClick;
 @property(null_unspecified, nonatomic, retain) id formatter;
 @property NSLineBreakMode lineBreakMode;
 @property(nonatomic) BOOL usesSingleLineMode;
@@ -128,6 +148,13 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
 - (BOOL) sendAction: (nullable SEL) action to: (nullable id) target;
 - (NSInteger) sendActionOn: (NSInteger) mask;
 
+- (void) addTarget: (nullable id) target
+                  action: (SEL) action
+        forControlEvents: (NSControlEvents) controlEvents API_AVAILABLE(macos(11.0));
+- (void) removeTarget: (nullable id) target
+                  action: (nullable SEL) action
+        forControlEvents: (NSControlEvents) controlEvents API_AVAILABLE(macos(11.0));
+
 - (nullable NSText *) currentEditor;
 - (void) validateEditing;
 - (BOOL) abortEditing;
@@ -137,12 +164,6 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
 - (NSSize) sizeThatFits: (NSSize) size;
 - (void) setNeedsDisplay;
 
-@end
-
-@interface NSObject (NSControl_delegate)
-- (void) controlTextDidBeginEditing: (NSNotification *) note;
-- (void) controlTextDidChange: (NSNotification *) note;
-- (void) controlTextDidEndEditing: (NSNotification *) note;
 @end
 
 @protocol NSControlTextEditingDelegate <NSObject>
@@ -161,6 +182,9 @@ typedef NS_ENUM(NSInteger, NSTintProminence) {
         didFailToValidatePartialString: (NSString *) string
                       errorDescription: (nullable NSString *) error;
 - (BOOL) control: (NSControl *) control isValidObject: (nullable id) obj;
+- (void) controlTextDidBeginEditing: (NSNotification *) notification;
+- (void) controlTextDidChange: (NSNotification *) notification;
+- (void) controlTextDidEndEditing: (NSNotification *) notification;
 @end
 
 NS_ASSUME_NONNULL_END

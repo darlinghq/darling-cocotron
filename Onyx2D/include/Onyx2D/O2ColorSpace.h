@@ -114,6 +114,11 @@ O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpaceRef self);
 
 - (BOOL) isEqualToColorSpace: (O2ColorSpaceRef) other;
 
+extern const CFStringRef kO2ColorSpaceSRGB;
+extern const CFStringRef kO2ColorSpaceGenericGrayGamma2_2;
+extern const CFStringRef kO2ColorSpaceLinearGray;
+extern const CFStringRef kO2ColorSpaceGenericCMYK;
+
 O2ColorSpaceRef O2ColorSpaceCreateWithName(CFStringRef name);
 CFStringRef O2ColorSpaceGetName(O2ColorSpaceRef colorSpace);
 

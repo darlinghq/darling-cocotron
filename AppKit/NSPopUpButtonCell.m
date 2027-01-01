@@ -25,11 +25,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSPopUpButtonCell.h>
+#import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSPopUpWindow.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSNotification.h>
 #import <objc/runtime.h>
+#import "NSAccessibilityServer.h"
 
 NSNotificationName NSPopUpButtonCellWillPopUpNotification =
         @"NSPopUpButtonCellWillPopUpNotification";
@@ -53,8 +55,22 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     return [self initTextCell: string pullsDown: NO];
 }
 
+// Writes the keys -initWithCoder: reads; as on macOS, a flag that is off and the first edge are left out.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    [coder encodeObject: _menu forKey: @"NSMenu"];
+    [coder encodeObject: [self selectedItem] forKey: @"NSMenuItem"];
+    [coder encodeInt: (int) _selectedIndex forKey: @"NSSelectedIndex"];
+    [coder encodeInt: (int) NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition forKey: @"NSArrowPosition"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge != 0)
+        [coder encodeInt: (int) NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge forKey: @"NSPreferredEdge"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+        [coder encodeBool: YES forKey: @"NSPullDown"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu)
+        [coder encodeBool: YES forKey: @"NSUsesItemFromMenu"];
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_altersStateOfSelectedItem)
+        [coder encodeBool: YES forKey: @"NSAltersState"];
 }
 
 // An item of a pop-up's menu that has no action of its own, or the pop-up
@@ -70,9 +86,22 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     }
 }
 
+// A pop-up without a selection selects its first item when its menu is given one, and keeps its selected item when
+// one is inserted before it; a pull-down has no such selection. Black-box observation of NSPopUpButtonCell on macOS
+// 26.7.3. Test: appkit-popup-selects-added-item.
 - (void) _menuDidAddItem: (NSNotification *) note {
-    NSNumber *index = [[note userInfo] objectForKey: @"NSMenuItemIndex"];
-    [self _adoptItem: [_menu itemAtIndex: [index integerValue]]];
+    NSInteger index = [[[note userInfo] objectForKey: @"NSMenuItemIndex"] integerValue];
+    [self _adoptItem: [_menu itemAtIndex: index]];
+
+    if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown)
+        return;
+    if (_selectedIndex < 0) {
+        _selectedIndex = 0;
+        [self _setStateOfItemAtIndex: 0 to: NSControlStateValueOn];
+        [self synchronizeTitleAndSelectedItem];
+    } else if (index <= _selectedIndex && [_menu numberOfItems] > _selectedIndex + 1) {
+        _selectedIndex++;
+    }
 }
 
 // Takes over the items the menu has now and the ones it is given later.
@@ -100,7 +129,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
         NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown = [coder decodeBoolForKey: @"NSPullDown"];
         _menu = [[coder decodeObjectForKey: @"NSMenu"] retain];
         [self _adoptMenu];
-        _selectedIndex = [coder decodeIntForKey: @"NSSelectedIndex"];
+        // The key is left out for index 0, also by a pop-up that has no items and so no selection.
+        _selectedIndex = [_menu numberOfItems] > 0 ? [coder decodeIntForKey: @"NSSelectedIndex"] : -1;
         NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition = [coder decodeIntForKey: @"NSArrowPosition"];
         NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = [coder decodeIntForKey: @"NSPreferredEdge"];
         NS_EXTRA(NSPopUpButtonCell, self)->_usesItemFromMenu = [coder decodeBoolForKey: @"NSUsesItemFromMenu"];
@@ -365,7 +395,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 }
 
 - (void) setPreferredEdge: (NSRectEdge) edge {
-    edge = NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge;
+    NS_EXTRA(NSPopUpButtonCell, self)->_preferredEdge = edge;
 }
 
 // Appends an item for the title without looking for an earlier item of the
@@ -447,7 +477,7 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
 
 - (void) selectItem: (NSMenuItem *) item {
 
-    NSInteger selectedIndex = _selectedIndex;
+    NSInteger selectedIndex = _selectedIndex, previousIndex = _selectedIndex;
     if (item == nil)
         selectedIndex = -1;
     else {
@@ -464,6 +494,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     }
     [self _setStateOfItemAtIndex: _selectedIndex to: NSControlStateValueOn];
     [self synchronizeTitleAndSelectedItem];
+    if (_selectedIndex != previousIndex)
+        _NSAccessibilityCellValueChanged(self);
 }
 
 // An index that names no item selects nothing and raises nothing, while -itemAtIndex: raises for it. A table gives its
@@ -628,7 +660,8 @@ NSNotificationName NSPopUpButtonCellWillPopUpNotification =
     if (![oldAttr isEqualToAttributedString: [self attributedTitle]])
         [[self controlView] invalidateIntrinsicContentSize];
     // For a redraw of the control
-    [(NSControl *) [self controlView] updateCell: self];
+    if ([[self controlView] respondsToSelector: @selector(updateCell:)])
+        [(NSControl *) [self controlView] updateCell: self];
 }
 
 - (void) synchronizeTitleAndSelectedItem {
@@ -822,14 +855,23 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         NSImage *arrowImage =
                 (NS_EXTRA(NSPopUpButtonCell, self)->_arrowPosition != NSPopUpNoArrow) ? [self arrowImage] : NULL;
 
-        if (arrowImage == NULL)
+        CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+
+        CGContextSaveGState(context);
+        if ([controlView isFlipped]) {
+            CGContextTranslateCTM(context, 0, 2 * frame.origin.y + frame.size.height);
+            CGContextScaleCTM(context, 1, -1);
+        }
+        BOOL drawn = [[controlView graphicsStyle] drawPopUpArrowsInRect: frame
+                                                              pullsDown: NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown
+                                                                enabled: [self isEnabled]
+                                                            controlSize: [self controlSize]];
+        CGContextRestoreGState(context);
+        if (drawn || arrowImage == NULL)
             return;
 
         NSRect arrowFrame = [self _arrowRectForRect: frame];
-        [[controlView graphicsStyle] drawButtonImage: arrowImage
-                                              inRect: arrowFrame
-                                             enabled: YES
-                                               mixed: YES];
+        [[controlView graphicsStyle] drawPopUpArrowImage: arrowImage inRect: arrowFrame enabled: [self isEnabled]];
     }
 }
 
@@ -940,12 +982,16 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         // to the argument and doesn't affect the selection
         [super setTitle: title];
     } else {
-        NSMenuItem *item = [_menu itemWithTitle: title];
+        // A pop-up with no items gets none from its title, and an empty title adds none either: it deselects
+        // unless an item has that title. Black-box observation on macOS 26.7.3 and 10.14.4.
+        // Test: appkit-popup-set-title
+        if ([_menu numberOfItems] == 0)
+            return;
 
-        if (item == nil)
+        if ([title length] > 0 && [_menu itemWithTitle: title] == nil)
             [self addItemWithTitle: title];
 
-        [self selectItemWithTitle: title];
+        [self selectItemWithTitle: title ?: @""];
     }
 }
 
@@ -1042,6 +1088,78 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
     [center postNotificationName: NSMenuDidEndTrackingNotification object: _menu];
 
     return itemIndex != NSNotFound;
+}
+
+// Gets the cell ready to show its menu, without showing it
+// (https://developer.apple.com/documentation/appkit/nspopupbuttoncell/attachpopup(withframe:in:)).
+- (void) attachPopUpWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+
+    [self setControlView: controlView];
+    NS_EXTRA(NSPopUpButtonCell, self)->_attached = YES;
+    [self setHighlighted: YES];
+    [controlView setNeedsDisplayInRect: cellFrame];
+    [center postNotificationName: NSPopUpButtonCellWillPopUpNotification object: self];
+    if ([controlView isKindOfClass: [NSPopUpButton class]])
+        [center postNotificationName: NSPopUpButtonWillPopUpNotification object: controlView];
+}
+
+- (void) dismissPopUp {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_attached)
+        return;
+    NS_EXTRA(NSPopUpButtonCell, self)->_attached = NO;
+    [_menu cancelTrackingWithoutAnimation];
+    [self setHighlighted: NO];
+    [[self controlView] setNeedsDisplay: YES];
+}
+
+// Shows the menu of a cell that need not belong to a control, tracks it, and sends the action of the chosen item, else
+// the cell's.
+- (void) performClickWithFrame: (NSRect) cellFrame inView: (NSView *) controlView {
+    if (!NS_EXTRA(NSPopUpButtonCell, self)->_attached)
+        [self attachPopUpWithFrame: cellFrame inView: controlView];
+
+    NSMenu *menu = [[_menu retain] autorelease];
+    BOOL pullsDown = NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown;
+    // The first item of a pull-down is its title.
+    NSMenuItem *title = pullsDown && [menu numberOfItems] > 0 ? [[[menu itemAtIndex: 0] retain] autorelease] : nil;
+    BOOL titleHidden = [title isHidden];
+    NSFont *font = [[[menu _explicitFont] retain] autorelease];
+    CGFloat minimumWidth = [menu minimumWidth];
+    NSRect frame = [controlView convertRect: cellFrame toView: nil];
+
+    frame.origin = [[controlView window] convertBaseToScreen: frame.origin];
+    [title setHidden: YES];
+    if ([self font] != nil)
+        [menu setFont: [self font]];
+    [menu setMinimumWidth: MAX(minimumWidth, NSWidth(frame))];
+
+    [[self retain] autorelease];
+    NSMenuItem *chosen = [menu _trackPositioningItem: pullsDown ? nil : [self selectedItem]
+                                           atScreenPoint: NSMakePoint(NSMinX(frame), pullsDown ? NSMinY(frame) : NSMaxY(frame))
+                                              cellHeight: pullsDown ? 0 : NSHeight(frame)
+                                                  inView: controlView];
+
+    [menu setMinimumWidth: minimumWidth];
+    [menu setFont: font];
+    [title setHidden: titleHidden];
+    [self dismissPopUp];
+    if (chosen == nil)
+        return;
+
+    if ([menu indexOfItem: chosen] >= 0) {
+        // The button of this cell selects, to redraw and to invalidate its size. For any other control view
+        // the cell's own selection follows the choice.
+        if ([controlView respondsToSelector: @selector(selectItemAtIndex:)] &&
+            [controlView respondsToSelector: @selector(cell)] && [(NSControl *) controlView cell] == self)
+            [(id) controlView selectItemAtIndex: [menu indexOfItem: chosen]];
+        else
+            [self selectItem: chosen];
+    }
+    if ([chosen action] != NULL)
+        [NSApp sendAction: [chosen action] to: [chosen target] ?: [self target] from: chosen];
+    else
+        [NSApp sendAction: [self action] to: [self target] from: controlView];
 }
 
 - (void) moveUp: sender {

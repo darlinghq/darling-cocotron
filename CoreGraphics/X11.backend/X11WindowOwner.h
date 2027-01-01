@@ -30,6 +30,7 @@
 #ifndef X11_WINDOW_OWNER_H
 #define X11_WINDOW_OWNER_H
 
+#include <CoreGraphics/CGWindow.h>
 #include <X11/Xlib.h>
 #include <X11/Xatom.h>
 #include <X11/Xutil.h>
@@ -165,6 +166,46 @@ static inline unsigned X11WindowOwnerWindowID(Display *display, Window window) {
                            &data) == Success &&
         data != NULL && type == XA_CARDINAL && format == 32 && count == 1)
         result = (unsigned) *(long *) data;
+    if (data != NULL)
+        XFree(data);
+    return result;
+}
+
+/* Whether other programs may read a window's contents, as its owner says (kCGWindowSharingState). */
+#define X11_WINDOW_SHARING_ATOM "_DARLING_CGS_WINDOW_SHARING"
+
+/* On the root window while a window that is not shared can be in the root window's pixels (see
+ * CGSX11ScreenReaderMayShowUnsharedWindows()). It outlives the window's owner. */
+#define X11_UNSHARED_WINDOWS_ATOM "_DARLING_CGS_UNSHARED_WINDOWS"
+
+static inline void X11WindowOwnerPublishSharing(Display *display, Window window, CGWindowSharingType sharing) {
+    long value = sharing, unshared = 1;
+    Atom sharingAtom = XInternAtom(display, X11_WINDOW_SHARING_ATOM, False);
+    Atom unsharedAtom = XInternAtom(display, X11_UNSHARED_WINDOWS_ATOM, False);
+    /* Nobody may see one without the other. */
+    XGrabServer(display);
+    XChangeProperty(display, window, sharingAtom, XA_CARDINAL, 32, PropModeReplace, (unsigned char *) &value, 1);
+    if (sharing == kCGWindowSharingNone)
+        XChangeProperty(display, DefaultRootWindow(display), unsharedAtom, XA_CARDINAL, 32, PropModeReplace,
+                        (unsigned char *) &unshared, 1);
+    XUngrabServer(display);
+}
+
+/* What a window's owner published in the property of the atom above; a window without it can be read. */
+static inline CGWindowSharingType X11WindowOwnerSharing(Display *display, Window window, Atom sharingAtom) {
+    Atom type;
+    int format;
+    unsigned long count, remaining;
+    unsigned char *data = NULL;
+    CGWindowSharingType result = kCGWindowSharingReadOnly;
+
+    if (sharingAtom != None &&
+        XGetWindowProperty(display, window, sharingAtom, 0, 1, False, XA_CARDINAL, &type, &format, &count, &remaining,
+                           &data) == Success &&
+        data != NULL && type == XA_CARDINAL && format == 32 && count == 1) {
+        unsigned long value = *(unsigned long *) data;
+        result = value <= kCGWindowSharingReadWrite ? (CGWindowSharingType) value : kCGWindowSharingNone;
+    }
     if (data != NULL)
         XFree(data);
     return result;

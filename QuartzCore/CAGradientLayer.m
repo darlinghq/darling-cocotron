@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import "CARetire.h"
 #import <QuartzCore/CAGradientLayer.h>
 #import <objc/runtime.h>
 
@@ -89,8 +90,7 @@ NSString *const kCAGradientLayerConic = @"conic";
 
 - (void) setColors: (NSArray *) colors {
     colors = [colors copy];
-    [NS_EXTRA(CAGradientLayer, self)->_colors release];
-    NS_EXTRA(CAGradientLayer, self)->_colors = colors;
+    CAReplaceObject((id *) &NS_EXTRA(CAGradientLayer, self)->_colors, colors);
     [self setNeedsDisplay];
 }
 
@@ -100,8 +100,7 @@ NSString *const kCAGradientLayerConic = @"conic";
 
 - (void) setLocations: (NSArray *) locations {
     locations = [locations copy];
-    [NS_EXTRA(CAGradientLayer, self)->_locations release];
-    NS_EXTRA(CAGradientLayer, self)->_locations = locations;
+    CAReplaceObject((id *) &NS_EXTRA(CAGradientLayer, self)->_locations, locations);
     [self setNeedsDisplay];
 }
 
@@ -129,8 +128,7 @@ NSString *const kCAGradientLayerConic = @"conic";
 
 - (void) setType: (CAGradientLayerType) type {
     type = [type copy];
-    [NS_EXTRA(CAGradientLayer, self)->_type release];
-    NS_EXTRA(CAGradientLayer, self)->_type = type;
+    CAReplaceObject((id *) &NS_EXTRA(CAGradientLayer, self)->_type, type);
     [self setNeedsDisplay];
 }
 
@@ -138,28 +136,37 @@ NSString *const kCAGradientLayerConic = @"conic";
     return YES;
 }
 
+- (BOOL) _roundsOwnContent {
+    return YES;
+}
+
 // Only the axial type is drawn: the radial and conic types draw nothing.
 - (void) drawInContext: (CGContextRef) context {
     [super drawInContext: context];
 
-    NSUInteger count = [NS_EXTRA(CAGradientLayer, self)->_colors count];
+    // Read once: another thread may set these while we draw.
+    NSArray *colors = NS_EXTRA(CAGradientLayer, self)->_colors;
+    NSArray *layerLocations = NS_EXTRA(CAGradientLayer, self)->_locations;
+    NSString *type = NS_EXTRA(CAGradientLayer, self)->_type;
 
-    if (count == 0 || ![NS_EXTRA(CAGradientLayer, self)->_type isEqualToString: kCAGradientLayerAxial])
+    NSUInteger count = [colors count];
+
+    if (count == 0 || ![type isEqualToString: kCAGradientLayerAxial])
         return;
 
     CGRect bounds = [self bounds];
     CGFloat locations[count];
-    BOOL explicitLocations = [NS_EXTRA(CAGradientLayer, self)->_locations count] == count;
+    BOOL explicitLocations = [layerLocations count] == count;
 
     for (NSUInteger i = 0; i < count; i++) {
         if (explicitLocations)
-            locations[i] = [[NS_EXTRA(CAGradientLayer, self)->_locations objectAtIndex: i] doubleValue];
+            locations[i] = [[layerLocations objectAtIndex: i] doubleValue];
         else
             locations[i] = count == 1 ? 0 : (CGFloat) i / (count - 1);
     }
 
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-    CGGradientRef gradient = CGGradientCreateWithColors(space, (CFArrayRef) NS_EXTRA(CAGradientLayer, self)->_colors, locations);
+    CGGradientRef gradient = CGGradientCreateWithColors(space, (CFArrayRef) colors, locations);
 
     CGColorSpaceRelease(space);
     if (gradient == NULL)

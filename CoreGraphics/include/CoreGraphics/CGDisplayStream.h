@@ -37,6 +37,7 @@ COREGRAPHICS_EXPORT const CFStringRef kCGDisplayStreamQueueDepth;
 COREGRAPHICS_EXPORT const CFStringRef kCGDisplayStreamYCbCrMatrix;
 COREGRAPHICS_EXPORT const CFStringRef kCGDisplayStreamYCbCrMatrix_ITU_R_601_4;
 COREGRAPHICS_EXPORT const CFStringRef kCGDisplayStreamYCbCrMatrix_ITU_R_709_2;
+COREGRAPHICS_EXPORT const CFStringRef kCGDisplayStreamYCbCrMatrix_SMPTE_240M_1995;
 
 typedef struct CGDisplayStream *CGDisplayStreamRef;
 typedef const struct CGDisplayStreamUpdate *CGDisplayStreamUpdateRef;

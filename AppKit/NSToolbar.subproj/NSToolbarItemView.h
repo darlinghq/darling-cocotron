@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _isHighlighted;
 }
 
+- (NSToolbarItem *) toolbarItem;
 - (void) setToolbarItem: (NSToolbarItem *) item;
 - (void) setSubview: (NSView *) view;
 

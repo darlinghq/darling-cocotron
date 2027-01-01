@@ -80,23 +80,28 @@ typedef enum {
     CGSWaylandObjectTabletPad,
     CGSWaylandObjectLockedPointer,
     CGSWaylandObjectRelativePointer,
-    CGSWaylandObjectWarpLock,
+    CGSWaylandObjectWarpSync,        // the sync after a warp
     CGSWaylandObjectBuffer,
     CGSWaylandObjectLayerSurface,
     CGSWaylandObjectPopup,
     CGSWaylandObjectDataDevice,
     CGSWaylandObjectDataOffer,
     CGSWaylandObjectDataSource,
+    CGSWaylandObjectControlDevice,
+    CGSWaylandObjectControlOffer,
     CGSWaylandObjectCursorScale,
     CGSWaylandObjectDecoration,
     CGSWaylandObjectTextInput,
     CGSWaylandObjectActivationToken,
+    CGSWaylandObjectGivenActivationToken,
     CGSWaylandObjectDragSource,
     CGSWaylandObjectForeignToplevelManager,
     CGSWaylandObjectForeignToplevelHandle,
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
+    CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
+    CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
 } CGSWaylandObjectKind;
 
 // Displays: the connection describes them from wl_output, xdg-output (the compositor's logical
@@ -116,12 +121,17 @@ typedef enum {
     // (a position for a toplevel), xdg-decoration (the frame is the compositor's).
     struct wl_proxy *_layerShell, *_plasmaShell, *_decorationManager;
     uint32_t _plasmaShellVersion;
+    unsigned _placedLayerCount; // the kCGSToplevelKindPlaced windows that are layer surfaces now
     // The window attached to its owner whose title bar the pointer holds (not retained), nil for none.
     CGSWindowWayland *_subsurfaceDragWindow;
     // KDE's appmenu protocol, when the compositor has it: a window tells where its application menu is (see
     // -[CGSWindow setToplevelApplicationMenuServiceName:objectPath:]).
     struct wl_proxy *_appMenuManager;
     uint32_t _appMenuManagerName, _appMenuManagerVersion;
+    // KDE's decoration palette protocol, when the compositor has it: a window asks for a dark frame (see
+    // -[CGSWindow setToplevelDarkFrame:]).
+    struct wl_proxy *_paletteManager;
+    uint32_t _paletteManagerName;
     // alpha-modifier-v1, when the compositor offers it: the opacity of a window's surface (-[CGSWindow setToplevelAlpha:]).
     struct wl_proxy *_alphaModifierManager;
     uint32_t _alphaModifierManagerName;
@@ -130,14 +140,19 @@ typedef enum {
     struct wl_proxy *_activation;
     uint32_t _activationName;
 
+    BOOL _modalWindowsReturning; // see -[CGSWindowWayland activatedAmongModalWindows]
 @protected
     // The request for activation that waits for its token, and the window it is for (retained).
     struct wl_proxy *_activationToken;
     CGSWindowWayland *_activationWindow;
+    BOOL _activationRestores; // the window is minimized, and nothing else would show it again
+    // The token for another process that -copyActivationToken waits for, once it is there.
+    NSString *_givenActivationToken;
     struct wl_proxy *_registry;
     // A Unix domain socket, not a Mach port, so CFRunLoop is used directly.
     CFSocketRef _cfSocket;
     CFRunLoopSourceRef _source;
+    CFRunLoopSourceRef _queuedSource; // runs what was queued outside a dispatch (see -signalQueuedPass)
     NSMutableArray *_outputs;
     // Color management and representation, when the compositor offers them (WaylandColorManager).
     id _color;
@@ -147,6 +162,7 @@ typedef enum {
     uint32_t _logicalOutputManagerName;
     id _outputManager;
     uint32_t _outputManagerName;
+    id _kdeOutputManager;
     // The seat and its keyboard, the process' only wl_keyboard: it provides the keymap (the keyboard
     // layout is the connection's, see -createKeyboardLayout) and the key events.
     struct wl_proxy *_seat, *_keyboard;
@@ -179,7 +195,7 @@ typedef enum {
     uint32_t _pointerConstraintsName, _relativePointerManagerName;
     // The clipboard (CGSWaylandClipboard), made from the data device manager and the seat; nil when the compositor
     // has no data device manager.
-    struct wl_proxy *_dataDeviceManager;
+    struct wl_proxy *_dataDeviceManager, *_extDataControlManager, *_wlrDataControlManager;
     id _clipboard;
     // The drag and drop of the data device (CGSWaylandDrag), made with the clipboard, whose device it shares.
     id _drag;
@@ -190,7 +206,15 @@ typedef enum {
     // The work to run once the events read are dispatched (see -performAfterDispatch:): blocks, and deferred calls
     // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
-    BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
+    BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput;
+    BOOL _refreshFinishQueued; // atomic
+    // Where another thread asked the pointer to go, until the main thread has taken it there. Under _warpLock, with which
+    // nothing is called or waited for; _warpPending is atomic, for a look without it.
+    NSLock *_warpLock;
+    CGPoint _pendingWarp;
+    BOOL _warpPending;
+    uint32_t _warpNumber; // counts the warps, atomic: one that is not the last any more is not carried out
+    BOOL _carryingOutWarp; // main thread only
     // pointer-warp-v1, when the compositor offers it: CGWarpMouseCursorPosition() sends a warp request
     // instead of asking for a short pointer lock.
     struct wl_proxy *_pointerWarp;
@@ -215,7 +239,7 @@ typedef enum {
     // part of the displays the first look finds, not a change.
     BOOL _setupDone;
     // The displays changed in this pass over the events; the observer is told when it is over.
-    BOOL _layoutChangedForObserver;
+    BOOL _layoutChanged, _layoutChangedForObserver;
     // libnotify registration for requests to activate this process' windows.
     BOOL _activationRegistered;
     int _activationNotifyToken;
@@ -252,6 +276,8 @@ typedef enum {
 // A toplevel of another client (or of this process) became the activated one, as the compositor lists them. When
 // this process has no window and no keyboard focus, the focus has gone to another client.
 - (void) foreignToplevelActivated;
+// Whether the compositor lists a toplevel as activated and it is none of this process' own. NO where it has no list.
+- (BOOL) anotherClientIsActivated;
 // A key or a button of the seat was pressed with the serial the compositor gave it: the clipboard can be set
 // with it, and what the process has to publish is published.
 - (void) inputPressedWithSerial: (uint32_t) serial;
@@ -259,6 +285,8 @@ typedef enum {
 // the keyboard focus, and for a short time after the focus went (as when the virtual keyboard that made the key is
 // removed a few milliseconds after it), 0 otherwise.
 - (uint32_t) clipboardSerial;
+// The serial of the last key or button press, 0 before any.
+- (uint32_t) pressSerial;
 // The serial of the button press that a drag started now is tied to, 0 when no button is down; a drag that is
 // started takes it (see CGSWaylandDrag).
 - (uint32_t) dragSerial;
@@ -295,6 +323,8 @@ typedef enum {
 // The point of one of this connection's windows' surfaces at a global location (the inverse of
 // -globalLocation:ofSurface:point:); NO when the surface is not one of its windows.
 - (BOOL) surfacePoint: (CGPoint *) point forGlobalLocation: (CGPoint) location ofSurface: (struct wl_proxy *) surface;
+// The pointer came into the surface, or a button was pressed in it.
+- (void) pointerEnteredSurface: (struct wl_proxy *) surface pressed: (BOOL) pressed;
 // Posts what the pointer decoder holds back until the compositor ends it (a scroll frame).
 - (void) flushPendingPointerEvents;
 // Posts the modifier key change the keyboard decoder holds back until the compositor confirms it.
@@ -311,20 +341,29 @@ typedef enum {
 // because compositors refuse requests that cannot be tied to user input. The requester is the window the token names as the
 // one that asks (xdg-activation set_surface), nil for none: GUESS: the protocol allows no surface, and some compositors refuse
 // that. The variant without a requester picks one: a shown window other than the one to activate. Returns whether a
-// request was made; one is not while another waits for its token, and then nothing was asked.
+// request was made. While another one waits for its token, the token goes to the window asked for last (NO if the one that waits
+// is to restore a minimized window; nothing was asked then).
 - (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window from: (CGSWindowWayland *) requester;
 - (BOOL) requestActivationOfWindow: (CGSWindowWayland *) window;
+// The same for a minimized window; NO while another request waits, as the window stays minimized then.
+- (BOOL) requestRestoreOfWindow: (CGSWindowWayland *) window;
 - (void) cancelActivationRequest;
 - (void) activationTokenDone: (const char *) token;
+- (void) commitActivationToken: (struct wl_proxy *) token forSurface: (struct wl_proxy *) surface;
+- (void) activateWindow: (CGSWindowWayland *) window withToken: (const char *) token;
 // The window an activation request from another process is for: the one activated last that is shown as a toplevel.
 - (CGSWindowWayland *) windowForActivation;
 // Orders a toplevel window of the UI layer directly above or below another one in the order the process keeps.
 - (CGError) orderToplevel: (CGSWindowWayland *) window nextTo: (CGSWindowWayland *) sibling above: (BOOL) above;
 // The window of this connection whose toplevel surface is the wl_surface, 0 when none is.
 - (uint32_t) windowIDForSurface: (struct wl_proxy *) surface;
+// The frame of a window may be another one. Any thread.
+- (void) frameChangedOfSurface: (struct wl_proxy *) surface;
 // The serial of the left pointer button press that is held down on a surface of this connection, 0 when the button is not
 // down or the pointer is not in that surface.
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface;
+// The compositor was asked to move or resize a window: it takes the pointer and keeps the release.
+- (void) pointerGrabGivenToCompositor;
 // The window of a surface of this connection, nil for none.
 - (CGSWindowWayland *) toplevelForSurface: (struct wl_proxy *) surface;
 // Whether the surface is that of a display overlay (a window made with -becomeDisplayOverlay:), and the
@@ -335,6 +374,7 @@ typedef enum {
 // The wl_output of the display whose bounds contain the center of the rectangle (global coordinates, as
 // CGDisplayBounds() reports them), NULL when no display does.
 - (struct wl_proxy *) outputProxyForDisplayRect: (CGRect) rect;
+- (struct wl_proxy *) outputProxyForPlacingRect: (CGRect) rect displayBounds: (CGRect *) bounds;
 // A point of the displays' global space (as CGDisplayBounds() reports it) in the compositor's logical layout.
 - (CGPoint) compositorPointForDisplayPoint: (CGPoint) point;
 // The surface under a point of a surface the compositor gave the pointer: the surface itself, unless a window attached
@@ -344,6 +384,8 @@ typedef enum {
 - (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to;
 // A surface at `offset` in `root`'s surface is no longer attached there.
 - (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) pointerSurface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) forgetDetachedPointerSurface: (struct wl_proxy *) surface;
 // Windows were attached, moved, restacked or removed: the surface under a still pointer may be another one.
 - (void) pointerTargetsChanged;
 // The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).
@@ -386,6 +428,20 @@ typedef enum {
                          arguments: (union wl_argument *) args
                               kind: (CGSWaylandObjectKind) kind
                             object: (id) object;
+
+// The default event queue of the connection is the main thread's: only that thread dispatches it. libwayland ends the
+// process when two threads dispatch the same queue (an assertion of wl_display_dispatch_queue), the state the handlers
+// change belongs to the main thread, and a ping must be answered by nobody else. Another thread that needs the answer to a
+// request gives the objects it makes a queue of its own, waits for that one, and hands the objects over in the end.
+// Test: tests/coregraphics-wayland-order-threads.m
+//
+// NULL, which stands for the default queue, on the main thread. NULL on another thread: there is no memory for one.
+- (struct wl_event_queue *) newQueueOfThread;
+// wl_display_roundtrip() on the queue. What came for the main thread meanwhile is left to its run loop.
+- (int) roundtripOnQueue: (struct wl_event_queue *) queue;
+// Moves the objects (NULL ones are skipped) to the default queue, after what came for them so far has been dispatched here,
+// and destroys the queue. Does nothing for NULL.
+- (void) handOverObjects: (struct wl_proxy *const *) objects count: (unsigned) count ofQueue: (struct wl_event_queue *) queue;
 
 // Installs the connection's dispatcher on a proxy the compositor created with an event.
 - (void) attachDispatcherTo: (struct wl_proxy *) proxy

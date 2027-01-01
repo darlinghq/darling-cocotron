@@ -4,9 +4,9 @@
 #
 # Reproduces menu bar disappearance when wtype attaches and removes a virtual keyboard on a headless sway
 # seat with no physical keyboard. Starts a private dbus-daemon (so no host global-menu registrar takes the
-# menu) and a private headless sway, launches the test binary with -DarlingMenuBarStyle screen, asserts the
-# menubar exclusive zone (workspace rect.y == 22) before and 1.2 s after wtype exits, and checks the guest
-# exits 0 with PASS.
+# menu) and a private headless sway, launches the test binary with the DarlingMenuBarStyle default "screen",
+# asserts the menubar exclusive zone (workspace rect.y == 22) before and 1.2 s after wtype exits, and checks
+# the guest exits 0 with PASS.
 # Usage:
 #   appkit-wayland-virtual-keyboard-menubar.sh <guest binary path> <runner...>
 # Example:
@@ -20,6 +20,9 @@ for tool in sway swaymsg wtype dbus-daemon python3; do
     command -v "$tool" >/dev/null || { echo "need $tool" >&2; exit 2; }
 done
 
+# The menu bar style is read with CFPreferences, which does not see the program's arguments.
+domain=$(basename "$bin")
+runner=("$@")
 work=$(mktemp -d "${TMPDIR:-/tmp}/vkbd-mb.XXXXXX")
 sway_pid=
 bus_pid=
@@ -29,6 +32,7 @@ cleanup() {
     [ -n "$sway_pid" ] && kill "$sway_pid" 2>/dev/null || true
     [ -n "$bus_pid" ] && kill "$bus_pid" 2>/dev/null || true
     wait 2>/dev/null || true
+    "${runner[@]}" defaults delete "$domain" DarlingMenuBarStyle >/dev/null 2>&1 || true
     rm -rf "$work"
 }
 trap cleanup EXIT
@@ -108,7 +112,8 @@ if [ -n "${DYLD_PRINT_LIBRARIES:-}" ]; then
 fi
 
 out=$work/guest.out
-"$@" env "${env_args[@]}" "$bin" -DarlingMenuBarStyle screen > "$out" 2>&1 < /dev/null &
+"$@" defaults write "$domain" DarlingMenuBarStyle screen || { echo "FAIL: defaults write" >&2; exit 2; }
+"$@" env "${env_args[@]}" "$bin" > "$out" 2>&1 < /dev/null &
 guest_pid=$!
 
 for _ in $(seq 300); do grep -q -E '^(READY|FAIL:)' "$out" && break; sleep 0.1; done

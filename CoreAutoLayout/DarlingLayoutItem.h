@@ -50,12 +50,26 @@ enum {
 - (NSUInteger) autoresizingMask;
 - (NSEdgeInsets) alignmentRectInsets;
 @optional
+// Whether the view has a pass of its own for its contents. Taken as NO without it.
+- (BOOL) _layoutIsAlone;
 /* The insets from the view's edges that the margin attributes refer to. UIView
  * answers its layoutMargins; a view without the method has none. */
 - (NSEdgeInsets) _layoutMargins;
 /* The item an attribute of this view stands for in a constraint with another item, if not the view itself: the
  * edges of a UIScrollView are those of its content for the views it scrolls. It must be a guide the view lists. */
 - (id) _layoutItemForAttribute: (NSInteger) attribute inConstraintWithItem: (id) other;
+/* The intrinsic size with text wrapped at a frame width, unwrapped for 0. Only views that wrap text have it. */
+- (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width;
+/* Whether that size depends on the width now. A view with the method above has this one. */
+- (BOOL) _wrapsAtLayoutWidth;
+/* YES for a view whose intrinsic size may be another one without an invalidation: each pass asks for it again. */
+- (BOOL) _layoutSizeChangesSilently;
+/* The frame without the view's transform, which layout does not see, and how a pass sets it. A view without them has
+ * its frame. */
+- (NSRect) _layoutPlacedFrame;
+- (void) _layoutPlaceAt: (NSRect) frame;
+/* Public in AppKit and UIKit. */
+- (id) window;
 @required
 - (NSRect) convertRect: (NSRect) rect toView: (id) view;
 
@@ -76,6 +90,12 @@ enum {
 - (NSSize) _intrinsicContentSizeForLayout;
 // The layout generation at which the intrinsic size was last invalidated, 0 if never.
 - (uint64_t) _intrinsicInvalidatedAt;
+// The stamp (DarlingLayoutNextStamp) of the view's latest change of anything the engine keeps of it, and of the latest one of it
+// or a view below it: its intrinsic size, size and content priorities; its subviews, constraints and guides, also those it
+// keeps to itself; whether it translates its autoresizing mask, is flipped, lays out right to left, is alone or ignores its
+// bounds origin. A view added to another has changed. The constraints themselves are not meant: they have revisions.
+- (uint64_t) _layoutChangedAt;
+- (uint64_t) _layoutSubtreeChangedAt;
 // Guides and constraints a view keeps to itself, solved with the public ones.
 - (NSArray *) _layoutEngineGuides;
 - (NSArray *) _layoutEngineConstraints;
@@ -87,4 +107,7 @@ enum {
 - (id) owningView;
 // The solved rectangle, in the owning view's coordinates.
 - (void) _layoutSetFrame: (NSRect) frame;
+@optional
+// NO lets the solver give the guide a negative size; without the method its size is at least zero.
+- (BOOL) _layoutHasSizeFloor;
 @end

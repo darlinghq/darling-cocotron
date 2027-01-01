@@ -41,6 +41,8 @@ bool CGPathEqualToPath(CGPathRef self, CGPathRef other) {
 }
 
 CGRect CGPathGetBoundingBox(CGPathRef self) {
+    if (self == NULL || CGPathIsEmpty(self))
+        return CGRectNull;
     return O2PathGetBoundingBox((O2PathRef)self);
 }
 
@@ -60,11 +62,37 @@ bool CGPathIsEmpty(CGPathRef self) {
     return O2PathIsEmpty((O2PathRef)self);
 }
 
+// A closed rectangle in either direction, from any corner; the last side may be drawn before it is closed.
+// Observed on macOS 26.7.3 (black box). Test: tests/coregraphics-path-is-rect.c
+// O2PathIsRect() stays narrower: Onyx2D clips what it accepts to whole pixels.
 bool CGPathIsRect(CGPathRef self, CGRect *rect) {
     if (self == NULL)
         return false;
-    CGRect dummy;
-    return O2PathIsRect((O2PathRef)self, rect != NULL ? rect : &dummy);
+    O2PathRef path = (O2PathRef)self;
+    NSUInteger count = O2PathNumberOfElements(path);
+    const unsigned char *elements = O2PathElements(path);
+    const O2Point *p = O2PathPoints(path);
+
+    if ((count != 5 && count != 6) || elements[0] != kO2PathElementMoveToPoint ||
+        elements[count - 1] != kO2PathElementCloseSubpath)
+        return false;
+    for (NSUInteger i = 1; i < count - 1; i++)
+        if (elements[i] != kO2PathElementAddLineToPoint)
+            return false;
+    if (count == 6 && !CGPointEqualToPoint(p[4], p[0]))
+        return false;
+
+    bool horizontalFirst = p[0].y == p[1].y && p[1].x == p[2].x && p[2].y == p[3].y && p[3].x == p[0].x;
+    bool verticalFirst = p[0].x == p[1].x && p[1].y == p[2].y && p[2].x == p[3].x && p[3].y == p[0].y;
+    if (!horizontalFirst && !verticalFirst)
+        return false;
+    if (rect != NULL) {
+        // equal edges can be infinite (CGRectNull), and their difference is not a number
+        CGFloat width = p[0].x == p[2].x ? 0 : fabs(p[2].x - p[0].x);
+        CGFloat height = p[0].y == p[2].y ? 0 : fabs(p[2].y - p[0].y);
+        *rect = CGRectMake(MIN(p[0].x, p[2].x), MIN(p[0].y, p[2].y), width, height);
+    }
+    return true;
 }
 
 void CGPathApply(CGPathRef self, void *info, CGPathApplierFunction function) {
@@ -381,7 +409,7 @@ CGPathRef CGPathCreateWithRoundedRect(CGRect rect, CGFloat cornerWidth,
 }
 
 CGRect CGPathGetPathBoundingBox(CGPathRef path) {
-    return O2PathGetBoundingBox((O2PathRef)path);
+    return O2PathGetPathBoundingBox((O2PathRef)path);
 }
 
 CGPathRef CGPathCreateCopyByTransformingPath(CGPathRef path,
@@ -651,8 +679,11 @@ CGPathRef CGPathCreateCopyOfLineByIntersectingPath(CGPathRef path, CGPathRef mas
 CGPathRef CGPathCreateCopyByFlattening(CGPathRef path, CGFloat flatteningThreshold) {
     CGClipShape shape = { NULL, 0 };
     CGPathRef out = NULL;
-    if (path != NULL && flatteningThreshold > 0 && isfinite(flatteningThreshold) &&
-        flattenPath(path, flatteningThreshold, &shape))
+    // QUIRK: every threshold gives a path. A negative one counts as its magnitude, 0 gives the most segments a curve can
+    // have, and an infinite one or NaN a single segment per curve. Not documented. Evidence: black-box observation on
+    // macOS 26.7.3 (tier 2). Test: flattening() in tests/coregraphics-path-boolean.m
+    double tolerance = isnan(flatteningThreshold) ? INFINITY : fabs(flatteningThreshold);
+    if (path != NULL && flattenPath(path, tolerance, &shape))
         out = pathFromShape(&shape);
     CGClipShapeFree(&shape);
     return out;

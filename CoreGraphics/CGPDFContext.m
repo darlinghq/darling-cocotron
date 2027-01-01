@@ -21,8 +21,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #include <CoreFoundation/CFString.h>
 
-// The PDF writer cannot encrypt yet. A request for encryption is refused
-// instead of writing an unprotected file the caller believes is protected.
+// Documented as a number of CGPDFAccessPermissions. GUESS: the string follows its siblings'.
+const CFStringRef kCGPDFContextAccessPermissions = CFSTR("kCGPDFContextAccessPermissions");
+
+// The PDF writer cannot encrypt or restrict yet. A request for encryption is refused
+// instead of writing an unprotected file the caller believes is protected. Access
+// permissions only limit what a reader of the file may do, so they are accepted and ignored.
 static bool requestsEncryption(NSDictionary *info) {
     return [info objectForKey:(id)kCGPDFContextUserPassword] ||
            [info objectForKey:(id)kCGPDFContextOwnerPassword] ||
@@ -158,4 +162,98 @@ void CGPDFContextSetOutline(CGContextRef context, CFDictionaryRef outline) {
     if (context == NULL || ![(id)context isKindOfClass: [O2PDFContext class]])
         return;
     [(O2PDFContext *)context setOutline: (NSDictionary *)outline];
+}
+
+const CGPDFTagProperty kCGPDFTagPropertyActualText = CFSTR("CGPDFTagPropertyActualText");
+const CGPDFTagProperty kCGPDFTagPropertyAlternativeText = CFSTR("CGPDFTagPropertyAlternativeText");
+const CGPDFTagProperty kCGPDFTagPropertyTitleText = CFSTR("CGPDFTagPropertyTitleText");
+const CGPDFTagProperty kCGPDFTagPropertyLanguageText = CFSTR("CGPDFTagPropertyLanguageText");
+
+static const struct {
+    CGPDFTagType type;
+    const char *name;
+} tagNames[] = {
+    {CGPDFTagTypeDocument, "/Document"},
+    {CGPDFTagTypePart, "/Part"},
+    {CGPDFTagTypeArt, "/Art"},
+    {CGPDFTagTypeSection, "/Sect"},
+    {CGPDFTagTypeDiv, "/Div"},
+    {CGPDFTagTypeBlockQuote, "/BlockQuote"},
+    {CGPDFTagTypeCaption, "/Caption"},
+    {CGPDFTagTypeTOC, "/TOC"},
+    {CGPDFTagTypeTOCI, "/TOCI"},
+    {CGPDFTagTypeIndex, "/Index"},
+    {CGPDFTagTypeNonStructure, "/NonStruct"},
+    {CGPDFTagTypePrivate, "/Private"},
+    {CGPDFTagTypeParagraph, "/P"},
+    {CGPDFTagTypeHeader, "/H"},
+    {CGPDFTagTypeHeader1, "/H1"},
+    {CGPDFTagTypeHeader2, "/H2"},
+    {CGPDFTagTypeHeader3, "/H3"},
+    {CGPDFTagTypeHeader4, "/H4"},
+    {CGPDFTagTypeHeader5, "/H5"},
+    {CGPDFTagTypeHeader6, "/H6"},
+    {CGPDFTagTypeList, "/L"},
+    {CGPDFTagTypeListItem, "/LI"},
+    {CGPDFTagTypeLabel, "/Lbl"},
+    {CGPDFTagTypeListBody, "/LBody"},
+    {CGPDFTagTypeTable, "/Table"},
+    {CGPDFTagTypeTableRow, "/TR"},
+    {CGPDFTagTypeTableHeaderCell, "/TH"},
+    {CGPDFTagTypeTableDataCell, "/TD"},
+    {CGPDFTagTypeTableHeader, "/THead"},
+    {CGPDFTagTypeTableBody, "/TBody"},
+    {CGPDFTagTypeTableFooter, "/TFoot"},
+    {CGPDFTagTypeSpan, "/Span"},
+    {CGPDFTagTypeQuote, "/Quote"},
+    {CGPDFTagTypeNote, "/Note"},
+    {CGPDFTagTypeReference, "/Reference"},
+    {CGPDFTagTypeBibliography, "/BibEntry"},
+    {CGPDFTagTypeCode, "/Code"},
+    {CGPDFTagTypeLink, "/Link"},
+    {CGPDFTagTypeAnnotation, "/Annot"},
+    {CGPDFTagTypeRuby, "/Ruby"},
+    {CGPDFTagTypeRubyBaseText, "/RB"},
+    {CGPDFTagTypeRubyAnnotationText, "/RT"},
+    {CGPDFTagTypeRubyPunctuation, "/RP"},
+    {CGPDFTagTypeWarichu, "/Warichu"},
+    {CGPDFTagTypeWarichuText, "/WT"},
+    {CGPDFTagTypeWarichuPunctiation, "/WP"},
+    {CGPDFTagTypeFigure, "/Figure"},
+    {CGPDFTagTypeFormula, "/Formula"},
+    {CGPDFTagTypeForm, "/Form"},
+    {CGPDFTagTypeObject, "/OBJR"},
+};
+
+const char *CGPDFTagTypeGetName(CGPDFTagType tagType) {
+    for (size_t i = 0; i < sizeof(tagNames) / sizeof(tagNames[0]); i++)
+        if (tagNames[i].type == tagType)
+            return tagNames[i].name;
+    return NULL;
+}
+
+void CGPDFContextBeginTag(CGContextRef context, CGPDFTagType tagType, CFDictionaryRef tagProperties) {
+    const struct {
+        CFStringRef property;
+        NSString *entry;
+    } texts[] = {
+        {kCGPDFTagPropertyActualText, @"ActualText"},
+        {kCGPDFTagPropertyAlternativeText, @"Alt"},
+        {kCGPDFTagPropertyTitleText, @"T"},
+        {kCGPDFTagPropertyLanguageText, @"Lang"},
+    };
+    NSMutableDictionary *entries = [NSMutableDictionary dictionary];
+    const char *name = CGPDFTagTypeGetName(tagType);
+
+    for (int i = 0; i < 4; i++) {
+        id text = [(NSDictionary *)tagProperties objectForKey:(id)texts[i].property];
+        if ([text isKindOfClass:[NSString class]])
+            [entries setObject:text forKey:texts[i].entry];
+    }
+    // macOS writes a null element for an unknown type. The names begin with a slash.
+    [pdfContext(context) beginTag:name ? name + 1 : "NonStruct" textEntries:entries];
+}
+
+void CGPDFContextEndTag(CGContextRef context) {
+    [pdfContext(context) endTag];
 }

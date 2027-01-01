@@ -51,6 +51,8 @@ CA_EXPORT CAShapeLayerLineCap const kCALineCapSquare NS_SWIFT_NAME(CAShapeLayerL
         NSArray *_lineDashPattern;
         CGRect _visibleHint;
         BOOL _hasVisibleHint;
+        // what the animated values covered at the last -display, else the null rectangle
+        CGRect _drawnExtent;
     NS_SIDE_IVARS_END(CAShapeLayer)
 }
 

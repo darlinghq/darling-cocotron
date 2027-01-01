@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2026 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -21,6 +22,8 @@
 #import <Foundation/NSObject.h>
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
+#include <CoreGraphics/CGWindow.h>
+#include <CoreGraphics/CGSDrawnMask.h>
 #if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
 #endif
@@ -92,6 +95,12 @@ typedef enum {
 	kCGSToplevelEventFullscreenSettled,
 	// The window system's preferred scale for the window changed (see -toplevelPreferredScale120).
 	kCGSToplevelEventPreferredScaleChanged,
+	// The first frame of the window's backing since the window was shown went to the window system. Windows that the
+	// window system shows only over a window with contents (Wayland: pop-ups) can be shown from now on.
+	kCGSToplevelEventContentsShown,
+	// The frame of a kCGSToplevelKindPlaced window went to another display, which the window system's surface cannot follow
+	// it to: the window may not be seen there until the UI layer hides and shows it.
+	kCGSToplevelEventDisplayLeft,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -143,6 +152,9 @@ typedef enum {
 	// The background of the desktop: on every desktop, below all windows, without a frame, not taking the focus. Where the
 	// window system has no such role the window is an ordinary toplevel.
 	kCGSToplevelKindDesktop,
+	// A window that is above the windows of other applications too, exactly where its frame is, and does not take the
+	// keyboard focus when it is shown. Where the window system has no such role the window is an ordinary toplevel.
+	kCGSToplevelKindPlaced,
 } CGSToplevelKind;
 
 typedef struct {
@@ -154,6 +166,11 @@ typedef struct {
 	bool takesFocusWhenShown;
 	// Not listed in a task bar or pager.
 	bool skipsTaskList;
+	// The keyboard focus in the window does not make its application the active one: the application that is active
+	// stays it (a panel with the nonactivating style).
+	bool nonactivating;
+	// With kCGSToplevelKindPlaced: above the windows other applications show fullscreen as well.
+	bool aboveFullscreen;
 	// The window it belongs to (for placement, stacking and grouping), nil for none; not retained.
 	CGSWindow* transientFor;
 	// The window belongs to transientFor in the sense of the application's own window system: it is a child window, a
@@ -166,6 +183,19 @@ typedef struct {
 	// only inside the window, so a window that reaches past its owner stays a toplevel of its own, related to the owner.
 	CGRect ownedRect;
 } CGSToplevelHints;
+
+// What a window list says of a window, for a window system that does not let a program see the windows of others: the
+// process that owns the window shares it with the other processes of the container (see -shareListing:).
+typedef struct {
+	double x, y, width, height; // points; y down from the top of the main display, or as the next line says
+	double alpha;
+	uint64_t place;             // among the windows of the process: larger is further in front
+	int32_t level;
+	uint8_t onScreen;
+	uint8_t yUp;                // y is the window's lower edge, up from the bottom of the main display
+	uint8_t sharing;            // CGWindowSharingType
+	uint8_t ignoresMouse;       // -ignoresMouse
+} CGSWindowListing;
 
 @interface CGSWindow : NSObject {
 	CGSConnection* _connection;
@@ -188,6 +218,9 @@ typedef struct {
 	NSString* _inputMethodSurroundingText;
 	CFRange _inputMethodSurroundingSelection;
 	uint32_t _inputMethodContentHint, _inputMethodContentPurpose;
+	// The window's entry in the shared window list, plus one; 0 before the first use, -1 when it has none (any more).
+	int _sharedEntry;
+	CGWindowSharingType _sharingType;
 }
 
 -(instancetype) initWithRegion:(CGSRegionRef) region
@@ -237,9 +270,16 @@ typedef struct {
 // resizes it. A zero or very large extent is no limit in that dimension; limits that are both absent
 // leave the size free.
 -(CGError) setToplevelMinimumSize:(CGSize) minimum maximumSize:(CGSize) maximum;
+// The ratio of width to height the window system's manager keeps when the user resizes the window, of the size
+// less `base` (in points); a zero ratio is none. It takes effect with the next -setToplevelMinimumSize:maximumSize:.
+-(CGError) setToplevelAspectRatio:(CGSize) ratio baseSize:(CGSize) base;
 // The window's opacity, 0 to 1, for a window system that composites windows. Also for the windows of
 // CGSNewWindow (CGSSetWindowAlpha).
 -(CGError) setToplevelAlpha:(CGFloat) alpha;
+// Whether other programs may read the window's contents: what the window lists of every process say in
+// kCGWindowSharingState, for a program that captures windows to keep to. A new window can be read. Nothing enforces it:
+// where the screen can be captured, the image functions of the window list also give a window that must not be read.
+@property(nonatomic) CGWindowSharingType sharingType;
 
 // What the window system reports about the window goes to the process' one UI layer through this handler (NULL
 // removes it; the handler is not told of events that happened before it was set, and none after the window
@@ -280,6 +320,11 @@ typedef struct {
 -(BOOL) toplevelWindowSystemComposites;
 // Pointer input goes to the windows below.
 -(CGError) setToplevelIgnoresMouseEvents:(BOOL) ignores;
+// Pointer input goes to the windows below where the window draws nothing (see CGSDrawnMask.h): neither its backing, as it
+// was presented last, nor its child surfaces, for which the UI layer gives the rectangles, from the upper left corner of the
+// window's surface. They take effect with the surface's next commit. Kept across -recreateToplevelWithAttributes:.
+-(CGError) setToplevelTakesMouseWhereDrawn:(BOOL) whereDrawn;
+-(void) setToplevelDrawnRects:(const CGSDrawnRect *) rects count:(size_t) count;
 // Whether the window system draws a title bar and frame around the window.
 -(CGError) setToplevelDecorated:(BOOL) decorated;
 
@@ -299,6 +344,13 @@ typedef enum {
 #define kCGSToplevelHiddenTitlebarCornerRadius 5.0
 -(CGError) setToplevelTitlebarKind:(CGSToplevelTitlebarKind) kind;
 -(CGSToplevelTitlebarKind) toplevelTitlebarKind;
+// Asks the window system to draw the title bar and frame dark (the window's content is), or as it does by default. A window
+// system that has no such request draws them as it always does.
+-(CGError) setToplevelDarkFrame:(BOOL) dark;
+// For the window systems where the frame's colours are a colour scheme of KDE: the path, on the host, of the dark scheme
+// that KDE installs with its default style (looked for in the host's XDG data directories), nil when it is not installed.
+// KWin takes a path, or the name of a file in the user's configuration directory, and not the name of an installed scheme.
++(NSString*) hostDarkColorScheme;
 // Whether a window that has a standard title bar should have it drawn by the UI layer inside its surface (a window
 // system where a client can ask for that: Wayland) even when the window system offers to draw it. See
 // -setToplevelClientDecorationLayout:. Does nothing on a window system whose manager always draws the frame.
@@ -381,7 +433,10 @@ typedef struct {
 // Whether the window is the window of a menu that is being tracked while it is shown: the window system's pointer and
 // keyboard are held for the newest such window, so that a click elsewhere or a key reaches the menu whichever window has the
 // focus (X11; a window system with its own popup grab, Wayland, keeps it). The observer is told when the pointer is held or
-// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself.
+// let go (-nativeConnectionMenuGrabChanged:). Does nothing in a relative mouse mode, which holds the pointer itself. For
+// toplevel windows and display overlay windows (_CGSCreateDisplayOverlayWindow()). Ask before the window is shown.
+// On Wayland a window of the Window Manager that is shown as a pop-up takes an xdg_popup grab, with the serial of the
+// last press; kCGSToplevelEventDismissed tells when the compositor dismisses it.
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds;
 
 // refuses (the queries answer for a window that is not so: not miniaturized, not fullscreen, not covered, not
@@ -405,6 +460,9 @@ typedef struct {
 // asked to focus it. A request that cannot be made yet (the window is not on the screen yet) is repeated when
 // it is. The answer is kCGSToplevelEventFocusGained.
 -(CGError) requestToplevelKeyboardFocus;
+// The same for a window that is not a toplevel window of the UI layer. active: the process is the front one, or it has
+// not asked before; otherwise the request is made only where the window system can tell that no window has the focus.
+-(CGError) requestPlainKeyboardFocus: (BOOL) active;
 // Forgets a request that waits for the window to appear.
 -(void) cancelToplevelKeyboardFocusRequest;
 // Whether the window system's keyboard focus is in this window now.
@@ -474,9 +532,10 @@ typedef struct {
 // accumulated since the window last showed the backing, until the next present or until the UI layer says the backing was
 // replaced (-discardPresentedBacking), whichever comes first; the bytes are read whenever the window shows the backing, not
 // necessarily during the call, and the UI layer may draw into them again meanwhile (the window shows what they hold then). A
-// window system that shows the pixels at once (X11) keeps nothing of them. A window system that paces its frames and
-// holds them back while the window is not ready (Wayland: not configured, a configure not applied yet, fullscreen not
-// settled) copies the bytes into its own buffer when it shows them, once per frame, and no more than that.
+// window system that shows the pixels at once (X11) reads them again only for a picture that this process takes of the window,
+// on any thread. A window system that paces its frames and holds them back while the window is not ready (Wayland: not
+// configured, a configure not applied yet, fullscreen not settled) copies the bytes into its own buffer when it shows them,
+// once per frame, and no more than that.
 // Returns NO, and shows nothing, when the window system has no such path (the UI layer then presents its backing by
 // other means), YES when the window shows the backing now or will.
 -(BOOL) presentBackingBytes:(const void*) bytes width:(size_t) width height:(size_t) height
@@ -497,6 +556,9 @@ typedef struct {
 // The UI layer has applied what the window system said in the last kCGSToplevelEventConfigured (rebuilt the backing for the
 // size it chose): the window may show the backing again. Until then, and after each showing, it holds the backing back.
 -(void) toplevelConfigureApplied;
+// The UI layer is about to rebuild the backing for a configure: the window holds it back again, also when a
+// -toplevelConfigureApplied for an earlier one came after this one arrived.
+-(void) toplevelConfigureApplying;
 // Sends the state the UI layer changed while the window shows content (its decorations, its icon) to the window system,
 // which applies it with the next frame (Wayland: a commit without a new buffer). Does nothing before the window is
 // configured.
@@ -504,6 +566,10 @@ typedef struct {
 // Sets the style bits (kCGSWindowStyle...). The backends override it to apply them to their
 // windows (it may be called before the window is first ordered in, and again later).
 -(CGError) setStyle:(uint32_t) styleFlags;
+// Whether pointer input goes to what is below the window, by its style or -setToplevelIgnoresMouseEvents:.
+-(BOOL) ignoresMouse;
+// The same for one point, from the upper left corner of the window's frame.
+-(BOOL) takesMouseAtPoint:(CGPoint) point;
 // The window that owns this one in the sense of the application's own window manager (0: none): a floating or utility
 // window of a document window, or any other window of a classic program that keeps its windows together. A window system
 // that gives a client no way to place windows may show the window attached to its owner (see CGSToplevelHints.owned).
@@ -544,6 +610,21 @@ typedef struct {
 
 @end
 
+@interface CGSWindow (SharedList)
+// For backends: what the window lists of the other processes of the container say of the window from now on, and its
+// title. The first call takes an entry of the shared list, the others only write to memory. The entry goes with
+// -invalidate, and with the process.
+-(void) shareListing:(const CGSWindowListing*) listing;
+-(void) shareTitle:(NSString*) title;
+-(void) withdrawListing;
+@end
+
+// The gray of the line at the edge of a borderless window with a shadow and of a menu (the light and the dark
+// appearance): what AppKit and the Menu Manager (HIToolbox) draw, so that their windows and menus match. The evidence
+// is at -[NSWindow _drawShadowEdgeIntoContext:size:scale:].
+#define kCGSWindowEdgeGrayLight (185.0f / 255)
+#define kCGSWindowEdgeGrayDark (19.0f / 255)
+
 // A toplevel window of the application's UI layer on the process' connection to the window system, or
 // nil when the window system cannot make one (the window then has to be made by the UI layer itself).
 // The window is owned by the connection until the UI layer releases it with CGSReleaseWindow() or
@@ -554,5 +635,15 @@ COREGRAPHICS_EXPORT BOOL _CGSToplevelWindowsSupportTranslucency(void);
 // The toplevel windows of the process' connection that are shown, front to back, as the numbers the UI layer
 // gave them (the order CGWindowListCopyWindowInfo() lists them in).
 COREGRAPHICS_EXPORT NSArray<NSNumber*>* _CGSOrderedToplevelWindowIDs(void);
+
+// Properties of a display stream that choose the windows in its frames, for ScreenCaptureKit. A stream does not start where
+// the window system cannot do it: its frames never show a window that was to be left out.
+// The number of a window: the frames show it alone, wherever it is and whatever covers it. The source rectangle is then one
+// of the window's own, from its top left corner, and the whole window without one.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamWindow;
+// An array of process ids: their windows are left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExcludedProcesses;
+// An array of window numbers that are exceptions: the window of a process above is shown, any other one is left out.
+COREGRAPHICS_EXPORT const CFStringRef _kCGSDisplayStreamExceptedWindows;
 
 #endif

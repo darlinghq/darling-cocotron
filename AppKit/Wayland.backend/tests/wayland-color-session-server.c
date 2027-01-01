@@ -10,7 +10,10 @@
 // wayland-color-session.sh. With the "surface" scenario it also changes each surface's preferred
 // description once, for wayland-surface-color.sh. With the "output" scenario the description of the
 // output changes twice, a moment after the client asks for the output's color management object, for
-// wayland-color-session.sh. The "formats" scenario advertises every format
+// wayland-color-session.sh. In the "preferred" scenario a surface's preferred description changes several
+// times at once, as for a window that crosses outputs while its client is busy; in the "preferred-failed"
+// scenario the description a client asks for after a change fails, and the one after the next change does
+// not. Both are for wayland-color-session.sh. The "formats" scenario advertises every format
 // the render manager can negotiate, for wayland-render-formats.sh. The "tablet" scenario also offers a
 // seat and zwp_tablet_manager_v2 and plays one pen stroke on the first toplevel, for
 // wayland-tablet-session.sh.
@@ -70,6 +73,8 @@ struct color_feedback {
     struct wl_list link;
     int changed;
     int alternate;
+    int fails;         // 1: the next description the client asks for fails, 2: it has failed
+    uint32_t identity; // the last one the "preferred" scenarios announced
 };
 static struct wl_list feedbacks;
 
@@ -338,6 +343,14 @@ static struct wl_resource *new_description(struct wl_client *c, uint32_t id,
     return r;
 }
 
+static void new_failed_description(struct wl_client *c, uint32_t id) {
+    struct wl_resource *r = wl_resource_create(c, &wp_image_description_v1_interface, 3, id);
+    wl_resource_set_implementation(r, &description_impl, NULL, description_gone);
+    printf("DESCRIPTION_FAILED\n");
+    fflush(stdout);
+    wp_image_description_v1_send_failed(r, WP_IMAGE_DESCRIPTION_V1_CAUSE_UNSUPPORTED, "not described");
+}
+
 static void color_output_destroy(struct wl_client *c, struct wl_resource *r) {
     wl_resource_destroy(r);
 }
@@ -474,7 +487,39 @@ static int surfacePreferenceChanged(void *data) {
     return 0;
 }
 
+// The "preferred" scenarios. A client takes the first identity it is told for the description it already
+// has, and asks again for each of the following ones.
+static void announcePreference(struct color_feedback *feedback, uint32_t identity) {
+    feedback->identity = identity;
+    logPreferenceChange(feedback, identity);
+    wp_color_management_surface_feedback_v1_send_preferred_changed2(feedback->resource, 0, identity);
+}
+
+static int surfacePreferenceChangedAgain(void *data) {
+    struct color_feedback *feedback = data;
+    if (feedback->identity == 0) {
+        announcePreference(feedback, 2);
+        announcePreference(feedback, 3);
+        if (strcmp(scenario, "preferred-failed") == 0) {
+            feedback->fails = 1;
+            wl_event_source_timer_update(feedback->changeTimer, 500);
+            return 0;
+        }
+    }
+    feedback->alternate = 1;
+    announcePreference(feedback, 4);
+    return 0;
+}
+
 static void schedulePreferenceChange(struct color_feedback *feedback) {
+    if (strncmp(scenario, "preferred", 9) == 0 && !feedback->changed) {
+        feedback->changed = 1;
+        feedback->changeTimer = wl_event_loop_add_timer(wl_display_get_event_loop(display),
+                                                        surfacePreferenceChangedAgain, feedback);
+        if (feedback->changeTimer != NULL)
+            wl_event_source_timer_update(feedback->changeTimer, 500);
+        return;
+    }
     if (strcmp(scenario, "surface") != 0 || feedback->changed || feedback->resource == NULL)
         return;
     feedback->changed = 1;
@@ -491,6 +536,11 @@ static void feedbackPreferred(struct wl_client *c, struct wl_resource *r, uint32
     printf("COLOR_FEEDBACK %s identity=1\n", request);
     fflush(stdout);
     struct color_feedback *feedback = wl_resource_get_user_data(r);
+    if (feedback->fails == 1) {
+        feedback->fails = 2;
+        new_failed_description(c, id);
+        return;
+    }
     new_description(c, id, descriptionForFeedback(feedback));
     schedulePreferenceChange(feedback);
 }
@@ -764,12 +814,12 @@ static void params_add(struct wl_client *c, struct wl_resource *r, int fd, uint3
         close(fd);
 }
 
-static void dmabuf_params_create(struct wl_client *c, struct wl_resource *r, uint32_t id,
+static void dmabuf_params_create(struct wl_client *c, struct wl_resource *r,
                                  int32_t width, int32_t height, uint32_t format, uint32_t flags) {
-    new_buffer(c, id);
+    // Unlike create_immed, the compositor makes the buffer object; the client destroys the params.
+    zwp_linux_buffer_params_v1_send_created(r, new_buffer(c, 0));
     printf("DMABUF_BUFFER %dx%d format=%u flags=%u\n", width, height, format, flags);
     fflush(stdout);
-    wl_resource_destroy(r);
 }
 
 static void dmabuf_params_create_immed(struct wl_client *c, struct wl_resource *r, uint32_t id,

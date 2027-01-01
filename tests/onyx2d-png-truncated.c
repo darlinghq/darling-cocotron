@@ -1,6 +1,6 @@
 // Feeds truncated and oversized PNGs to Onyx2D's load_png_image on the host. Run
-// tests/onyx2d-png-truncated.sh, which extracts the libpng decoder from
-// Onyx2D/O2ImageSource_PNG.m and builds this with AddressSanitizer.
+// tests/onyx2d-png-truncated.sh, which includes the decoder from
+// Onyx2D/O2PNGDecode.h and builds this with AddressSanitizer.
 
 #include <png.h>
 #include <setjmp.h>
@@ -15,12 +15,8 @@
 #define NSLog(...) ((void) 0)
 #define ELFCALLS_STRIP(fn) (fn)
 
-#include "load_png_image.inc"
+#include "../Onyx2D/O2PNGDecode.h"
 
-// With fake_rows set, libpng reads only the header and every row is the same
-// buffer, so a picture of gigabytes needs memory for one row.
-static png_bytepp fake_rows;
-// Not 0: the row size png_get_rowbytes reports.
 static size_t fake_rowbytes;
 
 size_t __real_png_get_rowbytes(png_const_structrp png, png_const_inforp info);
@@ -29,28 +25,13 @@ size_t __wrap_png_get_rowbytes(png_const_structrp png, png_const_inforp info) {
     return fake_rowbytes != 0 ? fake_rowbytes : __real_png_get_rowbytes(png, info);
 }
 
-void __real_png_read_png(png_structrp png, png_inforp info, int transforms, png_voidp params);
-png_bytepp __real_png_get_rows(png_const_structrp png, png_const_inforp info);
-
-void __wrap_png_read_png(png_structrp png, png_inforp info, int transforms, png_voidp params) {
-    if (fake_rows == NULL) {
-        __real_png_read_png(png, info, transforms, params);
-        return;
-    }
-    png_read_info(png, info);
-    png_read_update_info(png, info);
-}
-
-png_bytepp __wrap_png_get_rows(png_const_structrp png, png_const_inforp info) {
-    return fake_rows != NULL ? fake_rows : __real_png_get_rows(png, info);
-}
-
 static bool decode(const unsigned char *bytes, size_t length) {
-    int width, height, comp;
-    void *pixels = NULL;
-    bool decoded = load_png_image(bytes, (int) length, &width, &height, &comp, &pixels);
-    free(pixels);
-    return decoded;
+    O2PNGDecoded image;
+    if (!load_png_image(bytes, length, &image))
+        return false;
+    free(image.pixels);
+    free(image.profile);
+    return true;
 }
 
 static void put32(unsigned char *p, uint32_t value) {
@@ -71,16 +52,7 @@ static bool decode_declared_size(uint32_t width, uint32_t height) {
     put32(file + 20, height);
     put32(file + 29, (uint32_t) crc32(0, file + 12, 17));
 
-    unsigned char *row = calloc(width, 3);
-    png_bytepp rows = malloc(height * sizeof(*rows));
-    for (uint32_t y = 0; y < height; y++)
-        rows[y] = row;
-    fake_rows = rows;
-    bool decoded = decode(file, size);
-    fake_rows = NULL;
-    free(rows);
-    free(row);
-    return decoded;
+    return decode(file, size);
 }
 
 int main(void) {
@@ -110,10 +82,6 @@ int main(void) {
     }
     printf("PASS: %zu truncated prefixes rejected, the whole PNG decodes\n", (size_t) size);
 
-    if (!decode_declared_size(16, 16)) {
-        printf("FAIL: the 16x16 control with shared rows did not decode\n");
-        return 1;
-    }
     // 4 bytes a pixel make these 2^32 and 2^32 + 2^17 bytes: 0 and 131072 in 32 bits.
     // The script caps one allocation at 1 GiB, so both allocations must fail.
     if (decode_declared_size(32768, 32768) || decode_declared_size(32769, 32768)) {

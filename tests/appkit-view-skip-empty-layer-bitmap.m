@@ -1,12 +1,14 @@
 /*
  * Copyright (C) 2026 Darling Team
+ * Copyright (C) 2026 Marco Rolappe
  *
  * Licensed under the MIT license, the same as the rest of this project.
  */
 // Guest test: displayRectIgnoringOpacity: skips allocating a backing bitmap
 // context via lockFocus/unlockFocus for (1) layer-backed views with
 // wantsUpdateLayer == YES, and (2) plain layer-backed container views that
-// inherit NSView's empty -drawRect: and have nil layer.contents, while still
+// inherit NSView's empty -drawRect: and have no layer.contents, or ones a client
+// set, which stay (as observed on macOS 15.8.3), while still
 // displaying subviews, honoring custom -lockFocus overrides, and drawing views
 // that override -drawRect:.
 #import <AppKit/AppKit.h>
@@ -210,9 +212,9 @@ int main(void) {
         CHECK(gstateHooked.setUpGStateCalls > 0,
               "subclass overriding -setUpGState still ran setUpGState");
 
-        // Prepopulated plain view was not skipped (existing contents replaced/cleared).
-        CHECK([[prepopulated layer] contents] != (id) gRedImage,
-              "prepopulated plain backing layer still cleared on redisplay");
+        // A plain view keeps the contents a client set, as on macOS.
+        CHECK([[prepopulated layer] contents] == (id) gRedImage,
+              "prepopulated plain backing layer keeps the client's contents");
 
         // Redisplaying container again keeps layer.contents nil.
         [container setNeedsDisplay: YES];

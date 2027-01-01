@@ -28,10 +28,17 @@
     NS_EXTRA_IVARS_BEGIN(NSClickGestureRecognizer)
         NSInteger _numberOfClicksRequired;
         BOOL _numberOfClicksRequiredSet; // NO until set: the count is 1
+        BOOL _hadAllButtons;
+        NSUInteger _buttonMask;
+        NSUInteger _pressedButtons; // those of the mask
+        NSInteger _clicks;
+        NSPoint _startLocation; // in the window
+        NSTimeInterval _startTime;
     NS_SIDE_IVARS_END(NSClickGestureRecognizer)
 }
 
-// Kept and returned; no events are recognized yet.
+// All of these buttons have to be down together for a click (1: the primary one, 2: the secondary one, and so on).
+@property NSUInteger buttonMask;
 @property NSInteger numberOfClicksRequired;
 
 @end

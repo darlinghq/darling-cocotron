@@ -145,6 +145,8 @@ void NSDetermineBindingDebugLoggingLevel(void) {
     id ownBinders = [bindersForObjects objectForKey: key];
 
     if (!ownBinders) {
+        if (!create)
+            return nil;
         ownBinders = [NSMutableDictionary dictionary];
         [bindersForObjects setObject: ownBinders forKey: key];
     }

@@ -36,6 +36,7 @@ COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceGenericLab;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceACESCGLinear;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_709;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_709_PQ;
+COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_709_HLG;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceCoreMedia709;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020;
 COREGRAPHICS_EXPORT const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma;
@@ -128,6 +129,8 @@ COREGRAPHICS_EXPORT bool CGColorSpaceIsHLGBased(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceIsPQBased(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceIsHDR(CGColorSpaceRef space);
 COREGRAPHICS_EXPORT bool CGColorSpaceSupportsOutput(CGColorSpaceRef space);
+// Not public
+COREGRAPHICS_EXPORT bool CGColorSpaceIsICCCompatible(CGColorSpaceRef space);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 

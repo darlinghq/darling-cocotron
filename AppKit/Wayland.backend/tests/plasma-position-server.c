@@ -13,6 +13,8 @@
 //                              when the toplevel committed, with the size of the buffer it shows and its stacking
 //                              next to the owner (above unless place_below named the owner)
 //   PARENT <title> <parent title>   xdg_toplevel.set_parent (the parent's title is - for none)
+//   PALETTE <title> <palette>  org_kde_kwin_server_decoration_palette.set_palette for the toplevel's surface, and with the
+//                              palette - when the client releases the object
 //   TOPLEVEL <title>           a toplevel's first commit with no plasma request pending (printed for every
 //                              toplevel, so that a test can tell "no position sent" from "never shown")
 // The output lies at (output-x, output-y) in the compositor's layout, which is where the client's display
@@ -26,6 +28,7 @@
 #include "xdg-shell-server-protocol.h"
 #include "xdg-decoration-unstable-v1-server-protocol.h"
 #include "plasma-shell-server-protocol.h"
+#include "server-decoration-palette-server-protocol.h"
 
 static struct wl_display *display;
 static int output_x, output_y;
@@ -336,6 +339,43 @@ static void bind_decoration_manager(struct wl_client *c, void *data, uint32_t ve
     wl_resource_set_implementation(r, &decoration_manager_impl, NULL, NULL);
 }
 
+// ---- KDE's decoration palette: one object for a surface, destroyed by its release request
+
+static void report_palette(struct wl_resource *r, const char *palette) {
+    struct surface *surface = wl_resource_get_user_data(r);
+    printf("PALETTE %s %s\n", surface != NULL && surface->toplevel != NULL && surface->toplevel->title ?
+           surface->toplevel->title : "?", palette);
+    fflush(stdout);
+}
+
+static void palette_set(struct wl_client *c, struct wl_resource *r, const char *palette) {
+    report_palette(r, palette);
+}
+
+static void palette_release(struct wl_client *c, struct wl_resource *r) {
+    report_palette(r, "-");
+    wl_resource_destroy(r);
+}
+
+static const struct org_kde_kwin_server_decoration_palette_interface palette_impl = {
+    .set_palette = palette_set,
+    .release = palette_release,
+};
+
+static void palette_manager_create(struct wl_client *c, struct wl_resource *r, uint32_t id, struct wl_resource *surface) {
+    struct wl_resource *palette = wl_resource_create(c, &org_kde_kwin_server_decoration_palette_interface, 1, id);
+    wl_resource_set_implementation(palette, &palette_impl, wl_resource_get_user_data(surface), NULL);
+}
+
+static const struct org_kde_kwin_server_decoration_palette_manager_interface palette_manager_impl = {
+    .create = palette_manager_create,
+};
+
+static void bind_palette_manager(struct wl_client *c, void *data, uint32_t version, uint32_t id) {
+    struct wl_resource *r = wl_resource_create(c, &org_kde_kwin_server_decoration_palette_manager_interface, version, id);
+    wl_resource_set_implementation(r, &palette_manager_impl, NULL, NULL);
+}
+
 // ---- wl_subcompositor
 
 static void subsurface_set_position(struct wl_client *c, struct wl_resource *r, int32_t x, int32_t y) {
@@ -489,6 +529,7 @@ int main(int argc, char **argv) {
     wl_global_create(display, &wl_output_interface, 2, NULL, bind_output);
     wl_global_create(display, &xdg_wm_base_interface, 1, NULL, bind_wm);
     wl_global_create(display, &zxdg_decoration_manager_v1_interface, 1, NULL, bind_decoration_manager);
+    wl_global_create(display, &org_kde_kwin_server_decoration_palette_manager_interface, 1, NULL, bind_palette_manager);
     if (with_subcompositor)
         wl_global_create(display, &wl_subcompositor_interface, 1, NULL, bind_subcompositor);
     if (with_plasma)

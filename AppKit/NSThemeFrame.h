@@ -29,6 +29,8 @@ typedef enum {
     NSWindowBorderType _borderType;
     NSView *_titlebarContainer;
     BOOL _updatingStandardButtons;
+    unsigned _placedButtons; // one bit per NSWindowButton that had a place, in this view or elsewhere
+    CGFloat _buttonsToolbarHeight; // of the toolbar over the content, when the buttons were last placed
 }
 - (NSWindowBorderType) windowBorderType;
 - (void) setWindowBorderType: (NSWindowBorderType) borderType;
@@ -37,6 +39,8 @@ typedef enum {
 // them), and takes them out again when it does. When the window manager shows the title bar, the buttons
 // are kept in a hidden title bar view, so that they have a superview as on macOS.
 - (void) _updateStandardWindowButtons;
+// Private: gives the shown standard buttons layers, so that they show above the native windows of the content.
+- (void) _layerBackStandardWindowButtons;
 // Private: rebuilds the window's mouse tracking after a change of the window (see the QUIRK in NSThemeFrame.m).
 - (void) _updateMouseTracking;
 

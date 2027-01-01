@@ -35,6 +35,9 @@ CORETEXT_EXPORT CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descrip
 // The ascent of the font. macOS gives a larger value for a few fonts; see CTFont.m.
 CORETEXT_EXPORT CGFloat CTFontGetDefaultAscent(CTFontRef font);
 
+// CTFontCopyVariationAxes() with the axis names as the font has them, not localized.
+CORETEXT_EXPORT CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef font);
+
 // The character that the font maps to a glyph; empty when there is none.
 CORETEXT_EXPORT CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph);
 
@@ -264,6 +267,13 @@ CORETEXT_EXPORT CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSiz
 
 CORETEXT_EXPORT CGFloat CTFontGetWeight(CTFontRef font);
 CORETEXT_EXPORT CFCharacterSetRef CTFontCopySystemUIFontExcessiveLineHeightCharacterSet(void);
+// kind: 0 a sample of several lines, 1 a few characters, 2 one character
+CORETEXT_EXPORT CFStringRef CTCopySampleStringForLanguage(CFStringRef language, int kind);
+CORETEXT_EXPORT CFStringRef CTFontCopySampleStringWithLanguages(CTFontRef font, int kind, CFArrayRef languages, CFStringRef *actualLanguage);
+CORETEXT_EXPORT CFArrayRef CTFontCopySampleLettersWithLanguages(CTFontRef font, int kind, CFArrayRef languages);
+CORETEXT_EXPORT CFArrayRef CTFontDescriptorCopyDownloadableFontAttributesForRequests(CFArrayRef requests);
+// nameID: the ID in the font's name table (1 family, 2 style, 4 full name, ...)
+CORETEXT_EXPORT CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages, CFStringRef *actualLanguage);
 CORETEXT_EXPORT CFStringRef CTFontCopyTallestTextStyleLanguageForString(CFStringRef string);
 CORETEXT_EXPORT bool CTFontGetLanguageAwareOutsets(CTFontRef font, CGFloat *left, CGFloat *top, CGFloat *right, CGFloat *bottom);
 CORETEXT_EXPORT bool CTFontGetClippingMetrics(CTFontRef font, CGFloat *ascent, CGFloat *descent);

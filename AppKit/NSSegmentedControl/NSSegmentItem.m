@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSSegmentItem.h"
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
+#import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 
 @implementation NSSegmentItem
@@ -27,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (id) init {
     if ((self = [super init])) {
         _isEnabled = YES;
+        _alignment = NSCenterTextAlignment;
     }
     return self;
 }
@@ -41,6 +43,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [decoder decodeValuesOfObjCTypes: "f@@@@iiii", &width, &_image, &_label, &_menu, &_toolTip, &_tag,
                                           &flags, &unused[0], &unused[1]];
         _width = width;
+        _alignment = NSCenterTextAlignment;
         _isEnabled = ((unsigned) flags & 0x40000000u) == 0;
         _isSelected = ((unsigned) flags & 0x80000000u) != 0;
         return self;
@@ -55,6 +58,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // the key an archive carries on macOS 26.7.3 and 10.14.4 for a segment whose indicator is on (probe p769.m of
     // batch 12a in mac-probes/cristim)
     _showsMenuIndicator = [decoder decodeBoolForKey: @"NSSegmentItemShowMenuIndicator"];
+    // the key an archive carries on macOS 26.7.3 for a segment that is not centered
+    _alignment = [decoder containsValueForKey: @"NSSegmentItemAlignment"]
+                         ? [decoder decodeIntForKey: @"NSSegmentItemAlignment"]
+                         : NSCenterTextAlignment;
     return self;
 }
 
@@ -64,12 +71,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                        (long) _tag];
 }
 
+- (id) accessibilityElement {
+    return _accessibilityElement;
+}
+
+- (void) setAccessibilityElement: (id) element {
+    [element retain];
+    [_accessibilityElement release];
+    _accessibilityElement = element;
+}
+
 - (void) dealloc {
     [_image release];
     [_label release];
     [_menu release];
     [_toolTip release];
     [_accessibilityLabel release];
+    [_accessibilityIdentifier release];
+    [_accessibilityUserInputLabels release];
+    [_accessibilityElement release];
     [super dealloc];
 }
 
@@ -83,6 +103,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSImageScaling) imageScaling {
     return _imageScaling;
+}
+
+- (NSTextAlignment) alignment {
+    return _alignment;
 }
 
 - (BOOL) isEnabled {
@@ -109,8 +133,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _toolTip;
 }
 
+- (NSString *) accessibilityIdentifier {
+    return _accessibilityIdentifier;
+}
+
 - (NSString *) accessibilityLabel {
     return _accessibilityLabel;
+}
+
+- (NSArray *) accessibilityUserInputLabels {
+    return _accessibilityUserInputLabels;
 }
 
 - (CGFloat) width {
@@ -125,6 +157,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     image = [image retain];
     [_image release];
     _image = image;
+}
+
+- (void) setAlignment: (NSTextAlignment) alignment {
+    _alignment = alignment;
 }
 
 - (void) setEnabled: (BOOL) flag {
@@ -157,10 +193,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _toolTip = toolTip;
 }
 
+- (void) setAccessibilityIdentifier: (NSString *) identifier {
+    identifier = [identifier copy];
+    [_accessibilityIdentifier release];
+    _accessibilityIdentifier = identifier;
+}
+
 - (void) setAccessibilityLabel: (NSString *) label {
     label = [label copy];
     [_accessibilityLabel release];
     _accessibilityLabel = label;
+}
+
+- (void) setAccessibilityUserInputLabels: (NSArray *) labels {
+    labels = [labels copy];
+    [_accessibilityUserInputLabels release];
+    _accessibilityUserInputLabels = labels;
 }
 
 - (void) setWidth: (CGFloat) width {

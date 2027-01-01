@@ -254,13 +254,14 @@ static uint32_t scalar_draw_pixel(uint32_t src, uint32_t dst, int swap, int opaq
         return src;
     uint32_t a = src >> 24;
     if (a == 255) return src;
-    if (src == 0) return dst;
-    uint32_t keep = 255u - a;
-    uint32_t rb = (dst & 0x00FF00FFu) * keep + 0x00800080u;
-    rb = ((rb + ((rb >> 8) & 0x00FF00FFu)) >> 8) & 0x00FF00FFu;
-    uint32_t ag = ((dst >> 8) & 0x00FF00FFu) * keep + 0x00800080u;
-    ag = (ag + ((ag >> 8) & 0x00FF00FFu)) & 0xFF00FF00u;
-    return src + rb + ag;
+    if (a == 0) return dst;
+    uint32_t result = 0;
+    for (int shift = 0; shift < 32; shift += 8) {
+        uint32_t product = ((dst >> shift) & 255u) * (255u - a) + 0x80u;
+        uint32_t sum = ((src >> shift) & 255u) + ((product + (product >> 8)) >> 8);
+        result |= (sum < 255u ? sum : 255u) << shift; // a color above its alpha saturates, as on macOS
+    }
+    return result;
 }
 
 static void test_image_blit_differential(CGColorSpaceRef cs) {

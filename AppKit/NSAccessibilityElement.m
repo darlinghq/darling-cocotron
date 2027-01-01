@@ -53,6 +53,12 @@ ACCESSIBILITY_COMMON_METHODS
     [childElement setAccessibilityParent: self];
 }
 
+// NSAccessibility declares this, and an element implements the protocol: a subclass asks super. Allowed is what
+// the element has a method for, as when nothing was asked before.
+- (BOOL) isAccessibilitySelectorAllowed: (SEL) selector {
+    return selector != NULL && [self respondsToSelector: selector];
+}
+
 - (BOOL) isAccessibilityElement {
     return _NSAccessibilityStoredBool(self, _NSAccessibilityElementKey, YES);
 }

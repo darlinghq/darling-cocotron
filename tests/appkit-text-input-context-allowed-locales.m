@@ -44,6 +44,7 @@ int main(void)
 		CHECK([context.allowedInputSourceLocales isEqual:@[@"fr"]] || context.allowedInputSourceLocales == locales);
 		CHECK(other.allowedInputSourceLocales == nil);
 
+		CHECK([NSAllRomanInputSourcesLocaleIdentifier isEqualToString:@"NSAllRomanInputSourcesLocaleIdentifier"]);
 		context.allowedInputSourceLocales = @[NSAllRomanInputSourcesLocaleIdentifier];
 		CHECK([context.allowedInputSourceLocales isEqual:@[NSAllRomanInputSourcesLocaleIdentifier]]);
 		context.allowedInputSourceLocales = @[];

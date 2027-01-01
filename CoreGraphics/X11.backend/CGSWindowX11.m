@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 #import "CGSWindowX11.h"
+#import "X11FreeArea.h"
 #import "CGSConnectionX11.h"
 #import "CGSX11Drag.h"
 #import "CGSX11InputMethod.h"
@@ -31,6 +32,8 @@
 #import "X11AlphaShape.h"
 #import "X11Fullscreen.h"
 #import "X11WindowManager.h"
+#import "X11Occlusion.h"
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 
 #import <Foundation/NSString.h>
 #import <Foundation/NSData.h>
@@ -85,6 +88,78 @@ static void putImage(Display* display, Window window, GC gc, XImage* image, CGRe
 }
 #endif
 
+static pthread_mutex_t backingsLock = PTHREAD_MUTEX_INITIALIZER;
+static CGSX11Backing* backings;
+
+static void setBacking(CGSX11Backing* backing, CGSX11Backing value)
+{
+	[value.owner retain];
+	pthread_mutex_lock(&backingsLock);
+	id old = backing->owner;
+	if (old != nil)
+	{
+		CGSX11Backing** link = &backings;
+		while (*link != backing)
+			link = &(*link)->next;
+		*link = backing->next;
+	}
+	*backing = value;
+	if (value.owner != nil)
+	{
+		backing->next = backings;
+		backings = backing;
+	}
+	pthread_mutex_unlock(&backingsLock);
+	[old release]; // without the lock: this can free the pixels
+}
+
+// The owner of the copy is retained.
+static CGSX11Backing copyBacking(const CGSX11Backing* backing)
+{
+	pthread_mutex_lock(&backingsLock);
+	CGSX11Backing copy = *backing;
+	[copy.owner retain];
+	pthread_mutex_unlock(&backingsLock);
+	return copy;
+}
+
+BOOL CGSX11DrawWindowFromBacking(Display* display, Window window)
+{
+	CGSX11Backing backing = { 0 };
+	pthread_mutex_lock(&backingsLock);
+	for (CGSX11Backing* known = backings; known != NULL && backing.owner == nil; known = known->next)
+		if (known->window == window)
+			backing = *known;
+	[backing.owner retain];
+	pthread_mutex_unlock(&backingsLock);
+	if (backing.owner == nil)
+		return NO;
+
+	Window root, parent, *children = NULL;
+	unsigned count = 0;
+	XWindowAttributes attributes;
+	XImage* image = NULL;
+	if (XGetWindowAttributes(display, window, &attributes) && attributes.border_width == 0 &&
+		attributes.width == backing.width && attributes.height == backing.height &&
+		XQueryTree(display, window, &root, &parent, &children, &count) && count == 0)
+		image = createImage(display, attributes.visual, (unsigned) attributes.depth, (char*) backing.bytes,
+			(unsigned) backing.width, (unsigned) backing.height, backing.rowBytes);
+	if (children != NULL)
+		XFree(children);
+	if (image != NULL)
+	{
+		GC gc = XCreateGC(display, window, 0, NULL);
+		image->byte_order = LSBFirst;
+		image->bitmap_bit_order = LSBFirst;
+		putImage(display, window, gc, image, CGRectMake(0, 0, backing.width, backing.height));
+		XFreeGC(display, gc);
+		image->data = NULL;
+		X11DestroyImage(image);
+	}
+	[backing.owner release];
+	return image != NULL;
+}
+
 // X11's stacking requests need both windows mapped, which is the only precondition
 // XConfigureWindow() does not check for us.
 static BOOL isViewable(Display* display, Window window)
@@ -92,6 +167,15 @@ static BOOL isViewable(Display* display, Window window)
 	XWindowAttributes attributes;
 	return XGetWindowAttributes(display, window, &attributes) &&
 		attributes.map_state == IsViewable;
+}
+
+// A window can be destroyed while its configure event is handled, or while the focus is handed back to it.
+static XErrorHandler g_previousErrorHandler;
+static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
+{
+	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
+		return 0;
+	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
 }
 
 // The visual of the opaque toplevel windows. Rendering goes through EGL, and a visual that glXChooseVisual
@@ -172,6 +256,10 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return visualInfo.visual != NULL ? &visualInfo : NULL;
 }
 
+// Guards where a window takes the mouse (see "Mouse where the window draws"). Nothing waits or takes another lock of ours
+// under it.
+static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
+
 @implementation CGSWindowX11
 
 -(instancetype) initWithRegion:(CGSRegionRef) region
@@ -251,6 +339,10 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	[_title release];
 	[_contentsOutline release];
 	[_contentsShape release];
+	free(_drawnMask);
+	free(_drawnRects);
+	[_drawnChildRects release];
+	[_inputRegion release];
 	[_menuService release];
 	[_menuPath release];
 
@@ -258,6 +350,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	[_inputContext destroy];
 	[_inputContext release];
 
+	[self discardPresentedBacking];
 	if (_display != NULL && _gc != None)
 		XFreeGC(_display, _gc);
 	if (_display != NULL && _window != None)
@@ -303,6 +396,23 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return NO;
 }
 
+-(void) _moveFocusToRaisedWindow
+{
+	Window focused;
+	int revert;
+
+	if (_toplevel || _displayOverlay || _holdsMenuInput || (_styleFlags & (kCGSWindowStyleNoFocus | kCGSWindowStyleFloating))
+		|| !isViewable(_display, _window))
+		return;
+	XGetInputFocus(_display, &focused, &revert);
+	// Only from one of the process's own windows (ICCCM 4.1.7): a raise takes the focus from no other program
+	if ([_x11Connection _cgsWindowForNativeWindow: focused] == nil)
+		return;
+
+	XSetInputFocus(_display, _window, RevertToParent, CurrentTime);
+	[_x11Connection noteFocusMoved];
+}
+
 -(CGError) orderWindow:(CGSWindowOrderingMode) place relativeTo:(CGSWindow*) window
 {
 	if (window != nil)
@@ -343,6 +453,13 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	switch (place)
 	{
 		case kCGSOrderOut:
+			// The window whose application stayed active gets the keyboard back. A window manager may prefer
+			// another window of this process, which would activate the process.
+			if (_focusBefore != None && [self toplevelHoldsKeyboardFocus])
+				[self _activateWindow: _focusBefore];
+			_focusBefore = None;
+			if (_displayOverlay)
+				[self _returnOverlayFocus];
 			XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
 			[self _cgsWindowShownChanged: NO];
@@ -360,7 +477,12 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			}
 			return kCGSErrorSuccess;
 		case kCGSOrderIn:
+			[self _applyToplevelLevelState];
+			[self _keepFocusFromBackgroundProgram];
+			[self _surfacesWillShow];
 			XMapWindow(_display, _window);
+			if (_toplevel && !_toplevelUnmanaged)
+				[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
 			[self _keepDesktopWindowBelow];
 			_toplevelShown = YES;
 			[self _cgsWindowShownChanged: YES];
@@ -370,8 +492,13 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 			return kCGSErrorSuccess;
 		case kCGSOrderAbove:
 			// The window system asks for the contents with an expose event once it is shown
+			[self _keepFocusFromBackgroundProgram];
+			[self _surfacesWillShow];
 			XMapRaised(_display, _window);
 			[self _keepDesktopWindowBelow];
+			// A window manager answers a raise late, and several in a row in no order to rely on: while the focus is the
+			// process's, move it along with the window it raises, in the order of its own requests
+			[self _moveFocusToRaisedWindow];
 			_toplevelShown = YES;
 			// Another connection (the application's UI layer) grabs the
 			// pointer on the window once it is announced, so it must be
@@ -421,9 +548,33 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return _displayOverlay;
 }
 
+// Whether a window of this process other than an overlay is on the screen and may have the keyboard focus
+-(BOOL) _processShowsFocusableWindow
+{
+	BOOL shows = NO;
+	NSArray* windows = [_connection copyAllWindows];
+
+	for (CGSWindow* window in windows)
+	{
+		if (window == self || ![window isKindOfClass: [CGSWindowX11 class]])
+			continue;
+		CGSWindowX11* other = (CGSWindowX11*) window;
+		if (!other->_displayOverlay && !(other->_styleFlags & kCGSWindowStyleNoFocus) && other->_window != None
+			&& isViewable(_display, other->_window))
+		{
+			shows = YES;
+			break;
+		}
+	}
+	[windows release];
+	return shows;
+}
+
 // The overlay is on the screen: the keyboard focus goes to it (it is override-redirect, so the window manager
 // does not give it any), and a pointer grab the application wanted for it that could not be taken before is
-// taken now. The pointer is reached on the main thread, where its events are handled.
+// taken now. The pointer is reached on the main thread, where its events are handled. An overlay with
+// kCGSWindowStyleNoFocus (a menu bar) takes the focus only while it is all the process has on the screen that could
+// hold it: with a window of its own shown, that window keeps the focus, and a program that does not have it gets none.
 -(void) _displayOverlayShown
 {
 	if (![NSThread isMainThread])
@@ -431,9 +582,82 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		[self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: YES];
 		return;
 	}
-	XSetInputFocus(_display, _window, RevertToPointerRoot, CurrentTime);
+	if (!(_styleFlags & kCGSWindowStyleNoFocus) || ![self _processShowsFocusableWindow])
+	{
+		Window focused;
+		int revert;
+		XGetInputFocus(_display, &focused, &revert);
+		if (focused != _window)
+		{
+			[self _handOnOverlayFocus];
+			_focusBehindOverlay = focused;
+			_focusBehindOverlayRevert = revert;
+			_overlayTookFocus = YES;
+		}
+		XSetInputFocus(_display, _window, RevertToPointerRoot, CurrentTime);
+		[_x11Connection noteFocusMoved];
+	}
 	XFlush(_display);
 	[_x11Connection pointerWindowsChanged];
+}
+
+// Overlays may go in any order: one that took the focus from this one is given who this one had it from
+-(void) _handOnOverlayFocus
+{
+	if (!_overlayTookFocus)
+		return;
+
+	NSArray* windows = [_connection copyAllWindows];
+	for (CGSWindow* window in windows)
+	{
+		if (window == self || ![window isKindOfClass: [CGSWindowX11 class]])
+			continue;
+		CGSWindowX11* other = (CGSWindowX11*) window;
+		if (other->_overlayTookFocus && other->_focusBehindOverlay == _window)
+		{
+			other->_focusBehindOverlay = _focusBehindOverlay;
+			other->_focusBehindOverlayRevert = _focusBehindOverlayRevert;
+		}
+	}
+	[windows release];
+}
+
+// An overlay that goes gives the keyboard focus back to who had it: X would give it to PointerRoot, where the keys go to
+// whatever lies under the pointer, and are lost when that is not a window of the program (a menu closed over the desktop).
+-(void) _returnOverlayFocus
+{
+	if (!_overlayTookFocus)
+		return;
+	[self _handOnOverlayFocus];
+	_overlayTookFocus = NO;
+
+	// Only while nobody else was given the focus meanwhile
+	Window focused;
+	int revert;
+	XGetInputFocus(_display, &focused, &revert);
+	if (focused != _window && focused != PointerRoot)
+		return;
+
+	// The window that had it may be gone, or hidden, by now
+	g_previousErrorHandler = XSetErrorHandler(ELFCALLS_STRIP(ignoreBadWindow));
+	if (_focusBehindOverlay == None || _focusBehindOverlay == PointerRoot || isViewable(_display, _focusBehindOverlay))
+	{
+		XSetInputFocus(_display, _focusBehindOverlay, _focusBehindOverlayRevert, CurrentTime);
+		[_x11Connection noteFocusMoved];
+		XSync(_display, False);
+	}
+	XSetErrorHandler(g_previousErrorHandler);
+	g_previousErrorHandler = NULL;
+}
+
+-(void) _surfacesWillShow
+{
+	@synchronized(_surfaces)
+	{
+		for (CGSSurface* surface in [_surfaces objectEnumerator])
+			if ([surface isKindOfClass: [CGSSurfaceX11 class]])
+				[(CGSSurfaceX11*) surface _windowWillShow];
+	}
 }
 
 -(CGError) moveTo:(const CGPoint*) point
@@ -616,8 +840,9 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	[self withContentsFunction: presentContents context: &present];
 }
 
-// The pixels the UI layer drew are put on the window where they are: the XImage points at them, and nothing is
-// kept (the owner is not retained: the pixels are shown before the call returns). The image has the depth of the window's visual (the window of an alpha visual is composited by the window manager,
+// The pixels the UI layer drew are put on the window where they are: the XImage points at them. They are shown before the call
+// returns; the owner is kept for the pictures that this process takes of the window, also while its main thread waits for one.
+// The image has the depth of the window's visual (the window of an alpha visual is composited by the window manager,
 // which takes the premultiplied pixels as they are).
 -(BOOL) presentBackingBytes:(const void*) bytes width:(size_t) width height:(size_t) height
 	bytesPerRow:(size_t) rowBytes damage:(CGRect) damage opaque:(BOOL) opaque owner:(id) owner
@@ -640,11 +865,19 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	image->bitmap_bit_order = LSBFirst;
 	putImage(_display, _window, _gc, image, part);
 	[self _shapeToplevelToContents: (const uint8_t*) bytes rowBytes: rowBytes size: CGSizeMake(width, height)];
+	[self _updateDrawnMaskFrom: (const uint8_t*) bytes rowBytes: rowBytes width: width height: height part: part];
+	setBacking(&_backing, (CGSX11Backing) { .window = _window, .owner = owner, .bytes = bytes, .width = width, .height = height,
+		.rowBytes = rowBytes });
 	// The pixels are the caller's
 	image->data = NULL;
 	X11DestroyImage(image);
 	XFlush(_display);
 	return YES;
+}
+
+-(void) discardPresentedBacking
+{
+	setBacking(&_backing, (CGSX11Backing) { 0 });
 }
 
 // Without a compositor an X11 window cannot be translucent: the window takes the outline of what
@@ -790,15 +1023,6 @@ static BOOL X11ManagerSupports(Display* display, const char* name)
 	if (data != NULL)
 		XFree(data);
 	return found;
-}
-
-// The window can be destroyed while its configure event is handled.
-static XErrorHandler g_previousErrorHandler;
-static int ignoreBadWindow(Display* display, XErrorEvent* errorEvent)
-{
-	if (errorEvent->error_code == BadWindow || g_previousErrorHandler == NULL)
-		return 0;
-	return ((XErrorHandler) ELFCALLS_SIGN(g_previousErrorHandler))(display, errorEvent);
 }
 
 // A window manager that does not answer keeps reports back no longer than this.
@@ -947,12 +1171,21 @@ static const CFTimeInterval placementAnswerTimeout = 1;
 	XFlush(_display);
 }
 
+// A window manager gives a new window the focus by its own rules; the user time says not to for a background program.
+// Set before the window is mapped, which is when the manager reads it.
+-(void) _keepFocusFromBackgroundProgram
+{
+	if (!_toplevel && !_displayOverlay && !_CGSProgramTakesFocus())
+		[self _updateFocusOnShow];
+}
+
 // A window that floats over the others does not take the keyboard focus by being shown (ordering a window does not make it
-// the key window): the user time 0 tells the window manager (EWMH _NET_WM_USER_TIME). A click still gives it the focus.
+// the key window), and no window of an accessory or background program does: the user time 0 tells the window manager
+// (EWMH _NET_WM_USER_TIME). A click still gives it the focus.
 -(void) _updateFocusOnShow
 {
 	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
-	if ([self _isFloatingCGSWindow])
+	if ([self _isFloatingCGSWindow] || !_CGSProgramTakesFocus())
 	{
 		unsigned long zero = 0;
 		XChangeProperty(_display, _window, userTime, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &zero, 1);
@@ -1209,6 +1442,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// know whose window this is.
 	X11WindowOwnerPublish(_display, window);
 	X11WindowOwnerPublishWindowID(_display, window, (unsigned) [self windowId]);
+	// A window without the property has the initial state.
+	if (_sharingType != kCGWindowSharingReadOnly)
+		X11WindowOwnerPublishSharing(_display, window, _sharingType);
 
 	// Until the first frame, a translucent window shows its background: make that transparent rather than
 	// black.
@@ -1258,7 +1494,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	[_contentsOutline release];
 	_contentsOutline = nil;
 	_ignoresMouse = NO;
+	[self _forgetDrawnMask];
 	[self _applyApplicationMenu];
+	if (_darkFrame)
+		[self _applyDarkFrame];
 	_skipsTaskList = NO;
 	_wantsInputFocus = NO;
 	_fullscreenRequested = NO;
@@ -1371,6 +1610,15 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 // ICCCM 4.1.2.3 minimum and maximum sizes, in device pixels. A minimum of zero and a maximum of zero or too
 // large for a window are no limit, and a limit is hinted only when it applies in some dimension.
+-(CGError) setToplevelAspectRatio:(CGSize) ratio baseSize:(CGSize) base
+{
+	if (!_toplevel)
+		return kCGErrorIllegalArgument;
+	_toplevelAspect = ratio;
+	_toplevelAspectBase = base;
+	return kCGErrorSuccess;
+}
+
 -(CGError) setToplevelMinimumSize:(CGSize) minimum maximumSize:(CGSize) maximum
 {
 	if (!_toplevel)
@@ -1401,6 +1649,17 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 		hints->max_height = limitedHeight ? (int) fmax(deviceMaximum.height, hints->min_height) : (int) largest;
 	}
 
+	// ICCCM 4.1.2.3: the aspect ratios are two fractions of integers, checked against the size less the base size.
+	if (_toplevelAspect.width > 0 && _toplevelAspect.height > 0)
+	{
+		int x = (int) fmin(fmax(round(_toplevelAspect.width / _toplevelAspect.height * 10000), 1), INT_MAX / 2);
+		hints->flags |= PAspect | PBaseSize;
+		hints->min_aspect.x = hints->max_aspect.x = x;
+		hints->min_aspect.y = hints->max_aspect.y = 10000;
+		hints->base_width = (int) toplevelDeviceOrigin(_toplevelAspectBase.width, scale);
+		hints->base_height = (int) toplevelDeviceOrigin(_toplevelAspectBase.height, scale);
+	}
+
 	// The program always gives a window an explicit frame, so every window the window manager manages
 	// positions itself: say so, or the manager may place it as it likes, typically in the middle of the screen
 	// or over its parent. The frame is the client window's own rectangle, so a move must put the client window,
@@ -1415,6 +1674,16 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	XFree(hints);
 	XFlush(_display);
 	return kCGSErrorSuccess;
+}
+
+-(void) setSharingType:(CGWindowSharingType) type
+{
+	[super setSharingType: type];
+	if (_window != None)
+	{
+		X11WindowOwnerPublishSharing(_display, _window, type);
+		XSync(_display, False); // a picture is taken over another connection, whose requests could be carried out first
+	}
 }
 
 // The window's opacity through the EWMH _NET_WM_WINDOW_OPACITY property (a CARDINAL where 0xffffffff is fully
@@ -1524,7 +1793,22 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	if (level == _toplevelLevel)
 		return kCGSErrorSuccess;
 	_toplevelLevel = level;
+	[self _applyToplevelLevelState];
 	return [self restackToplevelForLevels];
+}
+
+// A window manager keeps a window of a level above the normal one (a floating panel) in front of ordinary windows only
+// when told so (EWMH _NET_WM_STATE_ABOVE). It drops the state of a withdrawn window, so this is said again at each map.
+-(void) _applyToplevelLevelState
+{
+	if (!_toplevel || _toplevelUnmanaged || !_toplevelStacksByLevel || _window == None)
+		return;
+
+	BOOL above = _toplevelLevel > kCGNormalWindowLevel;
+
+	if (above || _toplevelAbove)
+		[self _setNetWmState: XInternAtom(_display, "_NET_WM_STATE_ABOVE", False) on: above];
+	_toplevelAbove = above;
 }
 
 -(CGError) setToplevelStacksByLevel:(BOOL) stacks
@@ -1568,12 +1852,45 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return kCGSErrorSuccess;
 }
 
+-(void) _stackAboveClient:(Window) client
+{
+	XWindowChanges changes = {.sibling = client, .stack_mode = Above};
+
+	XReconfigureWMWindow(_display, _window, DefaultScreen(_display), CWSibling | CWStackMode, &changes);
+}
+
+// Some window managers (xfwm4 among them) focus a window that is raised, but none that is ordered above a sibling. So
+// this window goes above the one in front of its level, which brings it to the front and leaves the focus where it is.
+// The requests are for the window manager to carry out; nothing waits for it.
+-(void) _orderInFrontOfTopWindow
+{
+	Window front = [_x11Connection _frontToplevelForLevel: _toplevelLevel];
+
+	if (front == _window)
+		return;
+	[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
+	if (front == None)
+	{
+		XRaiseWindow(_display, _window);
+		return;
+	}
+
+	[self _stackAboveClient: front];
+}
+
 -(CGError) orderToplevelAbove:(CGSWindow*) sibling
 {
 	if (!_toplevel)
 		return kCGErrorIllegalArgument;
-	if (sibling == nil)
+	// Ordering a window in front does not give it the focus
+	if (sibling == nil && !_toplevelUnmanaged && isViewable(_display, _window))
+		[self _orderInFrontOfTopWindow];
+	else if (sibling == nil)
+	{
+		if (!_toplevelUnmanaged)
+			[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
 		XRaiseWindow(_display, _window);
+	}
 	else if ([self _stackRelativeTo: sibling mode: Above] != kCGSErrorSuccess)
 		return kCGErrorIllegalArgument;
 	return [self restackToplevelForLevels];
@@ -1608,15 +1925,9 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 	if (X11WindowManagerIsRunning(_display))
 	{
-		XEvent event;
-		memset(&event, 0, sizeof(event));
-		event.xclient.type = ClientMessage;
-		event.xclient.window = _window;
-		event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
-		event.xclient.format = 32;
-		event.xclient.data.l[0] = 1; // source indication: application
-		event.xclient.data.l[1] = CurrentTime;
-		XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
+		if (_toplevelNonactivating)
+			_focusBefore = X11OcclusionActiveWindow(_display);
+		[self _activateWindow: _window];
 		XFlush(_display);
 		_wantsInputFocus = NO;
 		return;
@@ -1638,14 +1949,57 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	}
 }
 
+-(void) _activateWindow:(Window) window
+{
+	XEvent event;
+	memset(&event, 0, sizeof(event));
+	event.xclient.type = ClientMessage;
+	event.xclient.window = window;
+	event.xclient.message_type = XInternAtom(_display, "_NET_ACTIVE_WINDOW", False);
+	event.xclient.format = 32;
+	event.xclient.data.l[0] = 1; // source indication: application
+	event.xclient.data.l[1] = _plainFocusTime;
+	XSendEvent(_display, DefaultRootWindow(_display), False, SubstructureRedirectMask | SubstructureNotifyMask, &event);
+}
+
 -(CGError) requestToplevelKeyboardFocus
 {
 	if (!_toplevel)
 		return kCGErrorIllegalArgument;
 	XRaiseWindow(_display, _window);
+	if (!_toplevelUnmanaged)
+		[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
 	[self restackToplevelForLevels];
 	[self _requestInputFocus];
 	return kCGSErrorSuccess;
+}
+
+// A selected window that is not a toplevel of the UI layer. Without this the window has the focus only if the window
+// manager gives it by itself, and xfwm4 does not when the program moved the focus just before with no time of the user's
+// (an overlay that went, see -_returnOverlayFocus).
+-(CGError) requestPlainKeyboardFocus:(BOOL) active
+{
+	if (_toplevel || _displayOverlay || (_styleFlags & (kCGSWindowStyleNoFocus | kCGSWindowStyleFloating)))
+		return kCGErrorIllegalArgument;
+	if (!active && X11OcclusionActiveWindow(_display) != None)
+		return kCGSErrorSuccess;
+
+	// The manager's timestamp check (focus stealing prevention) needs to know which action of the user this follows:
+	// the last key or button press, else the launch's (startup notification), else none (CurrentTime).
+	_plainFocusTime = [_x11Connection lastUserTime];
+	if (isViewable(_display, _window))
+		[self _requestInputFocus];
+	else
+		_wantsInputFocus = YES;
+	XFlush(_display);
+	return kCGSErrorSuccess;
+}
+
+// MapNotify of a window that is not a toplevel
+-(void) requestPendingFocus
+{
+	if (_wantsInputFocus)
+		[self _requestInputFocus];
 }
 
 -(void) cancelToplevelKeyboardFocusRequest
@@ -1674,6 +2028,15 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 -(void) windowSystemDidMap
 {
+	// xfwm4 copies the input region of a window onto its frame only when the region changes while it manages the window.
+	// One that was set before would leave a frame that takes the clicks, so it is set again.
+	if (_ignoresMouse)
+		X11WindowSetIgnoresMouseEvents(_display, _window, YES);
+	pthread_mutex_lock(&drawnLock);
+	[_inputRegion release];
+	_inputRegion = nil;
+	[self _applyInputRegion];
+	pthread_mutex_unlock(&drawnLock);
 	// The window manager has stacked the frame by now.
 	[self restackToplevelForLevels];
 	if (_wantsInputFocus)
@@ -1952,17 +2315,170 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	return X11CompositorRunning(_display, DefaultScreen(_display));
 }
 
+-(BOOL) ignoresMouse
+{
+	return _toplevel ? _ignoresMouse : [super ignoresMouse];
+}
+
 -(CGError) setToplevelIgnoresMouseEvents:(BOOL) ignores
 {
 	if (!_toplevel)
 		return kCGErrorIllegalArgument;
 	if (ignores == _ignoresMouse)
 		return kCGSErrorSuccess;
-	if (!X11WindowSetIgnoresMouseEvents(_display, _window, ignores))
-		return kCGErrorFailure;
-	_ignoresMouse = ignores;
+	// The lock: what the server was told last is what is noted here, also when another thread tells it something.
+	pthread_mutex_lock(&drawnLock);
+	const BOOL done = X11WindowSetIgnoresMouseEvents(_display, _window, ignores);
+	if (done)
+	{
+		_ignoresMouse = ignores;
+		[_inputRegion release];
+		_inputRegion = nil;
+		[self _applyInputRegion];
+	}
+	pthread_mutex_unlock(&drawnLock);
+	XFlush(_display);
+	return done ? kCGSErrorSuccess : kCGErrorFailure;
+}
+
+#pragma mark Mouse where the window draws
+
+// A window that takes the mouse only where it draws something (see CGSDrawnMask.h) has that as its input region: what the
+// backing that was presented last draws, and the rectangles of its child windows from the UI layer. A parent's input region
+// counts for the pointer over its child windows too. Until there is a mask all of the window takes the mouse.
+
+// Under the lock. The server hears only of a change.
+-(void) _applyInputRegion
+{
+	if (!_mouseWhereDrawn || _ignoresMouse || _drawnMask == NULL || _window == None)
+		return;
+	const size_t childCount = [_drawnChildRects length] / sizeof(CGSDrawnRect), count = _drawnRectCount + childCount;
+	const CGSDrawnRect* children = (const CGSDrawnRect*) [_drawnChildRects bytes];
+	NSMutableData* region = [[NSMutableData alloc] initWithLength: count * sizeof(XRectangle)];
+	XRectangle* rects = (XRectangle*) [region mutableBytes];
+	for (size_t i = 0; i < _drawnRectCount; i++)
+		rects[i] = (XRectangle) {
+			(short) _drawnRects[i].x, (short) _drawnRects[i].y,
+			(unsigned short) _drawnRects[i].width, (unsigned short) _drawnRects[i].height
+		};
+	for (size_t i = 0; i < childCount; i++)
+	{
+		const CGFloat scale = _toplevelScale;
+		const CGFloat left = floor(children[i].x * scale), top = floor(children[i].y * scale);
+		rects[_drawnRectCount + i] = (XRectangle) {
+			(short) left, (short) top,
+			(unsigned short) (ceil((children[i].x + children[i].width) * scale) - left),
+			(unsigned short) (ceil((children[i].y + children[i].height) * scale) - top)
+		};
+	}
+	int eventBase, errorBase, major, minor;
+	if (![region isEqualToData: _inputRegion] && XShapeQueryExtension(_display, &eventBase, &errorBase) &&
+		XShapeQueryVersion(_display, &major, &minor) && X11ShapeVersionHasInput(major, minor))
+	{
+		XShapeCombineRectangles(_display, _window, ShapeInput, 0, 0, rects, (int) count, ShapeSet, Unsorted);
+		[_inputRegion release];
+		_inputRegion = [region copy];
+	}
+	[region release];
+}
+
+// The window takes the mouse as a whole until a backing is presented again. Says nothing to the server.
+-(void) _forgetDrawnMask
+{
+	pthread_mutex_lock(&drawnLock);
+	free(_drawnMask);
+	free(_drawnRects);
+	_drawnMask = NULL;
+	_drawnRects = NULL;
+	_drawnRectCount = 0;
+	[_inputRegion release];
+	_inputRegion = nil;
+	pthread_mutex_unlock(&drawnLock);
+}
+
+// A part of the backing, in device pixels, was presented.
+-(void) _updateDrawnMaskFrom:(const uint8_t*) bytes rowBytes:(size_t) rowBytes width:(size_t) width height:(size_t) height
+	part:(CGRect) part
+{
+	pthread_mutex_lock(&drawnLock);
+	if (_mouseWhereDrawn)
+	{
+		const size_t cell = (size_t) fmax(1, lround(kCGSDrawnCellPoints * _toplevelScale));
+		if (_drawnMask == NULL || _drawnPixelsWide != width || _drawnPixelsHigh != height || _drawnCell != cell)
+		{
+			free(_drawnMask);
+			_drawnMask = (uint8_t*) malloc(((width + cell - 1) / cell) * ((height + cell - 1) / cell));
+			_drawnPixelsWide = width;
+			_drawnPixelsHigh = height;
+			_drawnCell = cell;
+			part = CGRectMake(0, 0, width, height);
+		}
+		if (_drawnMask != NULL)
+		{
+			CGSDrawnMaskReduce(bytes, rowBytes, width, height, cell, (size_t) part.origin.x, (size_t) part.origin.y,
+				(size_t) CGRectGetMaxX(part), (size_t) CGRectGetMaxY(part), _drawnMask);
+			free(_drawnRects);
+			_drawnRects = CGSDrawnMaskCopyRects(_drawnMask, (width + cell - 1) / cell, (height + cell - 1) / cell, cell,
+				&_drawnRectCount);
+			[self _applyInputRegion];
+		}
+	}
+	pthread_mutex_unlock(&drawnLock);
+}
+
+-(CGError) setToplevelTakesMouseWhereDrawn:(BOOL) whereDrawn
+{
+	if (!_toplevel)
+		return kCGErrorIllegalArgument;
+	pthread_mutex_lock(&drawnLock);
+	const BOOL changed = whereDrawn != _mouseWhereDrawn;
+	_mouseWhereDrawn = whereDrawn;
+	pthread_mutex_unlock(&drawnLock);
+	if (!changed)
+		return kCGSErrorSuccess;
+	[self _forgetDrawnMask];
+	if (whereDrawn)
+	{
+		// What is shown already
+		CGSX11Backing backing = copyBacking(&_backing);
+		if (backing.bytes != NULL)
+			[self _updateDrawnMaskFrom: (const uint8_t*) backing.bytes rowBytes: backing.rowBytes width: backing.width
+				height: backing.height part: CGRectMake(0, 0, backing.width, backing.height)];
+		[backing.owner release];
+	}
+	else if (_window != None)
+	{
+		pthread_mutex_lock(&drawnLock);
+		X11WindowSetIgnoresMouseEvents(_display, _window, _ignoresMouse);
+		pthread_mutex_unlock(&drawnLock);
+	}
 	XFlush(_display);
 	return kCGSErrorSuccess;
+}
+
+-(void) setToplevelDrawnRects:(const CGSDrawnRect*) rects count:(size_t) count
+{
+	pthread_mutex_lock(&drawnLock);
+	[_drawnChildRects release];
+	_drawnChildRects = [[NSData alloc] initWithBytes: rects length: count * sizeof(*rects)];
+	[self _applyInputRegion];
+	pthread_mutex_unlock(&drawnLock);
+	XFlush(_display);
+}
+
+-(BOOL) takesMouseAtPoint:(CGPoint) point
+{
+	if ([self ignoresMouse])
+		return NO;
+	pthread_mutex_lock(&drawnLock);
+	const XRectangle* rects = (const XRectangle*) [_inputRegion bytes];
+	const size_t count = [_inputRegion length] / sizeof(*rects);
+	const CGFloat x = point.x * _toplevelScale, y = point.y * _toplevelScale;
+	BOOL found = _inputRegion == nil;
+	for (size_t i = 0; i < count && !found; i++)
+		found = x >= rects[i].x && y >= rects[i].y && x < rects[i].x + rects[i].width && y < rects[i].y + rects[i].height;
+	pthread_mutex_unlock(&drawnLock);
+	return found;
 }
 
 // The frame of the window manager (the Motif hints' decorations; no hint leaves the choice to the manager).
@@ -1979,6 +2495,47 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// flags 2: the decorations are given, and there are none
 	long hints[5] = {2, 0, 0, 0, 0};
 	XChangeProperty(_display, _window, motif, motif, 32, PropModeReplace, (const unsigned char*) hints, 5);
+	return kCGSErrorSuccess;
+}
+
+// What a window tells its manager about a dark title bar. _GTK_THEME_VARIANT names the variant of the manager's theme (GTK sets
+// it from gtk-application-prefer-dark-theme); _KDE_NET_WM_COLOR_SCHEME has the path of a colour scheme for the decoration
+// (KWin reads it, KDE's own programs set it). A manager that knows neither ignores them.
+#define GTK_THEME_VARIANT_PROPERTY "_GTK_THEME_VARIANT"
+#define KDE_COLOR_SCHEME_PROPERTY "_KDE_NET_WM_COLOR_SCHEME"
+
+-(void) _applyDarkFrame
+{
+	if (!_toplevel || _window == None)
+		return;
+	static const char variant[] = "dark";
+	const char* scheme = [[CGSWindow hostDarkColorScheme] UTF8String];
+	Atom variantAtom = XInternAtom(_display, GTK_THEME_VARIANT_PROPERTY, False);
+	Atom schemeAtom = XInternAtom(_display, KDE_COLOR_SCHEME_PROPERTY, False);
+	if (_darkFrame)
+	{
+		XChangeProperty(_display, _window, variantAtom, XInternAtom(_display, "UTF8_STRING", False), 8, PropModeReplace,
+			(const unsigned char*) variant, sizeof(variant) - 1);
+		if (scheme != NULL)
+			XChangeProperty(_display, _window, schemeAtom, XA_STRING, 8, PropModeReplace, (const unsigned char*) scheme,
+				(int) strlen(scheme));
+	}
+	else
+	{
+		XDeleteProperty(_display, _window, variantAtom);
+		XDeleteProperty(_display, _window, schemeAtom);
+	}
+	XFlush(_display);
+}
+
+-(CGError) setToplevelDarkFrame:(BOOL) dark
+{
+	if (!_toplevel)
+		return kCGErrorIllegalArgument;
+	if (dark == _darkFrame)
+		return kCGSErrorSuccess;
+	_darkFrame = dark;
+	[self _applyDarkFrame];
 	return kCGSErrorSuccess;
 }
 
@@ -2025,7 +2582,8 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 // -[CGSConnectionX11 menuWindowShown:]).
 -(CGError) setToplevelHoldsInputForMenu:(BOOL) holds
 {
-	if (!_toplevel)
+	// Display overlay windows are what HIToolbox shows its menus in
+	if (!_toplevel && !_displayOverlay)
 		return kCGErrorIllegalArgument;
 	if (holds == _holdsMenuInput)
 		return kCGSErrorSuccess;
@@ -2139,7 +2697,8 @@ static BOOL X11HasWindowManager(Display* display)
 		const uint32_t* in = (const uint32_t*) [icon bytes];
 		for (size_t p = 0; p < count; p++)
 		{
-			uint32_t argb = in[p];
+			// little-endian words, as the icon bitmaps are made
+			uint32_t argb = CFSwapInt32LittleToHost(in[p]);
 			uint32_t alpha = argb >> 24;
 			if (alpha != 0 && alpha != 255)
 			{
@@ -2182,7 +2741,8 @@ static BOOL X11HasWindowManager(Display* display)
 		case kCGSToplevelKindTooltip: windowType = "_NET_WM_WINDOW_TYPE_TOOLTIP"; break;
 		case kCGSToplevelKindDock: windowType = "_NET_WM_WINDOW_TYPE_DOCK"; break;
 		case kCGSToplevelKindDesktop: windowType = "_NET_WM_WINDOW_TYPE_DESKTOP"; break;
-		case kCGSToplevelKindNormal: break;
+		case kCGSToplevelKindNormal:
+		case kCGSToplevelKindPlaced: break;
 	}
 	long windowTypeAtom = (long) XInternAtom(_display, windowType, False);
 	XChangeProperty(_display, _window, XInternAtom(_display, "_NET_WM_WINDOW_TYPE", False), XA_ATOM, 32,
@@ -2204,6 +2764,19 @@ static BOOL X11HasWindowManager(Display* display)
 	wmHints.flags = InputHint;
 	wmHints.input = hints->acceptsKeyboardInput ? True : False;
 	XSetWMHints(_display, _window, &wmHints);
+
+	_toplevelNonactivating = hints->nonactivating;
+	// Read by every Darling process when the focus moves (see windowIsNonactivating() in CGSConnectionX11.m).
+	Atom nonactivating = XInternAtom(_display, "_DARLING_NONACTIVATING", False);
+	if (hints->nonactivating)
+	{
+		unsigned long one = 1;
+		XChangeProperty(_display, _window, nonactivating, XA_CARDINAL, 32, PropModeReplace, (const unsigned char*) &one, 1);
+	}
+	else
+	{
+		XDeleteProperty(_display, _window, nonactivating);
+	}
 
 	Atom userTime = XInternAtom(_display, "_NET_WM_USER_TIME", False);
 	if (!hints->takesFocusWhenShown)
@@ -2265,6 +2838,10 @@ static BOOL X11HasWindowManager(Display* display)
 		PropModeReplace, (const unsigned char*) partial, 12);
 	XChangeProperty(_display, _window, XInternAtom(_display, "_NET_WM_STRUT", False), XA_CARDINAL, 32,
 		PropModeReplace, (const unsigned char*) strut, 4);
+	// Tells the menu bar from a panel of the desktop: see X11FreeArea.h.
+	long mark = 1;
+	XChangeProperty(_display, _window, XInternAtom(_display, X11_FREE_AREA_MENU_BAR_PROPERTY, False), XA_CARDINAL, 32,
+		PropModeReplace, (const unsigned char*) &mark, 1);
 	return kCGSErrorSuccess;
 }
 
@@ -2272,9 +2849,13 @@ static BOOL X11HasWindowManager(Display* display)
 // reference to this object is gone.
 -(void) invalidate
 {
+	// It may go without having been ordered out
+	if (_displayOverlay)
+		[self _returnOverlayFocus];
 	if (_holdsMenuInput)
 		[(CGSConnectionX11*) _connection menuWindowHidden: self];
-	if (_toplevel && _window != None)
+	// Nothing else unmaps an overlay that is released while shown: it would stay on the screen
+	if ((_toplevel || _displayOverlay) && _window != None)
 	{
 		@synchronized (_surfaces)
 		{
@@ -2282,6 +2863,7 @@ static BOOL X11HasWindowManager(Display* display)
 		}
 		[_inputContext destroy];
 		XDestroyWindow(_display, _window);
+		XFlush(_display);
 		_window = None;
 	}
 	[super invalidate];

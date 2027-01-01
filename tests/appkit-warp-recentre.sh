@@ -68,6 +68,8 @@ rel 10 5
 waitfor 'STEP 2'
 sleep 0.3
 for _ in $(seq 20); do rel 10 0; sleep 0.1; done
+waitfor 'STEP 3'
+rel 10 0
 for _ in $(seq 300); do grep -q -E '^(ALL PASSED|FAILED)' "$out" && break; sleep 0.1; done
 wait $pid
 status=$?

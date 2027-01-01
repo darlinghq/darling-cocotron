@@ -1,5 +1,6 @@
 /*
  * Copyright (C) 2026 Lubos Dolezel
+ * Copyright (C) 2026 Marco Rolappe
  *
  * Who owns -[CALayer contents] of a layer an NSView has: AppKit, which makes the bitmap the view drew the contents of
  * the layer it made itself (the default backing layer), or the client, for every other layer. The layer of a
@@ -13,6 +14,11 @@
  *   hosted layer, both orders of -setLayer: and -setWantsLayer:, a custom backing layer, wantsUpdateLayer:
  *                         the contents are still red
  * Behaviour observed on macOS 10.14.4 and 26.7.3 (the same on both); needs a display. No ARC.
+ *
+ * A view without a -drawRect: of its own draws nothing, so on its default backing layer too the contents are the
+ * client's: set before or after the window is shown, they survive a redisplay of the view, a resize, -[NSWindow
+ * display], a dirty superview, -lockFocus drawing and a subview whose text reaches past it. What -lockFocus drawing
+ * without client contents left behind does not survive a redisplay. Behaviour observed on macOS 15.8.3.
  */
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -124,6 +130,115 @@ static void redisplay(OwnershipView *view)
 	spin(0.5);
 }
 
+static void lockFocusAndDraw(NSView *view)
+{
+	[view lockFocus];
+	[[NSColor colorWithCalibratedRed: 0 green: 1 blue: 0 alpha: 1] set];
+	NSRectFill([view bounds]);
+	[view unlockFocus];
+	[window flushWindow];
+	spin(0.3);
+}
+
+// A plain NSView, which has no -drawRect: of its own, on its default backing layer
+static NSView *addPlainView(void)
+{
+	NSView *view = [[NSView alloc] initWithFrame: NSMakeRect(10, 10, 100, 50)];
+	[view setWantsLayer: YES];
+	[root addSubview: view];
+	spin(0.3);
+	return view;
+}
+
+static void expectKept(const char *name, NSView *view)
+{
+	spin(0.5);
+	expect(name, [[view layer] contents] == (id) red, centerPixel([view layer]));
+}
+
+static void plainViewCases(void)
+{
+	NSView *view;
+
+	window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
+	                                     styleMask: NSWindowStyleMaskTitled
+	                                       backing: NSBackingStoreBuffered
+	                                         defer: NO];
+	root = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
+	[root setWantsLayer: YES];
+	[window setContentView: root];
+	view = [[NSView alloc] initWithFrame: NSMakeRect(10, 10, 100, 50)];
+	[view setWantsLayer: YES];
+	[root addSubview: view];
+	[[view layer] setContents: (id) red];
+	[window makeKeyAndOrderFront: nil];
+	[window display];
+	expectKept("plain view: contents set before the window is shown are kept", view);
+	finish();
+
+	begin();
+	view = addPlainView();
+	[[view layer] setContents: (id) red];
+	[view setNeedsDisplay: YES];
+	[window displayIfNeeded];
+	expectKept("plain view: -setNeedsDisplay: keeps the client's contents", view);
+	finish();
+
+	begin();
+	view = addPlainView();
+	[[view layer] setContents: (id) red];
+	[view setFrameSize: NSMakeSize(90, 40)];
+	[window displayIfNeeded];
+	expectKept("plain view: a resize keeps the client's contents", view);
+	finish();
+
+	begin();
+	view = addPlainView();
+	[[view layer] setContents: (id) red];
+	[window display];
+	expectKept("plain view: -[NSWindow display] keeps the client's contents", view);
+	finish();
+
+	begin();
+	view = addPlainView();
+	[[view layer] setContents: (id) red];
+	[root setNeedsDisplay: YES];
+	[window displayIfNeeded];
+	expectKept("plain view: a dirty superview keeps the client's contents", view);
+	finish();
+
+	begin();
+	view = addPlainView();
+	[[view layer] setContents: (id) red];
+	lockFocusAndDraw(view);
+	expectKept("plain view: -lockFocus drawing keeps the client's contents", view);
+	finish();
+
+	begin();
+	view = addPlainView();
+	NSTextField *label = [NSTextField labelWithString: @"ffff"];
+	[label setFont: [NSFont fontWithName: @"Times-Italic" size: 30] ?: [NSFont systemFontOfSize: 30]];
+	[label setFrame: NSMakeRect(10, 0, 30, 35)];
+	[view addSubview: label];
+	spin(0.3);
+	[[view layer] setContents: (id) red];
+	[view setNeedsDisplay: YES];
+	[label setNeedsDisplay: YES];
+	[window displayIfNeeded];
+	expectKept("plain view: an overhanging subview keeps the client's contents", view);
+	finish();
+
+	begin();
+	view = addPlainView();
+	lockFocusAndDraw(view);
+	[view setNeedsDisplay: YES];
+	[window displayIfNeeded];
+	spin(0.5);
+	expect("plain view: -lockFocus drawing is gone after a redisplay", centerPixel([view layer]) != 0x00FF00FF,
+	       centerPixel([view layer]));
+	finish();
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -189,6 +304,8 @@ int main(void)
 		       centerPixel([view layer]) == 0xFF0000FF && view->updateLayerCalls > 0 && view->drawRectCalls == 0,
 		       centerPixel([view layer]));
 		finish();
+
+		plainViewCases();
 	}
 	printf(failures ? "FAIL\n" : "PASS\n");
 	return failures ? 1 : 0;

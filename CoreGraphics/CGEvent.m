@@ -100,7 +100,8 @@ CFDataRef CGEventCreateData(CFAllocatorRef allocator, CGEventRef event)
 	appendU32(d, e->_type);
 	appendU32(d, e->_flags);
 	appendU64(d, e->_timestamp);
-	appendU32(d, e->_locationValid ? 1 : 0);
+	// 2: the location is the one of the pointer
+	appendU32(d, !e->_locationValid ? 0 : e->_locationGiven ? 1 : 2);
 	appendU64(d, doubleBits(e->_location.x));
 	appendU64(d, doubleBits(e->_location.y));
 
@@ -166,7 +167,9 @@ CGEventRef CGEventCreateFromData(CFAllocatorRef allocator, CFDataRef data)
 	e->_type = (CGEventType) readLE(&r, 4);
 	e->_flags = (uint32_t) readLE(&r, 4);
 	e->_timestamp = readLE(&r, 8);
-	e->_locationValid = readLE(&r, 4) != 0;
+	uint64_t location = readLE(&r, 4);
+	e->_locationValid = location != 0;
+	e->_locationGiven = location == 1;
 	e->_location.x = bitsDouble(readLE(&r, 8));
 	e->_location.y = bitsDouble(readLE(&r, 8));
 
@@ -574,17 +577,21 @@ CGPoint CGEventGetUnflippedLocation(CGEventRef event)
 		conn = _CGSConnectionForID(CGSDefaultConnection);
 
 	// Implementaton should cache this for fast access
+	// The pool is for a program that has none that is drained: describing the displays makes autoreleased objects
+	NSAutoreleasePool* pool = [[NSAutoreleasePool alloc] init];
 	NSArray<CGSScreen*>* screens = [conn createScreens];
 
 	if ([screens count] == 0)
 	{
 		[screens release];
+		[pool drain];
 		return CGPointMake(-1, -1);
 	}
 
 	// The connection caches the displays to speed this up
 	pt.y = [[screens objectAtIndex: 0] bounds].size.height - pt.y;
 	[screens release];
+	[pool drain];
 
 	return pt;
 }
@@ -594,6 +601,32 @@ void CGEventSetLocation(CGEventRef event, CGPoint location)
 	if (!event)
 		return;
 	[(CGEvent*) event setLocation: location];
+	if (((CGEvent*) event)->_fields[kCGSEventHasWindowLocation] != 0)
+	{
+		CGEventSetWindowLocation(event, CGPointMake(-1, -1));
+		((CGEvent*) event)->_fields[kCGSEventHasWindowLocation] = 0;
+	}
+}
+
+void CGEventSetWindowLocation(CGEventRef event, CGPoint location)
+{
+	CGEvent* e = (CGEvent*) event;
+
+	if (!event)
+		return;
+	e->_fields[kCGSEventWindowLocationX] = (int64_t) doubleBits(location.x);
+	e->_fields[kCGSEventWindowLocationY] = (int64_t) doubleBits(location.y);
+	e->_fields[kCGSEventHasWindowLocation] = 1;
+}
+
+CGPoint CGEventGetWindowLocation(CGEventRef event)
+{
+	CGEvent* e = (CGEvent*) event;
+
+	if (!event)
+		return CGPointZero;
+	return CGPointMake(bitsDouble((uint64_t) e->_fields[kCGSEventWindowLocationX]),
+		bitsDouble((uint64_t) e->_fields[kCGSEventWindowLocationY]));
 }
 
 void CGEventKeyboardGetUnicodeString(CGEventRef event, UniCharCount maxStringLength, UniCharCount *actualStringLength, UniChar *unicodeString)
@@ -615,6 +648,17 @@ void CGEventKeyboardGetUnicodeString(CGEventRef event, UniCharCount maxStringLen
 		memcpy(unicodeString, e->_unicodeString, length * sizeof(UniChar));
 	if (actualStringLength)
 		*actualStringLength = length;
+}
+
+bool _CGSEventHasGivenLocation(CGEventRef event)
+{
+	return ((CGEvent*) event)->_locationGiven;
+}
+
+bool _CGSEventHasSetString(CGEventRef event)
+{
+	CGEvent* e = (CGEvent*) event;
+	return e != nil && e->_unicodeLength > 0 && !e->_unicodeDerived;
 }
 
 void CGEventKeyboardSetUnicodeString(CGEventRef event, UniCharCount stringLength, const UniChar *unicodeString)

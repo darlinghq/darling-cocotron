@@ -20,9 +20,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSLayoutManager.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextContainer.h>
+#import <AppKit/NSTypesetter.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSView.h>
 #import <AppKit/AKThreadShared.h>
@@ -65,6 +68,134 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 - (void) drawAtPoint: (NSPoint) point;
 @end
 
+@interface NSLayoutManager (NSStringDrawerLineHeight)
+- (CGFloat) _lineHeightForFont: (NSFont *) font;
+@end
+
+// The layout manager that strings are measured and drawn with as a whole. Its lines of the system font are a little
+// taller than the lines of a text view at some sizes; see -[NSFont _systemStringLineHeight].
+@interface NSFont (NSStringDrawerLineHeight)
+- (CGFloat) _systemStringLineHeight;
+@end
+
+__attribute__((visibility("hidden")))
+@interface NSStringDrawerLayoutManager : NSLayoutManager {
+    NSAttributedString *_unfixedString;
+}
+// The string as it was given, before -fixAttributesInRange: gave characters that its fonts lack another one.
+- (void) setUnfixedString: (NSAttributedString *) string;
+- (void) setUnfixedString: (NSString *) string attributes: (NSDictionary *) attributes;
+@end
+
+@implementation NSStringDrawerLayoutManager
+
+- (void) setUnfixedString: (NSAttributedString *) string {
+    // Copied: the caller may change its string later.
+    NSAttributedString *copy = [string copy];
+    [_unfixedString release];
+    _unfixedString = copy;
+}
+
+- (void) setUnfixedString: (NSString *) string attributes: (NSDictionary *) attributes {
+    [_unfixedString release];
+    _unfixedString = [[NSAttributedString alloc] initWithString: string attributes: attributes];
+}
+
+- (void) dealloc {
+    [_unfixedString release];
+    [super dealloc];
+}
+
+// UIFoundation's typesetter asks which font gives a line its height and baseline. As on macOS 10.14.4 and 26.7.3
+// (black-box), it is the font the string has, not one that stands in for it: a line of a string or a label is as tall
+// with such glyphs as without, and they may reach above and below it.
+- (NSDictionary *) _lineMetricsAttributesAtIndex: (NSUInteger) index {
+    return index < [_unfixedString length] ? [_unfixedString attributesAtIndex: index effectiveRange: NULL] : nil;
+}
+
+// NSTypesetter and NSLayoutManager ask for the height of a line of a font here.
+- (CGFloat) _lineHeightForFont: (NSFont *) font {
+    CGFloat height = [font _systemStringLineHeight];
+    return height > 0 ? height : [font defaultLineHeightForFont];
+}
+
+// UIFoundation's typesetter asks. As on macOS 26 (black-box), a string that is only an attachment is measured with the room of
+// its font, which a line of a text view does not have.
+- (BOOL) _attachmentLinesHaveFontRoom {
+    return YES;
+}
+
+// UIFoundation's typesetter asks. A drawn string's last line needs no room for the spacing after it: it is drawn into a
+// container as tall as the lines that are kept (macOS 26.7.3; test: appkit-draw-trailing-spacing.m).
+- (BOOL) _paragraphSpacingAfterLastLineFits {
+    return YES;
+}
+
+// UIFoundation's typesetter asks. As on macOS 26.7.3 (black-box), a drawn string with natural alignment is at the left also
+// when its paragraph style says right to left.
+- (BOOL) _naturalAlignmentIsLeft {
+    return YES;
+}
+
+@end
+
+// Where a string is measured or drawn without a size, a tail indent that is measured from the leading margin does not
+// wrap it (macOS 26).
+static NSParagraphStyle *unboundedStyle(NSParagraphStyle *style) {
+    if (style == nil || [style tailIndent] <= 0)
+        return style;
+    NSMutableParagraphStyle *changed = [[style mutableCopy] autorelease];
+    [changed setTailIndent: 0];
+    return changed;
+}
+
+static NSAttributedString *unboundedString(NSAttributedString *string) {
+    NSMutableAttributedString *changed = nil;
+    NSRange range;
+    for (NSUInteger at = 0; at < [string length]; at = NSMaxRange(range)) {
+        NSParagraphStyle *style = [string attribute: NSParagraphStyleAttributeName atIndex: at effectiveRange: &range];
+        NSParagraphStyle *unbounded = unboundedStyle(style);
+        if (unbounded == style)
+            continue;
+        if (changed == nil)
+            changed = [[string mutableCopy] autorelease];
+        [changed addAttribute: NSParagraphStyleAttributeName value: unbounded range: range];
+    }
+    return changed != nil ? changed : string;
+}
+
+static NSDictionary *unboundedAttributes(NSDictionary *attributes) {
+    NSParagraphStyle *style = [attributes objectForKey: NSParagraphStyleAttributeName];
+    NSParagraphStyle *unbounded = unboundedStyle(style);
+    if (unbounded == style)
+        return attributes;
+    NSMutableDictionary *changed = [[attributes mutableCopy] autorelease];
+    [changed setObject: unbounded forKey: NSParagraphStyleAttributeName];
+    return changed;
+}
+
+// One line has the same size at any alignment. In the middle or at the right of the large container it would lose the
+// fraction of its width where CGFloat is a float, so it is measured at the left.
+// Test: appkit-centered-text-size.m
+static NSAttributedString *stringToMeasure(NSAttributedString *string) {
+    NSUInteger length = [string length];
+    if (length == 0)
+        return string;
+    NSRange range;
+    NSParagraphStyle *style = [string attribute: NSParagraphStyleAttributeName
+                                        atIndex: 0
+                          longestEffectiveRange: &range
+                                        inRange: NSMakeRange(0, length)];
+    if (range.length < length || ([style alignment] != NSCenterTextAlignment && [style alignment] != NSRightTextAlignment) ||
+        [[string string] rangeOfCharacterFromSet: [NSCharacterSet newlineCharacterSet]].location != NSNotFound)
+        return string;
+    NSMutableParagraphStyle *left = [[style mutableCopy] autorelease];
+    [left setAlignment: NSLeftTextAlignment];
+    NSMutableAttributedString *changed = [[string mutableCopy] autorelease];
+    [changed addAttribute: NSParagraphStyleAttributeName value: left range: NSMakeRange(0, length)];
+    return changed;
+}
+
 @implementation NSStringDrawer
 
 + (NSStringDrawer *) sharedStringDrawer {
@@ -75,7 +206,7 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
     self = [super init];
     if (self != nil) {
         _textStorage = [NSTextStorage new];
-        _layoutManager = [NSLayoutManager new];
+        _layoutManager = [NSStringDrawerLayoutManager new];
         _textContainer = [[NSTextContainer alloc] init];
         [_textContainer setLineFragmentPadding: 0];
 
@@ -182,6 +313,7 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
     }
 
     [_textContainer setContainerSize: maxSize];
+    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: string attributes: attributes];
     [_textStorage beginEditing];
     [_textStorage
             replaceCharactersInRange: NSMakeRange(0, [_textStorage length])
@@ -220,8 +352,11 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 {
     if (maxSize.width == NSZeroSize.width &&
         maxSize.height == NSZeroSize.height)
+    {
         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
                              NSStringDrawerLargeDimension);
+        attributes = unboundedAttributes(attributes);
+    }
     NSStringDrawer_Engine* engine =
             [self _engineForString: string
                         attributes: attributes
@@ -232,10 +367,13 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 - (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
                            inSize: (NSSize) maxSize
 {
-    if (maxSize.width == NSZeroSize.width &&
-        maxSize.height == NSZeroSize.height)
+    BOOL unlimited = maxSize.width == NSZeroSize.width && maxSize.height == NSZeroSize.height;
+    if (unlimited)
+    {
         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
                              NSStringDrawerLargeDimension);
+        astring = unboundedString(astring);
+    }
 
     static NSStringDrawer_CacheItem* fastCacheKey;
     if (!fastCacheKey)
@@ -250,7 +388,9 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
     }
 
     [_textContainer setContainerSize: maxSize];
-    [_textStorage setAttributedString: astring];
+    NSAttributedString *measured = unlimited ? stringToMeasure(astring) : astring;
+    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: measured];
+    [_textStorage setAttributedString: measured];
     NSSize result = [_layoutManager usedRectForTextContainer: _textContainer].size;
 
     NSStringDrawer_CacheItem* realCacheKey = [[NSStringDrawer_CacheItem alloc]
@@ -261,6 +401,72 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 
     [realCacheKey release];
     return result;
+}
+
+// Latin text is all but always drawn with the glyphs of its own font, which stay within its lines: it is not looked at
+// further.
+- (BOOL) _textMayOverhang: (NSString *) text {
+    NSUInteger length = [text length];
+    unichar chars[64];
+    for (NSUInteger at = 0; at < length; at += 64) {
+        NSRange part = NSMakeRange(at, MIN((NSUInteger) 64, length - at));
+        [text getCharacters: chars range: part];
+        for (NSUInteger i = 0; i < part.length; i++) {
+            if (chars[i] >= 0x250)
+                return YES;
+        }
+    }
+    return NO;
+}
+
+- (BOOL) _overhangOfString: (NSAttributedString *) string above: (CGFloat *) above below: (CGFloat *) below {
+    *above = *below = 0;
+    if (![self _textMayOverhang: [string string]])
+        return NO;
+
+    NSMutableAttributedString *fixed = [[string mutableCopy] autorelease];
+    [fixed fixFontAttributeInRange: NSMakeRange(0, [fixed length])];
+    // as the text system draws it: without the features on by default, which it does not apply
+    [fixed addAttribute: @"KTDefaultFeaturesDisabled" value: [NSNumber numberWithBool: YES]
+                  range: NSMakeRange(0, [fixed length])];
+    // The glyphs are those of the shaped text: shaping chooses other forms and moves marks up and down.
+    CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) fixed);
+    if (line == NULL)
+        return NO;
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); r++) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, r);
+        CTFontRef used = (CTFontRef) CFDictionaryGetValue(CTRunGetAttributes(run), kCTFontAttributeName);
+        CFRange covered = CTRunGetStringRange(run);
+        if (used == NULL || covered.length == 0)
+            continue;
+        NSFont *own = [string attribute: NSFontAttributeName atIndex: covered.location effectiveRange: NULL];
+        if (own == nil)
+            own = [NSFont fontWithName: @"Helvetica" size: 12];
+        if ([(NSFont *) used isEqual: own])
+            continue;
+
+        CGFloat ascent = [_layoutManager defaultBaselineOffsetForFont: own];
+        CGFloat descent = ceil([_layoutManager _lineHeightForFont: own]) - ascent;
+        CFIndex glyphCount = CTRunGetGlyphCount(run);
+        for (CFIndex start = 0; start < glyphCount; start += 64) {
+            CFRange part = CFRangeMake(start, MIN((CFIndex) 64, glyphCount - start));
+            CGGlyph glyphs[64];
+            CGPoint positions[64];
+            CGRect bounds[64];
+            CTRunGetGlyphs(run, part, glyphs);
+            CTRunGetPositions(run, part, positions);
+            CTFontGetBoundingRectsForGlyphs(used, kCTFontOrientationDefault, glyphs, bounds, part.length);
+            for (CFIndex i = 0; i < part.length; i++) {
+                if (glyphs[i] == 0 || CGRectIsEmpty(bounds[i]))
+                    continue;
+                *above = MAX(*above, ceil(positions[i].y + CGRectGetMaxY(bounds[i]) - ascent));
+                *below = MAX(*below, ceil(-(positions[i].y + CGRectGetMinY(bounds[i])) - descent));
+            }
+        }
+    }
+    CFRelease(line);
+    return *above > 0 || *below > 0;
 }
 
 - (void) drawAttributedString: (NSAttributedString *) astring
@@ -278,8 +484,11 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
 {
     if (maxSize.width == NSZeroSize.width &&
         maxSize.height == NSZeroSize.height)
+    {
         maxSize = NSMakeSize(NSStringDrawerLargeDimension,
                              NSStringDrawerLargeDimension);
+        astring = unboundedString(astring);
+    }
     NSStringDrawer_Engine* engine =
             [self _engineForAttributedString: astring
                                      maxSize: maxSize];
@@ -309,7 +518,9 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
                    maximumNumberOfLines: maximumNumberOfLines
                           lastLineRange: lastLine
                           hasHiddenText: hasHiddenText
-                          numberOfLines: NULL];
+                          numberOfLines: NULL
+                          firstBaseline: NULL
+                           lastBaseline: NULL];
 }
 
 - (NSSize) sizeOfAttributedString: (NSAttributedString *) astring
@@ -318,6 +529,8 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
                     lastLineRange: (NSRange *) lastLine
                     hasHiddenText: (BOOL *) hasHiddenText
                     numberOfLines: (NSUInteger *) numberOfLines
+                    firstBaseline: (CGFloat *) firstBaseline
+                     lastBaseline: (CGFloat *) lastBaseline
 {
     if (lastLine != NULL)
         *lastLine = NSMakeRange(0, 0);
@@ -325,79 +538,126 @@ const CGFloat NSStringDrawerLargeDimension = 1000000.;
         *hasHiddenText = NO;
     if (numberOfLines != NULL)
         *numberOfLines = 0;
+    if (firstBaseline != NULL)
+        *firstBaseline = 0;
+    if (lastBaseline != NULL)
+        *lastBaseline = 0;
     if ([astring length] == 0)
         return NSZeroSize;
 
     // Lay out with an unlimited height: a container that is too short makes the
     // layout manager emit a clipped fragment for the line that does not fit.
     [_textContainer setContainerSize: NSMakeSize(maxSize.width, NSStringDrawerLargeDimension)];
+    [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: astring];
     [_textStorage setAttributedString: astring];
     NSRange glyphs = [_layoutManager glyphRangeForTextContainer: _textContainer];
 
     NSMutableArray *lines = [NSMutableArray array];
     CGFloat height = 0;
+    NSRect extraLine = [_layoutManager extraLineFragmentRect];
     NSUInteger index = 0;
-    CGFloat lineTop = 0, lineLeft = 0;
+    BOOL complete = YES;
     while (index < glyphs.length) {
-        NSRange lineGlyphs;
-        NSRect fragment = [_layoutManager lineFragmentRectForGlyphAtIndex: index
-                                                           effectiveRange: &lineGlyphs];
-        NSRect used = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: index
-                                                           effectiveRange: NULL];
-        NSRange chars = [_layoutManager characterRangeForGlyphRange: lineGlyphs
-                                                   actualGlyphRange: NULL];
+        NSUInteger start = index;
+        NSRange part;
+        NSRect fragment = [_layoutManager lineFragmentRectForGlyphAtIndex: start effectiveRange: &part];
+        NSRect used = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: start effectiveRange: NULL];
+        CGFloat left = NSMinX(used), right = NSMaxX(used);
+        index = NSMaxRange(part);
         // A line with several runs, around an attachment say, has a fragment
         // for each, side by side.
-        if ([lines count] > 0 && NSMinY(fragment) == lineTop) {
-            NSRange whole = NSUnionRange([[lines objectAtIndex: [lines count] - 2] rangeValue], chars);
-            [lines replaceObjectAtIndex: [lines count] - 2 withObject: [NSValue valueWithRange: whole]];
-            [lines replaceObjectAtIndex: [lines count] - 1
-                             withObject: [NSNumber numberWithDouble: NSMaxX(used) - lineLeft]];
-            height = MAX(height, NSMaxY(fragment));
-            index = NSMaxRange(lineGlyphs);
-            continue;
+        while (index < glyphs.length &&
+               NSMinY([_layoutManager lineFragmentRectForGlyphAtIndex: index effectiveRange: &part]) == NSMinY(fragment)) {
+            NSRect next = [_layoutManager lineFragmentUsedRectForGlyphAtIndex: index effectiveRange: NULL];
+            left = MIN(left, NSMinX(next));
+            right = MAX(right, NSMaxX(next));
+            index = NSMaxRange(part);
         }
-        if ([lines count] > 0 && NSMaxY(fragment) > maxSize.height + 0.01)
+        NSRange chars = [_layoutManager characterRangeForGlyphRange: NSMakeRange(start, index - start) actualGlyphRange: NULL];
+
+        // The spacing after the last line that is kept does not count (macOS 26).
+        CGFloat bottom = NSMaxY(used);
+        if (NSMaxRange(chars) < [astring length] || extraLine.size.height > 0)
+            bottom -= [[_textStorage attribute: NSParagraphStyleAttributeName atIndex: chars.location effectiveRange: NULL] lineSpacing];
+        // Each line adds three entries to the array.
+        if ([lines count] > 0 && (bottom > maxSize.height + 0.01 ||
+                                  (maximumNumberOfLines > 0 && [lines count] / 3 >= maximumNumberOfLines))) {
+            complete = NO;
             break;
-        // Each line adds two entries to the array.
-        if (maximumNumberOfLines > 0 && [lines count] / 2 >= maximumNumberOfLines)
-            break;
+        }
         [lines addObject: [NSValue valueWithRange: chars]];
-        [lines addObject: [NSNumber numberWithDouble: used.size.width]];
-        lineTop = NSMinY(fragment);
-        lineLeft = NSMinX(used);
-        height = NSMaxY(fragment);
-        index = NSMaxRange(lineGlyphs);
+        [lines addObject: [NSNumber numberWithDouble: right - left]];
+        [lines addObject: [NSNumber numberWithDouble: left]];
+        height = bottom;
+        CGFloat baseline = NSMaxY(fragment) - [[_layoutManager typesetter] baselineOffsetInLayoutManager: _layoutManager
+                                                                                              glyphIndex: start];
+        if (firstBaseline != NULL && [lines count] == 3)
+            *firstBaseline = baseline;
+        if (lastBaseline != NULL)
+            *lastBaseline = baseline;
+    }
+    NSUInteger count = [lines count] / 3;
+    // The empty line after a newline at the end counts where it fits.
+    if (complete && extraLine.size.height > 0 && NSMaxY(extraLine) <= maxSize.height + 0.01 &&
+        (maximumNumberOfLines == 0 || count < maximumNumberOfLines)) {
+        height = NSMaxY(extraLine);
+        count++;
+        NSFont *font = [_textStorage attribute: NSFontAttributeName atIndex: [astring length] - 1 effectiveRange: NULL];
+        if (font == nil)
+            font = [NSFont fontWithName: @"Helvetica" size: 12];
+        // The room below the baseline is the font's; any more height of the line is above its text.
+        if (lastBaseline != NULL)
+            *lastBaseline = height - (ceil([_layoutManager _lineHeightForFont: font]) - [_layoutManager defaultBaselineOffsetForFont: font]);
     }
 
     NSString *plain = [astring string];
     NSCharacterSet *spaces = [NSCharacterSet whitespaceCharacterSet];
-    CGFloat width = 0;
+    // Indents shift lines against each other: the text is as wide as all of them together (macOS 26).
+    CGFloat leftmost = CGFLOAT_MAX, rightmost = -CGFLOAT_MAX;
     NSRange last = NSMakeRange(0, 0);
-    for (NSUInteger i = 0; i + 1 < [lines count]; i += 2) {
+    CGFloat cutWidth = 0;
+    for (NSUInteger i = 0; i + 2 < [lines count]; i += 3) {
         NSRange chars = [[lines objectAtIndex: i] rangeValue];
         CGFloat lineWidth = [[lines objectAtIndex: i + 1] doubleValue];
+        // The white space that ends a line counts, as far as the width given has room for it (black-box observation on
+        // macOS 26.7.3). What is wider without it stays as wide.
+        // Test: appkit-string-wrapped-trailing-space.m
         NSUInteger end = NSMaxRange(chars);
-        BOOL wrapped = end < [plain length];
-        if (wrapped && end > chars.location && [spaces characterIsMember: [plain characterAtIndex: end - 1]]) {
+        // A used rect ends with the container: what the line would take without it is measured by itself.
+        if (maxSize.width > 0 && end > chars.location &&
+            (lineWidth >= maxSize.width - 0.01 || [spaces characterIsMember: [plain characterAtIndex: end - 1]])) {
+            CGFloat natural = [self sizeOfAttributedString: [astring attributedSubstringFromRange: chars]
+                                                    inSize: NSZeroSize].width;
+            lineWidth = MAX(lineWidth, natural);
+        }
+        if (maxSize.width > 0 && lineWidth > maxSize.width && end > chars.location &&
+            [spaces characterIsMember: [plain characterAtIndex: end - 1]]) {
             while (end > chars.location && [spaces characterIsMember: [plain characterAtIndex: end - 1]])
                 end--;
             // Measured through the cached size path, which reuses the shared layout.
-            lineWidth = [self sizeOfAttributedString:
-                                [astring attributedSubstringFromRange:
-                                        NSMakeRange(chars.location, end - chars.location)]
-                                              inSize: NSZeroSize].width;
+            CGFloat textWidth = [self sizeOfAttributedString:
+                                              [astring attributedSubstringFromRange:
+                                                      NSMakeRange(chars.location, end - chars.location)]
+                                                      inSize: NSZeroSize].width;
+            lineWidth = MAX(textWidth, maxSize.width);
+            cutWidth = MAX(cutWidth, lineWidth);
         }
-        width = MAX(width, lineWidth);
+        CGFloat left = [[lines objectAtIndex: i + 2] doubleValue];
+        leftmost = MIN(leftmost, left);
+        rightmost = MAX(rightmost, left + lineWidth);
         last = chars;
     }
+    CGFloat width = rightmost > leftmost ? rightmost - leftmost : 0;
+    // Aligned lines with more white space than there is room for start at different places.
+    if (cutWidth > 0)
+        width = MIN(width, cutWidth);
 
     if (lastLine != NULL)
         *lastLine = last;
     if (hasHiddenText != NULL)
         *hasHiddenText = NSMaxRange(last) < [astring length];
     if (numberOfLines != NULL)
-        *numberOfLines = [lines count] / 2;
+        *numberOfLines = count;
     return NSMakeSize(width, height);
 }
 
@@ -580,11 +840,19 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
     CGContextRef graphicsPort = NSCurrentGraphicsPort();
     CGContextSaveGState(graphicsPort);
 
-    // Clip the drawing to the specified rectangle
-    CGContextClipToRect(graphicsPort, rect);
-
     NSAttributedString *string = self;
     NSSize size = [string size];
+
+    // Clip the drawing to the specified rectangle. Glyphs of a font that stands in for the string's own may reach above
+    // and below lines that fit in it (macOS 26.7.3).
+    NSRect clip = rect;
+    CGFloat above, below;
+    if (size.height <= rect.size.height + 0.5 &&
+        [[NSStringDrawer sharedStringDrawer] _overhangOfString: self above: &above below: &below]) {
+        clip.origin.y -= [[NSGraphicsContext currentContext] isFlipped] ? above : below;
+        clip.size.height += above + below;
+    }
+    CGContextClipToRect(graphicsPort, clip);
 
     // Check if the string width is larger than the rect and if truncation is necessary
     if (size.width > rect.size.width &&
@@ -700,7 +968,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
 
 - (void) _setUpWithMaxSize: (NSSize) size {
     _textStorage = [NSTextStorage new];
-    _layoutManager = [NSLayoutManager new];
+    _layoutManager = [NSStringDrawerLayoutManager new];
     _textContainer = [[NSTextContainer alloc] init];
     [_textContainer setLineFragmentPadding: 0];
 
@@ -716,6 +984,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
     if (self != nil) {
         [self _setUpWithMaxSize: size];
 
+        [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: string attributes: attributes];
         [_textStorage beginEditing];
         [_textStorage
                 replaceCharactersInRange: NSMakeRange(0, [_textStorage length])
@@ -733,6 +1002,7 @@ __attribute__((visibility("hidden"))) NSAttributedString *NSStringDrawerEllipsiz
     if (self != nil) {
         [self _setUpWithMaxSize: size];
 
+        [(NSStringDrawerLayoutManager *) _layoutManager setUnfixedString: string];
         [_textStorage setAttributedString: string];
     }
     return self;

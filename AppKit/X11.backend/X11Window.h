@@ -69,12 +69,15 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     BOOL _hasAlpha;   // created with the 32-bit visual and an alpha surface
     BOOL _wasMapped;  // the visual is settled when the window is first mapped
     BOOL _hasShadow;
+    BOOL _acceptsKeyboardInput; // what the window manager was told last (see -updateWindowManagerHints)
     BOOL _keyRequested; // the application asked for this window to become key and the focus has not answered yet
     CGFloat _appliedAlpha; // the window's alpha value as last applied to the X window
     BOOL _alphaIsZero; // _appliedAlpha is 0
     BOOL _chromeless; // no window manager frame and no title bar: rounded corners and an outline (see -setTitlebarKind:)
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
     BOOL _invisibleWithoutCompositor; // alpha 0 made the window invisible by shape (see -updateInvisibility)
+    BOOL _mouseWhereDrawn; // it takes the mouse only where it draws something (see CGSDrawnMask.h)
+    int _mouseCallPending; // another thread changed what that depends on (atomic)
     // The subwindow whose layer tree draws into _cglWindow instead of its
     // own drawable (see -[X11SubWindow sharedCGLWindow]), and whether its
     // frames wait for the display refresh.
@@ -83,8 +86,11 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     // The presentation hints as last written to the window.
     BOOL _bypassCompositorHint;
     BOOL _variableRefreshHint;
+    // Every subwindow that still exists, not retained (a subwindow takes itself out when it goes, see
+    // -forgetSubWindow:).
+    CFMutableArrayRef _subWindows;
     // The subwindows in the order they are drawn, the lowest first, as -orderSubWindows: last gave them (not
-    // retained: a subwindow takes itself out when it goes, see -forgetSubWindow:).
+    // retained either). Not necessarily all of them.
     id *_subWindowOrder;
     NSUInteger _subWindowOrderCount;
 
@@ -118,6 +124,7 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 // every value handed to X is in device pixels. One rounding serves the X window
 // and the backing surface, which the GL viewport follows.
 - (NSSize) deviceSize: (NSSize) size;
+- (CGFloat) frameHeight;
 - (O2Rect) deviceRect: (O2Rect) rect;
 // A copy of the window's drawn pixels in a rectangle of device pixels from the top-left
 // corner, or NULL if the window has no backing yet. Release it.
@@ -148,10 +155,16 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 
 - (BOOL) isFullyTransparent;
 - (BOOL) takeKeyRequest;
+// The focus went to another window.
+- (void) focusLost;
 - (BOOL) isMenuOrPopup;
 
 // What the window system said about the window (see CGSToplevelEvent), passed on to the delegate.
 - (void) toplevelEvent: (const CGSToplevelEvent *) event;
+// Whether the window takes the mouse only where it draws something. The subwindows then tell what they draw with each frame.
+- (BOOL) takesMouseWhereDrawn;
+// On the main thread: what a subwindow draws changed.
+- (void) updateDrawnRects;
 @end
 
 void CGNativeBorderFrameWidthsForStyle(NSUInteger styleMask, CGFloat *top,

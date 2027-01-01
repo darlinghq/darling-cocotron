@@ -4,9 +4,17 @@
 #import <AppKit/NSSearchFieldCell.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSEvent.h>
+#include <math.h>
 
 @interface NSSearchFieldCell (NSSearchToolbarItem)
 - (void) _setResignsFirstResponderWithCancel: (BOOL) value;
+@end
+
+@interface NSSearchToolbarItem ()
+- (CGFloat) preferredWidthForSearchFieldRepresentation;
+- (void) setPreferredWidthForSearchFieldRepresentation: (CGFloat) width;
+- (CGFloat) minimumWidthForSearchFieldRepresentation;
+- (void) setMinimumWidthForSearchFieldRepresentation: (CGFloat) width;
 @end
 
 @implementation NSSearchToolbarItem
@@ -47,6 +55,7 @@
 - (id) copyWithZone: (NSZone *) zone {
     NSSearchToolbarItem *copy = [[[self class] allocWithZone: zone]
             initWithItemIdentifier: [self itemIdentifier]];
+    [copy setMinimumWidthForSearchFieldRepresentation: _minimumWidthForSearchFieldRepresentation];
     [copy setPreferredWidthForSearchField: _preferredWidthForSearchField];
     [copy setResignsFirstResponderWithCancel: _resignsFirstResponderWithCancel];
     [copy setLabel: [self label]];
@@ -71,6 +80,22 @@
     _searchField = searchField;
     [self setView: _searchField];
     [[_searchField cell] _setResignsFirstResponderWithCancel: _resignsFirstResponderWithCancel];
+    if (_hasConfiguredSearchFieldWidth)
+        [self _applySearchFieldWidths];
+}
+
+- (void) _applySearchFieldWidths {
+    if (_searchField == nil || _preferredWidthForSearchField <= 0)
+        return;
+    NSRect frame = [_searchField frame];
+    frame.size.width = _preferredWidthForSearchField;
+    [_searchField setFrame: frame];
+    CGFloat minWidth = (_minimumWidthForSearchFieldRepresentation > 0 &&
+                        _minimumWidthForSearchFieldRepresentation < _preferredWidthForSearchField)
+            ? _minimumWidthForSearchFieldRepresentation
+            : _preferredWidthForSearchField;
+    [self setMinSize: NSMakeSize(minWidth, frame.size.height)];
+    [self setMaxSize: frame.size];
 }
 
 - (CGFloat) preferredWidthForSearchField {
@@ -78,14 +103,33 @@
 }
 
 - (void) setPreferredWidthForSearchField: (CGFloat) width {
-    if (width <= 0)
+    if (!isfinite(width) || width <= 0)
         return;
     _preferredWidthForSearchField = width;
-    NSRect frame = [_searchField frame];
-    frame.size.width = width;
-    [_searchField setFrame: frame];
-    [self setMinSize: frame.size];
-    [self setMaxSize: frame.size];
+    _hasConfiguredSearchFieldWidth = YES;
+    [self _applySearchFieldWidths];
+}
+
+// GUESS from the selector names (observed at run time): representation width accessors mirror
+// preferredWidthForSearchField and clamp minSize.width to minimumWidth when positive.
+- (CGFloat) preferredWidthForSearchFieldRepresentation {
+    return [self preferredWidthForSearchField];
+}
+
+- (void) setPreferredWidthForSearchFieldRepresentation: (CGFloat) width {
+    [self setPreferredWidthForSearchField: width];
+}
+
+- (CGFloat) minimumWidthForSearchFieldRepresentation {
+    return _minimumWidthForSearchFieldRepresentation;
+}
+
+- (void) setMinimumWidthForSearchFieldRepresentation: (CGFloat) width {
+    if (!isfinite(width) || width < 0)
+        return;
+    _minimumWidthForSearchFieldRepresentation = width;
+    _hasConfiguredSearchFieldWidth = YES;
+    [self _applySearchFieldWidths];
 }
 
 - (BOOL) resignsFirstResponderWithCancel {

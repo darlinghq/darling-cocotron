@@ -278,12 +278,12 @@ int main(void) {
             CHECK([ctx save:&err]);
             [ctx release];
         }
-        /* Valid metadata but corrupt darling_objects row -> fails without clobbering */
+        /* Valid metadata but tables of an entity the model has not -> fails without clobbering */
         NSString *badObjPath = [dir stringByAppendingPathComponent:@"bad-obj.sqlite"];
         CHECK([psc replacePersistentStoreAtURL:[NSURL fileURLWithPath:badObjPath] destinationOptions:nil withPersistentStoreFromURL:srcCDURL sourceOptions:nil storeType:NSSQLiteStoreType error:&err]);
         sqlite3 *badDb = NULL;
         CHECK(sqlite3_open_v2([badObjPath fileSystemRepresentation], &badDb, SQLITE_OPEN_READWRITE, NULL) == SQLITE_OK);
-        CHECK(sqlite3_exec(badDb, "DELETE FROM darling_values; DELETE FROM darling_objects; INSERT INTO darling_objects VALUES('BadEntity/1', 'NoSuchEntity', 1);", NULL, NULL, NULL) == SQLITE_OK);
+        CHECK(sqlite3_exec(badDb, "UPDATE Z_PRIMARYKEY SET Z_NAME='NoSuchEntity'", NULL, NULL, NULL) == SQLITE_OK);
         sqlite3_close(badDb);
         err = nil;
         CHECK(![attPSC replacePersistentStoreAtURL:attURL destinationOptions:nil withPersistentStoreFromURL:[NSURL fileURLWithPath:badObjPath] sourceOptions:nil storeType:NSSQLiteStoreType error:&err] && err != nil);
@@ -296,6 +296,9 @@ int main(void) {
         /* Replace with compatible Darling store (different UUID) -> refreshes live cache + objectID URIs */
         err = nil;
         CHECK([attPSC replacePersistentStoreAtURL:attURL destinationOptions:nil withPersistentStoreFromURL:srcCDURL sourceOptions:nil storeType:NSSQLiteStoreType error:&err]);
+        // the coordinator has dropped the store, as on macOS; added again it is the source's
+        CHECK([[attPSC persistentStores] count] == 0);
+        attStore = [attPSC addPersistentStoreWithType:NSSQLiteStoreType configuration:nil URL:attURL options:nil error:&err];
         CHECK([[attStore identifier] isEqualToString:srcUUID]);
         CHECK(![oldUUID isEqualToString:srcUUID]);
         NSManagedObjectContext *attCtx = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
@@ -307,7 +310,7 @@ int main(void) {
         CHECK([attPSC managedObjectIDForURIRepresentation:firstURI] != nil);
         [attCtx release];
         CHECK([fetchItemNamesFromPSC(attPSC) isEqualToArray:expected]);
-        /* Verify _revision and _lastNumbers refreshed by inserting and saving a new object */
+        /* Verify the numbers refreshed by inserting and saving a new object */
         {
             NSManagedObjectContext *saveCtx = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
             [saveCtx setPersistentStoreCoordinator:attPSC];

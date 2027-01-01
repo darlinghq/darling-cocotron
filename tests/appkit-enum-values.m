@@ -101,7 +101,7 @@ static void checkOldNames(void)
            "old NSBackgroundStyle names");
     expect(NSSelectionAffinityUpstream == NSTextViewSelectionAffinityUpstream, "old selection affinity names");
     expect(NSScaleProportionally == NSImageScaleProportionallyDown && NSScaleNone == NSImageScaleNone, "old NSImageScaling names");
-    expect(NSDefaultTokenStyle == NSTokenStyleDefault && NSPlainTextTokenStyle == NSTokenStylePlainSquared,
+    expect(NSDefaultTokenStyle == NSTokenStyleDefault && NSPlainTextTokenStyle == NSTokenStyleNone,
            "old NSTokenStyle names");
     expect(NSRatingLevelIndicatorStyle == NSLevelIndicatorStyleRating, "old level indicator names");
     expect(NSLevelIndicatorStyleRelevancy == 0 && NSLevelIndicatorStyleContinuousCapacity == 1 &&

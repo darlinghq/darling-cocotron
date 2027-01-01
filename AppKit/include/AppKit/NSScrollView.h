@@ -94,6 +94,14 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         NSView *_findBarView;
         BOOL _findBarVisible;
         NSScrollViewFindBarPosition _findBarPosition;
+        BOOL _allowsContentUnderLegacyScrollers;
+        id _delegate; // not retained
+        // What the title bar and toolbar of a window with a full-size content view cover of the scroll view, and the
+        // part of it that was made the top content inset; see -_updateAutomaticContentInsets.
+        CGFloat _automaticTopInset;
+        CGFloat _automaticTopContentInset;
+        BOOL _followsContentInsets;
+        NSView *_inspectorBarView;
     NS_EXTRA_IVARS_END(NSScrollView)
 }
 

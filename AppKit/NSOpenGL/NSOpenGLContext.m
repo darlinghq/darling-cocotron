@@ -258,6 +258,21 @@ static inline void _clearCurrentContext() {
     [subwindow setOpaque: opacity != 0];
 }
 
+// The backend counts who asks for components above 1.0 on a surface; here it is the context. It
+// keeps the colours of its surfaces on the main thread, while -update can come from any.
+- (void) _updateSubwindowExtendedRange {
+    BOOL wants = [[self view] wantsExtendedDynamicRangeOpenGLSurface];
+
+    if (NS_EXTRA(NSOpenGLContext, self)->_subwindow == nil || NS_EXTRA(NSOpenGLContext, self)->_extendedRange == wants)
+        return;
+    if (![NSThread isMainThread]) {
+        [self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: NO];
+        return;
+    }
+    NS_EXTRA(NSOpenGLContext, self)->_extendedRange = wants;
+    [NS_EXTRA(NSOpenGLContext, self)->_subwindow setWantsExtendedDynamicRangeContent: wants forLayer: self];
+}
+
 // A client that swaps through CGLFlushDrawable() directly (not -flushBuffer)
 // is presented by the window backend after the swap too: OpenGL posts a
 // notification for the window's native handle when it swaps a surface, and
@@ -267,6 +282,11 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
                               const void *object, CFDictionaryRef userInfo) {
     CGSubWindow *subwindow = [(NSOpenGLContext *) observer _presentationSubwindow];
     [subwindow flush];
+}
+
+static void _willFirstSwapNotification(CFNotificationCenterRef center, void *observer, CFNotificationName name,
+                                       const void *object, CFDictionaryRef userInfo) {
+    [[(NSOpenGLContext *) observer _presentationSubwindow] willPresent];
 }
 
 - (CGSubWindow *) _presentationSubwindow {
@@ -292,6 +312,10 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
 }
 
 - (void) _stopObservingPresentation {
+    CGSubWindow *surface = NS_EXTRA(NSOpenGLContext, self)->_subwindow;
+    if (surface != nil)
+        CFNotificationCenterRemoveObserver(CFNotificationCenterGetLocalCenter(), self,
+            kCGLWindowWillFirstSwapNotification, [surface nativeWindow]);
     if (!NS_EXTRA(NSOpenGLContext, self)->_presentObserved)
         return;
     CFNotificationCenterRemoveObserver(CFNotificationCenterGetLocalCenter(), self,
@@ -341,6 +365,10 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
             (CGSWindowID) [window windowNumber],
             [NS_EXTRA(NSOpenGLContext, self)->_subwindow nativeWindow], rect.size);
         [self _startObservingPresentation];
+        [NS_EXTRA(NSOpenGLContext, self)->_subwindow showAtFirstPresent];
+        CFNotificationCenterAddObserver(CFNotificationCenterGetLocalCenter(), self, _willFirstSwapNotification,
+            kCGLWindowWillFirstSwapNotification, [NS_EXTRA(NSOpenGLContext, self)->_subwindow nativeWindow],
+            CFNotificationSuspensionBehaviorDeliverImmediately);
         if (attach)
             [self _attachDrawable];
         [window _restackSubWindows];
@@ -348,6 +376,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow setFrame: rect];
         _CGSSetWindowSurfaceSize(NS_EXTRA(NSOpenGLContext, self)->_surfaceID, rect.size);
     }
+    [self _updateSubwindowExtendedRange];
 
     if ([view isHidden]) {
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow hide];
@@ -424,6 +453,7 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     objc_storeWeak((id *) &NS_EXTRA(NSOpenGLContext, self)->_subwindowWindow, nil);
     [NS_EXTRA(NSOpenGLContext, self)->_subwindow release];
     NS_EXTRA(NSOpenGLContext, self)->_subwindow = nil;
+    NS_EXTRA(NSOpenGLContext, self)->_extendedRange = NO;
 
     [self updateViewParameters];
     // Only the drawable changes: a context that was current on this thread stays current.
@@ -597,8 +627,25 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     glViewport(0, 0, (GLsizei) pixels.width, (GLsizei) pixels.height);
 }
 
+// The view, its window and the native child window belong to the main thread, which changes them at any time, for
+// example while the window is resized. So an update from another thread is done there. Nobody waits for it: the main
+// thread may be waiting for that thread. Calls made before the main thread gets to it are one update, which uses the
+// latest geometry. A context that has no child window yet gets it on the calling thread, which draws into it next.
+// Test: tests/appkit-opengl-update-second-thread.m
 - (void) update {
+    if (![NSThread isMainThread] && NS_EXTRA(NSOpenGLContext, self)->_subwindow != nil) {
+        if (!__atomic_exchange_n(&NS_EXTRA(NSOpenGLContext, self)->_updatePending, 1, __ATOMIC_ACQ_REL))
+            [self performSelectorOnMainThread: @selector(_updateForOtherThread) withObject: nil waitUntilDone: NO
+                                        modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+        return;
+    }
     [self updateViewParameters];
+    [self _resetViewportToDrawable];
+}
+
+- (void) _updateForOtherThread {
+    __atomic_exchange_n(&NS_EXTRA(NSOpenGLContext, self)->_updatePending, 0, __ATOMIC_ACQ_REL); // before the geometry is read
+    [self _updateViewParametersForMakeCurrent]; // the context may be current on the other thread
     [self _resetViewportToDrawable];
 }
 
@@ -632,6 +679,10 @@ static void _swapNotification(CFNotificationCenterRef center, void *observer, CF
     // had the subwindow present the frame.
     if (CGLFlushDrawable(_glContext) == kCGLNoError && !NS_EXTRA(NSOpenGLContext, self)->_presentObserved)
         [NS_EXTRA(NSOpenGLContext, self)->_subwindow flush];
+
+    // An update of this thread that the main thread did meanwhile, when the context stays current here.
+    if (CGLGetCurrentContext() == _glContext)
+        [self _applyPendingViewportReset];
 }
 
 @end

@@ -193,6 +193,13 @@ CFDataRef CGFontCopyTableForTag(CGFontRef self, uint32_t tag) {
     return (CFDataRef) O2FontCopyTableForTag((O2FontRef)self, tag);
 }
 
+// The object that libFontParser's functions take for this font. The caller does not own it. On macOS it is a separate
+// object; here it is the CGFont itself, which is all that Darling's libFontParser needs. Probed on macOS 26.7.3: the
+// same pointer on every call, NULL for a NULL font. Font Book passes it to FPFontGetProtectionInfo.
+void *CGFontGetParserFont(CGFontRef self) {
+    return self;
+}
+
 CGFontRef _Nullable CGFontCreateWithDataProvider(CGDataProviderRef _Nullable provider)
 {
     if (provider == NULL)
@@ -301,3 +308,12 @@ bool CGFontRenderingGetFontSmoothingDisabled(void) {
  * observable: it is the "zero" of the subpixel quantization steps that Xcode's glyph rendering compares against, and
  * Darling has no quantization. GUESS: a CGFloat. */
 const CGFloat CGFontQuantumZero = 0;
+
+// Not public. Darling keeps no font cache of this kind: there is none to get, and nothing to reset. GUESS: a cache is
+// asked for only to be handed back to CoreGraphics, so NULL does.
+void *CGFontCacheGetLocalCache(void) {
+    return NULL;
+}
+
+void CGFontCacheReset(void) {
+}

@@ -43,8 +43,10 @@
 #include <algorithm>
 #include <atomic>
 #include <mutex>
+#include <optional>
 #include <time.h>
 #include <unordered_map>
+#include <utility>
 #include "CAMetalLogLimiter.h"
 
 #import "CALayerInternal.h"
@@ -113,6 +115,7 @@ static const char kCAMetalLayerInternalKey = 0;
 			internal = (CAMetalLayerInternal *)objc_getAssociatedObject(self, &kCAMetalLayerInternalKey);
 			if (!internal) {
 				internal = [[CAMetalLayerInternal alloc] init];
+				[internal setOwner:self];
 				[internal setOpaque:[self isOpaque]];
 				if (NS_EXTRA(CALayer, self)->_context) {
 					[internal _setContext:NS_EXTRA(CALayer, self)->_context];
@@ -186,6 +189,29 @@ static const char kCAMetalLayerInternalKey = 0;
 		[[self _metalInternal] removeFromSuperlayer];
 	}
 	[super removeFromSuperlayer];
+}
+
+- (void)_finishMetalPresent: (BOOL)displayed
+{
+	[[self _metalInternal] finishCompositedPresent: displayed];
+}
+
+- (void)_dropQueuedMetalPresents
+{
+	[[self _metalInternal] dropQueuedPresents];
+}
+
+- (void)_setHiddenDrawableRefreshRate: (uint32_t)millihertz
+{
+	CAMetalLayerInternal* internal = [self isMemberOfClass: [CAMetalLayerInternal class]]
+		? (CAMetalLayerInternal*)self : objc_getAssociatedObject(self, &kCAMetalLayerInternalKey);
+	[internal setHiddenDrawableRefreshRate: millihertz];
+}
+
+// Darling's own, which its tests ask: whether the layer is shown on a native surface of its own.
+- (BOOL)presentsThroughSwapchain
+{
+	return [[self _metalInternal] presentsThroughSwapchain];
 }
 
 - (void)prepareRender
@@ -366,7 +392,7 @@ static const char kCAMetalLayerInternalKey = 0;
 
 - (id<CAMetalDrawable>)nextDrawable
 {
-	return [[self _metalInternal] nextDrawable];
+	return [[self _metalInternal] nextDrawableForLayer: self];
 }
 
 // The drawables need no residency calls here, so the set has nothing in it; an application adds it to
@@ -496,6 +522,26 @@ struct ObjCReleaseGuard {
 	~ObjCReleaseGuard() {
 		[obj release];
 	}
+};
+
+// Makes a GL context current and keeps it bound to this thread until the end of the scope. A context that other threads
+// use as well stays bound between two GL calls only inside CGLLockContext, and is bound by the first call, not before.
+struct GLContextHold {
+	CGLContextObj context;
+	CGLContextObj previous;
+
+	explicit GLContextHold(CGLContextObj glContext) : context(CGLRetainContext(glContext)), previous(CGLGetCurrentContext()) {
+		CGLLockContext(context);
+		CGLSetCurrentContext(context);
+		glGetError();
+	}
+	~GLContextHold() {
+		CGLSetCurrentContext(previous);
+		CGLUnlockContext(context);
+		CGLReleaseContext(context);
+	}
+	GLContextHold(const GLContextHold&) = delete;
+	GLContextHold& operator=(const GLContextHold&) = delete;
 };
 
 } // namespace
@@ -646,6 +692,21 @@ static CFTimeInterval displayFrameInterval(void) {
 	return 1.0 / (rate > 0 && isfinite(rate) ? rate : 60.0);
 }
 
+// The dispatch source holds the weak reference until its handler has finished.
+struct CAMetalPresentationTimerTarget {
+	CAMetalLayerInternal* layer = nil;
+
+	explicit CAMetalPresentationTimerTarget(CAMetalLayerInternal* target) { objc_storeWeak(&layer, target); }
+	~CAMetalPresentationTimerTarget() { objc_storeWeak(&layer, nil); }
+};
+
+@interface CAMetalLayerInternal (PresentationScheduling)
+- (void)presentationTimerFired;
+- (void)cancelScheduledPresentations;
+- (void)armPresentationTimerLocked;
+- (void)submitScheduledDrawable: (std::shared_ptr<CAMetalDrawableBase>)drawable token: (uint64_t)token;
+@end
+
 @implementation CAMetalLayerInternal
 
 #if DARLING_METAL_ENABLED
@@ -670,6 +731,10 @@ static CFTimeInterval displayFrameInterval(void) {
 	_developerHUDProperties = [NSDictionary new];
 
 	_drawableCondition = [NSCondition new];
+	_presentationScheduler = std::make_unique<CAMetalPresentationScheduler>();
+	_nextPresentationToken = 1;
+	_presentationEpoch = 0;
+	_armedPresentationDeadline = CAMetalPresentationScheduler::noDeadline();
 }
 
 - (instancetype)init
@@ -692,8 +757,18 @@ static CFTimeInterval displayFrameInterval(void) {
 
 - (void)dealloc
 {
+	if (_presentationTimer != NULL) {
+		dispatch_source_cancel(_presentationTimer);
+		dispatch_release(_presentationTimer);
+		_presentationTimer = NULL;
+	}
+	auto dropped = std::move(_scheduledPresentations);
+	for (const auto& entry : dropped) {
+		entry.second->drop();
+	}
 	[self tearDownSwapchain];
 	eraseSwapchainTransitionMutex(self);
+	objc_storeWeak(&_owner, nil);
 	[_device release];
 	if (_colorspace) {
 		CGColorSpaceRelease(_colorspace);
@@ -701,6 +776,9 @@ static CFTimeInterval displayFrameInterval(void) {
 	[_EDRMetadata release];
 	[_developerHUDProperties release];
 	[_drawableCondition release];
+	if (_dropQueue != NULL) {
+		dispatch_release(_dropQueue);
+	}
 
 	reportGLErrors();
 	if (_tex != 0) {
@@ -722,6 +800,9 @@ static CFTimeInterval displayFrameInterval(void) {
 
 - (void)setDevice: (id<MTLDevice>)device
 {
+	if (_device == device) {
+		return;
+	}
 	id<MTLDevice> old = _device;
 	_device = [device retain];
 	[old release];
@@ -910,10 +991,31 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // methods
 //
 
-- (id<CAMetalDrawable>)nextDrawable
+// Reports the oldest queued present as dropped, which recycles its drawable. Called with the drawable lock
+// held, which it gives up while the drawable's presented handlers run.
+- (void)dropOldestQueuedPresent
+{
+	std::shared_ptr<CAMetalDrawableActual> superseded = _drawables[_queuedDrawables[0]];
+	--_queuedDrawableCount;
+	std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
+	[_drawableCondition unlock];
+	superseded->didDrop();
+	superseded.reset();
+	[_drawableCondition lock];
+}
+
+- (void)setHiddenDrawableRefreshRate: (uint32_t)millihertz
+{
+	[_drawableCondition lock];
+	_hiddenDrawableInterval = millihertz ? 1000.0 / millihertz : 0;
+	[_drawableCondition broadcast];
+	[_drawableCondition unlock];
+}
+
+- (id<CAMetalDrawable>)nextDrawableForLayer: (CAMetalLayer*)layer
 {
 	if ([self presentsThroughSwapchain]) {
-		return [self nextSwapchainDrawable];
+		return [self nextSwapchainDrawableForLayer: layer];
 	}
 
 	std::shared_ptr<CAMetalDrawableActual> drawable = nullptr;
@@ -921,53 +1023,90 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition lock];
 
 	NSDate* endTime = [NSDate dateWithTimeIntervalSinceNow: 1];
+	NSDate* dropTime = [NSDate dateWithTimeIntervalSinceNow: 1.0 / 30];
 
-	while (_usableDrawablesBitmap == 0) {
-		// A queued present is composited, and its drawable handed back, by a render
-		// pass of the layer context, and that pass runs on the main thread. A caller
-		// on the main thread would be waiting here for its own thread, so it runs the
-		// pass in place. Each pass takes one queued present, so if none was taken
-		// (no window to render into yet, or a pass already running) it falls through
-		// to waiting instead of looping.
-		// _context is not retained by the layer. Only the main thread tears a context
-		// down, so on the main thread it stays valid, and the retain covers the unlocked
-		// window while a presented handler runs. Other threads never read it.
-		if ([NSThread isMainThread] && _queuedDrawableCount > 0) {
+	BOOL creationFailed = NO;
+
+	for (;;) {
+		if (_usableDrawablesBitmap != 0) {
+			if (_hiddenDrawableInterval == 0) {
+				break;
+			}
+			// Hidden compositing recycles without a paced swap. Limit acquisition to one per display interval.
+			// Test: test/guest/metal_layer_hidden_pacing.m.
+			const CFTimeInterval now = CACurrentMediaTime();
+			NSTimeInterval delay = _lastHiddenDrawableTime + _hiddenDrawableInterval - now;
+			if (delay <= 0) {
+				_lastHiddenDrawableTime = now;
+				break;
+			}
+			if (_allowsNextDrawableTimeout) {
+				delay = std::min(delay, [endTime timeIntervalSinceNow]);
+				if (delay <= 0) {
+					[_drawableCondition unlock];
+					return nil;
+				}
+			}
+			[_drawableCondition waitUntilDate: [NSDate dateWithTimeIntervalSinceNow: delay]];
+			continue;
+		}
+		// A layer in no window has drawables too. They are made for the first caller that asks, since most layers get
+		// a window before that. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+		// Test: tests/quartzcore-metal-layer-no-window.m
+		if (NS_EXTRA(CALayer, self)->_context == nil && !_drawables[0] && !creationFailed && _device && _drawableSize.width > 0 && _drawableSize.height > 0) {
+			CGLContextObj prev = CGLGetCurrentContext();
+			CGLSetCurrentContext(NULL);
+			[self createDrawablesInGLContext: NULL];
+			CGLSetCurrentContext(prev);
+			creationFailed = !_drawables[0];
+			continue;
+		}
+
+		if (![NSThread isMainThread]) {
+			// A busy main thread takes no queued present. After about two frames without a drawable, the
+			// frame being made now supersedes the oldest queued present. A frame the GPU has not finished
+			// is not dropped, as the wait for
+			// it is what keeps this thread from getting ahead of the GPU.
+			// Test: tests/quartzcore-metal-layer-busy-main-thread.m
+			if ([dropTime timeIntervalSinceNow] > 0) {
+				[_drawableCondition waitUntilDate: dropTime];
+			} else if (_queuedDrawableCount > 0 && _drawables[_queuedDrawables[0]]->texture()->waitForRendering(0)) {
+				[self dropOldestQueuedPresent];
+			} else if (_allowsNextDrawableTimeout && [endTime timeIntervalSinceNow] <= 0) {
+				break;
+			} else {
+				// neither a present nor the end of the rendering wakes this thread
+				[_drawableCondition waitUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.005]];
+			}
+			continue;
+		}
+
+		// The main thread can flush a pending frame instead of waiting for itself.
+		// Retain the context while the drawable lock is released for the pass.
+		BOOL needsFlush;
+		@synchronized(self) {
+			needsFlush = _lastPresentedDrawable != nullptr;
+		}
+		if (_queuedDrawableCount > 0 || needsFlush) {
 			CALayerContext* context = [NS_EXTRA(CALayer, self)->_context retain];
 			if (context != nil) {
 				NSUInteger queuedBefore = _queuedDrawableCount;
 				NSUInteger takenBefore = _takenPresentCount;
 				[_drawableCondition unlock];
 				BOOL rendered = [context renderPendingPresents];
-				[_drawableCondition lock];
+				if (!rendered && needsFlush) {
+					[self finishCompositedPresent: NO];
+				}
 				[context release];
+				[_drawableCondition lock];
 				// Presents queued while the pass ran must neither hide that it took one nor be slept through: the
 				// wait below is not woken for them.
-				if (rendered && (_takenPresentCount != takenBefore || _queuedDrawableCount > queuedBefore)) {
-					if (_usableDrawablesBitmap == 0) {
-						// The pass above made the drawable it took the layer's displayed one, and
-						// that one is only recycled when another present replaces it. This thread
-						// is the one that would have to render that present, so it hands the
-						// displayed drawable back itself: its content was copied into the layer's
-						// texture during the pass.
-						[_drawableCondition unlock];
-						[self releaseDisplayedDrawable];
-						[_drawableCondition lock];
-					}
+				if (_usableDrawablesBitmap != 0 || _takenPresentCount != takenBefore || _queuedDrawableCount > queuedBefore) {
 					continue;
 				}
-				if (!rendered && _queuedDrawableCount > 0) {
-					// This thread is inside a render pass of the layer's context, which takes no
-					// queued present until it returns: a delegate's -displayLayer: runs in one, and
-					// it may render more than one frame there. The frame being made now supersedes
-					// the oldest queued present, which is reported as dropped. That recycles its
-					// drawable instead of waiting for a pass that only this thread could run.
-					std::shared_ptr<CAMetalDrawableActual> superseded = _drawables[_queuedDrawables[0]];
-					--_queuedDrawableCount;
-					std::copy(_queuedDrawables.begin() + 1, _queuedDrawables.end(), _queuedDrawables.begin());
-					[_drawableCondition unlock];
-					superseded->didDrop();
-					[_drawableCondition lock];
+				if (_queuedDrawableCount > 0) {
+					// No pass took this frame. Supersede it so the caller can keep rendering.
+					[self dropOldestQueuedPresent];
 					continue;
 				}
 			}
@@ -975,19 +1114,14 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 		// While this wait lasts, -queuePresent: wakes it, so that a present queued by another thread
 		// after the check above is rendered here too: the main thread cannot run the block that would do it.
-		BOOL isMainThread = [NSThread isMainThread];
 		BOOL timedOut = NO;
-		if (isMainThread) {
-			_mainThreadWaitingForDrawable = YES;
-		}
+		_mainThreadWaitingForDrawable = YES;
 		if (_allowsNextDrawableTimeout) {
 			timedOut = ![_drawableCondition waitUntilDate: endTime];
 		} else {
 			[_drawableCondition wait];
 		}
-		if (isMainThread) {
-			_mainThreadWaitingForDrawable = NO;
-		}
+		_mainThreadWaitingForDrawable = NO;
 		if (timedOut) {
 			break;
 		}
@@ -1020,7 +1154,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 	[_drawableCondition unlock];
 
-	return [[[CAMetalDrawableInternal alloc] initWithLayer: self drawable: drawable] autorelease];
+	return [[[CAMetalDrawableInternal alloc] initWithLayer: layer drawable: drawable] autorelease];
 }
 
 
@@ -1032,13 +1166,230 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 // the layer may be on its own plane, which it is only when nothing between it and the root is transformed.
 - (CGRect)frameInContext
 {
-	return CALayerPlaneFrameInRoot(self, [NS_EXTRA(CALayer, self)->_context layer]);
+	return CALayerPlaneFrameInRoot([self layerInTree], [NS_EXTRA(CALayer, self)->_context layer]);
+}
+
+- (void)setOwner: (CAMetalLayer*)owner
+{
+	objc_storeWeak(&_owner, owner);
+}
+
+// The layer whose place and state in the tree say how this one is shown.
+- (CALayer*)layerInTree
+{
+	CALayer* owner = objc_loadWeak(&_owner);
+	return owner != nil ? owner : self;
 }
 
 - (BOOL)presentsThroughSwapchain
 {
 	@synchronized(self) {
 		return _swapchainLayer != nullptr;
+	}
+}
+
+- (void)armPresentationTimerLocked
+{
+	const CFTimeInterval deadline = _presentationScheduler->deadline(0);
+	if (deadline == _armedPresentationDeadline) {
+		return;
+	}
+	_armedPresentationDeadline = deadline;
+	if (_presentationTimer == NULL) {
+		auto target = std::make_shared<CAMetalPresentationTimerTarget>(self);
+		_presentationTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0,
+		                                           dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_HIGH, 0));
+		dispatch_source_set_event_handler(_presentationTimer, ^{
+			@autoreleasepool {
+				CAMetalLayerInternal* layer = objc_loadWeak(&target->layer);
+				[layer presentationTimerFired];
+			}
+		});
+		dispatch_resume(_presentationTimer);
+	}
+	const CFTimeInterval delay = deadline > 0 ? std::max(0.0, deadline - CACurrentMediaTime()) : 0;
+	const CFTimeInterval limit = static_cast<double>(INT64_MAX / 2) / 1e9;
+	const dispatch_time_t when = std::isfinite(deadline)
+		? dispatch_time(DISPATCH_TIME_NOW, static_cast<int64_t>(std::ceil(std::min(delay, limit) * 1e9)))
+		: DISPATCH_TIME_FOREVER;
+	dispatch_source_set_timer(_presentationTimer, when, DISPATCH_TIME_FOREVER, 0);
+}
+
+- (uint64_t)presentationEpoch
+{
+	return _presentationEpoch.load();
+}
+
+- (uint64_t)scheduleDrawable: (std::shared_ptr<CAMetalDrawableBase>)drawable
+                      timing: (CAMetalPresentationScheduler::Timing)timing
+                       value: (CFTimeInterval)value
+                       ready: (BOOL)ready
+{
+	uint64_t token;
+	bool submit;
+	{
+		std::lock_guard lock(_presentationMutex);
+		if (drawable->presentationEpoch() != _presentationEpoch) {
+			return 0;
+		}
+		token = _nextPresentationToken++;
+		if (token == 0) {
+			token = _nextPresentationToken++;
+		}
+		drawable->setPresentationToken(token);
+		_presentationScheduler->enqueue({ token, timing, value, ready != NO });
+		submit = ready && _presentationScheduler->takeImmediate(token);
+		if (!submit) {
+			_scheduledPresentations.emplace(token, drawable);
+		}
+	}
+	if (submit) {
+		[self submitScheduledDrawable: std::move(drawable) token: token];
+	} else if (ready) {
+		[self presentationReady: token];
+	}
+	return token;
+}
+
+- (void)presentationReady: (uint64_t)token
+{
+	std::shared_ptr<CAMetalDrawableBase> drawable;
+	uint64_t due = 0;
+	{
+		std::unique_lock lock(_presentationMutex);
+		_presentationScheduler->makeReady(token);
+		// A synchronous caller only waits for an earlier backend handoff.
+		while (_presentationScheduler->isSynchronous(token)) {
+			due = _presentationScheduler->takeImmediate(token);
+			if (due) {
+				break;
+			}
+			_presentationCondition.wait(lock);
+		}
+		if (!due) {
+			due = _presentationScheduler->takeUnblockedImmediate();
+		}
+		if (due) {
+			drawable = std::move(_scheduledPresentations.at(due));
+			_scheduledPresentations.erase(due);
+		}
+		[self armPresentationTimerLocked];
+	}
+	if (drawable) {
+		[self submitScheduledDrawable: std::move(drawable) token: due];
+	}
+}
+
+- (void)presentationTimerFired
+{
+	std::shared_ptr<CAMetalDrawableBase> drawable;
+	uint64_t due;
+	{
+		std::lock_guard lock(_presentationMutex);
+		due = _presentationScheduler->takeDue(CACurrentMediaTime());
+		if (due) {
+			drawable = std::move(_scheduledPresentations.at(due));
+			_scheduledPresentations.erase(due);
+		}
+		_armedPresentationDeadline = CAMetalPresentationScheduler::noDeadline();
+		[self armPresentationTimerLocked];
+	}
+	if (drawable) {
+		[self submitScheduledDrawable: std::move(drawable) token: due];
+	}
+}
+
+- (void)submitScheduledDrawable: (std::shared_ptr<CAMetalDrawableBase>)drawable token: (uint64_t)token
+{
+	while (drawable) {
+		std::shared_ptr<CAMetalDrawableBase> next;
+		bool returned = false;
+		@try {
+			if (drawable->presentationEpoch() == [self presentationEpoch]) {
+				drawable->presentNow();
+			} else {
+				drawable->drop();
+			}
+			returned = true;
+		} @finally {
+			std::lock_guard lock(_presentationMutex);
+			_presentationScheduler->submitted(token);
+			if (_presentationScheduler->pendingCount()) {
+				if (returned && (token = _presentationScheduler->takeUnblockedImmediate())) {
+					next = std::move(_scheduledPresentations.at(token));
+					_scheduledPresentations.erase(token);
+				}
+				[self armPresentationTimerLocked];
+				_presentationCondition.notify_all();
+			}
+		}
+		drawable = std::move(next);
+	}
+}
+
+- (void)presentationFinished: (uint64_t)token time: (CFTimeInterval)time
+{
+	std::lock_guard lock(_presentationMutex);
+	// A synchronous backend callback can reenter presentation after the handoff.
+	_presentationScheduler->submitted(token);
+	_presentationScheduler->presented(token, time);
+	if (_presentationScheduler->pendingCount()) {
+		[self armPresentationTimerLocked];
+		_presentationCondition.notify_all();
+	}
+}
+
+- (void)cancelPresentation: (uint64_t)token
+{
+	std::shared_ptr<CAMetalDrawableBase> dropped;
+	{
+		std::lock_guard lock(_presentationMutex);
+		if (_presentationScheduler->cancel(token)) {
+			dropped = std::move(_scheduledPresentations.at(token));
+			_scheduledPresentations.erase(token);
+			[self armPresentationTimerLocked];
+			_presentationCondition.notify_all();
+		}
+	}
+	if (dropped) {
+		// Retirement can destroy the request on the command buffer's handler thread.
+		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+			@autoreleasepool {
+				dropped->drop();
+				[self presentationReady: 0];
+			}
+		});
+	}
+}
+
+- (void)cancelScheduledPresentations
+{
+	std::vector<std::shared_ptr<CAMetalDrawableBase>> dropped;
+	{
+		std::lock_guard lock(_presentationMutex);
+		++_presentationEpoch;
+		for (uint64_t token : _presentationScheduler->cancelPending()) {
+			dropped.push_back(std::move(_scheduledPresentations.at(token)));
+			_scheduledPresentations.erase(token);
+		}
+		[self armPresentationTimerLocked];
+		_presentationCondition.notify_all();
+	}
+	@synchronized(self) {
+		if (_lastPresentedDrawable) {
+			dropped.push_back(std::move(_lastPresentedDrawable));
+		}
+	}
+
+	// A handler may reenter the layer. Let recreation finish without waiting for it.
+	if (!dropped.empty()) {
+		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+			@autoreleasepool {
+				for (const auto& drawable : dropped) {
+					drawable->drop();
+				}
+			}
+		});
 	}
 }
 
@@ -1078,7 +1429,6 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	swapchain.reset();
 
 	[_drawableCondition lock];
-	_swapchainOutstanding = 0;
 	[_drawableCondition broadcast];
 	[_drawableCondition unlock];
 }
@@ -1281,6 +1631,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	swapchain->setFramebufferSize(surface.pixelSize.width, surface.pixelSize.height);
 	swapchain->setImageCount(_maximumDrawableCount);
 	swapchain->setFramebufferOnly(_framebufferOnly);
+	swapchain->setDisplayRefreshRate([subwindow respondsToSelector: @selector(refreshMillihertz)] ? [subwindow refreshMillihertz] : 0);
 	// Where an in-order present can block for ever (see metalSurfacePresentsCanStall) the swapchain replaces the
 	// queued frame instead, and -nextDrawable keeps to the display's rate.
 	const BOOL stalls = [subwindow respondsToSelector: @selector(metalSurfacePresentsCanStall)] &&
@@ -1302,8 +1653,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	return YES;
 }
 
-- (id<CAMetalDrawable>)nextSwapchainDrawable
+- (id<CAMetalDrawable>)nextSwapchainDrawableForLayer: (CAMetalLayer*)layer
 {
+	const uint64_t epoch = [self presentationEpoch];
 	std::shared_ptr<IndiumKit::Layer> swapchain;
 	@synchronized(self) {
 		swapchain = _swapchainLayer;
@@ -1331,7 +1683,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	NSUInteger drawableID = _nextSwapchainDrawableID++;
 
 	CFTimeInterval delay = 0;
-	if (_swapchainFrameInterval > 0) {
+	if (_swapchainFrameInterval > 0 && !swapchain->displayStalled()) {
 		const CFTimeInterval now = CACurrentMediaTime();
 		const CFTimeInterval due = std::max(_swapchainNextFrameTime, now);
 		delay = due - now;
@@ -1340,7 +1692,8 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition unlock];
 
 	if (delay > 0) {
-		[NSThread sleepForTimeInterval: delay];
+		const NSTimeInterval remaining = [endTime timeIntervalSinceNow];
+		[NSThread sleepForTimeInterval: _allowsNextDrawableTimeout ? std::max(0.0, std::min(delay, remaining)) : delay];
 	}
 
 	std::shared_ptr<IndiumKit::Drawable> drawable;
@@ -1368,8 +1721,8 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		return nil;
 	}
 
-	auto wrapped = std::make_shared<CAMetalSwapchainDrawable>(self, drawable, drawableID);
-	return [[[CAMetalDrawableInternal alloc] initWithLayer: self drawable: wrapped] autorelease];
+	auto wrapped = std::make_shared<CAMetalSwapchainDrawable>(self, epoch, drawable, drawableID);
+	return [[[CAMetalDrawableInternal alloc] initWithLayer: layer drawable: wrapped] autorelease];
 }
 
 - (void)releaseSwapchainDrawable
@@ -1382,11 +1735,40 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	[_drawableCondition unlock];
 }
 
-- (void)queuePresent: (NSUInteger)drawableID
+- (void)queuePresent: (CAMetalDrawableActual*)drawable
 {
 	std::shared_ptr<CAMetalDrawableActual> overflowed;
+	const NSUInteger drawableID = drawable->drawableID();
 
 	[_drawableCondition lock];
+	if (_drawables[drawableID].get() != drawable || drawable->presentationEpoch() != [self presentationEpoch]) {
+		[_drawableCondition unlock];
+		drawable->didDrop();
+		return;
+	}
+	if (NS_EXTRA(CALayer, self)->_context == nil) {
+		// No window shows the frame, so it is reported as dropped once the GPU is done with it, but a window that the
+		// layer gets later does (see -_setContext:). It keeps its place in the pool until the next frame replaces it.
+		std::shared_ptr<CAMetalDrawableActual> frame = _drawables[drawableID];
+		if (frame) {
+			std::shared_ptr<CAMetalDrawableActual> superseded = std::move(_frameWithoutWindow);
+			_frameWithoutWindow = frame;
+			frame->keepSlot();
+			if (_dropQueue == NULL) {
+				_dropQueue = dispatch_queue_create("CAMetalLayer dropped frames", NULL);
+			}
+			// in order, so the superseded frame was reported before another one can take its place
+			dispatch_async(_dropQueue, ^{
+				frame->texture()->waitForRendering();
+				if (superseded) {
+					superseded->giveBackSlot();
+				}
+				frame->didDrop();
+			});
+		}
+		[_drawableCondition unlock];
+		return;
+	}
 	// Every entry names a drawable that is still checked out, since -nextDrawable
 	// cleared its _usableDrawablesBitmap bit and -releaseDrawable: only sets it
 	// back after a -prepareRender already popped the entry. So the queue cannot
@@ -1418,7 +1800,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 // Reports the drawable shown by the last composited present as presented, which
 // recycles it. Called without the drawable lock held, since recycling takes it.
-- (void)releaseDisplayedDrawable
+- (void)finishCompositedPresent: (BOOL)shown
 {
 	std::shared_ptr<CAMetalDrawableActual> displayed;
 
@@ -1428,15 +1810,40 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 
 	if (displayed) {
-		displayed->didPresent();
+		if (shown && displayed->presentationEpoch() == [self presentationEpoch]) {
+			displayed->didPresent();
+		} else {
+			displayed->didDrop();
+		}
 	}
 }
 
-- (void)releaseDrawable: (NSUInteger)drawableID
+- (void)dropQueuedPresents
 {
+	// A paused display cannot complete these frames in a flush.
+	std::array<std::shared_ptr<CAMetalDrawableActual>, 3> dropped;
 	[_drawableCondition lock];
-	_usableDrawablesBitmap |= 1u << drawableID;
-	[_drawableCondition signal];
+	const NSUInteger count = _queuedDrawableCount;
+	for (NSUInteger i = 0; i < count; ++i) {
+		dropped[i] = _drawables[_queuedDrawables[i]];
+	}
+	_queuedDrawableCount = 0;
+	[_drawableCondition unlock];
+
+	[self finishCompositedPresent: NO];
+	for (NSUInteger i = 0; i < count; ++i) {
+		dropped[i]->didDrop();
+	}
+}
+
+- (void)releaseDrawable: (CAMetalDrawableActual*)drawable
+{
+	const NSUInteger drawableID = drawable->drawableID();
+	[_drawableCondition lock];
+	if (_drawables[drawableID].get() == drawable && drawable->presentationEpoch() == [self presentationEpoch]) {
+		_usableDrawablesBitmap |= 1u << drawableID;
+		[_drawableCondition signal];
+	}
 	[_drawableCondition unlock];
 }
 
@@ -1457,66 +1864,18 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	reportGLErrors();
 }
 
-- (void)recreateDrawables
+// Makes the drawables, for display through the GL context, or for a layer that is in no window (NULL).
+// The current GL context has to be that one. Called with the drawable lock held.
+- (void)createDrawablesInGLContext: (CGLContextObj)glContext
 {
-	// decided before the drawable lock is taken, as dropping a swapchain takes it
-	BOOL swapchain = [self updateSwapchain];
-
-	[_drawableCondition lock];
-
-	// drop all queued presentations
-	for (NSUInteger i = 0; i < _queuedDrawableCount; ++i) {
-		auto& drawable = _drawables[_queuedDrawables[i]];
-
-		// disown it first so it doesn't try to release itself
-		// (and end up deadlocking in `releaseDrawable:`)
-		drawable->disown();
-
-		drawable->didDrop();
-	}
-	_queuedDrawableCount = 0;
-
-	// clear the drawable array (and disown them so they don't try to queue with us anymore)
-	for (auto& drawable: _drawables) {
-		if (drawable) {
-			drawable->disown();
-		}
-		drawable = nullptr;
-	}
-	_usableDrawablesBitmap = 0;
-
-	// A layer that can present to a native window through a swapchain has no use for the pool below.
-	if (swapchain) {
-		[_drawableCondition unlock];
-		return;
-	}
-
-	if (!_device || !NS_EXTRA(CALayer, self)->_context.glContext || _drawableSize.width == 0 || _drawableSize.height == 0) {
-		// can't create new drawables
-		[_drawableCondition unlock];
-		return;
-	}
-
 	Indium::PixelFormat pixelFormat = indiumPixelFormat(_pixelFormat);
 
-	CGLContextObj prev = CGLGetCurrentContext();
-	CGLSetCurrentContext(NS_EXTRA(CALayer, self)->_context.glContext);
-
-	CAMetalZeroCopyFlushDeferredGLObjects(NS_EXTRA(CALayer, self)->_context.glContext);
-
-	// ask the context once whether it can wait on the drawables' semaphores
-	if (_semaphoreProbeContext != NS_EXTRA(CALayer, self)->_context.glContext) {
-		_glImportsSemaphores = CAMetalDrawableGLImportsSemaphores();
-		_semaphoreProbeContext = NS_EXTRA(CALayer, self)->_context.glContext;
-	}
-
-	// now let's start creating the new drawables
 	// A drawable the device cannot make is left out rather than ending the process:
 	// -nextDrawable then has fewer drawables to hand out, or none, and returns nil
 	// when it runs out, as it does when the layer has no device.
 	for (size_t i = 0; i < _maximumDrawableCount; ++i) {
 		try {
-			_drawables[i] = std::make_shared<CAMetalDrawableActual>(self, _drawableSize, i, pixelFormat, colorspaceIsLinearLight(_colorspace), ((MTLDeviceInternal*)self.device).device, NS_EXTRA(CALayer, self)->_context.glContext, _glImportsSemaphores);
+			_drawables[i] = std::make_shared<CAMetalDrawableActual>(self, _drawableSize, i, pixelFormat, colorspaceIsLinearLight(_colorspace), ((MTLDeviceInternal*)self.device).device, glContext, glContext != NULL && _glImportsSemaphores);
 		} catch (const std::exception& e) {
 			NSLog(@"CAMetalLayer: cannot create a %gx%g drawable: %s", _drawableSize.width, _drawableSize.height, e.what());
 			break;
@@ -1525,13 +1884,93 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 
 	_drawablesUseDMABuf = _drawables[0] && _drawables[0]->texture()->usesDMABuf();
+}
 
-	// now signal the right number of waiters
-	for (size_t i = 0; i < _maximumDrawableCount; ++i) {
-		[_drawableCondition signal];
+- (void)recreateDrawables
+{
+	[self cancelScheduledPresentations];
+	// decided before the drawable lock is taken, as dropping a swapchain takes it
+	BOOL swapchain = [self updateSwapchain];
+
+	// The GL context is taken before the drawable lock. The main thread can have the context bound when it takes that lock
+	// in -prepareRender, so a thread that waited for the context with the lock held would block it.
+	// Test: tests/quartzcore-metal-layer-change-while-rendering.m
+	const auto drawableContext = [&]() -> CGLContextObj {
+		const BOOL possible = !swapchain && _device && _drawableSize.width > 0 && _drawableSize.height > 0;
+		return possible ? NS_EXTRA(CALayer, self)->_context.glContext : NULL;
+	};
+	CGLContextObj glContext = drawableContext();
+	std::optional<GLContextHold> hold;
+	if (glContext) {
+		hold.emplace(glContext);
+	}
+	decltype(_drawables) dropped; // goes after the lock
+
+	[_drawableCondition lock];
+
+	if (hold && NS_EXTRA(CALayer, self)->_context.glContext != glContext) {
+		// The layer got another context during the wait for this one: -_setContext: makes the drawables for that one.
+		[_drawableCondition unlock];
+		return;
 	}
 
+	if (!hold && drawableContext()) {
+		// Another thread completed what drawables need before this one had the lock, and may have made them already.
+		// Dropping those without making new ones would leave the layer without any.
+		[_drawableCondition unlock];
+		[self recreateDrawables];
+		return;
+	}
+
+	// The old drawables no longer belong to this pool. Notify outside its lock.
+	std::vector<std::shared_ptr<CAMetalDrawableActual>> queued;
+	for (NSUInteger i = 0; i < _queuedDrawableCount; ++i) {
+		queued.push_back(_drawables[_queuedDrawables[i]]);
+	}
+	_queuedDrawableCount = 0;
+	std::swap(_drawables, dropped);
+	_usableDrawablesBitmap = 0;
+
+	// With GL current, release the idle images before allocating their replacements. Pending
+	// frames keep their own references until their handlers can run outside the drawable lock.
+	if (hold) {
+		dropped = {};
+	}
+
+	// The device, size or presentation path can have changed during the wait for the context.
+	const BOOL rebuild = hold && drawableContext();
+	if (rebuild) {
+		CAMetalZeroCopyFlushDeferredGLObjects(glContext);
+
+		// ask the context once whether it can wait on the drawables' semaphores
+		if (_semaphoreProbeContext != glContext) {
+			_glImportsSemaphores = CAMetalDrawableGLImportsSemaphores();
+			_semaphoreProbeContext = glContext;
+		}
+
+		[self createDrawablesInGLContext: glContext];
+
+		for (size_t i = 0; i < _maximumDrawableCount; ++i) {
+			[_drawableCondition signal];
+		}
+	} else if (!swapchain) {
+		// A layer without a context gets its drawables in -nextDrawable.
+		[_drawableCondition broadcast];
+	}
 	[_drawableCondition unlock];
+
+	if (!queued.empty()) {
+		dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+			@autoreleasepool {
+				for (const auto& frame : queued) {
+					frame->didDrop();
+				}
+			}
+		});
+	}
+	if (!rebuild) {
+		return;
+	}
 
 	@synchronized(self) {
 		// resize the render texture
@@ -1539,10 +1978,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 			reportGLErrors();
 			glDeleteTextures(1, &_tex);
 			[self createRenderTexture];
+			_showsFrameFromBefore = NO;
 		}
 	}
-
-	CGLSetCurrentContext(prev);
 }
 
 // Whether a present is queued that -prepareRender has not composited yet. The
@@ -1555,7 +1993,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if (queued) {
 		return YES;
 	}
-	// the drawable composited by the last pass is reported as presented by the next one, so there has to be one
+	// A frame already copied into the layer texture still needs the window flush.
 	@synchronized(self) {
 		return _lastPresentedDrawable != nullptr;
 	}
@@ -1567,7 +2005,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// while that looks the same as compositing it: nothing drawn over it, no transform, opacity or clip
 	// that a plane cannot show. Decided again every pass, as views move, hide and stack differently.
 	CALayerContext* context = NS_EXTRA(CALayer, self)->_context;
-	_planeAllowed = !forcesOpenGLPresentation() && CALayerCanPresentOnOwnPlane(self, [context layer]);
+	_planeAllowed = !forcesOpenGLPresentation() && !_showsFrameFromBefore && CALayerCanPresentOnOwnPlane([self layerInTree], [context layer]);
 
 	if ([self presentsThroughSwapchain]) {
 		if (_planeAllowed) {
@@ -1605,6 +2043,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 
 	std::shared_ptr<CAMetalDrawableActual> drawable = nullptr;
+	BOOL drawableShown = NO;
 
 	[_drawableCondition lock];
 	if (_queuedDrawableCount > 0) {
@@ -1648,6 +2087,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 				}
 			}
 			_texWritten = YES;
+			drawableShown = YES;
 			reportGLErrors();
 			// The copy is the only read of the drawable's image: give it back to Vulkan.
 			drawable->handBack();
@@ -1678,14 +2118,18 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 		}
 	}
 
-	@synchronized(self) {
-		// FIXME: this is wrong, but there's no good way to tell when the texture is actually fully rendered/presented.
-		//        this is at least close enough. it should balance out in the long run since we're supposed to be invoked on vsync
-		//        or at least a fixed interval.
-		if (_lastPresentedDrawable) {
-			_lastPresentedDrawable->didPresent();
+	if (drawable) {
+		if (drawableShown) {
+			std::shared_ptr<CAMetalDrawableActual> unflushed;
+			@synchronized(self) {
+				unflushed = std::exchange(_lastPresentedDrawable, std::move(drawable));
+			}
+			if (unflushed) {
+				unflushed->didDrop();
+			}
+		} else {
+			drawable->didDrop();
 		}
-		_lastPresentedDrawable = drawable;
 	}
 }
 
@@ -1803,17 +2247,7 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 
 - (void)removeFromSuperlayer
 {
-	// we're being removed from our superlayer, so we probably won't be rendered again for a while
-	//
-	// FIXME: if we're the layer for a root view, this won't be called (i think) so we'll just be leaked.
-	//        we'll probably have to add another private method to be called when the layer is released externally (e.g. by the layer context).
-	@synchronized(self) {
-		if (_lastPresentedDrawable) {
-			// no way to tell if it was actually presented or not, so assume it was dropped
-			_lastPresentedDrawable->didDrop();
-			_lastPresentedDrawable = nullptr;
-		}
-	}
+	[self finishCompositedPresent: NO];
 	[super removeFromSuperlayer];
 }
 
@@ -1827,6 +2261,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	if (context == previous) {
 		return;
 	}
+	[self setHiddenDrawableRefreshRate: [context hiddenMetalRefreshRate]];
+
+	[self finishCompositedPresent: NO];
 
 	// The render texture and the drawables' GL objects live in the previous
 	// context, so they cannot be used in the new one. Release them with that
@@ -1841,6 +2278,9 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	}
 	_tex = 0;
 	_semaphoreProbeContext = NULL;
+	// the next render pass decides it for the new context, and tries for a plane again
+	_planeAllowed = NO;
+	_attemptedPlane = NO;
 
 	// Drop the old drawables and, once there is a GL context, make new ones in
 	// it. A layer is usually configured (device, drawableSize) before it is put
@@ -1856,6 +2296,21 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 	// create our textures now using the context's CGLContext
 	CGLSetCurrentContext(context.glContext);
 	[self createRenderTexture];
+	_showsFrameFromBefore = NO;
+	// the last frame that was presented without a window shows now
+	[_drawableCondition lock];
+	std::shared_ptr<CAMetalDrawableActual> frame = std::move(_frameWithoutWindow);
+	_frameWithoutWindow = nullptr;
+	[_drawableCondition unlock];
+	if (frame) {
+		auto texture = frame->texture();
+		if (texture->width() == (size_t)_drawableSize.width && texture->height() == (size_t)_drawableSize.height && texture->waitForRendering()) {
+			texture->uploadToGL(_tex);
+			_texWritten = YES;
+			// extended range values need the plane more than the first frame does: composited frames hold 0 to 1
+			_showsFrameFromBefore = !_wantsExtendedDynamicRangeContent;
+		}
+	}
 	CGLSetCurrentContext(prev);
 }
 

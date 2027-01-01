@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
+#import "NSWindowFullSizeContent.h"
 #import <AppKit/NSScroller.h>
 
 @interface _NSScrollViewFloatingSubviewsContainerView : NSView {
@@ -61,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSTextInspectorBarView.h"
 #include <pthread.h>
 
 NSString *const NSScrollViewDidEndLiveScrollNotification =
@@ -155,6 +157,7 @@ static const char NSScrollViewMotionKey;
 @interface NSScrollView (NSScrollViewMotionInternal)
 - (void) _motionTick: (NSScrollViewMotion *) motion;
 - (void) _scrollWheelImmediately: (NSEvent *) event;
+- (void) _didLiveScrollFromOrigin: (NSPoint) origin;
 @end
 
 // Declared before the first use: a compiler that does not look ahead in the implementation takes a method it has not
@@ -182,6 +185,17 @@ static const char NSScrollViewMotionKey;
 + (NSSize) _contentSizeForFrameSize: (NSSize) frameSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
 @end
 
+@interface NSView (NSScrollViewDisplayPass)
+- (void) _displayIfNeededWithoutViewWillDraw;
+@end
+
+// QUIRK: -_setAllowsContentUnderLegacyScrollers: is private; Preview sends it while its window loads. Only the name is
+// known (from runtime observation). GUESS from the name: with YES, legacy scrollers take no space from the clip view
+// and lie on top of the content. Default NO. Test: tests/appkit-scroll-view-content-under-legacy-scrollers.m
+@interface NSScrollView (NSScrollViewContentUnderScrollers)
+- (void) _setAllowsContentUnderLegacyScrollers: (BOOL) flag;
+@end
+
 // QUIRK: -setAutoforwardsScrollWheelEvents: is sent by Xcode to its scroll views but is in no public header.
 // The name is from runtime observation and the semantics are inferred: whether wheel events the scroll view
 // cannot use are forwarded up the responder chain. It is only stored for the getter; Darling's wheel
@@ -190,9 +204,19 @@ static const char NSScrollViewMotionKey;
 @property BOOL autoforwardsScrollWheelEvents;
 @end
 
+// QUIRK: -setDelegate: is sent by Xcode's source editor to its scroll view as that view enters a window; no public
+// header has it. The name is from runtime observation (unrecognized selector). What AppKit tells such a delegate is
+// unknown, so it is only kept for the getter, not retained, and is sent nothing.
+// Test: tests/appkit-scroll-view-delegate.m
+@interface NSScrollView ()
+@property(assign) id delegate;
+@end
+
 @implementation NSScrollView
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, autoforwardsScrollWheelEvents, _autoforwardsScrollWheelEvents, BOOL, autoforwardsScrollWheelEvents, setAutoforwardsScrollWheelEvents:)
+
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, delegate, _delegate, id, delegate, setDelegate:)
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, horizontalScrollElasticity, _horizontalScrollElasticity, NSScrollElasticity, horizontalScrollElasticity, setHorizontalScrollElasticity:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSScrollView, verticalScrollElasticity, _verticalScrollElasticity, NSScrollElasticity, verticalScrollElasticity, setVerticalScrollElasticity:)
@@ -538,6 +562,24 @@ static Class _rulerViewClass = nil;
         [_horizontalScroller removeFromSuperview];
 }
 
+- (_NSTextInspectorBarView *) _inspectorBarView {
+    return (_NSTextInspectorBarView *) NS_EXTRA(NSScrollView, self)->_inspectorBarView;
+}
+
+// A text view's formatting bar lies above everything else in the scroll view.
+- (void) _setInspectorBarView: (_NSTextInspectorBarView *) bar {
+    NSView *old = NS_EXTRA(NSScrollView, self)->_inspectorBarView;
+
+    if (bar == old)
+        return;
+    NS_EXTRA(NSScrollView, self)->_inspectorBarView = [bar retain];
+    [old removeFromSuperview];
+    [old release];
+    if (bar != nil)
+        [self addSubview: bar];
+    [self tile];
+}
+
 // How much room the find bar takes while it is shown: its frame's height.
 - (CGFloat) _findBarHeight {
     NSView *bar = NS_EXTRA(NSScrollView, self)->_findBarView;
@@ -553,8 +595,88 @@ static Class _rulerViewClass = nil;
             ? [self _findBarHeight] : 0;
 }
 
-- (NSRect) findBarFrame {
+// A header view, a horizontal ruler or a find bar at the top of the scroll view starts below the title bar and the
+// toolbar that cover the top of the scroll view, and the content below it. Without one the content reaches under them
+// and has a content inset instead.
+// Not followed: on macOS 26.7.3 the content reaches under them also with a header view.
+- (BOOL) _hasViewAboveContent {
+    return [self _headerView] != nil || ([self rulersVisible] && [self hasHorizontalRuler]) ||
+           NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil ||
+           ([self _findBarHeight] > 0 &&
+            NS_EXTRA(NSScrollView, self)->_findBarPosition != NSScrollViewFindBarPositionBelowContent);
+}
+
+- (NSRect) _boundsBelowTitlebar {
     NSRect bounds = [self _borderInsetBounds];
+    CGFloat covered = NS_EXTRA(NSScrollView, self)->_automaticTopInset;
+
+    if (covered > 0 && [self _hasViewAboveContent]) {
+        covered = MIN(covered, bounds.size.height);
+        bounds.origin.y += covered;
+        bounds.size.height -= covered;
+    }
+    if (NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil) {
+        CGFloat height = MIN([_NSTextInspectorBarView barHeight], bounds.size.height);
+        bounds.origin.y += height;
+        bounds.size.height -= height;
+    }
+    return bounds;
+}
+
+// The top content inset that the vertical scroller and its value take into account.
+// GUESS: only once the insets were automatic; a program that sets them in another window keeps what it has had here.
+- (CGFloat) _topInsetForScroller {
+    return NS_EXTRA(NSScrollView, self)->_followsContentInsets ? [_clipView contentInsets].top : 0;
+}
+
+// QUIRK: the automatic content insets are the safe area of the scroll view, a change moves the content with them, and the
+// vertical scroller starts below the inset. Insets that the program sets meanwhile stay until the safe area changes.
+// The documentation only says that the insets are set for a scroll view in a window with full-size content. Evidence:
+// black-box observation on macOS 26.7.3 x86_64 (tier 2) for programs built with the macOS 15 and 26 SDKs.
+// GUESS: a scroll view in the document of another one has none.
+// Test: tests/appkit-window-full-size-content-toolbar.m
+- (void) _updateAutomaticContentInsets {
+    if (![self automaticallyAdjustsContentInsets])
+        return;
+
+    CGFloat covered = [[self window] _contentCoverHeight] > 0 && [[self superview] enclosingScrollView] == nil
+            ? MAX(0, [self safeAreaInsets].top) : 0;
+    CGFloat contentInset = covered > 0 && ![self _hasViewAboveContent] ? covered : 0;
+    CGFloat oldInset = NS_EXTRA(NSScrollView, self)->_automaticTopContentInset;
+
+    if (covered == NS_EXTRA(NSScrollView, self)->_automaticTopInset && contentInset == oldInset)
+        return;
+    NS_EXTRA(NSScrollView, self)->_automaticTopInset = covered;
+    NS_EXTRA(NSScrollView, self)->_automaticTopContentInset = contentInset;
+    if (contentInset != oldInset) {
+        NSEdgeInsets insets = [_clipView contentInsets];
+        CGFloat change = contentInset - insets.top;
+        NSPoint origin = [_clipView bounds].origin;
+
+        insets.top = contentInset;
+        NS_EXTRA(NSScrollView, self)->_followsContentInsets = YES;
+        [_clipView setContentInsets: insets];
+        if ([_clipView isFlipped])
+            [_clipView scrollToPoint: [_clipView constrainScrollPoint: NSMakePoint(origin.x, origin.y - change)]];
+    }
+    [self tile];
+}
+
+- (BOOL) _hasContentScrolledUnderTopInset {
+    CGFloat inset = [self _topInsetForScroller];
+    NSView *document = [self documentView];
+
+    if (inset <= 0 || document == nil)
+        return NO;
+
+    NSRect visible = [_clipView bounds];
+
+    return [_clipView isFlipped] ? NSMinY(visible) + inset > NSMinY([document frame]) + 0.5
+                                 : NSMaxY(visible) - inset < NSMaxY([document frame]) - 0.5;
+}
+
+- (NSRect) findBarFrame {
+    NSRect bounds = [self _boundsBelowTitlebar];
     CGFloat height = [self _findBarHeight];
 
     switch (NS_EXTRA(NSScrollView, self)->_findBarPosition) {
@@ -576,7 +698,7 @@ static Class _rulerViewClass = nil;
 }
 
 - (NSRect) insetBounds {
-    NSRect bounds = [self _borderInsetBounds];
+    NSRect bounds = [self _boundsBelowTitlebar];
     CGFloat height = [self _findBarHeight];
 
     switch (NS_EXTRA(NSScrollView, self)->_findBarPosition) {
@@ -732,13 +854,16 @@ static Class _rulerViewClass = nil;
     result.origin.x = bounds.origin.x;
     result.origin.y = bounds.origin.y;
 
-    result.size.width = bounds.size.width - [self _layoutWidthOfVerticalScroller];
+    // The scrollers keep their places (they use the same widths against each other) while the content goes under them.
+    BOOL under = NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers;
+
+    result.size.width = bounds.size.width - (under ? 0 : [self _layoutWidthOfVerticalScroller]);
     if ([self rulersVisible] && [self hasVerticalRuler]) {
         result.origin.x += [self verticalRulerFrame].size.width;
         result.size.width -= [self verticalRulerFrame].size.width;
     }
 
-    result.size.height = bounds.size.height - [self _layoutWidthOfHorizontalScroller];
+    result.size.height = bounds.size.height - (under ? 0 : [self _layoutWidthOfHorizontalScroller]);
     if ([self rulersVisible] && [self hasHorizontalRuler]) {
         result.origin.y += [self horizontalRulerFrame].size.height;
         result.size.height -= [self horizontalRulerFrame].size.height;
@@ -762,6 +887,7 @@ static Class _rulerViewClass = nil;
     CGFloat thickness = [self _thicknessOfScroller: _verticalScroller];
 
     result.origin.x = NSMaxX(bounds) - thickness - insets.right;
+    insets.top += [self _topInsetForScroller];
     result.origin.y = bounds.origin.y + insets.top;
     result.size.width = thickness;
     result.size.height = bounds.size.height - insets.top - insets.bottom - [self _layoutWidthOfHorizontalScroller];
@@ -891,6 +1017,7 @@ static Class _rulerViewClass = nil;
     [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
     [NS_EXTRA(NSScrollView, self)->_backgroundColor release];
     [NS_EXTRA(NSScrollView, self)->_findBarView release];
+    [NS_EXTRA(NSScrollView, self)->_inspectorBarView release];
     NS_EXTRA_FREE(NSScrollView, self);
     [super dealloc];
 }
@@ -1117,6 +1244,65 @@ static Class _rulerViewClass = nil;
     [self tile];
 }
 
+// The scrollers have to be later subviews than a clip view that reaches under them, and than the floating
+// subview containers above it.
+- (void) _moveClipViewUnderScrollers {
+    NSArray *subviews = [self subviews];
+    // NSNotFound, of a scroller that is not a subview, is larger than every index.
+    NSUInteger scroller = MIN([subviews indexOfObjectIdenticalTo: _verticalScroller],
+                              [subviews indexOfObjectIdenticalTo: _horizontalScroller]);
+    NSView *horizontal = NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer;
+    NSView *vertical = NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer;
+    NSUInteger top = 0;
+
+    if (scroller == NSNotFound)
+        return;
+    for (NSView *view in subviews)
+        if (view == _clipView || view == horizontal || view == vertical)
+            top = [subviews indexOfObjectIdenticalTo: view];
+    if (top < scroller)
+        return;
+    [self addSubview: _clipView positioned: NSWindowBelow relativeTo: nil];
+    if (horizontal != nil)
+        [self addSubview: horizontal positioned: NSWindowAbove relativeTo: _clipView];
+    if (vertical != nil)
+        [self addSubview: vertical positioned: NSWindowAbove relativeTo: _clipView];
+}
+
+- (BOOL) _isDirtyUnderScrollers: (NSView *) view {
+    return view != nil && ([view needsDisplay] || NS_EXTRA(NSView, view)->_hasDescendantNeedsDisplay);
+}
+
+// An opaque clip or document view is redrawn on its own, over the legacy scrollers that lie on it, so they are drawn
+// again after it. Marking them for display instead does not do that: a scroller that is not opaque is drawn with its
+// display root, before the content.
+- (void) _displayIfNeededWithoutViewWillDraw {
+    BOOL redraw = NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers &&
+                  [self scrollerStyle] == NSScrollerStyleLegacy &&
+                  ([self _isDirtyUnderScrollers: _clipView] ||
+                   [self _isDirtyUnderScrollers: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer] ||
+                   [self _isDirtyUnderScrollers: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer]);
+
+    [super _displayIfNeededWithoutViewWillDraw];
+    if (!redraw)
+        return;
+    if ([_verticalScroller superview] == self && ![_verticalScroller isHidden])
+        [_verticalScroller displayRectIgnoringOpacity: [_verticalScroller bounds]];
+    if ([_horizontalScroller superview] == self && ![_horizontalScroller isHidden])
+        [_horizontalScroller displayRectIgnoringOpacity: [_horizontalScroller bounds]];
+}
+
+- (void) _setAllowsContentUnderLegacyScrollers: (BOOL) flag {
+    flag = flag ? YES : NO;
+    if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers == flag)
+        return;
+    NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers = flag;
+    if (flag)
+        [self _moveClipViewUnderScrollers];
+    [self tile];
+    [self setNeedsDisplay: YES];
+}
+
 - (void) setContentView: (NSClipView *) clipView {
     [_clipView removeFromSuperview];
     [_clipView autorelease];
@@ -1134,6 +1320,8 @@ static Class _rulerViewClass = nil;
     [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
     [_clipView setAutoresizesSubviews: YES];
     [_clipView setDrawsBackground: NS_EXTRA(NSScrollView, self)->_drawsBackground];
+    if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
+        [self _moveClipViewUnderScrollers];
     [self tile];
 }
 
@@ -1201,6 +1389,23 @@ static Class _rulerViewClass = nil;
 
 - (void) _hideFlashedScrollers {
     NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = NO;
+    [self _updateTransientOverlayScrollers];
+}
+
+// SPI. GUESS: hides overlay scrollers immediately and cancels any pending
+// flash-hide timer when the scroll view uses NSScrollerStyleOverlay, leaving
+// legacy scrollers untouched. Not documented; -_hideOverlayScrollers was
+// observed via unrecognized-selector dispatch on an NSScrollView subclass;
+// exact behavior under legacy style or NSScrollerImpPair has not been
+// measured on real macOS yet.
+// Test: tests/appkit-scrollview-hide-overlay-scrollers.m.
+- (void) _hideOverlayScrollers {
+    if ([self scrollerStyle] != NSScrollerStyleOverlay)
+        return;
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_hideFlashedScrollers) object: nil];
+    NS_EXTRA(NSScrollView, self)->_usesTransientOverlayScrollers = YES;
+    NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = NO;
+    NS_EXTRA(NSScrollView, self)->_lastFlashedScrollOrigin = [_clipView bounds].origin;
     [self _updateTransientOverlayScrollers];
 }
 
@@ -1449,6 +1654,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
 - (void) setAutomaticallyAdjustsContentInsets: (BOOL) value {
     [_clipView setAutomaticallyAdjustsContentInsets: value];
+    [self _updateAutomaticContentInsets];
 }
 
 - (NSEdgeInsets) contentInsets {
@@ -1529,11 +1735,23 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 - (void) tile {
     NSRect frame;
 
+    [self _updateAutomaticContentInsets];
+
     [self createHeaderAndCornerViewsIfNeeded];
     [self createRulerViewsIfNeeded];
 
     if (NS_EXTRA(NSScrollView, self)->_findBarVisible)
         [NS_EXTRA(NSScrollView, self)->_findBarView setFrame: [self findBarFrame]];
+
+    if (NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil) {
+        NSRect barFrame = [self _boundsBelowTitlebar];
+        // A scroll view lower than the bar gives it what there is below the title bar.
+        NSRect inner = [self _borderInsetBounds];
+        CGFloat top = NSMinY(inner) + MIN(NS_EXTRA(NSScrollView, self)->_automaticTopInset, NSHeight(inner));
+        barFrame.size.height = MIN([_NSTextInspectorBarView barHeight], NSMinY(barFrame) - top);
+        barFrame.origin.y -= barFrame.size.height;
+        [NS_EXTRA(NSScrollView, self)->_inspectorBarView setFrame: barFrame];
+    }
 
     frame = [self headerClipViewFrame];
     [_headerClipView setFrame: frame];
@@ -1556,18 +1774,24 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     frame = [self verticalRulerFrame];
     [NS_EXTRA(NSScrollView, self)->_verticalRuler setFrame: frame];
 
-    frame = [_clipView bounds];
-    if (![self hasVerticalScroller])
-        frame.origin.y = 0;
-    if (![self hasHorizontalScroller])
-        frame.origin.x = 0;
-    [_clipView setBoundsOrigin: frame.origin];
     [self _updateFloatingSubviewContainers];
 
     [self reflectScrolledClipView: _clipView];
     [_clipView discardCursorRects];
     if (NS_EXTRA(NSScrollView, self)->_documentCursor != nil)
         [_clipView addCursorRect: [_clipView bounds] cursor: NS_EXTRA(NSScrollView, self)->_documentCursor];
+}
+
+// The document with the content inset above it, which the vertical scroller scrolls through.
+- (NSRect) _scrolledRectOfDocument {
+    NSView *document = [self documentView];
+    NSRect rect = [document frame];
+    CGFloat inset = [self _topInsetForScroller];
+
+    rect.size.height += inset;
+    if ([document isFlipped])
+        rect.origin.y -= inset;
+    return rect;
 }
 
 - (void) reflectScrolledClipView: (NSClipView *) clipView {
@@ -1582,7 +1806,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
             [_horizontalScroller setEnabled: NO];
             [_horizontalScroller setHidden: NS_EXTRA(NSScrollView, self)->_autohidesScrollers];
         } else {
-            NSRect docRect = [docView frame];
+            NSRect docRect = [self _scrolledRectOfDocument];
             NSRect clipRect = [_clipView bounds];
             CGFloat heightDiff = docRect.size.height - clipRect.size.height;
             CGFloat widthDiff = docRect.size.width - clipRect.size.width;
@@ -1632,6 +1856,9 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
                 [self _updateTransientOverlayScrollers];
         }
 
+        if (NS_EXTRA(NSScrollView, self)->_followsContentInsets)
+            [[self window] _scrolledContentUnderTitlebarMayHaveChanged];
+
         // Can't do sublayout in here because it messes with the tile method
 
         [NS_EXTRA(NSScrollView, self)->_horizontalRuler invalidateHashMarks];
@@ -1642,6 +1869,9 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         // scrollToPoint calls constrainScrollPoint *and* this method.
         headerClipRect.origin.x = [_clipView frame].origin.x;
         headerClipRect.size.width = [_clipView frame].size.width;
+        // A clip view that reaches under the vertical scroller does not take the header over the corner view.
+        if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
+            headerClipRect.size.width -= [self _layoutWidthOfVerticalScroller];
         if (!NSEqualRects([_headerClipView frame], headerClipRect)) {
             [_headerClipView setFrame: headerClipRect];
             [_headerClipView setNeedsDisplay: YES];
@@ -1678,8 +1908,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         break;
 
     case NSLineBorder:
-        [[NSColor blackColor] set];
-        NSFrameRect(_bounds);
+        [[self graphicsStyle] drawTextFieldBorderInRect: _bounds bezeledNotLine: NO];
         break;
 
     case NSBezelBorder:
@@ -1698,6 +1927,15 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 // Three is what this class has always used.
 // https://developer.apple.com/documentation/appkit/nsevent/scrollingdeltay
 static const CGFloat NSScrollViewLinesPerWheelNotch = 3;
+
+// To be called after an event of the user has scrolled, with the origin of the clip view before. Scrolling by code does
+// not post the notification.
+// https://developer.apple.com/documentation/appkit/nsscrollview/didlivescrollnotification
+- (void) _didLiveScrollFromOrigin: (NSPoint) origin {
+    if (!NSEqualPoints(origin, [_clipView bounds].origin))
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSScrollViewDidLiveScrollNotification
+                                                            object: self];
+}
 
 - (void) _scrollWheelImmediately: (NSEvent *) event {
     NSView *documentView = [self documentView];
@@ -1735,7 +1973,9 @@ static const CGFloat NSScrollViewLinesPerWheelNotch = 3;
     if (NSMaxX(visible) > NSMaxX(bounds))
         visible.origin.x = NSMaxX(bounds) - visible.size.width;
 
+    NSPoint origin = [_clipView bounds].origin;
     [documentView scrollRectToVisible: visible];
+    [self _didLiveScrollFromOrigin: origin];
 }
 
 static NSScrollViewMotion *NSScrollViewMotionOf(NSScrollView *view) {
@@ -1761,7 +2001,9 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
         return;
     NSRect visible = [documentView visibleRect];
     visible.origin = NSScrollViewClampedOrigin(origin, visible, [documentView bounds]);
+    NSPoint previous = [_clipView bounds].origin;
     [documentView scrollRectToVisible: visible];
+    [self _didLiveScrollFromOrigin: previous];
 }
 
 // The exact origin the motion is at, if the clip view is still where the motion last put it; else where the clip view is.
@@ -1929,8 +2171,9 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
 - (void) _verticalScroll: (NSScroller *) scroller {
     CGFloat value = [scroller floatValue];
     NSView *docView = [self documentView];
-    NSRect docRect = [docView frame];
+    NSRect docRect = [self _scrolledRectOfDocument];
     NSRect clipRect = [_clipView bounds];
+    NSPoint origin = clipRect.origin;
     CGFloat lineScroll = NS_EXTRA(NSScrollView, self)->_verticalLineScroll;
     CGFloat pageScroll = NS_EXTRA(NSScrollView, self)->_verticalPageScroll;
 
@@ -1970,6 +2213,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     }
 
     [_clipView scrollToPoint: clipRect.origin];
+    [self _didLiveScrollFromOrigin: origin];
 }
 
 - (void) _horizontalScroll: (NSScroller *) scroller {
@@ -1977,6 +2221,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     NSView *docView = [self documentView];
     NSRect docRect = [docView frame];
     NSRect clipRect = [_clipView bounds];
+    NSPoint origin = clipRect.origin;
     NSRect headerClipRect = [_headerClipView bounds];
 
     switch ([scroller hitPart]) {
@@ -2010,6 +2255,7 @@ static NSPoint NSScrollViewClampedOrigin(NSPoint origin, NSRect visible, NSRect 
     headerClipRect.origin.x = clipRect.origin.x;
     [_clipView scrollToPoint: clipRect.origin];
     [_headerClipView scrollToPoint: headerClipRect.origin];
+    [self _didLiveScrollFromOrigin: origin];
 }
 
 - (void) resizeSubviewsWithOldSize: (NSSize) oldSize {

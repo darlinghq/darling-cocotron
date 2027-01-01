@@ -31,4 +31,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
            generation: (O2PDFInteger) generation
                  xref: (O2PDFxref *) xref;
 
+- (O2PDFInteger) objectNumber;
+
 @end

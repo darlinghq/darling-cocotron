@@ -514,10 +514,8 @@ static NSArray *BundleDeclaredExtensionsForUTI(NSString *identifier) {
 }
 
 - (BOOL) hasEditedDocuments {
-    int count = [_documents count];
-
-    while (--count)
-        if ([[_documents objectAtIndex: count] isDocumentEdited])
+    for (NSDocument *document in _documents)
+        if ([document isDocumentEdited])
             return YES;
 
     return NO;

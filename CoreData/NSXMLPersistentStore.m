@@ -1,4 +1,5 @@
 #import "NSManagedObjectContext-Private.h"
+#import "NSOrderedRelationship.h"
 #import "NSXMLPersistentStore.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSManagedObject-Private.h"
@@ -290,6 +291,12 @@
             objectValue = [NSNumber numberWithBool: [stringValue intValue]];
             break;
 
+        case NSUUIDAttributeType:
+            objectValue = [[[NSUUID alloc] initWithUUIDString: stringValue] autorelease];
+            if (objectValue == nil && [stringValue length] > 0)
+                NSLog(@"Malformed UUID \"%@\" for attribute %@", stringValue, name);
+            break;
+
         case NSDateAttributeType:
             objectValue = nil;
             // we don't want to use NSCalendarDate
@@ -334,7 +341,7 @@
                 [idrefsString length]
                         ? [idrefsString componentsSeparatedByString: @" "]
                         : nil;
-        id objectValue = [NSMutableSet set];
+        id objectValue = DarlingMembers([description isOrdered]);
 
         for (NSString *ref in idrefs) {
             NSAtomicStoreCacheNode *cacheNode =
@@ -481,6 +488,11 @@
             stringValue = [value description];
             break;
 
+        case NSUUIDAttributeType:
+            type = @"UUID";
+            stringValue = [value UUIDString];
+            break;
+
         case NSDateAttributeType:
             type = @"date";
             stringValue = [value description];
@@ -492,7 +504,9 @@
             break;
 
         case NSTransformableAttributeType:
-            NSLog(@"Unhandled attribute type NSTransformableAttributeType");
+            // the in-memory store keeps the value itself; the XML file does not get it
+            if (![[self type] isEqualToString: NSInMemoryStoreType])
+                NSLog(@"Unhandled attribute type NSTransformableAttributeType");
             break;
         }
 
@@ -525,7 +539,7 @@
         id value = [[managedObject managedObjectContext]
                 _storableIDs: [managedObject _primitiveIDsForKey: relationshipName]];
         NSSet *valueSet;
-        NSMutableSet *cacheNodeSet = [NSMutableSet set];
+        NSMutableSet *cacheNodeSet = DarlingMembers([relationshipDescription isOrdered]);
 
         if ([relationshipDescription isToMany]) {
             if (value != nil && ![value isKindOfClass: [NSSet class]]) {
@@ -652,7 +666,7 @@
 }
 
 // References of this store are the strings r<N>; they show as p<N> in URIs.
-- (NSString *) _URIComponentForReferenceObject: (id) reference {
++ (NSString *) _URIComponentForReferenceObject: (id) reference {
     NSString *text = [reference description];
 
     if ([text length] > 1 && [text characterAtIndex: 0] == 'r')

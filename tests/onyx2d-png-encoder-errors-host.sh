@@ -14,7 +14,7 @@ prefix_flags=()
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 
-awk '/^#ifdef LIBPNG_PRESENT/ {on=1; found=1; next} /^#else/ {on=0} on {print} END {exit !found}' \
+awk '/^#ifdef LIBPNG_PRESENT/ {on=1; found=1; next} /^#else/ {on=0} on && !/<elfcalls.h>/ {print} END {exit !found}' \
     "$src/O2Encoder_PNG.m" >"$temp/encoder.inc" ||
     { echo "FAIL: no libpng encoder in O2Encoder_PNG.m; update $0" >&2; exit 1; }
 awk '/^bool O2ImageDestinationFinalize\(/ {on=1; found=1} on {print; if (/^}/) on=0} END {exit !found}' \
@@ -27,4 +27,4 @@ ${CC:-clang} -x objective-c -fobjc-runtime="${OBJC_RUNTIME:-gcc}" -fobjc-excepti
     -DENCODER_INC="\"$temp/encoder.inc\"" -DFINALIZE_INC="\"$temp/finalize.inc\"" \
     "${prefix_flags[@]}" "$root/tests/onyx2d-png-encoder-errors-host.m" \
     ${OBJC_LIBS:--lobjc -lpthread} -lpng -lz -o "$temp/png-errors"
-ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:exitcode=66} "$temp/png-errors"
+ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:exitcode=66:fast_unwind_on_malloc=0} "$temp/png-errors"

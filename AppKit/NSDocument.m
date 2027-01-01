@@ -387,6 +387,15 @@ static int untitled_document_number = 0;
                                         withObject: self];
 }
 
+// Private: in Preview 26, Preview's own code sends it, from a main queue block
+// during launch, to an object that did not respond. GUESS: the object is an
+// NSDocument, the message is a notice that the windows were shown, there is
+// nothing to do for it in Darling, and -showWindows does not send it (if an app
+// sends it itself, an override would run twice).
+// Test: tests/appkit-document-windows-did-show.m
+- (void) _windowsDidShow {
+}
+
 - (void) makeWindowControllers {
     NSString *nibName = [self windowNibName];
 
@@ -1240,7 +1249,7 @@ struct CloseQuestion {
     // The buttons from the right: save (the default), cancel, and the one that drops the changes
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle([self fileURL] == nil ? DARLING_USTR("Save…") : @"Save",
                                                                   nil, bundle, @"")];
-    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")];
+    [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : DARLING_USTR("Don’t Save"),
                                                                   nil, bundle, @"")];
 
@@ -2008,6 +2017,11 @@ static BOOL blockTakesOneBOOL(const char *signature) {
 @implementation NSDocument (NSDocumentViewingAndSaveType)
 
 - (BOOL) isInViewingMode {
+    return NO;
+}
+
+// NSDocument here never turns an edit into a duplicate.
+- (BOOL) editingShouldAutomaticallyDuplicate {
     return NO;
 }
 
