@@ -97,3 +97,43 @@ geom-frame-x-truncates	CGSMacOSGeom.c	d->x = (int32_t) lround(frame.x);	d->x = (
 geom-frame-y-truncates	CGSMacOSGeom.c	d->y = (int32_t) lround(main_max_y - frame.y - frame.h);	d->y = (int32_t) (main_max_y - frame.y - frame.h);
 host-destroy-after-loss	CGSMacOSHost.c	    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));	    cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));
 host-failure-keeps-retry	CGSMacOSHost.c	        out->cancel_timer = retry_drop(win);	        out->cancel_timer = retry_drop(win) * 0;
+input-never-text	CGSMacOSEvent.c	114, 115, 116, 117, 119, 121, 123,	114, 115, 116, 117, 119, 121, 36,
+input-never-text-modifier	CGSMacOSEvent.c	static const uint8_t codes[] = {54, 55, 56,	static const uint8_t codes[] = {54, 55,
+input-no-chars-never	CGSMacOSEvent.c	out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);	out->no_chars = 0;
+input-no-chars-always	CGSMacOSEvent.c	out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);	out->no_chars = out->chars_len == 0;
+input-no-chars-with-text	CGSMacOSEvent.c	out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);	out->no_chars = !cgs_key_never_text(ev->code);
+input-x-chars	CGSMacOSEvent.c	out->chars_len = fill_chars((uint32_t) ev->x, out->chars);	out->chars_len = fill_chars((uint32_t) ev->y, out->chars);
+input-y-unmod	CGSMacOSEvent.c	out->unmod_len = fill_chars((uint32_t) ev->y, out->unmod);	out->unmod_len = fill_chars((uint32_t) ev->x, out->unmod);
+input-scalar-surrogate	CGSMacOSEvent.c	&& !(c >= 0xD800 && c <= 0xDFFF);	&& 1;
+input-scalar-max	CGSMacOSEvent.c	c != 0 && c <= 0x10FFFF	c != 0
+input-scalar-zero	CGSMacOSEvent.c	return c != 0 && c <= 0x10FFFF	return c <= 0x10FFFF
+input-utf16-high	CGSMacOSEvent.c	out[0] = (uint16_t) (0xD800 + (c >> 10));	out[0] = (uint16_t) (0xDC00 + (c >> 10));
+input-utf16-low	CGSMacOSEvent.c	out[1] = (uint16_t) (0xDC00 + (c & 0x3FF));	out[1] = (uint16_t) (0xDC00 + (c & 0x7FF));
+input-repeat-flag	CGSMacOSEvent.c	down && (ev->flags & DH_EVF_REPEAT) != 0,	0,
+input-repeat-on-up	CGSMacOSEvent.c	down && (ev->flags & DH_EVF_REPEAT) != 0,	(ev->flags & DH_EVF_REPEAT) != 0,
+input-modifier-type	CGSMacOSEvent.c	return code >= 54 && code <= 63;	return code >= 55 && code <= 63;
+input-modifier-type-hi	CGSMacOSEvent.c	return code >= 54 && code <= 63;	return code >= 54 && code <= 62;
+input-up-chars	CGSMacOSEvent.c	        if (down) {\n            // x: the character	        if (1) {\n            // x: the character
+input-code-max	CGSMacOSEvent.c	if (ev->code > CGS_KEY_CODE_MAX) {	if (ev->code > CGS_KEY_CODE_MAX + 1000) {
+input-held-clear	CGSMacOSEvent.c	win->keys_held[code >> 5] &= ~(1u << (code & 31));	win->keys_held[code >> 5] |= 0;
+input-held-set	CGSMacOSEvent.c	win->keys_held[code >> 5] |= 1u << (code & 31);	win->keys_held[code >> 5] |= 0;
+input-release-clear	CGSMacOSEvent.c	    memset(win->keys_held, 0, sizeof win->keys_held);\n	\n
+input-release-flags	CGSMacOSEvent.c	fill_key(code, 0, 0, 0, 0, &out[n]);	fill_key(code, 0, DH_MOD_SHIFT, 0, 0, &out[n]);
+input-release-order	CGSMacOSEvent.c	for (uint32_t code = 0; code <= CGS_KEY_CODE_MAX && n < max; code++) {	for (uint32_t code = CGS_KEY_CODE_MAX; code > 0 && n < max; code--) {
+input-text-invalid	CGSMacOSEvent.c	        if (out->chars_len == 0)\n            break;\n        fill_key(CGS_KEY_CODE_TEXT	        fill_key(CGS_KEY_CODE_TEXT
+input-text-code	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods,	fill_key(0, 1, ev->mods,
+input-text-mods	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods,	fill_key(CGS_KEY_CODE_TEXT, 1, 0,
+input-text-only	CGSMacOSEvent.c	        out->text_only = 1;\n	\n
+input-text-repeat	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods, 0,	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods, (ev->flags & DH_EVF_REPEAT) != 0,
+input-text-held	CGSMacOSEvent.c	        out->chars_len = fill_chars(ev->code, out->chars);\n        if (out->chars_len == 0)	        key_held(win, CGS_KEY_CODE_TEXT & 127, 1);\n        out->chars_len = fill_chars(ev->code, out->chars);\n        if (out->chars_len == 0)
+input-scroll-sign	CGSMacOSEvent.c	out->scroll_dy = dy;	out->scroll_dy = -dy;
+input-scroll-axes	CGSMacOSEvent.c	out->scroll_dx = dx;	out->scroll_dx = dy;
+input-scroll-zero	CGSMacOSEvent.c	if (dx == 0 && dy == 0)\n            break; // the host never sends it	if (0)\n            break;
+input-scroll-pos	CGSMacOSEvent.c	cgs_host_to_global(ev->x, ev->y, win->scale_pct, win->frame, win->main_max_y, &x, &y);\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;	x = y = 0;\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;
+input-up-recall	CGSMacOSEvent.c	            recall_chars(win, ev->code, out);\n	\n
+input-up-recall-stale	CGSMacOSEvent.c	    a->no_chars = m->no_chars;\n    m->valid = 0;	    a->no_chars = m->no_chars;
+input-up-no-chars	CGSMacOSEvent.c	    a->no_chars = m->no_chars;\n	
+input-up-unmod	CGSMacOSEvent.c	    a->unmod_len = m->unmod_len;\n	
+input-remember-unmod	CGSMacOSEvent.c	    memcpy(m->unmod, a->unmod, sizeof m->unmod);\n	
+input-remember-code	CGSMacOSEvent.c	cgs_keymem *m = &win->keymem[code];\n    memcpy(m->chars, a->chars	cgs_keymem *m = &win->keymem[code ^ 1];\n    memcpy(m->chars, a->chars
+input-release-recall	CGSMacOSEvent.c	        recall_chars(win, code, &out[n]);\n	
