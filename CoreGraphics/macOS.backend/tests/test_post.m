@@ -46,6 +46,7 @@ static uint64_t created_flags; // what CGEventCreateKeyboardEvent puts in the fl
 static unsigned synced;
 static uint8_t synced_bitmap[32];
 static int freed;
+static unsigned seq, post_at[8], sync_at; // the order of the calls
 
 static CGEventRef CGEventCreateScrollWheelEvent2(void *source, int unit, uint32_t n, int32_t dy, int32_t dx, int32_t z) {
     Rec *r = calloc(1, sizeof *r);
@@ -77,10 +78,12 @@ static void CGEventKeyboardSetUnicodeString(CGEventRef e, unsigned n, const UniC
 static void _CGEventKeyboardSetNoCharacters(CGEventRef e) { e->no_chars = 1; }
 static void _CGSEventStreamPost(CGEventRef e) {
     // The event is copied: the poster sets the type of the same event again for the key up of a TEXT.
+    post_at[nposted] = ++seq;
     posted[nposted++] = *e;
 }
 static void _CGSEventStreamSyncKeys(const uint8_t bitmap[32]) {
     synced++;
+    sync_at = ++seq;
     memcpy(synced_bitmap, bitmap, 32);
 }
 static void release_event(CGEventRef e) { free(e); freed++; }
@@ -126,6 +129,7 @@ static void reset(void) {
     created_flags = 0;
     synced = 0;
     freed = 0;
+    seq = sync_at = 0;
 }
 
 static cgs_action key_action(uint32_t code, int down) {
@@ -271,6 +275,7 @@ int main(void) {
     [c postKeyAction: &a forWindow: w];
     CHECK(synced == 1 && synced_bitmap[0] == 8 && synced_bitmap[7] == 0x11 && synced_bitmap[15] == 0x80 && synced_bitmap[1] == 0);
     CHECK(nposted == 1);
+    CHECK(post_at[0] == 1 && sync_at == 2); // the event first: the synchronisation is of the state it made
 
     // A TEXT is a key down and then a key up of the code that no key has, with the characters, and once each.
     a = key_action(CGS_KEY_CODE_TEXT, 1);
