@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarItem.h>
 #import <AppKit/NSToolbarItemView.h>
 #import <AppKit/NSToolbarView.h>
+#import "../NSImage+TemplateDrawing.h"
 #import <Foundation/NSSet.h>
 
 const NSToolbarItemIdentifier NSToolbarCustomizeToolbarItemIdentifier =
@@ -851,21 +852,31 @@ static NSView *copyToolbarItemView(NSView *view) {
             imageRect.origin.x =
                     bounds.origin.x +
                     floor((bounds.size.width - imageRect.size.width) / 2);
-            CGContextRef ctx = NULL;
-            if ([self isEnabled] == NO) {
-                ctx = [[NSGraphicsContext currentContext] graphicsPort];
-                CGContextClipToRect(ctx, imageRect);
-                CGContextBeginTransparencyLayer(ctx, NULL);
+            CGFloat fraction = highlighted ? 0.5 : 1.0;
+            if ([image isTemplate]) {
+                // A darkening wash cannot show on a black glyph, so a template takes the colour of the label.
+                NSColor *color = [self isEnabled] ? [NSColor controlTextColor]
+                                                  : [NSColor disabledControlTextColor];
+                [image _drawTemplateInRect: imageRect color: color fraction: fraction];
+            } else {
+                CGContextRef ctx = NULL;
+                if ([self isEnabled] == NO) {
+                    ctx = [[NSGraphicsContext currentContext] graphicsPort];
+                    CGContextSaveGState(ctx);
+                    CGContextClipToRect(ctx, imageRect);
+                    CGContextBeginTransparencyLayer(ctx, NULL);
+                }
+                [image drawInRect: imageRect
+                         fromRect: NSZeroRect
+                        operation: NSCompositeSourceOver
+                         fraction: fraction];
+                if ([self isEnabled] == NO) {
+                    [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.33] set];
+                    NSRectFillUsingOperation(imageRect, NSCompositeSourceAtop);
+                    CGContextEndTransparencyLayer(ctx);
+                    CGContextRestoreGState(ctx);
+                }
             }
-            [image drawInRect: imageRect
-                     fromRect: NSZeroRect
-                    operation: NSCompositeSourceOver
-                     fraction: highlighted ? 0.5 : 1.0];
-            if ([self isEnabled] == NO) {
-                [[NSColor colorWithCalibratedWhite: 0.0 alpha: 0.33] set];
-                NSRectFillUsingOperation(imageRect, NSCompositeSourceAtop);
-            }
-            CGContextEndTransparencyLayer(ctx);
         }
     }
 }
