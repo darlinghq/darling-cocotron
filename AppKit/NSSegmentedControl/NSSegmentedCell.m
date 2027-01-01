@@ -390,7 +390,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 
 // Documented: both select the neighbouring segment, to the right or to the left, and wrap at the ends. Passing over
 // disabled segments, and starting at the first or last one when nothing is selected, is Darling's choice.
-// QUIRK: select-any and momentary controls are left alone, not measured on macOS: selecting here would clear the
+// GUESS: select-any and momentary controls are left alone, not measured on macOS: selecting here would clear the
 // other selections of a select-any control.
 - (void) _selectEnabledSegmentByStep: (NSInteger) step {
     if (_trackingMode != NSSegmentSwitchTrackingSelectOne)

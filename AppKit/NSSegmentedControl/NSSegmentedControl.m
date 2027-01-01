@@ -95,7 +95,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // With full keyboard access on, the left and right arrows select a segment of a focused control that selects one, and
 // send the action; otherwise they go up the responder chain. The NSSegmentedControl reference page says that with Full
 // Keyboard Access the keyboard moves between and selects segments; which keys do it is Darling's choice.
-// QUIRK: momentary and select-any controls need a key segment apart from the selection, which is not kept yet.
+// Limit: momentary and select-any controls need a key segment apart from the selection, which is not kept yet.
 - (void) keyDown: (NSEvent *) event {
     NSString *characters = [event charactersIgnoringModifiers];
     unichar key = [characters length] == 1 ? [characters characterAtIndex: 0] : 0;
