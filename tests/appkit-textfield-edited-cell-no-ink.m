@@ -18,6 +18,39 @@
 - (void) _setPlaceholderForEmptyText: (NSAttributedString *) placeholder;
 @end
 
+@interface Colored : NSView
+@end
+
+@implementation Colored
+- (void) drawRect: (NSRect) rect
+{
+    [[NSColor redColor] set];
+    NSRectFill(rect);
+}
+@end
+
+// Notes what is invalidated, and can draw a caret wider than the one it is given, as a block caret does.
+@interface CaretView : NSTextView {
+@public
+    NSRect invalidated;
+    CGFloat caretWidth;
+}
+@end
+
+@implementation CaretView
+- (void) setNeedsDisplayInRect: (NSRect) rect
+{
+    invalidated = NSUnionRect(invalidated, rect);
+    [super setNeedsDisplayInRect: rect];
+}
+
+- (void) drawInsertionPointInRect: (NSRect) rect color: (NSColor *) color turnedOn: (BOOL) turnedOn
+{
+    rect.size.width = MAX(rect.size.width, caretWidth);
+    [super drawInsertionPointInRect: rect color: color turnedOn: turnedOn];
+}
+@end
+
 static int failures;
 
 static void expect(BOOL ok, const char *kind, const char *label)
@@ -216,6 +249,45 @@ static void checkCaretOverPlaceholder(void)
         printDifference(view, shown, erased);
 }
 
+// A view without a background cannot paint over its caret: what is behind it has to show again.
+static void checkCaretInTransparentView(NSWindow *window)
+{
+    Colored *back = [[Colored alloc] initWithFrame: NSMakeRect(20, 50, 200, 24)];
+    CaretView *view = [[CaretView alloc] initWithFrame: [back bounds]];
+    [view setDrawsBackground: NO];
+    [view setString: @"text"];
+    [view setInsertionPointColor: [NSColor blackColor]];
+    [back addSubview: view];
+    [[window contentView] addSubview: back];
+    [window makeFirstResponder: nil];
+    NSData *before = render(back);
+
+    [window makeFirstResponder: view];
+    [view setSelectedRange: NSMakeRange(0, 0)];
+    // Rendering draws everything: a blink has to invalidate the caret's rect by itself.
+    CGFloat widths[] = {1, 8};
+    for (int i = 0; i < 2; i++) {
+        view->caretWidth = widths[i];
+        [view _displayInsertionPointWithState: YES];
+        expect(![render(back) isEqual: before], "transparent view", "the caret is shown");
+        [window displayIfNeeded];
+        view->invalidated = NSZeroRect;
+        [view _displayInsertionPointWithState: NO];
+        NSRect caret = [view _viewRectForCharacterRange: NSMakeRange(0, 0)];
+        NSRect line = NSMakeRect(0, NSMinY(caret), NSWidth([view bounds]), NSHeight(caret));
+        expect([view needsDisplay] && NSContainsRect(view->invalidated, line), "transparent view",
+               "the caret's whole line is invalidated when it goes off");
+        expect([render(back) isEqual: before], "transparent view", "the caret leaves no background behind");
+    }
+
+    [window displayIfNeeded];
+    [window makeFirstResponder: nil];
+    [window makeFirstResponder: view];
+    expect(![render(back) isEqual: before], "transparent view", "the caret shows at once when the focus returns");
+    [window makeFirstResponder: nil];
+    [back removeFromSuperview];
+}
+
 int main(void)
 {
     @autoreleasepool {
@@ -249,6 +321,7 @@ int main(void)
         checkField(window, search, other, "search field");
 
         checkCaretOverPlaceholder();
+        checkCaretInTransparentView(window);
 
         [window close];
         printf("%s\n", failures ? "FAIL" : "PASS");

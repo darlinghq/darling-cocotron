@@ -1338,6 +1338,15 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     rect.origin.y = roundf(rect.origin.y);
     CGContextClipToRect(context, rect);
 
+    if (![self isOpaque]) {
+        // Nothing to erase with: -drawRect: calls this with the text and what is behind it drawn.
+        if (turnedOn)
+            [[self graphicsStyle] drawTextViewInsertionPointInRect: rect
+                                                             color: color];
+        CGContextRestoreGState(context);
+        return;
+    }
+
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
     // as in -drawRect:, under the text; it draws only while there is none
@@ -1460,6 +1469,16 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
 - (void) _displayInsertionPointWithState: (BOOL) ison {
     NS_EXTRA(NSTextView, self)->_insertionPointOn = ison;
+
+    // Behind a view that is not opaque, its superviews draw: have the caret's line drawn again. All of the
+    // line, since an override of -drawInsertionPointInRect:color:turnedOn: may draw beside the caret's rect.
+    if (![self isOpaque]) {
+        NSRect caret = NS_EXTRA(NSTextView, self)->_insertionPointRect;
+        if (!NSIsEmptyRect(caret))
+            [self setNeedsDisplayInRect: NSMakeRect(NSMinX([self bounds]), NSMinY(caret) - 3,
+                                                    NSWidth([self bounds]), NSHeight(caret) + 6)];
+        return;
+    }
 
     [self lockFocus];
     [self drawInsertionPointInRect: NS_EXTRA(NSTextView, self)->_insertionPointRect
@@ -3697,7 +3716,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 - (BOOL) becomeFirstResponder {
     [self updateInsertionPointStateAndRestartTimer: YES];
-    if (![self needsDisplay] && [self shouldDrawInsertionPoint])
+    // not opaque, it only invalidates, which an earlier loss of the focus may have done already
+    if ((![self needsDisplay] || ![self isOpaque]) && [self shouldDrawInsertionPoint])
         [self _displayInsertionPointWithState: YES];
     else
         NS_EXTRA(NSTextView, self)->_insertionPointOn = NO;
