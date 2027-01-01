@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSTextFieldCell (AquaRoundedBezel)
 - (CGFloat) _aquaRoundedBezelHeight;
 - (NSRect) _aquaRoundedBezelRectForFrame: (NSRect) frame inView: (NSView *) control;
+- (NSRect) _textFrameForFrame: (NSRect) frame;
 @end
 
 @interface NSSearchFieldCell ()
@@ -237,7 +238,8 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 
 // The cell's own layout of its parts
 - (NSRect) _searchTextRectForBounds: (NSRect) rect {
-    NSRect result = [super titleRectForBounds: rect];
+    NSRect interior = [self isBezeled] ? [self _textFrameForFrame: rect] : rect;
+    NSRect result = [super titleRectForBounds: interior];
 
     // between the magnifying glass and the cancel button
     result.origin.x = NSMinX(rect) + 20;
