@@ -5,17 +5,36 @@
 #import "NSAnimatorProxy.h"
 #import <objc/runtime.h>
 
-// GUESS (not documented, not measured): an index outside the arranged objects is
-// brought to the nearest end, and is 0 while there are none.
-static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
-    if (index >= (NSInteger) count)
-        index = (NSInteger) count - 1;
-    return index < 0 ? 0 : index;
+// What -animator returns: calls through it do not reach the delegate, as documented.
+@interface _NSPageControllerAnimator : NSAnimatorProxy
+@end
+
+@interface NSPageController (Transitions)
+- (void) _animatorCall: (NSInvocation *) invocation;
+@end
+
+@implementation _NSPageControllerAnimator
+- (void) forwardInvocation: (NSInvocation *) invocation {
+    [[self animatorTarget] _animatorCall: invocation];
 }
+@end
 
 // Transitions are immediate: nothing is animated and there is no swiping.
 // With a delegate that makes view controllers, one is kept per identifier.
 @implementation NSPageController
+
+// Observed on macOS 10.14.4 and 26.7.3: the objects and the selection are not archived.
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil && [coder allowsKeyedCoding])
+        NS_EXTRA(NSPageController, self)->_transitionStyle = [coder decodeIntegerForKey: @"NSTransitionStyle"];
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding])
+        [coder encodeInteger: [self transitionStyle] forKey: @"NSTransitionStyle"];
+}
 
 - (void) dealloc {
     if (NS_EXTRA_ALLOCATED(NSPageController, self)) {
@@ -189,14 +208,38 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
     return index < [objects count] ? [[[objects objectAtIndex: index] retain] autorelease] : nil;
 }
 
-// GUESS (not documented, not measured): the delegate hears of no transition here.
+- (void) _transitionEnded {
+    id object = [self _selectedObject];
+    id<NSPageControllerDelegate> delegate = [self delegate];
+    if (object != nil && NS_EXTRA(NSPageController, self)->_animatorCalls == 0 &&
+        [delegate respondsToSelector: @selector(pageController:didTransitionToObject:)])
+        [delegate pageController: self didTransitionToObject: object];
+}
+
+- (void) _animatorCall: (NSInvocation *) invocation {
+    NS_EXTRA(NSPageController, self)->_animatorCalls++;
+    @try {
+        [invocation invokeWithTarget: self];
+    } @finally {
+        NS_EXTRA(NSPageController, self)->_animatorCalls--;
+    }
+}
+
+// QUIRK: an array that ends before the selected index selects the first object, and the delegate hears of it. Not
+// documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2), where an empty array raises because
+// there is no first object; it is accepted here. Test: tests/appkit-page-controller-transitions.m
 - (void) setArrangedObjects: (NSArray *) objects {
     [[self retain] autorelease];
     NSArray *copy = [objects copy];
     [NS_EXTRA(NSPageController, self)->_arrangedObjects release];
     NS_EXTRA(NSPageController, self)->_arrangedObjects = copy;
-    [self _changeSelectedIndex: clampedIndex([self selectedIndex], [copy count])];
+    BOOL outside = [self selectedIndex] >= (NSInteger) [copy count];
+    BOOL moved = outside && [self selectedIndex] != 0;
+    if (outside)
+        [self _changeSelectedIndex: 0];
     [self _showSelection];
+    if (moved)
+        [self _transitionEnded];
 }
 
 - (NSInteger) selectedIndex {
@@ -212,19 +255,24 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
     [self didChangeValueForKey: @"selectedIndex"];
 }
 
-// No delegate calls, as documented for the animator, which cannot be told apart.
-// GUESS (not documented, not measured): plain changes are silent too.
+// Observed on macOS 10.14.4 and 26.7.3: an index outside the arranged objects raises, and the delegate hears of a change,
+// but not of a live transition.
 - (void) setSelectedIndex: (NSInteger) index {
+    NSUInteger count = [NS_EXTRA(NSPageController, self)->_arrangedObjects count];
+    if (index < 0 || index >= (NSInteger) count)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"page %ld is out of range, there are %lu", (long) index, (unsigned long) count];
     [[self retain] autorelease];
-    index = clampedIndex(index, [NS_EXTRA(NSPageController, self)->_arrangedObjects count]);
     if (index != NS_EXTRA(NSPageController, self)->_selectedIndex) {
         NS_EXTRA(NSPageController, self)->_selectedIndex = index;
         [self _showSelection];
+        if (index == NS_EXTRA(NSPageController, self)->_selectedIndex)
+            [self _transitionEnded];
     }
 }
 
-// GUESS (not documented, not measured): nil is ignored, and this is a plain
-// change, without the live transition calls.
+// This is a plain change, without the live transition calls (observed on macOS 10.14.4 and 26.7.3).
+// GUESS (not documented, not measured): nil is ignored.
 - (void) navigateForwardToObject: (id) object {
     if (object == nil)
         return;
@@ -239,6 +287,7 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
     [self _changeSelectedIndex: [objects count] - 1];
     [self didChangeValueForKey: @"arrangedObjects"];
     [self _showSelection];
+    [self _transitionEnded];
 }
 
 // A change the user asked for, between the live transition calls. The delegate
@@ -256,7 +305,7 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
     // The delegate may have changed the arranged objects.
     count = [NS_EXTRA(NSPageController, self)->_arrangedObjects count];
     if (count > 0) {
-        [self _changeSelectedIndex: clampedIndex(index, count)];
+        [self _changeSelectedIndex: MIN(index, (NSInteger) count - 1)];
         // The view controller is still the old one here, as documented.
         delegate = [self delegate];
         id object = [self _selectedObject];
@@ -295,7 +344,7 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
 }
 
 - (instancetype) animator {
-    return (id) [NSAnimatorProxy animatorProxyForTarget: self];
+    return (id) [_NSPageControllerAnimator animatorProxyForTarget: self];
 }
 
 - (NSDictionary *) animations {
