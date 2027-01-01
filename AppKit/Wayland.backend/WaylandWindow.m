@@ -607,14 +607,21 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 - (void) didCommitParentSurface: (id) token {
     [self completeSubwindowsAfterParentCommit];
 }
+- (void) commitParentSurfaceAgain {
+    __atomic_exchange_n(&_parentCommitPending, 0, __ATOMIC_ACQ_REL); // before the commit: a later one asks again
+    [self commitParentSurface: _surface];
+    [_display flush];
+}
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface {
     if (!parentSurface)
         return;
     [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
     [self stackSubwindows];
     [self updateDrawnRects];
-    union wl_argument none[] = {{.o = NULL}};
-    WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    // Not in the middle of a frame that another thread presents.
+    // Test: tests/appkit-wayland-layer-commit-thread.m
+    if (![(CGSWindowWayland *) _cgsWindow commitPendingState])
+        [self askMainThread: @selector(commitParentSurfaceAgain) pending: &_parentCommitPending];
     [self completeSubwindowsAfterParentCommit];
     if (_mouseWhereDrawn && ![NSThread isMainThread])
         [self askMainThread: @selector(commitDrawnRects) pending: &_drawnRectsPending];
