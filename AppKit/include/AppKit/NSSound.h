@@ -29,13 +29,19 @@ typedef NSString *NSSoundPlaybackDeviceIdentifier;
 
 APPKIT_EXPORT const NSPasteboardType NSSoundPboardType;
 
-@interface NSSound : NSObject {
+@interface NSSound : NSObject <NSCopying, NSSecureCoding> {
     NS_LEGACY_IVAR_PAD(_NSSoundReserved, 36)
 }
 
 // The delegate is notified when playback finishes. It is not retained.
 @property(nonatomic, assign) id<NSSoundDelegate> delegate;
 
++ (BOOL) canInitWithPasteboard: (NSPasteboard *) pasteboard;
++ (NSArray<NSPasteboardType> *) soundUnfilteredPasteboardTypes;
+- (nullable instancetype) initWithPasteboard: (NSPasteboard *) pasteboard;
+- (void) writeToPasteboard: (NSPasteboard *) pasteboard;
+// Entry i: the output channel (NSNumber) or channels (NSArray of them) for channel i of the sound; -1 for none
+@property(copy, null_unspecified) NSArray *channelMapping API_DEPRECATED("", macos(10.5, 10.9));
 + (NSArray *) soundUnfilteredFileTypes;
 // Uniform Type Identifiers of the audio the class can play
 + (NSArray<NSString *> *) soundUnfilteredTypes;
