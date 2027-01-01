@@ -993,9 +993,6 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 // four selection bindings with disagreeing model values wrote nothing to the model while they were bound and when
 // the content changed.
 // Test: appkit-popup-button-content-bindings (test_quirk_first_bound_selection_wins_on_content_change)
-// Key-value observing wraps the button's _setSelected...: setters while the button holds that binding, so a binding
-// of the cell applies through -_applySelected...: instead. Through the setter its value would look like a change of
-// the button's key, and the button's binder would write it into its model.
 - (void) _setItemsFromContent: (NSArray *) content
                        values: (NSArray *) values
                       objects: (NSArray *) objects
@@ -1199,6 +1196,10 @@ static NSArray *popUpCellBindings(void) {
     [[self _popUpButton] _reapplyCellSelection];
 }
 
+// Key-value observing wraps a _setSelected...: setter of the button while anything observes that key of the button, a
+// binding of the button or any other observer, so the cell's bindings apply through -_applySelected...: instead. Through
+// the setter their value would be announced as a change of the button's key, and the button's binder would write it into
+// its model.
 - (void) _setSelectedIndex: (NSUInteger) idx {
     [[self _popUpButton] _applySelectedIndex: idx];
 }

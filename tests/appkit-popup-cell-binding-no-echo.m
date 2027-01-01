@@ -32,6 +32,19 @@ static int failures;
 }
 @end
 
+// counts what is announced for the button's key
+@interface Watcher : NSObject {
+    @public
+    int announced;
+}
+@end
+@implementation Watcher
+- (void) observeValueForKeyPath: (NSString *) path ofObject: (id) object change: (NSDictionary *) change
+                        context: (void *) context {
+    announced++;
+}
+@end
+
 static Model *makeModel(id chosen) {
     Model *model = [[Model new] autorelease];
 
@@ -50,17 +63,28 @@ static void bindTo(id holder, NSString *binding, Model *model) {
     [holder bind: binding toObject: model withKeyPath: @"chosen" options: nil];
 }
 
+// binds the cell and watches the button's key from before its selection binding: the content binding of the cell
+// applies the button's own selection binding again, which Darling announces
+static void bindCell(NSPopUpButton *button, NSString *binding, Model *model, Watcher *watcher) {
+    [[button cell] bind: NSContentBinding toObject: model withKeyPath: @"things" options: nil];
+    watcher->announced = 0;
+    [button addObserver: watcher forKeyPath: binding options: 0 context: NULL];
+    [[button cell] bind: binding toObject: model withKeyPath: @"chosen" options: nil];
+}
+
 static void testBinding(NSString *binding, id first, id second, id third) {
     NSString *what = binding;
     NSPopUpButton *button = makeButton();
     Model *model = makeModel(second), *other;
+    Watcher *watcher = [[Watcher new] autorelease];
     // different arrays: a content array equal to what the items already stand for is not applied again here
     NSArray *more = [NSArray arrayWithObjects: @"Alpha", @"Beta", @"Gamma", @"Delta", nil];
     NSArray *longer = [more arrayByAddingObject: @"Epsilon"];
 
     // both on one model
     bindTo(button, binding, model);
-    bindTo([button cell], binding, model);
+    bindCell(button, binding, model, watcher);
+    CHECK(watcher->announced == 0);
     CHECK([button indexOfSelectedItem] == 1);
     CHECK_WRITES(model, 0);
 
@@ -70,26 +94,34 @@ static void testBinding(NSString *binding, id first, id second, id third) {
     CHECK([button indexOfSelectedItem] == 2);
     CHECK_WRITES(model, 1);
 
-    // the button's binding still writes a selection
+    // Darling behaviour (on macOS only choices by the user were made): [button selectItemAtIndex: 0] writes the model
+    // through the button's binding and announces the key, which also shows that the watcher is heard
     model->writes = 0;
+    watcher->announced = 0;
     [button selectItemAtIndex: 0];
     CHECK([model.chosen isEqual: first]);
     CHECK_WRITES(model, 1);
+    CHECK(watcher->announced > 0);
+    [button removeObserver: watcher forKeyPath: binding];
 
     // two models: the cell's value does not reach the button's
     button = makeButton();
     model = makeModel(first);
     other = makeModel(second);
     bindTo(button, binding, model);
-    bindTo([button cell], binding, other);
+    bindCell(button, binding, other, watcher);
+    CHECK(watcher->announced == 0);
     CHECK([button indexOfSelectedItem] == 1);
     CHECK([model.chosen isEqual: first]);
     CHECK_WRITES(model, 0);
     model->writes = 0;
+    watcher->announced = 0;
     other.chosen = third;
+    CHECK(watcher->announced == 0);
     CHECK([button indexOfSelectedItem] == 2);
     CHECK([model.chosen isEqual: first]);
     CHECK_WRITES(model, 0);
+    [button removeObserver: watcher forKeyPath: binding];
 
     // a change of one side's content shows that side's value
     model->writes = other->writes = 0;
