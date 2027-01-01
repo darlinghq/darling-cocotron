@@ -2253,6 +2253,8 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     }
 
     [self _applyStockButtonMetricsToSize: &result titleWidth: titleSize.width];
+    if ([self _hasStockTexturedRoundedBezel])
+        [self _applyTexturedRoundedMetricsToSize: &result titleWidth: titleSize.width imageWidth: imageSize.width];
 
     NSRect adjustment = [self getControlSizeAdjustment: NO];
     result.width += adjustment.size.width;
@@ -2274,6 +2276,41 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     }
 
     return result;
+}
+
+- (BOOL) _hasStockTexturedRoundedBezel {
+    return NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSTexturedRoundedBezelStyle && [self isBordered] &&
+           ![self isKindOfClass: [NSPopUpButtonCell class]];
+}
+
+// QUIRK: the cell of a textured rounded button is 23, 19 and 16 points high (regular, small and mini), one point of which is
+// the shadow below the bezel (its bottom alignment inset). It is as wide as the title plus 14, 12 and 10 points, the image
+// plus 10, 8 and 6, or, with the image beside the title, both plus 20, 18 and 16, rounded up. Not documented. Evidence:
+// black-box observation on macOS 10.14.4 (tier 2) of -cellSize, -intrinsicContentSize and -alignmentRectInsets with
+// titles of 0 to 240 and images of 8 to 40 points; the height does not follow the image. With the image above, below or
+// over the title only the height is applied. Test: test_quirk_textured_rounded_size in tests/appkit-textured-button-size.m
+- (void) _applyTexturedRoundedMetricsToSize: (NSSize *) size titleWidth: (CGFloat) titleWidth imageWidth: (CGFloat) imageWidth {
+    static const CGFloat heights[3] = {23, 19, 16}, padding[3] = {14, 12, 10};
+    NSControlSize controlSize = NS_EXTRA(NSCell, self)->_controlSize;
+    int index = controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0);
+
+    if (controlSize > NSMiniControlSize)
+        return;
+    size->height = heights[index];
+    switch (imageWidth > 0 ? [self imagePosition] : NSNoImage) {
+    case NSNoImage:
+        size->width = ceil(titleWidth + padding[index]);
+        break;
+    case NSImageOnly:
+        size->width = ceil(imageWidth + padding[index] - 4);
+        break;
+    case NSImageLeft:
+    case NSImageRight:
+        size->width = ceil(titleWidth + imageWidth + padding[index] + 6);
+        break;
+    default:
+        break;
+    }
 }
 
 // QUIRK: a rounded push button, a checkbox and a radio button have a size of their own derived from the
