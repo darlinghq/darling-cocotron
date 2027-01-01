@@ -4,7 +4,8 @@
 // Return in a text field being edited ends the editing and then reaches the default button, unless the field's
 // action took it: a field with no action, or whose untargeted action nobody answers, presses the button; so
 // does a field whose action is also sent whenever editing ends. A search field does the same. A multi-line
-// text view keeps Return. Measured with real key presses on macOS 26.7.3.
+// text view keeps Return. Measured with real key presses on macOS 26.7.3. For Darling only: it sends its Return
+// with -sendEvent:, which on macOS does not reach the button while a field is edited, so it fails there.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -19,6 +20,7 @@ static NSButton *lastButton;
 - (void) fieldAction: (id) sender;
 - (void) closingAction: (id) sender;
 - (void) ended: (NSNotification *) note;
+- (void) closingEnded: (NSNotification *) note;
 @end
 @implementation Counter
 - (void) fire: (id) sender { clicks++; [order addObject: @"button"]; }
@@ -26,6 +28,7 @@ static NSButton *lastButton;
 - (void) closingAction: (id) sender { fieldActions++; [[sender window] close]; }
 - (BOOL) control: (NSControl *) control textShouldEndEditing: (NSText *) text { return NO; }
 - (void) ended: (NSNotification *) note { endEditings++; [order addObject: @"ended"]; }
+- (void) closingEnded: (NSNotification *) note { [[(NSView *) [note object] window] close]; }
 @end
 
 static NSEvent *returnEvent(NSWindow *window) {
@@ -69,6 +72,7 @@ int main(void) {
             { [NSSearchField class], @selector(fieldAction:), YES, NO, @"ended,action", "search field with an action" },
             { [NSSecureTextField class], NULL, NO, NO, @"ended,button", "secure field with no action" },
             { [NSComboBox class], NULL, NO, NO, @"ended,button", "combo box with no action" },
+            { [NSComboBox class], @selector(fieldAction:), YES, NO, @"ended,action", "combo box with an action" },
         };
         NSWindow *window = nil;
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
@@ -108,11 +112,9 @@ int main(void) {
         NSTextField *f3 = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 200, 22)];
         NSWindow *w3 = makeWindow(c3, f3);
         [lastButton setEnabled: NO];
-        [f3 setTarget: c3];
-        [f3 setAction: @selector(fieldAction:)];
         [w3 makeFirstResponder: f3];
         [w3 sendEvent: returnEvent(w3)];
-        CHECK(c3->fieldActions == 1 && c3->clicks == 0, "disabled default button: action %d clicks %d", c3->fieldActions, c3->clicks);
+        CHECK(c3->clicks == 0, "disabled default button: clicks %d", c3->clicks);
 
         // A delegate that refuses to end editing: no action, no click.
         Counter *c4 = [[Counter alloc] init];
@@ -132,9 +134,22 @@ int main(void) {
         CHECK([w5 isVisible], "window is not visible after orderFront");
         [f5 setTarget: c5];
         [f5 setAction: @selector(closingAction:)];
+        // Sent on end editing too, so that only the closed window keeps the button from being clicked.
+        [[f5 cell] setSendsActionOnEndEditing: YES];
         [w5 makeFirstResponder: f5];
         [w5 sendEvent: returnEvent(w5)];
         CHECK(c5->fieldActions == 1 && c5->clicks == 0, "closing action: action %d clicks %d", c5->fieldActions, c5->clicks);
+
+        // A delegate that closes the window when editing ends: the button of the closed window is not clicked.
+        Counter *c7 = [[Counter alloc] init];
+        NSTextField *f7 = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 200, 22)];
+        NSWindow *w7 = makeWindow(c7, f7);
+        [[NSNotificationCenter defaultCenter] addObserver: c7 selector: @selector(closingEnded:)
+                                                     name: NSControlTextDidEndEditingNotification object: f7];
+        [w7 makeFirstResponder: f7];
+        [w7 sendEvent: returnEvent(w7)];
+        CHECK(![w7 isVisible] && c7->clicks == 0, "closing on end editing: clicks %d", c7->clicks);
+        [[NSNotificationCenter defaultCenter] removeObserver: c7];
 
         // -disableKeyEquivalentForDefaultButtonCell: Return does not click the default button.
         Counter *c6 = [[Counter alloc] init];
