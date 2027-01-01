@@ -1880,3 +1880,24 @@ static NSInteger compareIndexPaths(id first, id second, void *context)
 }
 
 @end
+
+@implementation NSSet (NSCollectionViewAdditions)
+
++ (NSSet *) setWithCollectionViewIndexPath: (NSIndexPath *) indexPath {
+    return [self setWithObject: indexPath];
+}
+
++ (NSSet *) setWithCollectionViewIndexPaths: (NSArray *) indexPaths {
+    return [self setWithArray: indexPaths];
+}
+
+#if __BLOCKS__
+- (void) enumerateIndexPathsWithOptions: (NSEnumerationOptions) options
+                             usingBlock: (void (^)(NSIndexPath *, BOOL *)) block {
+    [self enumerateObjectsWithOptions: options usingBlock: ^(id indexPath, BOOL *stop) {
+        block(indexPath, stop);
+    }];
+}
+#endif
+
+@end
