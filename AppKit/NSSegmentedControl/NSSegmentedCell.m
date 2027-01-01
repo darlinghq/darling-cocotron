@@ -423,10 +423,6 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     }
     if (image) {
         [cell setImage: image];
-        // a button cell is created as a text cell - so we need to say that we
-        // want image dimming
-        [cell setImageDimsWhenDisabled: YES];
-
         if ([label length]) {
             [cell setImagePosition: NSImageLeft];
         } else {
