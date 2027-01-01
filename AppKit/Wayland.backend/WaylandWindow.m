@@ -2019,7 +2019,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     }
     [self invalidateContextWithNewSize: frame.size];
     _frame = frame;
-    // A configure received before a commit of this size answers an older state (see -configured:).
+    // A configure sent before the compositor saw this size answers an older state (see -configured:).
     if (sized && _configured) {
         _appSizeUncommitted = YES;
     }
@@ -2577,17 +2577,20 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingMaximized = configure->maximized;
     _pendingFullscreen = configure->fullscreen;
     _pendingTiled = configure->tiled;
-    // The size the application asked for with -setFrame: is its own until it has been committed: a configure that is received
-    // before that was made before the compositor could see the size (the compositor learns of a size from the commit, and
-    // the events of a connection come in the order they were sent), so it answers an older state: a window that was made
-    // smaller and is configured again when its size limits are sent with the next commit, as a compositor that has a minimum
-    // size does, for instance. A configure received after the commit may answer it (a compositor that clamps the size it saw),
-    // and is obeyed. A window that is occluded gets no frame callbacks and may not commit what the application asked for, and
-    // the compositor may ask for any size meanwhile: it takes configures as it always did.
+    // The size the application asked for with -setFrame: is its own until the compositor has seen it: a configure that was sent
+    // before that (the compositor learns of a size from the commit, and the events of a connection come in the order they were
+    // sent) answers an older state: a window that was made smaller and is configured again when its size limits are sent with
+    // the next commit, as a compositor that has a minimum size does, for instance. It may be received after the commit: if it
+    // were obeyed then, the window would commit the older size, the compositor would answer the size committed before with a
+    // configure of its own, and the two sizes would take turns for ever. A configure sent after the compositor saw the commit
+    // may answer it (a compositor that clamps the size it saw), and is obeyed. A window that is occluded gets no frame
+    // callbacks and may not commit what the application asked for, and the compositor may ask for any size meanwhile: it takes
+    // configures as it always did.
     if (_appSizeUncommitted) {
         CGSize committed = [_cgsWindow presentedBackingLogicalSize];
         NSSize logical = [self logicalSurfaceSize];
-        if ((committed.width == (int32_t) logical.width && committed.height == (int32_t) logical.height) ||
+        if ((committed.width == (int32_t) logical.width && committed.height == (int32_t) logical.height &&
+             [_cgsWindow presentedBackingSizeReachedWindowSystem]) ||
             [_cgsWindow toplevelIsOccluded])
             _appSizeUncommitted = NO;
     }
@@ -2835,7 +2838,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // resizes the window to another size is obeyed, also back to a size of the past. Where the size is binding
     // (xdg-shell says so for maximized and fullscreen windows; the compositors we know lay a tiled window or one that
     // is being resized out at the configured size) the size is always taken. Neither is a configure that was
-    // received before the commit of the size the application set with -setFrame: (see -configured:). The size a
+    // sent before the compositor saw the size the application set with -setFrame: (see -configured:). The size a
     // window goes back to when it leaves fullscreen is taken too: it may be the size of the last commit, when the
     // window left fullscreen before it committed at the fullscreen size.
     BOOL binding = _popupParent != nil || _pendingFullscreen || leavingFullscreen || _pendingMaximized || _pendingTiled ||
