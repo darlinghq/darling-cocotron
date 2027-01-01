@@ -42,7 +42,7 @@ typedef NS_ENUM(NSInteger, NSCollectionUpdateAction) {
     NSCollectionUpdateActionNone,
 };
 
-@class NSCollectionViewLayoutAttributes, NSCollectionViewLayoutInvalidationContext, NSNib;
+@class NSCollectionViewLayoutAttributes, NSCollectionViewLayoutInvalidationContext, NSCollectionViewUpdateItem, NSNib;
 
 // The instance variables fill 8 of the 124 bytes Apple's legacy (i386) layout has
 @interface NSCollectionViewLayout : NSObject <NSCoding> {
@@ -81,6 +81,83 @@ typedef NS_ENUM(NSInteger, NSCollectionUpdateAction) {
 
 - (NSPoint) targetContentOffsetForProposedContentOffset: (NSPoint) proposedContentOffset;
 
+- (BOOL) shouldInvalidateLayoutForPreferredLayoutAttributes: (NSCollectionViewLayoutAttributes *) preferredAttributes
+                                    withOriginalAttributes: (NSCollectionViewLayoutAttributes *) originalAttributes;
+- (NSCollectionViewLayoutInvalidationContext *) invalidationContextForPreferredLayoutAttributes: (NSCollectionViewLayoutAttributes *) preferredAttributes
+                                                                        withOriginalAttributes: (NSCollectionViewLayoutAttributes *) originalAttributes;
+- (NSPoint) targetContentOffsetForProposedContentOffset: (NSPoint) proposedContentOffset
+                                  withScrollingVelocity: (NSPoint) velocity;
+- (void) prepareForCollectionViewUpdates: (NSArray<NSCollectionViewUpdateItem *> *) updateItems;
+- (void) finalizeCollectionViewUpdates;
+- (void) prepareForAnimatedBoundsChange: (NSRect) oldBounds;
+- (void) finalizeAnimatedBoundsChange;
+- (void) prepareForTransitionFromLayout: (NSCollectionViewLayout *) oldLayout;
+- (void) prepareForTransitionToLayout: (NSCollectionViewLayout *) newLayout;
+- (void) finalizeLayoutTransition;
+- (nullable NSCollectionViewLayoutAttributes *) initialLayoutAttributesForAppearingItemAtIndexPath: (NSIndexPath *) indexPath;
+- (nullable NSCollectionViewLayoutAttributes *) finalLayoutAttributesForDisappearingItemAtIndexPath: (NSIndexPath *) indexPath;
+- (nullable NSCollectionViewLayoutAttributes *) initialLayoutAttributesForAppearingSupplementaryElementOfKind: (NSCollectionViewSupplementaryElementKind) kind atIndexPath: (NSIndexPath *) indexPath;
+- (nullable NSCollectionViewLayoutAttributes *) finalLayoutAttributesForDisappearingSupplementaryElementOfKind: (NSCollectionViewSupplementaryElementKind) kind atIndexPath: (NSIndexPath *) indexPath;
+- (nullable NSCollectionViewLayoutAttributes *) initialLayoutAttributesForAppearingDecorationElementOfKind: (NSCollectionViewDecorationElementKind) kind atIndexPath: (NSIndexPath *) indexPath;
+- (nullable NSCollectionViewLayoutAttributes *) finalLayoutAttributesForDisappearingDecorationElementOfKind: (NSCollectionViewDecorationElementKind) kind atIndexPath: (NSIndexPath *) indexPath;
+- (NSSet<NSIndexPath *> *) indexPathsToInsertForSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind;
+- (NSSet<NSIndexPath *> *) indexPathsToDeleteForSupplementaryViewOfKind: (NSCollectionViewSupplementaryElementKind) kind;
+- (NSSet<NSIndexPath *> *) indexPathsToInsertForDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind;
+- (NSSet<NSIndexPath *> *) indexPathsToDeleteForDecorationViewOfKind: (NSCollectionViewDecorationElementKind) kind;
+
 @property(readonly) NSSize collectionViewContentSize;
 
+@end
+
+
+API_AVAILABLE(macos(10.11))
+@interface NSCollectionViewUpdateItem : NSObject {
+    @private
+    NSIndexPath *_indexPathBeforeUpdate;
+    NSIndexPath *_indexPathAfterUpdate;
+    NSCollectionUpdateAction _updateAction;
+    NS_LEGACY_IVAR_PAD(_NSCollectionViewUpdateItemReserved, 48)
+}
+
+@property(readonly, nullable) NSIndexPath *indexPathBeforeUpdate;
+@property(readonly, nullable) NSIndexPath *indexPathAfterUpdate;
+@property(readonly) NSCollectionUpdateAction updateAction;
+@end
+
+API_AVAILABLE(macos(10.11))
+@interface NSCollectionViewTransitionLayout : NSCollectionViewLayout {
+    @private
+    NSCollectionViewLayout *_currentLayout;
+    NSCollectionViewLayout *_nextLayout;
+    CGFloat _transitionProgress;
+    NSMutableDictionary *_animatedValues;
+    NS_LEGACY_IVAR_PAD(_NSCollectionViewTransitionLayoutReserved, 64)
+}
+
+@property(readonly, retain) NSCollectionViewLayout *currentLayout;
+@property(readonly, retain) NSCollectionViewLayout *nextLayout;
+@property(nonatomic) CGFloat transitionProgress;
+
+- (instancetype) initWithCurrentLayout: (NSCollectionViewLayout *) currentLayout
+                            nextLayout: (NSCollectionViewLayout *) newLayout;
+- (void) updateValue: (CGFloat) value forAnimatedKey: (NSString *) key;
+- (CGFloat) valueForAnimatedKey: (NSString *) key;
+@end
+
+@class NSCollectionViewGridLayoutState;
+
+API_AVAILABLE(macos(10.11))
+@interface NSCollectionViewGridLayout : NSCollectionViewLayout {
+    @private
+    NSCollectionViewGridLayoutState *_gridState;
+    NS_LEGACY_IVAR_PAD(_NSCollectionViewGridLayoutReserved, 136)
+}
+@property NSSize minimumItemSize;
+@property NSSize maximumItemSize;
+@property NSUInteger maximumNumberOfRows;
+@property NSUInteger maximumNumberOfColumns;
+@property CGFloat minimumInteritemSpacing;
+@property CGFloat minimumLineSpacing;
+@property NSEdgeInsets margins;
+@property(copy) NSArray<NSColor *> *backgroundColors;
 @end
