@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFxref.h>
 #import <Onyx2D/O2PDFxrefEntry.h>
 
+#include <limits.h>
 #import <stddef.h>
 #import <string.h>
 
@@ -498,8 +499,21 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 else
                     currentInt = currentInt * 10 + code - '0';
             } else {
-                *objectp = [O2PDFObject_Integer
-                        pdfObjectWithInteger: currentSign * currentInt];
+                if (currentInt == NSIntegerMax) {
+                    // clamped, perhaps: read the digits again, as an unsigned /P where NSInteger has 32 bits
+                    unsigned start = position;
+                    long long exact = 0;
+
+                    while (start > 0 && bytes[start - 1] >= '0' && bytes[start - 1] <= '9')
+                        start--;
+                    for (; start < position; start++)
+                        exact = exact > (LLONG_MAX - 9) / 10 ? LLONG_MAX : exact * 10 + bytes[start] - '0';
+                    *objectp = [O2PDFObject_Integer pdfObjectWithInteger: currentSign * currentInt
+                                                              exactValue: currentSign * exact];
+                } else {
+                    *objectp = [O2PDFObject_Integer
+                            pdfObjectWithInteger: currentSign * currentInt];
+                }
                 *lastPosition = position;
                 return YES;
             }

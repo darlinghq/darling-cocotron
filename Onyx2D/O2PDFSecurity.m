@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <Onyx2D/O2PDFObject_Integer.h>
 #import <Onyx2D/O2PDFSecurity.h>
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFDictionary.h>
@@ -24,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CommonCrypto/CommonCryptor.h>
 #import <CommonCrypto/CommonDigest.h>
 #import <Foundation/Foundation.h>
+#include <stdint.h>
 #include <string.h>
 
 // ISO 32000-1 7.6.3.3, algorithm 2.
@@ -202,7 +204,13 @@ static BOOL copyString(O2PDFDictionary *dictionary, const char *key, unsigned ch
         goto unsupported;
     _version = version;
     _revision = revision;
-    _permissions = (int32_t) permissions;
+    // /P is 32 bits, written signed or unsigned; macOS reads the unsigned form as the signed number. Anything that
+    // does not fit allows nothing (a clamped number would set every permission).
+    long long exact = permissions;
+    O2PDFObject *object = nil;
+    if ([dictionary getObjectForKey: "P" value: &object] && [object respondsToSelector: @selector(exactValue)])
+        exact = [(O2PDFObject_Integer *) object exactValue];
+    _permissions = exact >= INT32_MIN && exact <= UINT32_MAX ? (int32_t) (uint32_t) exact : 0;
     if ([dictionary getBooleanForKey: "EncryptMetadata" value: &encryptMetadata])
         _encryptMetadata = encryptMetadata;
     else
@@ -249,6 +257,10 @@ unsupported:
     [_encrypt release];
     [_identifier release];
     [super dealloc];
+}
+
+- (int) revision {
+    return _revision;
 }
 
 - (int32_t) permissions {
