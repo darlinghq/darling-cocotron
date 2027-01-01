@@ -64,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSViewLayoutInternal.h"
 #import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSWindowOutline.h"
@@ -2116,6 +2117,11 @@ static void observeThreads(void) {
         [_backgroundView _updateLayerContextFrames];
         [self resetCursorRects];
         [self _contentLayoutRectMayHaveChanged];
+        // The views have the frames that their constraints give them in the new size before the change is reported, also
+        // in a window that is not on screen. The pass that made the change, if any, goes on by itself.
+        // Test: tests/appkit-window-set-frame-lays-out.m
+        if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle && ![NSView _isLayingOut])
+            [_backgroundView layoutSubtreeIfNeeded];
         [self postNotificationName: NSWindowDidResizeNotification];
     }
 
