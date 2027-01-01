@@ -379,6 +379,8 @@ typedef enum {
 - (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to;
 // A surface at `offset` in `root`'s surface is no longer attached there.
 - (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) pointerSurface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) forgetDetachedPointerSurface: (struct wl_proxy *) surface;
 // Windows were attached, moved, restacked or removed: the surface under a still pointer may be another one.
 - (void) pointerTargetsChanged;
 // The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).

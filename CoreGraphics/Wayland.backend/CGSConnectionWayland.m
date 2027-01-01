@@ -2562,6 +2562,14 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
     [(CGSWaylandPointer *) _pointerDecoder surface: surface detachedFrom: root offset: offset];
 }
 
+- (void) pointerSurface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset {
+    [(CGSWaylandPointer *) _pointerDecoder surface: surface attachedTo: root offset: offset];
+}
+
+- (void) forgetDetachedPointerSurface: (struct wl_proxy *) surface {
+    [(CGSWaylandPointer *) _pointerDecoder forgetDetachedSurface: surface];
+}
+
 - (void) pointerTargetsChanged {
     [(CGSWaylandPointer *) _pointerDecoder performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil
                                                          waitUntilDone: NO];
