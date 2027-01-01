@@ -129,7 +129,8 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
 
     jpeg_destroy_compress(&cinfo);
 
-#ifndef DARLING
+    // A libjpeg built as Mach-O (DARLING_NATIVE_MACHO) uses our own malloc; the host's ELF one needs the host's free.
+#if !defined(DARLING) || defined(DARLING_NATIVE_MACHO)
     free(outbuffer);
 #else
 #include <elfcalls.h>
