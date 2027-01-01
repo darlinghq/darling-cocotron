@@ -85,6 +85,55 @@ static void run(const char *name, BOOL shown, BOOL display) {
     [window release];
 }
 
+// A view that is 200 points high until its first layout and 50 afterwards, as a wrapping label that learns its width
+// in -layout.
+@interface LateView : NSView {
+@public
+    BOOL laidOut;
+}
+@end
+
+@implementation LateView
+- (NSSize) intrinsicContentSize {
+    return NSMakeSize(NSViewNoIntrinsicMetric, laidOut ? 50 : 200);
+}
+- (void) layout {
+    [super layout];
+    if (!laidOut) {
+        laidOut = YES;
+        [self invalidateIntrinsicContentSize];
+    }
+}
+@end
+
+// The window fits its size to the constraints: what -layout invalidates while the window takes the fitted size is
+// fitted on the next pass, not taken as already fitted.
+static void fit(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 100, 100)
+                                                   styleMask: NSWindowStyleMaskTitled
+                                                     backing: NSBackingStoreBuffered
+                                                       defer: YES];
+    [window setReleasedWhenClosed: NO];
+    NSView *content = [window contentView];
+    LateView *late = [[[LateView alloc] initWithFrame: NSZeroRect] autorelease];
+    [late setTranslatesAutoresizingMaskIntoConstraints: NO];
+    [late setContentHuggingPriority: 999 forOrientation: NSLayoutConstraintOrientationVertical];
+    [late setContentCompressionResistancePriority: 999 forOrientation: NSLayoutConstraintOrientationVertical];
+    [content addSubview: late];
+    [NSLayoutConstraint activateConstraints: @[
+        [[late widthAnchor] constraintEqualToConstant: 300],
+        [[late leadingAnchor] constraintEqualToAnchor: [content leadingAnchor]],
+        [[late trailingAnchor] constraintEqualToAnchor: [content trailingAnchor]],
+        [[late topAnchor] constraintEqualToAnchor: [content topAnchor]],
+        [[late bottomAnchor] constraintEqualToAnchor: [content bottomAnchor]],
+    ]];
+    [window layoutIfNeeded];
+    [window layoutIfNeeded];
+    expect("fit after -layout changed a size", [content frame].size, NSMakeSize(300, 50));
+    [window close];
+    [window release];
+}
+
 // All four combinations of shown and display; Example (#bybylang): for shown in [no, yes] { for display in [no, yes] { run(shown, display) } }
 int main(void) {
     @autoreleasepool {
@@ -93,6 +142,7 @@ int main(void) {
         run("hidden, display:YES", NO, YES);
         run("shown, display:NO", YES, NO);
         run("shown, display:YES", YES, YES);
+        fit();
     }
     printf("%s\n", failures ? "FAIL" : "PASS");
     return failures != 0;
