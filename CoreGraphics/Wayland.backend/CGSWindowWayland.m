@@ -620,6 +620,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [self setReservesSpace: NO];
     [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
+    destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
     [self leaveSubsurfaceRole];
     destroyProxy(&_plasmaSurface, WP_PLASMA_SURFACE_DESTROY);
@@ -2164,6 +2165,40 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// The palette is the path of a colour scheme. Releasing the object gives the window the compositor's default again.
+- (void) applyDarkFrame {
+    const char *scheme = _uiDarkFrame ? [[CGSWindow hostDarkColorScheme] UTF8String] : NULL;
+    if (_toplevel == NULL || _waylandConnection->_paletteManager == NULL || scheme == NULL) {
+        if (_uiPalette != NULL) {
+            destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
+            [_waylandConnection flush];
+        }
+        return;
+    }
+    if (_uiPalette != NULL)
+        return;
+    union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
+    _uiPalette = [_waylandConnection createObject: _waylandConnection->_paletteManager
+                                           opcode: WP_DECORATION_PALETTE_MANAGER_CREATE
+                                        interface: &org_kde_kwin_server_decoration_palette_interface
+                                        arguments: args
+                                             kind: CGSWaylandObjectNone
+                                           object: nil];
+    if (_uiPalette == NULL)
+        return;
+    union wl_argument palette[1] = {{.s = scheme}};
+    WaylandMarshal(_uiPalette, WP_DECORATION_PALETTE_SET_PALETTE, NULL, 0, palette);
+    [_waylandConnection flush];
+}
+
+- (CGError) setToplevelDarkFrame: (BOOL) dark {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    _uiDarkFrame = dark;
+    [self applyDarkFrame];
+    return kCGSErrorSuccess;
+}
+
 - (void) unsetToplevelDecoration {
     _uiDecorationRequest = 3;
     [self applyUIDecoration];
@@ -2637,6 +2672,7 @@ static const CGFloat kTitleStripHeight = 22;
     [self applyUIToplevelLimits];
     [self applyUIDecoration];
     [self applyApplicationMenu];
+    [self applyDarkFrame];
     [self updateUIPlasmaSurface];
 }
 

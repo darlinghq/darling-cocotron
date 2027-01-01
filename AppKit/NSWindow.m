@@ -723,8 +723,16 @@ static void propagateAppearanceChangeToView(NSView *view) {
         propagateAppearanceChangeToView(subview);
 }
 
+// Tells the window system which appearance the frame it draws should have.
+- (void) _updatePlatformDarkFrame {
+    NSAppearanceName name = [[self effectiveAppearance]
+        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    [_platformWindow setDarkFrame: [name isEqualToString: NSAppearanceNameDarkAqua]];
+}
+
 // The frame view holds everything the window draws: the content, the toolbar and the menu strip.
 - (void) _effectiveAppearanceDidChange {
+    [self _updatePlatformDarkFrame];
     propagateAppearanceChangeToView(_backgroundView);
 }
 
@@ -1476,6 +1484,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     if (NS_EXTRA(NSWindow, self)->_sharingType != NSWindowSharingReadOnly) // what a new CGSWindow has
         [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) NS_EXTRA(NSWindow, self)->_sharingType];
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    [self _updatePlatformDarkFrame];
     NS_EXTRA(NSWindow, self)->_levelIsLowered = NO;
     [self _updateLevelForActivation];
 
