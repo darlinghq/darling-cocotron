@@ -41,6 +41,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSMenuView *) viewAtSelectedIndexPositionOnScreen: (NSScreen *) screen;
 
+// Private: the items' views. Only NSSubmenuView has any.
+- (void) _layoutItemViews;
+- (void) _removeItemViews;
+- (NSView *) _itemViewAtPoint: (NSPoint) point;
+
 - (NSMenuItem *) trackForEvent: (NSEvent *) event;
 - (NSMenuItem *) _trackForEvent: (NSEvent *) event
                         session: (_NSMenuTrackingSession *) session

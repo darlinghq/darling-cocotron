@@ -30,6 +30,13 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 // Posted by a menu when -setTitle: changes its title, for the menu bar, which shows the title of an item's submenu.
 extern NSString *const _NSMenuDidChangeTitleNotification;
 
+// The item a view was last set as the view of, or shown as the view of; nil for any other view.
+NSMenuItem *_NSMenuItemOfView(NSView *view);
+void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item);
+
+// A copy of a menu whose items have no views, for a list that shows none.
+NSMenu *_NSMenuCopyWithoutItemViews(NSMenu *menu);
+
 @interface NSMenu (Private)
 
 // Asks for padding at one edge of the menu. Menus have no edge padding

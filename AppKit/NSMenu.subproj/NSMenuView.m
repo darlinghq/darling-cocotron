@@ -138,6 +138,16 @@ void _NSMenuCancelTracking(NSMenu *menu) {
     return _selectedItemIndex;
 }
 
+- (void) _layoutItemViews {
+}
+
+- (void) _removeItemViews {
+}
+
+- (NSView *) _itemViewAtPoint: (NSPoint) point {
+    return nil;
+}
+
 // Tells the menu's delegate which item is about to be highlighted, nil for none. The index counts the items
 // shown. The method is optional.
 // https://developer.apple.com/documentation/appkit/nsmenudelegate/menu(_:willhighlight:)

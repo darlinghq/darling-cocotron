@@ -47,13 +47,45 @@ static char kMenuItemAutoLocKey;
 static char kMenuItemAutoMirrorKey;
 static char kMenuItemMatchImageKey;
 static char kMenuItemAlternateNonmatchingKey;
+static char kViewMenuItemKey;
+static BOOL copiesWithoutViews;
+
+// Not retained: the item retains the view, and takes the association away before it goes.
+NSMenuItem *_NSMenuItemOfView(NSView *view) {
+    return objc_getAssociatedObject(view, &kViewMenuItemKey);
+}
+
+void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item) {
+    objc_setAssociatedObject(view, &kViewMenuItemKey, item, OBJC_ASSOCIATION_ASSIGN);
+}
+
+NSMenu *_NSMenuCopyWithoutItemViews(NSMenu *menu) {
+    BOOL before = copiesWithoutViews;
+
+    copiesWithoutViews = YES;
+    NSMenu *copy = [menu copy];
+    copiesWithoutViews = before;
+    return copy;
+}
+
+// A copied item has a view of its own, made by archiving and unarchiving (documented in "Views in Menu Items"). One
+// that is inside another view, which the archive would take along, or that cannot be archived is not copied.
+static NSView *copyOfItemView(NSView *view) {
+    if (view == nil || copiesWithoutViews || [view superview] != nil)
+        return nil;
+    @try {
+        return [[NSKeyedUnarchiver unarchiveObjectWithData: [NSKeyedArchiver archivedDataWithRootObject: view]] retain];
+    } @catch (NSException *exception) {
+        NSLog(@"NSMenuItem: the view was not copied: %@", exception);
+        return nil;
+    }
+}
 
 @implementation NSMenuItem
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItem, alternate, _alternate, BOOL, isAlternate, setAlternate:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItem, allowsKeyEquivalentWhenHidden, _allowsKeyEquivalentWhenHidden, BOOL, allowsKeyEquivalentWhenHidden, setAllowsKeyEquivalentWhenHidden:)
 NS_EXTRA_SYNTHESIZE_COPY(NSMenuItem, identifier, _identifier, NSUserInterfaceItemIdentifier, identifier, setIdentifier:)
-NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, view, _view, NSView *, view, setView:)
 NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, setBadge:)
 
 // QUIRK: the private class method +_systemImageNameForAction:tag: exists and answers nil instead of
@@ -231,6 +263,8 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     [NS_EXTRA(NSMenuItem, self)->_offStateImage release];
     [NS_EXTRA(NSMenuItem, self)->_representedObject release];
     [NS_EXTRA(NSMenuItem, self)->_identifier release];
+    if (NS_EXTRA(NSMenuItem, self)->_view != nil && _NSMenuItemOfView(NS_EXTRA(NSMenuItem, self)->_view) == self)
+        _NSMenuItemSetViewOwner(NS_EXTRA(NSMenuItem, self)->_view, nil);
     [NS_EXTRA(NSMenuItem, self)->_view release];
     [NS_EXTRA(NSMenuItem, self)->_toolTip release];
     [NS_EXTRA(NSMenuItem, self)->_badge release];
@@ -259,7 +293,9 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, copy)->_offStateImage = [NS_EXTRA(NSMenuItem, self)->_offStateImage retain];
     NS_EXTRA(NSMenuItem, copy)->_representedObject = [NS_EXTRA(NSMenuItem, self)->_representedObject retain];
     NS_EXTRA(NSMenuItem, copy)->_identifier = [NS_EXTRA(NSMenuItem, self)->_identifier copyWithZone: zone];
-    NS_EXTRA(NSMenuItem, copy)->_view = [NS_EXTRA(NSMenuItem, self)->_view retain];
+    NS_EXTRA(NSMenuItem, copy)->_view = copyOfItemView(NS_EXTRA(NSMenuItem, self)->_view);
+    if (NS_EXTRA(NSMenuItem, copy)->_view != nil)
+        _NSMenuItemSetViewOwner(NS_EXTRA(NSMenuItem, copy)->_view, copy);
     NS_EXTRA(NSMenuItem, copy)->_toolTip = [NS_EXTRA(NSMenuItem, self)->_toolTip copyWithZone: zone];
     NS_EXTRA(NSMenuItem, copy)->_badge = [NS_EXTRA(NSMenuItem, self)->_badge retain];
     NS_EXTRA(NSMenuItem, copy)->_actionImage = [NS_EXTRA(NSMenuItem, self)->_actionImage retain];
@@ -293,6 +329,21 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     if (_NSAccessibilityStoredValue(self, NSAccessibilityDescriptionAttribute, &label))
         _NSAccessibilitySetStoredValue(copy, NSAccessibilityDescriptionAttribute, label);
     return copy;
+}
+
+- (NSView *) view {
+    return NS_EXTRA(NSMenuItem, self)->_view;
+}
+
+- (void) setView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSMenuItem, self)->_view;
+
+    if (old != nil && _NSMenuItemOfView(old) == self)
+        _NSMenuItemSetViewOwner(old, nil);
+    NS_EXTRA(NSMenuItem, self)->_view = [view retain];
+    if (view != nil)
+        _NSMenuItemSetViewOwner(view, self);
+    [old release];
 }
 
 // Stored only: Darling's menus don't show tooltips.
