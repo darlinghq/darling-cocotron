@@ -945,6 +945,28 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return -1;
 }
 
+// A page does not end inside a row. Cells that are not views are no subviews, so NSView cannot see them.
+- (void) adjustPageHeightNew: (CGFloat *) adjust
+                         top: (CGFloat) top
+                      bottom: (CGFloat) bottom
+                       limit: (CGFloat) limit
+{
+    const CGFloat tolerance = 0.01;
+    CGFloat edge = *adjust;
+    // an edge within the tolerance above a row belongs to that row
+    NSInteger row = [self rowAtPoint: NSMakePoint(0, edge + tolerance)];
+
+    // the end of the view is not a page break: a row it cuts gets no page of its own
+    if (row >= 0 && edge < NSMaxY([self bounds]) - tolerance) {
+        CGFloat start = NSMinY([self rectOfRow: row]);
+
+        if (start < edge - tolerance && start >= limit - tolerance && start > top + tolerance)
+            *adjust = MAX(start, limit);
+    }
+
+    [super adjustPageHeightNew: adjust top: top bottom: bottom limit: limit];
+}
+
 - (NSInteger) columnAtPoint: (NSPoint) point {
     NSInteger column = -1;
     NSRange range;
