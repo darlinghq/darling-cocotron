@@ -3,6 +3,9 @@
 // onyx2d-image-pdf-encode.sh extracts it from Onyx2D/O2Image+PDF.m.
 
 #include <stddef.h>
+#include <stdbool.h>
+#include <limits.h>
+#include "../Onyx2D/O2PixelSamples.h"
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -15,6 +18,7 @@
 #define nil ((id) 0)
 #define YES ((BOOL) 1)
 #define NO ((BOOL) 0)
+#define MIN(a,b) ((a)<(b)?(a):(b))
 
 typedef signed char BOOL;
 typedef unsigned long NSUInteger;
@@ -31,8 +35,10 @@ enum {
     kO2ImageAlphaPremultipliedFirst = 2,
     kO2ImageAlphaLast = 3,
     kO2ImageAlphaFirst = 4,
+    kO2ImageAlphaNoneSkipLast = 5,
     kO2ImageAlphaNoneSkipFirst = 6,
     kO2ImageAlphaOnly = 7,
+    kO2BitmapFloatComponents = 0x100,
     kO2BitmapAlphaInfoMask = 0x1F,
     kO2BitmapByteOrderMask = 0x7000,
     kO2BitmapByteOrder16Little = 0x1000,
@@ -45,7 +51,7 @@ typedef struct {
     uint8_t bytes[1 << 20];
     size_t length;
 } Buffer;
-static Buffer streams[2];
+static Buffer streams[3];
 static int streamCount;
 
 @interface NSData {
@@ -175,6 +181,12 @@ static int streamCount;
     return nil;
 }
 @end
+typedef O2ColorSpace *O2ColorSpaceRef;
+typedef enum { kO2ColorSpaceModelMonochrome, kO2ColorSpaceModelRGB, kO2ColorSpaceModelCMYK,
+               kO2ColorSpaceModelIndexed } O2ColorSpaceModel;
+static O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpace *space) {
+    return space->components == 1 ? kO2ColorSpaceModelMonochrome : kO2ColorSpaceModelRGB;
+}
 static int O2ColorSpaceGetNumberOfComponents(O2ColorSpace *space) {
     return space->components;
 }
@@ -197,6 +209,13 @@ static const char *O2ImageNameWithIntent(int intent) {
     return "Perceptual";
 }
 
+typedef struct { uint8_t r,g,b,a; } O2argb8u;
+typedef double O2Float;
+typedef struct { O2Float x, y; } O2AffineTransform;
+static O2AffineTransform O2AffineTransformMakeScale(O2Float x, O2Float y) {
+    O2AffineTransform scale = {x, y};
+    return scale;
+}
 @interface O2Image {
   @public
     Class isa;
@@ -215,11 +234,48 @@ static const char *O2ImageNameWithIntent(int intent) {
     O2Image *_mask;
     const unsigned char *_directBytes;
     NSUInteger _directLength;
+    void *_read_argb8u;
 }
 + (Class) class;
 - (const void *) directBytes;
+- (id) directData;
+- (NSUInteger) length;
 - (O2PDFObject *) encodeReferenceWithContext: (O2PDFContext *) context;
 @end
+
+typedef O2Image *O2ImageRef;
+static size_t O2ImageGetWidth(O2ImageRef image) { return image->_width; }
+static size_t O2ImageGetHeight(O2ImageRef image) { return image->_height; }
+static size_t O2ImageGetBitsPerComponent(O2ImageRef image) { return image->_bitsPerComponent; }
+static size_t O2ImageGetBitsPerPixel(O2ImageRef image) { return image->_bitsPerPixel; }
+static size_t O2ImageGetBytesPerRow(O2ImageRef image) { return image->_bytesPerRow; }
+static O2ColorSpaceRef O2ImageGetColorSpace(O2ImageRef image) { return image->_colorSpace; }
+static O2BitmapInfo O2ImageGetBitmapInfo(O2ImageRef image) { return image->_bitmapInfo; }
+static unsigned O2ImageGetAlphaInfo(O2ImageRef image) { return image->_bitmapInfo & kO2BitmapAlphaInfoMask; }
+static BOOL O2ImageGetShouldInterpolate(O2ImageRef image) { return image->_interpolate; }
+static BOOL O2ImageIsMask(O2ImageRef image) { return image->_isMask; }
+static unsigned O2Image_8u_mul_8u_div_255(unsigned a, unsigned b) { return O2Premultiply8(a,b); }
+static void *NSZoneMalloc(void *zone, size_t size) { return malloc(size); }
+static void NSZoneFree(void *zone, void *memory) { free(memory); }
+
+// Direct gray/RGB layouts go through the real encoder's packed path. The layouts below
+// byte precision exercise the PDF stream size and padding through this stand-in reader.
+static O2argb8u *O2Image_read_argb8u(O2ImageRef image, int x, int y, O2argb8u *span, int count) {
+    memset(span, 0, count * sizeof(*span));
+    return NULL;
+}
+static void O2ImageBilinear_largb8u_PRE(O2ImageRef image, int x, int y, O2argb8u *span, int count, O2AffineTransform map) {
+    O2Image_read_argb8u(image, x, y, span, count);
+}
+#define O2ImagePointSampling_largb8u_PRE O2ImageBilinear_largb8u_PRE
+typedef struct {
+    uint8_t *bytes;
+    size_t rowBytes;
+    unsigned depth, colors;
+    bool hasAlpha, premultiplied;
+} O2EncoderSamples;
+
+#include "pixels.inc"
 
 @implementation O2Image
 + (Class) class {
@@ -227,6 +283,12 @@ static const char *O2ImageNameWithIntent(int intent) {
 }
 - (const void *) directBytes {
     return _directBytes;
+}
+- (id) directData {
+    return self;
+}
+- (NSUInteger) length {
+    return _directLength;
 }
 #include "encode.inc"
 @end
