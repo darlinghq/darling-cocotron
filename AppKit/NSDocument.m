@@ -35,12 +35,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <dispatch/dispatch.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <sys/stat.h>
 #include "darling-ustring.h"
 
 // Private: set on the document -duplicateAndReturnError: makes.
 @interface NSDocument (NSDocumentDuplicationPrivate)
 - (void) _setDuplicateBaseName: (NSString *) name contentsURL: (NSURL *) url;
 @end
+
+// Whether two paths name one file, through links and whatever the file system
+// makes of their case.
+static BOOL isSameFile(NSString *path, NSString *other) {
+    struct stat first, second;
+
+    return path != nil && other != nil &&
+           stat([path fileSystemRepresentation], &first) == 0 &&
+           stat([other fileSystemRepresentation], &second) == 0 &&
+           first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
 
 @implementation NSDocument
 
@@ -653,6 +665,14 @@ static BOOL writesACopy(NSSaveOperationType operation) {
            operation == NSAutosaveElsewhereOperation;
 }
 
+// A copy can be written onto the document's own file, which then holds what the
+// document wrote: its new date is not another program's. Whether macOS also
+// clears the edits then is not measured, so they stay.
+- (void) _recordDateIfOwnFile: (NSString *) path {
+    if (isSameFile(path, [NS_EXTRA(NSDocument, self)->_fileURL path]))
+        [self _updateFileModificationDate];
+}
+
 - (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation {
     (void) saveOperation;
     return [NSNumber numberWithInt: NS_EXTRA(NSDocument, self)->_changeCount];
@@ -1135,6 +1155,8 @@ static BOOL writesACopy(NSSaveOperationType operation) {
         // https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/
         if (success && operation == NSAutosaveElsewhereOperation)
             [self updateChangeCount: NSChangeAutosaved];
+        if (success && writesACopy(operation))
+            [self _recordDateIfOwnFile: [url path]];
 
         if (success && !writesACopy(operation)) {
             [self setFileURL: url];
@@ -1699,6 +1721,8 @@ struct CloseQuestion {
 
         if (success && operation == NSAutosaveElsewhereOperation)
             [self updateChangeCount: NSChangeAutosaved];
+        if (success && writesACopy(operation))
+            [self _recordDateIfOwnFile: path];
 
         if (success && !writesACopy(operation)) {
             [self setFileName: path];
