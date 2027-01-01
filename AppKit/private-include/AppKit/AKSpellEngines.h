@@ -21,6 +21,7 @@
 // it by name at run time. Without the class there are no engines, the same as a Foundation that
 // has no *.spellEngine bundle installed.
 
+#import <AppKit/NSSpellChecker.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSOrthography.h>
@@ -38,6 +39,9 @@
                   options: (NSDictionary *) options
               orthography: (NSOrthography *) orthography
                 wordCount: (NSInteger *) wordCount;
+- (NSArray *) suggestCompletionsForPartialWordRange: (NSRange) range
+                                           inString: (NSString *) string
+                                           language: (NSString *) language;
 @end
 
 @protocol AKSpellEngineClass <NSObject>
@@ -52,3 +56,12 @@ static inline NSArray *AKSpellEngines(void) {
 
     return [engine allSpellEngines];
 }
+
+// Shared by the checker's search and the text views.
+@interface NSSpellChecker (AKSpellEngines)
+- (NSArray *) _misspellingsInString: (NSString *) string
+                              range: (NSRange) range
+                            options: (NSDictionary *) options
+             inSpellDocumentWithTag: (NSInteger) tag
+                          wordCount: (NSInteger *) wordCount;
+@end
