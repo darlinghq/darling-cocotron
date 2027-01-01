@@ -1,9 +1,10 @@
+// CFLAGS: -framework AppKit -framework Foundation
 // Copyright (C) 2026 Lubos Dolezel
 //
-// Return in a text field being edited ends the editing (the field's action and end-editing notification
-// run) and then activates the default button. A multi-line text
-// view being edited keeps Return: it inserts a newline and the default button does not fire.
-// Documented: Cocoa Event Handling Guide, "The Path of Key Events"; NSWindow defaultButtonCell.
+// Return in a text field being edited ends the editing and then reaches the default button, unless the field's
+// action took it: a field with no action, or whose untargeted action nobody answers, presses the button; so
+// does a field whose action is also sent whenever editing ends. A search field does the same. A multi-line
+// text view keeps Return. Measured with real key presses on macOS 26.7.3.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -56,28 +57,41 @@ int main(void) {
         [NSApplication sharedApplication];
 
         order = [[NSMutableArray alloc] init];
-        Counter *counter = [[Counter alloc] init];
-        NSTextField *field = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 200, 22)];
-        NSWindow *window = makeWindow(counter, field);
-        [field setTarget: counter];
-        [field setAction: @selector(fieldAction:)];
-        [[NSNotificationCenter defaultCenter] addObserver: counter selector: @selector(ended:)
-                                                     name: NSControlTextDidEndEditingNotification object: field];
-        BOOL ok = [window makeFirstResponder: field];
-        CHECK(ok, "text field did not become first responder");
-        id editor = [window firstResponder];
-        CHECK([editor isKindOfClass: [NSText class]] && [editor isFieldEditor], "the field is not being edited: %s",
-              [[editor description] UTF8String]);
-        [window sendEvent: returnEvent(window)];
-        CHECK(counter->clicks == 1, "Return in an edited text field did not press the default button: %d", counter->clicks);
-
-        CHECK(counter->fieldActions == 1, "field action ran %d times", counter->fieldActions);
-        CHECK(counter->endEditings == 1, "editing ended %d times", counter->endEditings);
-        NSArray *wantA = [NSArray arrayWithObjects: @"ended", @"action", @"button", nil];
-        NSArray *wantB = [NSArray arrayWithObjects: @"action", @"ended", @"button", nil];
-        BOOL orderOk = [order isEqualToArray: wantA] || [order isEqualToArray: wantB];
-        CHECK(orderOk,
-              "button did not fire last, after editing ended: %s", [[order description] UTF8String]);
+        // The kind of field, whether it has an action and a target, and whether the action is sent on end editing.
+        struct { Class field; SEL action; BOOL targeted, sendsOnEnd; NSString *want; const char *name; } cases[] = {
+            { [NSTextField class], NULL, NO, NO, @"ended,button", "no action" },
+            { [NSTextField class], NULL, YES, YES, @"ended,button", "a target and no action" },
+            { [NSTextField class], @selector(fieldAction:), YES, NO, @"ended,action", "an action" },
+            { [NSTextField class], @selector(fieldAction:), YES, YES, @"ended,action,button",
+              "an action sent on end editing" },
+            { [NSTextField class], @selector(nobodyAnswers:), NO, NO, @"ended,button", "an unanswered action" },
+            { [NSSearchField class], NULL, NO, NO, @"ended,button", "search field with no action" },
+            { [NSSearchField class], @selector(fieldAction:), YES, NO, @"ended,action", "search field with an action" },
+            { [NSSecureTextField class], NULL, NO, NO, @"ended,button", "secure field with no action" },
+            { [NSComboBox class], NULL, NO, NO, @"ended,button", "combo box with no action" },
+        };
+        NSWindow *window = nil;
+        for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
+            Counter *counter = [[Counter alloc] init];
+            NSTextField *field = [[cases[i].field alloc] initWithFrame: NSMakeRect(10, 100, 200, 22)];
+            window = makeWindow(counter, field);
+            [field setTarget: cases[i].targeted ? counter : nil];
+            [field setAction: cases[i].action];
+            [[field cell] setSendsActionOnEndEditing: cases[i].sendsOnEnd];
+            [[NSNotificationCenter defaultCenter] addObserver: counter selector: @selector(ended:)
+                                                         name: NSControlTextDidEndEditingNotification
+                                                       object: field];
+            BOOL ok = [window makeFirstResponder: field];
+            CHECK(ok, "%s: the field did not become first responder", cases[i].name);
+            id editor = [window firstResponder];
+            CHECK([editor isKindOfClass: [NSText class]] && [editor isFieldEditor], "%s: not being edited",
+                  cases[i].name);
+            [order removeAllObjects];
+            [window sendEvent: returnEvent(window)];
+            NSString *got = [order componentsJoinedByString: @","];
+            CHECK([got isEqualToString: cases[i].want], "%s: got %s", cases[i].name, [got UTF8String]);
+            [[NSNotificationCenter defaultCenter] removeObserver: counter];
+        }
 
         Counter *counter2 = [[Counter alloc] init];
         NSTextView *textView = [[NSTextView alloc] initWithFrame: NSMakeRect(10, 100, 200, 60)];
@@ -126,12 +140,10 @@ int main(void) {
         Counter *c6 = [[Counter alloc] init];
         NSTextField *f6 = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 200, 22)];
         NSWindow *w6 = makeWindow(c6, f6);
-        [f6 setTarget: c6];
-        [f6 setAction: @selector(fieldAction:)];
         [w6 disableKeyEquivalentForDefaultButtonCell];
         [w6 makeFirstResponder: f6];
         [w6 sendEvent: returnEvent(w6)];
-        CHECK(c6->fieldActions == 1 && c6->clicks == 0, "disabled key equivalent: action %d clicks %d", c6->fieldActions, c6->clicks);
+        CHECK(c6->clicks == 0, "disabled key equivalent: clicks %d", c6->clicks);
         [w6 enableKeyEquivalentForDefaultButtonCell];
         [w6 insertNewline: nil];
         CHECK(c6->clicks == 1, "re-enabled key equivalent did not click: %d", c6->clicks);

@@ -661,11 +661,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     int movement = [[[note userInfo] objectForKey: @"NSTextMovement"] intValue];
 
+    // The action may release the field or the window.
+    [[self retain] autorelease];
+
     [super textDidEndEditing: note];
 
+    NSWindow *window = [[[self window] retain] autorelease];
+    BOOL wasVisible = [window isVisible];
+    BOOL sent = NO;
     if (movement == NSReturnTextMovement ||
         [[self selectedCell] sendsActionOnEndEditing])
-        [self sendAction: [self action] to: [self target]];
+        sent = [self sendAction: [self action] to: [self target]];
+
+    // Return goes on to the default button unless the action took it: an action that is also sent whenever
+    // editing ends does not (macOS 26.7.3, real key presses). One that closed the window has answered Return.
+    if (movement == NSReturnTextMovement && (!sent || [[self selectedCell] sendsActionOnEndEditing]) &&
+        (!wasVisible || [window isVisible])) {
+        if ([[window defaultButtonCell] isEnabled])
+            [window insertNewline: self];
+    }
 
     if (movement == NSTabTextMovement)
         [[self window] selectKeyViewFollowingView: self];
