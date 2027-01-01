@@ -21,10 +21,10 @@ int main(void) {
     p.level = 3; // NSFloatingWindowLevel, borderless, not a menu (a splash screen): an ordinary borderless window, level left out
     CHECK(mab_props_problem(&p) == MAB_PROP_OK);
     CHECK(!mab_is_popup(3, 0, 0) && mab_level_is_ignored(3, 0, 0));
-    p.opaque = 0; // and it is not translucent, as no pop-up is
-    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
+    p.opaque = 0; // a rounded splash: shown, opaque towards the host
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
     p.has_shadow = 1;
-    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
+    CHECK(mab_props_problem(&p) == MAB_PROP_SHADOW);
     p.opaque = 1;
     CHECK(mab_props_problem(&p) == MAB_PROP_SHADOW);
     p.level = 1000; // NSScreenSaverWindowLevel: a game that fills the screen
@@ -85,8 +85,12 @@ int main(void) {
     CHECK(mab_props_problem(&p) == MAB_PROP_OK);
 
     p = ok;
-    p.opaque = 0;
-    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
+    p.opaque = 0; // an ordinary window that is not opaque is made opaque towards the host, it raises nothing
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    p.style_mask = 0x01;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    CHECK(mab_opaque_is_ignored(0, 0) && !mab_opaque_is_ignored(1, 0) && !mab_opaque_is_ignored(0, 1) &&
+          !mab_opaque_is_ignored(1, 1));
     p = ok;
     p.alpha = 0.5;
     CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
@@ -109,8 +113,6 @@ int main(void) {
     p.level = 0;
     CHECK(mab_props_problem(&p) == MAB_PROP_STYLE);
     p.style_mask = 0;
-    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
-    p.opaque = 1;
     CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
     p.alpha = 1.0;
     CHECK(mab_props_problem(&p) == MAB_PROP_SHADOW);

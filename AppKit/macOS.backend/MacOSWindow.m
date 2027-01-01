@@ -76,9 +76,6 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
         case MAB_PROP_STYLE:
             [NSException raise: NSInvalidArgumentException
                         format: @"macOS.backend: a window with buttons or resizing needs a title bar"];
-        case MAB_PROP_OPAQUE:
-            [NSException raise: NSInvalidArgumentException
-                        format: @"macOS.backend: translucent windows are not supported at G3"];
         case MAB_PROP_ALPHA:
             [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window alpha is not supported at G3"];
         case MAB_PROP_SHADOW:
@@ -91,6 +88,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
     _popup = mab_is_popup(props.level, _styleMask, _menuLike);
     _translucent = _popup && !props.opaque;
+    [self noteOpaqueIgnored: props.opaque];
     _display = [(MacOSDisplay *) [NSDisplay currentDisplay] retain];
     _frame = NSRectToCGRect([delegate frame]);
     _frame.size.width = MAX(_frame.size.width, 1.0);
@@ -230,10 +228,18 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
         [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
 }
 
+// A window that is not opaque and is no pop-up is made opaque towards the host (the host keeps transparency only for pop-ups), now
+// and whenever the program asks: what it drew as transparent shows as black (see mab_opaque_is_ignored), and nothing raises.
+- (void) noteOpaqueIgnored: (BOOL) opaque {
+    static BOOL logged;
+    if (mab_opaque_is_ignored(opaque, _popup) && !logged) {
+        logged = YES;
+        NSLog(@"macOS.backend: a window that is not opaque is shown opaque, its transparent pixels black");
+    }
+}
+
 - (void) setOpaque: (BOOL) value {
-    if (!value && !_translucent)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"macOS.backend: translucent windows are not supported at G3"];
+    [self noteOpaqueIgnored: value];
 }
 
 - (void) setAlphaValue: (CGFloat) value {

@@ -5,13 +5,12 @@ props-style-titled	MacOSProps.c	(style_mask & MAB_STYLE_TITLED) != 0	0
 props-style-any	MacOSProps.c	(style_mask & MAB_STYLE_TITLED) != 0	1
 props-style-closable	MacOSProps.h	0x0Fu	0x0Du
 props-style-mini	MacOSProps.h	0x0Fu	0x0Bu
-props-opaque	MacOSProps.c	if (!props->opaque &&	if (props->opaque > 1 &&
 props-alpha	MacOSProps.c	props->alpha != 1.0	props->alpha < 1.0
 props-shadow	MacOSProps.c	if (props->has_shadow &&	if (props->has_shadow > 1 &&
 props-shadow-titled	MacOSProps.c	 && (props->style_mask & MAB_STYLE_TITLED) == 0	
 props-ignores-mouse	MacOSProps.c	if (props->ignores_mouse)	if (props->ignores_mouse > 1)
 props-order-level	MacOSProps.c	return MAB_PROP_LEVEL;	return MAB_PROP_STYLE;
-props-order-alpha	MacOSProps.c	return MAB_PROP_ALPHA;	return MAB_PROP_OPAQUE;
+props-order-alpha	MacOSProps.c	return MAB_PROP_ALPHA;	return MAB_PROP_SHADOW;
 props-order-shadow	MacOSProps.c	return MAB_PROP_SHADOW;	return MAB_PROP_ALPHA;
 props-style-private	MacOSProps.h	0x0Fu	0x800000Fu
 extent-floor	MacOSGeometry.c	double pw = ceil(w * scale_pct / 100.0 - EPSILON)	double pw = floor(w * scale_pct / 100.0 - EPSILON)
@@ -134,7 +133,6 @@ focus-registered	MacOSDisplay.m	platform == nil || CFArrayGetFirstIndexOfValue(_
 focus-before-registered	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWindowOf: before];	    _hostKeyWindow = (MacOSWindow *) [before _platformWindow];
 popup-level	MacOSProps.c	menu_like && level > 0 &&	menu_like && level >= 0 &&
 popup-style	MacOSProps.c	return menu_like && level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return menu_like && level > 0;
-popup-opaque	MacOSProps.c	!props->opaque && !popup	!props->opaque
 popup-shadow	MacOSProps.c	props->has_shadow && !popup	props->has_shadow
 menu-window-agent	MacOSProps.c	 && state->regular	
 menu-window-early	MacOSProps.c	 && state->running	
@@ -201,3 +199,7 @@ window-refit	MacOSProps.c	return width_changed ? MAB_MENU_WINDOW_REFIT : MAB_MEN
 window-refit-always	MacOSProps.c	return width_changed ? MAB_MENU_WINDOW_REFIT : MAB_MENU_WINDOW_NONE;	return MAB_MENU_WINDOW_REFIT;
 window-arm-timer	MacOSProps.c	return timer_armed ? MAB_MENU_WINDOW_NONE : MAB_MENU_WINDOW_ARM;	return MAB_MENU_WINDOW_ARM;
 window-orders-in	MacOSProps.c	return !visible;	return 1;
+
+opaque-ignored-popup	MacOSProps.c	return !opaque && !popup;	return !opaque;
+opaque-ignored-never	MacOSProps.c	return !opaque && !popup;	return 0;
+opaque-ignored-opaque	MacOSProps.c	return !opaque && !popup;	return !popup;

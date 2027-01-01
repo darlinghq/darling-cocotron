@@ -47,7 +47,6 @@ typedef enum {
     MAB_PROP_OK,
     MAB_PROP_LEVEL,
     MAB_PROP_STYLE,
-    MAB_PROP_OPAQUE,
     MAB_PROP_ALPHA,
     MAB_PROP_SHADOW,
     MAB_PROP_IGNORES_MOUSE
@@ -64,6 +63,12 @@ int mab_is_popup(long level, uint64_t style_mask, int menu_like);
 // or a panel above the others (NSModalPanelWindowLevel, NSFloatingWindowLevel) is shown as an ordinary titled window, and a
 // borderless window above the normal level that is no pop-up is shown as an ordinary borderless one.
 int mab_level_is_ignored(long level, uint64_t style_mask, int menu_like);
+// Whether a window that is not opaque is made opaque towards the host: every one that is not a pop-up. The host keeps transparency
+// only for pop-ups, so a rounded or see-through splash screen is shown, with its see-through pixels as the backing has them: the
+// backing is zeroed, and the window clears its background with the Copy operation, so they are 0,0,0,0, which the host takes as
+// opaque (alpha forced to 255) and shows as BLACK, a partly transparent pixel as its colour over black (the backing is
+// premultiplied). The host's own layer is never seen through.
+int mab_opaque_is_ignored(int opaque, int popup);
 // The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
 mab_prop_problem mab_props_problem(const mab_props *props);
 
