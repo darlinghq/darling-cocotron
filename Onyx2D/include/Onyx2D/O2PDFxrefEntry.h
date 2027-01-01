@@ -29,6 +29,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     O2PDFInteger _indexInObjectStream;
 }
 
+- initWithPosition: (O2PDFInteger) position
+            number: (O2PDFInteger) number
+        generation: (O2PDFInteger) generation;
+
 + (O2PDFxrefEntry *) xrefEntryWithPosition: (O2PDFInteger) position
                                     number: (O2PDFInteger) number
                                 generation: (O2PDFInteger) generation;
