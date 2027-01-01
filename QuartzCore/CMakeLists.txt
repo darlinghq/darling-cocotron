@@ -42,6 +42,7 @@ set(QuartzCore_sources
 	CAEmitterLayer.m
 	CAFrameRateRange.m
 	CALayerContext.m
+	CALayerDrawnMask.m
 	CALayerPlane.m
 	CAKeyedCoding.m
 	CALayer.m
