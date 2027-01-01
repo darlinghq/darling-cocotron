@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSWindow.h>
+#import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
 
 // The width of the part of a split button that shows the menu.
@@ -195,35 +196,44 @@ static const NSTimeInterval kLongPress = 0.5;
         [self sendAction: [self action] to: [self target]];
 }
 
-// Whether the button is still pressed after kLongPress. If not, the event that ended the wait is put back for the
+// Whether the button is still pressed after kLongPress. A release, or a drag off the button, is left queued for the
 // button's own tracking.
 - (BOOL) _isPressedAndHeld
 {
     NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: kLongPress];
+    NSUInteger mask = NSLeftMouseUpMask | NSLeftMouseDraggedMask;
     NSEvent *next;
 
-    [self lockFocus];
     [_cell highlight: YES withFrame: [self bounds] inView: self];
-    [self unlockFocus];
-    [[self window] flushWindow];
+    [self setNeedsDisplay: YES];
 
-    do {
-        next = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask
-                                          untilDate: deadline
-                                             inMode: NSEventTrackingRunLoopMode
-                                            dequeue: YES];
-    } while (next != nil && [next type] == NSLeftMouseDragged &&
-             NSMouseInRect([self convertPoint: [next locationInWindow] fromView: nil], [self bounds],
-                           [self isFlipped]));
+    // The application, not the window: the window's method can outlast the date.
+    while ((next = [NSApp nextEventMatchingMask: mask
+                                      untilDate: deadline
+                                         inMode: NSEventTrackingRunLoopMode
+                                        dequeue: NO]) != nil &&
+           [next type] == NSLeftMouseDragged &&
+           NSMouseInRect([self convertPoint: [next locationInWindow] fromView: nil], [self bounds], [self isFlipped])) {
+        [NSApp nextEventMatchingMask: mask untilDate: deadline inMode: NSEventTrackingRunLoopMode dequeue: YES];
+    }
 
-    [self lockFocus];
     [_cell highlight: NO withFrame: [self bounds] inView: self];
-    [self unlockFocus];
-    [[self window] flushWindow];
-
-    if (next != nil)
-        [[self window] postEvent: next atStart: YES];
+    [self setNeedsDisplay: YES];
     return next == nil;
+}
+
+// `press` as of now: a menu takes a release well after its event's timestamp for a choice of the item under it.
+static NSEvent *pressedNow(NSEvent *press)
+{
+    return [NSEvent mouseEventWithType: [press type]
+                              location: [press locationInWindow]
+                         modifierFlags: [press modifierFlags]
+                             timestamp: [[NSProcessInfo processInfo] systemUptime]
+                          windowNumber: [press windowNumber]
+                               context: nil
+                           eventNumber: [press eventNumber]
+                            clickCount: [press clickCount]
+                              pressure: [press pressure]];
 }
 
 // The split style shows the menu from its menu part, the unified style on press and hold.
@@ -242,6 +252,8 @@ static const NSTimeInterval kLongPress = 0.5;
                    [[_comboMenu delegate] respondsToSelector: @selector(menuNeedsUpdate:)];
     if (hasMenu &&
         (_comboStyle == NSComboButtonStyleUnified ? [self _isPressedAndHeld] : inMenuPart)) {
+        if (_comboStyle == NSComboButtonStyleUnified)
+            event = pressedNow(event);
         [NSMenu popUpContextMenu: _comboMenu withEvent: event forView: self];
         return;
     }

@@ -51,11 +51,23 @@ static void reset(Watcher *watcher) {
         ((Filler *) watcher)->asked = 0;
 }
 
+// Records the age of the press that its menu is handed.
+@interface Button : NSComboButton {
+@public
+    NSTimeInterval pressed, handedOn;
+}
+@end
+@implementation Button
+- (void) willOpenMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
+    handedOn = [event timestamp] - pressed;
+}
+@end
+
 static NSEvent *mouse(NSEventType type, NSPoint point, NSWindow *window) {
     return [NSEvent mouseEventWithType: type
                               location: point
                          modifierFlags: 0
-                             timestamp: 0
+                             timestamp: [[NSProcessInfo processInfo] systemUptime]
                           windowNumber: [window windowNumber]
                                context: nil
                            eventNumber: 0
@@ -71,6 +83,15 @@ static void press(NSComboButton *button, NSPoint point, BOOL release) {
     [NSApp discardEventsMatchingMask: NSLeftMouseUpMask beforeEvent: nil];
 }
 
+// A press at `point`, moved to `end` and released there, all queued before the button sees the press.
+static void drag(NSComboButton *button, NSPoint point, NSPoint end, BOOL dragged) {
+    if (dragged)
+        [NSApp postEvent: mouse(NSLeftMouseDragged, end, [button window]) atStart: NO];
+    [NSApp postEvent: mouse(NSLeftMouseUp, end, [button window]) atStart: NO];
+    [button mouseDown: mouse(NSLeftMouseDown, point, [button window])];
+    [NSApp discardEventsMatchingMask: NSLeftMouseDraggedMask | NSLeftMouseUpMask beforeEvent: nil];
+}
+
 int main(void) {
     @autoreleasepool {
         setvbuf(stdout, NULL, _IONBF, 0);
@@ -83,7 +104,7 @@ int main(void) {
         Watcher *watcher = [[Watcher alloc] init];
         Filler *filler = [[Filler alloc] init];
         NSMenu *menu = [[NSMenu alloc] initWithTitle: @"Actions"];
-        NSComboButton *button = [NSComboButton comboButtonWithTitle: @"Do"
+        Button *button = [Button comboButtonWithTitle: @"Do"
                                                                menu: menu
                                                              target: watcher
                                                              action: @selector(primary:)];
@@ -109,8 +130,25 @@ int main(void) {
         press(button, arrow, YES);
         expect(watcher->opened == 0 && watcher->actions == 1, "unified style, click where split has its arrow: too");
         reset(watcher);
+        button->pressed = [[NSProcessInfo processInfo] systemUptime];
         press(button, title, NO);
         expect(watcher->opened == 1 && watcher->actions == 0, "unified style, press and hold: the menu opens");
+        expect(button->handedOn > 0.4, "the menu is handed an event of the time it opens");
+
+        NSPoint outside = NSMakePoint(200, 150);
+        reset(watcher);
+        drag(button, title, outside, YES);
+        expect(watcher->opened == 0 && watcher->actions == 0, "unified style, dragged off: neither menu nor action");
+        reset(watcher);
+        drag(button, title, outside, NO);
+        expect(watcher->opened == 0 && watcher->actions == 0, "unified style, released outside: neither");
+
+        [button setEnabled: NO];
+        reset(watcher);
+        press(button, title, YES);
+        press(button, arrow, YES);
+        expect(watcher->opened == 0 && watcher->actions == 0, "a disabled button does nothing");
+        [button setEnabled: YES];
 
         // An empty menu without a delegate that fills it leaves the click to the button.
         [button setStyle: NSComboButtonStyleSplit];
