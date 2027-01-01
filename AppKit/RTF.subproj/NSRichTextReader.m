@@ -104,10 +104,12 @@ static const NSString *kStateAttributesKey = @"attributes";
 }
 
 - (void) dealloc {
+    [_data release];
     [_bufferIn release];
     [_imageDirectory release];
     [_attachmentWrappers release];
     [_fontTable release];
+    [_installedFontNames release];
     [_currentFontInfo release];
     [_colorTable release];
     [_currentColorInfo release];
@@ -299,12 +301,23 @@ static inline void flushPreviousString(NSRichTextReader *self) {
 // Whether a font of this name is installed: a face of an installed family, or
 // a name the font system maps to an installed family (such as an alias for a
 // metric-compatible font).
+// Asked for every \f, and listing the fonts is slow, so each answer is kept
+// until the end of this document.
 - (BOOL) _installedFontNamed: (NSString *) name {
-    if ([[[NSFontManager sharedFontManager] availableFonts]
-                containsObject: name])
-        return YES;
-    return [[NSDisplay currentDisplay] fontFamilyNameForGenericFamily: name] !=
-           nil;
+    NSNumber *known = [_installedFontNames objectForKey: name];
+    if (known != nil)
+        return [known boolValue];
+
+    BOOL installed =
+            [[[NSFontManager sharedFontManager] availableFonts]
+                    containsObject: name] ||
+            [[NSDisplay currentDisplay] fontFamilyNameForGenericFamily: name] !=
+                    nil;
+    if (_installedFontNames == nil)
+        _installedFontNames = [NSMutableDictionary new];
+    [_installedFontNames setObject: [NSNumber numberWithBool: installed]
+                            forKey: name];
+    return installed;
 }
 
 - (void) flushFontName {

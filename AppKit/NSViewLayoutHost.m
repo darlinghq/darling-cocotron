@@ -20,6 +20,7 @@
 // The methods through which CoreAutoLayout's engine (DarlingLayoutItem.h) reaches AppKit's
 // views and layout guides. They forward to the public methods, so subclass overrides are seen.
 #import <AppKit/NSClipView.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSView.h>
 #import "NSViewLayoutInternal.h"
@@ -72,6 +73,19 @@
 @implementation NSClipView (DarlingLayoutHost)
 
 - (BOOL) _layoutIgnoresBoundsOrigin {
+    return YES;
+}
+
+@end
+
+// A control has the size of its cell, whose own setters do not tell the control of a change.
+// Test: tests/appkit-layout-cell-size-change.m
+@interface NSControl (DarlingLayoutHost)
+@end
+
+@implementation NSControl (DarlingLayoutHost)
+
+- (BOOL) _layoutSizeChangesSilently {
     return YES;
 }
 

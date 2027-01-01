@@ -62,6 +62,8 @@ enum {
 - (NSSize) _intrinsicContentSizeForLayoutWidth: (CGFloat) width;
 /* Whether that size depends on the width now. A view with the method above has this one. */
 - (BOOL) _wrapsAtLayoutWidth;
+/* YES for a view whose intrinsic size may be another one without an invalidation: each pass asks for it again. */
+- (BOOL) _layoutSizeChangesSilently;
 /* The frame without the view's transform, which layout does not see, and how a pass sets it. A view without them has
  * its frame. */
 - (NSRect) _layoutPlacedFrame;
@@ -88,6 +90,12 @@ enum {
 - (NSSize) _intrinsicContentSizeForLayout;
 // The layout generation at which the intrinsic size was last invalidated, 0 if never.
 - (uint64_t) _intrinsicInvalidatedAt;
+// The stamp (DarlingLayoutNextStamp) of the view's latest change of anything the engine keeps of it, and of the latest one of it
+// or a view below it: its intrinsic size, size and content priorities; its subviews, constraints and guides, also those it
+// keeps to itself; whether it translates its autoresizing mask, is flipped, lays out right to left, is alone or ignores its
+// bounds origin. A view added to another has changed. The constraints themselves are not meant: they have revisions.
+- (uint64_t) _layoutChangedAt;
+- (uint64_t) _layoutSubtreeChangedAt;
 // Guides and constraints a view keeps to itself, solved with the public ones.
 - (NSArray *) _layoutEngineGuides;
 - (NSArray *) _layoutEngineConstraints;

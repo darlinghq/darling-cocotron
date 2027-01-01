@@ -10,7 +10,7 @@
 #define EXPECT(cond, msg) do { if (!(cond)) { printf("FAIL: %s: %s\n", name, msg); return 1; } } while (0)
 
 // Functions that stock applications import. They are exported so that the applications bind; Cocotron cannot
-// answer them (no window server, no ColorSync) and the private ones have no public documentation of their
+// answer them (no window server) and the private ones have no public documentation of their
 // results, so a call aborts instead of returning an invented value.
 static int aborts(const char *name) {
     void (*function)(void) = (void (*)(void)) dlsym(RTLD_DEFAULT, name);
@@ -31,7 +31,7 @@ static int aborts(const char *name) {
 int main(void) {
     static const char *names[] = {
         "CGSSessionCopyAllSessionProperties", "CGWindowContextCreate",
-        "CGWindowContextCreateImage", "CGColorSpaceCreateWithColorSyncProfile", "CGColorSpaceCreateWithID",
+        "CGWindowContextCreateImage", "CGColorSpaceCreateWithID",
         "CGSGetOnScreenWindowCount", "CGSGetOnScreenWindowList",
         "CGImageWriteToFile", "CGSCopyDisplayInfoDictionary", "CGSCopyDisplayUUID",
         "CGSGetDisplayModeDescriptionsOfLength", "CGSSecondsSinceLastInputEvent",

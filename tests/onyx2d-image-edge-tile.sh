@@ -14,6 +14,7 @@ trap 'rm -rf "$out"' EXIT
     for start in 'const void \*scanlineAtY(' 'O2argb8u \*O2ImageRead_G1_to_argb8u('; do
         sed -n "/^ONYX2D_STATIC[A-Z_]* $start.*{\$/,/^}\$/p" "$source"
     done
+    sed -n '/^static inline uint32_t grayWord(/,/^}$/p' "$source"
     sed -n '/^O2argb8u \*O2ImageRead_G8_to_argb8u(/,/^}$/p' "$source"
     echo 'static void'
     sed -n '/^O2ImageReadTileSpanExtendEdge_largb8u_PRE(/,/^}$/p' "$source"

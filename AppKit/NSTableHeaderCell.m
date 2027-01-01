@@ -61,12 +61,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSImage *image = [NSImage imageNamed: ascending ? @"NSAscendingSortIndicator" : @"NSDescendingSortIndicator"];
     NSRect rect = NSOffsetRect([self sortIndicatorRectForBounds: frame], 1.0, 0.0);
 
-    [image drawInRect: rect
-             fromRect: NSZeroRect
-            operation: NSCompositeSourceOver
-             fraction: 1.0
-       respectFlipped: YES
-                hints: nil];
+    [[NSGraphicsStyle styleForView: controlView] drawSortIndicatorImage: image inRect: rect];
 }
 
 // The title and the drawing area are the whole cell (macOS 10.14.4 returns the bounds for both); the insets of the

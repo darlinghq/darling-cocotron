@@ -282,6 +282,7 @@ set(AppKit_sources
 	NSTextView.subproj/NSTextViewCommands.m
 	NSTextView.subproj/NSLayoutManager+AppKit.m
 	NSTextView.subproj/NSTextViewSharedData.m
+	NSTextView.subproj/NSTextInspectorBarView.m
 	NSTextView.subproj/NSTextKit2.m
 	NSTextView.subproj/NSSubTextStorage.m
 	NSTextView.subproj/NSArray+NSRangeSearch.m
@@ -378,6 +379,7 @@ set(AppKit_sources
 	NSInterfacePart/NSInterfacePartAttributedString.m
 	NSInterfacePart/NSInterfacePartDisabledAttributedString.m
 	NSInterfacePart/NSGraphicsStyle.m
+	NSInterfacePart/NSRoundedGraphicsStyle.m
 	NSInterfacePart/NSInterfacePart.m
 
 	NSImageView.m

@@ -3666,6 +3666,10 @@ static void makeLayerDefaults(void) {
     return [self _drawLayerContents: bounds opacity: opacity];
 }
 
+- (unsigned long) _drawnContentsState {
+    return 0;
+}
+
 - (NSString *) contentsSwizzle {
     return NS_EXTRA(CALayer, self)->_contentsSwizzle;
 }

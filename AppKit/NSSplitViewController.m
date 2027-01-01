@@ -17,11 +17,15 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSClipView.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewController.h>
 #import <AppKit/NSSplitViewItem.h>
+#import "NSSplitViewItemInternal.h"
 #import <objc/runtime.h>
 #include <float.h>
+#include <math.h>
 #import "NSStubForwarding-Private.h"
 
 // Value observed on macOS 26.1 (black-box probe of the public constants): -FLT_MAX stored as a double.
@@ -47,7 +51,14 @@ const CGFloat NSSplitViewControllerAutomaticDimension = -FLT_MAX;
 @end
 
 static const char applyingLimitsKey;
+static const char autoCollapsingKey;
 static const char keepsLastDividerKey;
+
+// Called above its definition. The compiler of the PowerPC slice does not look ahead in the implementation and would
+// take the result for an object.
+@interface NSSplitViewController (AutoCollapseForward)
+- (CGFloat) _visibleMinimumLengthForSplitView: (NSSplitView *) splitView;
+@end
 
 @implementation NSSplitViewController
 
@@ -81,7 +92,9 @@ static const char keepsLastDividerKey;
         // The split view a controller makes for itself has vertical dividers (items side by side): observed on
         // Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe cr1201c/probe1.m "split"), whether the split view is asked
         // for before or after the view loads. Test: appkit-splitviewcontroller-default-orientation.
+        // Its divider is thin (macOS 26.1, probe P1). Test: appkit-splitviewcontroller-divider-style.
         [_splitView setVertical: YES];
+        [_splitView setDividerStyle: NSSplitViewDividerStyleThin];
         [_splitView setDelegate: self];
     }
     return _splitView;
@@ -222,6 +235,256 @@ static const char keepsLastDividerKey;
     return [[self _itemOfSubview: subview] canCollapse];
 }
 
+// In constraint-based layout, enforce each visible item's minimumThickness and maximumThickness at
+// NSLayoutPriorityDragThatCannotResizeWindow (490): above proportional sharing (400) and holding
+// priorities (250-261), yet below NSLayoutPriorityWindowSizeStayPut (500) so item limits never
+// force-resize a floating window instead of letting collapsible panes yield.
+- (void) _splitView: (NSSplitView *) splitView
+        addItemLimitConstraintsTo: (NSMutableArray *) constraints
+        forVisibleSubviews: (NSArray *) visible
+        lengthAttribute: (NSLayoutAttribute) length {
+    if (splitView != _splitView)
+        return;
+    for (NSView *subview in visible) {
+        NSSplitViewItem *item = [self _itemOfSubview: subview];
+        if (item == nil)
+            continue;
+        CGFloat minT = [item minimumThickness];
+        CGFloat maxT = [item maximumThickness];
+        BOOL hasMin = isfinite(minT) && minT >= 0;
+        BOOL hasMax = isfinite(maxT) && maxT >= 0;
+        if (hasMin && hasMax && maxT < minT)
+            maxT = minT;
+        if (hasMin) {
+            NSLayoutConstraint *c = [NSLayoutConstraint constraintWithItem: subview
+                                                                 attribute: length
+                                                                 relatedBy: NSLayoutRelationGreaterThanOrEqual
+                                                                    toItem: nil
+                                                                 attribute: NSLayoutAttributeNotAnAttribute
+                                                                multiplier: 1
+                                                                  constant: minT];
+            [c setPriority: NSLayoutPriorityDragThatCannotResizeWindow];
+            [constraints addObject: c];
+        }
+        if (hasMax) {
+            NSLayoutConstraint *c = [NSLayoutConstraint constraintWithItem: subview
+                                                                 attribute: length
+                                                                 relatedBy: NSLayoutRelationLessThanOrEqual
+                                                                    toItem: nil
+                                                                 attribute: NSLayoutAttributeNotAnAttribute
+                                                                multiplier: 1
+                                                                  constant: maxT];
+            [c setPriority: NSLayoutPriorityDragThatCannotResizeWindow];
+            [constraints addObject: c];
+        }
+    }
+}
+
+static int autoCollapsePriorityRank(NSSplitViewItem *item) {
+    switch ([item behavior]) {
+    case NSSplitViewItemBehaviorInspector:
+        return 0;
+    case NSSplitViewItemBehaviorSidebar:
+        return 1;
+    case NSSplitViewItemBehaviorContentList:
+        return 2;
+    default:
+        return 3;
+    }
+}
+
+static CGFloat directRequiredMinimumLength(NSView *view, BOOL vertical) {
+    if (view == nil)
+        return 0;
+    NSLayoutAttribute attr = vertical ? NSLayoutAttributeWidth : NSLayoutAttributeHeight;
+    CGFloat minLen = 0;
+    for (NSLayoutConstraint *c in [view constraints]) {
+        if (![c isActive] || [c priority] < NSLayoutPriorityRequired)
+            continue;
+        if ([c firstItem] == view && [c secondItem] == nil && [c firstAttribute] == attr &&
+            ([c relation] == NSLayoutRelationGreaterThanOrEqual || [c relation] == NSLayoutRelationEqual)) {
+            CGFloat val = [c constant];
+            if (isfinite(val) && val > minLen)
+                minLen = val;
+        }
+    }
+    return minLen;
+}
+
+- (CGFloat) _dividerOverheadForSplitView: (NSSplitView *) splitView
+                                arranged: (NSArray *) arranged
+                            visibleCount: (NSUInteger) visibleCount
+                           lastCollapsed: (BOOL) lastCollapsed {
+    if (visibleCount == 0)
+        return 0;
+    CGFloat divider = [splitView dividerThickness];
+    CGFloat total = visibleCount > 1 ? divider * (visibleCount - 1) : 0;
+    // Account for a kept thin last divider gap (NSSplitView -updateConstraints startGap/endGap).
+    if ([arranged count] >= 2 && [splitView dividerStyle] == NSSplitViewDividerStyleThin && ![self hidesLastDivider]) {
+        if (lastCollapsed || visibleCount == 1)
+            total += divider;
+    }
+    return total;
+}
+
+// Minimum length an item requires along the split axis without running the solver inside -layout:
+// the largest of its explicit minimumThickness, direct Required width/height constraints on its
+// wrapper or hosted view, and (for a nested same-axis NSSplitViewController) its visible minimum.
+- (CGFloat) _minimumLengthForSubview: (NSView *) subview inSplitView: (NSSplitView *) splitView {
+    BOOL vertical = [splitView isVertical];
+    NSSplitViewItem *item = [self _itemOfSubview: subview];
+    CGFloat result = 0;
+    if (item != nil) {
+        CGFloat minT = [item minimumThickness];
+        if (isfinite(minT) && minT >= 0 && minT > result)
+            result = minT;
+        NSViewController *vc = [item viewController];
+        if ([vc isKindOfClass: [NSSplitViewController class]]) {
+            NSSplitViewController *childSVC = (NSSplitViewController *) vc;
+            if (childSVC != self && [childSVC isViewLoaded] && [[childSVC splitView] isVertical] == vertical) {
+                CGFloat nestedMin = [childSVC _visibleMinimumLengthForSplitView: [childSVC splitView]];
+                if (isfinite(nestedMin) && nestedMin > result)
+                    result = nestedMin;
+            }
+        }
+    }
+    CGFloat hostMin = directRequiredMinimumLength(subview, vertical);
+    if (hostMin > result)
+        result = hostMin;
+    if ([subview isKindOfClass: [NSSplitViewItemHostView class]]) {
+        CGFloat contentMin = directRequiredMinimumLength([(NSSplitViewItemHostView *) subview hostedView], vertical);
+        if (contentMin > result)
+            result = contentMin;
+    }
+    return result;
+}
+
+- (CGFloat) _visibleMinimumLengthForSplitView: (NSSplitView *) splitView {
+    NSArray *arranged = [splitView arrangedSubviews];
+    NSUInteger visibleCount = 0;
+    CGFloat total = 0;
+    for (NSView *subview in arranged) {
+        if (![splitView isSubviewCollapsed: subview]) {
+            total += [self _minimumLengthForSubview: subview inSplitView: splitView];
+            visibleCount++;
+        }
+    }
+    BOOL lastCollapsed = [arranged count] > 0 && [splitView isSubviewCollapsed: [arranged lastObject]];
+    total += [self _dividerOverheadForSplitView: splitView
+                                       arranged: arranged
+                                   visibleCount: visibleCount
+                                  lastCollapsed: lastCollapsed];
+    return total;
+}
+
+// Automatically collapse collapsible items when a constraint-based split view is narrower than the
+// combined minimum thickness of its visible items, and restore auto-collapsed items when room returns.
+- (void) _splitViewDidLayoutWithConstraints: (NSSplitView *) splitView {
+    if (splitView != _splitView || [_splitViewItems count] < 2)
+        return;
+    if ([objc_getAssociatedObject(self, &autoCollapsingKey) boolValue])
+        return;
+    // Wait for an ancestor split view that just collapsed/expanded a sibling before deciding here.
+    for (NSView *anc = [splitView superview]; anc != nil; anc = [anc superview]) {
+        if ([anc isKindOfClass: [NSSplitView class]] && [anc needsUpdateConstraints])
+            return;
+    }
+
+    BOOL vertical = [splitView isVertical];
+    CGFloat available = vertical ? NSWidth([splitView bounds]) : NSHeight([splitView bounds]);
+    if (available <= 0.5)
+        return;
+    // A split view pinned to its controller container at 749 can exceed the container when required
+    // child constraints overflow; measure against the container width so collapsible panes yield.
+    NSView *superview = [splitView superview];
+    if (superview != nil && ![superview isKindOfClass: [NSClipView class]]) {
+        CGFloat supLen = vertical ? NSWidth([superview bounds]) : NSHeight([superview bounds]);
+        // Not sized yet (the window's first layout): the split view's own width says nothing about the room.
+        if (supLen <= 0.5)
+            return;
+        if (supLen < available)
+            available = supLen;
+    }
+
+    NSArray *arranged = [splitView arrangedSubviews];
+    NSUInteger visibleCount = 0;
+    for (NSView *subview in arranged)
+        if (![splitView isSubviewCollapsed: subview])
+            visibleCount++;
+    CGFloat visibleMinTotal = [self _visibleMinimumLengthForSplitView: splitView];
+
+    objc_setAssociatedObject(self, &autoCollapsingKey, [NSNumber numberWithBool: YES], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    @try {
+        if (visibleMinTotal > available + 0.5 && visibleCount > 1) {
+            while (visibleMinTotal > available + 0.5 && visibleCount > 1) {
+                NSSplitViewItem *victim = nil;
+                int victimRank = 99;
+                for (NSSplitViewItem *item in _splitViewItems) {
+                    NSView *host = [item _existingHostView];
+                    if (host == nil || [arranged indexOfObjectIdenticalTo: host] == NSNotFound)
+                        continue;
+                    if (![item canCollapse] || [splitView isSubviewCollapsed: host])
+                        continue;
+                    int rank = autoCollapsePriorityRank(item);
+                    // Prefer lower rank (inspector/sidebar first), breaking ties toward trailing edge.
+                    if (victim == nil || rank <= victimRank) {
+                        victim = item;
+                        victimRank = rank;
+                    }
+                }
+                if (victim == nil)
+                    break;
+                [victim _setAutoCollapsedState: YES];
+                visibleCount--;
+                visibleMinTotal = [self _visibleMinimumLengthForSplitView: splitView];
+            }
+        } else {
+            // Restore auto-collapsed items in reverse priority order as space permits.
+            BOOL restored;
+            do {
+                restored = NO;
+                NSSplitViewItem *candidate = nil;
+                int candidateRank = -1;
+                for (NSSplitViewItem *item in _splitViewItems) {
+                    NSView *host = [item _existingHostView];
+                    if (host == nil || [arranged indexOfObjectIdenticalTo: host] == NSNotFound)
+                        continue;
+                    if (![item _isAutoCollapsed] || ![splitView isSubviewCollapsed: host])
+                        continue;
+                    CGFloat itemMin = [self _minimumLengthForSubview: host inSplitView: splitView];
+                    NSView *last = [arranged lastObject];
+                    BOOL oldLastCollapsed = last != nil && [splitView isSubviewCollapsed: last];
+                    BOOL newLastCollapsed = last != nil && last != host && [splitView isSubviewCollapsed: last];
+                    CGFloat oldDiv = [self _dividerOverheadForSplitView: splitView
+                                                               arranged: arranged
+                                                           visibleCount: visibleCount
+                                                          lastCollapsed: oldLastCollapsed];
+                    CGFloat newDiv = [self _dividerOverheadForSplitView: splitView
+                                                               arranged: arranged
+                                                           visibleCount: visibleCount + 1
+                                                          lastCollapsed: newLastCollapsed];
+                    CGFloat needed = (visibleMinTotal - oldDiv) + itemMin + newDiv;
+                    if (needed > available + 0.5)
+                        continue;
+                    int rank = autoCollapsePriorityRank(item);
+                    if (candidate == nil || rank > candidateRank) {
+                        candidate = item;
+                        candidateRank = rank;
+                    }
+                }
+                if (candidate != nil) {
+                    [candidate _setAutoCollapsedState: NO];
+                    visibleCount++;
+                    visibleMinTotal = [self _visibleMinimumLengthForSplitView: splitView];
+                    restored = YES;
+                }
+            } while (restored);
+        }
+    } @finally {
+        objc_setAssociatedObject(self, &autoCollapsingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
 // Collapses the first sidebar item, or brings it back.
 - (void) toggleSidebar: (id) sender {
     for (NSSplitViewItem *item in _splitViewItems)
@@ -341,6 +604,7 @@ static const char keepsLastDividerKey;
         [[item _existingHostView] removeFromSuperview];
         [[self splitView] adjustSubviews];
     }
+    [item _clearAutoCollapsed];
     [_splitViewItems removeObjectAtIndex: index];
     [super removeChildViewControllerAtIndex: index];
     [item release];

@@ -1,6 +1,6 @@
 // NSAccessibilityEntryPointValueForAttribute is a private function that a SwiftUI segmented Picker calls (observed at
 // run time) with an element and an attribute name. It answers what the element's -accessibilityAttributeValue: answers,
-// and nil for an element that has no such method, for no attribute and for no element. Not compared with macOS.
+// and nil for an element that has no such method and for no element. The checks pass on macOS 26.7.3.
 #import <AppKit/AppKit.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -43,7 +43,7 @@ int main(void)
         CHECK(function(view, NSAccessibilityTitleAttribute) == nil);
         CHECK(calls == 2);
         CHECK(function(view, nil) == nil);
-        CHECK(calls == 2);
+        CHECK(calls == 3); // the element is asked for no attribute too
         CHECK(function([NSObject new], NSAccessibilityRoleAttribute) == nil);
         CHECK(function([LegacyObject new], NSAccessibilityRoleAttribute) == nil);
         CHECK(function(nil, NSAccessibilityRoleAttribute) == nil);
@@ -51,7 +51,7 @@ int main(void)
         NSSegmentedControl *segmented = [[NSSegmentedControl alloc] initWithFrame: NSMakeRect(0, 0, 100, 20)];
         [segmented setSegmentCount: 3];
         id cell = [segmented cell];
-        CHECK(function(cell, NSAccessibilityChildrenAttribute) == [cell accessibilityAttributeValue: NSAccessibilityChildrenAttribute]);
+        CHECK([function(cell, NSAccessibilityChildrenAttribute) isEqual: [cell accessibilityAttributeValue: NSAccessibilityChildrenAttribute]]);
         // an AppKit view answers through its own implementation, not a stored value
         NSView *plain = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)];
         CHECK(function(plain, NSAccessibilityRoleAttribute) == [plain accessibilityAttributeValue: NSAccessibilityRoleAttribute]);
