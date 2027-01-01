@@ -17,11 +17,14 @@
 // Observed there too and not followed here: an opaque window that draws nothing is passed over as well, and so is a window
 // with a very low -alphaValue (0.02; 0.05 takes the press).
 // What layers draw is taken by the same rule. That is an inference: only a view that draws was observed.
-// Test: tests/appkit-window-transparent-part-mouse.m
+// On X11 a titled window takes the mouse everywhere, as the window manager's frame around it does. Without a compositing
+// manager there, what a clear window does not draw itself is cut out of it, and -setIgnoresMouseEvents: does not bring it back.
+// Tests: tests/appkit-window-transparent-part-mouse.m (Wayland), tests/appkit-window-mouse-where-drawn-x11.m
 #ifndef CGSDRAWNMASK_H
 #define CGSDRAWNMASK_H
 
 #include <math.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -76,6 +79,57 @@ static inline size_t CGSDrawnMaskOutline(const uint8_t *mask, size_t width, size
         }
     }
     return used;
+}
+
+// Whether nothing at all is drawn in a part of a backing, which is most of a clear window.
+static inline bool CGSDrawnMaskNothing(const uint8_t *bytes, size_t rowBytes, size_t width, size_t height) {
+    const uint8_t alphaBytes[4] = {0, 0, 0, 255};
+    uint32_t alpha;
+    memcpy(&alpha, alphaBytes, 4);
+    for (; height > 0; height--, bytes += rowBytes) {
+        uint32_t any = 0, pixel;
+        for (size_t i = 0; i < width; i++) {
+            memcpy(&pixel, bytes + i * 4, 4);
+            any |= pixel;
+        }
+        if (any & alpha)
+            return false;
+    }
+    return true;
+}
+
+// Brings the bytes of a mask up to date with a part of a backing, whose pixels have 4 bytes with the alpha last. The sizes and
+// the edges of the part are in pixels; the mask has a byte for each square of `cell` pixels, also of one that is cut off at
+// the right or at the bottom.
+static inline void CGSDrawnMaskReduce(const uint8_t *bytes, size_t rowBytes, size_t pixelsWide, size_t pixelsHigh, size_t cell,
+                                      size_t left, size_t top, size_t right, size_t bottom, uint8_t *mask) {
+    const size_t width = (pixelsWide + cell - 1) / cell, height = (pixelsHigh + cell - 1) / cell;
+    left /= cell;
+    top /= cell;
+    right = (right + cell - 1) / cell < width ? (right + cell - 1) / cell : width;
+    bottom = (bottom + cell - 1) / cell < height ? (bottom + cell - 1) / cell : height;
+    for (size_t y = top; y < bottom; y++) {
+        const uint8_t *rows = bytes + y * cell * rowBytes;
+        const size_t rowCount = pixelsHigh - y * cell < cell ? pixelsHigh - y * cell : cell;
+        for (size_t x = left; x < right; x++) {
+            // A look at 16 cells at once
+            const size_t next = x + 16 < right ? x + 16 : right;
+            const size_t end = next * cell < pixelsWide ? next * cell : pixelsWide;
+            if ((x - left) % 16 == 0 && CGSDrawnMaskNothing(rows + x * cell * 4, rowBytes, end - x * cell, rowCount)) {
+                memset(mask + y * width + x, 0, next - x);
+                x = next - 1;
+                continue;
+            }
+            const size_t pixels = pixelsWide - x * cell < cell ? pixelsWide - x * cell : cell;
+            uint8_t drawn = 0;
+            for (size_t row = 0; row < rowCount && !drawn; row++) {
+                const uint8_t *alpha = rows + row * rowBytes + x * cell * 4 + 3;
+                for (size_t i = 0; i < pixels; i++)
+                    drawn |= alpha[i * 4] >= kCGSDrawnAlphaByte;
+            }
+            mask[y * width + x] = drawn ? 255 : 0;
+        }
+    }
 }
 
 // The rectangles of a mask with cells of `cell` points, malloc'd for kCGSDrawnRectsMax of them. They can overlap.
