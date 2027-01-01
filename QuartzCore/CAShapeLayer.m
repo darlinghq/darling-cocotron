@@ -143,49 +143,11 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [self _setShapeDefaults];
     if ([self _isPresentationCopyOf: layer]) {
         CAShapeLayer *other = layer;
-        [self setPath: [other path]];
-        [self setFillColor: [other fillColor]];
-        [self setFillRule: [other fillRule]];
-        [self setStrokeColor: [other strokeColor]];
-        [self setStrokeStart: [other strokeStart]];
-        [self setStrokeEnd: [other strokeEnd]];
-        [self setLineWidth: [other lineWidth]];
-        [self setMiterLimit: [other miterLimit]];
-        [self setLineCap: [other lineCap]];
-        [self setLineJoin: [other lineJoin]];
-        [self setLineDashPhase: [other lineDashPhase]];
-        [self setLineDashPattern: [other lineDashPattern]];
+        [other _copyShapeValuesTo: self];
         NS_EXTRA(CAShapeLayer, self)->_visibleHint = NS_EXTRA(CAShapeLayer, other)->_visibleHint;
         NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint = NS_EXTRA(CAShapeLayer, other)->_hasVisibleHint;
     }
     return self;
-}
-
-+ (BOOL) _redrawsForAnimationOfKey: (NSString *) key {
-    static NSString *const keys[] = {@"path", @"fillColor", @"strokeColor", @"strokeStart", @"strokeEnd",
-                                     @"lineWidth", @"miterLimit", @"lineDashPhase"};
-
-    for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
-        if ([key isEqualToString: keys[i]])
-            return YES;
-    return [super _redrawsForAnimationOfKey: key];
-}
-
-- (void) _takeAnimatedValuesOf: (CALayer *) layer atTime: (CFTimeInterval) time {
-    CAShapeLayer *model = (CAShapeLayer *) layer;
-
-    [self setPath: _CALayerAnimatedPath(model, @"path", [model path], time)];
-    [self setFillColor: _CALayerAnimatedColor(model, @"fillColor", [model fillColor], time)];
-    [self setStrokeColor: _CALayerAnimatedColor(model, @"strokeColor", [model strokeColor], time)];
-    [self setStrokeStart: _CALayerAnimatedNumber(model, @"strokeStart", [model strokeStart], time)];
-    [self setStrokeEnd: _CALayerAnimatedNumber(model, @"strokeEnd", [model strokeEnd], time)];
-    [self setLineWidth: _CALayerAnimatedNumber(model, @"lineWidth", [model lineWidth], time)];
-    [self setMiterLimit: _CALayerAnimatedNumber(model, @"miterLimit", [model miterLimit], time)];
-    [self setLineDashPhase: _CALayerAnimatedNumber(model, @"lineDashPhase", [model lineDashPhase], time)];
-}
-
-- (void) _setAnimatedExtent: (CGRect) extent {
-    NS_EXTRA(CAShapeLayer, self)->_animatedExtent = extent;
 }
 
 - (void) dealloc {
@@ -199,6 +161,7 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     [NS_EXTRA(CAShapeLayer, self)->_lineCap release];
     [NS_EXTRA(CAShapeLayer, self)->_lineJoin release];
     [NS_EXTRA(CAShapeLayer, self)->_lineDashPattern release];
+    [NS_EXTRA(CAShapeLayer, self)->_drawnValues release];
     [super dealloc];
 }
 
@@ -319,6 +282,27 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     return YES;
 }
 
+- (void) _copyShapeValuesTo: (CAShapeLayer *) copy {
+    [copy setPath: [self path]];
+    [copy setFillColor: [self fillColor]];
+    [copy setFillRule: [self fillRule]];
+    [copy setStrokeColor: [self strokeColor]];
+    [copy setStrokeStart: [self strokeStart]];
+    [copy setStrokeEnd: [self strokeEnd]];
+    [copy setLineWidth: [self lineWidth]];
+    [copy setMiterLimit: [self miterLimit]];
+    [copy setLineCap: [self lineCap]];
+    [copy setLineJoin: [self lineJoin]];
+    [copy setLineDashPhase: [self lineDashPhase]];
+    [copy setLineDashPattern: [self lineDashPattern]];
+}
+
+// The animations of a shape property do not change the layer itself: what they give at this time is
+// in a presentation copy, which -display draws and whose path the extent has to hold.
+- (void) _setDrawnValues: (CAShapeLayer *) values {
+    CAReplaceObject((id *) &NS_EXTRA(CAShapeLayer, self)->_drawnValues, [values retain]);
+}
+
 // QUIRK: a negative lineWidth strokes like a width of 1 (see the same quirk in
 // O2ContextSetLineWidth for the evidence: black-box observation on macOS 26.7.3, tier 2, of
 // CAShapeLayer and CGContext rendering), so the stroke still takes room in the layer's extent.
@@ -327,19 +311,14 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
     return lineWidth < 0 ? 1 : lineWidth;
 }
 
-// A shape layer is not clipped to its bounds (only masksToBounds clips it):
-// the path is drawn wherever it lies in the layer's coordinates, so a layer
-// with empty bounds still shows its path. The extent is the path's bounding
-// box, widened for the stroke, on whole pixels.
-- (CGRect) _contentsExtent {
-    if (NS_EXTRA(CALayer, self)->_showsAnimation)
-        return NS_EXTRA(CAShapeLayer, self)->_animatedExtent;
+// What the path covers, the stroke included; the null rectangle for no path.
+- (CGRect) _pathExtent {
     CGPathRef path = NS_EXTRA(CAShapeLayer, self)->_path;
     if (path == NULL || CGPathIsEmpty(path))
-        return CGRectZero;
+        return CGRectNull;
     CGRect box = CGPathGetBoundingBox(path);
     if (CGRectIsNull(box))
-        return CGRectZero;
+        return CGRectNull;
 
     CGFloat width = strokeWidthOf(NS_EXTRA(CAShapeLayer, self)->_lineWidth);
     if (NS_EXTRA(CAShapeLayer, self)->_strokeColor != NULL && width > 0) {
@@ -351,6 +330,23 @@ static CGFloat strokeWidthOf(CGFloat lineWidth) {
             reach *= M_SQRT2;
         box = CGRectInset(box, -reach, -reach);
     }
+    return box;
+}
+
+// A shape layer is not clipped to its bounds (only masksToBounds clips it):
+// the path is drawn wherever it lies in the layer's coordinates, so a layer
+// with empty bounds still shows its path. The extent is the path's bounding
+// box, widened for the stroke, on whole pixels.
+- (CGRect) _contentsExtent {
+    // The model's path too: -renderInContext: draws that one.
+    CGRect box = [self _pathExtent];
+    if (NS_EXTRA(CAShapeLayer, self)->_drawnValues != nil) {
+        CGRect drawn = [NS_EXTRA(CAShapeLayer, self)->_drawnValues _pathExtent];
+        if (!CGRectIsNull(drawn))
+            box = CGRectIsNull(box) ? drawn : CGRectUnion(box, drawn);
+    }
+    if (CGRectIsNull(box))
+        return CGRectZero;
 
     // Content is made for the part that shows, when the renderer told. Without
     // that, an extent beyond what a bitmap can reasonably be is cut to the

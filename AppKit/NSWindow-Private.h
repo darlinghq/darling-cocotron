@@ -54,10 +54,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // What the window is to the window system: a DarlingWindowPresentation (see
 // DarlingWindowPresentation.h), decided from the window's current state.
 - (int) _windowPresentation;
+- (BOOL) _floatsAboveApplications;
 // The smallest and largest frame sizes that user resizing is limited to: minSize and maxSize, but
 // only in a dimension where the content limit is set, so that the title bar a window always has is not
 // a limit of its own. A 0 minimum or a maximum of FLT_MAX or more (or of 0 or less) is no limit.
 - (NSSize) _minFrameSize;
+// The aspect ratio a user's resize keeps (NSZeroSize for none), of the frame less `border`.
+- (NSSize) _resizeAspectRatioWithBorder: (NSSize *) border;
 - (NSSize) _maxFrameSize;
 - (CGContextRef) cgContext;
 - (BOOL) _isActive;
@@ -69,10 +72,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _scheduleKeyViewLoopRecalculation;
 - (void) _flushKeyViewLoop;
 - (BOOL) _awaitsPlatformActivation;
+- (NSResponder *) _currentFirstResponder;
 - (BOOL) _isHiddenForDeactivation;
+// Whether the window takes the mouse only where it draws something (see CoreGraphics/CGSDrawnMask.h).
+- (BOOL) _takesMouseWhereDrawn;
 // For an alert's window, see -_updateLevelForActivation
 - (void) _setNormalLevelWhileInactive;
 - (void) _updateLevelForActivation;
+// Tells the window system what the window is now: whether it is listed in the task bar and whether it takes the input focus.
+- (void) _updatePlatformPresentation;
 // Whether the window is being closed on behalf of the user (see
 // -_closeOnBehalfOfUser) at this moment.
 - (BOOL) _isClosingByUser;

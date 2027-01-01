@@ -16,6 +16,7 @@
 #include <unistd.h>
 
 #ifdef __LP64__
+extern int _CGSNativeConnectionKind(void); // 1: X11, 2: Wayland (CGSNativeConnection.h, which is Objective-C)
 extern int XQueryTree(void *display, unsigned long w, unsigned long *root, unsigned long *parent, unsigned long **children,
                       unsigned int *count);
 extern int XFree(void *data);
@@ -123,8 +124,8 @@ int main(void)
 #else
     g_cid = CGSMainConnectionID();
     g_display = g_cid ? _CGSNativeDisplay(g_cid) : NULL;
-    if (!g_display) {
-        printf("SKIP coregraphics-x11-order-relative (no window system)\n");
+    if (!g_display || _CGSNativeConnectionKind() != 1) {
+        printf("SKIP coregraphics-x11-order-relative (no X server)\n");
         return 0;
     }
     CGSWindowID a = make(40), b = make(90), c = make(140), d = make(190);

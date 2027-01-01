@@ -83,6 +83,32 @@ static void checkText(NSString *what, NSAttributedString *string, CGFloat width,
     }
 }
 
+// An empty string has no width, and the height and descender of a line in its font. Black-box, macOS 26.7.3.
+static void checkEmpty(void) {
+    NSFont *font = [NSFont systemFontOfSize: 24];
+    NSDictionary *attributes = [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName];
+    for (int fragment = 0; fragment < 2; fragment++) {
+        NSStringDrawingOptions how = fragment ? options : 0;
+        NSRect none = [@"" boundingRectWithSize: NSZeroSize options: how attributes: attributes];
+        NSRect one = [@"T" boundingRectWithSize: NSZeroSize options: how attributes: attributes];
+        expect(none.size.width == 0, @"empty string, width", none.size.width, 0);
+        expect(none.size.height == one.size.height, @"empty string, height", none.size.height, one.size.height);
+        expect(none.origin.y == one.origin.y, @"empty string, descender", none.origin.y, one.origin.y);
+    }
+    CGFloat line = [@"T" sizeWithAttributes: attributes].height;
+    NSSize size = [@"" sizeWithAttributes: attributes];
+    expect(size.width == 0 && size.height == line, @"empty string, size", size.height, line);
+    for (int wraps = 0; wraps < 2; wraps++) {
+        NSTextFieldCell *cell = [[[NSTextFieldCell alloc] initTextCell: @""] autorelease];
+        [cell setFont: font];
+        [cell setWraps: wraps];
+        CGFloat none = [cell cellSizeForBounds: NSMakeRect(0, 0, 200, 1000)].height;
+        [cell setStringValue: @"T"];
+        CGFloat one = [cell cellSizeForBounds: NSMakeRect(0, 0, 200, 1000)].height;
+        expect(none == one, wraps ? @"empty wrapping cell, height" : @"empty cell, height", none, one);
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         for (NSString *font in @[@"Helvetica", @"Times-Roman"]) {
@@ -90,6 +116,7 @@ int main(void) {
             checkText([font stringByAppendingString: @" 55.5, one line"], text(@"H", font, 55.5, nil), 300, 0);
             checkText([font stringByAppendingString: @" 20, two paragraphs"], text(@"H\nH", font, 20, nil), 300, 0);
         }
+        checkEmpty();
         checkText(@"wrapped", text(@"HHHH HHHH HHHH", @"Helvetica", 20, nil), 80, 0);
         checkText(@"wrapped, two lines kept", text(@"HHHH HHHH HHHH HHHH", @"Helvetica", 20, nil), 80, 2);
         NSMutableParagraphStyle *style = [[[NSMutableParagraphStyle alloc] init] autorelease];

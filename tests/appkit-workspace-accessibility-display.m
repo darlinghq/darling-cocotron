@@ -3,6 +3,10 @@
 
 int main(void) {
     @autoreleasepool {
+        // the answers checked are those without the preference; another test may have left it set
+        CFPreferencesSetAppValue(CFSTR("increaseContrast"), NULL, CFSTR("com.apple.universalaccess"));
+        CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
+
         NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
         BOOL passed = ![workspace accessibilityDisplayShouldDifferentiateWithoutColor]
                    && ![workspace accessibilityDisplayShouldIncreaseContrast]

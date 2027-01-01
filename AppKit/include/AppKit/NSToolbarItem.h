@@ -87,7 +87,7 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier;
     BOOL _hidden;
     BOOL _navigational;
     NSString *_title;
-    NSSet<NSString *> *_possibleLabels;
+    NSArray<NSString *> *_possibleLabels;
     NSColor *_backgroundTintColor;
     NSToolbarItemStyle _style;
     NS_EXTRA_IVARS_END(NSToolbarItem)

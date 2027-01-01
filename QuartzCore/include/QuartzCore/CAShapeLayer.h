@@ -51,7 +51,8 @@ CA_EXPORT CAShapeLayerLineCap const kCALineCapSquare NS_SWIFT_NAME(CAShapeLayerL
         NSArray *_lineDashPattern;
         CGRect _visibleHint;
         BOOL _hasVisibleHint;
-        CGRect _animatedExtent; // of the contents drawn last for an animation
+        // the presentation copy that draws while a shape property is animated, else nil
+        CAShapeLayer *_drawnValues;
     NS_SIDE_IVARS_END(CAShapeLayer)
 }
 

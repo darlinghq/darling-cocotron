@@ -13,6 +13,8 @@ typedef CF_ENUM(uint32_t, CTFontManagerScope)
     kCTFontManagerScopeUser = 2,
 };
 
+// The bundle identifier of CoreText, whose font manager posts the notification below.
+CORETEXT_EXPORT const CFStringRef kCTFontManagerBundleIdentifier;
 CORETEXT_EXPORT const CFStringRef kCTFontManagerRegisteredFontsChangedNotification;
 
 CORETEXT_EXPORT bool CTFontManagerRegisterGraphicsFont(CGFontRef font, CFErrorRef* error);
@@ -31,6 +33,8 @@ CORETEXT_EXPORT void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, 
 
 CORETEXT_EXPORT bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error);
 CORETEXT_EXPORT bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error);
+CORETEXT_EXPORT bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef * errors);
+CORETEXT_EXPORT bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef * errors);
 #ifdef __BLOCKS__
 // Registers the fonts of the files, then calls the handler with the errors of
 // the files that failed. It returns whether to go on; done is true on the last call.

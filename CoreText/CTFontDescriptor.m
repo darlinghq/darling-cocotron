@@ -298,7 +298,7 @@ static id installedFaceAttribute(KTFontDescriptor *descriptor, CFStringRef attri
     if ([faces count] > 0)
         value = [[faces objectAtIndex: 0] objectForKey: [NSString stringWithUTF8String: faceKey]];
     if (value != nil && strcmp(faceKey, "path") == 0)
-        value = [NSURL fileURLWithPath: value];
+        value = [NSURL fileURLWithPath: value isDirectory: NO];
     if (value != nil && strcmp(faceKey, "weight") == 0) {
         NSDictionary *face = [faces objectAtIndex: 0];
         value = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -557,7 +557,7 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
                                forKey: (NSString *) kCTFontCSSWidthAttribute];
         }
         if ((value = [face objectForKey: @"path"]) != nil)
-            [attributes setObject: [NSURL fileURLWithPath: value]
+            [attributes setObject: [NSURL fileURLWithPath: value isDirectory: NO]
                            forKey: (NSString *) kCTFontURLAttribute];
 
         // The point size is part of the request, not of the face.

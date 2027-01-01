@@ -31,6 +31,7 @@ int main(void)
     NAMED(kCGColorSpaceExtendedLinearSRGB, true);
     NAMED(kCGColorSpaceITUR_709, false);
     NAMED(kCGColorSpaceITUR_709_PQ, false);
+    NAMED(kCGColorSpaceITUR_709_HLG, false);
     NAMED(kCGColorSpaceGenericRGB, false);
     NAMED(kCGColorSpaceGenericRGBLinear, false);
     NAMED(kCGColorSpaceGenericGrayGamma2_2, false);

@@ -171,7 +171,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         NSUndoManager *_fieldEditorUndoManager;
         BOOL _processingKeyEvent;
-        BOOL _firstResponderButNotEditingYet;
+        BOOL _editing; // the user has begun to edit: see -_beginEditing
 
         NSInteger _spellCheckerDocumentTag;
         BOOL _isContinuousSpellCheckingEnabled;
@@ -478,35 +478,6 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 // Text views for document contents, rich and plain, in a scroll view (10.14)
 + (NSScrollView *) scrollableDocumentContentTextView;
 + (NSScrollView *) scrollablePlainDocumentContentTextView;
-
-@end
-
-@interface NSObject (NSTextView_undoManager)
-- (NSUndoManager *) undoManagerForTextView: (NSTextView *) textView;
-@end
-
-@interface NSObject (NSTextView_delegate)
-
-- (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector;
-- (NSArray *) textView: (NSTextView *) textView
-                completions: (NSArray *) words
-        forPartialWordRange: (NSRange) range
-        indexOfSelectedItem: (NSInteger *) index;
-
-- (void) textViewDidChangeSelection: (NSNotification *) note;
-
-- (NSRange) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRange: (NSRange) oldSelectedCharRange
-                             toCharacterRange: (NSRange) newSelectedCharRange;
-- (NSArray *) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRanges:
-                (NSArray *) oldSelectedCharRanges
-                             toCharacterRanges:
-                                     (NSArray *) newSelectedCharRanges;
-
-- (BOOL) textView: (NSTextView *) textView
-        shouldChangeTextInRange: (NSRange) affectedCharRange
-              replacementString: (NSString *) replacementString;
 
 @end
 

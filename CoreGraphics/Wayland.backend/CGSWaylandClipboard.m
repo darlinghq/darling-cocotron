@@ -78,7 +78,27 @@ static BOOL selectionUnchanged(void *context) {
     return self;
 }
 
+- (void) observeDataControl: (struct wl_proxy *) manager
+                 deviceInterface: (const struct wl_interface *) deviceInterface seat: (struct wl_proxy *) seat {
+    if (manager == NULL)
+        return;
+    union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) seat}};
+    _controlOffers = [NSMutableDictionary new];
+    _controlDevice = [_connection createObject: manager opcode: WP_DATA_CONTROL_GET_DEVICE interface: deviceInterface
+                                     arguments: args kind: CGSWaylandObjectControlDevice object: self];
+}
+
+- (void) invalidateDataControl {
+    for (NSValue *key in _controlOffers)
+        destroyProxy([key pointerValue], WP_DATA_CONTROL_OFFER_DESTROY);
+    [_controlOffers removeAllObjects];
+    _controlSelection = NULL;
+    destroyProxy(_controlDevice, WP_DATA_CONTROL_DESTROY_DEVICE);
+    _controlDevice = NULL;
+}
+
 - (void) invalidate {
+    [self invalidateDataControl];
     destroyProxy(_source, WP_DATA_SOURCE_DESTROY);
     _source = NULL;
     for (NSValue *key in _offers)
@@ -98,13 +118,12 @@ static BOOL selectionUnchanged(void *context) {
 
 - (void) dealloc {
     [self invalidate];
-#ifdef __BLOCKS__
-    [_hostChangeHandler release];
-#endif
     [_offers release];
+    [_controlOffers release];
     [_offerActions release];
     [_types release];
     [_sourceData release];
+    [_deferredTypes release];
     [super dealloc];
 }
 
@@ -120,12 +139,23 @@ static BOOL selectionUnchanged(void *context) {
     return _owned;
 }
 
-#ifdef __BLOCKS__
-- (void) setHostChangeHandler: (void (^)(void)) handler {
-    [_hostChangeHandler release];
-    _hostChangeHandler = [handler copy];
+- (void) setHostChangeTarget: (id) target action: (SEL) action {
+    _hostChangeTarget = target;
+    _hostChangeAction = action;
 }
-#endif
+
+- (void) deliverHostChange {
+    if (!_owned && [self remoteOffer] != NULL && _hostChangeTarget != nil &&
+        _notifiedGeneration != _selectionGeneration) {
+        _notifiedGeneration = _selectionGeneration;
+        [_hostChangeTarget performSelector: _hostChangeAction];
+    }
+}
+
+- (void) queueHostChange {
+    if (_hostChangeTarget != nil)
+        [_connection performAfterDispatchTarget: self action: @selector(deliverHostChange) object: nil other: nil];
+}
 
 - (NSInteger) changeCount {
     [_connection processPendingEvents];
@@ -181,12 +211,21 @@ static BOOL selectionUnchanged(void *context) {
     [_types removeAllObjects];
 }
 
+- (struct wl_proxy *) remoteOffer {
+    return _controlDevice != NULL ? _controlSelection : _selection;
+}
+
+- (NSArray *) remoteMimeTypes {
+    NSDictionary *offers = _controlDevice != NULL ? _controlOffers : _offers;
+    return [offers objectForKey: [NSValue valueWithPointer: [self remoteOffer]]];
+}
+
 - (NSArray<NSString *> *) remoteTypes {
     [_connection processPendingEvents];
     if (_owned || _device == NULL)
         return [NSArray array];
     NSMutableArray *types = [NSMutableArray array];
-    for (NSString *mime in [_offers objectForKey: [NSValue valueWithPointer: _selection]]) {
+    for (NSString *mime in [self remoteMimeTypes]) {
         for (NSString *type in _CGSSelectionTypesForMime(mime))
             if (![types containsObject: type])
                 [types addObject: type];
@@ -194,17 +233,27 @@ static BOOL selectionUnchanged(void *context) {
     return types;
 }
 
-// What the process publishes: for every type the source has, the data under each of the MIME types it is offered as.
+// Preserve snapshot data for stored types. A deferred type carries only its
+// pasteboard name until a receiver asks for bytes.
 - (void) publishSelection {
     uint32_t serial = _changeSerial ? _changeSerial : [_connection clipboardSerial];
     if (!_needsPublish || _device == NULL || !serial || !_owned)
         return;
     NSMutableDictionary *snapshot = [NSMutableDictionary dictionary];
+    NSMutableDictionary *deferred = [NSMutableDictionary dictionary];
     _publishing = YES;
     @try {
         for (NSString *type in [[_types copy] autorelease]) {
+            if ([_delegateSource respondsToSelector: @selector(selectionTypeIsDeferred:)] &&
+                [_delegateSource selectionTypeIsDeferred: type]) {
+                for (NSString *mime in _CGSSelectionMimeTypesForType(type))
+                    [deferred setObject: type forKey: mime];
+                if ([type isEqual: @"public.utf8-plain-text"])
+                    [deferred setObject: type forKey: @"STRING"];
+                continue;
+            }
             NSData *data = _CGSSelectionEncodeData([_delegateSource selectionDataForType: type], type);
-            if (data != nil && [data length] <= CGSSelectionTransferLimit)
+            if (data != nil)
                 for (NSString *mime in _CGSSelectionMimeTypesForType(type))
                     if ([type isEqual: mime] || ![snapshot objectForKey: mime])
                         [snapshot setObject: data forKey: mime];
@@ -212,18 +261,18 @@ static BOOL selectionUnchanged(void *context) {
     } @finally {
         _publishing = NO;
     }
+    [deferred removeObjectsForKeys: [snapshot allKeys]];
     union wl_argument args[2] = {{.o = NULL}};
     struct wl_proxy *source = NULL;
-    if ([snapshot count]) {
-        source = [_connection createObject: _manager
-                                    opcode: WP_DATA_MANAGER_CREATE_SOURCE
-                                 interface: &wl_data_source_interface
-                                 arguments: args
-                                      kind: CGSWaylandObjectDataSource
-                                    object: self];
-        for (NSString *mime in snapshot) {
-            args[0].s = [mime UTF8String];
-            WaylandMarshal(source, WP_DATA_SOURCE_OFFER, NULL, 0, args);
+    if ([snapshot count] || [deferred count]) {
+        source = [_connection createObject: _manager opcode: WP_DATA_MANAGER_CREATE_SOURCE
+                                 interface: &wl_data_source_interface arguments: args
+                                      kind: CGSWaylandObjectDataSource object: self];
+        if (source != NULL) {
+            for (NSString *mime in [[snapshot allKeys] arrayByAddingObjectsFromArray: [deferred allKeys]]) {
+                args[0].s = [mime UTF8String];
+                WaylandMarshal(source, WP_DATA_SOURCE_OFFER, NULL, 0, args);
+            }
         }
     }
     args[0].o = (struct wl_object *) source;
@@ -231,8 +280,11 @@ static BOOL selectionUnchanged(void *context) {
     WaylandMarshal(_device, WP_DATA_DEVICE_SET_SELECTION, NULL, 0, args);
     destroyProxy(_source, WP_DATA_SOURCE_DESTROY);
     _source = source;
+    ++_sourceGeneration;
     [_sourceData release];
     _sourceData = [snapshot copy];
+    [_deferredTypes release];
+    _deferredTypes = [deferred copy];
     _needsPublish = NO;
     _changeSerial = 0;
     [_connection flush];
@@ -257,7 +309,8 @@ static BOOL selectionUnchanged(void *context) {
         return nil;
     }
     union wl_argument args[2] = {{.s = [mime UTF8String]}, {.h = fds[1]}};
-    WaylandMarshal(offer, WP_DATA_OFFER_RECEIVE, NULL, 0, args);
+    uint32_t receive = _controlDevice != NULL && offer == _controlSelection ? WP_DATA_CONTROL_OFFER_RECEIVE : WP_DATA_OFFER_RECEIVE;
+    WaylandMarshal(offer, receive, NULL, 0, args);
     close(fds[1]);
     [_connection flush];
     NSMutableData *data = [NSMutableData data];
@@ -300,16 +353,17 @@ static BOOL selectionUnchanged(void *context) {
     if (_owned || _device == NULL)
         return nil;
     NSString *mime = nil;
-    NSArray *offered = [_offers objectForKey: [NSValue valueWithPointer: _selection]];
+    struct wl_proxy *offer = [self remoteOffer];
+    NSArray *offered = [self remoteMimeTypes];
     for (NSString *candidate in _CGSSelectionMimeTypesForType(type))
         if ([offered containsObject: candidate]) {
             mime = candidate;
             break;
         }
-    if (mime == nil || _selection == NULL)
+    if (mime == nil || offer == NULL)
         return nil;
     struct SelectionValidity validity = {self, _selectionGeneration};
-    NSData *data = [self readFromOffer: _selection mime: mime whileValid: selectionUnchanged context: &validity];
+    NSData *data = [self readFromOffer: offer mime: mime whileValid: selectionUnchanged context: &validity];
     return data != nil ? _CGSSelectionDecodeData(data, type, mime) : nil;
 }
 
@@ -325,11 +379,87 @@ static BOOL selectionUnchanged(void *context) {
     destroyProxy(offer, WP_DATA_OFFER_DESTROY);
 }
 
+- (void) removeControlOffer: (struct wl_proxy *) offer {
+    if (offer == NULL)
+        return;
+    [_controlOffers removeObjectForKey: [NSValue valueWithPointer: offer]];
+    destroyProxy(offer, WP_DATA_CONTROL_OFFER_DESTROY);
+}
+
+- (void) handleControlEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args {
+    if (proxy != _controlDevice) {
+        if (args[0].s != NULL) {
+            NSString *mime = [NSString stringWithUTF8String: args[0].s];
+            if (mime != nil)
+                [[_controlOffers objectForKey: [NSValue valueWithPointer: proxy]] addObject: mime];
+        }
+        return;
+    }
+    switch (opcode) {
+        case WP_DATA_CONTROL_EV_OFFER: {
+            struct wl_proxy *offer = (struct wl_proxy *) args[0].o;
+            [_controlOffers setObject: [NSMutableArray array] forKey: [NSValue valueWithPointer: offer]];
+            [_connection attachDispatcherTo: offer kind: CGSWaylandObjectControlOffer object: self];
+            break;
+        }
+        case WP_DATA_CONTROL_EV_SELECTION: {
+            struct wl_proxy *offer = (struct wl_proxy *) args[0].o;
+            if (offer == _controlSelection)
+                break;
+            [self removeControlOffer: _controlSelection];
+            _controlSelection = offer;
+            NSArray *mimes = offer == NULL ? nil : [_controlOffers objectForKey: [NSValue valueWithPointer: offer]];
+            if ([mimes count] && ![mimes containsObject: CGSHostClipboardOriginType]) {
+                // A later host selection also supersedes a publication that was
+                // waiting for an input serial while this process was unfocused.
+                _owned = NO;
+                _needsPublish = NO;
+                _changeSerial = 0;
+            }
+            ++_selectionGeneration;
+            ++_changeCount;
+            if (offer != NULL)
+                [self queueHostChange];
+            break;
+        }
+        case WP_DATA_CONTROL_EV_PRIMARY:
+            if ((struct wl_proxy *) args[0].o != _controlSelection)
+                [self removeControlOffer: (struct wl_proxy *) args[0].o];
+            break;
+        case WP_DATA_CONTROL_EV_FINISHED:
+            [self invalidateDataControl];
+            ++_selectionGeneration;
+            if (_selection != NULL)
+                [self queueHostChange];
+            break;
+    }
+}
+
+// Read the derived type after dispatch, when a promised source can service its
+// own window-system events. The request keeps the published MIME mapping.
+- (void) sendDeferred: (NSArray *) request {
+    int fd = [[request objectAtIndex: 0] intValue];
+    if ([[request objectAtIndex: 3] unsignedIntegerValue] != _sourceGeneration || _source == NULL) {
+        close(fd);
+        return;
+    }
+    NSString *mime = [request objectAtIndex: 1];
+    NSString *type = [request objectAtIndex: 2];
+    NSData *data = _CGSSelectionEncodeData([_delegateSource selectionDataForType: type], type);
+    if (data != nil && [mime isEqual: @"STRING"]) {
+        NSString *text = [[[NSString alloc] initWithData: data encoding: NSUTF8StringEncoding] autorelease];
+        data = [text dataUsingEncoding: NSISOLatin1StringEncoding];
+    }
+    _CGSSelectionSendData(data, fd);
+}
+
 - (void) handleEvent: (uint32_t) opcode
                 kind: (CGSWaylandObjectKind) kind
                proxy: (struct wl_proxy *) proxy
            arguments: (union wl_argument *) args {
-    if (kind == CGSWaylandObjectDataDevice) {
+    if (kind == CGSWaylandObjectControlDevice || kind == CGSWaylandObjectControlOffer) {
+        [self handleControlEvent: opcode proxy: proxy arguments: args];
+    } else if (kind == CGSWaylandObjectDataDevice) {
         if (opcode == WP_DATA_DEVICE_EV_OFFER) {
             struct wl_proxy *offer = (struct wl_proxy *) args[0].o;
             [_offers setObject: [NSMutableArray array] forKey: [NSValue valueWithPointer: offer]];
@@ -343,17 +473,12 @@ static BOOL selectionUnchanged(void *context) {
             // A later external offer must still replace that empty local state.
             if (offer != NULL && _source == NULL && !_needsPublish)
                 _owned = NO;
-            _selectionGeneration++;
-            _changeCount++;
-#ifdef __BLOCKS__
-            if (offer != NULL && !_owned && _hostChangeHandler != nil) {
-                void (^handler)(void) = [_hostChangeHandler retain];
-                [_connection performAfterDispatch: ^{
-                  handler();
-                  [handler release];
-                }];
+            if (_controlDevice == NULL) {
+                _selectionGeneration++;
+                _changeCount++;
+                if (offer != NULL)
+                    [self queueHostChange];
             }
-#endif
             // A local source may receive its own offer. Cancellation tells us
             // when ownership actually changes; NULL on focus loss is not loss.
         } else if (opcode == WP_DATA_DEVICE_EV_ENTER) {
@@ -402,20 +527,27 @@ static BOOL selectionUnchanged(void *context) {
             int fd = args[1].h;
             NSString *mime = args[0].s ? [NSString stringWithUTF8String: args[0].s] : nil;
             NSData *data = mime ? [_sourceData objectForKey: mime] : nil;
-            if (!data || proxy != _source) {
-                close(fd);
+            NSString *deferred = mime ? [_deferredTypes objectForKey: mime] : nil;
+            if (proxy == _source && deferred != nil) {
+                NSArray *request = [NSArray arrayWithObjects: [NSNumber numberWithInt: fd], mime, deferred,
+                                    [NSNumber numberWithUnsignedInteger: _sourceGeneration], nil];
+                [_connection performAfterDispatchTarget: self action: @selector(sendDeferred:) object: request other: nil];
                 return;
             }
-            _CGSSelectionSendData(data, fd);
+            _CGSSelectionSendData(proxy == _source ? data : nil, fd);
         } else if (opcode == WP_DATA_SOURCE_EV_CANCELLED && proxy == _source) {
             destroyProxy(_source, WP_DATA_SOURCE_DESTROY);
             _source = NULL;
             [_sourceData release];
             _sourceData = nil;
+            [_deferredTypes release];
+            _deferredTypes = nil;
             _owned = NO;
             _needsPublish = NO;
             _changeCount++;
             [_types removeAllObjects];
+            if (_controlSelection != NULL)
+                [self queueHostChange];
 #if __BLOCKS__
             [_connection performAfterDispatch: ^{
               [_delegateSource selectionLost];

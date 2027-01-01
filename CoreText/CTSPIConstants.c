@@ -14,3 +14,7 @@ const CFStringRef kCTFontManagerAvailableFontURLsAddedKey = CFSTR("CTFontManager
 const CFStringRef kCTFontManagerAvailableFontURLsRemovedKey = CFSTR("CTFontManagerAvailableFontURLsRemoved"); // probe1:49
 const CFStringRef kCTFontValidationOptionRunDynamic = CFSTR("dynamic"); // probe1:50
 const CFStringRef kCTFontValidationResults = CFSTR("results"); // probe1:51
+
+// Private frame attribute key. GUESS: self-named CFString, not observed on macOS;
+// nothing in Cocotron reads it yet.
+const CFStringRef kCTFrameIntegerLineMetricsAttributeName = CFSTR("CTFrameIntegerLineMetrics");

@@ -187,6 +187,9 @@ static tEXIFTagToLabel EXIFTagToLabel[] = {
         {kImage, kImage_YCbCrPositioning, @"YCbCrPositioning"},
         {kImage, kImage_ReferenceBlackWhite, @"ReferenceBlackWhite"},
         {kImage, kImage_Copyright, @"Copyright"},
+        {kImage, 0x0103, @"Compression"},
+        {kImage, 0x0106, @"PhotometricInterpretation"},
+        {kImage, 0x013C, @"HostComputer"},
         {kImage, kImage_ExifIFDOffset, 0},
         {kImage, kImage_GPSIFDOffset, 0},
 
@@ -276,6 +279,16 @@ static tEXIFTagToLabel EXIFTagToLabel[] = {
         {kEXIF, kEXIF_FileSource, @"FileSource"},
         {kEXIF, kEXIF_SceneType, @"SceneType"},
         {kEXIF, kEXIF_CFAPattern, @"CFAPattern"},
+        {kEXIF, 0x9010, @"OffsetTime"},
+        {kEXIF, 0x9011, @"OffsetTimeOriginal"},
+        {kEXIF, 0x9012, @"OffsetTimeDigitized"},
+        {kEXIF, 0xA402, @"ExposureMode"},
+        {kEXIF, 0xA403, @"WhiteBalance"},
+        {kEXIF, 0xA404, @"DigitalZoomRatio"},
+        {kEXIF, 0xA405, @"FocalLenIn35mmFilm"},
+        {kEXIF, 0xA406, @"SceneCaptureType"},
+        {kEXIF, 0xA433, @"LensMake"},
+        {kEXIF, 0xA434, @"LensModel"},
 
         {kInterop, kInterop_InteroperabilityIndex, @"InteroperabilityIndex"},
         {kInterop, kInterop_InteroperabilityVersion,
@@ -423,6 +436,25 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
     return [NSNumber numberWithDouble: _gpsRational(rawValue, 0, bigendian)];
 }
 
+// The text of a UserComment: an eight-byte character code, then the characters
+// (Exif 2.3, section 4.6.5). nil for a code that is not handled.
+static NSString *_userComment(const unsigned char *bytes, int length, bool bigendian) {
+    if (length < 8)
+        return nil;
+    NSStringEncoding encoding;
+    if (memcmp(bytes, "UNICODE\0", 8) == 0)
+        encoding = bigendian ? NSUTF16BigEndianStringEncoding : NSUTF16LittleEndianStringEncoding;
+    else if (memcmp(bytes, "ASCII\0\0\0", 8) == 0 || memcmp(bytes, "\0\0\0\0\0\0\0\0", 8) == 0)
+        encoding = NSUTF8StringEncoding;
+    else
+        return nil;
+    bytes += 8;
+    length -= 8;
+    while (encoding == NSUTF8StringEncoding && length > 0 && bytes[length - 1] == 0)
+        length--;
+    return [[[NSString alloc] initWithBytes: bytes length: length encoding: encoding] autorelease];
+}
+
 - (id) keyForType: (int) type {
     id typeKey = nil;
     switch (type) {
@@ -530,7 +562,7 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
 }
 
 #define CHECK_AVAILABLE_BYTES(offset, s)                                       \
-    if (offset + s > size) {                                                   \
+    if ((size_t) (offset) > size || (size_t) (s) > size - (size_t) (offset)) { \
         return 0;                                                              \
     }
 
@@ -564,6 +596,10 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
         if ((type < 1) || (type > 12)) {
             return -1; // Unexpected Type
         }
+        // A count no file of this size can hold, whose product could wrap
+        if (count < 0 || (unsigned long) count > size || count > INT32_MAX / 8) {
+            return 0;
+        }
 
         int typeLengths[] = {-1, 1, 1, 2, 4, 8, 1, 1, 2, 4, 8, 4, 8};
         int dataLength = typeLengths[type] * count;
@@ -593,6 +629,8 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
                 for (int j = 0; j < 4; j++) {
                     [val addObject: [NSNumber numberWithInt: _getByte(rawValue, j, bigendian)]];
                 }
+            } else if (mode == kEXIF && tag == kEXIF_UserComment) {
+                val = _userComment(rawValue, dataLength, bigendian);
             } else if (count == 1) {
                 value = _getByte(rawValue, 0, bigendian);
                 val = [NSNumber numberWithChar: value];
@@ -611,14 +649,15 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
                     autorelease];
             break;
         case tShort:
-            if (count == 1) {
+            // ImageIO gives the ISO speeds as an array, also a single one
+            if (count == 1 && !(mode == kEXIF && tag == kEXIF_ISOSpeedRatings)) {
                 value = _getShort(rawValue, 0, bigendian);
-                val = [NSNumber numberWithShort: value];
+                val = [NSNumber numberWithUnsignedShort: value];
             } else {
                 val = [NSMutableArray arrayWithCapacity: count];
                 for (int i = 0; i < count; ++i) {
                     value = _getShort(rawValue, i * 2, bigendian);
-                    [val addObject: [NSNumber numberWithShort: value]];
+                    [val addObject: [NSNumber numberWithUnsignedShort: value]];
                 }
             }
             break;
@@ -640,13 +679,13 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
             } else if (count == 1) {
                 unsigned long a = _getLong(rawValue, 0, bigendian);
                 unsigned long b = _getLong(rawValue, 4, bigendian);
-                val = [NSNumber numberWithFloat: a / (float) b];
+                val = [NSNumber numberWithDouble: b == 0 ? 0 : a / (double) b];
             } else {
                 val = [NSMutableArray arrayWithCapacity: count];
                 for (int j = 0; j < count; j++) {
                     unsigned long a = _getLong(rawValue, j * 8, bigendian);
                     unsigned long b = _getLong(rawValue, j * 8 + 4, bigendian);
-                    [val addObject: [NSNumber numberWithFloat: a / (float) b]];
+                    [val addObject: [NSNumber numberWithDouble: b == 0 ? 0 : a / (double) b]];
                 }
             }
             break;
@@ -676,15 +715,15 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
             break;
         case tSRational:
             if (count == 1) {
-                long a = _getLong(rawValue, 0, bigendian);
-                long b = _getLong(rawValue, 4, bigendian);
-                val = [NSNumber numberWithFloat: a / (float) b];
+                int32_t a = _getLong(rawValue, 0, bigendian);
+                int32_t b = _getLong(rawValue, 4, bigendian);
+                val = [NSNumber numberWithDouble: b == 0 ? 0 : a / (double) b];
             } else {
                 val = [NSMutableArray arrayWithCapacity: count];
                 for (int j = 0; j < count; j++) {
-                    long a = _getLong(rawValue, j * 8, bigendian);
-                    long b = _getLong(rawValue, j * 8 + 4, bigendian);
-                    [val addObject: [NSNumber numberWithFloat: a / (float) b]];
+                    int32_t a = _getLong(rawValue, j * 8, bigendian);
+                    int32_t b = _getLong(rawValue, j * 8 + 4, bigendian);
+                    [val addObject: [NSNumber numberWithDouble: b == 0 ? 0 : a / (double) b]];
                 }
             }
             break;
@@ -800,8 +839,15 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
     if (bcmp(bytes, "Exif\0\0", 6)) {
         return;
     }
-    bytes += 6;
-    length -= 6;
+    [self _decodeTIFF: bytes + 6 length: length - 6 ifdOffset: 0];
+}
+
+/* With ifdOffset 0 the first directory is read, and the one after it when the
+ * first has no TIFF tags of its own. */
+- (void) _decodeTIFF: (const uint8_t *) bytes length: (size_t) length ifdOffset: (size_t) ifdOffset {
+    if (length < 8) {
+        return;
+    }
     short endianness = _getShort(bytes, 0, true);
     BOOL bigendian = (endianness == 0x4d4d);
 
@@ -810,7 +856,7 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
         return;
     }
 
-    long offsetIFD0 = _getLong(bytes, 4, bigendian);
+    long offsetIFD0 = ifdOffset != 0 ? ifdOffset : _getLong(bytes, 4, bigendian);
 
     if (offsetIFD0 && offsetIFD0 != -1) {
         size_t offset = [self _readIFD: bytes
@@ -824,7 +870,7 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
         // Explorer rotate function on an already rotated image - you have some
         // TIFF data with the new orientation then at the end you still have the
         // old one So let's try at least to avoid that
-        if (offset && offset != -1) {
+        if (ifdOffset == 0 && offset && offset != -1) {
             id typeKey = [self keyForType: kIFD1];
             if ([_tags objectForKey: typeKey] == nil) {
                 // No tiff data yet - let's try to decode this block
@@ -897,6 +943,10 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
         index += len;
     }
 
+    [self _promoteTags];
+}
+
+- (void) _promoteTags {
     // promote some TIFF & EXIF keys to the main level (orientation, dpi, pixel
     // size...)
     id value = [self tagForKey: kTIFF number: kTIFF_TIFFOrientation];
@@ -983,6 +1033,17 @@ static id _gpsRationalValue(unsigned tag, const unsigned char *rawValue,
         _tags = [[NSMutableDictionary alloc] init];
         if (s && length) {
             [self _analyze: s length: length];
+        }
+    }
+    return self;
+}
+
+- (id) initWithTIFFBytes: (const uint8_t *) bytes length: (size_t) length ifdOffset: (size_t) ifdOffset {
+    if ((self = [super init])) {
+        _tags = [[NSMutableDictionary alloc] init];
+        if (bytes) {
+            [self _decodeTIFF: bytes length: length ifdOffset: ifdOffset];
+            [self _promoteTags];
         }
     }
     return self;

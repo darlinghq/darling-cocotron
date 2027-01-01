@@ -19,15 +19,134 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSSpellingViewController.h"
 #import <AppKit/AKSpellEngines.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSButton.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPopUpButton.h>
+#import <AppKit/NSScrollView.h>
 #import <AppKit/NSSpellChecker.h>
+#import <AppKit/NSTableColumn.h>
 #import <AppKit/NSTableView.h>
+#import <AppKit/NSTextField.h>
 #import <AppKit/NSWindow.h>
 
-@class NSTableColumn;
-
 @implementation NSSpellingViewController
+
+static NSButton *makeSpellingButton(NSRect frame, NSString *title, id target, SEL action) {
+    NSButton *button = [[NSButton alloc] initWithFrame: frame];
+    [button setTitle: title];
+    [button setBezelStyle: NSRoundedBezelStyle];
+    [button setAutoresizingMask: NSViewMinXMargin | NSViewMinYMargin];
+    [button setTarget: target];
+    [button setAction: action];
+    return [button autorelease];
+}
+
+- (void) _detachControls {
+    [_suggestionTable setDataSource: nil];
+    [_suggestionTable setDelegate: nil];
+    [_changeButton setTarget: nil];
+    [_findNextButton setTarget: nil];
+    [_ignoreButton setTarget: nil];
+    [_learnButton setTarget: nil];
+    [_guessButton setTarget: nil];
+    _currentWord = nil;
+    _spellingHint = nil;
+    _suggestionTable = nil;
+    _changeButton = nil;
+    _findNextButton = nil;
+    _ignoreButton = nil;
+    _learnButton = nil;
+    _guessButton = nil;
+}
+
+- (void) setView: (NSView *) view {
+    if (_view != nil && view != _view)
+        [self _detachControls];
+    [super setView: view];
+}
+
+- (void) dealloc {
+    [self _detachControls];
+    [_misspelledWord release];
+    [super dealloc];
+}
+
+- (void) loadView {
+    NSBundle *bundle = [self nibBundle] != nil ? [self nibBundle] : [NSBundle mainBundle];
+    if ([self nibName] != nil &&
+        [bundle pathForResource: [self nibName] ofType: @"nib"] != nil) {
+        [super loadView];
+        return;
+    }
+
+    NSView *container = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 458, 216)];
+    [container setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+
+    NSTextField *wordField = [[NSTextField alloc] initWithFrame: NSMakeRect(20, 174, 270, 22)];
+    [wordField setEditable: YES];
+    [wordField setSelectable: YES];
+    [wordField setBezeled: YES];
+    [wordField setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    [wordField setStringValue: _misspelledWord != nil ? _misspelledWord : @""];
+    [container addSubview: wordField];
+
+    NSTextField *hintField = [[NSTextField alloc] initWithFrame: NSMakeRect(17, 135, 276, 35)];
+    [hintField setEditable: NO];
+    [hintField setSelectable: NO];
+    [hintField setBordered: NO];
+    [hintField setBezeled: NO];
+    [hintField setDrawsBackground: NO];
+    [hintField setAutoresizingMask: NSViewWidthSizable | NSViewMinYMargin];
+    [hintField setStringValue: @"This word was not found in the spelling dictionary."];
+    [hintField setHidden: (_misspelledWord == nil || [_misspelledWord length] == 0)];
+    [container addSubview: hintField];
+
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame: NSMakeRect(20, 20, 270, 107)];
+    [scrollView setHasVerticalScroller: YES];
+    [scrollView setBorderType: NSBezelBorder];
+    [scrollView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+
+    NSTableView *tableView = [[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 268, 105)];
+    NSTableColumn *column = [[NSTableColumn alloc] initWithIdentifier: @"suggestions"];
+    [column setWidth: 250];
+    [column setEditable: NO];
+    [tableView addTableColumn: column];
+    [column release];
+    [tableView setHeaderView: nil];
+    [tableView setDataSource: (id<NSTableViewDataSource>) self];
+    [tableView setDelegate: (id<NSTableViewDelegate>) self];
+    [scrollView setDocumentView: tableView];
+    [container addSubview: scrollView];
+
+    NSButton *changeBtn = makeSpellingButton(NSMakeRect(303, 172, 140, 28), @"Change", self, @selector(change:));
+    [container addSubview: changeBtn];
+    NSButton *findNextBtn = makeSpellingButton(NSMakeRect(303, 145, 140, 28), @"Find Next", self, @selector(findNext:));
+    [container addSubview: findNextBtn];
+    NSButton *ignoreBtn = makeSpellingButton(NSMakeRect(303, 103, 140, 28), @"Ignore", self, @selector(ignore:));
+    [container addSubview: ignoreBtn];
+    NSButton *learnBtn = makeSpellingButton(NSMakeRect(303, 76, 140, 28), @"Learn", self, @selector(learn:));
+    [container addSubview: learnBtn];
+    NSButton *guessBtn = makeSpellingButton(NSMakeRect(303, 49, 140, 28), @"Guess", self, @selector(guess:));
+    [container addSubview: guessBtn];
+
+    [self setView: container];
+    _currentWord = wordField;
+    _spellingHint = hintField;
+    _suggestionTable = tableView;
+    _changeButton = changeBtn;
+    _findNextButton = findNextBtn;
+    _ignoreButton = ignoreBtn;
+    _learnButton = learnBtn;
+    _guessButton = guessBtn;
+
+    [wordField release];
+    [hintField release];
+    [tableView release];
+    [scrollView release];
+    [container release];
+
+    [self findNext: nil];
+}
 
 - (void) awakeFromNib {
     // Look for the first mis-spelled word
@@ -48,6 +167,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSArray *) currentGuesses {
     NSString *currentWord = [self currentWord];
+    if (currentWord == nil || [currentWord length] == 0)
+        return [NSArray array];
     NSString *currentLanguage = [self _currentLanguage];
     NSArray *currentGuesses =
             [[self currentSpellEngine] suggestGuessesForWord: currentWord
@@ -81,10 +202,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) updateSpellingPanelWithMisspelledWord: (NSString *) word {
     [_misspelledWord autorelease];
     _misspelledWord = [word copy];
-    [_currentWord setStringValue: _misspelledWord];
+    [_currentWord setStringValue: _misspelledWord != nil ? _misspelledWord : @""];
     [_suggestionTable deselectAll: nil];
     [self reloadGuessesForCurrentWord];
-    [_spellingHint setHidden: [word isEqualToString: @""]];
+    [_spellingHint setHidden: (_misspelledWord == nil || [_misspelledWord length] == 0)];
 }
 
 - (void) change: sender {

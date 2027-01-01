@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
+#import <AppKit/NSText.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -72,6 +73,7 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
 
 - (NSInteger) tagForSegment: (NSInteger) segment;
 - (nullable NSImage *) imageForSegment: (NSInteger) segment;
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment API_AVAILABLE(macos(10.13));
 - (BOOL) isEnabledForSegment: (NSInteger) segment;
 - (nullable NSString *) labelForSegment: (NSInteger) segment;
 - (nullable NSMenu *) menuForSegment: (NSInteger) segment;
@@ -95,6 +97,7 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
 - (void) setImageScaling: (NSImageScaling) value
               forSegment: (NSInteger) segment;
 
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment API_AVAILABLE(macos(10.13));
 - (BOOL) selectSegmentWithTag: (NSInteger) tag;
 - (void) setSelected: (BOOL) flag forSegment: (NSInteger) segment;
 

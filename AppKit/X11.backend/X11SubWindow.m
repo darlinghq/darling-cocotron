@@ -25,7 +25,9 @@ static BOOL validSubWindowFrame(CGRect frame) {
     CGFloat top, left, bottom, right;
     CGNativeBorderFrameWidthsForStyle([_parent styleMask], &top, &left, &bottom,
                                       &right);
-    frame.origin.y = [_parent frame].size.height - CGRectGetMaxY(frame);
+    // Not -frame, which is the frame the window system has confirmed: while a resize is under way that is still the
+    // old one, and the child window would be placed from the wrong top.
+    frame.origin.y = [_parent frameHeight] - CGRectGetMaxY(frame);
     frame.origin.y -= top;
     frame.origin.x -= left;
     return frame;
@@ -209,6 +211,7 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     // the child windows go with this one
     [_ownedMetalWindows release];
     [_metalWindows release];
+    [_metalFrames release];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     if (_usingParentDrawable)
         [_parent releaseLayerDrawable: self];
@@ -274,7 +277,7 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
 // A native Metal child needs this ancestor mapped even while the layer
 // context is still drawing into the parent's GL drawable.
 - (void) updateMapping {
-    BOOL mapped = _visible && (!_usingParentDrawable || [_metalWindows count] != 0);
+    BOOL mapped = _visible && !_awaitsFirstPresent && (!_usingParentDrawable || [_metalWindows count] != 0);
     if (mapped == _mapped)
         return;
     _mapped = mapped;
@@ -289,6 +292,28 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
 - (void) tellParentOfChange {
     XSync(_display, False);
     [_parent subWindowsDidChange];
+}
+
+// A child window that nothing was drawn into still covers what is below it (with whatever the server has there),
+// unlike a Wayland subsurface without a buffer.
+// Test: tests/appkit-opengl-unpresented-surface.m
+- (void) showAtFirstPresent {
+    _awaitsFirstPresent = YES;
+    [self updateMapping];
+}
+
+// Mapped here, on the swapping thread, as a frame swapped to an unmapped window is lost. The connection is
+// shared between threads (XInitThreads()).
+- (void) willPresent {
+    if (!_awaitsFirstPresent || [_parent windowHandle] == None)
+        return;
+    _awaitsFirstPresent = NO;
+    if (_visible && !_usingParentDrawable) {
+        _mapped = YES;
+        XMapWindow(_display, _window);
+        XSync(_display, False);
+        [self performSelectorOnMainThread: @selector(tellParentOfChange) withObject: nil waitUntilDone: NO];
+    }
 }
 
 - (void) show {
@@ -317,8 +342,13 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
 
     XMoveResizeWindow(_display, _window, device.origin.x, device.origin.y,
                       device.size.width, device.size.height);
+    [self placeMetalWindows];
     [self updateClipShape];
     [self tellParentOfChange];
+}
+
+- (void) parentHeightDidChange {
+    [self setFrame: _frame];
 }
 
 // What the owner clips the frame to (a clip view above the view) is cut out of the child window with the shape
@@ -390,6 +420,25 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     return device;
 }
 
+// A Metal window is placed from this window's height, but a layer only asks for a move when its own frame changes.
+// It may have got its new frame before this window did: a view that sets the drawable size while it is resized.
+// Test: tests/appkit-x11-metal-window-follows-resize.m
+- (void) placeMetalWindows {
+    NSMutableArray *placements = [NSMutableArray array];
+    @synchronized(self) {
+        for (CAMetalLayer *layer in [[_metalWindows keyEnumerator] allObjects]) {
+            NSNumber *handle = [_metalWindows objectForKey: layer];
+            NSValue *frame = [_metalFrames objectForKey: layer];
+            if (handle != nil && frame != nil)
+                [placements addObject: [NSArray arrayWithObjects: handle, frame, nil]];
+        }
+    }
+    for (NSArray *placement in placements) {
+        O2Rect device = [self metalDeviceRectForFrame: NSRectToCGRect([[placement objectAtIndex: 1] rectValue])];
+        XMoveWindow(_display, [[placement objectAtIndex: 0] unsignedLongValue], device.origin.x, device.origin.y);
+    }
+}
+
 - (CGSize) pixelSizeForMetalSurfaceFrame: (CGRect) frame {
     O2Rect device = [self metalDeviceRectForFrame: frame];
     return CGSizeMake(device.size.width, device.size.height);
@@ -412,6 +461,8 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     @synchronized(self) {
         if (_metalWindows == nil)
             _metalWindows = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
+        if (_metalFrames == nil)
+            _metalFrames = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
         if (_ownedMetalWindows == nil)
             _ownedMetalWindows = [[NSMutableSet alloc] init];
         existing = [_metalWindows objectForKey: layer];
@@ -429,6 +480,7 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     NSNumber *handle = [NSNumber numberWithUnsignedLong: window];
     @synchronized(self) {
         [_metalWindows setObject: handle forKey: layer];
+        [_metalFrames setObject: [NSValue valueWithRect: NSRectFromCGRect(frame)] forKey: layer];
         [_ownedMetalWindows addObject: handle];
     }
     [self updateMapping];
@@ -454,6 +506,9 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     if (handle == nil || [_parent windowHandle] == None || !validSubWindowFrame(frame)) {
         [handle release];
         return NO;
+    }
+    @synchronized(self) {
+        [_metalFrames setObject: [NSValue valueWithRect: NSRectFromCGRect(frame)] forKey: layer];
     }
 
     Window window = [handle unsignedLongValue];

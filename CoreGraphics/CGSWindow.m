@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2026 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -28,7 +29,6 @@
 #import <Foundation/NSValue.h>
 #include <stdbool.h>
 #include <stdlib.h>
-#include <time.h>
 #include <string.h>
 
 const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
@@ -210,6 +210,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelAspectRatio: (CGSize) ratio baseSize: (CGSize) base {
+    return kCGErrorNotImplemented;
+}
+
 - (CGError) setToplevelAlpha: (CGFloat) alpha {
     return kCGErrorNotImplemented;
 }
@@ -282,6 +286,13 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 - (CGError) setToplevelIgnoresMouseEvents: (BOOL) ignores {
     return kCGErrorNotImplemented;
+}
+
+- (CGError) setToplevelTakesMouseWhereDrawn: (BOOL) whereDrawn {
+    return kCGErrorNotImplemented;
+}
+
+- (void) setToplevelDrawnRects: (const CGSDrawnRect *) rects count: (size_t) count {
 }
 
 - (CGError) setToplevelDecorated: (BOOL) decorated {
@@ -360,6 +371,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) requestPlainKeyboardFocus: (BOOL) active {
+    return kCGErrorNotImplemented;
+}
+
 - (BOOL) toplevelHoldsKeyboardFocus {
     return NO;
 }
@@ -431,6 +446,14 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 @synthesize styleFlags = _styleFlags;
 
+- (BOOL) ignoresMouse {
+    return (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0;
+}
+
+- (BOOL) takesMouseAtPoint: (CGPoint) point {
+    return ![self ignoresMouse];
+}
+
 - (CGError) setStyle: (uint32_t) styleFlags {
     _styleFlags = styleFlags;
     return kCGSErrorSuccess;
@@ -479,6 +502,9 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 }
 
 - (void) toplevelConfigureApplied {
+}
+
+- (void) toplevelConfigureApplying {
 }
 
 - (void) commitToplevelStateChanges {
@@ -785,114 +811,50 @@ CFArrayRef __nullable CGWindowListCreateDescriptionFromArray(CFArrayRef windowAr
     return (CFArrayRef) descriptions;
 }
 
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-#include <screen_capture_backend.h>
-
-struct darling_cg_window_capture_state {
-    pthread_mutex_t mutex;
-    pthread_cond_t cond;
-    bool done;
-    bool gotFrame;
-    uint8_t *bytes;
-    uint32_t width;
-    uint32_t height;
-    uint32_t stride;
-};
-
-static void darlingCGWindowCaptureFrame(const struct darling_screen_capture_frame *frame, void *userData)
-{
-    struct darling_cg_window_capture_state *state = userData;
-    pthread_mutex_lock(&state->mutex);
-    if (!state->done && frame && frame->width && frame->height) {
-        state->bytes = calloc((size_t) state->height * state->stride, 1);
-        if (state->bytes && darling_screen_capture_convert_bgra(frame, state->bytes, state->stride, state->width, state->height) == 0)
-            state->gotFrame = true;
-        else {
-            free(state->bytes);
-            state->bytes = NULL;
-        }
-    }
-    state->done = true;
-    pthread_cond_broadcast(&state->cond);
-    pthread_mutex_unlock(&state->mutex);
-}
-
-static void darlingCGWindowCaptureError(int error, void *userData)
-{
-    struct darling_cg_window_capture_state *state = userData;
-    (void) error;
-    pthread_mutex_lock(&state->mutex);
-    state->done = true;
-    pthread_cond_broadcast(&state->cond);
-    pthread_mutex_unlock(&state->mutex);
-}
-#endif
-
 extern CGImageRef CGSCopyScreenImage(CGRect rect, bool showsCursor);
+extern CGImageRef CGSCopyDisplayImage(CGDirectDisplayID display, CGRect rect, bool showsCursor);
 
 // The screen under `bounds` as 32 bit little endian premultiplied ARGB, width x height pixels, NULL when
 // the screen cannot be read. The caller frees it.
 static uint8_t *darlingCopyScreenPixels(CGRect bounds, uint32_t width, uint32_t height, uint32_t stride)
 {
-    CGImageRef screen = CGSCopyScreenImage(bounds, false);
-    if (screen != NULL) {
-        uint8_t *bytes = calloc((size_t) height * stride, 1);
-        CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
-        CGContextRef context = bytes == NULL ? NULL : CGBitmapContextCreate(bytes, width, height, 8, stride, space,
-            kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
-        CGColorSpaceRelease(space);
-        if (context != NULL) {
+    uint8_t *bytes = calloc((size_t) height * stride, 1);
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = bytes == NULL ? NULL : CGBitmapContextCreate(bytes, width, height, 8, stride, space,
+        kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
+    bool read = false;
+    CGColorSpaceRelease(space);
+    if (context != NULL) {
+        CGImageRef screen = CGSCopyScreenImage(bounds, false);
+        if (screen != NULL) {
             CGContextDrawImage(context, CGRectMake(0, 0, width, height), screen);
-            CGContextRelease(context);
+            CGImageRelease(screen);
+            read = true;
         } else {
-            free(bytes);
-            bytes = NULL;
+            // Each display on its own. One that the user did not share has no picture, and then there is none at all.
+            CGDirectDisplayID displays[16];
+            uint32_t count = 0;
+            CGGetActiveDisplayList(16, displays, &count);
+            for (uint32_t i = 0; i < count; i++) {
+                CGRect part = CGRectIntersection(bounds, CGDisplayBounds(displays[i]));
+                if (CGRectIsEmpty(part))
+                    continue;
+                screen = CGSCopyDisplayImage(displays[i], part, false);
+                read = screen != NULL;
+                if (!read)
+                    break;
+                CGContextDrawImage(context, CGRectMake(part.origin.x - bounds.origin.x,
+                    height - (CGRectGetMaxY(part) - bounds.origin.y), part.size.width, part.size.height), screen);
+                CGImageRelease(screen);
+            }
         }
-        CGImageRelease(screen);
-        return bytes;
+        CGContextRelease(context);
     }
-#if defined(HAVE_PIPEWIRE) && HAVE_PIPEWIRE
-    struct darling_cg_window_capture_state state;
-    struct darling_screen_capture_callbacks callbacks = {
-        .frame = darlingCGWindowCaptureFrame,
-        .error = darlingCGWindowCaptureError,
-    };
-    struct darling_screen_capture_stream *stream = NULL;
-
-    pthread_mutex_init(&state.mutex, NULL);
-    pthread_cond_init(&state.cond, NULL);
-    state.done = false;
-    state.gotFrame = false;
-    state.width = width;
-    state.height = height;
-    state.stride = stride;
-    state.bytes = NULL;
-
-    if (darling_screen_capture_open((int32_t) bounds.origin.x, (int32_t) bounds.origin.y,
-            width, height, 0, darling_screen_capture_supports_hdr() ? 1 : 0,
-            &callbacks, &state, &stream) == 0) {
-        darling_screen_capture_start(stream, 1);
-        pthread_mutex_lock(&state.mutex);
-        for (int i = 0; i < 100 && !state.done; i++) {
-            struct timespec ts;
-            clock_gettime(CLOCK_REALTIME, &ts);
-            ts.tv_nsec += 20 * 1000 * 1000;
-            if (ts.tv_nsec >= 1000000000L) { ts.tv_sec++; ts.tv_nsec -= 1000000000L; }
-            pthread_cond_timedwait(&state.cond, &state.mutex, &ts);
-            pthread_mutex_unlock(&state.mutex);
-            darling_screen_capture_wait(stream, 20);
-            pthread_mutex_lock(&state.mutex);
-        }
-        pthread_mutex_unlock(&state.mutex);
-        darling_screen_capture_close(stream);
+    if (!read) {
+        free(bytes);
+        bytes = NULL;
     }
-    pthread_cond_destroy(&state.cond);
-    pthread_mutex_destroy(&state.mutex);
-    if (state.gotFrame)
-        return state.bytes;
-    free(state.bytes);
-#endif
-    return NULL;
+    return bytes;
 }
 
 static CGRect darlingWindowBoundsFromDescription(NSDictionary *description)
@@ -1019,7 +981,7 @@ static CGSWindow *copyCGSWindowForNumber(CGWindowID number) {
     CGSConnection *connection = _CGSConnectionForID(CGSDefaultConnection);
     if (connection == nil || number == kCGNullWindowID)
         return nil;
-    CGSWindow *found = [[connection windowForId: number] retain];
+    CGSWindow *found = [connection copyWindowForId: number];
     if (found != nil)
         return found;
     NSArray *all = [connection copyAllWindows];
@@ -1097,70 +1059,92 @@ CGImageRef __nullable CGWindowListCreateImage(CGRect screenBounds,
 
 CGError _CGSWindowDrawImage(CGSConnectionID cid, CGSWindowID wid, CGImageRef image, CGPoint origin)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window drawImage: image atPoint: origin];
-    [window release];
     return error;
 }
 
 CGImageRef _CGSWindowCopyContents(CGSConnectionID cid, CGSWindowID wid)
 {
     CGSConnection *connection = _CGSConnectionForID(cid);
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     CGImageRef image = [window copyContentsImage];
-    [window release];
     return image;
 }
 
 CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setStyle: styleFlags];
-    [window release];
     return error;
+}
+
+// Has the window system move the window with the mouse button that is down, as a drag of its title bar does; for a window that
+// draws its own frame. An error where the window system cannot (the window is attached to another one, say).
+CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
+{
+    CGS_SCOPED_POOL;
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    if (connection == nil)
+        return kCGErrorInvalidConnection;
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
+    if (window == nil)
+        return kCGErrorIllegalArgument;
+    return [window beginToplevelMoveByWindowSystem];
+}
+
+bool _CGSWindowTakesMouse(CGSConnectionID cid, CGSWindowID wid, CGPoint point)
+{
+    CGS_SCOPED_POOL;
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
+    return window != nil ? [window takesMouseAtPoint: point] : ![connection windowIgnoresMouse: wid];
 }
 
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setOwnerWindow: owner];
-    [window release];
     return error;
 }
 
 bool _CGSWindowCanAttach(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)
 {
     CGSConnection *connection = _CGSConnectionForID(cid);
-    CGSWindow *window = [connection windowForId: wid], *ownerWindow = [connection windowForId: owner];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
+    CGS_SCOPED_WINDOW ownerWindow = [connection copyWindowForId: owner];
 
     return window != nil && ownerWindow != nil && [window canAttachToOwnerWindow: ownerWindow];
 }
 
 CGError CGSSetWindowLevel(CGSConnectionID cid, CGSWindowID wid, CGWindowLevel level)
 {
+    CGS_SCOPED_POOL;
     CGSConnection *connection = _CGSConnectionForID(cid);
     if (connection == nil)
         return kCGErrorInvalidConnection;
-    CGSWindow *window = [[connection windowForId: wid] retain];
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
     if (window == nil)
         return kCGErrorIllegalArgument;
     CGError error = [window setLevel: level];
-    [window release];
     return error;
 }
 

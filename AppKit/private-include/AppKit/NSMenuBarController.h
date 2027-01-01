@@ -29,6 +29,9 @@
     NSMainMenuView *_barView;
 }
 
+// The name the menu bar and the in-window menu strip give the first menu of the main menu.
++ (NSString *) applicationName;
+
 - (instancetype) initWithMenu: (NSMenu *) menu applicationName: (NSString *) name;
 - (void) setMainMenu: (NSMenu *) menu;
 - (void) setApplicationName: (NSString *) name;

@@ -20,6 +20,7 @@
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CARenderer.h>
+#import <QuartzCore/CAShapeLayer.h>
 
 @class CAArchiveWriter, CAArchiveReader;
 
@@ -45,6 +46,14 @@ CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size
 static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
     return IOSurfaceGetSeed(surface) != seed || _IOSurfaceHasPendingGPUWrite(surface);
 }
+@interface CAShapeLayer (CAShapeLayerAnimation)
+// Gives a presentation copy the model's shape properties.
+- (void) _copyShapeValuesTo: (CAShapeLayer *) copy;
+// The presentation copy that -display draws while a shape property is animated, else nil.
+- (void) _setDrawnValues: (CAShapeLayer *) values;
+- (CGRect) _pathExtent;
+@end
+
 #endif /* __ppc__ */
 
 @interface CALayer (Internal)
@@ -92,10 +101,14 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // layer's own coordinates. A CALayerHost draws the hosted context's frame
 // instead, at that frame's size, where the hosted tree lies.
 - (id) _contentsForRendering: (CGRect *) rect;
+// -contents with a reference for the caller, for code that is not part of a frame. AppKit uses it too.
+- (id) _copyContents;
 // The rectangle, in the layer's own coordinates, that -display fills with content
 // and CARenderer draws it over. The default is the bounds. A shape layer is not
 // clipped to its bounds, so its extent is where its path lies.
 - (CGRect) _contentsExtent;
+// The pixels of the contents for each point: contentsScale, or less when -display had to make fewer for a very large layer
+- (CGFloat) _pixelsPerPoint;
 // Called by CARenderer before -display with the part of the layer, in the layer's own
 // coordinates, that shows in the frame (CGRectNull: not known). A layer whose
 // extent can be huge makes content for that part only. The default ignores it.
@@ -103,16 +116,15 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // YES for a layer whose content is its own state (a path), which a delegate's
 // -displayLayer: must not replace.
 - (BOOL) _drawsOwnContent;
-// What the layer draws in the extent, NULL if that is empty. The caller releases it.
-- (CGImageRef) _newImageOf: (CALayer *) drawn extent: (CGRect) extent;
+// What the layer draws in the extent, NULL if there is no bitmap for it. *scale gets its pixels for
+// each point. The caller releases it.
+- (CGImageRef) _newImageOf: (CALayer *) drawn extent: (CGRect) extent scale: (CGFloat *) scale;
 // Whether the class draws its contents from the value, so that they are made again while it is
 // animated: +needsDisplayForKey: and, for a layer that draws itself, its own properties.
 + (BOOL) _redrawsForAnimationOfKey: (NSString *) key;
 // Called on a presentation copy to take the values the animations of the model give to the
 // properties a subclass declares. The default does nothing.
 - (void) _takeAnimatedValuesOf: (CALayer *) model atTime: (CFTimeInterval) time;
-// The extent of the contents that -display made from a presentation copy.
-- (void) _setAnimatedExtent: (CGRect) extent;
 // Whether self is becoming the presentation copy of the layer that -initWithLayer: got. Only such
 // a copy takes the values of the subclass's properties.
 - (BOOL) _isPresentationCopyOf: (id) layer;
@@ -137,6 +149,15 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 - (void) _decodeAttributes: (CAArchiveReader *) reader;
 @end
 
+// A number that is different after each change to the layer that shows (CALayer.m).
+__attribute__((visibility("hidden")))
+unsigned long CALayerChangeStamp(CALayer *layer);
+
+// Whether the layer can show something new in every frame without being changed: a Metal layer with
+// presents waiting, an asynchronous OpenGL layer (CALayerContext.m).
+__attribute__((visibility("hidden")))
+BOOL CALayerWantsEveryFrame(CALayer *layer);
+
 @interface CALayerContext (Internal)
 // Draws the part of the tree that lies in rect into the framebuffer bound to
 // the current context, one pixel per point, so the framebuffer is rect's size.
@@ -157,7 +178,6 @@ void _CALayerApplyAnimations(CALayer *model, CALayer *presentation, CFTimeInterv
 __attribute__((visibility("hidden"))) CGFloat _CALayerAnimatedNumber(CALayer *layer, NSString *key, CGFloat value, CFTimeInterval time);
 __attribute__((visibility("hidden"))) CGPoint _CALayerAnimatedPoint(CALayer *layer, NSString *key, CGPoint value, CFTimeInterval time);
 __attribute__((visibility("hidden"))) CGColorRef _CALayerAnimatedColor(CALayer *layer, NSString *key, CGColorRef value, CFTimeInterval time);
-__attribute__((visibility("hidden"))) CGPathRef _CALayerAnimatedPath(CALayer *layer, NSString *key, CGPathRef value, CFTimeInterval time);
 __attribute__((visibility("hidden"))) NSArray *_CALayerAnimatedArray(CALayer *layer, NSString *key, NSArray *value, CFTimeInterval time);
 
 // Whether an animation that shows at the given time changes a key for which the class of the
@@ -189,6 +209,10 @@ __attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect,
 // While set, -render draws the tree as it is: it neither lays out the layers nor has them
 // display, so no delegate or layer subclass code runs in the pass.
 - (void) _setCompositesOnly: (BOOL) value;
+// As -nextFrameTime, but an animation that jumps from value to value only counts with its next jump.
+- (CFTimeInterval) _nextStepTime;
+// The time -render draws the layers at: the one the frame began with, or now outside a frame.
+- (CFTimeInterval) _renderTime;
 // The area -render draws the tree into at the given time, in the coordinates
 // of the root layer's superlayer (where its position is), or CGRectNull when
 // it draws nothing: the frames of the visible layers, with their transforms,

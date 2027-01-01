@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
+#import "NSStringDrawer.h"
 #import <Foundation/NSKeyedArchiver.h>
 //#import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSKeyValueBinding.h>
@@ -74,7 +75,32 @@ API_AVAILABLE(macos(11.0))
 
 @end
 
+@interface NSControl (FieldEditor)
+- (NSCell *) _cellOfFieldEditor;
+- (void) _storeTextOfFieldEditor: (NSString *) text;
+@end
+
 @implementation NSControl
+
+- (NSRect) _overhangRectForText: (NSAttributedString *) text inRect: (NSRect) textRect wraps: (BOOL) wraps centered: (BOOL) centered {
+    CGFloat above, below;
+    NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
+    if (![drawer _overhangOfString: text above: &above below: &below])
+        return NSZeroRect;
+
+    NSSize size = [drawer sizeOfAttributedString: text
+                                          inSize: wraps ? NSMakeSize(NSWidth(textRect), 1e7) : NSZeroSize];
+    // A control is flipped. Text that does not fit is clipped (macOS 26.7.3).
+    if (size.height > NSHeight(textRect) + 0.5)
+        return NSZeroRect;
+    CGFloat top = centered ? floor(NSMidY(textRect) - size.height / 2) : NSMinY(textRect);
+    NSRect bounds = [self bounds];
+    CGFloat over = MAX(0, NSMinY(bounds) - (top - above));
+    CGFloat under = MAX(0, top + size.height + below - NSMaxY(bounds));
+    if (over == 0 && under == 0)
+        return NSZeroRect;
+    return NSMakeRect(NSMinX(bounds), NSMinY(bounds) - over, NSWidth(bounds), NSHeight(bounds) + over + under);
+}
 
 // Controls resist growing taller than their content (observed on macOS 10.14.4 and 26.7.3).
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
@@ -789,6 +815,15 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return NS_EXTRA(NSControl, self)->_currentEditor;
 }
 
+// The cell that the text of the field editor belongs to; NSMatrix can select another one meanwhile.
+- (NSCell *) _cellOfFieldEditor {
+    return [self selectedCell];
+}
+
+- (void) _storeTextOfFieldEditor: (NSString *) text {
+    [[self _cellOfFieldEditor] setStringValue: text];
+}
+
 - (void) validateEditing {
     if (NS_EXTRA(NSControl, self)->_currentEditor) {
         NSString *string = [NS_EXTRA(NSControl, self)->_currentEditor string];
@@ -802,7 +837,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
             if ([formatter getObjectValue: &objectValue
                                 forString: string
                          errorDescription: &error] == YES) {
-                [[self selectedCell] setObjectValue: objectValue];
+                [[self _cellOfFieldEditor] setObjectValue: objectValue];
             }
         }
         if (acceptsString) {
@@ -812,12 +847,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
                     NSAttributedString *text = [textview textStorage];
                     NSAttributedString *string = [[[NSAttributedString alloc]
                             initWithAttributedString: text] autorelease];
-                    [[self selectedCell] setAttributedStringValue: string];
+                    [[self _cellOfFieldEditor] setAttributedStringValue: string];
                 } else {
-                    [[self selectedCell] setStringValue: string];
+                    [[self _cellOfFieldEditor] setStringValue: string];
                 }
             } else {
-                [[self selectedCell] setStringValue: string];
+                [[self _cellOfFieldEditor] setStringValue: string];
             }
         }
     }
@@ -838,6 +873,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
         [NS_EXTRA(NSControl, self)->_currentEditor release];
         NS_EXTRA(NSControl, self)->_currentEditor = nil;
+        return YES;
     }
     return NO;
 }
@@ -861,7 +897,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (NSSize) intrinsicContentSize {
-    NSSize size = [[self cell] cellSize];
+    NSCell *cell = [self cell];
+
+    if (cell == nil)
+        return [super intrinsicContentSize];
+
+    NSSize size = [cell cellSize];
     NSEdgeInsets insets = [self alignmentRectInsets];
 
     size.width = MAX(size.width - insets.left - insets.right, 0);
@@ -988,7 +1029,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
         return;
 
     // FIX, Add formatter logic here
-    [[self selectedCell] setStringValue: [[note object] string]];
+    [self _storeTextOfFieldEditor: [[note object] string]];
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSControlTextDidChangeNotification

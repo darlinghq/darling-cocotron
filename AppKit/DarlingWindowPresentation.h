@@ -51,6 +51,9 @@ typedef struct {
     bool isTooltip;
     bool isModal;        // a modal panel or a sheet
     bool ignoresMouse;
+    bool isNonactivatingPanel; // a panel with the style NSWindowStyleMaskNonactivatingPanel
+    bool hidesOnDeactivate;
+    bool parentFloats;   // the parent is a window DarlingWindowFloatsAboveApplications answers yes for
     int level;           // as CGWindowLevelForKey returns it
 } DarlingWindowTraits;
 
@@ -75,6 +78,25 @@ static inline DarlingWindowPresentation DarlingWindowPresentationFor(const Darli
             return DarlingWindowPresentationApplication;
     }
     return DarlingWindowPresentationAuxiliary;
+}
+
+// Whether the window is above the windows of other applications, where its frame is on the screen and not relative to
+// another window. The window levels of macOS are one stack for all applications, but only for these windows is it worth
+// leaving the ordinary windows of the window system (which moves, lists and focuses those) for a layer above them:
+//  - at the main menu level and above, a window without a title bar that is a panel or cannot become the key window; one
+//    that can is a window the user works in (a game that covers the screen);
+//  - at the other levels above the normal one, a panel without a title bar that does not activate its application and
+//    stays when the application is not active: it is there to be used over other applications;
+//  - a window without a title bar attached to one of these.
+// Menus, tool tips and modal windows belong to the window the user works in.
+static inline bool DarlingWindowFloatsAboveApplications(const DarlingWindowTraits *window) {
+    if (window->hasTitlebar || window->isMenu || window->isTooltip || window->isModal)
+        return false;
+    if (window->hasParent)
+        return window->parentFloats;
+    if (window->level >= DarlingWindowLevelMainMenu)
+        return window->isPanel || !window->canBecomeKey;
+    return window->level > DarlingWindowLevelNormal && window->isNonactivatingPanel && !window->hidesOnDeactivate;
 }
 
 #endif

@@ -275,7 +275,9 @@ static NSInteger pointerWindowNumberAtPoint(NSPoint point) {
         NSWindow *window = [NSApp windowWithWindowNumber: [number integerValue]];
 
         if ([window isVisible] && ![window isMiniaturized] && ![window _isHiddenForDeactivation] &&
-            ![window ignoresMouseEvents] && [window alphaValue] > 0 && NSMouseInRect(point, [window frame], NO))
+            [window alphaValue] > 0 && NSMouseInRect(point, [window frame], NO) &&
+            _CGSWindowTakesMouse(CGSMainConnectionID(), (CGSWindowID) [number integerValue],
+                                 CGPointMake(point.x - NSMinX([window frame]), NSMaxY([window frame]) - point.y)))
             return [number integerValue];
     }
     return 0;
@@ -560,7 +562,11 @@ NSEvent *_NSEventCreateFromCGEvent(CGEventRef cgEvent) {
     case kCGEventOtherMouseUp:
     case kCGEventOtherMouseDragged:
     case kCGEventScrollWheel: {
-        NSInteger windowNumber = (NSInteger) CGEventGetIntegerValueField(cgEvent, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent);
+        // QUIRK: field 51, which has no public name, is the number of the window the event is for. Evidence: black-box
+        // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-event-window-location.m
+        NSInteger windowNumber = (NSInteger) CGEventGetIntegerValueField(cgEvent, (CGEventField) 51);
+        if (windowNumber == 0)
+            windowNumber = (NSInteger) CGEventGetIntegerValueField(cgEvent, kCGMouseEventWindowUnderMousePointerThatCanHandleThisEvent);
         if (windowNumber == 0)
             windowNumber = (NSInteger) CGEventGetIntegerValueField(cgEvent, type == kCGEventScrollWheel ? kCGSTouchWindowNumber
                                                                                                         : kCGMouseEventWindowUnderMousePointer);
@@ -578,7 +584,10 @@ NSEvent *_NSEventCreateFromCGEvent(CGEventRef cgEvent) {
         }
         NSWindow *window = windowNumber != 0 ? [NSApp windowWithWindowNumber: windowNumber] : nil;
         NSPoint location = screenLocation(cgEvent);
-        if (window != nil)
+        if (window != nil && CGEventGetIntegerValueField(cgEvent, kCGSEventHasWindowLocation) != 0) {
+            CGPoint point = CGEventGetWindowLocation(cgEvent);
+            location = NSMakePoint(point.x, [window frame].size.height - point.y);
+        } else if (window != nil)
             location = hasWindowLocation ? windowLocation : [window convertScreenToBase: location];
         else
             windowNumber = 0;

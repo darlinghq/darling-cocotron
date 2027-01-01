@@ -1015,6 +1015,13 @@ void CGContextSetShouldAntialiasFonts(CGContextRef context, bool shouldAntialias
     O2ContextSetShouldAntialiasFonts((O2ContextRef)context, shouldAntialiasFonts);
 }
 
+// SPI. The styles are not implemented: whether text is antialiased stays what
+// CGContextSetShouldAntialiasFonts set, whatever the style (0 is the default style, not "off").
+void CGContextSetFontAntialiasingStyle(CGContextRef context, int style) {
+    (void) context;
+    (void) style;
+}
+
 bool CGContextGetShouldAntialiasFonts(CGContextRef context) {
     return O2ContextGetShouldAntialiasFonts((O2ContextRef)context);
 }
@@ -1059,3 +1066,25 @@ void CGContextDrawConicGradient(CGContextRef context, CGGradientRef gradient,
     CGContextDrawShading(context, shading);
     CGShadingRelease(shading);
 }
+
+#if defined(__LP64__) && __has_attribute(swiftcall)
+// The Swift overlay's CGContext.draw(_:in:by:options:), which is closed: its symbol and calling convention, with the
+// method as the CGToneMapping number (0 is the default, 5 is none). PQ and HLG cannot be decoded here, and no tones are
+// mapped, so such images are refused, and extended-range ones where a method asks for more than the clipping they get.
+COREGRAPHICS_EXPORT __attribute__((swiftcall)) bool CGContextSwiftDrawToneMapped(
+        CGImageRef image, CGRect rect, uint32_t method, CFDictionaryRef options,
+        __attribute__((swift_context)) CGContextRef context)
+        __asm__("_$sSo12CGContextRefa12CoreGraphicsE4draw_2in2by7optionsSbSo07CGImageB0a_So6CGRectVSo13CGToneMappingVSo012CFDictionaryB0aSgtF");
+
+__attribute__((swiftcall)) bool CGContextSwiftDrawToneMapped(CGImageRef image, CGRect rect, uint32_t method,
+        CFDictionaryRef options, __attribute__((swift_context)) CGContextRef context) {
+    CGColorSpaceRef space = CGImageGetColorSpace(image);
+    bool maps = method != 0 && method != 5 && CGImageGetContentHeadroom(image) != 1;
+    if (space != NULL && (CGColorSpaceUsesITUR_2100TF(space) || (maps && CGColorSpaceUsesExtendedRange(space)))) {
+        fprintf(stderr, "CoreGraphics: an HDR image that needs tone mapping or PQ or HLG decoding is not drawn\n");
+        return false;
+    }
+    CGContextDrawImage(context, rect, image);
+    return true;
+}
+#endif

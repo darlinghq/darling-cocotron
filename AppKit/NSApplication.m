@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
 #import <AppKit/NSAlert.h>
@@ -43,6 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSScreen.h>
+#import <AppKit/NSSecureTextView.h>
 #import <AppKit/NSSheetContext.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStatusBar_(Private).h>
@@ -66,6 +68,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSAppleEventDescriptor.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+
+// private CGL (OpenGL.framework)
+extern void _CGLBeginUnpacedFlushes(void);
+extern void _CGLEndUnpacedFlushes(void);
 #import <pthread.h>
 #include <notify.h>
 #include <LaunchServices/LaunchServices.h>
@@ -235,6 +241,13 @@ static void _installStandardAppleEventHandler(id application, SEL selector, AEEv
                                                         andEventID: eventID];
 }
 
+static CFRunLoopObserverRef launchRunObserver = NULL;
+static void watchRunBeforeLaunch(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info);
+
+@interface NSWindow (NSMenuStripVisibility)
++ (void) _updateMenuStripsForMenuBarVisibility;
+@end
+
 @implementation NSApplication
 
 NS_EXTRA_DEALLOC(NSApplication)
@@ -366,15 +379,14 @@ static NSInteger cachedLayoutDirection = -1;
 
 // Another process (NSRunningApplication -hide, -unhide, -terminate) asks this application for the
 // command with a libnotify notification named after this process, see _CGSSendProcessCommand().
-// The requests are handled on the main queue, which the application's run loop serves.
-#if !__BLOCKS__
+// The requests are handled by the run loop, not in a block of the main dispatch queue: they run the application's
+// handlers, whose exceptions -run reports, where libdispatch ends the process.
 static NSApplication *processCommandsApplication;
 static SEL processCommandActions[3];
 
 static void processCommandPosted(void *context) {
     [processCommandsApplication performSelector: *(SEL *) context withObject: nil];
 }
-#endif
 
 static void observeProcessCommands(NSApplication *application) {
     const struct {
@@ -389,19 +401,12 @@ static void observeProcessCommands(NSApplication *application) {
     for (size_t i = 0; i < sizeof(commands) / sizeof(commands[0]); i++) {
         char name[96];
         int token;
-        SEL action = commands[i].action;
 
         snprintf(name, sizeof(name), "%s%d", commands[i].prefix, (int) getpid());
         // The token stays registered for the life of the process.
-#if __BLOCKS__
-        notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int ignored) {
-            [application performSelector: action withObject: nil];
-        });
-#else
         processCommandsApplication = application;
-        processCommandActions[i] = action;
+        processCommandActions[i] = commands[i].action;
         _NSObserveNotifyNameOnMainRunLoop(name, processCommandPosted, &processCommandActions[i], &token);
-#endif
     }
 }
 
@@ -533,7 +538,33 @@ static void followMenuBarOwnership(void) {
     }
 }
 
-#if !__BLOCKS__
+#if __BLOCKS__
+// Exceptions caught in a block of the main queue, until the run loop raises them again. Only the main thread uses these.
+static NSMutableArray *caughtExceptions;
+static CFRunLoopSourceRef caughtExceptionSource;
+
+static void raiseCaughtException(void *info) {
+    id exception = [[[caughtExceptions objectAtIndex: 0] retain] autorelease];
+
+    [caughtExceptions removeObjectAtIndex: 0];
+    if ([caughtExceptions count] != 0)
+        CFRunLoopSourceSignal(caughtExceptionSource);
+    @throw exception;
+}
+
+// libdispatch ends the process for an exception that leaves a block; -run reports one that comes from the run loop.
+static void raiseLaterFromRunLoop(id exception) {
+    if (caughtExceptionSource == NULL) {
+        CFRunLoopSourceContext context = {.version = 0, .perform = raiseCaughtException};
+        caughtExceptions = [NSMutableArray new];
+        caughtExceptionSource = CFRunLoopSourceCreate(NULL, 0, &context);
+        CFRunLoopAddSource(CFRunLoopGetMain(), caughtExceptionSource, kCFRunLoopCommonModes);
+    }
+    [caughtExceptions addObject: exception];
+    CFRunLoopSourceSignal(caughtExceptionSource);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+#else
 static void menuBarOwnershipChanged(void *context) {
     followMenuBarOwnership();
 }
@@ -544,9 +575,15 @@ static void observeMenuBarOwnership(void) {
 
     // The token stays registered for the life of the process.
 #if __BLOCKS__
+    // On the main queue, not from a run loop source as the commands: that changes the order to the window system's
+    // events, and so whether the application resigns for a process that is in front for some milliseconds only.
     notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
                              ^(int ignored) {
-                                 followMenuBarOwnership();
+                                 @try {
+                                     followMenuBarOwnership(); // can resign, which runs the application's handlers
+                                 } @catch (id exception) {
+                                     raiseLaterFromRunLoop(exception);
+                                 }
                              });
 #else
     _NSObserveNotifyNameOnMainRunLoop(kCGSFrontProcessNotificationName, menuBarOwnershipChanged, NULL, &token);
@@ -580,18 +617,21 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
+    // sent before this process listens is lost.
+    observeProcessCommands(self);
     NS_EXTRA(NSApplication, self)->_display = [[NSDisplay currentDisplay] retain];
     // An application connects to the window system as it starts, which is also what makes it
     // known as an application to other processes.
     (void) CGSMainConnectionID();
     _CGSSetProcessActivationPolicy((int) [self activationPolicy]);
-    observeProcessCommands(self);
     observeMenuBarOwnership();
     registerApplicationBundle();
 
     _windows = [NSMutableArray new];
     _mainMenu = nil;
     NS_EXTRA(NSApplication, self)->_servicesMenu = nil;
+    NS_EXTRA(NSApplication, self)->_appleMenu = nil;
     NS_EXTRA(NSApplication, self)->_helpMenu = nil;
 
     NS_EXTRA(NSApplication, self)->_dockTile = [[NSDockTile alloc] initWithOwner: self];
@@ -643,6 +683,9 @@ static void registerApplicationBundle(void) {
     _installStandardAppleEventHandler(self, @selector(_handlePrintDocumentsEvent:withReplyEvent:), kCoreEventClass, kAEPrintDocuments);
     _installStandardAppleEventHandler(self, @selector(_handleOpenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEOpenApplication);
     _installStandardAppleEventHandler(self, @selector(_handleReopenApplicationEvent:withReplyEvent:), kCoreEventClass, kAEReopenApplication);
+
+    launchRunObserver = CFRunLoopObserverCreate(NULL, kCFRunLoopEntry | kCFRunLoopExit, true, 0, watchRunBeforeLaunch, NULL);
+    CFRunLoopAddObserver(CFRunLoopGetMain(), launchRunObserver, kCFRunLoopCommonModes);
 
     return NSApp;
 }
@@ -697,12 +740,15 @@ static BOOL initialEventHandled = NO;
 static BOOL launchComplete = NO;
 static BOOL finishLaunchingDeferred = NO;
 static BOOL argumentDocumentsOpened = NO;
+static BOOL reopeningDelayed = NO;
+static BOOL untitledFilePending = NO;
 
 // QUIRK: launching is also done once the program's own handler of the initial event returned; the event does not reach
 // the handlers below then, and nothing is opened for it. Not documented. Evidence: black-box observation on macOS
 // 26.7.3 (tier 2) with handlers for open-application, reopen, documents and a URL.
 // Test: tests/appkit-launch-own-event-handlers.m
-// While -finishLaunching waits, this pre-dispatch handler takes note of the event and passes it on.
+// Until launching has finished, this pre-dispatch handler takes note of the event and passes it on. It is
+// installed only while the main run loop runs and while -finishLaunching waits.
 static AEEventID dispatchedInitialEvent = 0;
 static AEEventHandlerUPP programPreDispatchHandler = NULL;
 
@@ -711,6 +757,11 @@ static OSErr noteInitialEvent(const AppleEvent *event, AppleEvent *reply, SRefCo
     AEEventID eventID = 0;
     DescType type;
     Size size;
+    static BOOL passingOn = NO;
+
+    // A handler that the program installed over this one and that calls the one it replaced comes back here.
+    if (passingOn)
+        return errAEEventNotHandled;
 
     AEGetAttributePtr(event, keyEventClassAttr, typeType, &type, &eventClass, sizeof(eventClass), &size);
     AEGetAttributePtr(event, keyEventIDAttr, typeType, &type, &eventID, sizeof(eventID), &size);
@@ -720,8 +771,48 @@ static OSErr noteInitialEvent(const AppleEvent *event, AppleEvent *reply, SRefCo
           (eventID == kAEOpenApplication || eventID == kAEReopenApplication ||
            eventID == kAEOpenDocuments || eventID == kAEPrintDocuments))))
         dispatchedInitialEvent = eventID;
-    return programPreDispatchHandler != NULL ? programPreDispatchHandler(event, reply, refcon)
-                                             : errAEEventNotHandled;
+    if (programPreDispatchHandler == NULL)
+        return errAEEventNotHandled;
+    passingOn = YES;
+    OSErr result = programPreDispatchHandler(event, reply, refcon);
+    passingOn = NO;
+    return result;
+}
+
+static void startNotingInitialEvent(void) {
+    AEEventHandlerUPP current = NULL;
+
+    AEGetSpecialHandler(keyPreDispatch, &current, false);
+    if (current != noteInitialEvent) {
+        programPreDispatchHandler = current;
+        AEInstallSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+    }
+}
+
+// A handler that the program installed meanwhile stays.
+static void stopNotingInitialEvent(void) {
+    AEEventHandlerUPP current = NULL;
+
+    AEGetSpecialHandler(keyPreDispatch, &current, false);
+    if (current == noteInitialEvent) {
+        AERemoveSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+        if (programPreDispatchHandler != NULL)
+            AEInstallSpecialHandler(keyPreDispatch, programPreDispatchHandler, false);
+    }
+}
+
+// A program may take the event it was launched with before -finishLaunching, in an event loop of its own and
+// with handlers of its own. The runs of the main run loop are therefore watched from the start, so that
+// -finishLaunching does not wait for an event that has been handled already.
+static void watchRunBeforeLaunch(CFRunLoopObserverRef observer, CFRunLoopActivity activity, void *info) {
+    static int depth = 0;
+
+    if (activity == kCFRunLoopEntry) {
+        depth++;
+        startNotingInitialEvent();
+    } else if (depth > 0 && --depth == 0) {
+        stopNotingInitialEvent();
+    }
 }
 
 // Documents and URLs that arrive during launch after the initial event; opened when launching is done.
@@ -1001,6 +1092,20 @@ static NSCursor *cursorRectCursor = nil;
 
     [next release];
     [previous release];
+    [self _updateSecureEventInput];
+}
+
+// Secure event input is on while a secure text field has the keyboard (Apple's Technical Note TN2150).
+- (void) _updateSecureEventInput {
+    static BOOL focused;
+    // A panel can have the keyboard while the application is not active.
+    BOOL keyboard = [self isActive] || [_keyWindow _isActive];
+    BOOL now = keyboard && [[_keyWindow _currentFirstResponder] isKindOfClass: [NSSecureTextView class]];
+
+    if (now != focused) {
+        focused = now;
+        _CGSSetSecureTextFieldFocused(now);
+    }
 }
 
 // The icon of the main bundle, named by CFBundleIconFile (the name may leave out the .icns extension).
@@ -1163,6 +1268,7 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
             postNotificationName: NSApplicationWillBecomeActiveNotification
                           object: self];
     NS_EXTRA(NSApplication, self)->_isActive = YES;
+    [self _updateSecureEventInput];
     [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationDidBecomeActiveNotification
@@ -1973,6 +2079,13 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
 
+    if (launchRunObserver != NULL) {
+        CFRunLoopObserverInvalidate(launchRunObserver);
+        CFRelease(launchRunObserver);
+        launchRunObserver = NULL;
+        stopNotingInitialEvent();
+    }
+
     NS_DURING [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationWillFinishLaunchingNotification
                           object: self];
@@ -2014,20 +2127,16 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
             NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: INITIAL_EVENT_TIMEOUT];
 
             waitingForInitialEvent = !(noServer != NULL && atoi(noServer) != 0);
-            AEGetSpecialHandler(keyPreDispatch, &programPreDispatchHandler, false);
-            AEInstallSpecialHandler(keyPreDispatch, noteInitialEvent, false);
+            startNotingInitialEvent();
             while (waitingForInitialEvent && !initialEventHandled && dispatchedInitialEvent == 0 &&
-                   [deadline timeIntervalSinceNow] > 0)
-                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
-            waitingForInitialEvent = NO;
-            // The program may have installed another one meanwhile, which stays
-            AEEventHandlerUPP current = NULL;
-            AEGetSpecialHandler(keyPreDispatch, &current, false);
-            if (current == noteInitialEvent) {
-                AERemoveSpecialHandler(keyPreDispatch, noteInitialEvent, false);
-                if (programPreDispatchHandler != NULL)
-                    AEInstallSpecialHandler(keyPreDispatch, programPreDispatchHandler, false);
+                   [deadline timeIntervalSinceNow] > 0) {
+                // The first events of the windows arrive here, and timers fire.
+                NS_DURING CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, true);
+                NS_HANDLER [self reportException: localException];
+                NS_ENDHANDLER
             }
+            waitingForInitialEvent = NO;
+            stopNotingInitialEvent();
             if (!initialEventHandled && dispatchedInitialEvent != 0) {
                 initialEventHandled = YES;
                 [self _finishLaunchingIsDefault: dispatchedInitialEvent == kAEOpenApplication];
@@ -2039,6 +2148,7 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
         finishLaunchingDeferred = NO;
         [self _finishLaunchingIsDefault: NO];
     }
+    _NSAccessibilityStartServer();
 
     [pool release];
 }
@@ -2046,6 +2156,11 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 // Opens a new untitled document the way a launch without documents does, if the delegate or the
 // document controller wants one.
 - (void) _openUntitledFileIfNeeded {
+    if (reopeningDelayed) {
+        untitledFilePending = YES;
+        return;
+    }
+
     BOOL needsUntitled = YES;
     NSDocumentController *controller = nil;
     if ([self _declaresDocumentClass])
@@ -2072,6 +2187,21 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
         [controller _updateRecentDocumentsMenu];
         [controller newDocument: self];
     }
+}
+
+// Private, Mail sends both: its first window waits until it has its accounts.
+// GUESS: only the untitled file waits. The restored windows do not.
+- (void) _delayReopening {
+    reopeningDelayed = YES;
+}
+
+- (void) _continueReopening {
+    BOOL pending = untitledFilePending;
+
+    reopeningDelayed = NO;
+    untitledFilePending = NO;
+    if (pending)
+        [self _openUntitledFileIfNeeded];
 }
 
 // Handles the launch's initial event and completes launching: the application is told it
@@ -2315,36 +2445,49 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     [self finishLaunching];
     [pool release];
 
-    int scrollBurst = 0;
+    const NSTimeInterval updateInterval = 1.0 / 60;
+    NSTimeInterval lastUpdate = 0;
+    BOOL updatePending = NO;
 
     do {
         pool = [NSAutoreleasePool new];
         NSEvent *event;
 
+        // The windows are brought up to date after events, but at most once per frame of the display, however fast
+        // the events arrive (black-box, macOS 26.7.3: with 1000 events a second there are 60 update notifications a
+        // second). An update that is due later waits for that time, or for the first event after it.
+        NSDate *until = [NSDate distantFuture];
+        if (updatePending)
+            until = [NSDate dateWithTimeIntervalSinceNow: lastUpdate + updateInterval - [[NSProcessInfo processInfo] systemUptime]];
+
         event = [self nextEventMatchingMask: NSAnyEventMask
-                                  untilDate: [NSDate distantFuture]
+                                  untilDate: until
                                      inMode: NSDefaultRunLoopMode
                                     dequeue: YES];
 
-        NS_DURING [self sendEvent: event];
+        if (event != nil) {
+            NS_DURING [self sendEvent: event];
 
+            NS_HANDLER [self reportException: localException];
+            NS_ENDHANDLER
+
+            updatePending = YES;
+        }
+
+        BOOL update = updatePending && [[NSProcessInfo processInfo] systemUptime] - lastUpdate >= updateInterval;
+        if (update) {
+            lastUpdate = [[NSProcessInfo processInfo] systemUptime];
+            updatePending = NO;
+        }
+        // Observers of the updates and window delegates run here: what they raise is reported like what an event's
+        // handler raises.
+        NS_DURING
+        if (update)
+            [self updateWindows];
+        [self _checkForReleasedWindows];
+        [self _checkForTerminate];
         NS_HANDLER [self reportException: localException];
         NS_ENDHANDLER
-
-        // Coalesce window toolbar/update work across queued scroll-wheel bursts.
-        NSEvent *nextQueued = ([event type] == NSScrollWheel && scrollBurst < 16)
-            ? _NSEventQueueNextEvent(NSAnyEventMask, [NSDate distantPast],
-                                     NSDefaultRunLoopMode, NO)
-            : nil;
-        if (nextQueued != nil && [nextQueued type] == NSScrollWheel) {
-            scrollBurst++;
-        } else {
-            scrollBurst = 0;
-            // The windows are brought up to date after each event
-            [self updateWindows];
-        }
-                [self _checkForReleasedWindows];
-        [self _checkForTerminate];
 
         [pool release];
     } while (_running);
@@ -2487,6 +2630,16 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
     pthread_mutex_unlock(NS_EXTRA(NSApplication, self)->_lock);
 
     return [result autorelease];
+}
+
+// Private on macOS. WebKit calls it before it sends on a key event that the
+// page left unhandled, so that -currentEvent is that event.
+- (void) _setCurrentEvent: (NSEvent *) event {
+    pthread_mutex_lock(NS_EXTRA(NSApplication, self)->_lock);
+    [event retain];
+    [_currentEvent release];
+    _currentEvent = event;
+    pthread_mutex_unlock(NS_EXTRA(NSApplication, self)->_lock);
 }
 
 - (void) discardEventsMatchingMask: (NSUInteger) mask
@@ -2800,12 +2953,21 @@ static BOOL responderChainContains(id start, id obj) {
 
 // The windows are updated between the two notifications; only the windows on screen are updated (and their
 // toolbars validated), as documented. Test: tests/appkit-toolbar-closed-window-validation.m
+// The thread is marked for CGL while the windows are updated, which then does not hold it back for a flush made by an
+// observer of the application's or a window's update notifications (see _CGLBeginUnpacedFlushes).
 - (void) updateWindows {
+    _CGLBeginUnpacedFlushes();
+    NS_DURING
     [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationWillUpdateNotification object: self];
     for (NSWindow *window in [[_windows copy] autorelease])
         if ([window isVisible])
             [window update];
     [[NSNotificationCenter defaultCenter] postNotificationName: NSApplicationDidUpdateNotification object: self];
+    NS_HANDLER
+    _CGLEndUnpacedFlushes();
+    [localException raise];
+    NS_ENDHANDLER
+    _CGLEndUnpacedFlushes();
 }
 
 - (void) _updateWindowsIfNeededInMode: (NSRunLoopMode) mode {
@@ -3347,8 +3509,12 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 
 // This is a method removed from official headers in 10.4,
 // but it still exists and is widely used.
+// The application menu is the first menu of the main menu; a menu given here is only kept. Setting it leaves the main
+// menu as it is (black-box, macOS 26.7.3).
 - (void) setAppleMenu: (NSMenu *) menu {
-    NSUnimplementedMethod();
+    [menu retain];
+    [NS_EXTRA(NSApplication, self)->_appleMenu release];
+    NS_EXTRA(NSApplication, self)->_appleMenu = menu;
 }
 
 - (NSMenu *) servicesMenu {
@@ -3566,6 +3732,7 @@ static NSTimeInterval lastActivationTime;
     }
     if (!NS_EXTRA(NSApplication, self)->_isActive) {
         NS_EXTRA(NSApplication, self)->_isActive = YES;
+        [self _updateSecureEventInput];
         [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSApplicationDidBecomeActiveNotification
@@ -3655,6 +3822,7 @@ static NSTimeInterval lastActivationTime;
             postNotificationName: NSApplicationWillResignActiveNotification
                           object: self];
     NS_EXTRA(NSApplication, self)->_isActive = NO;
+    [self _updateSecureEventInput];
     [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
 
     // Exposed menus are running tight event tracking loops and would remain
@@ -3674,6 +3842,15 @@ static NSTimeInterval lastActivationTime;
                                                    data1: 0
                                                    data2: 0];
     [self postEvent: appKitEvent atStart: YES];
+
+    // The focus left a nonactivating panel while the application was still active, so the panel stayed key then (see
+    // -[NSWindow platformWindowDeactivated:checkForAppDeactivation:]). The keyboard is with another application now.
+    NSWindow *key = [self _windowWithKeyStatus];
+    if ([key _isNonactivatingPanel]) {
+        [self _setKeyWindow: nil];
+        [key resignKeyWindow];
+        [key _updatePlatformPresentation];
+    }
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationDidResignActiveNotification
@@ -3744,7 +3921,8 @@ static NSTimeInterval lastActivationTime;
 }
 
 - (NSApplicationPresentationOptions) presentationOptions {
-    return NS_EXTRA(NSApplication, self)->_presentationOptions;
+    // Kept in CoreGraphics, where HIToolbox's SetSystemUIMode() and HideMenuBar() change the same state
+    return _CGSPresentationOptions();
 }
 
 - (void) setPresentationOptions: (NSApplicationPresentationOptions) options {
@@ -3775,8 +3953,8 @@ static NSTimeInterval lastActivationTime;
          options & NSApplicationPresentationDisableMenuBarTransparency ||
          options & NSApplicationPresentationDisableProcessSwitching ||
          options & NSApplicationPresentationDisableSessionTermination) &&
-        ((options & NSApplicationPresentationHideDock) == 0 ||
-         (options & NSApplicationPresentationAutoHideDock) == 0)) {
+        (options & (NSApplicationPresentationHideDock |
+                    NSApplicationPresentationAutoHideDock)) == 0) {
         [NSException
                  raise: NSInvalidArgumentException
                 format: @"One of NSApplicationPresentationDisableForceQuit, "
@@ -3802,7 +3980,8 @@ static NSTimeInterval lastActivationTime;
     }
 #endif
 
-    NS_EXTRA(NSApplication, self)->_presentationOptions = options;
+    _CGSSetPresentationOptions(options);
+    [NSWindow _updateMenuStripsForMenuBarVisibility];
 }
 
 @end

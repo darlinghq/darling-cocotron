@@ -268,6 +268,7 @@ static bool takeEcho(CGEventRef event)
 {
 	if (!g_echo.active || echoClass(CGEventGetType(event)) != echoClass(g_echo.type))
 		return false;
+	_CGEventTapForgetSeen(event);
 	if (g_echo.posted == NULL || g_echo.delivered)
 		return true;
 	g_echo.delivered = true;
@@ -319,6 +320,11 @@ void _CGSEventStreamPost(CGEventRef event)
 void _CGSEventStreamSyncKeys(const uint8_t bitmap[32])
 {
 	_CGEventStateSyncWindowSystemKeys(bitmap);
+}
+
+void _CGSEventStreamReleaseButtons(void)
+{
+	_CGEventStateReleaseWindowSystemButtons();
 }
 
 void _CGSEventSetClientData(CGEventRef event, CFTypeRef data)

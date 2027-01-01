@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMutableAttributedString.h>
 #import <AppKit/NSMutableParagraphStyle.h>
 #import <AppKit/NSTextAttachment.h>
+#import <AppKit/UIFont.h>
 #import <CoreText/CoreText.h>
 #include "darling-ustring.h"
 
@@ -64,7 +65,10 @@ static BOOL isColorFont(NSFont *font) {
     if (covering == NULL)
         return nil;
     NSString *name = (NSString *) CTFontCopyPostScriptName(covering);
-    NSFont *substitute = name != nil ? [NSFont fontWithName: name size: [font pointSize]] : nil;
+    // UIKit reads the attribute back as a UIFont. On macOS 27 a UIFont is substituted by a UIFont, too.
+    // Test: tests/appkit-fix-font-uifont.m
+    Class fonts = [font isKindOfClass: [UIFont class]] ? [UIFont class] : [NSFont class];
+    NSFont *substitute = name != nil ? [fonts fontWithName: name size: [font pointSize]] : nil;
     [name release];
     CFRelease(covering);
     return substitute;

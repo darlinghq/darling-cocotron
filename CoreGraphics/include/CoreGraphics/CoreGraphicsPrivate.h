@@ -139,9 +139,15 @@ enum {
 	kCGSWindowStyleUnmanaged = 1 << 8,    // the window system neither places nor decorates it
 };
 extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags);
+// Whether the window, of any process, takes a press of the mouse at the point, from the upper left corner of the window's
+// frame. Otherwise the press goes to what is below it.
+extern bool _CGSWindowTakesMouse(CGSConnectionID cid, CGSWindowID wid, CGPoint point);
 // Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
 // ordered in, or at once for a window that is shown and can be attached to the new owner.
 extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
+// Asks the window system to move the window with the pointer button that is down (the drag of a title bar the window draws
+// itself). Fails where the window system has no such move.
+extern CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid);
 // Whether the window would be attached to the other one if that one were shown and owned it (see -[CGSWindow canAttachToOwnerWindow:])
 extern bool _CGSWindowCanAttach(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
 
@@ -364,12 +370,18 @@ extern CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display);
 // activated; otherwise all of its windows are raised, keeping their stacking order.
 // A process this system has no direct way to activate (Wayland offers none) is asked
 // through a per-process Darwin notification that the process' own windowing backend
-// answers; so success only means the request was made. Returns kCGErrorIllegalArgument
+// answers; so success only means the request was made. A Wayland compositor grants it when the
+// caller has the input focus, which then hands its permission to the process (it waits for the
+// compositor for up to 100 ms), and as a rule refuses it otherwise. Returns kCGErrorIllegalArgument
 // for a pid that is not positive, kCGErrorSuccess otherwise, and
 // kCGErrorCannotComplete when no request could be made, which includes a process (other than the
 // caller) that never connected to the window system, see _CGSProcessHasConnection().
 #define kCGSActivateProcessFrontWindowOnly 1
 CGError _CGSActivateProcess(pid_t pid, uint32_t options);
+// For a process that was made to come to the front in another way than _CGSActivateProcess(), by a message of its own: hands
+// it the input focus, where only the process that has the focus can give it away (Wayland). Does nothing on other window
+// systems, or when this process does not have the focus.
+void _CGSGiveFocusToProcess(pid_t pid);
 // Whether the process with this pid is a live process that has connected to the window system,
 // as every process does that creates a connection (CGSNewConnection, CGSMainConnectionID; AppKit
 // does so when NSApplication is created). Processes that never did, such as command line tools
@@ -400,6 +412,13 @@ CGError _CGSResignFrontProcess(pid_t pid);
 // 0 regular, 1 accessory, 2 prohibited) for the other processes; AppKit calls it when the application
 // object is made and when the policy changes.
 void _CGSSetProcessActivationPolicy(int policy);
+// Asks for the keyboard focus for a window of the calling process that is not a toplevel window of the UI layer and that
+// the program selected (a Carbon window). Nothing is asked for an accessory or background program, for a floating window
+// or one that takes no focus, or by a program that is not the active one; a window system may still refuse.
+// kCGErrorIllegalArgument for a window the connection does not have.
+CGError _CGSRequestWindowKeyboardFocus(uint32_t connection, uint32_t window);
+// Whether the calling program is one that takes the keyboard focus: not an accessory or background one.
+bool _CGSProgramTakesFocus(void);
 // The policy the process with this pid published. kCGErrorNoneAvailable for a process that is gone
 // or never published one (a program that is not an application of the window system),
 // kCGErrorIllegalArgument for a pid that is not positive or a NULL policy.
@@ -435,6 +454,16 @@ int CPSGetCurrentProcess(CPSProcessSerNum* psn);
 // Makes the calling process a regular application of the window system (it publishes that activation
 // policy). kCGErrorCannotComplete for another process, whose policy only it can publish.
 int CPSEnableForegroundOperation(CPSProcessSerNum* psn, uint32_t flags1, uint32_t flags2, uint32_t flags3, uint32_t flags4);
+
+// Secure event input (CGSecureEventInput.m). The calls count: it is on until as many _CGSDisableSecureEventInput() as
+// _CGSEnableSecureEventInput() were made, or while a secure text field of the process has the keyboard. The question is
+// about all processes of the user, and the answer is yes if it cannot be told. kCGErrorCannotComplete when the others
+// will not see it.
+extern CGError _CGSEnableSecureEventInput(void);
+extern CGError _CGSDisableSecureEventInput(void);
+extern void _CGSSetSecureTextFieldFocused(bool focused);
+extern bool _CGSIsSecureEventInputEnabled(void);
+
 // _CGSRequestFrontApplication() for the process: its errors, kCGErrorNoneAvailable for a serial
 // number that names no live process.
 int CPSSetFrontProcess(CPSProcessSerNum* psn);
@@ -548,6 +577,10 @@ bool _CGSWindowSurfaceForNativeWindow(void* nativeWindow, CGSConnectionID* connI
 #define _kCGSDisplayOverlayWindowCreated CFSTR("_CGSDisplayOverlayWindowCreated")
 CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
                                        CGSWindowID* winId, void** drawable);
+// The same with a window style set before the window is shown: with kCGSWindowStyleNoFocus showing it leaves the
+// keyboard focus where it is while the process has a window of its own on the screen that could have it.
+CGError _CGSCreateDisplayOverlayWindowWithStyle(CGSConnectionID connId, CGRect bounds,
+                                                uint32_t styleFlags, CGSWindowID* winId, void** drawable);
 
 // Private context functions (see CGContext.m). The composite operation is the
 // context's blend mode under a different numbering.
@@ -618,6 +651,17 @@ COREGRAPHICS_EXPORT void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID di
 // screen's size. kCGErrorIllegalArgument without a screen window on the display, kCGErrorRangeCheck for a scale out of range or
 // one at which the screen is larger than the display.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
+// The same with a scale of its own in each direction, for a screen whose pixels were not square: each pixel is a rectangle of
+// across by down pixels of the window.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t across, uint32_t down);
+// The layer above makes the rows that the screen window shows, for a screen whose hardware showed its memory in another way than
+// through one palette (a palette or a pixel size of its own for each line). The converter gets the row y of the block, as it was when
+// it was compared, and fills in count pixels (in memory blue, green, red and an alpha of 0xFF), which is the width of the screen times
+// its scale across. It is called on the thread of the main run loop, for each row that changed, and must not call back into this
+// framework. A change of what it looks at besides the row (its palettes) needs this call again, with the same converter: the screen is
+// then shown again as a whole. NULL removes it. kCGErrorNoneAvailable for a program without a live block.
+typedef void (*CGSFramebufferRowConverter)(void *info, const void *row, uint32_t y, uint32_t *pixels, uint32_t count);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferRowConverter(CGDirectDisplayID display, CGSFramebufferRowConverter converter, void *info);
 
 // Gives this process a display of its own size, as a screen smaller than the real one: the active displays are that display alone,
 // of `size` points at (0, 0) of the global space, with one mode of that size, a framebuffer block (CGDisplayBaseAddress, whatever SDK
@@ -667,11 +711,15 @@ extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
 extern void _CGSEventStreamEndEcho(void);
 // Whether the string of a keyboard event was set by a client, not derived from its key code.
 extern bool _CGSEventHasSetString(CGEventRef event);
+// Whether the event was given its location, which else is that of the pointer when it was first asked for.
+extern bool _CGSEventHasGivenLocation(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the
 // hardware and combined key states. Keys that were posted with CGEventPost() are left alone.
 extern void _CGSEventStreamSyncKeys(const uint8_t bitmap[32]);
+// The buttons that such events reported as pressed go up in those states: their release will not be heard of.
+extern void _CGSEventStreamReleaseButtons(void);
 // The oldest event, which the caller releases, or NULL once the stream is empty. A reader that was
 // woken has to call this until it returns NULL: the source is signalled again only after that.
 extern CGEventRef _CGSEventStreamCopyNextEvent(void);
@@ -759,7 +807,19 @@ enum {
 	// tablet events. These common fields say which window the tablet tool is over, for both kinds.
 	kCGSTabletWindowNumber = 208,
 	kCGSTabletWindowNumberThatCanHandleThisEvent = 209,
+	// What CGEventSetWindowLocation() set: the bits of the two doubles, and not 0 in the third while they count.
+	kCGSEventWindowLocationX = 210,
+	kCGSEventWindowLocationY = 211,
+	kCGSEventHasWindowLocation = 212,
 };
+
+// Where the event is in its window, in points from the window's top left corner, y down. An event that names a window
+// has that locationInWindow, whatever its global location is. CGEventSetLocation() drops it. The getter gives (0, 0) when
+// nothing was set and (-1, -1) after it was dropped.
+// Private, declared in no public header. QUIRK: observed on macOS 26.7.3 (tier 2, black box: the values read back, and the
+// NSEvent made of the CGEvent). Test: tests/appkit-event-window-location.m
+extern void CGEventSetWindowLocation(CGEventRef event, CGPoint location);
+extern CGPoint CGEventGetWindowLocation(CGEventRef event);
 
 // Tablet tools, for the window system backends: they describe what their window system says about a
 // tool, and CoreGraphics makes the tablet CGEvent (kCGEventTabletPointer or kCGEventTabletProximity)

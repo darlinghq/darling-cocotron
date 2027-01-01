@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Encoder_PNG.h>
 #import <Onyx2D/O2EncoderPixels.h>
+#import <Onyx2D/O2ImageMetadata.h>
 
 #if !defined(__APPLE__) || defined(DARLING)
 #import <Onyx2D/O2Defines_libpng.h>
@@ -44,41 +45,23 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
 {
     size_t width = O2ImageGetWidth(image);
     size_t height = O2ImageGetHeight(image);
-    bool hasAlpha = false;
-
-    // PNG stores straight alpha in R, G, B (, A) byte order; the helper
-    // converts from whatever layout the image has.
-    uint8_t *rgba = O2ImageCreateStraightRGBA8(image, &hasAlpha);
-    if (rgba == NULL) {
+    O2EncoderSamples samples;
+    if (width > PNG_UINT_31_MAX || height > PNG_UINT_31_MAX ||
+        !O2ImageCopyEncoderSamples(image, 16, false, &samples)) {
         self->_failed = true;
         return;
     }
+    int color = samples.colors == 1 ? PNG_COLOR_TYPE_GRAY : PNG_COLOR_TYPE_RGB;
+    if (samples.hasAlpha)
+        color |= PNG_COLOR_MASK_ALPHA;
 
-    size_t channels = hasAlpha ? 4 : 3;
-    uint8_t *packed = NULL;
-    png_bytep *row_pointers = calloc(sizeof(void *), height);
-    if (!hasAlpha) {
-        packed = NSZoneMalloc(NULL, width * height * channels);
-        if (packed == NULL) {
-            self->_failed = true;
-            free(row_pointers);
-            NSZoneFree(NULL, rgba);
-            return;
-        }
-        for (size_t i = 0; i < width * height; i++) {
-            packed[i * 3 + 0] = rgba[i * 4 + 0];
-            packed[i * 3 + 1] = rgba[i * 4 + 1];
-            packed[i * 3 + 2] = rgba[i * 4 + 2];
-        }
-    }
-    const uint8_t *bytes = hasAlpha ? rgba : packed;
     png_structp png_ptr = NULL;
     png_infop info_ptr = NULL;
+    png_bytep *row_pointers = calloc(height, sizeof(*row_pointers));
     if (row_pointers == NULL)
         goto fail;
-    for (size_t i = 0; i < height; ++i) {
-        row_pointers[i] = (uint8_t *) (bytes + i * width * channels);
-    }
+    for (size_t y = 0; y < height; y++)
+        row_pointers[y] = samples.bytes + y * samples.rowBytes;
 
     png_ptr = png_create_write_struct(PNG_LIBPNG_VER_STRING, NULL, NULL, NULL);
     if (png_ptr == NULL)
@@ -102,11 +85,16 @@ void O2PNGEncoderWriteImage(O2PNGEncoderRef self, O2ImageRef image,
             3); // range is 0 (NONE) to 9 (BEST) - 3 is a reasonable compromise
 
     png_set_write_fn(png_ptr, self, ELFCALLS_STRIP(o2png_write_data), NULL);
-    png_set_IHDR(png_ptr, info_ptr, width, height, 8,
-                 hasAlpha ? PNG_COLOR_TYPE_RGB_ALPHA : PNG_COLOR_TYPE_RGB,
+    png_set_IHDR(png_ptr, info_ptr, width, height, samples.depth, color,
                  PNG_INTERLACE_NONE, PNG_COMPRESSION_TYPE_BASE,
                  PNG_FILTER_TYPE_BASE);
-    png_write_info(png_ptr, info_ptr);
+    if (samples.colors == 1) {
+        CFStringRef name = O2ColorSpaceGetName(O2ImageGetColorSpace(image));
+        if (name != NULL && CFEqual(name, kO2ColorSpaceLinearGray))
+            png_set_gAMA_fixed(png_ptr, info_ptr, 100000);
+    }
+    // png_write_info and the metadata of the properties
+    O2PNGWriteInfo(png_ptr, info_ptr, props, width, height);
     png_write_image(png_ptr, row_pointers);
     png_write_end(png_ptr, NULL);
     goto out;
@@ -116,8 +104,7 @@ fail:
 out:
     png_destroy_write_struct(&png_ptr, &info_ptr);
     free(row_pointers);
-    NSZoneFree(NULL, packed);
-    NSZoneFree(NULL, rgba);
+    NSZoneFree(NULL, samples.bytes);
 }
 #else
 /* stbiw-0.92 - public domain - http://nothings.org/stb/stb_image_write.h

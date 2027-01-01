@@ -9,58 +9,120 @@ To view a copy of the CC-BY-SA licence, visit
 http://creativecommons.org/licenses/by-sa/3.0/
 
 Files (the icon name is the file name without ".svg"):
+  airplane-mode-symbolic.svg
+  alarm-symbolic.svg
+  application-x-addon-symbolic.svg
   audio-headphones-symbolic.svg
+  audio-input-microphone-symbolic.svg
+  audio-volume-high-symbolic.svg
+  audio-volume-low-symbolic.svg
+  audio-volume-medium-symbolic.svg
+  audio-volume-muted-symbolic.svg
+  auth-face-symbolic.svg
+  auth-fingerprint-symbolic.svg
   avatar-default-symbolic.svg
+  battery-level-100-symbolic.svg
+  battery-level-30-symbolic.svg
+  battery-level-50-symbolic.svg
+  battery-level-80-symbolic.svg
   bookmark-new-symbolic.svg
+  call-incoming-symbolic.svg
+  call-outgoing-symbolic.svg
+  call-start-symbolic.svg
+  call-stop-symbolic.svg
   camera-photo-symbolic.svg
+  camera-video-symbolic.svg
   changes-allow-symbolic.svg
   chat-message-new-symbolic.svg
   checkbox-checked-symbolic.svg
+  computer-apple-ipad-symbolic.svg
+  computer-symbolic.svg
+  contact-new-symbolic.svg
   dialog-error-symbolic.svg
   dialog-information-symbolic.svg
+  dialog-password-symbolic.svg
   dialog-warning-symbolic.svg
+  display-brightness-symbolic.svg
   document-edit-symbolic.svg
   document-new-symbolic.svg
   document-print-symbolic.svg
   document-send-symbolic.svg
   edit-clear-symbolic.svg
   edit-copy-symbolic.svg
+  edit-cut-symbolic.svg
   edit-paste-symbolic.svg
+  edit-redo-symbolic.svg
   edit-undo-symbolic.svg
+  emblem-system-symbolic.svg
   emoji-flags-symbolic.svg
+  emoji-food-symbolic.svg
+  emote-love-symbolic.svg
+  face-smile-symbolic.svg
   find-location-symbolic.svg
   focus-windows-symbolic.svg
   folder-download-symbolic.svg
   folder-new-symbolic.svg
+  format-indent-less-symbolic.svg
+  format-indent-more-symbolic.svg
+  format-justify-center-symbolic.svg
   format-justify-left-symbolic.svg
+  format-justify-right-symbolic.svg
   format-text-bold-symbolic.svg
   format-text-italic-symbolic.svg
   format-text-rich-symbolic.svg
+  format-text-strikethrough-symbolic.svg
   format-text-underline-symbolic.svg
   go-down-symbolic.svg
   go-home-symbolic.svg
+  go-last-symbolic.svg
   go-next-symbolic.svg
   go-previous-symbolic.svg
+  go-top-symbolic.svg
   go-up-symbolic.svg
   image-x-generic-symbolic.svg
+  help-about-symbolic.svg
+  input-gaming-symbolic.svg
+  input-keyboard-symbolic.svg
   insert-link-symbolic.svg
   list-add-symbolic.svg
   list-remove-symbolic.svg
   mail-attachment-symbolic.svg
+  mail-forward-symbolic.svg
   mail-read-symbolic.svg
+  mail-reply-sender-symbolic.svg
   mail-unread-symbolic.svg
+  mark-location-symbolic.svg
   media-playback-pause-symbolic.svg
   media-playback-start-symbolic.svg
   media-playback-stop-symbolic.svg
+  media-playlist-repeat-song-symbolic.svg
+  media-playlist-repeat-symbolic.svg
+  media-playlist-shuffle-symbolic.svg
   media-record-symbolic.svg
+  media-seek-backward-symbolic.svg
+  media-seek-forward-symbolic.svg
+  media-skip-backward-symbolic.svg
+  media-skip-forward-symbolic.svg
+  microphone-disabled-symbolic.svg
+  network-wireless-disabled-symbolic.svg
   network-wireless-signal-excellent-symbolic.svg
   network-workgroup-symbolic.svg
+  non-starred-symbolic.svg
+  notifications-disabled-symbolic.svg
   object-rotate-left-symbolic.svg
   object-rotate-right-symbolic.svg
+  object-select-symbolic.svg
   package-x-generic-symbolic.svg
+  phone-apple-iphone-symbolic.svg
+  preferences-desktop-accessibility-symbolic.svg
   preferences-other-symbolic.svg
+  preferences-system-notifications-symbolic.svg
+  preferences-system-parental-controls-symbolic.svg
   preferences-system-symbolic.svg
   preferences-system-time-symbolic.svg
+  scanner-symbolic.svg
+  semi-starred-symbolic.svg
+  send-to-symbolic.svg
   sidebar-show-right-symbolic.svg
   sidebar-show-symbolic.svg
   star-new-symbolic.svg
@@ -69,24 +131,35 @@ Files (the icon name is the file name without ".svg"):
   system-help-symbolic.svg
   system-lock-screen-symbolic.svg
   system-search-symbolic.svg
+  system-shutdown-symbolic.svg
   system-software-install-symbolic.svg
+  system-users-symbolic.svg
   text-x-generic-symbolic.svg
+  tv-symbolic.svg
   user-bookmarks-symbolic.svg
   user-trash-symbolic.svg
   utilities-terminal-symbolic.svg
+  video-display-symbolic.svg
   view-app-grid-symbolic.svg
   view-conceal-symbolic.svg
   view-dual-symbolic.svg
   view-fullscreen-symbolic.svg
   view-grid-symbolic.svg
   view-list-bullet-symbolic.svg
+  view-list-ordered-symbolic.svg
   view-list-symbolic.svg
   view-more-horizontal-symbolic.svg
+  view-paged-symbolic.svg
   view-pin-symbolic.svg
   view-refresh-symbolic.svg
+  view-restore-symbolic.svg
   view-reveal-symbolic.svg
   view-sort-descending-symbolic.svg
+  weather-clear-night-symbolic.svg
+  weather-clear-symbolic.svg
+  weather-overcast-symbolic.svg
   window-close-symbolic.svg
   window-new-symbolic.svg
+  x-office-calendar-symbolic.svg
   zoom-in-symbolic.svg
   zoom-out-symbolic.svg

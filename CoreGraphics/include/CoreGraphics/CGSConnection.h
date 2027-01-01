@@ -19,6 +19,7 @@
 #ifndef CGSCONNECTION_H
 #define CGSCONNECTION_H
 #import <Foundation/NSObject.h>
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CGSServerSPI.h>
@@ -33,6 +34,23 @@
 @class CGSCursor;
 @class CGSScreen;
 @class CGSKeyboardLayout;
+
+// A local variable declared with CGS_SCOPED_WINDOW releases the window it holds when it goes out of scope. The C entry points
+// use it with -copyWindowForId:, as their callers need not have an autorelease pool.
+static inline void _CGSReleaseScopedWindow(CGSWindow **window)
+{
+	[*window release];
+}
+#define CGS_SCOPED_WINDOW __attribute__((cleanup(_CGSReleaseScopedWindow))) CGSWindow *
+
+// A pool that is drained when the enclosing scope is left, for the C entry points that run window behaviour: a backend may
+// autorelease the window while it orders or changes it
+static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
+{
+	[*pool drain];
+}
+#define CGS_SCOPED_POOL \
+	__attribute__((cleanup(_CGSDrainScopedPool), unused)) NSAutoreleasePool *scopedPool = [[NSAutoreleasePool alloc] init]
 
 @interface CGSConnection : NSObject {
 	CGSConnectionID _connectionId;
@@ -65,6 +83,9 @@
 }
 -(instancetype) initWithConnectionID:(CGSConnectionID)connId;
 -(void) dealloc;
+// The window, retained under the list's lock (the caller releases it): another thread may destroy it at any time
+-(CGSWindow*) copyWindowForId:(CGSWindowID)winId NS_RETURNS_RETAINED;
+// The same, autoreleased: for Objective-C callers, which run inside an autorelease pool
 -(CGSWindow*) windowForId:(CGSWindowID)winId;
 // A snapshot of the connection's windows (the caller releases it)
 -(NSArray<CGSWindow*>*) copyAllWindows;
@@ -78,12 +99,16 @@
 -(BOOL) supportsTranslucentToplevels;
 // A new opaque image of the screen under `rect` (global space, points), in the display's pixels, with the pointer's
 // picture when asked; the caller releases it. NULL when the window system does not let a client read the screen,
-// which is the default.
--(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor;
+// which is the default. A filter (the _kCGSDisplayStream* keys of CGSWindow.h) chooses the windows in it: NULL as well when
+// the window system cannot leave the others out, and when the filter's single window cannot be read. This can wait for that
+// window to draw itself. With `again`, for a caller that asks time after time, it does so only once in vain.
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again;
 // Whether the window system lets a client read the screen, so that the method above gives images. NO is the default.
 -(BOOL) canReadScreen;
 // Whether events this process posts can reach other programs.
 -(BOOL) canPostEvents;
+// Asks the user to allow that, where the window system wants it, without waiting for the answer. The default does nothing.
+-(void) requestPostEvents;
 // Gives a posted keyboard, mouse or scroll event to the window system, which delivers it to whatever is under the
 // pointer or has the keyboard, this process included. NO: it cannot, the event stays in the process.
 -(BOOL) postEventToWindowSystem:(CGEventRef)event;
@@ -114,6 +139,9 @@
 // carry kCGWindowName and their sharing state: Darling keeps no screen recording
 // permission. The default implementation knows no windows.
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
+// Whether a window of that list is one whose pointer input goes to what is below it (-[CGSWindow ignoresMouse]). The list does
+// not say it: there is no public key for it. The default implementation knows it of the windows of this process.
+-(BOOL) windowIgnoresMouse:(CGSWindowID)winId;
 
 // Mouse location in CG coordinates, i.e. relative to the upper left corner
 -(CGPoint) mouseLocation;
@@ -125,6 +153,7 @@
 // Sets, in a bitmap of 256 bits (the bit n of the map, from the lowest bit of the first byte, for the key code n), the
 // keys that isKeyDown: reports as down, leaving the other bits as they are.
 -(void) addKeysDownToBitmap:(uint8_t*)bitmap;
+-(void) releaseLostButtons;
 -(BOOL) isMouseButtonDown:(CGMouseButton)button;
 
 // Global hot keys, behind CGSSetHotKeyWithExclusion() and the rest of that family. A hot
@@ -302,6 +331,12 @@
 // The windows of this process were asked (by another process) to be activated, and the window
 // system has no request for it: the observer is told. Backends call it on the main thread.
 -(void) activationRequested;
+// Where only the client that has the focus can give it to another one (Wayland): the window system's permission to do so,
+// which the caller releases. Main thread; it may wait a moment for the window system. The default is nil: there is none, or
+// none is needed.
+-(NSString*) copyActivationToken;
+// The same request as -activationRequested, with such a permission from the process that asks. Main thread.
+-(void) activationRequestedWithToken:(NSString*)token;
 @end
 
 @interface CGSConnection (SharedList)
@@ -311,6 +346,7 @@
 -(NSDictionary*) descriptionOfWindow:(CGSWindowID)windowID listing:(const CGSWindowListing*)listing title:(NSString*)title
 	owner:(pid_t)pid name:(NSString*)ownerName;
 -(void) addSharedWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*)descriptions;
+-(BOOL) sharedWindowIgnoresMouse:(CGSWindowID)windowID;
 @end
 
 // The window system's input focus moved to a window of this process (ours), or to another client; the

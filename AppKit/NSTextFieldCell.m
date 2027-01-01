@@ -443,6 +443,15 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
     NS_EXTRA(NSTextFieldCell, self)->_maximumNumberOfLines = value;
 }
 
+// The size of the value's text. Without characters it still has the height of a line of the cell's font.
+- (NSSize) _textSize: (NSAttributedString *) value inSize: (NSSize) room {
+    if ([value length] > 0)
+        return [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: value inSize: room];
+    NSFont *font = [self font];
+    return [@"" sizeWithAttributes: font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName]
+                                               : nil];
+}
+
 // A cell that wraps its text needs more height as the width shrinks: the width is that of the
 // widest line the text breaks into (never more than offered) and the height that of all the
 // lines, capped at the height offered and at the lines the field may show.
@@ -456,7 +465,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
 
     NSSize inset = [self _textInsetSize];
     if (![self wraps]) {
-        NSSize size = [[self attributedStringValue] size];
+        NSSize size = [self _textSize: [self attributedStringValue] inSize: NSZeroSize];
         NSSize adjusted = [self _adjustedCellSize: NSMakeSize(size.width + inset.width, size.height + inset.height)];
         return NSMakeSize(MIN(maxW, adjusted.width), MIN(maxH, adjusted.height));
     }
@@ -483,8 +492,7 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
         }
     }
     if (!capped)
-        text = [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: [self attributedStringValue]
-                                                                    inSize: room];
+        text = [self _textSize: [self attributedStringValue] inSize: room];
 
     NSSize size = [self _adjustedCellSize: NSMakeSize(text.width + inset.width, ceil(text.height) + inset.height)];
 
@@ -627,8 +635,13 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
     [[control graphicsStyle] drawTextFieldBorderInRect: frame bezeledNotLine: YES enabled: [self isEnabled]];
 }
 
+// Where the bezel is drawn in the frame
+- (NSRect) _bezelRectForFrame: (NSRect) frame inView: (NSView *) control {
+    return [self bezelStyle] == NSTextFieldRoundedBezel ? [self _aquaRoundedBezelRectForFrame: frame inView: control] : frame;
+}
+
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
-    // What the background fills inside the border.
+    // What the background fills inside a border that is not a bezel.
     NSRect backRect = frame;
 
     _controlView = control;
@@ -638,7 +651,6 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
         default:
         case NSTextFieldSquareBezel:
             [self _drawSquareBezelInRect: frame inView: control];
-            backRect = NSInsetRect(frame, 2, 2);
             break;
 
         case NSTextFieldRoundedBezel:
@@ -663,12 +675,14 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
     }
 
     if ([self drawsBackground]) {
-        if (!([self isBezeled] &&
-              [self bezelStyle] == NSTextFieldRoundedBezel) &&
-            !NSIsEmptyRect(backRect)) {
-            NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor]
-                                                       : _backgroundColor;
+        NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor] : _backgroundColor;
 
+        if ([self isBezeled])
+            [[control graphicsStyle] drawTextFieldBackground: color
+                                                     inFrame: frame
+                                                   bezelRect: [self _bezelRectForFrame: frame inView: control]
+                                                     rounded: [self bezelStyle] == NSTextFieldRoundedBezel];
+        else if (!NSIsEmptyRect(backRect)) {
             [color setFill];
             NSRectFillUsingOperation(backRect, NSCompositeSourceOver);
         }

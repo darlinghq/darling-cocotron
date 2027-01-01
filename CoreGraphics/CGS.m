@@ -32,6 +32,7 @@
 #import <CoreGraphics/CGSSurface.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include "CGSMainThread.h"
+#include "CGEventTapInternal.h"
 #include <pthread.h>
 #include <math.h>
 #include <stdio.h>
@@ -270,7 +271,67 @@ Boolean _CGSProcessHasConnection(pid_t pid)
 	return start == 0 ? state == 1 : state == start;
 }
 
-CGError _CGSActivateProcess(pid_t pid, uint32_t options)
+static CGSConnection* nativeConnection(void);
+static BOOL giveFocus(pid_t pid);
+
+// libnotify, as the other requests to a process (see _CGSSendProcessCommand): the Darwin center of
+// CFNotificationCenter does not reach other processes. The target's connection to the window system
+// receives it.
+static CGError postActivationRequest(pid_t pid)
+{
+	char name[64];
+	snprintf(name, sizeof(name), kCGSProcessActivationNotificationPrefix "%d", (int) pid);
+	return notify_post(name) == NOTIFY_STATUS_OK ? kCGErrorSuccess : kCGErrorCannotComplete;
+}
+
+static void giveFocusOnMainThread(void* context)
+{
+	const pid_t pid = (pid_t) (intptr_t) context;
+	if (!giveFocus(pid))
+		(void) postActivationRequest(pid);
+}
+
+// Asks a process to activate its windows, with the permission of this process, which has the focus. Returns NO if there is
+// no such permission to give; the process is then to be asked without one.
+static BOOL giveFocus(pid_t pid)
+{
+	_CGSLoadBackendOnce();
+	if ([g_backendClass nativeConnectionKind] != CGSNativeConnectionKindWayland || pid <= 0 || pid == getpid())
+		return NO;
+	// A process without a connection does not get one for this.
+	if (!_CGSProcessHasConnection(getpid()) || !_CGSProcessHasConnection(pid))
+		return NO;
+	CGSConnection* connection = nativeConnection();
+	if ([connection keyboardFocus] == NULL)
+		return NO;
+	// The surface that has the focus belongs to the main thread, which can destroy it at any time.
+	if (!pthread_main_np())
+	{
+		_CGSPerformOnMainThread(giveFocusOnMainThread, (void*) (intptr_t) pid);
+		return YES;
+	}
+	NSString* token = [connection copyActivationToken];
+	const BOOL given = token != nil && _CGEventPortSendActivationToken([token UTF8String], pid);
+	[token release];
+	return given;
+}
+
+static void activateWithToken(void* context)
+{
+	NSString* token = (NSString*) context;
+	[nativeConnection() activationRequestedWithToken: token];
+	[token release];
+}
+
+void _CGSActivationTokenReceived(const char* bytes, size_t length)
+{
+	NSString* token = [[NSString alloc] initWithBytes: bytes length: length encoding: NSUTF8StringEncoding];
+	if (token != nil)
+		_CGSPerformOnMainThread(activateWithToken, token);
+}
+
+// _CGSActivateProcess() without a permission of this process
+static CGError requestActivation(pid_t pid, uint32_t options)
 {
 	if (pid <= 0)
 		return kCGErrorIllegalArgument;
@@ -297,12 +358,17 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options)
 		[g_backendClass activateWindowsOfProcess: pid options: options] == kCGErrorSuccess)
 		return kCGErrorSuccess;
 
-	// libnotify, as the other requests to a process (see _CGSSendProcessCommand): the Darwin center of
-	// CFNotificationCenter does not reach other processes. The target's connection to the window system
-	// receives it.
-	char name[64];
-	snprintf(name, sizeof(name), kCGSProcessActivationNotificationPrefix "%d", (int) pid);
-	return notify_post(name) == NOTIFY_STATUS_OK ? kCGErrorSuccess : kCGErrorCannotComplete;
+	return postActivationRequest(pid);
+}
+
+CGError _CGSActivateProcess(pid_t pid, uint32_t options)
+{
+	return giveFocus(pid) ? kCGErrorSuccess : requestActivation(pid, options);
+}
+
+void _CGSGiveFocusToProcess(pid_t pid)
+{
+	(void) giveFocus(pid);
 }
 
 #define kCGSProcessHiddenNotificationPrefix "org.darlinghq.process-hidden."
@@ -409,6 +475,39 @@ void _CGSSetProcessActivationPolicy(int policy)
 		return;
 	uint64_t start = processStartTime(getpid());
 	notify_set_state(token, (start != 0 ? start : 1) * 4 + (uint64_t) (policy + 1));
+}
+
+// Whether the program may ask for the keyboard focus by its kind: what it declared with a policy, else the
+// LSUIElement and LSBackgroundOnly keys of its Info.plist. A program that declares neither may.
+bool _CGSProgramTakesFocus(void)
+{
+	if (g_ownActivationPolicy >= 0)
+		return g_ownActivationPolicy == 0;
+
+	NSBundle* bundle = [NSBundle mainBundle];
+
+	return ![[bundle objectForInfoDictionaryKey: @"LSUIElement"] boolValue]
+		&& ![[bundle objectForInfoDictionaryKey: @"LSBackgroundOnly"] boolValue];
+}
+
+CGError _CGSRequestWindowKeyboardFocus(uint32_t connection, uint32_t wid)
+{
+	CGS_SCOPED_POOL;
+	// The first request is the program coming up, which may take the focus as an application that is launching
+	// does; later ones only while it is the front process.
+	static BOOL asked;
+	CGS_SCOPED_WINDOW window = [_CGSConnectionForID(connection) copyWindowForId: wid];
+
+	if (window == nil)
+		return kCGErrorIllegalArgument;
+	if (!_CGSProgramTakesFocus())
+		return kCGErrorSuccess;
+
+	pid_t front = 0;
+	BOOL active = !asked || (_CGSGetFrontProcess(&front) == kCGErrorSuccess && front == getpid());
+
+	asked = YES;
+	return [window requestPlainKeyboardFocus: active];
 }
 
 CGError _CGSGetProcessActivationPolicy(pid_t pid, int* policy)
@@ -808,6 +907,9 @@ CGError _CGSRequestFrontProcess(pid_t pid, uint32_t options)
 	if (pid <= 0)
 		return kCGErrorIllegalArgument;
 
+	// Before the state changes: a panel of this process that hides when another application is active has the focus until then.
+	const BOOL given = giveFocus(pid);
+
 	// The state changes at once and for every process, as on macOS, where GetFrontProcess() and
 	// NSWorkspace already answer with the requested process when the call returns. The window
 	// system is asked to move the input focus after it; the processes report their focus as
@@ -827,7 +929,8 @@ CGError _CGSRequestFrontProcess(pid_t pid, uint32_t options)
 	}
 
 	// Whether the windows could be asked to activate is not an error of the request.
-	(void) _CGSActivateProcess(pid, (options & kCGSRequestFrontProcessFrontWindowOnly) ? kCGSActivateProcessFrontWindowOnly : 0);
+	if (!given)
+		(void) requestActivation(pid, (options & kCGSRequestFrontProcessFrontWindowOnly) ? kCGSActivateProcessFrontWindowOnly : 0);
 	return kCGErrorSuccess;
 }
 
@@ -835,7 +938,12 @@ CGSConnection* _CGSConnectionForID(CGSConnectionID connId)
 {
 	@synchronized(g_connections)
 	{
-		return [g_connections objectForKey:[NSNumber numberWithInt: connId]];
+		// not +numberWithInt:, which autoreleases: C callers need not have a pool
+		NSNumber* key = [[NSNumber alloc] initWithInt: connId];
+		CGSConnection* connection = [g_connections objectForKey: key];
+
+		[key release];
+		return connection;
 	}
 }
 
@@ -845,7 +953,8 @@ static CGSConnectionID localWindowOwner(CGSWindowID windowID)
 	{
 		for (NSNumber* identifier in g_connections)
 		{
-			if ([[g_connections objectForKey: identifier] windowForId: windowID] != nil)
+			CGS_SCOPED_WINDOW window = [[g_connections objectForKey: identifier] copyWindowForId: windowID];
+			if (window != nil)
 				return [identifier unsignedIntValue];
 		}
 	}
@@ -1051,6 +1160,38 @@ BOOL _CGSMenuBarUsesWindows(void)
 BOOL _CGSMenuStripOnMainWindowOnly(void)
 {
 	return _CGSMenuBarStyle() != kCGSMenuBarStyleWindow;
+}
+
+// NSApplicationPresentationAutoHideMenuBar and NSApplicationPresentationHideMenuBar
+static const unsigned long kCGSPresentationHidesMenuBar = (1 << 2) | (1 << 3);
+
+static unsigned long g_presentationOptions;
+
+unsigned long _CGSPresentationOptions(void)
+{
+	return __atomic_load_n(&g_presentationOptions, __ATOMIC_RELAXED);
+}
+
+void _CGSSetPresentationOptions(unsigned long options)
+{
+	__atomic_store_n(&g_presentationOptions, options, __ATOMIC_RELAXED);
+	CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+bool _CGSMenuBarHidden(void)
+{
+	if (_CGSPresentationOptions() & kCGSPresentationHidesMenuBar)
+		return YES;
+
+	uint32_t count = 0;
+	CGDirectDisplayID displays[16];
+
+	if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess)
+		return NO;
+	for (uint32_t i = 0; i < count; i++)
+		if (CGDisplayIsCaptured(displays[i]))
+			return YES;
+	return NO;
 }
 
 static NSMutableSet* g_menuBarWindowOwners;
@@ -1326,7 +1467,8 @@ int _CGSNativeConnectionKeyboardLayoutGroup(CFStringRef* name)
 void* _CGSNativeWindowForID(CGSConnectionID connId, CGSWindowID winId)
 {
 	CGSConnection* conn = _CGSConnectionForID(connId);
-	return [[conn windowForId: winId] nativeWindow];
+	CGS_SCOPED_WINDOW window = [conn copyWindowForId: winId];
+	return [window nativeWindow];
 }
 
 // The surfaces of application windows (see _CGSAddWindowSurface). They are not CGSSurface
@@ -1435,7 +1577,8 @@ static bool windowSurfaceForIDs(CGSWindowID winId, CGSSurfaceID surfaceId, Windo
 void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CGSSurfaceID surfaceId)
 {
 	CGSConnection* conn = _CGSConnectionForID(connId);
-	void* native = [[[conn windowForId: winId] surfaceForId: surfaceId] nativeWindow];
+	CGS_SCOPED_WINDOW window = [conn copyWindowForId: winId];
+	void* native = [[window surfaceForId: surfaceId] nativeWindow];
 	WindowSurface surface;
 	if (native == NULL && conn != nil && windowSurfaceForIDs(winId, surfaceId, &surface))
 		native = surface.nativeWindow;
@@ -1444,6 +1587,12 @@ void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CG
 
 CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
                                        CGSWindowID* winId, void** drawable)
+{
+	return _CGSCreateDisplayOverlayWindowWithStyle(connId, bounds, 0, winId, drawable);
+}
+
+CGError _CGSCreateDisplayOverlayWindowWithStyle(CGSConnectionID connId, CGRect bounds,
+                                                uint32_t styleFlags, CGSWindowID* winId, void** drawable)
 {
 	if (winId == NULL || drawable == NULL)
 		return kCGErrorIllegalArgument;
@@ -1465,6 +1614,9 @@ CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
 	CGSWindowID wid = window.windowId;
 	void* native = NULL;
 	err = [window becomeDisplayOverlay: &native];
+	// The style is set before the window is shown: it says whether showing it moves the keyboard focus
+	if (err == kCGSErrorSuccess && styleFlags != 0)
+		err = [window setStyle: styleFlags];
 	if (err == kCGSErrorSuccess)
 		err = [window orderWindow: kCGSOrderAbove relativeTo: nil];
 	if (err != kCGSErrorSuccess)
@@ -1571,7 +1723,7 @@ static CGError getWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindow** out)
 	if (!c)
 		return kCGErrorInvalidConnection;
 
-	CGSWindow* window = [c windowForId: wid];
+	CGSWindow* window = [c copyWindowForId: wid];
 	if (!window)
 		return kCGErrorIllegalArgument;
 
@@ -1581,6 +1733,7 @@ static CGError getWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindow** out)
 
 CGError CGSNewWindow(CGSConnectionID conn, CFIndex flags, float x_offset, float y_offset, const CGSRegionRef region, CGSWindowID* windowID)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* c = _CGSConnectionForID(conn);
 	if (!c)
 		return kCGErrorInvalidConnection;
@@ -1611,6 +1764,7 @@ BOOL _CGSToplevelWindowsSupportTranslucency(void)
 
 CGError CGSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* c = _CGSConnectionForID(cid);
 	if (!c)
 		return kCGErrorInvalidConnection;
@@ -1619,7 +1773,8 @@ CGError CGSReleaseWindow(CGSConnectionID cid, CGSWindowID wid)
 
 CGError CGSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float x_offset, float y_offset, const CGSRegionRef shape)
 {
-	CGSWindow* window;
+	CGS_SCOPED_POOL;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 
 	if (err != kCGSErrorSuccess)
@@ -1630,21 +1785,22 @@ CGError CGSSetWindowShape(CGSConnectionID cid, CGSWindowID wid, float x_offset, 
 
 OSStatus CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindowOrderingMode place, CGSWindowID relativeToWindow)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* c = _CGSConnectionForID(cid);
 	if (!c)
 		return kCGErrorInvalidConnection;
 
-	CGSWindow* window = [c windowForId: wid];
+	CGS_SCOPED_WINDOW window = [c copyWindowForId: wid];
 	if (!window)
 		return kCGErrorIllegalArgument;
 
-	CGSWindow* relativeTo = [c windowForId: relativeToWindow];
+	CGS_SCOPED_WINDOW relativeTo = [c copyWindowForId: relativeToWindow];
 	return [window orderWindow: place relativeTo: relativeTo];
 }
 
 CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 
 	if (err != kCGSErrorSuccess)
@@ -1655,7 +1811,8 @@ CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoi
 
 CGError CGSMoveWindow(CGSConnectionID cid, CGSWindowID wid, const CGPoint *window_pos)
 {
-	CGSWindow* window;
+	CGS_SCOPED_POOL;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 	
 	if (err != kCGSErrorSuccess)
@@ -1750,7 +1907,7 @@ CGError CGSSetWindowCaptureExcludeShape(CGSConnectionID cid, CGSWindowID wid, CG
 
 CGError CGSGetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef key, CFTypeRef *outValue)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 	
 	if (err != kCGSErrorSuccess)
@@ -1761,7 +1918,7 @@ CGError CGSGetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef k
 
 CGError CGSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef key, CFTypeRef value)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 	
 	if (err != kCGSErrorSuccess)
@@ -1770,21 +1927,20 @@ CGError CGSSetWindowProperty(CGSConnectionID cid, CGSWindowID wid, CFStringRef k
 	return [window setProperty: key value: value];
 }
 
-CGError getSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGSSurface** surface)
+// The window comes back too: it owns the surface, and the caller holds it while it uses the surface
+CGError getSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGSWindow** window, CGSSurface** surface)
 {
-	CGSWindow* window;
-
-	CGError err = getWindow(cid, wid, &window);
+	CGError err = getWindow(cid, wid, window);
 	if (err != kCGSErrorSuccess)
 		return err;
 
-	*surface = [window surfaceForId: sid];
+	*surface = [*window surfaceForId: sid];
 	return (*surface) ? kCGSErrorSuccess : kCGErrorIllegalArgument;
 }
 
 CGError CGSAddSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID *sid)
 {
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 
 	CGError err = getWindow(cid, wid, &window);
 	if (err != kCGSErrorSuccess)
@@ -1800,9 +1956,10 @@ CGError CGSAddSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID *sid)
 
 CGError CGSRemoveSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid)
 {
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 	if (err != kCGSErrorSuccess)
 		return err;
 
@@ -1816,9 +1973,10 @@ CGError CGSRemoveSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid)
 // to.
 CGError CGSOrderSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, int place, int relativeTo)
 {
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 	if (err != kCGSErrorSuccess)
 		return err;
 	if (place < 0 || place > 2)
@@ -1829,9 +1987,10 @@ CGError CGSOrderSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, 
 
 CGError CGSSetSurfaceBounds(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGRect rect)
 {
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 	if (err != kCGSErrorSuccess)
 		return err;
 
@@ -1865,7 +2024,7 @@ CGError CGSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, CGRect *outBoun
 	if (outBounds == NULL)
 		return kCGErrorIllegalArgument;
 
-	CGSWindow* window;
+	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 
 	if (err == kCGErrorIllegalArgument) {
@@ -1888,8 +2047,9 @@ CGError CGSGetSurfaceBounds(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID s
 	if (outBounds == NULL)
 		return kCGErrorIllegalArgument;
 
+	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
-	CGError err = getSurface(cid, wid, sid, &surface);
+	CGError err = getSurface(cid, wid, sid, &window, &surface);
 
 	if (err == kCGErrorIllegalArgument)
 	{

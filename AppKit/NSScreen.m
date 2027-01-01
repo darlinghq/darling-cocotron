@@ -229,6 +229,20 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return result;
 }
 
++ (NSScreen *) deepestScreen {
+    NSArray<NSScreen *> *screens = [self screens];
+    NSScreen *best = nil;
+    NSInteger bestBits = -1;
+    for (NSScreen *screen in screens) {
+        NSInteger bits = NSBitsPerPixelFromDepth([screen depth]);
+        if (bits > bestBits) {
+            bestBits = bits;
+            best = screen;
+        }
+    }
+    return best ?: [self mainScreen];
+}
+
 + (NSArray *) screens {
     // Without a display (connections to the window system denied) there are no screens.
     NSArray *screens = [[NSDisplay currentDisplay] screens];
@@ -239,6 +253,12 @@ static NSString *monitorNameFromEDID(NSData *edid) {
 // display, and a desktop has one place for the menu bar, so it is as with the setting off.
 + (BOOL) screensHaveSeparateSpaces {
     return NO;
+}
+
+// Every screen takes a window of any of the available depths (the macOS screens observed list
+// exactly those). -depth is one of them.
+- (const NSWindowDepth *) supportedWindowDepths {
+    return NSAvailableWindowDepths();
 }
 
 - (NSWindowDepth) depth {

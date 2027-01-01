@@ -36,6 +36,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+#import "NSAccessibilityServer.h"
 #import "NSCellUndoManager.h"
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSTextView+Placeholder.h>
@@ -1167,6 +1168,8 @@ static BOOL bindingValueIsTrue(id value) {
 }
 
 - (void) setObjectValue: (id<NSCopying>) value {
+    BOOL tell = _NSAccessibilityValueIsObserved() && ![(id) value isEqual: NS_EXTRA(NSCell, self)->_objectValue];
+
     value = [value copyWithZone: NULL];
 
     [[self controlView] willChangeValueForKey: @"objectValue"];
@@ -1181,6 +1184,8 @@ static BOOL bindingValueIsTrue(id value) {
     } else {
         [[self controlView] setNeedsDisplay: YES];
     }
+    if (tell)
+        _NSAccessibilityCellValueChanged(self);
 }
 
 - (void) setStringValue: (NSString *) value {

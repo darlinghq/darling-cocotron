@@ -2,7 +2,8 @@
 // Copyright (C) 2026 Darling contributors
 //
 // -[NSWindow setIgnoresMouseEvents:] on Wayland: scrolls and clicks of the pointer go through a window that ignores the
-// mouse to the window below it, whether that was set while the window was visible or before it was shown.
+// mouse to the window below it, whether that was set while the window was visible or before it was shown, and
+// +[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:] names the window they go to.
 // The pointer is moved by appkit-window-ignores-mouse-wayland.sh: "SCROLL x y" and "CLICK x y" ask for it there.
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
@@ -34,7 +35,12 @@ static void expect(const char *input, NSWindow *window, const char *what) {
     run(1, NULL); // what was changed reaches the compositor
     printf("%s %d %d\n", input, (int) screen.width / 2, (int) screen.height / 2);
     run(5, &event);
-    BOOL ok = event != nil && [event window] == window;
+    // The lookup names the window that the press goes to.
+    NSInteger found = [NSWindow windowNumberAtPoint: NSMakePoint(screen.width / 2, screen.height / 2) belowWindowWithWindowNumber: 0];
+    BOOL ok = found == [window windowNumber];
+    printf("%s +windowNumberAtPoint: names the window: %s\n", ok ? "PASS" : "FAIL", what);
+    failures += !ok;
+    ok = event != nil && [event window] == window;
     printf("%s %s\n", ok ? "PASS" : "FAIL", what);
     if (!ok)
         printf("     got %s\n", event == nil ? "nothing" : [event window] == above ? "the window above" : "the window below");

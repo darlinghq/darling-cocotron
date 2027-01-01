@@ -126,6 +126,7 @@ set(AppKit_sources
 	NSCellUndoManager.m
 	NSFontPanelCell.m
 	NSThemeFrame.m
+	NSWindowFullSizeContent.m
 	NSStringDrawer.m
 	NSAffineTransform.m
 	NSMeasurementUnit.m
@@ -209,6 +210,7 @@ set(AppKit_sources
 	NSScrollEdgeEffectStyle.m
 	NSImageHintSymbolScale.m
 	NSPasteboard.m
+	NSPublicProtocols.m
 	DarlingPortalFileChooser.m
 	NSSearchFieldCell.m
 	NSOutlineView.m
@@ -376,6 +378,7 @@ set(AppKit_sources
 	NSInterfacePart/NSInterfacePartAttributedString.m
 	NSInterfacePart/NSInterfacePartDisabledAttributedString.m
 	NSInterfacePart/NSGraphicsStyle.m
+	NSInterfacePart/NSRoundedGraphicsStyle.m
 	NSInterfacePart/NSInterfacePart.m
 
 	NSImageView.m
@@ -469,6 +472,8 @@ set(AppKit_sources
 	NSDiffableDataSourceSnapshot.m
 	NSAccessibility.m
 	NSAccessibilityProtocols.m
+	NSAccessibilityServer.m
+	NSAccessibilityHitTest.m
 	NSAppearance.m
 	NSAdaptiveImageGlyph.m
 	NSAccessibilityCustomAction.m
@@ -698,6 +703,43 @@ set(AppKit_resources
 	SystemSymbols/go-home-symbolic.svg SystemSymbols/go-home-symbolic.svg
 	SystemSymbols/object-rotate-left-symbolic.svg SystemSymbols/object-rotate-left-symbolic.svg
 	SystemSymbols/object-rotate-right-symbolic.svg SystemSymbols/object-rotate-right-symbolic.svg
+	SystemSymbols/alarm-symbolic.svg SystemSymbols/alarm-symbolic.svg
+	SystemSymbols/audio-input-microphone-symbolic.svg SystemSymbols/audio-input-microphone-symbolic.svg
+	SystemSymbols/audio-volume-high-symbolic.svg SystemSymbols/audio-volume-high-symbolic.svg
+	SystemSymbols/audio-volume-low-symbolic.svg SystemSymbols/audio-volume-low-symbolic.svg
+	SystemSymbols/audio-volume-muted-symbolic.svg SystemSymbols/audio-volume-muted-symbolic.svg
+	SystemSymbols/battery-level-100-symbolic.svg SystemSymbols/battery-level-100-symbolic.svg
+	SystemSymbols/call-start-symbolic.svg SystemSymbols/call-start-symbolic.svg
+	SystemSymbols/call-stop-symbolic.svg SystemSymbols/call-stop-symbolic.svg
+	SystemSymbols/camera-video-symbolic.svg SystemSymbols/camera-video-symbolic.svg
+	SystemSymbols/computer-apple-ipad-symbolic.svg SystemSymbols/computer-apple-ipad-symbolic.svg
+	SystemSymbols/computer-symbolic.svg SystemSymbols/computer-symbolic.svg
+	SystemSymbols/contact-new-symbolic.svg SystemSymbols/contact-new-symbolic.svg
+	SystemSymbols/display-brightness-symbolic.svg SystemSymbols/display-brightness-symbolic.svg
+	SystemSymbols/edit-cut-symbolic.svg SystemSymbols/edit-cut-symbolic.svg
+	SystemSymbols/emote-love-symbolic.svg SystemSymbols/emote-love-symbolic.svg
+	SystemSymbols/face-smile-symbolic.svg SystemSymbols/face-smile-symbolic.svg
+	SystemSymbols/input-gaming-symbolic.svg SystemSymbols/input-gaming-symbolic.svg
+	SystemSymbols/input-keyboard-symbolic.svg SystemSymbols/input-keyboard-symbolic.svg
+	SystemSymbols/mark-location-symbolic.svg SystemSymbols/mark-location-symbolic.svg
+	SystemSymbols/media-playlist-repeat-song-symbolic.svg SystemSymbols/media-playlist-repeat-song-symbolic.svg
+	SystemSymbols/media-playlist-repeat-symbolic.svg SystemSymbols/media-playlist-repeat-symbolic.svg
+	SystemSymbols/media-seek-backward-symbolic.svg SystemSymbols/media-seek-backward-symbolic.svg
+	SystemSymbols/media-seek-forward-symbolic.svg SystemSymbols/media-seek-forward-symbolic.svg
+	SystemSymbols/microphone-disabled-symbolic.svg SystemSymbols/microphone-disabled-symbolic.svg
+	SystemSymbols/network-wireless-disabled-symbolic.svg SystemSymbols/network-wireless-disabled-symbolic.svg
+	SystemSymbols/notifications-disabled-symbolic.svg SystemSymbols/notifications-disabled-symbolic.svg
+	SystemSymbols/object-select-symbolic.svg SystemSymbols/object-select-symbolic.svg
+	SystemSymbols/phone-apple-iphone-symbolic.svg SystemSymbols/phone-apple-iphone-symbolic.svg
+	SystemSymbols/preferences-system-notifications-symbolic.svg SystemSymbols/preferences-system-notifications-symbolic.svg
+	SystemSymbols/system-shutdown-symbolic.svg SystemSymbols/system-shutdown-symbolic.svg
+	SystemSymbols/system-users-symbolic.svg SystemSymbols/system-users-symbolic.svg
+	SystemSymbols/tv-symbolic.svg SystemSymbols/tv-symbolic.svg
+	SystemSymbols/video-display-symbolic.svg SystemSymbols/video-display-symbolic.svg
+	SystemSymbols/weather-clear-night-symbolic.svg SystemSymbols/weather-clear-night-symbolic.svg
+	SystemSymbols/weather-clear-symbolic.svg SystemSymbols/weather-clear-symbolic.svg
+	SystemSymbols/weather-overcast-symbolic.svg SystemSymbols/weather-overcast-symbolic.svg
+	SystemSymbols/emblem-system-symbolic.svg SystemSymbols/emblem-system-symbolic.svg
 	SystemSymbols/COPYING.Adwaita SystemSymbols/COPYING.Adwaita
 
 	SystemSymbols/LICENSE.Tabler SystemSymbols/LICENSE.Tabler
@@ -706,6 +748,242 @@ set(AppKit_resources
 	SystemSymbols/tabler-ruler-2.svg SystemSymbols/tabler-ruler-2.svg
 	SystemSymbols/tabler-stack-2.svg SystemSymbols/tabler-stack-2.svg
 	SystemSymbols/tabler-text-scan-2.svg SystemSymbols/tabler-text-scan-2.svg
+	SystemSymbols/tabler-alert-circle.svg SystemSymbols/tabler-alert-circle.svg
+	SystemSymbols/tabler-arrow-big-down-filled.svg SystemSymbols/tabler-arrow-big-down-filled.svg
+	SystemSymbols/tabler-arrow-big-down.svg SystemSymbols/tabler-arrow-big-down.svg
+	SystemSymbols/tabler-arrow-big-up-filled.svg SystemSymbols/tabler-arrow-big-up-filled.svg
+	SystemSymbols/tabler-arrow-big-up.svg SystemSymbols/tabler-arrow-big-up.svg
+	SystemSymbols/tabler-arrow-down.svg SystemSymbols/tabler-arrow-down.svg
+	SystemSymbols/tabler-arrow-left.svg SystemSymbols/tabler-arrow-left.svg
+	SystemSymbols/tabler-arrow-right.svg SystemSymbols/tabler-arrow-right.svg
+	SystemSymbols/tabler-arrow-up.svg SystemSymbols/tabler-arrow-up.svg
+	SystemSymbols/tabler-at.svg SystemSymbols/tabler-at.svg
+	SystemSymbols/tabler-battery.svg SystemSymbols/tabler-battery.svg
+	SystemSymbols/tabler-bell-filled.svg SystemSymbols/tabler-bell-filled.svg
+	SystemSymbols/tabler-cloud-filled.svg SystemSymbols/tabler-cloud-filled.svg
+	SystemSymbols/tabler-flame-filled.svg SystemSymbols/tabler-flame-filled.svg
+	SystemSymbols/tabler-flame.svg SystemSymbols/tabler-flame.svg
+	SystemSymbols/tabler-gift-filled.svg SystemSymbols/tabler-gift-filled.svg
+	SystemSymbols/tabler-gift.svg SystemSymbols/tabler-gift.svg
+	SystemSymbols/tabler-hand-stop.svg SystemSymbols/tabler-hand-stop.svg
+	SystemSymbols/tabler-heart.svg SystemSymbols/tabler-heart.svg
+	SystemSymbols/tabler-leaf.svg SystemSymbols/tabler-leaf.svg
+	SystemSymbols/tabler-library-photo-filled.svg SystemSymbols/tabler-library-photo-filled.svg
+	SystemSymbols/tabler-library-photo.svg SystemSymbols/tabler-library-photo.svg
+	SystemSymbols/tabler-location-filled.svg SystemSymbols/tabler-location-filled.svg
+	SystemSymbols/tabler-map-filled.svg SystemSymbols/tabler-map-filled.svg
+	SystemSymbols/tabler-map.svg SystemSymbols/tabler-map.svg
+	SystemSymbols/tabler-moon-filled.svg SystemSymbols/tabler-moon-filled.svg
+	SystemSymbols/tabler-pinned-off.svg SystemSymbols/tabler-pinned-off.svg
+	SystemSymbols/tabler-qrcode.svg SystemSymbols/tabler-qrcode.svg
+	SystemSymbols/tabler-question-mark.svg SystemSymbols/tabler-question-mark.svg
+	SystemSymbols/tabler-send-filled.svg SystemSymbols/tabler-send-filled.svg
+	SystemSymbols/tabler-send.svg SystemSymbols/tabler-send.svg
+	SystemSymbols/tabler-shopping-bag.svg SystemSymbols/tabler-shopping-bag.svg
+	SystemSymbols/tabler-shopping-cart-filled.svg SystemSymbols/tabler-shopping-cart-filled.svg
+	SystemSymbols/tabler-shopping-cart.svg SystemSymbols/tabler-shopping-cart.svg
+	SystemSymbols/tabler-thumb-down-filled.svg SystemSymbols/tabler-thumb-down-filled.svg
+	SystemSymbols/tabler-thumb-down.svg SystemSymbols/tabler-thumb-down.svg
+	SystemSymbols/tabler-thumb-up-filled.svg SystemSymbols/tabler-thumb-up-filled.svg
+	SystemSymbols/tabler-thumb-up.svg SystemSymbols/tabler-thumb-up.svg
+	SystemSymbols/tabler-trash-off.svg SystemSymbols/tabler-trash-off.svg
+	SystemSymbols/tabler-users-group.svg SystemSymbols/tabler-users-group.svg
+	SystemSymbols/tabler-video-off.svg SystemSymbols/tabler-video-off.svg
+	SystemSymbols/airplane-mode-symbolic.svg SystemSymbols/airplane-mode-symbolic.svg
+	SystemSymbols/audio-volume-medium-symbolic.svg SystemSymbols/audio-volume-medium-symbolic.svg
+	SystemSymbols/auth-face-symbolic.svg SystemSymbols/auth-face-symbolic.svg
+	SystemSymbols/auth-fingerprint-symbolic.svg SystemSymbols/auth-fingerprint-symbolic.svg
+	SystemSymbols/battery-level-30-symbolic.svg SystemSymbols/battery-level-30-symbolic.svg
+	SystemSymbols/battery-level-50-symbolic.svg SystemSymbols/battery-level-50-symbolic.svg
+	SystemSymbols/battery-level-80-symbolic.svg SystemSymbols/battery-level-80-symbolic.svg
+	SystemSymbols/call-incoming-symbolic.svg SystemSymbols/call-incoming-symbolic.svg
+	SystemSymbols/call-outgoing-symbolic.svg SystemSymbols/call-outgoing-symbolic.svg
+	SystemSymbols/dialog-password-symbolic.svg SystemSymbols/dialog-password-symbolic.svg
+	SystemSymbols/edit-redo-symbolic.svg SystemSymbols/edit-redo-symbolic.svg
+	SystemSymbols/emoji-food-symbolic.svg SystemSymbols/emoji-food-symbolic.svg
+	SystemSymbols/format-justify-center-symbolic.svg SystemSymbols/format-justify-center-symbolic.svg
+	SystemSymbols/format-justify-right-symbolic.svg SystemSymbols/format-justify-right-symbolic.svg
+	SystemSymbols/format-text-strikethrough-symbolic.svg SystemSymbols/format-text-strikethrough-symbolic.svg
+	SystemSymbols/mail-forward-symbolic.svg SystemSymbols/mail-forward-symbolic.svg
+	SystemSymbols/mail-reply-sender-symbolic.svg SystemSymbols/mail-reply-sender-symbolic.svg
+	SystemSymbols/non-starred-symbolic.svg SystemSymbols/non-starred-symbolic.svg
+	SystemSymbols/preferences-desktop-accessibility-symbolic.svg SystemSymbols/preferences-desktop-accessibility-symbolic.svg
+	SystemSymbols/preferences-system-parental-controls-symbolic.svg SystemSymbols/preferences-system-parental-controls-symbolic.svg
+	SystemSymbols/scanner-symbolic.svg SystemSymbols/scanner-symbolic.svg
+	SystemSymbols/semi-starred-symbolic.svg SystemSymbols/semi-starred-symbolic.svg
+	SystemSymbols/send-to-symbolic.svg SystemSymbols/send-to-symbolic.svg
+	SystemSymbols/tabler-access-point.svg SystemSymbols/tabler-access-point.svg
+	SystemSymbols/tabler-accessible.svg SystemSymbols/tabler-accessible.svg
+	SystemSymbols/tabler-activity.svg SystemSymbols/tabler-activity.svg
+	SystemSymbols/tabler-adjustments-horizontal.svg SystemSymbols/tabler-adjustments-horizontal.svg
+	SystemSymbols/tabler-alert-circle-filled.svg SystemSymbols/tabler-alert-circle-filled.svg
+	SystemSymbols/tabler-archive-filled.svg SystemSymbols/tabler-archive-filled.svg
+	SystemSymbols/tabler-arrow-forward-up.svg SystemSymbols/tabler-arrow-forward-up.svg
+	SystemSymbols/tabler-arrow-up-right.svg SystemSymbols/tabler-arrow-up-right.svg
+	SystemSymbols/tabler-arrows-down-up.svg SystemSymbols/tabler-arrows-down-up.svg
+	SystemSymbols/tabler-arrows-horizontal.svg SystemSymbols/tabler-arrows-horizontal.svg
+	SystemSymbols/tabler-arrows-vertical.svg SystemSymbols/tabler-arrows-vertical.svg
+	SystemSymbols/tabler-ball-american-football.svg SystemSymbols/tabler-ball-american-football.svg
+	SystemSymbols/tabler-ban.svg SystemSymbols/tabler-ban.svg
+	SystemSymbols/tabler-barbell.svg SystemSymbols/tabler-barbell.svg
+	SystemSymbols/tabler-bike.svg SystemSymbols/tabler-bike.svg
+	SystemSymbols/tabler-bolt.svg SystemSymbols/tabler-bolt.svg
+	SystemSymbols/tabler-bolt-filled.svg SystemSymbols/tabler-bolt-filled.svg
+	SystemSymbols/tabler-bolt-off.svg SystemSymbols/tabler-bolt-off.svg
+	SystemSymbols/tabler-brain.svg SystemSymbols/tabler-brain.svg
+	SystemSymbols/tabler-briefcase.svg SystemSymbols/tabler-briefcase.svg
+	SystemSymbols/tabler-briefcase-filled.svg SystemSymbols/tabler-briefcase-filled.svg
+	SystemSymbols/tabler-bug.svg SystemSymbols/tabler-bug.svg
+	SystemSymbols/tabler-bug-filled.svg SystemSymbols/tabler-bug-filled.svg
+	SystemSymbols/tabler-building.svg SystemSymbols/tabler-building.svg
+	SystemSymbols/tabler-building-store.svg SystemSymbols/tabler-building-store.svg
+	SystemSymbols/tabler-bus.svg SystemSymbols/tabler-bus.svg
+	SystemSymbols/tabler-bus-filled.svg SystemSymbols/tabler-bus-filled.svg
+	SystemSymbols/tabler-cards.svg SystemSymbols/tabler-cards.svg
+	SystemSymbols/tabler-chart-line.svg SystemSymbols/tabler-chart-line.svg
+	SystemSymbols/tabler-chevron-compact-down.svg SystemSymbols/tabler-chevron-compact-down.svg
+	SystemSymbols/tabler-chevron-compact-left.svg SystemSymbols/tabler-chevron-compact-left.svg
+	SystemSymbols/tabler-chevron-compact-up.svg SystemSymbols/tabler-chevron-compact-up.svg
+	SystemSymbols/tabler-circle-dashed.svg SystemSymbols/tabler-circle-dashed.svg
+	SystemSymbols/tabler-circle-letter-a.svg SystemSymbols/tabler-circle-letter-a.svg
+	SystemSymbols/tabler-circle-letter-a-filled.svg SystemSymbols/tabler-circle-letter-a-filled.svg
+	SystemSymbols/tabler-clipboard-list.svg SystemSymbols/tabler-clipboard-list.svg
+	SystemSymbols/tabler-clipboard-list-filled.svg SystemSymbols/tabler-clipboard-list-filled.svg
+	SystemSymbols/tabler-cloud-download.svg SystemSymbols/tabler-cloud-download.svg
+	SystemSymbols/tabler-cloud-upload.svg SystemSymbols/tabler-cloud-upload.svg
+	SystemSymbols/tabler-code.svg SystemSymbols/tabler-code.svg
+	SystemSymbols/tabler-cpu.svg SystemSymbols/tabler-cpu.svg
+	SystemSymbols/tabler-crop.svg SystemSymbols/tabler-crop.svg
+	SystemSymbols/tabler-crop-16-9.svg SystemSymbols/tabler-crop-16-9.svg
+	SystemSymbols/tabler-cross.svg SystemSymbols/tabler-cross.svg
+	SystemSymbols/tabler-cross-filled.svg SystemSymbols/tabler-cross-filled.svg
+	SystemSymbols/tabler-crown.svg SystemSymbols/tabler-crown.svg
+	SystemSymbols/tabler-crown-filled.svg SystemSymbols/tabler-crown-filled.svg
+	SystemSymbols/tabler-currency-dollar.svg SystemSymbols/tabler-currency-dollar.svg
+	SystemSymbols/tabler-cursor-text.svg SystemSymbols/tabler-cursor-text.svg
+	SystemSymbols/tabler-device-mobile-vibration.svg SystemSymbols/tabler-device-mobile-vibration.svg
+	SystemSymbols/tabler-devices.svg SystemSymbols/tabler-devices.svg
+	SystemSymbols/tabler-direction-sign.svg SystemSymbols/tabler-direction-sign.svg
+	SystemSymbols/tabler-direction-sign-filled.svg SystemSymbols/tabler-direction-sign-filled.svg
+	SystemSymbols/tabler-droplet.svg SystemSymbols/tabler-droplet.svg
+	SystemSymbols/tabler-droplet-filled.svg SystemSymbols/tabler-droplet-filled.svg
+	SystemSymbols/tabler-ear.svg SystemSymbols/tabler-ear.svg
+	SystemSymbols/tabler-exclamation-mark.svg SystemSymbols/tabler-exclamation-mark.svg
+	SystemSymbols/tabler-file-filled.svg SystemSymbols/tabler-file-filled.svg
+	SystemSymbols/tabler-file-text-filled.svg SystemSymbols/tabler-file-text-filled.svg
+	SystemSymbols/tabler-grid-dots.svg SystemSymbols/tabler-grid-dots.svg
+	SystemSymbols/tabler-hand-finger.svg SystemSymbols/tabler-hand-finger.svg
+	SystemSymbols/tabler-hand-move.svg SystemSymbols/tabler-hand-move.svg
+	SystemSymbols/tabler-hand-off.svg SystemSymbols/tabler-hand-off.svg
+	SystemSymbols/tabler-heart-off.svg SystemSymbols/tabler-heart-off.svg
+	SystemSymbols/tabler-help-circle-filled.svg SystemSymbols/tabler-help-circle-filled.svg
+	SystemSymbols/tabler-history.svg SystemSymbols/tabler-history.svg
+	SystemSymbols/tabler-hourglass.svg SystemSymbols/tabler-hourglass.svg
+	SystemSymbols/tabler-hourglass-low.svg SystemSymbols/tabler-hourglass-low.svg
+	SystemSymbols/tabler-id.svg SystemSymbols/tabler-id.svg
+	SystemSymbols/tabler-id-filled.svg SystemSymbols/tabler-id-filled.svg
+	SystemSymbols/tabler-infinity.svg SystemSymbols/tabler-infinity.svg
+	SystemSymbols/tabler-karate.svg SystemSymbols/tabler-karate.svg
+	SystemSymbols/tabler-key.svg SystemSymbols/tabler-key.svg
+	SystemSymbols/tabler-key-off.svg SystemSymbols/tabler-key-off.svg
+	SystemSymbols/tabler-language.svg SystemSymbols/tabler-language.svg
+	SystemSymbols/tabler-lasso.svg SystemSymbols/tabler-lasso.svg
+	SystemSymbols/tabler-list-search.svg SystemSymbols/tabler-list-search.svg
+	SystemSymbols/tabler-location.svg SystemSymbols/tabler-location.svg
+	SystemSymbols/tabler-logout.svg SystemSymbols/tabler-logout.svg
+	SystemSymbols/tabler-mail-opened-filled.svg SystemSymbols/tabler-mail-opened-filled.svg
+	SystemSymbols/tabler-masks-theater.svg SystemSymbols/tabler-masks-theater.svg
+	SystemSymbols/tabler-math-function.svg SystemSymbols/tabler-math-function.svg
+	SystemSymbols/tabler-maximize.svg SystemSymbols/tabler-maximize.svg
+	SystemSymbols/tabler-message.svg SystemSymbols/tabler-message.svg
+	SystemSymbols/tabler-message-circle.svg SystemSymbols/tabler-message-circle.svg
+	SystemSymbols/tabler-message-circle-filled.svg SystemSymbols/tabler-message-circle-filled.svg
+	SystemSymbols/tabler-message-filled.svg SystemSymbols/tabler-message-filled.svg
+	SystemSymbols/tabler-messages.svg SystemSymbols/tabler-messages.svg
+	SystemSymbols/tabler-mood-smile-filled.svg SystemSymbols/tabler-mood-smile-filled.svg
+	SystemSymbols/tabler-movie.svg SystemSymbols/tabler-movie.svg
+	SystemSymbols/tabler-movie-filled.svg SystemSymbols/tabler-movie-filled.svg
+	SystemSymbols/tabler-mug.svg SystemSymbols/tabler-mug.svg
+	SystemSymbols/tabler-mug-filled.svg SystemSymbols/tabler-mug-filled.svg
+	SystemSymbols/tabler-navigation.svg SystemSymbols/tabler-navigation.svg
+	SystemSymbols/tabler-navigation-filled.svg SystemSymbols/tabler-navigation-filled.svg
+	SystemSymbols/tabler-palette.svg SystemSymbols/tabler-palette.svg
+	SystemSymbols/tabler-palette-filled.svg SystemSymbols/tabler-palette-filled.svg
+	SystemSymbols/tabler-percentage.svg SystemSymbols/tabler-percentage.svg
+	SystemSymbols/tabler-picture-in-picture.svg SystemSymbols/tabler-picture-in-picture.svg
+	SystemSymbols/tabler-pills.svg SystemSymbols/tabler-pills.svg
+	SystemSymbols/tabler-pills-filled.svg SystemSymbols/tabler-pills-filled.svg
+	SystemSymbols/tabler-ping-pong.svg SystemSymbols/tabler-ping-pong.svg
+	SystemSymbols/tabler-plane-arrival-filled.svg SystemSymbols/tabler-plane-arrival-filled.svg
+	SystemSymbols/tabler-plane-departure-filled.svg SystemSymbols/tabler-plane-departure-filled.svg
+	SystemSymbols/tabler-player-track-next.svg SystemSymbols/tabler-player-track-next.svg
+	SystemSymbols/tabler-player-track-prev.svg SystemSymbols/tabler-player-track-prev.svg
+	SystemSymbols/tabler-plus-minus.svg SystemSymbols/tabler-plus-minus.svg
+	SystemSymbols/tabler-quote-filled.svg SystemSymbols/tabler-quote-filled.svg
+	SystemSymbols/tabler-rectangle.svg SystemSymbols/tabler-rectangle.svg
+	SystemSymbols/tabler-rectangle-filled.svg SystemSymbols/tabler-rectangle-filled.svg
+	SystemSymbols/tabler-report-analytics.svg SystemSymbols/tabler-report-analytics.svg
+	SystemSymbols/tabler-rosette.svg SystemSymbols/tabler-rosette.svg
+	SystemSymbols/tabler-rosette-discount-check-filled.svg SystemSymbols/tabler-rosette-discount-check-filled.svg
+	SystemSymbols/tabler-rosette-filled.svg SystemSymbols/tabler-rosette-filled.svg
+	SystemSymbols/tabler-school.svg SystemSymbols/tabler-school.svg
+	SystemSymbols/tabler-school-filled.svg SystemSymbols/tabler-school-filled.svg
+	SystemSymbols/tabler-selector.svg SystemSymbols/tabler-selector.svg
+	SystemSymbols/tabler-shield.svg SystemSymbols/tabler-shield.svg
+	SystemSymbols/tabler-shield-check.svg SystemSymbols/tabler-shield-check.svg
+	SystemSymbols/tabler-shield-check-filled.svg SystemSymbols/tabler-shield-check-filled.svg
+	SystemSymbols/tabler-shield-checkered.svg SystemSymbols/tabler-shield-checkered.svg
+	SystemSymbols/tabler-shield-exclamation.svg SystemSymbols/tabler-shield-exclamation.svg
+	SystemSymbols/tabler-shield-filled.svg SystemSymbols/tabler-shield-filled.svg
+	SystemSymbols/tabler-shield-half.svg SystemSymbols/tabler-shield-half.svg
+	SystemSymbols/tabler-shield-off.svg SystemSymbols/tabler-shield-off.svg
+	SystemSymbols/tabler-signature.svg SystemSymbols/tabler-signature.svg
+	SystemSymbols/tabler-ski-jumping.svg SystemSymbols/tabler-ski-jumping.svg
+	SystemSymbols/tabler-snowboarding.svg SystemSymbols/tabler-snowboarding.svg
+	SystemSymbols/tabler-sparkle.svg SystemSymbols/tabler-sparkle.svg
+	SystemSymbols/tabler-sparkle-filled.svg SystemSymbols/tabler-sparkle-filled.svg
+	SystemSymbols/tabler-speakerphone.svg SystemSymbols/tabler-speakerphone.svg
+	SystemSymbols/tabler-square.svg SystemSymbols/tabler-square.svg
+	SystemSymbols/tabler-square-filled.svg SystemSymbols/tabler-square-filled.svg
+	SystemSymbols/tabler-square-rounded.svg SystemSymbols/tabler-square-rounded.svg
+	SystemSymbols/tabler-square-rounded-filled.svg SystemSymbols/tabler-square-rounded-filled.svg
+	SystemSymbols/tabler-square-x.svg SystemSymbols/tabler-square-x.svg
+	SystemSymbols/tabler-square-x-filled.svg SystemSymbols/tabler-square-x-filled.svg
+	SystemSymbols/tabler-squares.svg SystemSymbols/tabler-squares.svg
+	SystemSymbols/tabler-stack.svg SystemSymbols/tabler-stack.svg
+	SystemSymbols/tabler-stack-filled.svg SystemSymbols/tabler-stack-filled.svg
+	SystemSymbols/tabler-stack-pop.svg SystemSymbols/tabler-stack-pop.svg
+	SystemSymbols/tabler-stack-push.svg SystemSymbols/tabler-stack-push.svg
+	SystemSymbols/tabler-stopwatch.svg SystemSymbols/tabler-stopwatch.svg
+	SystemSymbols/tabler-swimming.svg SystemSymbols/tabler-swimming.svg
+	SystemSymbols/tabler-tag-filled.svg SystemSymbols/tabler-tag-filled.svg
+	SystemSymbols/tabler-temperature.svg SystemSymbols/tabler-temperature.svg
+	SystemSymbols/tabler-ticket.svg SystemSymbols/tabler-ticket.svg
+	SystemSymbols/tabler-ticket-filled.svg SystemSymbols/tabler-ticket-filled.svg
+	SystemSymbols/tabler-train.svg SystemSymbols/tabler-train.svg
+	SystemSymbols/tabler-train-filled.svg SystemSymbols/tabler-train-filled.svg
+	SystemSymbols/tabler-trending-down.svg SystemSymbols/tabler-trending-down.svg
+	SystemSymbols/tabler-trending-up.svg SystemSymbols/tabler-trending-up.svg
+	SystemSymbols/tabler-trophy.svg SystemSymbols/tabler-trophy.svg
+	SystemSymbols/tabler-trophy-filled.svg SystemSymbols/tabler-trophy-filled.svg
+	SystemSymbols/tabler-typography.svg SystemSymbols/tabler-typography.svg
+	SystemSymbols/tabler-umbrella.svg SystemSymbols/tabler-umbrella.svg
+	SystemSymbols/tabler-umbrella-filled.svg SystemSymbols/tabler-umbrella-filled.svg
+	SystemSymbols/tabler-user-square.svg SystemSymbols/tabler-user-square.svg
+	SystemSymbols/tabler-user-square-filled.svg SystemSymbols/tabler-user-square-filled.svg
+	SystemSymbols/tabler-versions.svg SystemSymbols/tabler-versions.svg
+	SystemSymbols/tabler-volume-4-filled.svg SystemSymbols/tabler-volume-4-filled.svg
+	SystemSymbols/tabler-wand.svg SystemSymbols/tabler-wand.svg
+	SystemSymbols/tabler-world.svg SystemSymbols/tabler-world.svg
+	SystemSymbols/view-list-ordered-symbolic.svg SystemSymbols/view-list-ordered-symbolic.svg
+	SystemSymbols/view-paged-symbolic.svg SystemSymbols/view-paged-symbolic.svg
+	SystemSymbols/view-restore-symbolic.svg SystemSymbols/view-restore-symbolic.svg
+	SystemSymbols/help-about-symbolic.svg SystemSymbols/help-about-symbolic.svg
+	SystemSymbols/tabler-arrow-down-left.svg SystemSymbols/tabler-arrow-down-left.svg
+	SystemSymbols/tabler-arrow-down-right.svg SystemSymbols/tabler-arrow-down-right.svg
+	SystemSymbols/tabler-arrow-up-left.svg SystemSymbols/tabler-arrow-up-left.svg
+	SystemSymbols/tabler-key-filled.svg SystemSymbols/tabler-key-filled.svg
+	SystemSymbols/tabler-refresh.svg SystemSymbols/tabler-refresh.svg
 
 	NSMenuArrow.tiff NSMenu.subproj/NSMenuArrow.tiff
 	NSMenuViewDoubleRightArrowGray.tiff NSMenu.subproj/NSMenuViewDoubleRightArrowGray.tiff

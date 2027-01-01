@@ -151,11 +151,15 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
 
     // construct version string according to docs
     NSString *VerUsed = Version ? Version : CFBundleVersion;
+    if ([VerUsed length] == 0)
+        VerUsed = nil;
     NSString *AppVerUsed =
             ApplicationVersion
-                    ? ApplicationVersion
-                    : [NSString stringWithFormat: @"Version %@",
-                                                  CFBundleShortVersionString];
+                    ? ([ApplicationVersion length] > 0 ? ApplicationVersion : nil)
+                    : ([CFBundleShortVersionString length] > 0
+                               ? [NSString stringWithFormat: @"Version %@",
+                                                             CFBundleShortVersionString]
+                               : nil);
     if (!AppVerUsed) {
         if (VerUsed)
             [versionField
@@ -174,7 +178,8 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
     }
 
     // set up copyright
-    [legalTextField setStringValue: Copyright];
+    if (Copyright)
+        [legalTextField setStringValue: Copyright];
 
     // it may be a good idea to inform developer about not supporting Credits
     // being set up here

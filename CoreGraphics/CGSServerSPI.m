@@ -70,9 +70,10 @@ void _CGSResetMainConnection(void)
 CGError CGSSetWindowAlpha(CGSConnectionID connection, CGSWindowID windowID,
                           float alpha)
 {
+    CGS_SCOPED_POOL;
     // The identifier is a CGS window of the connection, or the window number AppKit reports for one of
     // its windows.
-    CGSWindow *window = [[_CGSConnectionForID(connection) windowForId: windowID] retain];
+    CGSWindow *window = [_CGSConnectionForID(connection) copyWindowForId: windowID];
     CGWindow *appWindow = [CGWindow windowWithWindowNumber: windowID];
 
     // GUESS: clamp to the NSWindow.alphaValue range (NaN becomes 0).
@@ -97,10 +98,29 @@ CGError CGSSetWindowAlpha(CGSConnectionID connection, CGSWindowID windowID,
 // for that, so the radius is accepted for a window that exists and the window is shown without the blur.
 CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection, CGSWindowID windowID, int radius)
 {
-    if ([_CGSConnectionForID(connection) windowForId: windowID] == nil &&
+    CGS_SCOPED_WINDOW window = [_CGSConnectionForID(connection) copyWindowForId: windowID];
+    if (window == nil &&
         [CGWindow windowWithWindowNumber: windowID] == nil)
         return kCGErrorIllegalArgument;
     return kCGErrorSuccess;
+}
+
+CGError CGSSetWindowBackgroundBlurRadiusStyle(CGSConnectionID connection, CGSWindowID windowID, int radius, int style)
+{
+    (void)style;
+    return CGSSetWindowBackgroundBlurRadius(connection, windowID, radius);
+}
+
+// SPI. GUESS: opacity-hint variant of CGSSetWindowBackgroundBlurRadius;
+// delegates window-existence validation to CGSSetWindowBackgroundBlurRadius and
+// ignores opacityHint since neither backend composites window-server blur. Not
+// documented; exact type of opacityHint and any range validation have not been
+// measured on real macOS yet.
+// Test: tests/coregraphics-window-blur-opacity-hint.m.
+COREGRAPHICS_EXPORT CGError CGSSetWindowBackgroundBlurRadiusWithOpacityHint(CGSConnectionID connection, CGSWindowID windowID, int radius, double opacityHint)
+{
+    (void) opacityHint;
+    return CGSSetWindowBackgroundBlurRadius(connection, windowID, radius);
 }
 
 #pragma mark - Connection properties
@@ -245,4 +265,18 @@ CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnection
     if (outConnectionIsCurrentlyIdle != NULL)
         *outConnectionIsCurrentlyIdle = true;
     return kCGErrorSuccess;
+}
+
+// Measured on macOS 26 (cristim/darling Actions run 52128090670), read as bool: false for the calling program, another
+// application, one with a blocked main thread (whether events reached it was not checked), and unknown processes. True was
+// never seen. NULL crashed there. Stub: an application that hangs is not noticed.
+bool CGSEventIsAppUnresponsive(CGSConnectionID cid, const void *processSerialNumber)
+{
+    // No block here: the compiler of the ppc slice has none. A race only logs twice.
+    static bool logged;
+    if (!logged) {
+        logged = true;
+        NSLog(@"STUB: CGSEventIsAppUnresponsive always answers no");
+    }
+    return false;
 }

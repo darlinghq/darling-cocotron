@@ -1,3 +1,4 @@
+#import "KTFrameInternal.h"
 #import <CoreText/CTTypesetter.h>
 #import <CoreText/CTLine.h>
 #import "KTCoreTextInternal.h"
@@ -25,6 +26,7 @@
     uint64_t _charBreakGen;
     // For the lines: whether they need the bidirectional algorithm (-1 before the first), and its last paragraph.
     int _needsBidi;
+    BOOL _hasTabs;
     KTBidiParagraph _bidiParagraph;
     pthread_mutex_t _bidiLock;
 }
@@ -111,7 +113,12 @@ CTTypesetterRef CTTypesetterCreateWithUniCharProviderAndOptions(CTUniCharProvide
     return typesetter;
 }
 
-CTLineRef CTTypesetterCreateLine(CTTypesetterRef typesetter, CFRange stringRange) {
+CFAttributedStringRef KTTypesetterString(CTTypesetterRef typesetter) {
+    return ((_CTTypesetter *)typesetter)->_string;
+}
+
+CTLineRef KTTypesetterCreateLine(CTTypesetterRef typesetter, CFRange stringRange,
+        double offset, const KTParagraphLayout *style) {
     _CTTypesetter *ts = (_CTTypesetter *)typesetter;
     if (!ts || !ts->_string) {
         return NULL;
@@ -123,20 +130,27 @@ CTLineRef CTTypesetterCreateLine(CTTypesetterRef typesetter, CFRange stringRange
     if (stringRange.length == 0)
         stringRange.length = totalLen - stringRange.location;
     pthread_mutex_lock(&ts->_bidiLock);
-    if (ts->_needsBidi < 0)
+    if (ts->_needsBidi < 0) {
         ts->_needsBidi = KTCoreTextStringNeedsBidi(ts->_string);
+        ts->_hasTabs = CFStringFind(CFAttributedStringGetString(ts->_string), CFSTR("\t"), 0).location != kCFNotFound;
+    }
     int needsBidi = ts->_needsBidi;
+    bool hasTabs = ts->_hasTabs;
     if (!needsBidi) {
         pthread_mutex_unlock(&ts->_bidiLock);
-        return KTCoreTextCreateLine(ts->_string, stringRange, false, NULL);
+        return KTCoreTextCreateLine(ts->_string, stringRange, false, NULL, hasTabs, offset, style);
     }
-    CTLineRef line = KTCoreTextCreateLine(ts->_string, stringRange, true, &ts->_bidiParagraph);
+    CTLineRef line = KTCoreTextCreateLine(ts->_string, stringRange, true, &ts->_bidiParagraph, hasTabs, offset, style);
     pthread_mutex_unlock(&ts->_bidiLock);
     return line;
 }
 
+CTLineRef CTTypesetterCreateLine(CTTypesetterRef typesetter, CFRange stringRange) {
+    return KTTypesetterCreateLine(typesetter, stringRange, 0, NULL);
+}
+
 CTLineRef CTTypesetterCreateLineWithOffset(CTTypesetterRef typesetter, CFRange stringRange, double offset) {
-    return CTTypesetterCreateLine(typesetter, stringRange);
+    return KTTypesetterCreateLine(typesetter, stringRange, offset, NULL);
 }
 
 #define KT_TYPESETTER_BREAK_BATCH 64
@@ -224,8 +238,10 @@ static UBreakIterator *acquireBreakIterator(_CTTypesetter *typesetter, UBreakIte
     return clone;
 }
 
+// The places to break after cursor, up to the first that is not before limit, unless limit is 0. The text up to limit is
+// one line or a part of one.
 static int32_t collectBreaks(_CTTypesetter *typesetter, UBreakIteratorType kind,
-                             CFIndex cursor, int32_t outEnds[KT_TYPESETTER_BREAK_BATCH],
+                             CFIndex cursor, CFIndex limit, int32_t outEnds[KT_TYPESETTER_BREAK_BATCH],
                              BOOL *outHitHard, UErrorCode *outStatus) {
     *outHitHard = NO;
     *outStatus = U_ZERO_ERROR;
@@ -251,6 +267,11 @@ static int32_t collectBreaks(_CTTypesetter *typesetter, UBreakIteratorType kind,
         for (int32_t end = ubrk_following(iterator, (int32_t)cursor);
              end != UBRK_DONE && end > cursor;
              end = ubrk_next(iterator)) {
+            if (limit && end >= limit) {
+                outEnds[count++] = end;
+                *outHitHard = YES;
+                break;
+            }
             outEnds[count++] = end;
             if (kind == UBRK_LINE && ubrk_getRuleStatus(iterator) >= UBRK_LINE_HARD) {
                 *outHitHard = YES;
@@ -273,18 +294,27 @@ static double measureLineWidth(_CTTypesetter *typesetter, CFIndex start, int32_t
     return advance;
 }
 
-static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double width, UBreakIteratorType kind) {
+typedef double (*KTMeasureBreak)(_CTTypesetter *, CFIndex, int32_t, void *);
+
+static double measureDefaultBreak(_CTTypesetter *typesetter, CFIndex start, int32_t end, void *context) {
+    (void)context;
+    return measureLineWidth(typesetter, start, end);
+}
+
+static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double width, UBreakIteratorType kind,
+        CFIndex limit, KTMeasureBreak measure, void *context) {
     if (!typesetter || !typesetter->_string || start < 0 || !(width > 0)) return 0;
     CFIndex totalLength = CFAttributedStringGetLength(typesetter->_string);
     if (start >= totalLength) return 0;
     CFIndex fit = 0;
     CFIndex cursor = start;
+    BOOL triedLimit = NO;
     int32_t batch[KT_TYPESETTER_BREAK_BATCH];
 
     for (;;) {
         BOOL hitHard = NO;
         UErrorCode status = U_ZERO_ERROR;
-        int32_t count = collectBreaks(typesetter, kind, cursor, batch, &hitHard, &status);
+        int32_t count = collectBreaks(typesetter, kind, cursor, limit, batch, &hitHard, &status);
         if (count == -1) {
             [NSException raise:NSInvalidArgumentException format:@"Typesetter string exceeds ICU index range"];
         }
@@ -295,6 +325,17 @@ static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double wid
             [NSException raise:NSInternalInconsistencyException format:@"ICU typesetter boundary analysis failed: %d", status];
         }
         if (count <= 0) break;
+        // A line this long may well take all there is; measuring it batch by batch would take quadratic time.
+        if (limit && !triedLimit && cursor - start >= 2048) {
+            triedLimit = YES;
+            int32_t last[KT_TYPESETTER_BREAK_BATCH];
+            BOOL lastIsHard = NO;
+            if (collectBreaks(typesetter, kind, limit - 1, limit, last, &lastIsHard, &status) == 1 &&
+                measure(typesetter, start, last[0], context) <= width) {
+                fit = last[0] - start;
+                break;
+            }
+        }
 
         int32_t lo = 0;
         int32_t hi = count - 1;
@@ -306,7 +347,7 @@ static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double wid
             int32_t probe = 3;
             for (;;) {
                 if (probe >= count) probe = count - 1;
-                if (measureLineWidth(typesetter, start, batch[probe]) > width) {
+                if (measure(typesetter, start, batch[probe], context) > width) {
                     hi = probe;
                     overflowed = YES;
                     break;
@@ -316,7 +357,7 @@ static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double wid
                 if (probe == count - 1) break;
                 probe = probe * 2 + 1;
             }
-        } else if (measureLineWidth(typesetter, start, batch[count - 1]) > width) {
+        } else if (measure(typesetter, start, batch[count - 1], context) > width) {
             overflowed = YES;
         } else {
             fit = batch[count - 1] - start;
@@ -325,7 +366,7 @@ static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double wid
         if (overflowed) {
             while (lo < hi) {
                 int32_t mid = lo + (hi - lo) / 2;
-                if (measureLineWidth(typesetter, start, batch[mid]) > width) {
+                if (measure(typesetter, start, batch[mid], context) > width) {
                     hi = mid;
                 } else {
                     fit = batch[mid] - start;
@@ -341,20 +382,105 @@ static CFIndex suggestBreak(_CTTypesetter *typesetter, CFIndex start, double wid
 }
 
 CFIndex CTTypesetterSuggestLineBreak(CTTypesetterRef typesetter, CFIndex startIndex, double width) {
-    CFIndex fit = suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_LINE);
-    return fit ? fit : suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_CHARACTER);
-}
-
-CFIndex CTTypesetterSuggestLineBreakWithOffset(CTTypesetterRef typesetter, CFIndex startIndex, double width, double offset) {
-    return CTTypesetterSuggestLineBreak(typesetter, startIndex, width);
+    CFIndex fit = suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_LINE, 0, measureDefaultBreak, NULL);
+    return fit ? fit : suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_CHARACTER,
+                                    0, measureDefaultBreak, NULL);
 }
 
 CFIndex CTTypesetterSuggestClusterBreak(CTTypesetterRef typesetter, CFIndex startIndex, double width) {
-    return suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_CHARACTER);
+    return suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_CHARACTER, 0, measureDefaultBreak, NULL);
+}
+
+typedef struct {
+    double offset, width;
+    const KTParagraphLayout *style;
+    CTLineRef line;
+    CFIndex lineEnd;
+} KTBreakLayout;
+
+static double measureOffsetBreak(_CTTypesetter *typesetter, CFIndex start, int32_t end, void *context) {
+    KTBreakLayout *layout = context;
+    // The next place to break can be far behind the margin, as in a long text without spaces. Measuring all of it for
+    // each of its lines would take quadratic time, so start with a part of it, which cannot be wider than the whole.
+    for (CFIndex length = 1024; length < end - start; length *= 2) {
+        CTLineRef part = KTTypesetterCreateLine((CTTypesetterRef)typesetter, CFRangeMake(start, length),
+                                              layout->offset, layout->style);
+        if (!part) break;
+        double width = CTLineGetTypographicBounds(part, NULL, NULL, NULL) - CTLineGetTrailingWhitespaceWidth(part);
+        CFRelease(part);
+        if (width > layout->width) return width;
+    }
+    CTLineRef line = KTTypesetterCreateLine((CTTypesetterRef)typesetter, CFRangeMake(start, end - start),
+                                          layout->offset, layout->style);
+    if (!line)
+        [NSException raise:NSInternalInconsistencyException format:@"Cannot measure typesetter line"];
+    double width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    // QUIRK: with word wrapping, but not with character wrapping, the whitespace at the end of a line can extend past
+    // the margin. Black-box, macOS 27.3 (tier 2).
+    // Tests: tests/coretext-paragraph-indents.m, tests/coretext-line-break-modes.m
+    if (layout->style != NULL && layout->style->breakMode == kCTLineBreakByWordWrapping && width > layout->width)
+        width -= CTLineGetTrailingWhitespaceWidth(line);
+    // Keep the winning frame line so the framesetter need not shape it again.
+    if (layout->style != NULL && width <= layout->width && end > layout->lineEnd) {
+        if (layout->line) CFRelease(layout->line);
+        layout->line = line;
+        layout->lineEnd = end;
+    } else {
+        CFRelease(line);
+    }
+    return width;
 }
 
 CFIndex CTTypesetterSuggestClusterBreakWithOffset(CTTypesetterRef typesetter, CFIndex startIndex, double width, double offset) {
-    return CTTypesetterSuggestClusterBreak(typesetter, startIndex, width);
+    if (offset == 0) return CTTypesetterSuggestClusterBreak(typesetter, startIndex, width);
+    KTBreakLayout layout = { offset, width, NULL, NULL, 0 };
+    return suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_CHARACTER, 0, measureOffsetBreak, &layout);
+}
+
+CFIndex CTTypesetterSuggestLineBreakWithOffset(CTTypesetterRef typesetter, CFIndex startIndex, double width, double offset) {
+    if (offset == 0) return CTTypesetterSuggestLineBreak(typesetter, startIndex, width);
+    KTBreakLayout layout = { offset, width, NULL, NULL, 0 };
+    CFIndex fit = suggestBreak((_CTTypesetter *)typesetter, startIndex, width, UBRK_LINE, 0, measureOffsetBreak, &layout);
+    return fit ? fit : CTTypesetterSuggestClusterBreakWithOffset(typesetter, startIndex, width, offset);
+}
+
+CTLineRef KTTypesetterCreateFrameLine(CTTypesetterRef typesetter, CFIndex start, CFIndex end,
+        double width, double offset, const KTParagraphLayout *style, CFIndex *count) {
+    _CTTypesetter *ts = (_CTTypesetter *)typesetter;
+    KTBreakLayout layout = { offset, width, style, NULL, 0 };
+    CFIndex fit = 0;
+    CTLineRef line = NULL;
+    @try {
+        if (style->breakMode == kCTLineBreakByWordWrapping)
+            fit = suggestBreak(ts, start, width, UBRK_LINE, end, measureOffsetBreak, &layout);
+        if (!fit)
+            fit = suggestBreak(ts, start, width, UBRK_CHARACTER, end, measureOffsetBreak, &layout);
+        if (fit && layout.lineEnd == start + fit && layout.lineEnd <= end) {
+            line = layout.line;
+            layout.line = NULL;
+        }
+    } @finally {
+        if (layout.line) CFRelease(layout.line);
+    }
+    // QUIRK: a range that ends within a word ends its line there only if the line has room for the whole word.
+    // Black-box, macOS 27.3 (tier 2). Test: tests/coretext-line-break-modes.m
+    fit = MIN(fit, end - start);
+    if (!fit) {
+        // QUIRK: a line too narrow for anything still takes a cluster, and with word wrapping the whitespace after it.
+        // Black-box, macOS 27.3 (tier 2). Tests: tests/coretext-paragraph-indents.m, tests/coretext-line-break-modes.m
+        CFStringRef text = CFAttributedStringGetString(ts->_string);
+        CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(text, start);
+        CFIndex next = MIN(end, MAX(start + 1, cluster.location + cluster.length));
+        if (style->breakMode == kCTLineBreakByWordWrapping) {
+            // `end` is right after the only separator there can be
+            CFCharacterSetRef spaces = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
+            while (next < end && CFCharacterSetIsCharacterMember(spaces, CFStringGetCharacterAtIndex(text, next)))
+                ++next;
+        }
+        fit = next - start;
+    }
+    *count = fit;
+    return line ? line : KTTypesetterCreateLine(typesetter, CFRangeMake(start, fit), offset, style);
 }
 
 // GUESS (rung 6): signature and semantics inferred from the name only; no public declaration found; a wrong guess can

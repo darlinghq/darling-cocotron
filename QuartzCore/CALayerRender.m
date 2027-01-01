@@ -24,6 +24,7 @@
 #import "CARetire.h"
 #import <Foundation/NSAutoreleasePool.h>
 #import "CALayerInternal.h"
+#import "CABackdropLayer.h"
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CATextLayer.h>
 #import <math.h>
@@ -117,11 +118,14 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
         [self _renderContents: [self contents] inContext: context];
         return;
     }
-    NS_EXTRA(CALayer, self)->_showsAnimation = NO; // for the extent
-    CGImageRef image = [self _newImageOf: self extent: [self _contentsExtent]];
+    CGFloat scale;
+    CGImageRef image = [self _newImageOf: self extent: [self _contentsExtent] scale: &scale];
+    // -_renderContents:inContext: sizes the image by these, not by the ones of the contents.
+    CGFloat reducedScale = NS_EXTRA(CALayer, self)->_reducedScale;
+    NS_EXTRA(CALayer, self)->_reducedScale = scale < NS_EXTRA(CALayer, self)->_contentsScale ? scale : 0;
     [self _renderContents: (id) image inContext: context];
+    NS_EXTRA(CALayer, self)->_reducedScale = reducedScale;
     CGImageRelease(image);
-    NS_EXTRA(CALayer, self)->_showsAnimation = YES;
 }
 
 - (void) _renderContents: (id) contents inContext: (CGContextRef) context {
@@ -142,7 +146,7 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     } else {
         CGImageRetain(image);
     }
-    CGFloat scale = [self contentsScale] > 0 ? [self contentsScale] : 1;
+    CGFloat scale = [self _pixelsPerPoint];
     CGRect rect = contentsRectForGravity(
             [self contentsGravity], [self bounds],
             CGSizeMake(CGImageGetWidth(image) / scale,
@@ -267,6 +271,15 @@ static __thread struct {
     }
 
     CGColorRef background = [self backgroundColor];
+    if ([self isKindOfClass: [CABackdropLayer class]]) {
+        // A CGContext capture has only the material's fallback color. A
+        // full-surface decoration may already have that color on its parent.
+        CABackdropLayer *backdrop = (CABackdropLayer *) self;
+        if ([backdrop _darlingReplacesSuperlayerBackground])
+            background = NULL;
+        else if ([backdrop _darlingBlurRadius] > 0 && backdrop.darlingFallbackColor != NULL)
+            background = backdrop.darlingFallbackColor;
+    }
     if (background != NULL) {
         CGContextSaveGState(context);
         CGContextSetFillColorWithColor(context, background);

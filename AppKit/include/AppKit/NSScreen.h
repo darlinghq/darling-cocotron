@@ -44,9 +44,12 @@ typedef NSString *NSDeviceDescriptionKey;
 }
 
 @property(readonly) NSWindowDepth depth;
+// Zero-terminated.
+- (const NSWindowDepth *) supportedWindowDepths NS_RETURNS_INNER_POINTER;
 @property(readonly, copy) NSDictionary<NSDeviceDescriptionKey, id> *deviceDescription;
 
 @property (nullable, class, readonly, retain) NSScreen *mainScreen;
+@property (nullable, class, readonly, retain) NSScreen *deepestScreen;
 
 @property(class, readonly, retain, nonnull) NSArray<NSScreen *> *screens;
 

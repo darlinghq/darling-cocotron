@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPoofAnimation.h"
 #import "NSGraphics-Private.h"
+#import "NSInterfacePart/NSGraphicsStyleInternal.h"
 #include <math.h>
 
 const CGFloat NSBlack = 0;
@@ -608,16 +609,22 @@ void NSDrawGroove(NSRect rect, NSRect clipRect) {
     NSRect rects[4];
     NSColor *colors[4];
     int i;
+    // QUIRK: under DarkAqua the lines of the groove are grays of 22 and 52. Not documented. Evidence: black-box renders of a
+    // scroll view with a groove border on macOS 10.14.4 (tier 2), program built with the 10.14 SDK.
+    // Test: tests/appkit-dark-control-parts.m
+    BOOL dark = NSAquaDrawsDark();
+    NSColor *shadow = dark ? [NSColor colorWithCalibratedWhite: 22 / 255.0 alpha: 1] : [NSColor controlShadowColor];
+    NSColor *light = dark ? [NSColor colorWithCalibratedWhite: 52 / 255.0 alpha: 1] : [NSColor whiteColor];
 
     for (i = 0; i < 4; i++)
         rects[i] = rect;
 
     if ([[NSGraphicsContext currentContext] isFlipped]) {
-        colors[0] = [NSColor controlShadowColor];
-        colors[1] = [NSColor whiteColor];
+        colors[0] = shadow;
+        colors[1] = light;
         rects[1].origin.x += 1;
         rects[1].origin.y += 1;
-        colors[2] = [NSColor controlShadowColor];
+        colors[2] = shadow;
         rects[2].origin.x += 2;
         rects[2].origin.y += 2;
         rects[2].size.width -= 3;
@@ -628,11 +635,11 @@ void NSDrawGroove(NSRect rect, NSRect clipRect) {
         rects[3].size.width -= 4;
         rects[3].size.height -= 4;
     } else {
-        colors[0] = [NSColor controlShadowColor];
-        colors[1] = [NSColor whiteColor];
+        colors[0] = shadow;
+        colors[1] = light;
         rects[1].origin.x += 1;
         rects[1].size.height -= 1;
-        colors[2] = [NSColor controlShadowColor];
+        colors[2] = shadow;
         rects[2].origin.x += 2;
         rects[2].origin.y += 1;
         rects[2].size.width -= 3;
@@ -755,14 +762,26 @@ void NSCopyBits(int gState, NSRect rect, NSPoint point) {
     CGContextCopyBits(NSCurrentGraphicsPort(), rect, point, gState);
 }
 
-// NSBestDepth and the NSWindowDepth helpers. The depths a window can use are
-// the three RGB depths declared in NSGraphics.h; the helpers describe those.
-// NSBestDepth picks the smallest available depth whose samples are at least
-// the requested size, falling back to the deepest one, and reports an exact
-// match only for an RGB colour space and a non-planar request that names the
-// samples and pixels of that depth.
+// NSBestDepth and the NSWindowDepth helpers. A depth's low byte is its bits per sample and its high byte
+// the colour model. NSGraphics.h names three of the depths; NSAvailableWindowDepths and
+// -[NSScreen supportedWindowDepths] also list a gray one and a 4 bit RGB one.
+// Observed on macOS 10.14.4 and 26.7.3 (x86_64). Tests: tests/appkit-graphics-depth.m and
+// tests/appkit-screen-depth.m
+enum {
+    kBlackColorModel = 0,
+    kGrayColorModel = 1,
+    kRGBColorModel = 2,
+    kCMYKColorModel = 5,
+    kDeviceRGBColorModel = 6,
+
+    kDepthTwoBitGray = 0x102,
+    kDepthEightBitGray = 0x108,
+    kDepthEightBitRGB = 0x202,
+    kDepthTwelveBitRGB = 0x204,
+};
+
 static const NSWindowDepth availableDepths[] = {
-    NSWindowDepthTwentyfourBitRGB, NSWindowDepthSixtyfourBitRGB,
+    kDepthEightBitGray, kDepthTwelveBitRGB, NSWindowDepthTwentyfourBitRGB, NSWindowDepthSixtyfourBitRGB,
     NSWindowDepthOnehundredtwentyeightBitRGB, 0
 };
 
@@ -771,51 +790,84 @@ const NSWindowDepth *NSAvailableWindowDepths(void) {
 }
 
 NSInteger NSBitsPerSampleFromDepth(NSWindowDepth depth) {
-    switch (depth) {
-    case NSWindowDepthTwentyfourBitRGB:
+    return depth & 0xff;
+}
+
+NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
+    switch ((NSInteger) depth) {
+    case kDepthTwoBitGray:
+        return 2;
+    case kDepthEightBitGray:
+    case kDepthEightBitRGB:
         return 8;
+    case kDepthTwelveBitRGB:
+        return 12;
+    case NSWindowDepthTwentyfourBitRGB:
+        return 24;
     case NSWindowDepthSixtyfourBitRGB:
-        return 16;
+        return 64;
     case NSWindowDepthOnehundredtwentyeightBitRGB:
-        return 32;
+        return 128;
     }
 
     return 0;
 }
 
+// The one component of a gray depth is its only plane.
 BOOL NSPlanarFromDepth(NSWindowDepth depth) {
-    return NO;
+    return (depth >> 8) == kGrayColorModel && NSBitsPerPixelFromDepth(depth) != 0;
 }
 
+// The colour model alone names the space, whatever the low byte says.
 NSColorSpaceName NSColorSpaceFromDepth(NSWindowDepth depth) {
-    if (NSBitsPerSampleFromDepth(depth) == 0)
-        return nil;
+    switch (depth >> 8) {
+    case kBlackColorModel:
+        return NSCalibratedBlackColorSpace;
+    case kGrayColorModel:
+        return NSCalibratedWhiteColorSpace;
+    case kRGBColorModel:
+        return NSCalibratedRGBColorSpace;
+    case kCMYKColorModel:
+        return NSDeviceCMYKColorSpace;
+    case kDeviceRGBColorModel:
+        return NSDeviceRGBColorSpace;
+    }
 
-    return NSCalibratedRGBColorSpace;
+    return nil;
 }
 
+// QUIRK: the depth follows from the colour model and the bits per sample alone, not as the smallest
+// depth that is deep enough: 5 to 15 bits give 24 bit RGB, and so does any other size from 17 up
+// except 32. exactMatch ignores the pixel size and planarity, and is NO for CMYK. The documentation
+// only says that an inexact request gets the best depth. Evidence: black-box observation on macOS
+// 10.14.4 and 26.7.3 (tier 2) of 0 to 34 bits per sample.
+// Test: tests/appkit-graphics-depth.m
 NSWindowDepth NSBestDepth(NSColorSpaceName colorSpace, NSInteger bitsPerSample,
                           NSInteger bitsPerPixel, BOOL planar,
                           BOOL *exactMatch)
 {
-    NSWindowDepth best = NSWindowDepthOnehundredtwentyeightBitRGB;
-    int i;
+    NSWindowDepth best;
+    BOOL exact;
 
-    for (i = 0; availableDepths[i] != 0; i++) {
-        if (NSBitsPerSampleFromDepth(availableDepths[i]) >= bitsPerSample) {
-            best = availableDepths[i];
-            break;
-        }
+    if ([colorSpace isEqualToString: NSCalibratedWhiteColorSpace] ||
+        [colorSpace isEqualToString: NSDeviceWhiteColorSpace]) {
+        best = (bitsPerSample == 1 || bitsPerSample == 2) ? kDepthTwoBitGray : kDepthEightBitGray;
+        exact = bitsPerSample <= 8;
+    } else {
+        if (bitsPerSample >= 1 && bitsPerSample <= 4)
+            best = kDepthTwelveBitRGB;
+        else if (bitsPerSample == 16)
+            best = NSWindowDepthSixtyfourBitRGB;
+        else if (bitsPerSample == 32)
+            best = NSWindowDepthOnehundredtwentyeightBitRGB;
+        else
+            best = NSWindowDepthTwentyfourBitRGB;
+
+        exact = bitsPerSample <= 32 && ![colorSpace isEqualToString: NSDeviceCMYKColorSpace];
     }
 
-    if (exactMatch != NULL) {
-        BOOL rgb = [colorSpace isEqualToString: NSCalibratedRGBColorSpace] ||
-                   [colorSpace isEqualToString: NSDeviceRGBColorSpace];
-
-        *exactMatch = rgb && !planar &&
-                      NSBitsPerSampleFromDepth(best) == bitsPerSample &&
-                      NSBitsPerPixelFromDepth(best) == bitsPerPixel;
-    }
+    if (exactMatch != NULL)
+        *exactMatch = exact;
 
     return best;
 }

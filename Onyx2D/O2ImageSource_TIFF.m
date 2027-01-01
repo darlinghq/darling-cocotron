@@ -20,9 +20,37 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Decoder_TIFF.h>
+#import <Onyx2D/O2EXIFDecoder.h>
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_TIFF.h>
 #import <Onyx2D/O2TIFFImageDirectory.h>
+
+/* The offset of the image file directory number index (TIFF 6.0, section 2),
+ * 0 when the file has no such directory. */
+static size_t directoryOffset(CFDataRef data, NSUInteger index) {
+    if (data == NULL || CFDataGetLength(data) < 8)
+        return 0;
+    const uint8_t *bytes = CFDataGetBytePtr(data);
+    size_t length = CFDataGetLength(data);
+    BOOL big = bytes[0] == 'M';
+    size_t at = 4, offset = 0;
+
+    for (NSUInteger i = 0; i <= index; i++) {
+        if (length < 4 || at > length - 4)
+            return 0;
+        uint32_t value = 0;
+        for (int b = 0; b < 4; b++)
+            value = value << 8 | bytes[at + (big ? b : 3 - b)];
+        offset = value;
+        if (offset == 0 || offset > length - 2)
+            return 0;
+        size_t entries = big ? bytes[offset] << 8 | bytes[offset + 1] : bytes[offset + 1] << 8 | bytes[offset];
+        if (entries > (length - offset - 2) / 12)
+            return 0;
+        at = offset + 2 + entries * 12;
+    }
+    return offset;
+}
 
 @implementation O2ImageSource_TIFF
 
@@ -88,7 +116,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     O2TIFFImageDirectory *directory = [entries objectAtIndex: index];
 
-    return (CFDictionaryRef)[[directory properties] copy];
+    NSMutableDictionary *properties = [NSMutableDictionary dictionaryWithDictionary: [directory properties]];
+
+    // The {TIFF}, {Exif} and {GPS} dictionaries of this image's directory
+    CFDataRef data = O2DataProviderCopyData(_provider);
+    size_t offset = directoryOffset(data, index);
+    if (offset != 0) {
+        O2EXIFDecoder *exif = [[O2EXIFDecoder alloc] initWithTIFFBytes: CFDataGetBytePtr(data)
+                                                                length: CFDataGetLength(data)
+                                                             ifdOffset: offset];
+        NSArray *keys = [NSArray arrayWithObjects: @"{TIFF}", @"{Exif}", @"{GPS}", nil];
+        for (NSUInteger i = 0; i < [keys count]; i++) {
+            id value = [[exif tags] objectForKey: [keys objectAtIndex: i]];
+            if (value != nil)
+                [properties setObject: value forKey: [keys objectAtIndex: i]];
+        }
+        [exif release];
+    }
+    if (data != NULL)
+        CFRelease(data);
+
+    return (CFDictionaryRef)[properties copy];
 }
 
 - (O2ImageRef) createImageAtIndex: (NSUInteger) index
@@ -111,75 +159,53 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     size_t width = imageWidth;
     size_t height = imageLength;
-    size_t bitsPerPixel = 32;
-    size_t bytesPerRow = width * 4;
-
-    unsigned char *bytes;
-    NSData *bitmap;
-
-    bytes = NSZoneMalloc([self zone], bytesPerRow * height);
-    if (bytes == NULL) {
-        NSLog(@"Can't allocate %zu bytes for %zux%zu bitmap for provider %@",
-              bytesPerRow * height, width, height, _provider);
-        return nil;
-    }
-
-    if (![directory getRGBAImageBytes: bytes data: [_reader data]]) {
-        NSZoneFree([self zone], bytes);
-        return nil;
-    }
-
-    unsigned opaqueSamples = [directory opaqueSamplesPerPixel];
-
-    if (opaqueSamples != 0) {
-        // An image stored without an alpha channel (3 samples RGB or 1 sample gray) is
-        // returned in that shape, like ImageIO does: 24 or 8 bits per pixel, no alpha.
-        size_t bytesPerPixel = opaqueSamples, opaqueRow = bytesPerPixel * width;
-        unsigned char *opaqueBytes = NSZoneMalloc([self zone], opaqueRow * height);
-
-        if (opaqueBytes != NULL) {
-            size_t x, y;
-
-            for (y = 0; y < height; y++)
-                for (x = 0; x < width; x++)
-                    memcpy(opaqueBytes + y * opaqueRow + x * bytesPerPixel,
-                           bytes + y * bytesPerRow + x * 4, bytesPerPixel);
-            NSZoneFree([self zone], bytes);
-            bytes = opaqueBytes;
-            bytesPerRow = opaqueRow;
-            bitsPerPixel = bytesPerPixel * 8;
-        } else {
-            opaqueSamples = 0;
+    unsigned depth, channels, alpha, photometric;
+    unsigned char *bytes = [directory copyNativePixelsFromData: [_reader data]
+                                                         depth: &depth
+                                                      channels: &channels
+                                                         alpha: &alpha
+                                                   photometric: &photometric];
+    O2BitmapInfo info;
+    O2ColorSpaceRef colorSpace;
+    if (bytes != NULL) {
+        info = alpha | (depth == 16 ? kO2BitmapByteOrder16Little : kO2BitmapByteOrderDefault);
+        // QUIRK: unprofiled TIFF uses named gray gamma 2.2, sRGB or generic CMYK.
+        // Evidence: black-box observation, macOS 27.3. Test: coregraphics-image-source-depths.
+        CFStringRef spaceName = kO2ColorSpaceSRGB;
+        if (photometric <= 1)
+            spaceName = kO2ColorSpaceGenericGrayGamma2_2;
+        else if (photometric == 5)
+            spaceName = kO2ColorSpaceGenericCMYK;
+        colorSpace = O2ColorSpaceCreateWithName(spaceName);
+    } else {
+        depth = 8;
+        channels = 4;
+        bytes = malloc(width * height * 4);
+        if (bytes == NULL)
+            return nil;
+        if (![directory getRGBAImageBytes: bytes data: [_reader data]]) {
+            free(bytes);
+            return nil;
         }
-    }
-
-    if (opaqueSamples == 0) {
-        // clamp premultiplied data, this should probably be moved into the O2Image
-        // init
-        size_t i;
-        for (i = 0; i < bytesPerRow * height; i += 4) {
+        for (size_t i = 0; i < width * height * 4; i += 4) {
             bytes[i] = MIN(bytes[i], bytes[i + 3]);
             bytes[i + 1] = MIN(bytes[i + 1], bytes[i + 3]);
             bytes[i + 2] = MIN(bytes[i + 2], bytes[i + 3]);
         }
+        info = kO2BitmapByteOrder32Big | kO2ImageAlphaPremultipliedLast;
+        colorSpace = O2ColorSpaceCreateDeviceRGB();
     }
-
-    bitmap = [[NSData alloc] initWithBytesNoCopy: bytes
-                                          length: bytesPerRow * height];
-
-    O2DataProvider *provider =
-            O2DataProviderCreateWithCFData((CFDataRef) bitmap);
-    O2ColorSpaceRef colorSpace = opaqueSamples == 1 ? O2ColorSpaceCreateDeviceGray() : O2ColorSpaceCreateDeviceRGB();
+    size_t bytesPerRow = width * channels * (depth / 8);
+    NSData *bitmap = [[NSData alloc] initWithBytesNoCopy: bytes length: bytesPerRow * height];
+    O2DataProvider *provider = O2DataProviderCreateWithCFData((CFDataRef) bitmap);
     O2Image *image =
             [[O2Image alloc] initWithWidth: width
                                     height: height
-                          bitsPerComponent: 8
-                              bitsPerPixel: bitsPerPixel
+                          bitsPerComponent: depth
+                              bitsPerPixel: depth * channels
                                bytesPerRow: bytesPerRow
                                 colorSpace: colorSpace
-                                bitmapInfo: opaqueSamples != 0
-                                                    ? kO2ImageAlphaNone
-                                                    : (kO2BitmapByteOrder32Big | kO2ImageAlphaPremultipliedLast)
+                                bitmapInfo: info
                                    decoder: NULL
                                   provider: provider
                                     decode: NULL

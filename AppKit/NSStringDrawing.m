@@ -198,6 +198,11 @@ static NSAttributedString *endedAtLine(NSAttributedString *text, NSRange line, C
 
 // Bounds of the ink of a single line, with the baseline at y == 0, y up.
 static NSRect inkBounds(NSAttributedString *text) {
+    // the glyphs of the text system, which draws this string: one per character
+    NSMutableAttributedString *plain = [[text mutableCopy] autorelease];
+    [plain addAttribute: @"KTDefaultFeaturesDisabled" value: [NSNumber numberWithBool: YES]
+                  range: NSMakeRange(0, [plain length])];
+    text = plain;
     CTLineRef line = CTLineCreateWithAttributedString((CFAttributedStringRef) text);
     NSRect bounds = NSZeroRect;
     BOOL any = NO;
@@ -443,6 +448,19 @@ static NSAttributedString *attributedString(NSString *string, NSDictionary *attr
                                             attributes: attributes] autorelease];
 }
 
+// An empty string has no characters to carry the attributes. It has no width, and the height and descender of a line
+// with them, as on macOS 26 (black-box). Test: tests/appkit-string-drawing-baselines.m
+static NSRect boundingRectOfString(NSString *string, NSDictionary *attributes, NSSize size,
+                                   NSStringDrawingOptions options, NSStringDrawingContext *context) {
+    BOOL empty = [string length] == 0;
+    TextLayout layout;
+    NSRect bounds = boundsOf(attributedString(empty ? @" " : string, attributes), size, options, context, NULL, &layout);
+    if (empty)
+        bounds.size.width = 0;
+    report(context, bounds, layout);
+    return bounds;
+}
+
 @implementation NSString (NSStringDrawing)
 
 - (void) drawAtPoint: (NSPoint) point
@@ -459,7 +477,10 @@ static NSAttributedString *attributedString(NSString *string, NSDictionary *attr
 }
 
 - (NSSize) sizeWithAttributes: (NSDictionary *) attributes {
-    return sizeOf(attributedString(self, attributes), NSZeroSize);
+    NSSize size = sizeOf(attributedString([self length] > 0 ? self : @" ", attributes), NSZeroSize);
+    if ([self length] == 0)
+        size.width = 0;
+    return size;
 }
 
 - (NSRect) boundingRectWithSize: (NSSize) size
@@ -467,7 +488,7 @@ static NSAttributedString *attributedString(NSString *string, NSDictionary *attr
                      attributes: (NSDictionary *) attributes
                         context: (NSStringDrawingContext *) context
 {
-    return boundingRect(attributedString(self, attributes), size, options, context);
+    return boundingRectOfString(self, attributes, size, options, context);
 }
 
 - (NSRect) boundingRectWithSize: (NSSize) size

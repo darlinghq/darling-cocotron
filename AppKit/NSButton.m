@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSControl-Private.h"
+#import "NSStringDrawer.h"
 #import "NSViewLayoutInternal.h"
 #import "NSConstraintBasedLayoutHostingView.h"
 #import <AppKit/NSApplication.h>
@@ -43,6 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSEdgeInsets) _roundedPushAlignmentInsets;
 - (int) _stockToggleKind;
 - (NSEdgeInsets) _toggleAlignmentInsets;
+- (BOOL) _hasStockTexturedRoundedBezel;
 @end
 
 @interface NSButtonCell (NSButtonLayoutPriorities)
@@ -53,6 +55,13 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
 static char bezelColorKey;
 
 @implementation NSButton
+
+- (NSRect) _textOverhangRect {
+    NSButtonCell *cell = [self cell];
+    if (![[NSStringDrawer sharedStringDrawer] _textMayOverhang: [cell title]])
+        return NSZeroRect;
+    return [self _overhangRectForText: [cell attributedTitle] inRect: [self bounds] wraps: NO centered: YES];
+}
 
 // springLoaded keeps its state in the extra ivars of NSControl; the ivar the compiler would synthesize clashes.
 @dynamic springLoaded;
@@ -238,6 +247,8 @@ static char bezelColorKey;
     if ([cell isKindOfClass: [NSButtonCell class]] && [cell _stockToggleKind] != 0 &&
         ([cell imagePosition] == NSImageLeft || [cell imagePosition] == NSImageOnly))
         return [cell _toggleAlignmentInsets];
+    if ([cell isKindOfClass: [NSButtonCell class]] && [cell _hasStockTexturedRoundedBezel])
+        return NSEdgeInsetsMake(0, 0, 1, 0);
     return [super alignmentRectInsets];
 }
 
@@ -641,6 +652,28 @@ static char bezelColorKey;
 
 - (void) setHasDestructiveAction: (BOOL) value {
     NS_EXTRA(NSButton, self)->_hasDestructiveAction = value;
+}
+
+@end
+
+// Not in the public headers or documentation: Mail sends both setters to buttons of the window of a new message.
+// Inferred from the names: the represented object is the one of the cell, and the flag is only stored.
+@implementation NSButton (NSMailButtonSPI)
+
+- (id) representedObject {
+    return [[self cell] representedObject];
+}
+
+- (void) setRepresentedObject: (id) object {
+    [[self cell] setRepresentedObject: object];
+}
+
+- (BOOL) isGuarded {
+    return NS_EXTRA(NSButton, self)->_guarded;
+}
+
+- (void) setGuarded: (BOOL) flag {
+    NS_EXTRA(NSButton, self)->_guarded = flag;
 }
 
 @end

@@ -61,6 +61,8 @@ typedef enum {
     NSInteger _focusRingPlacement;
     BOOL _focusRingOuterOnly;
     NSMutableArray *_focusRingStack;
+    NSInteger _flushedWindow; // the number of the window a thread other than the main one draws into with this, or 0
+    BOOL _flushQueued;
     NS_SIDE_IVARS_END(NSGraphicsContext)
 }
 

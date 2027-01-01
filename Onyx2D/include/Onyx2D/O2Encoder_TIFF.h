@@ -12,6 +12,7 @@ typedef struct O2TIFFEncoder {
     uint8_t *_mutableBytes;
     CFIndex _length;
     bool _wroteFirstImage;
+    bool _failed;
     O2DataConsumerRef _consumer;
 } * O2TIFFEncoderRef;
 

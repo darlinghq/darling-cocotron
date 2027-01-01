@@ -19,13 +19,15 @@
 
 #import <CoreData/NSBatchInsertRequest.h>
 #import <CoreData/NSEntityDescription.h>
+#import <CoreData/NSManagedObjectModel.h>
+#import <Foundation/NSException.h>
+#import "NSBatchRequests-Private.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 
 @implementation NSBatchInsertRequest
 
 @synthesize entityName = _entityName;
-@synthesize entity = _entity;
 @synthesize objectsToInsert = _objectsToInsert;
 #if __BLOCKS__
 @synthesize dictionaryHandler = _dictionaryHandler;
@@ -97,6 +99,26 @@
 }
 
 #endif /* __BLOCKS__ */
+// QUIRK: -entity on a request created from an entity name raises NSObjectInaccessibleException until a context has
+// executed the request. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/coredata-request-entity-after-use.m
+- (NSEntityDescription *) entity {
+    if (_entity == nil)
+        [NSException raise: @"NSObjectInaccessibleException"
+                    format: @"The entity of a batch insert made from the name %@ is unknown until a context executes it",
+                            _entityName];
+    return _entity;
+}
+
+- (NSEntityDescription *) _entityIfKnown {
+    return _entity;
+}
+
+- (void) _wasUsedWithModel: (NSManagedObjectModel *) model {
+    if (_entity == nil)
+        _entity = [[[model entitiesByName] objectForKey: _entityName] retain];
+}
+
 - (NSPersistentStoreRequestType) requestType {
     return NSBatchInsertRequestType;
 }
@@ -131,6 +153,14 @@
 
 @synthesize result = _result;
 @synthesize resultType = _resultType;
+
+- (instancetype) _initWithResult: (id) result type: (NSBatchInsertRequestResultType) type {
+    if ((self = [super init]) != nil) {
+        _result = [result retain];
+        _resultType = type;
+    }
+    return self;
+}
 
 - (void) dealloc {
     [_result release];

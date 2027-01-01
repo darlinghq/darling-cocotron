@@ -41,6 +41,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <strings.h>
 #include <unicode/uchar.h>
 #import "KTFontDescriptor.h"
+#import "KTFontFeatures.h"
 
 // CTFontRef and NSFont are toll-free bridged. AppKit's NSFont wraps a
 // KTFont, so an NSFont passed to these functions is unwrapped first.
@@ -76,6 +77,31 @@ static CTFontRef fontWithVertical(CTFontRef font, BOOL vertical) {
         objc_setAssociatedObject(ktFont(font), &fontVerticalKey, (id) kCFBooleanTrue,
                                  OBJC_ASSOCIATION_RETAIN);
     return font;
+}
+
+// The feature settings a font has, kept with the font object; see KTFontMergedFeatureSettings().
+static char fontFeatureSettingsKey;
+
+static NSArray *fontFeatureSettings(CTFontRef font) {
+    return objc_getAssociatedObject(ktFont(font), &fontFeatureSettingsKey);
+}
+
+// Applies settings on top of those of a font that is owned by the caller and not yet used.
+static CTFontRef fontWithFeatureSettings(CTFontRef font, NSArray *requested) {
+    if (font == NULL || requested == nil)
+        return font;
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSArray *settings = KTFontMergedFeatureSettings(font, fontFeatureSettings(font), requested);
+    objc_setAssociatedObject(ktFont(font), &fontFeatureSettingsKey, settings, OBJC_ASSOCIATION_COPY);
+    [pool drain];
+    return font;
+}
+
+static NSArray *featureSettingsOfAttributes(CTFontDescriptorRef attributes) {
+    if (attributes == NULL)
+        return nil;
+    return [(id) CTFontDescriptorCopyAttribute(attributes, kCTFontFeatureSettingsAttribute)
+            autorelease];
 }
 
 static id cascadeOfAttributes(CTFontDescriptorRef attributes) {
@@ -144,6 +170,7 @@ static CTFontRef fontWithVariationOfAttributes(CTFontRef font, CTFontDescriptorR
     if (result == NULL)
         return font;
     fontWithCascade(result, fontCascade(font));
+    fontWithFeatureSettings(result, fontFeatureSettings(font));
     CGAffineTransform matrix = fontMatrix(font);
     fontWithMatrix(result, &matrix);
     fontWithVertical(result, objc_getAssociatedObject(ktFont(font), &fontVerticalKey) != nil);
@@ -171,6 +198,39 @@ static char systemUIFontKey;
 static char uiFontTypeKey;
 // Records a font made from the legacy regular UI usage descriptor attribute.
 static char regularFontUsageKey;
+
+static BOOL sameValue(KTFont *a, KTFont *b, const void *key) {
+    id one = objc_getAssociatedObject(a, key), other = objc_getAssociatedObject(b, key);
+    return one == other || (one != nil && other != nil && [one isEqual: other]);
+}
+
+// Fonts made separately are equal when they are the same face with the same size and settings.
+@implementation KTFont (Equality)
+
+- (BOOL) isEqual: (id) object {
+    if (object == self)
+        return YES;
+    if (![object isKindOfClass: [KTFont class]])
+        return NO;
+    KTFont *other = object;
+    if (_size != other->_size)
+        return NO;
+    if (_font != other->_font && !([(id) _font isKindOfClass: [O2Font_freetype class]] &&
+                                   [(O2Font_freetype *) _font isSameFaceAs: (O2Font_freetype *) other->_font]))
+        return NO;
+    return sameValue(self, other, &fontMatrixKey) && sameValue(self, other, &fontFeatureSettingsKey) &&
+           sameValue(self, other, &fontCascadeKey) && sameValue(self, other, &fontVerticalKey) &&
+           sameValue(self, other, &systemUIFontKey) && sameValue(self, other, &uiFontTypeKey) &&
+           sameValue(self, other, &regularFontUsageKey);
+}
+
+- (NSUInteger) hash {
+    NSUInteger face = [(id) _font isKindOfClass: [O2Font_freetype class]] ? [(O2Font_freetype *) _font faceHash]
+                                                                          : [(id) _font hash];
+    return face * 31 + (NSUInteger)(_size > 0 && _size < 1e6 ? _size * 64 : 0);
+}
+
+@end
 
 // Marks a font as made for a UI font type, and as a system UI font when it is one.
 static CTFontRef fontWithUIFontType(CTFontRef font, id uiFontType, bool systemUIFont)
@@ -784,8 +844,8 @@ static CTFontRef fontOfNamelessDescriptor(CTFontDescriptorRef descriptor, CGFloa
     return result;
 }
 
-CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
-                                         const CGAffineTransform *matrix)
+static CTFontRef createWithDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
+                                      const CGAffineTransform *matrix)
 {
     if (descriptor == NULL)
         return NULL;
@@ -865,6 +925,13 @@ CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat
     return fontWithCascade(result, cascadeOfAttributes(descriptor));
 }
 
+CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
+                                         const CGAffineTransform *matrix)
+{
+    CTFontRef result = createWithDescriptor(descriptor, size, matrix);
+    return fontWithFeatureSettings(result, featureSettingsOfAttributes(descriptor));
+}
+
 CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descriptor, CGFloat size,
                                                    const CGAffineTransform *matrix,
                                                    CTFontOptions options)
@@ -907,6 +974,8 @@ static CTFontRef copyWithAttributes(CTFontRef font, CGFloat size, const CGAffine
             CFRelease(name);
             if (result != NULL) {
                 result = fontWithVariationOfAttributes(result, attributes);
+                fontWithFeatureSettings(result, fontFeatureSettings(font));
+                fontWithFeatureSettings(result, featureSettingsOfAttributes(attributes));
                 return fontWithCascade(result, cascade);
             }
         }
@@ -917,6 +986,8 @@ static CTFontRef copyWithAttributes(CTFontRef font, CGFloat size, const CGAffine
     CGFontRelease(graphicsFont);
     result = fontWithVariationOfAttributes(result, attributes);
     result = fontWithUIFontTypeOfFont(result, font);
+    fontWithFeatureSettings(result, fontFeatureSettings(font));
+    fontWithFeatureSettings(result, featureSettingsOfAttributes(attributes));
     return fontWithCascade(result, cascade);
 }
 
@@ -961,9 +1032,8 @@ static BOOL fontHasPostScriptName(CTFontRef font, CFStringRef name) {
 
 // A new font of `family` whose style traits, over the bits in `compared`, are those of `wanted`,
 // or NULL when the family has no such face. A size of 0 keeps the size of the original and (with keepMatrix) a NULL
-// matrix keeps the original's matrix. The cascade list of the original is carried over to
-// the copy (observed on macOS 26.7.3 and Mac OS X 10.14.4, together with the feature settings, which fonts here do
-// not have); the variation is not.
+// matrix keeps the original's matrix. The cascade list, the feature settings and the variation of the original are not
+// carried over.
 // GUESS: when several faces have the wanted traits (a family with Light, Regular and Medium
 // has three non-bold faces) the one whose weight trait is nearest to `targetWeight` is taken,
 // the first listed among equals. The documentation names no rule.
@@ -1032,7 +1102,7 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
     CFRelease(faces);
     if (originalName != NULL)
         CFRelease(originalName);
-    return fontWithCascade(best, fontCascade(font));
+    return best;
 }
 
 CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
@@ -1048,6 +1118,17 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
     // 639.B.size). Not probed for CTFontCreateCopyWithFamily, which is left as it is. Test: coretext-font-copy-with-traits-and-family.
     if (size < 0)
         size = 0;
+    // QUIRK: a request for a bold .AppleColorEmojiUI gives that font, which has one face, where the same request for
+    // AppleColorEmoji gives NULL. Not documented. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2).
+    // Test: tests/coretext-emoji-font-identity.m
+    if (symTraitValue & symTraitMask & kCTFontTraitBold) {
+        CFStringRef name = CTFontCopyPostScriptName(font);
+        BOOL ui = name != NULL && CFEqual(name, CFSTR(".AppleColorEmojiUI"));
+        if (name != NULL)
+            CFRelease(name);
+        if (ui)
+            return CTFontCreateCopyWithAttributes(font, size, matrix, NULL);
+    }
     // GUESS: the documentation gives "the value of the symbolic traits" and "the mask bits"
     // without saying how they combine. The mask is taken to select the bits of the value that
     // replace the original's traits; the original's other bits stay.
@@ -1073,6 +1154,9 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
     CFStringRef family = CTFontCopyFamilyName(font);
     CTFontRef result = copyFontInFamily(font, size, matrix, YES, family, wanted,
                                         sameFamilyStyleTraits, targetWeight, symTraitMask == 0);
+    // The copy keeps the cascade list and the feature settings (observed on macOS 26.7.3 and 10.14.4).
+    fontWithFeatureSettings(result, fontFeatureSettings(font));
+    fontWithCascade(result, fontCascade(font));
     // QUIRK: the vertical-orientation bit is not compared when looking for a face, but a request
     // that sets it under the mask is carried into the copy's symbolic traits, and once a font has it no
     // copy loses it: a request that clears it, an empty mask, a new size, a changed bold trait and
@@ -1095,6 +1179,10 @@ CTFontRef CTFontCreateCopyWithFamily(CTFontRef font, CGFloat size,
     // CTFontCreateCopyWithSymbolicTraits and CTFontCreateCopyWithAttributes, which keep it).
     // Evidence: black-box observation on macOS 10.14.4 (x86_64, i386) and 26.7.3 (tier 2); the
     // documentation says NULL keeps the original's matrix. Test: coretext-font-matrix.
+    // QUIRK: the copy has neither the cascade list nor the feature settings of the original, even in the original's own
+    // family; CTFontCreateCopyWithSymbolicTraits keeps both. Not documented. Evidence: black-box observation on macOS 26.7.3
+    // and 10.14.4 (tier 2) of the cascade list with every installed family and of a feature setting with three.
+    // Test: coretext-font-copy-with-traits-and-family.
     CTFontSymbolicTraits original = CTFontGetSymbolicTraits(font);
     CTFontRef result = copyFontInFamily(font, size, matrix, NO, family, original,
                                         crossFamilyStyleTraits, weightOfFont(font), NO);
@@ -1237,23 +1325,35 @@ static CTFontRef substituteFont(CTFontRef currentFont, const UniChar *characters
     }
 
     uint32_t *wanted = malloc(count * sizeof(*wanted));
-    if (wanted == NULL)
+    CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
+    if (wanted == NULL) {
+        CGFontRelease(graphicsFont);
         return NULL;
+    }
     memcpy(wanted, codePoints, count * sizeof(*wanted));
     bool color = takeStyleSelectors(wanted, &count) || emoji || KTHasEmojiPresentation(characters, length, 0);
 
     // Otherwise ask the font system for any face covering the text, ranked by
     // the style of the current font and the language, if one is given.
-    CGFontRef graphicsFont = [ktFont(currentFont) copyGraphicsFont];
     FT_Face baseFace = NULL;
     if ([(id) graphicsFont isKindOfClass: [O2Font_freetype class]])
         baseFace = [(O2Font_freetype *) graphicsFont face];
+    // QUIRK: the emoji font that stands in for a character the system font does not show is its UI variant,
+    // .AppleColorEmojiUI, and AppleColorEmoji for every other font. Not documented. Evidence: black-box observation
+    // of CTFontCreateForString and -fixAttributesInRange: on macOS 27 and Mac OS X 10.14.4 (tier 2).
+    // Test: tests/coretext-emoji-font-identity.m
+    BOOL ui = O2FontUsesSystemLineMetrics((O2FontRef) graphicsFont);
     const char *languageName = NULL;
     if (language != NULL && CFGetTypeID(language) == CFStringGetTypeID())
         languageName = [(NSString *) language UTF8String];
     const char *wantedLanguage = substituteLanguage(wanted, count, languageName);
-    O2FontRef substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, color);
+    // The emoji font comes first for emoji, so that they all get the one font under Apple's names.
+    O2FontRef substitute = color ? O2FontCreateEmojiStandInCovering(wanted, count, ui) : nil;
+    if (substitute == nil)
+        substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, color);
     // Of the other kind rather than none.
+    if (substitute == nil && !emoji && !color)
+        substitute = O2FontCreateEmojiStandInCovering(wanted, count, ui);
     if (substitute == nil && !emoji)
         substitute = O2FontCreateWithCodePointCoverage(wanted, count, baseFace, wantedLanguage, !color);
     free(wanted);
@@ -1349,6 +1449,18 @@ CTFontRef CTFontCreateForStringWithLanguage(CTFontRef currentFont, CFStringRef s
             result = substituteFont(currentFont, units, unitCount, &codePoints[i], used, language, false);
     }
 
+    // A color font can have a mark and not the letter below it, as with the keycap mark: the letter keeps its font
+    // then, and the mark is what goes missing. Test: tests/coretext-emoji-sequences.m
+    if (result != NULL && result != currentFont && (CTFontGetSymbolicTraits(result) & kCTFontColorGlyphsTrait)) {
+        CFRange sequence = CFStringGetRangeOfComposedCharactersAtIndex(string, range.location);
+        CFIndex head = range.length > 1 && CFStringIsSurrogateHighCharacter(characters[0]) ? 2 : 1;
+        if (sequence.location == range.location && sequence.length >= range.length &&
+            fontCoversText(currentFont, characters, head) && !fontCoversText(result, characters, head)) {
+            CFRelease(result);
+            result = NULL;
+        }
+    }
+
     // Valid text always gets a font: a text engine draws with what it is given
     // without checking for NULL.
     // QUIRK: text that no font has a character of gets the current font, whose
@@ -1386,6 +1498,9 @@ CTFontDescriptorRef CTFontCopyFontDescriptor(CTFontRef font)
     NSArray *cascade = fontCascade(font);
     if (cascade != nil)
         [attributes setObject: cascade forKey: (NSString *) kCTFontCascadeListAttribute];
+    NSArray *featureSettings = fontFeatureSettings(font);
+    if (featureSettings != nil)
+        [attributes setObject: featureSettings forKey: (NSString *) kCTFontFeatureSettingsAttribute];
     if (objc_getAssociatedObject(object, &systemUIFontKey) != nil)
         [attributes setObject: (id) kCFBooleanTrue forKey: (NSString *) KTFontSystemUIAttribute];
     id uiFontType = objc_getAssociatedObject(object, &uiFontTypeKey);
@@ -1524,10 +1639,16 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
 
     O2Font_freetype *freeType = copyFreeTypeFont(font);
     if (freeType != nil) {
+        // The stand-in for a fixed-pitch font of macOS has the trait of that font.
+        if (!(traits & kCTFontTraitMonoSpace) && O2FontFileIsFixedPitch((O2FontRef) freeType))
+            traits |= kCTFontTraitMonoSpace;
         @synchronized(freeType) {
             FT_Face face = [freeType face];
             if (face != NULL && FT_HAS_COLOR(face))
                 traits |= kCTFontTraitColorGlyphs;
+            // Apple Color Emoji is in the class of symbol fonts.
+            if (O2FontIsEmojiStandIn((O2FontRef) freeType))
+                traits |= kCTFontClassSymbolic;
             if (face != NULL && FT_HAS_MULTIPLE_MASTERS(face)) {
                 BOOL hasWghtAxis = NO;
                 FT_MM_Var *master = NULL;
@@ -1741,6 +1862,29 @@ CFStringRef CTFontCopyDisplayName(CTFontRef font)
     return CTFontCopyFullName(font);
 }
 
+static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fallback);
+
+// The ID in the OpenType name table of the names that are read from it, -1 for any other key.
+static CFIndex nameIDOfKey(CFStringRef nameKey)
+{
+    const struct { CFStringRef key; CFIndex nameID; } names[] = {
+        { kCTFontCopyrightNameKey, 0 },     { kCTFontUniqueNameKey, 3 },      { kCTFontVersionNameKey, 5 },
+        { kCTFontTrademarkNameKey, 7 },     { kCTFontManufacturerNameKey, 8 }, { kCTFontDesignerNameKey, 9 },
+        { kCTFontDescriptionNameKey, 10 },  { kCTFontVendorURLNameKey, 11 },  { kCTFontDesignerURLNameKey, 12 },
+        { kCTFontLicenseNameKey, 13 },      { kCTFontLicenseURLNameKey, 14 }, { kCTFontSampleTextNameKey, 19 },
+        { kCTFontPostScriptCIDNameKey, 20 },
+    };
+    for (size_t i = 0; i < sizeof(names) / sizeof(*names); i++)
+        if (CFEqual(nameKey, names[i].key))
+            return names[i].nameID;
+    return -1;
+}
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) with three fonts made for it, with English, French and Japanese as
+// the language of the user, which makes no difference: the English name for Macintosh for the names with an ID up to 7, the
+// one for Windows for the others, else the name in the font's only other language. GUESS: the first one of several languages,
+// and the English name that there is if a font has it for one platform only. Differences: macOS reads the family, style and
+// full name from the table by the same rule; here they are those of the face. Test: tests/coretext-font-book-names.m
 CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
 {
     if (ktFont(font) == nil || nameKey == NULL)
@@ -1751,16 +1895,39 @@ CFStringRef _Nullable CTFontCopyName(CTFontRef font, CFStringRef nameKey)
         return CTFontCopyFamilyName(font);
     if (CFEqual(nameKey, kCTFontFullNameKey))
         return CTFontCopyFullName(font);
+    // The name table of the emoji stand-in is that of another font.
+    if (CFEqual(nameKey, kCTFontUniqueNameKey)) {
+        CGFontRef graphicsFont = CTFontCopyGraphicsFont(font, NULL);
+        BOOL standIn = O2FontIsEmojiStandIn((O2FontRef) graphicsFont);
+        CGFontRelease(graphicsFont);
+        if (standIn)
+            return CTFontCopyFullName(font);
+    }
     if (CFEqual(nameKey, kCTFontStyleNameKey))
         return copyStyleName(font);
-    return NULL;
+
+    CFIndex nameID = nameIDOfKey(nameKey);
+    if (nameID < 0)
+        return NULL;
+    NSArray *found = nil;
+    NSArray *names = namesWithLanguages(font, nameID, &found);
+    if (nameID <= 7) {
+        // a name table is sorted, with Macintosh before Windows
+        for (NSArray *item in names) {
+            if ([[item objectAtIndex: 0] isEqualToString: @"en"]) {
+                found = item;
+                break;
+            }
+        }
+    }
+    return (CFStringRef) [[found objectAtIndex: 1] copy];
 }
 
 // Not documented (SPI). Evidence: black-box observation on macOS 15.8.3 (tier 2): the names of the font that the
 // descriptor gives, by the keys of CTFontCopyName; NULL for a string that is no such key. On macOS 26.7.3: NULL for a NULL
-// descriptor or key. Differences: macOS 15.8.3 also gives the copyright, which CTFontCopyName here does not support.
-// macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the family of another font. Here those
-// give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in for one that every macOS has.
+// descriptor or key. Differences: macOS 26.7.3 gives NULL for a font that is not installed and for a font name with the
+// family of another font. Here those give the names of the font that CTFontCreateWithFontDescriptor makes, which may stand in
+// for one that every macOS has.
 // Test: tests/coretext-font-descriptor-names.m
 CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey)
 {
@@ -1773,14 +1940,26 @@ CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef
     return name;
 }
 
+CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages,
+                                                     CFStringRef *actualLanguage);
+
+// Evidence: black-box observation on macOS 26.7.3 (tier 2) with three fonts made for it, for a user of English, French and
+// Japanese: the name and language of CTFontCopyLocalizedNameByIDWithLanguages for the languages of the user. Differences:
+// macOS also gives the family, style and full name in that language; here they are those of CTFontCopyName, without a
+// language. Test: tests/coretext-font-book-names.m
 CFStringRef CTFontCopyLocalizedName(CTFontRef font, CFStringRef nameKey,
                                     CFStringRef  _Nullable *actualLanguage)
 {
-    // Only the canonical name is available and its language is unknown; callers
-    // such as Chromium read *actualLanguage whenever it is non-NULL.
+    // callers such as Chromium read *actualLanguage whenever it is non-NULL
     if (actualLanguage) *actualLanguage = NULL;
     if (!font || !nameKey) return NULL;
-    return CTFontCopyName(font, nameKey);
+    CFIndex nameID = nameIDOfKey(nameKey);
+    if (nameID < 0)
+        return CTFontCopyName(font, nameKey);
+    CFArrayRef languages = CFLocaleCopyPreferredLanguages();
+    CFStringRef name = CTFontCopyLocalizedNameByIDWithLanguages(font, nameID, languages, actualLanguage);
+    CFRelease(languages);
+    return name;
 }
 
 // The names with an ID in the font's name table, in its order, each as an array of the language (CTLanguageCode) and the name.
@@ -1829,8 +2008,8 @@ static NSArray *namesWithLanguages(CTFontRef font, CFIndex nameID, NSArray **fal
 // Not documented (SPI). Evidence: black-box observation on macOS 26.7.3 (tier 2) with five fonts of the system and two made
 // for it: the first name in the first of the languages that the font has it in, *actualLanguage being that language without
 // its region; Chinese in the other script counts, as "zh". Else the English name for Windows, with "en-US". An empty list
-// stands for "en"; NULL without a list and for an ID that the font has no name for. A font without an English name gives its
-// first one and leaves *actualLanguage alone. GUESS: the caller owns *actualLanguage.
+// stands for the languages of the user; NULL without a list and for an ID that the font has no name for. A font without an
+// English name gives its first one and leaves *actualLanguage alone. GUESS: the caller owns *actualLanguage.
 // Differences: macOS translates common style names ("Regular") itself, and for some fonts it gives "en" as *actualLanguage or
 // leaves it alone where this gives "en-US". Test: tests/coretext-font-book-names.m
 CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages,
@@ -1843,7 +2022,7 @@ CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nam
     if (found == nil)
         return NULL;
     NSString *language = [[found objectAtIndex: 0] isEqualToString: @"en"] ? @"en-US" : nil;
-    NSArray *wanted = [(NSArray *) languages count] > 0 ? (NSArray *) languages : [NSArray arrayWithObject: @"en"];
+    NSArray *wanted = [(NSArray *) languages count] > 0 ? (NSArray *) languages : [NSLocale preferredLanguages];
     for (NSString *candidate in wanted) {
         if (![candidate isKindOfClass: [NSString class]])
             continue;
@@ -2043,6 +2222,18 @@ CGRect CTFontGetBoundingRectsForGlyphs(CTFontRef font, CTFontOrientation orienta
     return total;
 }
 
+const void **KTFontShapingSlot(CTFontRef font)
+{
+    KTFont *object = ktFont(font);
+    return object != nil ? &object->_shaping : NULL;
+}
+
+void **KTFontShaperSlot(CTFontRef font)
+{
+    KTFont *object = ktFont(font);
+    return object != nil ? &object->_shaper : NULL;
+}
+
 CGFloat KTFontGetPairKerning(CTFontRef font, CGGlyph first, CGGlyph second)
 {
     KTFont *object = ktFont(font);
@@ -2148,24 +2339,25 @@ CFDictionaryRef CTFontCopyVariation(CTFontRef font)
     return (CFDictionaryRef) settings;
 }
 
-CFArrayRef CTFontCopyFeatures(CTFontRef font)
-{
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return nil;
-}
-
 // The documented result is the non-default feature settings applied to the font, or NULL when the default
-// settings apply. No font made here has settings applied: creating one from a descriptor does not read the
-// descriptor's feature-settings attribute, so the default settings always apply.
+// settings apply.
 CFArrayRef CTFontCopyFeatureSettings(CTFontRef font)
 {
-    return NULL;
+    if (ktFont(font) == nil)
+        return NULL;
+    return (CFArrayRef) [fontFeatureSettings(font) retain];
 }
 
-// GUESS: private SPI, signature unverified (the arguments are ignored). false is the safe answer: this font has no
-// such feature setting.
+// GUESS: private SPI, signature unverified. Answers from the font's feature settings.
 CORETEXT_EXPORT bool CTFontHasFeatureSettingWithTypeAndSelector(CTFontRef font, int type, int selector)
 {
+    if (ktFont(font) == nil)
+        return false;
+    for (NSDictionary *setting in fontFeatureSettings(font))
+        if ([setting objectForKey: (NSString *) kCTFontFeatureTypeIdentifierKey] != nil &&
+            [[setting objectForKey: (NSString *) kCTFontFeatureTypeIdentifierKey] intValue] == type &&
+            [[setting objectForKey: (NSString *) kCTFontFeatureSelectorIdentifierKey] intValue] == selector)
+            return true;
     return false;
 }
 
@@ -2350,7 +2542,7 @@ bool CTFontIsAppleColorEmoji(CTFontRef font)
     CFStringRef name = CTFontCopyPostScriptName(font);
     if (name == NULL)
         return false;
-    bool result = CFEqual(name, CFSTR("AppleColorEmoji"));
+    bool result = CFEqual(name, CFSTR("AppleColorEmoji")) || CFEqual(name, CFSTR(".AppleColorEmojiUI"));
     CFRelease(name);
     return result;
 }
@@ -2580,17 +2772,7 @@ CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font, CFDictionaryRef
 {
     if (ktFont(font) == nil || feature == NULL)
         return NULL;
-    // Darling's layout applies no feature that is asked for by name (GSUB, morx), so a
-    // feature changes no glyph: the coverage is empty. It is a bit vector
-    // over all glyphs of the font, as callers read it without a NULL check.
-    CFIndex count = CTFontGetGlyphCount(font);
-    CFMutableBitVectorRef coverage = CFBitVectorCreateMutable(kCFAllocatorDefault, count);
-    if (coverage == NULL)
-        return NULL;
-    CFBitVectorSetCount(coverage, count);
-    CFBitVectorRef result = CFBitVectorCreateCopy(kCFAllocatorDefault, coverage);
-    CFRelease(coverage);
-    return result;
+    return KTFontCopyFeatureCoverage(font, feature);
 }
 
 CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGGlyph glyph,

@@ -20,9 +20,12 @@
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSGraphicsContext.h>
+#import <AppKit/NSImage.h>
 #import <objc/runtime.h>
 
 static char groupNameKey;
+static char cornerRadiusKey;
 
 @implementation NSVisualEffectView
 
@@ -49,6 +52,18 @@ static char groupNameKey;
     return name != nil ? name : @"";
 }
 
+// GUESS: private; -_setCornerRadius: was inferred from runtime lookup, while the paired
+// -_cornerRadius getter, CGFloat type, default 0.0, and clamping are unmeasured on macOS (store-only).
+- (void) _setCornerRadius: (CGFloat) radius {
+    objc_setAssociatedObject(self, &cornerRadiusKey, [NSNumber numberWithDouble: (double) radius], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (CGFloat) _cornerRadius {
+    NSNumber *radius = objc_getAssociatedObject(self, &cornerRadiusKey);
+
+    return radius != nil ? (CGFloat) [radius doubleValue] : 0.0;
+}
+
 - (instancetype) initWithFrame: (NSRect) frame {
     self = [super initWithFrame: frame];
     if (self) {
@@ -59,13 +74,30 @@ static char groupNameKey;
     return self;
 }
 
-- (BOOL) isOpaque {
-    return YES;
+- (void) setMaskImage: (NSImage *) image {
+    [image retain];
+    [_maskImage release];
+    _maskImage = image;
+    [self setNeedsDisplay: YES];
 }
 
+- (BOOL) isOpaque {
+    return _maskImage == nil;
+}
+
+// The material is a plain color. The mask image, stretched over the bounds, cuts it out, but not the subviews.
 - (void) drawRect: (NSRect) rect {
     [[NSColor windowBackgroundColor] setFill];
-    NSRectFill(rect);
+    if (_maskImage == nil) {
+        NSRectFill(rect);
+        return;
+    }
+
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    CGContextBeginTransparencyLayer(context, NULL);
+    [_maskImage drawInRect: [self bounds]];
+    NSRectFillUsingOperation([self bounds], NSCompositingOperationSourceIn);
+    CGContextEndTransparencyLayer(context);
 }
 
 @end

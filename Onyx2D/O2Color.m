@@ -204,7 +204,12 @@ O2PatternRef O2ColorGetPattern(O2ColorRef self) {
 }
 
 BOOL O2ColorEqualToColor(O2ColorRef self, O2ColorRef other) {
-    if (![self->_colorSpace isEqualToColorSpace: other->_colorSpace])
+    if (self == other)
+        return YES;
+    if (self == nil || other == nil || self->_numberOfComponents != other->_numberOfComponents ||
+        self->_pattern != other->_pattern)
+        return NO;
+    if (self->_colorSpace != other->_colorSpace && ![self->_colorSpace isEqual: other->_colorSpace])
         return NO;
 
     size_t i;

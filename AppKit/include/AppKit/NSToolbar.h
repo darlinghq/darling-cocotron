@@ -86,6 +86,7 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
         BOOL _wantsToolbarContextMenuSet;
         BOOL _wantsToolbarContextMenu;
         BOOL _fullScreenAutohidingEnabled;
+        BOOL _updatingHeight;
         CGFloat _preferredPrincipalItemWidthRatio;
         NSToolbarItemIdentifier _centeredItemIdentifier;
         NSSet<NSToolbarItemIdentifier> *_centeredItemIdentifiers;

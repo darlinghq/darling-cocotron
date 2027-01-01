@@ -28,6 +28,8 @@ extern "C" {
 
 // Whether the calling thread is in the callback of an event tap (CGEventTap.m).
 extern bool _CGEventInTapCallback(void);
+// The same for the calling thread, whichever it is.
+extern bool _CGEventThreadInTapCallback(void);
 
 // The keyboard type that a source reports until it is given one, and the one that the events
 // made with CGEventCreateKeyboardEvent() carry when their source has not been given one.
@@ -46,12 +48,13 @@ extern void _CGEventStateReleasePrivateTable(int32_t tableId);
 // (and the combined one for the HID state).
 extern void _CGEventStateRecordEvent(CGEventRef event);
 extern void _CGEventStateSyncWindowSystemKeys(const uint8_t bitmap[32]);
+extern void _CGEventStateReleaseWindowSystemButtons(void);
 extern void _CGEventStateBeginWindowSystemPost(void);
 extern void _CGEventStateEndWindowSystemPost(void);
 extern bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known);
 extern void _CGEventStateKeyBitmap(int32_t tableId, uint8_t bitmap[32]);
 extern bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known);
-extern bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags);
+extern bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags, CGEventFlags notFromWindowSystem);
 extern bool _CGEventStateLastEventTime(int32_t tableId, CGEventType type, uint64_t* time);
 extern bool _CGEventStateCounter(int32_t tableId, CGEventType type, uint32_t* count);
 
@@ -71,6 +74,42 @@ extern void _CGEventStreamEnqueue(CGEventRef event);
 // stream), and sends an event to another process, or nowhere if that process does not take events.
 __attribute__((visibility("hidden"))) void _CGEventPortOpen(void);
 __attribute__((visibility("hidden"))) void _CGEventSendToProcess(CGEventRef event, pid_t pid);
+
+// The same way, the permission to take the focus (see -[CGSConnection copyActivationToken]). Returns false if the process
+// takes no messages. In that process, _CGSActivationTokenReceived() (CGS.m) gets it.
+__attribute__((visibility("hidden"))) bool _CGEventPortSendActivationToken(const char* token, pid_t pid);
+__attribute__((visibility("hidden"))) void _CGSActivationTokenReceived(const char* token, size_t length);
+
+#pragma GCC visibility push(hidden)
+// Taps of other processes (CGEventTap.m keeps them in its chain, CGEventPort.m talks to the processes). A process that
+// receives an event for one of its windows sends it to the taps of the others before it hands it to its application.
+typedef struct {
+    uint32_t tapId;
+    uint32_t location, placement, options;
+    int32_t pid; // the process the tap was made for, or 0
+    uint32_t reserved;
+    uint64_t mask;
+    uint64_t created; // of the clock all processes have
+} CGEventTapDescription;
+
+enum {
+    kCGTapEventPosted = 1, // posted by the sending process, and it will arrive once more from the window system
+};
+
+// CGEventPort.m, for the process that has the event. Nobody waits for the tap.
+extern void _CGEventPortSendToTap(mach_port_t port, uint32_t tapId, CGEventRef event, uint32_t flags);
+// The taps of this process have changed: the others make their list again.
+extern void _CGEventPortTapsChanged(void);
+
+// CGEventTap.m, called with what other processes sent. `owner` is from the audit trailer, `port` is what launchd has for it.
+extern void _CGEventTapSetForeign(pid_t owner, mach_port_t port, const CGEventTapDescription* taps, int count);
+extern void _CGEventTapOwnerDied(mach_port_t port);
+extern int _CGEventTapDescribe(CGEventTapDescription* taps, int room);
+extern void _CGEventTapRequested(uint32_t tapId, CGEventRef event, uint32_t flags);
+// An event this process has posted came back to it, not to another process.
+extern void _CGEventTapForgetSeen(CGEventRef event);
+
+#pragma GCC visibility pop
 
 // What is sent to a tap's port: pointers within this process only.
 struct TapMachMessage {

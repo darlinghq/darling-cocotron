@@ -30,7 +30,7 @@
 // The pointer lock is this object's too: CGAssociateMouseAndMouseCursorPosition(false) locks the pointer to a
 // surface of the process and the relative pointer's motion makes the mouse events (the cursor stays where it
 // was, the events carry the deltas), CGWarpMouseCursorPosition() moves where the cursor is while it is locked
-// and otherwise moves the pointer with pointer-warp or with a lock held until the warps stop, and the hide count
+// and otherwise moves the pointer with pointer-warp or with a lock that ends at once, and the hide count
 // of the cursor is applied to the pointer's cursor (CGDisplayHideCursor()).
 
 #ifndef CGSWAYLANDPOINTER_H
@@ -67,6 +67,8 @@ struct wl_proxy;
     // waits for the enter that usually follows, as the observer already is where that will be.
     BOOL _redirected, _leavePending;
     uint32_t _enterSerial;
+    // When the latest motion, button or axis event happened, in milliseconds of the compositor's clock.
+    uint32_t _eventTime;
     // The serial of the latest button press while a button is still down in a surface of the process, 0 otherwise: what a
     // drag that starts from the press is tied to.
     uint32_t _dragSerial;
@@ -75,10 +77,15 @@ struct wl_proxy;
     unsigned _pressed;
     // The compositor's serial of the press of the left button that is down.
     uint32_t _leftPressSerial;
+    // The compositor has the pointer for a move or resize: the next enter follows it.
+    BOOL _grabGiven;
     // The Cocoa numbers of the buttons that are down (bit n: the button numbered n), and where the pointer was
     // last in a surface of the process, in global coordinates (the state queries; guarded by @synchronized(self)).
     uint32_t _pressedNumbers;
     BOOL _lastGlobalValid;
+    // What a warp of the process can reach: the frame of the window with the pointer, everything while the pointer is
+    // locked for the application. Also under @synchronized(self).
+    CGRect _warpReach;
     CGPoint _lastGlobal;
     uint32_t _otherButton;
     // The last press, for the click state: its surface, button, compositor time (milliseconds, wraps) and
@@ -120,10 +127,18 @@ struct wl_proxy;
     struct wl_proxy *_lock, *_relative, *_lockSurface;
     BOOL _lockActive, _loggedLockMissing;
     double _relativeRemainderX, _relativeRemainderY;
-    // Warps of the unlocked pointer on a compositor without pointer-warp: a lock of the surface and its relative
-    // pointer, held while the application keeps warping. _point is where the pointer is in the meantime.
-    struct wl_proxy *_warpLock, *_warpRelative, *_warpSurface;
-    BOOL _warpLockActive;
+    // The warps that a compositor without pointer-warp has not answered yet, oldest first, and where it has the pointer in
+    // the surface meanwhile. Under @synchronized(self): the main thread warps, but a thread that orders a window also takes
+    // the compositor's answers.
+    struct CGSWaylandWarp *_warps;
+    CGPoint _pointBeforeWarp;
+    // While a button is held in a kCGSToplevelKindPlaced window, which the application may move with the pointer: where the
+    // window was at the press, and where the relative motion since puts the pointer (see -checkPressedPoint).
+    BOOL _placedPress, _pressMoved, _pressMovedRelatively;
+    CGPoint _pressOrigin, _pressGlobal;
+    struct wl_proxy *_pressRelative;
+    // The compositor measures the pointer from where the surface was at the press for as long as a button is held.
+    BOOL _measuresFromPress;
     // What the pointer shows (see CGSWaylandCursor.h).
     CGSWaylandCursor *_cursorObject;
 }
@@ -131,6 +146,7 @@ struct wl_proxy;
 - (instancetype) initWithConnection: (CGSConnectionWayland *) connection;
 // The serial of the left button's press while it is held down with the pointer in the surface, else 0.
 - (uint32_t) heldLeftPressSerialForSurface: (struct wl_proxy *) surface;
+- (void) grabGivenToCompositor;
 
 // The seat's capabilities changed. The pointer exists while the seat has one.
 - (void) seatCapabilities: (uint32_t) capabilities seat: (struct wl_proxy *) seat;
@@ -167,11 +183,18 @@ struct wl_proxy;
 - (void) updatePointerLock;
 - (void) releasePointerLockObjects;
 - (BOOL) pointerLocked;
-// An event of a lock object (the locked pointer, the relative pointer, the lock of a warp).
+// An event of a lock object (the locked pointer, the relative pointer).
 - (void) lockEvent: (uint32_t) opcode kind: (int) kind proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args;
 // CGWarpMouseCursorPosition(): the global point; kCGErrorCannotComplete when there is no surface or the
 // compositor offers neither pointer-warp nor a pointer lock.
 - (CGError) warpToGlobalPoint: (CGPoint) point;
+// The window with the pointer, its frame, or a lock of the pointer has changed. Main thread.
+- (void) noteWarpReach;
+- (void) frameChangedOfSurface: (struct wl_proxy *) surface;
+// The sync after the oldest warp is answered: the motion from now on is from after it.
+- (void) warpAnswered;
+// Whether the place is outside the window that has the pointer, so that a warp of this process cannot reach it. Any thread.
+- (BOOL) warpIsOutOfReach: (CGPoint) point;
 // The hide count of the cursor changed, or the cursor of the process.
 - (void) cursorHiddenChanged;
 - (void) cursorChanged;

@@ -189,6 +189,9 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         BOOL _hasDescendantNeedsLayout;
         BOOL _needsUpdateConstraints;
         BOOL _clipsToBounds;
+        // Where the superview draws text of the view that reaches past its bounds, in the superview's coordinates.
+        NSRect _textOverhang;
+        BOOL _textOverhangKnown;
         BOOL _hasPreparedContentRect;
         NSRect _preparedContentRect;
         BOOL _acceptsTouchEvents;
@@ -215,6 +218,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         BOOL _flippedOverride;
         // The layout generation at which -invalidateIntrinsicContentSize was last called.
         uint64_t _intrinsicInvalidatedAt;
+        uint64_t _layoutChangedAt, _layoutSubtreeChangedAt;
         // Set by -setFrameTransform:, which is applied to the layer, if the view has one, about the center of the view.
         CGAffineTransform _frameTransform;
         BOOL _hasFrameTransform;
@@ -725,6 +729,11 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 // The view's own appearance, else its superview's, else the current appearance.
 @property(readonly) NSAppearance *effectiveAppearance;
 
+@end
+
+@protocol NSViewLayerContentScaleDelegate <NSObject>
+@optional
+- (BOOL) layer: (CALayer *) layer shouldInheritContentsScale: (CGFloat) newScale fromWindow: (NSWindow *) window;
 @end
 
 @protocol NSViewToolTipOwner <NSObject>

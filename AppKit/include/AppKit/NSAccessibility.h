@@ -61,6 +61,8 @@ APPKIT_EXPORT NSArray *NSAccessibilityUnignoredChildrenForOnlyChild(id originalC
 - (BOOL) accessibilityIsIgnored;
 // The element of the application that has the keyboard focus for accessibility, NSApplication's answer to it.
 - accessibilityFocusedUIElement;
+// The deepest element at a point of the screen. The one that is asked contains the point.
+- accessibilityHitTest: (NSPoint) point;
 @end
 
 // There is no accessibility server: overrides aren't kept.

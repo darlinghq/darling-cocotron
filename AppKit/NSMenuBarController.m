@@ -118,7 +118,7 @@ static void ownershipNotified(void *controller);
 // The controller that has the main menu. A display also makes controllers without one, to look for a global menu.
 static NSMenuBarController *mainMenuController;
 
-static NSString *applicationName(void) {
++ (NSString *) applicationName {
     NSBundle *bundle = [NSBundle mainBundle];
     NSString *name = [bundle objectForInfoDictionaryKey: @"CFBundleDisplayName"];
 
@@ -243,13 +243,11 @@ static NSString *applicationName(void) {
 }
 
 // Whether the application asks for the menu bar to be out of the way: through
-// its presentation options, or because a window of it is in full screen mode
+// its presentation options or their like in other frameworks, or because a window of it is in full screen mode
 // (it has the full screen style), where the menu bar is hidden as well.
 static BOOL menuBarHiddenByApplication(void) {
-    NSApplicationPresentationOptions options = [NSApp presentationOptions];
-
-    if (options & (NSApplicationPresentationHideMenuBar |
-                   NSApplicationPresentationAutoHideMenuBar))
+    // The presentation options, HIToolbox's calls and a captured display
+    if (_CGSMenuBarHidden())
         return YES;
 
     return ([[NSApp keyWindow] styleMask] & NSWindowStyleMaskFullScreen) != 0 ||
@@ -364,7 +362,7 @@ static const NSTimeInterval barHideDelay = 0.5;
     [self cancelHide];
     if (_bar == nil)
         _bar = [[NSMenuBarWindow alloc] initWithMenu: _menu
-                                     applicationName: applicationName()];
+                                     applicationName: [NSMenuBarController applicationName]];
     [_bar placeAtTopOfScreen];
     // The bar is updated on every pass of the run loop that finds its state
     // changed; a bar that is already shown stays where it is.
@@ -381,6 +379,7 @@ static void redrawBar(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
 
     // With the strip in the main window only, the window that carries it follows the main window, the windows that are
     // shown and the windows of the other frameworks of the process (which wake the run loop when that changes).
+    [NSWindow _updateMenuStripsForMenuBarVisibility];
     [NSWindow _updateMainWindowMenuStrips];
     if ([controller barWanted] != [controller barShown])
         [controller update];

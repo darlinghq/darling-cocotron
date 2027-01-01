@@ -700,11 +700,12 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         if (count > 0) {
             NSInteger selected = [_items indexOfObjectIdenticalTo: _selectedItem];
 
-            [style drawTabStripInRect: strip];
+            [style drawTabStripInRect: strip enabled: YES];
             if (selected != (NSInteger) NSNotFound)
                 [style drawSelectedTabInRect: [self rectForItemBorderAtIndex: selected]
                                    stripRect: strip
-                                      active: active];
+                                      active: active
+                                     enabled: YES];
             for (i = 1; i < count; i++) {
                 // no divider next to the selected tab
                 if (i == selected || i - 1 == selected)

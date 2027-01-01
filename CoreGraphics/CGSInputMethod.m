@@ -44,28 +44,36 @@ BOOL _CGSInputMethodAvailable(void)
 
 void _CGSInputMethodSetEnabled(CGSWindowID window, BOOL enabled)
 {
+	CGS_SCOPED_POOL;
 	if (!_CGSInputMethodAvailable())
 		return;
-	[[inputMethodConnection() windowForId: window] setInputMethodEnabled: enabled];
+	CGS_SCOPED_WINDOW target = [inputMethodConnection() copyWindowForId: window];
+	[target setInputMethodEnabled: enabled];
 }
 
 void _CGSInputMethodSetSurroundingText(CGSWindowID window, CFStringRef text, CFRange selection)
 {
+	CGS_SCOPED_POOL;
 	if (!_CGSInputMethodAvailable())
 		return;
-	[[inputMethodConnection() windowForId: window] setInputMethodSurroundingText: (NSString*) text selection: selection];
+	CGS_SCOPED_WINDOW target = [inputMethodConnection() copyWindowForId: window];
+	[target setInputMethodSurroundingText: (NSString*) text selection: selection];
 }
 
 void _CGSInputMethodSetContentType(CGSWindowID window, uint32_t hint, uint32_t purpose)
 {
+	CGS_SCOPED_POOL;
 	if (!_CGSInputMethodAvailable())
 		return;
-	[[inputMethodConnection() windowForId: window] setInputMethodContentHint: hint purpose: purpose];
+	CGS_SCOPED_WINDOW target = [inputMethodConnection() copyWindowForId: window];
+	[target setInputMethodContentHint: hint purpose: purpose];
 }
 
 void _CGSInputMethodSetCursorRect(CGSWindowID window, CGRect rect)
 {
+	CGS_SCOPED_POOL;
 	if (!_CGSInputMethodAvailable())
 		return;
-	[[inputMethodConnection() windowForId: window] setInputMethodCursorRect: rect];
+	CGS_SCOPED_WINDOW target = [inputMethodConnection() copyWindowForId: window];
+	[target setInputMethodCursorRect: rect];
 }

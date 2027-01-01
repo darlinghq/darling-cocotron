@@ -59,11 +59,14 @@
 
 #import "NSRulerMarker+NSTextExtensions.h"
 #import <AppKit/NSTextView+Placeholder.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
 #import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSOldSelectedCharacterRange = @"NSOldSelectedCharacterRange";
+NSString *const NSAllRomanInputSourcesLocaleIdentifier =
+        @"NSAllRomanInputSourcesLocaleIdentifier";
 NSString *const NSTouchBarItemIdentifierTextStyle =
         @"NSTouchBarItemIdentifierTextStyle";
 NSString *const NSTouchBarItemIdentifierTextAlignment =
@@ -127,9 +130,6 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _replaceCharactersInRange: (NSRange) range
                         withString: (id) string
             allowsTypingCoalescing: (BOOL) allowsTypingCoalescing;
-
-- (BOOL) _delegateChangeTextInRange: (NSRange) range
-                  replacementString: (NSString *) string;
 
 - (NSArray *) _delegateChangeSelectionFromRanges: (NSArray *) from
                                         toRanges: (NSArray *) to;
@@ -278,6 +278,49 @@ static NSArray *NSTextViewFitRangesToLength(NSArray *ranges, NSUInteger textLeng
     if ([fallback count] > 0 && [[fallback objectAtIndex: 0] rangeValue].location != NSNotFound)
         caret = MIN([[fallback objectAtIndex: 0] rangeValue].location, textLength);
     return [NSArray arrayWithObject: [NSValue valueWithRange: NSMakeRange(caret, 0)]];
+}
+
+// A selection does not begin inside a composed character sequence (an emoji sequence, a letter and its marks): one that
+// would is widened to the start of that sequence, and to the end of the one it ends in. A caret moves to the start. A
+// selection that begins between sequences stays as asked. Black-box observation on macOS 26.7.3.
+// Test: appkit-textview-sequence-selection.m
+static NSRange NSTextViewRangeFromSequenceStart(NSRange range, NSString *string) {
+    NSUInteger length = [string length];
+    if (range.location == NSNotFound || range.location >= length)
+        return range;
+    NSUInteger start = [string rangeOfComposedCharacterSequenceAtIndex: range.location].location;
+    if (start == range.location)
+        return range;
+    if (range.length == 0)
+        return NSMakeRange(start, 0);
+    NSUInteger end = NSMaxRange(range);
+    if (end < length) {
+        NSRange last = [string rangeOfComposedCharacterSequenceAtIndex: end];
+        if (last.location < end)
+            end = NSMaxRange(last);
+    }
+    return NSMakeRange(start, end - start);
+}
+
+// The same for all ranges of a selection; those that then overlap become one.
+static NSArray *NSTextViewRangesFromSequenceStarts(NSArray *ranges, NSString *string) {
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [ranges count]];
+    BOOL changed = NO;
+    for (NSValue *value in ranges) {
+        NSRange range = [value rangeValue];
+        NSRange whole = NSTextViewRangeFromSequenceStart(range, string);
+        if (!NSEqualRanges(range, whole))
+            changed = YES;
+        if (changed && [result count] > 0) {
+            NSRange previous = [[result lastObject] rangeValue];
+            if (NSIntersectionRange(previous, whole).length > 0) {
+                whole = NSUnionRange(previous, whole);
+                [result removeLastObject];
+            }
+        }
+        [result addObject: [NSValue valueWithRange: whole]];
+    }
+    return changed ? result : ranges;
 }
 
 BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards, NSRange *found) {
@@ -545,12 +588,18 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     NS_EXTRA(NSTextView, self)->_isRichText = YES;
     NS_EXTRA(NSTextView, self)->_usesFontPanel = YES;
-    NS_EXTRA(NSTextView, self)->_backgroundColor = [[NSColor whiteColor] copy];
+    // QUIRK: the background of a new text view follows the appearance in a program built with the 10.14 SDK or a later one
+    // (textBackgroundColor); in an older one it is a fixed white, under DarkAqua too, with black text. Not documented.
+    // Evidence: black-box observation on macOS 10.14.4 (tier 2) of -backgroundColor and of the text drawn, with the same
+    // program stamped 10.6, 10.13, 10.14 and 10.15. Test: tests/appkit-dark-control-parts.m
+    BOOL followsAppearance = NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_14);
+    NS_EXTRA(NSTextView, self)->_backgroundColor =
+            [(followsAppearance ? [NSColor textBackgroundColor] : [NSColor whiteColor]) copy];
     NS_EXTRA(NSTextView, self)->_drawsBackground = YES;
     NS_EXTRA(NSTextView, self)->_font = [[NSFont userFontOfSize: 0] retain];
-    NS_EXTRA(NSTextView, self)->_textColor = [[NSColor textColor] copy];
+    NS_EXTRA(NSTextView, self)->_textColor = [(followsAppearance ? [NSColor textColor] : [NSColor blackColor]) copy];
     NS_EXTRA(NSTextView, self)->_textAlignment = NSLeftTextAlignment;
-    NS_EXTRA(NSTextView, self)->_insertionPointColor = [[NSColor blackColor] copy];
+    NS_EXTRA(NSTextView, self)->_insertionPointColor = [(followsAppearance ? [NSColor textColor] : [NSColor blackColor]) copy];
     NS_EXTRA(NSTextView, self)->_isFieldEditor = NO;
     NS_EXTRA(NSTextView, self)->_maxSize = [self bounds].size;
     NS_EXTRA(NSTextView, self)->_isHorizontallyResizable = NO;
@@ -878,7 +927,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 {
     switch (granularity) {
     case NSSelectByCharacter:
-        return range;
+        return NSTextViewRangeFromSequenceStart(range, [NS_EXTRA(NSTextView, self)->_textStorage string]);
 
     case NSSelectByWord:
         return [NS_EXTRA(NSTextView, self)->_textStorage doubleClickAtIndex: range.location];
@@ -926,6 +975,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     // and when none is left the selection is a caret.
     NSUInteger textLength = [[self string] length];
     ranges = NSTextViewFitRangesToLength(ranges, textLength, NS_EXTRA(NSTextView, self)->_selectedRanges, self);
+    ranges = NSTextViewRangesFromSequenceStarts(ranges, [self string]);
 
     NS_EXTRA(NSTextView, self)->_hasVerticalGoal = NO;
     // Moving the selection ends marked text (the text stays).
@@ -953,6 +1003,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         NS_EXTRA(NSTextView, self)->_initialRanges = nil;
         // The delegate may answer ranges of its own.
         ranges = NSTextViewFitRangesToLength(ranges, textLength, oldRanges, self);
+        ranges = NSTextViewRangesFromSequenceStarts(ranges, [self string]);
     }
     [NS_EXTRA(NSTextView, self)->_selectedRanges setArray: ranges];
 
@@ -1254,6 +1305,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSTextDidChangeNotification
                           object: self];
+
+    // QUIRK: without the keyboard focus, editing ends after each change. The delegate is asked, but its answer does not count.
+    // (Measured for a view in a window only.) Evidence and test: see -_beginEditing.
+    if (NS_EXTRA(NSTextView, self)->_editing && [[self window] firstResponder] != self) {
+        [self _delegateAllowsEndEditing];
+        NS_EXTRA(NSTextView, self)->_editing = NO;
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSTextDidEndEditingNotification object: self];
+    }
 }
 
 - (BOOL) shouldDrawInsertionPoint {
@@ -1338,7 +1397,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         if (range.location >= [NS_EXTRA(NSTextView, self)->_textStorage length]) {
             [[self _backingLayoutManager] ensureLayoutForTextContainer: NS_EXTRA(NSTextView, self)->_textContainer];
             result = [[self _backingLayoutManager] extraLineFragmentUsedRect];
-            if (NSIsEmptyRect(result) && [NS_EXTRA(NSTextView, self)->_textStorage length]) {
+            // The used rect covers the line fragment padding; the insertion point goes where text would start.
+            if (result.size.height > 0)
+                result.origin.x += [[self textContainer] lineFragmentPadding];
+            if (result.size.height <= 0 && [NS_EXTRA(NSTextView, self)->_textStorage length]) {
                 NSUInteger rectCount = 0;
                 // Get the last used fragment rect
                 range = NSMakeRange([NS_EXTRA(NSTextView, self)->_textStorage length] - 1, 1);
@@ -1471,11 +1533,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
 - (void) cut: sender {
     if ([self selectedRange].length > 0) {
-        if (![self _commandShouldChangeTextInRange: [self selectedRange] replacementString: @""])
-            return;
-
+        // QUIRK: the selection is copied even if the delegate refuses the change or the view cannot be edited.
+        // Evidence and test: see -_beginEditing.
         [self writeSelectionToPasteboard: [NSPasteboard generalPasteboard]
                                    types: [self writablePasteboardTypes]];
+
+        if (![self isEditable] ||
+            ![self _commandShouldChangeTextInRange: [self selectedRange] replacementString: @""])
+            return;
 
         [self _replaceCharactersInRange: [self selectedRange] withString: @""];
         [self didChangeText];
@@ -1508,11 +1573,8 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) _textDidEndWithMovement: (NSInteger) movement {
-    if ([NS_EXTRA(NSTextView, self)->_delegate respondsToSelector: @selector(textShouldEndEditing:)]) {
-        if ([NS_EXTRA(NSTextView, self)->_delegate textShouldEndEditing: self] == NO) {
-            return;
-        }
-    }
+    if (![self _delegateAllowsEndEditing])
+        return;
     [self endUserCompletion];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
     [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
@@ -1528,6 +1590,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
                         userInfo: userInfo];
 
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
+    NS_EXTRA(NSTextView, self)->_editing = NO;
 
     [[NSNotificationCenter defaultCenter] postNotification: note];
 
@@ -2617,8 +2680,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 // ??? unclear as to how this works, seems to only make sense to me when on
-// whitespace should ask _delegateChangeTextInRange:replacementString: and use
-// _replaceCharactersInRange:withString:
+// whitespace
 - (void) transposeWords: sender {
     NSString *string = [NS_EXTRA(NSTextView, self)->_textStorage string];
     NSRange range = [self selectedRange];
@@ -2634,32 +2696,22 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
 
     space = [string substringWithRange: NSMakeRange(range.location, 1)];
-    [self _replaceCharactersInRange: NSMakeRange(range.location, 1)
-                        withString: @""
-                useTypingAttributes: NO];
 
-    nextWord = [NS_EXTRA(NSTextView, self)->_textStorage nextWordFromIndex: range.location forward: YES];
-    previousWord = [NS_EXTRA(NSTextView, self)->_textStorage nextWordFromIndex: range.location forward: NO];
+    // The words on both sides are found in the text without the space.
+    NSMutableAttributedString *joined = [[[NSMutableAttributedString alloc] initWithString: string] autorelease];
+    [joined deleteCharactersInRange: NSMakeRange(range.location, 1)];
+    nextWord = [joined nextWordFromIndex: range.location forward: YES];
+    previousWord = [joined nextWordFromIndex: range.location forward: NO];
+    a = [[joined string] substringWithRange: NSMakeRange(previousWord, range.location - previousWord)];
+    b = [[joined string] substringWithRange: NSMakeRange(range.location, nextWord - range.location)];
 
-    a = [string substringWithRange: NSMakeRange(previousWord,
-                                                range.location - previousWord)];
-    b = [string substringWithRange: NSMakeRange(range.location,
-                                                nextWord - range.location)];
-    [self _replaceCharactersInRange: NSMakeRange(previousWord,
-                                                nextWord - previousWord)
-                        withString: @""
-                useTypingAttributes: NO];
+    NSRange both = NSMakeRange(previousWord, nextWord + 1 - previousWord);
+    NSString *swapped = [NSString stringWithFormat: @"%@%@%@", b, space, a];
 
-    [self _replaceCharactersInRange: NSMakeRange(previousWord, 0) withString: b
-                useTypingAttributes: NO];
-    [self _replaceCharactersInRange: NSMakeRange(previousWord + [b length], 0)
-                        withString: space
-                useTypingAttributes: NO];
-    [self _replaceCharactersInRange: NSMakeRange(previousWord + [b length] + 1,
-                                                0)
-                        withString: a
-                useTypingAttributes: NO];
-
+    if (![self _commandShouldChangeTextInRange: both replacementString: swapped])
+        return;
+    [self _replaceCharactersInRange: both withString: swapped useTypingAttributes: NO];
+    [self didChangeText];
     [self _setAndScrollToRange: NSMakeRange(nextWord + 1, 0)];
 }
 
@@ -2935,10 +2987,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 // Update the typing attributes according to the current selection
 - (void) _updateTypingAttributes {
     if (NS_EXTRA(NSTextView, self)->_isRichText == NO) {
-        NSMutableParagraphStyle *style =
-                [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
-                        autorelease];
-        [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
         NSTextStorage *storage = [self textStorage];
         NSUInteger length = [storage length];
         NSParagraphStyle *existingStyle = nil;
@@ -2961,8 +3009,15 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
             existingStyle = [current objectForKey: NSParagraphStyleAttributeName];
             writingDirection = [current objectForKey: NSWritingDirectionAttributeName];
         }
-        if (existingStyle != nil)
-            [style setBaseWritingDirection: [existingStyle baseWritingDirection]];
+        // The paragraph style is that of the text at the selection. An empty text, or text with no paragraph style, keeps
+        // the one the view had: its line height, spacing, indents and tabs hold for what is typed next. Observed on
+        // macOS 26.7.3.
+        // Test: tests/appkit-textview-plain-paragraph-style.m
+        if (existingStyle == nil)
+            existingStyle = [[self typingAttributes] objectForKey: NSParagraphStyleAttributeName];
+        NSMutableParagraphStyle *style =
+                [[(existingStyle ?: [NSParagraphStyle defaultParagraphStyle]) mutableCopy] autorelease];
+        [style setAlignment: NS_EXTRA(NSTextView, self)->_textAlignment];
         NSFont *font = NS_EXTRA(NSTextView, self)->_font ?: [NSFont userFontOfSize: 0];
         NSMutableDictionary *attributes =
                 [NSMutableDictionary dictionaryWithObject: style
@@ -3137,13 +3192,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (!NS_EXTRA(NSTextView, self)->_updatingMarkedText)
         [self _clearMarkedText];
 
-    if (NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet) {
-        [[NSNotificationCenter defaultCenter]
-                postNotificationName: NSTextDidBeginEditingNotification
-                              object: self];
-        NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet = NO;
-    }
-
     [self _registerUndoForRange: range
                       newLength: [string length]
                          typing: allowsTypingCoalescing
@@ -3238,10 +3286,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NSAttributedString *astring =
             [NSRichTextReader attributedStringWithData: rtf];
 
-    if (![self _delegateChangeTextInRange: range
-                        replacementString: [astring string]])
-        return;
-
     NS_EXTRA(NSTextView, self)->_programmaticChange++;
     [self _replaceCharactersInRange: range
                          withString: astring
@@ -3256,10 +3300,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     if (astring == nil)
         return;
-    if (![self _delegateChangeTextInRange: range
-                        replacementString: [astring string]])
-        return;
-
     NS_EXTRA(NSTextView, self)->_programmaticChange++;
     [self _replaceCharactersInRange: range
                          withString: astring
@@ -3665,7 +3705,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         [self _displayInsertionPointWithState: YES];
     else
         NS_EXTRA(NSTextView, self)->_insertionPointOn = NO;
-    NS_EXTRA(NSTextView, self)->_firstResponderButNotEditingYet = YES;
+    NS_EXTRA(NSTextView, self)->_editing = NO;
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;
 
     // usesRuler only allows a ruler; it does not make one appear, and becoming
@@ -3685,10 +3725,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if ([super resignFirstResponder] == NO) {
         return NO;
     }
-    if (NS_EXTRA(NSTextView, self)->_isEditable)
-        if ([NS_EXTRA(NSTextView, self)->_delegate respondsToSelector: @selector(textShouldEndEditing:)])
-            if ([NS_EXTRA(NSTextView, self)->_delegate textShouldEndEditing: self] == NO)
-                return NO;
+    if (NS_EXTRA(NSTextView, self)->_isEditable && ![self _delegateAllowsEndEditing])
+        return NO;
     [self endUserCompletion];
 
     if ([self usesRuler]) {
@@ -3707,6 +3745,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         // could come back here again as a result of the notification and end up
         // in a death spiral.
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
+        NS_EXTRA(NSTextView, self)->_editing = NO;
         NSNotification *note = [NSNotification
                 notificationWithName: NSTextDidEndEditingNotification
                               object: self
@@ -3917,6 +3956,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         return;
     if (![self _commandShouldChangeTextInRange: target replacementString: plain])
         return;
+    // Whoever was asked or told that editing begins can have changed the text.
+    target.location = MIN(target.location, [storage length]);
+    target.length = MIN(target.length, [storage length] - target.location);
 
     [self _registerUndoForRange: target newLength: [plain length] typing: YES marked: hadMarked];
 
@@ -4627,6 +4669,32 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NS_EXTRA(NSTextView, self)->_undoTyping = nil;
 }
 
+// Editing begins with the first change by the user, not when the view becomes the first responder. The delegate can refuse it
+// with textShouldBeginEditing: (https://developer.apple.com/documentation/appkit/nstextdelegate/textshouldbeginediting(_:)).
+// QUIRK: a delegate that refused is asked again before the next change. This comes before the question whether the text may
+// change. Methods with which the program changes the text or its attributes, such as setString:, do not begin editing. Evidence:
+// black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-text-begin-editing.m
+- (BOOL) _beginEditing {
+    if (NS_EXTRA(NSTextView, self)->_editing)
+        return YES;
+
+    id delegate = NS_EXTRA(NSTextView, self)->_delegate;
+    if ([delegate respondsToSelector: @selector(textShouldBeginEditing:)] && ![delegate textShouldBeginEditing: self])
+        return NO;
+
+    NS_EXTRA(NSTextView, self)->_editing = YES;
+    [[NSNotificationCenter defaultCenter] postNotificationName: NSTextDidBeginEditingNotification object: self];
+    return YES;
+}
+
+// Asked only after editing began. Evidence and test as above.
+- (BOOL) _delegateAllowsEndEditing {
+    id delegate = NS_EXTRA(NSTextView, self)->_delegate;
+
+    return !NS_EXTRA(NSTextView, self)->_editing || ![delegate respondsToSelector: @selector(textShouldEndEditing:)] ||
+           [delegate textShouldEndEditing: self];
+}
+
 // textView:shouldChangeTextInRanges:replacementStrings: supersedes the single
 // range method: a delegate that has both is asked only the first (observed on
 // macOS 10.14.4 and 26.7.3).
@@ -4634,6 +4702,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 - (BOOL) _delegateChangeTextInRanges: (NSArray *) ranges
                    replacementStrings: (NSArray *) strings
 {
+    if (![self _beginEditing])
+        return NO;
+
     id delegate = NS_EXTRA(NSTextView, self)->_delegate;
     if ([delegate respondsToSelector: @selector
                   (textView:shouldChangeTextInRanges:replacementStrings:)])
@@ -4651,14 +4722,6 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 
     return YES;
-}
-
-- (BOOL) _delegateChangeTextInRange: (NSRange) range
-                  replacementString: (NSString *) string
-{
-    NSArray *ranges = [NSArray arrayWithObject: [NSValue valueWithRange: range]];
-    NSArray *strings = string != nil ? [NSArray arrayWithObject: string] : nil;
-    return [self _delegateChangeTextInRanges: ranges replacementStrings: strings];
 }
 
 - (NSArray *) _delegateChangeSelectionFromRanges: (NSArray *) from
@@ -5758,12 +5821,11 @@ enum {
                             NSStringFromRange(range),
                             (unsigned long) [storage length]];
 
+    // A change by the program: the delegate is neither asked nor told. Evidence and test: see -_beginEditing. Whether macOS
+    // records it for undo was not measured.
     if (range.length > 0) {
-        if (![self _commandShouldChangeTextInRange: range replacementString: nil])
-            return;
         [self _registerAttributesUndoForRange: range];
         [storage setBaseWritingDirection: direction range: range];
-        [self didChangeText];
     }
 
     NSRange selection = [self selectedRange];

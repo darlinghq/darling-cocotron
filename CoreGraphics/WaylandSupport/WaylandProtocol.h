@@ -34,6 +34,18 @@
 // input-timestamps and keyboard-shortcuts-inhibit XML. The
 // scanner's client headers are not used: their inline request stubs call the variadic
 // wl_proxy_marshal_flags().
+// The read-only subset shared by ext-data-control and wlr-data-control.
+enum {
+    WP_DATA_CONTROL_GET_DEVICE = 1,
+    WP_DATA_CONTROL_DESTROY_MANAGER = 2,
+    WP_DATA_CONTROL_DESTROY_DEVICE = 1,
+    WP_DATA_CONTROL_EV_OFFER = 0,
+    WP_DATA_CONTROL_EV_SELECTION = 1,
+    WP_DATA_CONTROL_EV_FINISHED = 2,
+    WP_DATA_CONTROL_EV_PRIMARY = 3,
+    WP_DATA_CONTROL_OFFER_RECEIVE = 0,
+    WP_DATA_CONTROL_OFFER_DESTROY = 1,
+};
 extern const struct wl_interface wl_display_interface;
 extern const struct wl_interface wl_registry_interface;
 extern const struct wl_interface wl_callback_interface;
@@ -58,6 +70,12 @@ extern const struct wl_interface wl_touch_interface;
 extern const struct wl_interface wl_output_interface;
 extern const struct wl_interface zxdg_output_manager_v1_interface;
 extern const struct wl_interface zxdg_output_v1_interface;
+extern const struct wl_interface ext_data_control_manager_v1_interface;
+extern const struct wl_interface ext_data_control_device_v1_interface;
+extern const struct wl_interface ext_data_control_offer_v1_interface;
+extern const struct wl_interface zwlr_data_control_manager_v1_interface;
+extern const struct wl_interface zwlr_data_control_device_v1_interface;
+extern const struct wl_interface zwlr_data_control_offer_v1_interface;
 extern const struct wl_interface wl_data_device_manager_interface;
 extern const struct wl_interface wl_data_device_interface;
 extern const struct wl_interface wl_data_source_interface;
@@ -452,10 +470,12 @@ enum {
     WP_LAYER_SURFACE_EV_CLOSED = 1,
     WP_LAYER_BACKGROUND = 0,
     WP_LAYER_TOP = 2,
+    WP_LAYER_OVERLAY = 3,
     WP_LAYER_ANCHOR_TOP = 1,
     WP_LAYER_ANCHOR_BOTTOM = 2,
     WP_LAYER_ANCHOR_LEFT = 4,
     WP_LAYER_ANCHOR_RIGHT = 8,
+    WP_LAYER_KEYBOARD_NONE = 0, /* zwlr_layer_surface_v1.keyboard_interactivity */
     WP_LAYER_KEYBOARD_ON_DEMAND = 2,
 
     WP_FOREIGN_TOPLEVEL_MANAGER_STOP = 0,

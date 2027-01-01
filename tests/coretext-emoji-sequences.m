@@ -1,8 +1,8 @@
 // CFLAGS: -framework Foundation -framework CoreGraphics -framework CoreText
 // Text in an ordinary font takes emoji from the emoji font of the system: characters that are emoji by default, those that
 // U+FE0F follows, and sequences (flags, keycaps, joined emoji, skin tones), each of which is one glyph. Symbols that are
-// text by default stay text. Which font is taken is also in coretext-emoji-fallback. The expected values are those of macOS 26. In Darling it needs an installed emoji font with
-// colour bitmaps, such as Noto Color Emoji, and an outline font with U+2714.
+// text by default stay text. Which font is taken is also in coretext-emoji-fallback. The expected values are those of macOS 26. In Darling it needs an emoji font with colour
+// bitmaps and an outline font with U+2714: ctest gives it those of Darling's tests/src/with-test-fonts.sh.
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
 #include <math.h>
@@ -89,6 +89,15 @@ int main(void) {
         CHECK(CTLineGetGlyphCount(line) == 2, "two flags");
         CHECK(fabs(CTLineGetTypographicBounds(line, NULL, NULL, NULL) - 2 * emojiWidth) < 0.5, "two flags");
         CFRelease(line);
+
+        // A color font that has a mark and not the letter below it is not taken: the letter is still drawn.
+        for (NSString *marked in [NSArray arrayWithObjects: @"a\u20E3", @"x\uFE0F\u20E3", nil]) {
+            line = createLine(base, marked);
+            CGGlyph glyph = 0;
+            CTRunGetGlyphs((CTRunRef) [(NSArray *) CTLineGetGlyphRuns(line) objectAtIndex: 0], CFRangeMake(0, 1), &glyph);
+            CHECK(glyph != 0, "a mark that only the color font has");
+            CFRelease(line);
+        }
 
         // Within text only the emoji changes its font, and the text after it follows it.
         line = createLine(base, @"a\U0001F600b");

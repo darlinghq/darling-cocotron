@@ -244,7 +244,7 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 @property(null_unspecified, nonatomic, assign) id dataSource;
 @property(null_unspecified, nonatomic, assign) id delegate;
 
-@property(null_unspecified, nonatomic, retain) NSView *headerView;
+@property(null_unspecified, nonatomic, retain) NSTableHeaderView *headerView;
 @property(nullable, nonatomic, retain) NSView *cornerView;
 
 @property(nonatomic) CGFloat rowHeight;
@@ -370,6 +370,13 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         byExtendingSelection: (BOOL) extend;
 
 @property(nonatomic, copy) NSArray<NSSortDescriptor *> *sortDescriptors;
+@end
+
+// Sent by the field editor. Some are implemented in NSControl.
+@interface NSTableView (NSTableView_fieldEditor)
+- (void) textDidBeginEditing: (NSNotification *) notification;
+- (void) textDidEndEditing: (NSNotification *) notification;
+- (void) textDidChange: (NSNotification *) notification;
 @end
 
 @protocol NSTableViewDataSource <NSObject>

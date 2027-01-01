@@ -15,7 +15,8 @@
 # Both print SKIP when the host has no render node. "syncobj-never" accepts the points and signals none (the window must not
 # crash, it only stops showing new frames). "reject-dmabuf" refuses every dma-buf import as Hyprland does (a rejected
 # create_immed also deletes the wl_buffer): the window has to present with wl_shm buffers and stay connected; it prints SKIP
-# when the window never tried a dma-buf, i.e. the host cannot export them.
+# when the window never tried a dma-buf, i.e. the host cannot export them. "covered" sends no frame callback, as a
+# compositor does for a window that is hidden behind its own subsurface: every new size must reach it all the same.
 set -euo pipefail
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
 test_binary=$1
@@ -76,7 +77,7 @@ if [ "$mode" = reject-dmabuf ]; then
         exit 1
     fi
     echo "PASS: $rejected dma-buf imports were rejected and the window presented with wl_shm buffers"
-elif ! grep -q '^BUFFER [0-9]* [0-9]* dmabuf ' "$work/server.out"; then
+elif [ "$mode" != covered ] && ! grep -q '^BUFFER [0-9]* [0-9]* dmabuf ' "$work/server.out"; then
     echo "SKIP: the window shared no dma-bufs, so the window never took the path under test"
     exit 0
 fi
@@ -104,6 +105,8 @@ while read -r _ width asked; do
     fi
 done < <(grep '^RESIZE ' "$out")
 echo "PASS: every resize reached the compositor within 250 ms"
+# Without frame callbacks nothing but a new size is presented.
+if [ "$mode" = covered ]; then exit 0; fi
 # Every window that was drawn for 300 ms and closed has to present all along (a healthy one commits about ten times).
 while read -r _ opened closed; do
     commits=$(awk -v a="$opened" -v b="$closed" '$1 == "BUFFER" && $2 < 400 && $5 >= a && $5 <= b { n++ } END { print n + 0 }' "$work/server.out")

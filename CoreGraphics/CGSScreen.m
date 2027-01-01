@@ -29,6 +29,7 @@
 @synthesize nativeFrame = _nativeFrame;
 @synthesize hasNativeFrame = _hasNativeFrame;
 @synthesize freeArea = _freeArea;
+@synthesize desktopOrigin = _desktopOrigin;
 @synthesize name = _name;
 @synthesize connectorName = _connectorName;
 @synthesize colorInfo = _colorInfo;

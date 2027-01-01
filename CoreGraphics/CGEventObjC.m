@@ -43,7 +43,7 @@ static const FieldRange commonFields[] = {
 	{39, 45}, {50, 55}, {58, 59}, {85, 85}, {87, 87}, {101, 107}, {141, 141}, {146, 146}, {166, 166}, {169, 169},
 	// Our own: what the window system backends attach to the input events they post (see
 	// kCGSKeyboardEventUnmodifiedUnicode in CoreGraphicsPrivate.h).
-	{180, 209},
+	{180, 212},
 };
 static const FieldRange mouseFields[] = { {0, 7}, {89, 92}, {108, 108}, {170, 171} };
 static const FieldRange keyFields[] = { {8, 10}, {76, 81}, {127, 128} };
@@ -202,7 +202,7 @@ extern BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint* point);
 -(void) setLocation:(CGPoint) location
 {
 	_location = location;
-	_locationValid = YES;
+	_locationValid = _locationGiven = YES;
 }
 
 -(int64_t) integerValueForField:(CGEventField) field
@@ -467,6 +467,7 @@ extern BOOL _CGSScreenWindowPointFromGlobal(CGPoint global, CGPoint* point);
 	rv->_flags = _flags;
 	rv->_location = _location;
 	rv->_locationValid = _locationValid;
+	rv->_locationGiven = _locationGiven;
 	memcpy(rv->_fields, _fields, sizeof(_fields));
 	[rv setUnicodeString: _unicodeString length: _unicodeLength];
 	rv->_unicodeDerived = _unicodeDerived;

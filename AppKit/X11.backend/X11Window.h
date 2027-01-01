@@ -84,8 +84,11 @@ extern NSString *const X11WindowBackingDidFlushNotification;
     // The presentation hints as last written to the window.
     BOOL _bypassCompositorHint;
     BOOL _variableRefreshHint;
+    // Every subwindow that still exists, not retained (a subwindow takes itself out when it goes, see
+    // -forgetSubWindow:).
+    CFMutableArrayRef _subWindows;
     // The subwindows in the order they are drawn, the lowest first, as -orderSubWindows: last gave them (not
-    // retained: a subwindow takes itself out when it goes, see -forgetSubWindow:).
+    // retained either). Not necessarily all of them.
     id *_subWindowOrder;
     NSUInteger _subWindowOrderCount;
 
@@ -119,6 +122,7 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 // every value handed to X is in device pixels. One rounding serves the X window
 // and the backing surface, which the GL viewport follows.
 - (NSSize) deviceSize: (NSSize) size;
+- (CGFloat) frameHeight;
 - (O2Rect) deviceRect: (O2Rect) rect;
 // A copy of the window's drawn pixels in a rectangle of device pixels from the top-left
 // corner, or NULL if the window has no backing yet. Release it.

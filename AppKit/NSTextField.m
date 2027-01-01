@@ -16,15 +16,20 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import "NSControl-Private.h"
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
 #import "NSKeyValueBinding/NSTextFieldBinder.h"
 #import <AppKit/NSApplication.h>
+#import "NSControl-Private.h"
+#import "NSStringDrawer.h"
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSPasteboard.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
@@ -34,6 +39,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSLinkedOnOrAfter.h>
 #import <objc/runtime.h>
+
+@interface NSTextFieldCell (BezelRect)
+- (NSRect) _bezelRectForFrame: (NSRect) frame inView: (NSView *) control;
+@end
 
 @interface NSTextView (TypingAttributesPrivate)
 - (void) _updateTypingAttributes;
@@ -60,6 +69,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @end
 
 @implementation NSTextField
+
+// A label and a borderless field let text reach past their bounds; a bezel or a border keeps it in (macOS 26.7.3).
+- (NSRect) _textOverhangRect {
+    if ([self isBezeled] || [self isBordered] || [self currentEditor] != nil)
+        return NSZeroRect;
+    NSTextFieldCell *cell = [self cell];
+    if (![[NSStringDrawer sharedStringDrawer] _textMayOverhang: [cell stringValue]])
+        return NSZeroRect;
+    return [self _overhangRectForText: [cell attributedStringValue]
+                               inRect: [cell drawingRectForBounds: [self bounds]]
+                                wraps: [cell wraps]
+                             centered: NO];
+}
 
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
@@ -312,6 +334,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSTextField, self)->_writingToolsDisallowed = !value;
 }
 
+// Stored only: Darling has no Touch Bar. The documentation names no default; NO is a guess.
+- (BOOL) allowsCharacterPickerTouchBarItem {
+    return NS_EXTRA(NSTextField, self)->_allowsCharacterPickerTouchBarItem;
+}
+
+- (void) setAllowsCharacterPickerTouchBarItem: (BOOL) value {
+    NS_EXTRA(NSTextField, self)->_allowsCharacterPickerTouchBarItem = value;
+}
+
 - (BOOL) allowsWritingToolsAffordance {
     return NS_EXTRA(NSTextField, self)->_writingToolsAffordance;
 }
@@ -502,7 +533,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) drawFocusRingMask {
-    NSRectFill([self bounds]);
+    NSBezierPath *shape = nil;
+
+    if ([_cell isBezeled] && [_cell isKindOfClass: [NSTextFieldCell class]])
+        shape = [[self graphicsStyle] textFieldFocusRingPathInRect:
+            [(NSTextFieldCell *) _cell _bezelRectForFrame: [self bounds] inView: self]];
+    if (shape != nil)
+        [shape fill];
+    else
+        NSRectFill([self bounds]);
 }
 
 - (BOOL) becomeFirstResponder {
@@ -911,18 +950,13 @@ static void storeInteger(NSCell *cell, const void *value) { [cell setIntegerValu
     [_cell setRefusesFirstResponder: flag];
 }
 
-- (void) doCommandBySelector: (SEL) selector {
-    BOOL didSelector = NO;
+// The field is its field editor's delegate, and asks its own delegate about each command. Only here: the delegate is not
+// asked again when a command the text view does not handle comes up the responder chain (macOS 26.7.3).
+- (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector {
     id delegate = objc_loadWeak(&_delegate);
-
-    if ([delegate respondsToSelector: @selector(control:
-                                                textView:doCommandBySelector:)])
-        didSelector = [delegate control: self
-                                textView: (NSTextView *) NS_EXTRA(NSControl, self)->_currentEditor
-                     doCommandBySelector: selector];
-
-    if (!didSelector)
-        [super doCommandBySelector: selector];
+    if ([delegate respondsToSelector: @selector(control:textView:doCommandBySelector:)])
+        return [delegate control: self textView: textView doCommandBySelector: selector];
+    return NO;
 }
 
 - (void) setTitleWithMnemonic: (NSString *) value {

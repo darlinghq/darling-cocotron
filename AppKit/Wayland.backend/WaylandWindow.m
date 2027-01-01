@@ -109,10 +109,13 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _pendingDamage = CGRectNull;
     _display = [(WaylandDisplay *) [NSDisplay currentDisplay] retain];
     _subwindows = [NSMutableArray new];
+    _requestedOrder = [NSMutableArray new];
 
     _frame = [delegate frame];
     _frame.size.width = MAX(_frame.size.width, 1.0);
     _frame.size.height = MAX(_frame.size.height, 1.0);
+
+    [self getFrameScale: &_bufferScale render: &_renderScale120];
 
     // The window system's window: its id is this window's number.
     CGSToplevelAttributes attributes = {
@@ -152,6 +155,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [_cgsWindow release];
     [_subsurfaceOwner release];
     [_subwindows release];
+    [_requestedOrder release];
     [_display release];
     [_deviceDictionary release];
     [_surfaceOutputs release];
@@ -173,8 +177,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     if (_invalidated) return;
     _invalidated = YES;
     [_cgsWindow setToplevelHeldBack: NO];
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
 
@@ -215,17 +218,75 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // An alpha value set before the platform window existed.
     if (_delegate != nil)
         [self setAlphaValue: [_delegate alphaValue]];
-    if ([_delegate ignoresMouseEvents] != _ignoresMouse) {
+    if ([_delegate ignoresMouseEvents] != _ignoresMouse || [_delegate _takesMouseWhereDrawn] != _mouseWhereDrawn) {
         [self updateIgnoresMouse];
-        if (_surfaceCommitted)
+        // Another thread has asked the main thread for the commit (see -updateIgnoresMouse).
+        if (_surfaceCommitted && [NSThread isMainThread])
             [self commitSurface];
+    } else if (![NSThread isMainThread]) {
+        [self askMainThread: @selector(mouseCallOfOtherThread) pending: &_mouseCallPending];
     }
+}
+
+// On another thread. The main thread is asked once, however many calls there are until it comes to it.
+- (void) askMainThread: (SEL) selector pending: (int *) pending {
+    if (!__atomic_exchange_n(pending, 1, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: selector
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+// The main thread can be in the middle of an earlier call, or of a commit, and tell the window system window something
+// older after another thread did. So it says once more what counts now, also when that seems to be the same.
+- (void) mouseCallOfOtherThread {
+    __atomic_exchange_n(&_mouseCallPending, 0, __ATOMIC_ACQ_REL); // before the state is read: a later call asks again
+    if (_delegate == nil)
+        return;
+    [self updateIgnoresMouse];
+    // A frame that was drawn while the window was opaque in between told nothing.
+    if (_mouseWhereDrawn && [_subwindows count] > 0)
+        [self scheduleSubwindowRedraw];
+    if (_surfaceCommitted)
+        [self commitSurface];
 }
 
 // The pointer goes to what is below a window that ignores the mouse. A tool tip leaves it with its parent.
 - (void) updateIgnoresMouse {
     _ignoresMouse = [_delegate ignoresMouseEvents];
     [_cgsWindow setToplevelIgnoresMouseEvents: _ignoresMouse || (_popup != NULL && [self isTooltip])];
+    if (![NSThread isMainThread]) {
+        [self askMainThread: @selector(mouseCallOfOtherThread) pending: &_mouseCallPending];
+        return;
+    }
+    if (_mouseWhereDrawn == [_delegate _takesMouseWhereDrawn])
+        return;
+    _mouseWhereDrawn = !_mouseWhereDrawn;
+    [_cgsWindow setToplevelTakesMouseWhereDrawn: _mouseWhereDrawn];
+    // The subwindows tell what they draw with their next frame.
+    if (_mouseWhereDrawn && [_subwindows count] > 0)
+        [self scheduleSubwindowRedraw];
+}
+
+- (BOOL) takesMouseWhereDrawn {
+    return _mouseWhereDrawn;
+}
+
+// Before a commit of the window's surface, whose state the rectangles are part of. They belong to the main thread, which
+// commits once more after another one did.
+- (void) updateDrawnRects {
+    if (!_mouseWhereDrawn || ![NSThread isMainThread])
+        return;
+    NSMutableData *rects = [NSMutableData data];
+    for (NSValue *value in _subwindows)
+        [(WaylandSubWindow *) [value pointerValue] appendDrawnRectsTo: rects];
+    [_cgsWindow setToplevelDrawnRects: [rects bytes] count: [rects length] / sizeof(CGSDrawnRect)];
+}
+
+- (void) commitDrawnRects {
+    __atomic_exchange_n(&_drawnRectsPending, 0, __ATOMIC_ACQ_REL); // before the state is read
+    if (_surfaceCommitted)
+        [self commitSurface];
 }
 
 - (struct wl_proxy *) surface {
@@ -455,9 +516,12 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // with a protocol error. -unmap keeps the surface so that the subsurfaces of EGL and Metal children
 // stay attached to it, which is right while the role stays the same. When the window is about to
 // be shown with the other role, the surface is replaced instead, and the children move to the new
-// one. Returns whether it was replaced.
+// one. So is a layer surface for another output: KWin (6.3.6) does not tell a surface that had one already the
+// preferred scale of the new output. Returns whether it was replaced.
 - (BOOL) prepareSurfaceForRole: (WaylandSurfaceRole) role {
-    if (_surface == NULL || _surfaceRole == WaylandSurfaceRoleNone || _surfaceRole == role)
+    if (_surface == NULL || _surfaceRole == WaylandSurfaceRoleNone ||
+        (_surfaceRole == role && !(role == WaylandSurfaceRoleLayer && ![self isMenuBar] &&
+                                   [(CGSWindowWayland *) _cgsWindow placedLayerSurfaceLeftOutput])))
         return NO;
     for (NSValue *value in _subwindows)
         [(WaylandSubWindow *) [value pointerValue] parentSurfaceWillBeReplaced];
@@ -476,6 +540,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 - (void) removeSubwindow: (WaylandSubWindow *) child {
     [_subwindows removeObject: [NSValue valueWithPointer: child]];
+    [_requestedOrder removeObject: [NSValue valueWithPointer: child]];
 }
 - (void) stackSubwindows {
     struct wl_proxy *below = _surface;
@@ -488,47 +553,71 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         below = [child stackMetalSurfacesAbove: below];
     }
 }
+// The order last given to -orderSubWindows:, the lowest first, as on the X11 backend. A subwindow that was left out of it
+// (an OpenGL context detached from its view, still retained by someone) is not listed.
+- (NSArray *) orderedSubWindows {
+    NSMutableArray *result = [NSMutableArray arrayWithCapacity: [_requestedOrder count]];
+    for (NSValue *value in _requestedOrder)
+        [result addObject: (WaylandSubWindow *) [value pointerValue]];
+    return result;
+}
+// Subwindows are added in the order of their creation. One that is not in the given list stays above those that are.
+// Test: tests/appkit-layer-backed-subview-order.m
+- (void) orderSubWindows: (NSArray *) subwindows {
+    NSMutableArray *ordered = [NSMutableArray arrayWithCapacity: [_subwindows count]];
+    for (CGSubWindow *child in subwindows) {
+        NSValue *value = [NSValue valueWithPointer: child];
+        if ([_subwindows containsObject: value])
+            [ordered addObject: value];
+    }
+    [_requestedOrder setArray: ordered];
+    for (NSValue *value in _subwindows)
+        if (![ordered containsObject: value])
+            [ordered addObject: value];
+    if ([ordered isEqualToArray: _subwindows])
+        return;
+    [_subwindows setArray: ordered];
+    if (_mapped && !_invalidated) {
+        [self commitParentSurface: [self ensureSurface]];
+        [_display flush];
+    }
+}
 // Drain any subwindow whose off-thread swap left a pending flush or unset viewport crop
-// before committing the parent surface, then re-arm trailing unsets afterward.
-- (NSArray *) preparePendingSubwindowsFlushingStackIfNeeded: (BOOL) restack {
-    NSMutableArray *pendingUnsets = nil;
+// before committing the parent surface.
+- (void) preparePendingSubwindowsFlushingStackIfNeeded: (BOOL) restack {
     BOOL anyFlushed = NO;
     for (NSValue *value in [[_subwindows copy] autorelease]) {
         WaylandSubWindow *child = [value pointerValue];
-        BOOL childNeedsUnset = NO;
-        if ([child flushPendingBeforeParentCommitNeedTrailingUnset: &childNeedsUnset]) {
+        if ([child flushPendingBeforeParentCommit])
             anyFlushed = YES;
-            if (childNeedsUnset) {
-                if (!pendingUnsets)
-                    pendingUnsets = [NSMutableArray array];
-                [pendingUnsets addObject: child];
-            }
-        }
+        [child cropBeforeParentCommitOfSize: [_cgsWindow presentedBackingLogicalSize]];
     }
     if (restack && anyFlushed)
         [self stackSubwindows];
-    return pendingUnsets;
 }
-- (void) completeSubwindowsAfterParentCommit: (NSArray *) pendingUnsets {
-    for (WaylandSubWindow *child in pendingUnsets)
-        [child completeAfterParentCommit: YES];
+- (void) completeSubwindowsAfterParentCommit {
     for (NSValue *value in _subwindows)
         [(WaylandSubWindow *) [value pointerValue] parentSurfaceCommitted];
 }
 - (id) willCommitParentSurface {
-    return [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
+    [self preparePendingSubwindowsFlushingStackIfNeeded: YES];
+    [self updateDrawnRects];
+    return nil;
 }
 - (void) didCommitParentSurface: (id) token {
-    [self completeSubwindowsAfterParentCommit: (NSArray *) token];
+    [self completeSubwindowsAfterParentCommit];
 }
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface {
     if (!parentSurface)
         return;
-    NSArray *pendingUnsets = [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
+    [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
     [self stackSubwindows];
+    [self updateDrawnRects];
     union wl_argument none[] = {{.o = NULL}};
     WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
-    [self completeSubwindowsAfterParentCommit: pendingUnsets];
+    [self completeSubwindowsAfterParentCommit];
+    if (_mouseWhereDrawn && ![NSThread isMainThread])
+        [self askMainThread: @selector(commitDrawnRects) pending: &_drawnRectsPending];
 }
 - (void) updateSubwindows {
     for (NSValue *value in _subwindows)
@@ -624,7 +713,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // (the display maps it then) or is asked to activate; modal windows and sheets are shown, as the
 // application cannot continue without them.
 - (BOOL) mapWouldTakeFocusFromOthers {
-    // The menu bar is a layer surface without keyboard interactivity: it takes no focus.
+    // A layer surface without keyboard interactivity takes no focus.
     if ([self wantsLayerSurface])
         return NO;
     if ([NSApp _mayTakeInputFocus] || [_display mappingForActivation])
@@ -645,12 +734,72 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 - (struct wl_proxy *) xdgSurface { return _xdgSurface; }
 - (struct wl_proxy *) layerSurface { return _layerSurface; }
 
-// The menu bar window is a layer surface along the top of the screen when the
-// compositor offers wlr-layer-shell; otherwise it is an ordinary borderless
-// toplevel, which the compositor places.
+- (BOOL) isMenuBar {
+    return [_delegate isKindOfClass: NSClassFromString(@"NSMenuBarWindow")];
+}
+
+// When the compositor offers wlr-layer-shell, the menu bar window is a layer surface along the top of the screen, and a
+// window above the windows of other applications is one at its frame; otherwise they are ordinary borderless toplevels,
+// which the compositor places.
 - (BOOL) wantsLayerSurface {
-    return _display->_layerShell != NULL &&
-           [_delegate isKindOfClass: NSClassFromString(@"NSMenuBarWindow")];
+    if (_display->_layerShell == NULL)
+        return NO;
+    if ([self isMenuBar])
+        return YES;
+    // CoreGraphics makes a window a layer surface from version 4 on (see -[CGSWindowWayland wantedUIRole]).
+    return WL.wl_proxy_get_version(_display->_layerShell) >= 4 &&
+           [_delegate respondsToSelector: @selector(_floatsAboveApplications)] &&
+           [(NSWindow *) _delegate _floatsAboveApplications] && ![self belongsToShownWindow];
+}
+
+// A pop-up window (a menu or completion list drawn by a toolkit) is placed next to something in a window that is shown.
+// The user may have moved that window, which a client is not told, so the pop-up is placed relative to it, as a popup.
+// Not so a window that says it is on every space or stays put, or that covers a screen: its place is one on the screen.
+- (BOOL) belongsToShownWindow {
+    NSWindow *window = _delegate;
+    if (_staysLayerSurface || ![self wantsPopupRole] || [window parentWindow] != nil)
+        return NO;
+    if ([window collectionBehavior] & (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorStationary))
+        return NO;
+    for (NSScreen *screen in [NSScreen screens])
+        if (NSContainsRect(_frame, [screen frame]))
+            return NO;
+    return [_display popupParentForGenericPopup: self] != nil;
+}
+
+// Another application's fullscreen window is in a space of its own, where a window is shown that joins all spaces or is
+// allowed with fullscreen windows.
+- (BOOL) isShownAboveFullscreen {
+    NSWindow *window = _delegate;
+    for (; window != nil; window = [window parentWindow])
+        if ([window collectionBehavior] &
+            (NSWindowCollectionBehaviorCanJoinAllSpaces | NSWindowCollectionBehaviorFullScreenAuxiliary))
+            return YES;
+    return NO;
+}
+
+- (BOOL) getPlacedOrigin: (CGPoint *) origin {
+    return [(CGSWindowWayland *) _cgsWindow getPlacedLayerOrigin: origin];
+}
+
+// See -[NSWindow _isNonactivatingPanel]: such a panel has the keyboard while the focus of the other surfaces, and with it
+// the activation of the application, stays where it is.
+- (BOOL) takesKeyboardWithoutActivating {
+    return ![self isMenuBar] && [self wantsLayerSurface];
+}
+
+- (void) keyboardFocusOnSurface: (BOOL) focused {
+    _keyboardWanted = _keyboardOffered = 0;
+    if (_layerSurface == NULL || [self isMenuBar])
+        return;
+    _pendingActivated = focused;
+    if (_configured)
+        [self scheduleConfigureApply];
+}
+
+- (NSInteger) layerRank {
+    // Above every level.
+    return (NSInteger) _level + ([self isShownAboveFullscreen] ? (NSInteger) 1 << 30 : 0);
 }
 
 #pragma mark - Mapping
@@ -662,15 +811,75 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) ensureMapped {
+    if (!_mapped && !_invalidated && ![self isMenuBar] && [self wantsLayerSurface])
+        [_display orderLayerWindow: self above: YES other: nil];
+    else
+        [self ensureMappedUnsynced];
+    [self syncHeldBack];
+}
+
+// Whether the keyboard is with this window. What AppKit knows can be old, and to ask for the keyboard then would take it
+// from another client in the middle of the user's typing, so the compositor is asked.
+- (BOOL) hasKeyboard {
+    BOOL key = [(NSWindow *) _delegate isKeyWindow];
+    if (!_mapped || !(_pendingActivated || _keyRequested || key))
+        return NO;
+    struct wl_proxy *focus = [_display askKeyboardFocus];
+    return focus != NULL && (focus == [self surface] || [NSApp keyWindow] == _delegate);
+}
+
+static BOOL isRecent(uint64_t since) {
+    return since != 0 && clock_gettime_nsec_np(CLOCK_UPTIME_RAW) - since < 2 * NSEC_PER_SEC;
+}
+
+- (void) pressed {
+    if (_layerSurface == NULL || [self isMenuBar] || _pendingActivated)
+        return;
+    _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    // The program may say that the window is key only once it has handled the press.
+    [_display performAfterRunLoopPassTarget: self action: @selector(takeOfferedKeyboard) object: nil other: nil];
+}
+
+- (void) takeOfferedKeyboard {
+    if (_layerSurface != NULL && !_pendingActivated && isRecent(_keyboardOffered) && [(NSWindow *) _delegate isKeyWindow])
+        [_cgsWindow requestToplevelKeyboardFocus];
+}
+
+- (BOOL) raiseWithKeyboard {
+    if (_layerSurface == NULL || ![self hasKeyboard])
+        return NO;
+    [_cgsWindow requestToplevelKeyboardFocus];
+    return YES;
+}
+
+// The surface goes away for another one, which gets the keyboard if this one has it.
+- (void) unmapForAnotherSurface {
+    BOOL keyRequested = _keyRequested;
+    uint64_t wanted = [self hasKeyboard] ? clock_gettime_nsec_np(CLOCK_UPTIME_RAW) : _keyboardWanted;
+    uint64_t offered = _keyboardOffered;
+    [self unmapUnsynced];
+    _keyRequested = keyRequested;
+    _keyboardWanted = wanted;
+    _keyboardOffered = offered;
+}
+
+// Shown anew: as another kind of surface, or above the surfaces shown since. That is no new window to take the focus.
+- (void) mapAgain {
+    _staysLayerSurface = _layerSurface != NULL;
+    [self unmapForAnotherSurface];
+    _remappingForRole = YES;
     [self ensureMappedUnsynced];
+    _remappingForRole = _staysLayerSurface = NO;
     [self syncHeldBack];
 }
 
 - (void) ensureMappedUnsynced {
     if (_unmapPending && !_invalidated) {
-        // Ordered out and in again within one pass of the run loop: nothing changed for the window.
+        // Ordered out and in again within one pass of the run loop: nothing changed for the window, but its level or
+        // collection behavior may have, and layer surfaces were ordered without it.
         _unmapPending = NO;
         _shouldBeMapped = YES;
+        [self updateLayerRole];
         return;
     }
     if (_mapped || _invalidated)
@@ -728,6 +937,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _pendingClientDecorated = _display->_decorationManager == NULL || forceClient || owner != nil;
 
     BOOL layerRole = [self wantsLayerSurface];
+    _mappedAboveFullscreen = layerRole && [self isShownAboveFullscreen];
     WaylandSurfaceRole wantedRole = layerRole ? WaylandSurfaceRoleLayer
                                   : parent != nil ? WaylandSurfaceRolePopup
                                   : owner != nil ? WaylandSurfaceRoleSubsurface : WaylandSurfaceRoleToplevel;
@@ -736,13 +946,16 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
     // What the window is, for the window system window that makes the role.
     CGSToplevelHints hints = {
-        .kind = layerRole ? kCGSToplevelKindDock
+        .kind = layerRole ? ([self isMenuBar] ? kCGSToplevelKindDock : kCGSToplevelKindPlaced)
                           : parent == nil ? kCGSToplevelKindNormal
                           : tooltip ? kCGSToplevelKindTooltip
                           : menu ? kCGSToplevelKindDropdownMenu : kCGSToplevelKindPopupMenu,
         .transientFor = parent != nil ? parent->_cgsWindow : owner != nil ? owner->_cgsWindow : nil,
         .owned = owner != nil,
         .ownedRect = owner != nil ? [self surfaceRectForAttachment] : CGRectNull,
+        .aboveFullscreen = _mappedAboveFullscreen,
+        .acceptsKeyboardInput = layerRole && ![self isMenuBar] &&
+                                ([_delegate canBecomeKeyWindow] || [(NSWindow *) _delegate isKeyWindow]),
     };
     [_cgsWindow setToplevelHints: &hints];
     [self syncCGFrame];
@@ -763,6 +976,14 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // (kCGSToplevelEventWillShow) before it commits the surface for the first time.
     [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
     _surfaceCommitted = YES;
+    if (layerRole && ![self isMenuBar]) {
+        [_display layerWindowMapped: self];
+        // The new surface does not have the keyboard even if the one before had it, and neither has a window that was made
+        // key a moment ago without a surface (it fades in). One that was made key longer ago does not take the keyboard
+        // from where the user has gone on meanwhile.
+        if (isRecent(_keyboardWanted) || (isRecent(_keyboardOffered) && [(NSWindow *) _delegate isKeyWindow]))
+            [_cgsWindow requestToplevelKeyboardFocus];
+    }
     _pendingWidth = _pendingHeight = 0;
     _pendingActivated = NO;
     _pendingFullscreen = NO;
@@ -841,11 +1062,28 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
 // The window's presentation can change while it is mapped (its collection behavior).
 - (void) presentationChanged {
+    [self updateLayerRole];
     if (!_mapped || _toplevel == NULL)
         return;
     [self updateTaskbarPresence];
     [self updateDialogForToplevel];
     [_display flush];
+}
+
+// What decides whether a window is a layer surface, and which, can change while it is mapped (its level, its collection
+// behavior). For a window that was ordered out it matters when it is ordered in again.
+- (void) updateLayerRole {
+    if (!_mapped || _unmapPending || [self isMenuBar])
+        return;
+    _staysLayerSurface = _layerSurface != NULL;
+    // A window that gets a layer surface, or one in another layer, is mapped anew by the ordering.
+    if ([self wantsLayerSurface] && (_layerSurface == NULL || [self isShownAboveFullscreen] != _mappedAboveFullscreen))
+        [self unmapForAnotherSurface];
+    if ([self wantsLayerSurface])
+        [_display orderLayerWindow: self above: YES other: nil];
+    else if (_layerSurface != NULL)
+        [self mapAgain];
+    _staysLayerSurface = NO;
 }
 
 - (void) updateApplicationMenu {
@@ -883,6 +1121,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _popupDismissed = NO;
     _keyRequested = NO;
     _pendingActivationReports = 0;
+    _keyboardWanted = _keyboardOffered = 0;
     if (!_mapped)
         return;
 
@@ -905,6 +1144,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     _surfaceCommitted = YES;
     _toplevel = _xdgSurface = _layerSurface = NULL;
     [_surfaceOutputs removeAllObjects];
+    _enteredOutput = NO;
 
     _mapped = NO;
     [self updateIdleInhibitor];
@@ -939,6 +1179,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) showWindowWithoutActivation {
+    if (!_shouldBeMapped)
+        _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     [self ensureMapped];
 }
 
@@ -955,7 +1197,7 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 // anew, so the unmap waits for the end of the pass and is dropped if the window is ordered in by then.
 // Windows that are not application toplevels (pop-ups, the menu bar, windows never shown) unmap at once.
 - (void) hideWindow {
-    if (!_mapped || _toplevel == NULL || _popup != NULL) {
+    if (!_mapped || (_toplevel == NULL && (_layerSurface == NULL || [self isMenuBar])) || _popup != NULL) {
         [self unmap];
         return;
     }
@@ -975,6 +1217,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
 }
 
+- (BOOL) isUnmapPending {
+    return _unmapPending;
+}
+
 - (void) unmapIfPending {
     if (_unmapPending)
         [self unmap];
@@ -991,19 +1237,32 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     [self unmap];
 }
 
+- (void) mapOrderedAbove: (BOOL) above other: (WaylandWindow *) other {
+    if (!_shouldBeMapped)
+        _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
+    if (_unmapPending)
+        [self ensureMapped];
+    if (_invalidated || [self isMenuBar] || ![self wantsLayerSurface]) {
+        [self ensureMapped];
+        return;
+    }
+    [_display orderLayerWindow: self above: above other: other];
+    [self syncHeldBack];
+}
+
 // Clients can't restack or focus toplevels; the compositor decides the stacking. Ordering next to another window of
 // the application is kept in the order the process knows of its windows (-[NSApplication orderedWindows] and
 // +[NSWindow windowNumbersWithOptions:] list that order), as on the other backends.
 - (void) placeAboveWindow: (NSInteger) otherNumber {
-    [self ensureMapped];
     WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
+    [self mapOrderedAbove: YES other: other];
     if ([other isKindOfClass: [WaylandWindow class]] && other != self)
         [_cgsWindow orderToplevelAbove: other->_cgsWindow];
 }
 
 - (void) placeBelowWindow: (NSInteger) otherNumber {
-    [self ensureMapped];
     WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
+    [self mapOrderedAbove: NO other: other];
     if ([other isKindOfClass: [WaylandWindow class]] && other != self)
         [_cgsWindow orderToplevelBelow: other->_cgsWindow];
 }
@@ -1024,6 +1283,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
         return;
     _keyRequested = YES;
     [self ensureMapped];
+    if (!_mapped || !_configured)
+        _keyboardWanted = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     // A window attached to its owner has the keys by the owner's keyboard focus: the window system window hands them to it
     // and reports its activation. Any other window takes them back.
     if (_subsurfaceOwner != nil && _mapped) {
@@ -1043,6 +1304,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
     // Without the compositor's focus a window that is shown waits for it. A window that already has
     // it (it was ordered in and focused without becoming key) or that is never shown, so never gets
     // it, is reported as activated now.
+    if (_layerSurface != NULL && !_activated && ![self isMenuBar])
+        [_cgsWindow requestToplevelKeyboardFocus];
     if (!_fullyTransparent && !_activated)
         return;
     [_display performAfterDispatchTarget: self action: @selector(activationDeferred) object: nil other: nil];
@@ -1050,7 +1313,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 
 - (void) activationDeferred {
     NSWindow *delegate = _delegate;
-    if (_invalidated || delegate == nil || [delegate isKeyWindow])
+    // A window that was ordered out since must not become key now.
+    if (_invalidated || !_shouldBeMapped || delegate == nil || [delegate isKeyWindow])
         return;
     if (!_fullyTransparent && !_activated)
         return;
@@ -1220,6 +1484,11 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) outputsChanged {
+    if (_layerSurface != NULL && ![self isMenuBar])
+        [_cgsWindow setToplevelFrame: NSRectToCGRect(_frame)];
+    // The compositor closed the layer surface with its output (see -layerDismissedDeferred:).
+    if ([self isMapDeferred] && [self wantsLayerSurface])
+        [self ensureMapped];
     if (_toplevel == NULL)
         return;
     _fullscreenRecheckPending = YES;
@@ -1244,7 +1513,10 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) setLevel: (int) value {
-    _level = value;
+    if (value != _level) {
+        _level = value;
+        [self updateLayerRole];
+    }
     [self updateLevelParent];
     [self updateDialogForToplevel];
 }
@@ -1484,6 +1756,12 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (_isOpaque != value && _context != nil)
         _pendingDamageFull = YES;
     _isOpaque = value;
+    // Whether the window takes the mouse only where it draws can change with this. Another thread must not commit the
+    // surface for it: that can fall between the main thread attaching a buffer and naming its acquire point.
+    if ([NSThread isMainThread])
+        [self syncDelegateProperties];
+    else
+        [self askMainThread: @selector(mouseCallOfOtherThread) pending: &_mouseCallPending];
 }
 
 - (void) setAlphaValue: (CGFloat) value {
@@ -1503,8 +1781,12 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
             for (WaylandWindow *child in children)
                 if ([[[child delegate] parentWindow] _platformWindow] == self)
                     [child waitForParent];
-        } else if (_shouldBeMapped)
+        } else if (_shouldBeMapped) {
+            // AppKit's own key window was made key earlier (see _keyboardWanted), and may have lost the keyboard since.
+            if ([NSApp keyWindow] != _delegate)
+                _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
             [self ensureMapped];
+        }
     }
     if (_mapped) {
         [self updateAlphaModifier];
@@ -1583,6 +1865,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         [self updateFullscreen];
         [_display flush];
     }
+    if (!_enteredOutput)
+        [self updateScale]; // the frame may be on another screen now
 }
 
 - (NSPoint) transformPoint: (CGPoint) surfacePoint {
@@ -1686,24 +1970,44 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     [_display performAfterDispatchTarget: self action: @selector(scaleUpdateDeferred) object: nil other: nil];
 }
 
+// The scale of the screen the window's frame is on; a frame that is on none leaves the scale as it is.
+- (void) getFrameScale: (int32_t *) scale render: (uint32_t *) render {
+    NSScreen *screen = _display->_compositorVersion >= 3 ? [_delegate screen] : nil;
+    if (screen == nil)
+        return;
+    *scale = (int32_t) [screen backingScaleFactor];
+    *render = (uint32_t) *scale * 120;
+}
+
 - (void) scaleUpdateDeferred {
     _scaleUpdatePending = NO;
-    if (!_mapped || _delegate == nil)
+    [self updateScale];
+}
+
+- (void) updateScale {
+    if (_delegate == nil)
         return;
-    int32_t scale = 1;
-    if (_display->_compositorVersion >= 3)
-        for (NSValue *output in _surfaceOutputs)
-            scale = MAX(scale, [_display scaleForOutput: [output pointerValue]]);
-    uint32_t preferred = [_cgsWindow toplevelPreferredScale120];
-    uint32_t render = preferred != 0
-        ? WaylandIntegralScale120(preferred) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
+    int32_t scale = _bufferScale;
+    uint32_t render = _renderScale120;
+    if (!_enteredOutput) {
+        // The compositor tells the scale of a surface that is on an output. What the application makes before that
+        // (layers and images it fills while the window is hidden) is for the screen that -[NSWindow screen] answers.
+        [self getFrameScale: &scale render: &render];
+    } else {
+        scale = 1;
+        if (_display->_compositorVersion >= 3)
+            for (NSValue *output in _surfaceOutputs)
+                scale = MAX(scale, [_display scaleForOutput: [output pointerValue]]);
+        uint32_t preferred = [_cgsWindow toplevelPreferredScale120];
+        render = preferred != 0
+            ? WaylandIntegralScale120(preferred) : (uint32_t)MIN((uint64_t)scale * 120, UINT32_MAX);
+    }
     if (scale == _bufferScale && render == _renderScale120) return;
     CGFloat oldScale = _renderScale120 / 120.0;
     _bufferScale = scale;
     _renderScale120 = render;
     [self updateSubwindows];
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [self resetBackingTracking];
     [_cgsWindow discardPresentedBacking];
     [_delegate platformWindowDidInvalidateCGContext: self];
@@ -1716,6 +2020,17 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     // Expose only posts a notification in Cocotron. A new backing surface
     // needs a full redraw, even when no view has invalidated its contents.
     [_delegate display];
+}
+
+// Another thread may be taking the context to draw into it (-cgContext).
+- (void) dropCGContext {
+    O2Context *old;
+
+    @synchronized(self) {
+        old = _context;
+        _context = nil;
+    }
+    [old release];
 }
 
 - (O2Context *) createCGContextIfNeeded {
@@ -1740,6 +2055,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
                       bitmapInfo: kO2ImageAlphaPremultipliedFirst |
                                   kO2BitmapByteOrder32Little];
         O2ColorSpaceRelease(colorSpace);
+        [surface directBytes]; // made when first needed, which two threads must not do at once
         _context = [[WaylandDrawingContext alloc] initWithSurface: surface logicalSize: logical
                                                           border: _clientDecorated ? WaylandBorder : 0];
         [surface release];
@@ -1754,9 +2070,17 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (O2Context *) cgContext {
-    if (_context != nil)
-        _pendingDamageFull = YES;
-    return [self createCGContextIfNeeded];
+    @synchronized(self) {
+        if (_context != nil)
+            _pendingDamageFull = YES;
+        O2Context *context = [self createCGContextIfNeeded];
+        // The state of a context (its clip, its path) is for one thread, so another thread gets its own on the same pixels.
+        if (context != nil && ![NSThread isMainThread])
+            return [[[WaylandDrawingContext alloc] initWithSurface: [context surface]
+                                                       logicalSize: [self logicalSurfaceSize]
+                                                            border: _clientDecorated ? WaylandBorder : 0] autorelease];
+        return [[context retain] autorelease];
+    }
 }
 
 // A toplevel maps only once its surface has a buffer. A window whose content is an opaque OpenGL view is never flushed
@@ -1774,7 +2098,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         return;
     if (_context != nil && _presentedCurrentContext)
         return;
-    if (_context == nil && [self createCGContextIfNeeded] == nil)
+    if (_context == nil && [self cgContext] == nil)
         return;
     _presentingOwnBacking = YES;
     @try {
@@ -1802,8 +2126,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     if (!NSEqualSizes(_frame.size, size)) {
         _frame.size = size;
         [self updateClientDecorationLayout];
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
@@ -1822,13 +2145,14 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     }
     if (rect.size.width <= 0 || rect.size.height <= 0)
         return;
-    O2Surface *surface = [_context surface];
-    if (surface == nil) {
-        _pendingDamageFull = YES;
-        return;
+    size_t width = 0, height = 0;
+    @synchronized(self) {
+        O2Surface *surface = [_context surface];
+        if (surface != nil) {
+            width = O2SurfaceGetWidth(surface);
+            height = O2SurfaceGetHeight(surface);
+        }
     }
-    size_t width = O2SurfaceGetWidth(surface);
-    size_t height = O2SurfaceGetHeight(surface);
     NSSize logical = [self logicalSurfaceSize];
     if (width == 0 || height == 0 || logical.width <= 0 || logical.height <= 0) {
         _pendingDamageFull = YES;
@@ -1950,6 +2274,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     case WaylandObjectSurface:
         if (opcode == WP_SURFACE_EV_ENTER) {
             [_surfaceOutputs addObject: [NSValue valueWithPointer: args[0].o]];
+            _enteredOutput = YES;
             [self scheduleScaleUpdate];
         } else if (opcode == WP_SURFACE_EV_LEAVE) {
             [self outputRemoved: (struct wl_proxy *) args[0].o];
@@ -2012,6 +2337,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         if (_subsurfaceOwner != nil)
             [_display performAfterRunLoopPassTarget: self action: @selector(ownerLostDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
         break;
+    case kCGSToplevelEventDisplayLeft:
+        [_display performAfterRunLoopPassTarget: self action: @selector(displayLeftDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
+        break;
     case kCGSToplevelEventContentsShown:
         [_display performAfterRunLoopPassTarget: _display
                                          action: @selector(mapPopupsWaitingForParent)
@@ -2057,10 +2385,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 // The end of a configure sequence of the compositor: apply the toplevel state.
 - (void) configured: (const CGSToplevelConfigure *) configure {
     if (_layerSurface != NULL) {
-        // A zero size leaves the choice to the client.
-        _pendingWidth = configure->width != 0 ? configure->width : (int32_t) ceil(_frame.size.width);
-        _pendingHeight = configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
-        _pendingActivated = NO;
+        // A zero size leaves the choice to the client. A window at its frame has the size it asked for.
+        BOOL placed = ![self isMenuBar];
+        _pendingWidth = placed ? 0 : configure->width != 0 ? configure->width : (int32_t) ceil(_frame.size.width);
+        _pendingHeight = placed ? 0 : configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
+        if (!placed)
+            _pendingActivated = NO;
         _pendingMaximized = _pendingFullscreen = NO;
         [self scheduleConfigureApply];
         return;
@@ -2104,7 +2434,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 - (void) dismissed {
     NSUInteger generation = _surfaceGeneration;
     if (_layerSurface != NULL) {
-        // The bar is not a window the user closed, so it is only hidden.
+        // It is not a window the user closed, so it is only hidden.
         [_display performAfterDispatchTarget: self
                                       action: @selector(layerDismissedDeferred:)
                                       object: [NSNumber numberWithUnsignedInteger: generation]
@@ -2122,21 +2452,44 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (_invalidated || _surfaceGeneration != [generation unsignedIntegerValue] || _subsurfaceOwner == nil)
         return;
     BOOL wanted = _shouldBeMapped;
-    [self unmapUnsynced];
-    if (wanted) {
-        // The window was on the screen and only gets another kind of role: that is no new window to take the focus.
-        _remappingForRole = YES;
-        [self ensureMappedUnsynced];
-        _remappingForRole = NO;
-    }
+    if (wanted)
+        [self mapAgain];
+    else
+        [self unmapUnsynced];
     [_display flush];
 }
 
 - (void) layerDismissedDeferred: (NSNumber *) generation {
     if (!_mapped || _surfaceGeneration != [generation unsignedIntegerValue])
         return;
+    BOOL orderedOut = _unmapPending;
     [self unmap];
-    [_delegate orderOut: nil];
+    if ([self isMenuBar]) {
+        [_delegate orderOut: nil];
+        return;
+    }
+    if (orderedOut)
+        return;
+    // The window stays ordered in, and is shown on the displays that are left: now, when they are known, or once they are
+    // (-outputsChanged).
+    _shouldBeMapped = _mapDeferred = YES;
+    if ([(CGSWindowWayland *) _cgsWindow placedLayerSurfaceLeftOutput])
+        [self ensureMapped];
+    [self syncHeldBack];
+}
+
+- (void) displayLeftDeferred: (NSNumber *) generation {
+    // A window the user is dragging keeps its surface, which the pointer's events go to until the button is released (see
+    // -pointerReleased).
+    if (_mapped && !_unmapPending && _surfaceGeneration == [generation unsignedIntegerValue] &&
+        ![_display pointerHeldInWindow: self] &&
+        [(CGSWindowWayland *) _cgsWindow placedLayerSurfaceLeftOutput])
+        [self mapAgain];
+}
+
+- (void) pointerReleased {
+    if (_layerSurface != NULL && ![self isMenuBar])
+        [_display performAfterRunLoopPassTarget: self action: @selector(displayLeftDeferred:) object: [NSNumber numberWithUnsignedInteger: _surfaceGeneration] other: nil];
 }
 
 - (void) popupDismissedDeferred: (NSNumber *) generation tooltip: (NSNumber *) tooltip {
@@ -2216,8 +2569,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     if (!_pendingTiled && !_pendingMaximized)
         _refusedSize = _refusedAgainst = NSZeroSize;
     if (decorationChanged) {
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [self resetBackingTracking];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
@@ -2244,6 +2596,24 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         width = WaylandFullscreenRound(keep.width);
         height = WaylandFullscreenRound(keep.height);
     }
+    // The configure that ends a resize carries the compositor's size, which is not the adjusted one if its last
+    // changes did not change what the window made of them (seen with sway): that one is adjusted too.
+    BOOL resizeEnds = !_pendingResizing && _resizeStartSize.width > 0;
+    if (_pendingResizing && _resizeStartSize.width == 0)
+        _resizeStartSize = _frame.size;
+    // The size the user drags a floating window to is a proposal: xdg-shell lets the client commit another one,
+    // so the window's aspect ratio and its delegate get to adjust it (see -platformWindow:frameSizeWillChange:).
+    if ((_pendingResizing || resizeEnds) && _configured && _popupParent == nil && !_pendingFullscreen && !_pendingMaximized &&
+        !_pendingTiled && (_styleMask & NSWindowStyleMaskResizable) && width > 0 && height > 0)
+    {
+        NSSize adjusted = [_delegate platformWindow: self frameSizeWillChange: NSMakeSize(width, height)];
+        if (adjusted.width >= 1 && adjusted.height >= 1) {
+            width = (int32_t) floor(adjusted.width + 0.5);
+            height = (int32_t) floor(adjusted.height + 0.5);
+        }
+    }
+    if (!_pendingResizing)
+        _resizeStartSize = NSZeroSize;
     BOOL firstConfigure = !_configured;
     _configured = YES;
     if (firstConfigure) {
@@ -2308,6 +2678,8 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         if (_popupParent == nil)
             frame.origin.y += frame.size.height - height;
         frame.size = NSMakeSize(width, height);
+        // Nothing is shown from the new backing before the window has drawn it (see -configureReportDeferred:).
+        [_cgsWindow toplevelConfigureApplying];
         [self invalidateContextWithNewSize: frame.size];
         _frame = frame;
         _appSizeUncommitted = NO;
@@ -2434,6 +2806,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     } @finally {
         [self sizeReported: mask serial: serial];
     }
+    // The window was ordered out since: the focus it had went away with it, and must not make it key now.
+    if (activationChanged && activated && !_shouldBeMapped)
+        return;
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)
@@ -2449,6 +2824,10 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 
 // Whether the frame being reported is a size the compositor forces (xdg-shell: maximized and fullscreen sizes are
 // binding), as the configure it comes from had it; only true while -configureReportDeferred:sizeSerial: or -sizeGivenBackDeferred reports it.
+- (NSSize) resizeStartFrameSize {
+    return _resizeStartSize.width > 0 ? _resizeStartSize : _frame.size;
+}
+
 - (BOOL) frameSizeIsForced {
     return _reportForced;
 }
