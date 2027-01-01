@@ -20,6 +20,7 @@
     NSMutableSet *_editedKeys;
     NSCountedSet *_writingKeys;
     NSCountedSet *_changeCounts;
+    NSUInteger _updates;
 }
 - (id) initWithController: (NSUserDefaultsController *) controller;
 - (void) invalidate;

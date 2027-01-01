@@ -62,6 +62,10 @@ typedef struct {
     // Where set, what dictionaryRepresentation gives instead of values.
     NSDictionary *representation;
     BOOL notifyBeforeStoring;
+    // While this key is read, its value becomes next (nil removes it) and the
+    // change is announced; the read still gives the earlier value.
+    NSString *changeWhileReading;
+    id next;
 }
 @end
 
@@ -82,7 +86,16 @@ static void changed(NSUserDefaults *defaults) {
     [super dealloc];
 }
 - (id) objectForKey: (NSString *) key {
-    return [[[values objectForKey: key] retain] autorelease];
+    id value = [[[values objectForKey: key] retain] autorelease];
+    if ([key isEqual: changeWhileReading]) {
+        changeWhileReading = nil;
+        if (next != nil)
+            [values setObject: next forKey: key];
+        else
+            [values removeObjectForKey: key];
+        changed(self);
+    }
+    return value;
 }
 - (NSDictionary *) dictionaryRepresentation {
     return [[(representation != nil ? representation : values) copy] autorelease];
@@ -192,6 +205,30 @@ static void testUpdateDuringWrite(void) {
     [defaults release];
 }
 
+static void testChangeWhileReading(void) {
+    FakeDefaults *defaults = [FakeDefaults new];
+    [defaults->values setObject: @"B" forKey: @"Flipped"];
+    NSUserDefaultsController *controller =
+            [[NSUserDefaultsController alloc] initWithDefaults: defaults initialValues: nil];
+    id proxy = [controller values];
+    [proxy valueForKey: @"Flipped"];
+    [defaults->values setObject: @"A" forKey: @"Flipped"];
+    defaults->changeWhileReading = @"Flipped";
+    defaults->next = @"B";
+    changed(defaults);
+    report([[proxy valueForKey: @"Flipped"] isEqual: @"B"],
+           "a value read before a later change is not stored");
+
+    [defaults->values setObject: @"gone" forKey: @"Removed"];
+    defaults->changeWhileReading = @"Removed";
+    defaults->next = nil;
+    [proxy valueForKey: @"Removed"];
+    report([proxy valueForKey: @"Removed"] == nil,
+           "a value removed while valueForKey: read it is not cached");
+    [controller release];
+    [defaults release];
+}
+
 static void testUnsavedEdits(void) {
     FakeDefaults *defaults = [FakeDefaults new];
     [defaults->values setObject: @"stored" forKey: @"Edited"];
@@ -267,12 +304,14 @@ static void *ephemeralWorker(void *ctx) {
 }
 
 int main(void) {
+    setvbuf(stdout, NULL, _IONBF, 0);
     @autoreleasepool {
         NSString *suite = [NSString stringWithFormat: @"org.darlinghq.udproxy-test-%d", (int)getpid()];
         NSUserDefaults *defaults = [[NSUserDefaults alloc] initWithSuiteName: suite];
         testSearchOrder();
         testEditDuringUpdate();
         testUpdateDuringWrite();
+        testChangeWhileReading();
         testUnsavedEdits();
 
         // Sections 1 to 5 use defaults that post nothing on their own.

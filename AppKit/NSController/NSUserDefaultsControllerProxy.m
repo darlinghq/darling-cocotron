@@ -117,7 +117,8 @@ static BOOL valuesEqual(id a, id b) {
 }
 
 // Brings a key that is neither edited nor being written in line with the
-// defaults, and reads again if the key changed while it was being read.
+// defaults, and reads again if the key changed or the defaults reported a
+// change while it was being read.
 - (void) _refreshKey: (NSString *) key {
     id sentinel = deletedSentinel();
 
@@ -133,6 +134,7 @@ static BOOL valuesEqual(id a, id b) {
         NSDictionary *initialValues = [[_initialValues retain] autorelease];
         id cached = [[[_cachedValues objectForKey: key] retain] autorelease];
         NSUInteger changes = [_changeCounts countForObject: key];
+        NSUInteger updates = _updates;
         [_lock unlock];
 
         id value = [defaults objectForKey: key];
@@ -143,8 +145,9 @@ static BOOL valuesEqual(id a, id b) {
 
         [self willChangeValueForKey: key];
         [_lock lock];
-        BOOL stale =
-                _invalidated || changes != [_changeCounts countForObject: key];
+        BOOL stale = _invalidated || updates != _updates ||
+                     initialValues != _initialValues ||
+                     changes != [_changeCounts countForObject: key];
         if (!stale)
             [self _setCachedValue: value forKey: key];
         [_lock unlock];
@@ -173,6 +176,7 @@ static BOOL valuesEqual(id a, id b) {
     NSUserDefaults *defaults = [[_defaults retain] autorelease];
     NSDictionary *initialValues = [[_initialValues retain] autorelease];
     NSUInteger changes = [_changeCounts countForObject: key];
+    NSUInteger updates = _updates;
     [_lock unlock];
 
     id value = [defaults objectForKey: key];
@@ -181,6 +185,7 @@ static BOOL valuesEqual(id a, id b) {
     if (value != nil) {
         [_lock lock];
         if (!_invalidated && initialValues == _initialValues &&
+            updates == _updates &&
             changes == [_changeCounts countForObject: key] &&
             [_writingKeys countForObject: key] == 0 &&
             [_cachedValues objectForKey: key] == nil)
@@ -194,6 +199,8 @@ static BOOL valuesEqual(id a, id b) {
     if (key == nil)
         return;
     id sentinel = deletedSentinel();
+    // An observer may release the controller, which owns this proxy.
+    [[self retain] autorelease];
 
     [_lock lock];
     if (_invalidated) {
@@ -244,6 +251,7 @@ static BOOL valuesEqual(id a, id b) {
 }
 
 - (void) revert {
+    [[self retain] autorelease];
     [_lock lock];
     NSArray *keys = [_cachedValues allKeys];
     [_lock unlock];
@@ -260,6 +268,7 @@ static BOOL valuesEqual(id a, id b) {
 
 - (void) save {
     id sentinel = deletedSentinel();
+    [[self retain] autorelease];
     NSDictionary *snapshot = nil;
     NSUserDefaults *defaults = nil;
 
@@ -291,6 +300,7 @@ static BOOL valuesEqual(id a, id b) {
 }
 
 - (void) revertToInitialValues {
+    [[self retain] autorelease];
     [_lock lock];
     NSArray *keys = [_cachedValues allKeys];
     NSDictionary *initial = [[_initialValues retain] autorelease];
@@ -314,8 +324,10 @@ static BOOL valuesEqual(id a, id b) {
 
 - (void) userDefaultsDidChange: (id) notification {
     (void)notification;
+    [[self retain] autorelease];
 
     [_lock lock];
+    _updates++;
     if (_invalidated || _defaults == nil) {
         [_lock unlock];
         return;
