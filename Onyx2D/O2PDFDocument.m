@@ -175,6 +175,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 2)) != 0);
 }
 
+- (BOOL) isOwnerUnlocked {
+    return _ownerUnlocked;
+}
+
+// Unlike unlockWithPassword:, a wrong password changes nothing here, so a caller need not keep the password that
+// opened the document. The file key is the same for every password.
+- (BOOL) addOwnerPassword: (const char *) password {
+    BOOL isOwner = NO;
+
+    if (_unlocked && password != NULL && [_security authenticatePassword: password isOwner: &isOwner] && isOwner)
+        _ownerUnlocked = YES;
+    return _ownerUnlocked;
+}
+
 // The bits of CGPDFAccessPermissions, from those of /P (numbered as in ISO 32000-1 table 22, from 1). Measured on
 // macOS 26.7.3 with public API (runs 53087713482 and 53088073816), and looser than ISO in two places: high quality
 // printing ignores bit 12, and document changes follow from bits 6, 9 or 11 too. Assembly follows from bit 4 too:
