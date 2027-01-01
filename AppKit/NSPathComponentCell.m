@@ -6,6 +6,11 @@
 
 @implementation NSPathComponentCell
 
+- (void) dealloc {
+    [_URL release];
+    [super dealloc];
+}
+
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
     [coder encodeObject: _URL forKey: @"DarlingURL"];

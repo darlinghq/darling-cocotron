@@ -60,6 +60,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _tickMarkPosition = ((unsigned) flags >> 27) & 1 ? NSTickMarkAbove : NSTickMarkBelow;
     } else {
         // a missing key reads as 0, what a decoded cell held before these were read
+        // GUESS: that a nib names these NSMinValue, NSMaxValue, NSNumberOfTickMarks and NSTickMarkPosition
         _minValue = [coder decodeDoubleForKey: @"NSMinValue"];
         _maxValue = [coder decodeDoubleForKey: @"NSMaxValue"];
         _numberOfTickMarks = [coder decodeIntForKey: @"NSNumberOfTickMarks"];
