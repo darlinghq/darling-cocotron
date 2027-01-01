@@ -1640,6 +1640,7 @@ static BOOL isRecent(uint64_t since) {
     BOOL wanted = [self wantsFullscreenOn: &output];
     if (wanted == [_cgsWindow toplevelFullscreenRequested])
         return;
+    _fullscreenBeforeShown = wanted && !_configured;
     // The window system window asks the compositor, and holds the drawing back until the compositor has answered (see
     // -toplevelFullscreenSettling).
     [(CGSWindowWayland *) _cgsWindow setToplevelFullscreen: wanted onOutput: output force: NO];
@@ -2768,6 +2769,15 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
             _pendingWidth - (_clientDecorated ? 2 * WaylandBorder : 0),
             _pendingHeight - (_clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0),
             &width, &height);
+    // A window that is fullscreen from the start was never shown with a size of its own, so the size a compositor
+    // sends when it leaves fullscreen is not one it remembered: sway takes the title bar and borders it draws out of
+    // the window's size once more (a 400x300 window comes back as 396x276). The window's size from before wins, as
+    // one the application chose does.
+    if (_pendingFullscreen && _fullscreenBeforeShown) {
+        _fullscreenBeforeShown = NO;
+        WaylandFullscreenApplicationResized(&_fullscreenTracker,
+                                            _fullscreenTracker.savedWidth, _fullscreenTracker.savedHeight);
+    }
     // A window that cannot be resized keeps the size it asked for (its minimum and maximum size are both that
     // size). A compositor may still configure another one, for instance after the work area changed when a
     // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor
