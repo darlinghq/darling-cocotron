@@ -2966,6 +2966,11 @@ static void drawPartImages(NSRect frame, const NSPartImage *parts, int count,
     CGContextRestoreGState(context);
 }
 
+// A message to nil leaves a struct result unset in the 32-bit PowerPC slice
+static NSSize partSize(NSImage *image) {
+    return image != nil ? [image size] : NSZeroSize;
+}
+
 void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
                           NSImage *endCap, BOOL vertical,
                           NSCompositingOperation operation, CGFloat alpha,
@@ -2979,15 +2984,15 @@ void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
     if (vertical) {
         // Documented: the start cap is at the top of the screen unflipped and at the bottom
         // flipped, which is the maximum y in both.
-        CGFloat start = [startCap size].height, end = [endCap size].height;
+        CGFloat start = partSize(startCap).height, end = partSize(endCap).height;
         parts[0].rect = NSMakeRect(x, y + end, w, h - start - end);
-        parts[0].tile = NSMakeSize(w, [centerFill size].height);
+        parts[0].tile = NSMakeSize(w, partSize(centerFill).height);
         parts[1].rect = NSMakeRect(x, NSMaxY(frame) - start, w, start);
         parts[2].rect = NSMakeRect(x, y, w, end);
     } else {
-        CGFloat start = [startCap size].width, end = [endCap size].width;
+        CGFloat start = partSize(startCap).width, end = partSize(endCap).width;
         parts[0].rect = NSMakeRect(x + start, y, w - start - end, h);
-        parts[0].tile = NSMakeSize([centerFill size].width, h);
+        parts[0].tile = NSMakeSize(partSize(centerFill).width, h);
         parts[1].rect = NSMakeRect(x, y, start, h);
         parts[2].rect = NSMakeRect(NSMaxX(frame) - end, y, end, h);
     }
@@ -3010,7 +3015,7 @@ void NSDrawNinePartImage(NSRect frame, NSImage *topLeftCorner,
     frame = pixelAlignedFrame(frame);
     // Documented: the top left and bottom right corners give the thickness of the edges,
     // and the other two corners are scaled to fit.
-    NSSize first = [topLeftCorner size], last = [bottomRightCorner size];
+    NSSize first = partSize(topLeftCorner), last = partSize(bottomRightCorner);
     CGFloat columnX[3] = {NSMinX(frame), NSMinX(frame) + first.width, NSMaxX(frame) - last.width};
     CGFloat columnW[3] = {first.width, NSWidth(frame) - first.width - last.width, last.width};
     // Rows from the top, which flipped says is the minimum y.
@@ -3025,9 +3030,9 @@ void NSDrawNinePartImage(NSRect frame, NSImage *topLeftCorner,
         NSRect rect = NSMakeRect(columnX[column], rowY[row], columnW[column], rowH[row]);
         NSSize tile = rect.size;
         if (column == 1)
-            tile.width = [images[i] size].width;
+            tile.width = partSize(images[i]).width;
         if (row == 1)
-            tile.height = [images[i] size].height;
+            tile.height = partSize(images[i]).height;
         parts[i] = (NSPartImage){images[i], rect, tile};
     }
     drawPartImages(frame, parts, 9, operation, alpha, flipped);
