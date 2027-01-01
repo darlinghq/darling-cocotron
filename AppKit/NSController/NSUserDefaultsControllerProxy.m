@@ -312,6 +312,7 @@ static BOOL valuesEqual(id a, id b) {
             NSDictionary *initialValues = nil;
             NSArray *cachedKeys = nil;
             NSUInteger repGen = 0;
+            BOOL appliesImmediately = YES;
 
             [_lock lock];
             _needsDefaultsUpdate = NO;
@@ -325,6 +326,7 @@ static BOOL valuesEqual(id a, id b) {
             initialValues = [_initialValues retain];
             cachedKeys = [[_cachedValues allKeys] retain];
             repGen = _generation;
+            appliesImmediately = _appliesImmediately;
             [_lock unlock];
 
             @try {
@@ -346,7 +348,9 @@ static BOOL valuesEqual(id a, id b) {
                     id repVal = [rep objectForKey: key];
                     id effectiveNew = [(repVal != nil ? repVal : [initialValues objectForKey: key]) retain];
                     @try {
-                        if (!valuesEqual(val, effectiveNew)) {
+                        // An edit not yet applied to a key the defaults do not hold is not theirs to replace.
+                        BOOL pending = !appliesImmediately && repVal == nil && rawCached != nil;
+                        if (!pending && !valuesEqual(val, effectiveNew)) {
                             BOOL didWill = NO;
                             @try {
                                 [self willChangeValueForKey: key];

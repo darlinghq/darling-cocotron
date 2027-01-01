@@ -189,6 +189,16 @@ int main(void) {
         report([[values valueForKey: @"UDProxyDeferredKey"] isEqualToString: @"before-revert-0123456789"] &&
                ![controller hasUnappliedChanges],
                "revert: restores defaults value and clears hasUnappliedChanges");
+
+        // An edit not yet applied, of a key the defaults do not hold, outlives another key's change.
+        [values setValue: @"pending-edit-0123456789" forKey: @"UDProxyPendingKey"];
+        [defaults setObject: @"changed-0123456789" forKey: @"UDProxyUnrelatedKey"];
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSUserDefaultsDidChangeNotification
+                                                            object: defaults];
+        report([[values valueForKey: @"UDProxyPendingKey"] isEqualToString: @"pending-edit-0123456789"] &&
+               [controller hasUnappliedChanges],
+               "appliesImmediately=NO keeps a pending edit across an unrelated defaults change");
+        [controller revert: nil];
         [controller setAppliesImmediately: YES];
 
         // 6. Concurrent multi-threaded NSUserDefaultsDidChangeNotification + KVC + re-entrant KVO stress.
