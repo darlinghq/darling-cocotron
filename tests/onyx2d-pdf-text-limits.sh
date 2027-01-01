@@ -22,9 +22,9 @@ scanner=$onyx/O2PDFScanner.m
     sed -n '/^BOOL O2PDFScanInteger(/,/^}$/p' "$scanner"
 } >"$out/scan.inc"
 sed -n '/^- (BOOL) scanStream: /,/^}$/p' "$scanner" >"$out/content.inc"
-sed -n -e '/^#define O2PDF_DEPTH_LIMIT /p' -e '/^#define O2PDF_SCAN_FACTOR /p' "$onyx/O2PDFxref.m" >"$out/depth.inc"
+sed -n -e '/^#define O2PDF_DEPTH_LIMIT /p' -e '/^#define O2PDF_SCAN_FACTOR /p' -e '/^#define O2PDF_STREAM_FACTOR /p' "$onyx/O2PDFxref.m" >"$out/depth.inc"
 for method in '(void) shareLimitsOf: ' '(BOOL) takeStringBytes: ' '(BOOL) takeScannedBytes: ' \
-    '(void) allowScanOf: ' '(O2PDFObject \*) objectNumber: (O2PDFInteger) number$' \
+    '(BOOL) allowScanOf: ' '(BOOL) mayDecodeObjectStream: ' '(void) reachLimit ' '(BOOL) limitReached ' '(O2PDFObject \*) objectNumber: (O2PDFInteger) number$' \
     '(O2PDFObject \*) objectAtNumber: (O2PDFInteger) number$'; do
     sed -n "/^- $method/,/^}\$/p" "$onyx/O2PDFxref.m"
 done >"$out/xref.inc"

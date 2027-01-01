@@ -79,6 +79,7 @@ typedef struct {
     O2PDFxref *_previous;
     BOOL _merged;
     Section section;
+    BOOL reached;
 }
 - (id) initWithData: (NSData *) data;
 - (void) shareLimitsOf: (O2PDFxref *) newest;
@@ -90,7 +91,12 @@ typedef struct {
 - (id) trailer;
 - (BOOL) getIntegerForKey: (const char *) key value: (O2PDFInteger *) value;
 @end
+static int limitsReached;
+
 @implementation O2PDFxref
+- (void) reachLimit {
+    limitsReached++;
+}
 - (id) initWithData: (NSData *) data {
     _numberToEntries = O2PDFCreateIntegerMapTable(0);
     _entries = O2PDFCreateIntegerMapTable(0);
@@ -191,6 +197,7 @@ int main(void) {
     BOOL first = readStreamSection([NSData alloc], 1, &table, nil, &left);
     check("first section", first && left == 200, left, 200);
     check("work limit 1", !readStreamSection([NSData alloc], 1, &table, nil, &left) && left < 0, left, -1);
+    check("limit told", limitsReached == 1, limitsReached, 1);
 
     // One section.
     sections[1] = (Section){1, 0, 1, 0};

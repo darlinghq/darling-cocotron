@@ -35,8 +35,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #define O2PDF_STRING_LIMIT (256 * 1024 * 1024)
 // And the bytes of the file and of its object streams that are scanned: this
 // many times the length of the file, which is taken to be 256 KiB at least, and
-// this many times the decoded length of each object stream.
+// twice the decoded length of each object stream.
 #define O2PDF_SCAN_FACTOR 4
+#define O2PDF_STREAM_FACTOR 2
+// The decoded bytes of object streams read: this many times the same length.
+#define O2PDF_DECODED_FACTOR 32
 #define O2PDF_SCAN_FLOOR (256 * 1024)
 // How deep reading one object may lead into others.
 #define O2PDF_DEPTH_LIMIT 32
@@ -61,6 +64,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _scanBytesLeft = counted > NSIntegerMax / O2PDF_SCAN_FACTOR
                              ? NSIntegerMax
                              : counted * O2PDF_SCAN_FACTOR;
+    _decodedBytesLeft = counted > NSIntegerMax / O2PDF_DECODED_FACTOR
+                                ? NSIntegerMax
+                                : counted * O2PDF_DECODED_FACTOR;
     _objectStreams = O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
     _objectStreamOffsets =
             O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
@@ -88,6 +94,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _limitOwner = newest;
 }
 
+- (void) reachLimit {
+    O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
+
+    owner->_limitReached = YES;
+}
+
+- (BOOL) limitReached {
+    O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
+
+    return owner->_limitReached;
+}
+
 // Counts `count` bytes against the limit of the document. NO once it is reached.
 - (BOOL) takeStringBytes: (O2PDFInteger) count {
     O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
@@ -96,6 +114,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return NO;
     if (count > owner->_stringBytesLeft) {
         owner->_stringBytesLeft = -1;
+        owner->_limitReached = YES;
         NSLog(@"O2PDF: a document holds more text than is read");
         return NO;
     }
@@ -110,6 +129,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return NO;
     if (count > owner->_scanBytesLeft) {
         owner->_scanBytesLeft = -1;
+        owner->_limitReached = YES;
         NSLog(@"O2PDF: a document is not read further");
         return NO;
     }
@@ -117,21 +137,43 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return YES;
 }
 
+// Whether object stream `number` is to be decoded: not once the limit on
+// decoded bytes is reached, unless it was counted before.
+- (BOOL) mayDecodeObjectStream: (O2PDFInteger) number {
+    O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
+
+    return owner->_decodedBytesLeft >= 0 ||
+           NSMapGet(owner->_countedStreams, (void *) number) != NULL;
+}
+
 // An object stream is usually much shorter in the file than decoded, so its
-// decoded length raises the limit on scanning. Only once for each stream: only
-// the part of it that was not counted before.
-- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number {
+// decoded length raises the limit on scanning. Counted once for each stream:
+// only the part of it that was not counted before. NO once the streams of the
+// document decode to more than is read.
+- (BOOL) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number {
     O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
     O2PDFInteger counted = (O2PDFInteger) NSMapGet(owner->_countedStreams, (void *) number);
 
-    if (owner->_scanBytesLeft < 0 || length <= counted)
-        return;
+    if (length <= counted)
+        return YES;
+
+    O2PDFInteger added = length - counted;
+
+    if (added > owner->_decodedBytesLeft) {
+        owner->_decodedBytesLeft = -1;
+        owner->_limitReached = YES;
+        NSLog(@"O2PDF: a document holds more object streams than are read");
+        return NO;
+    }
+    owner->_decodedBytesLeft -= added;
     NSMapInsert(owner->_countedStreams, (void *) number, (void *) length);
-    length -= counted;
-    if (length > (NSIntegerMax - owner->_scanBytesLeft) / O2PDF_SCAN_FACTOR)
+    if (owner->_scanBytesLeft < 0)
+        return YES;
+    if (added > (NSIntegerMax - owner->_scanBytesLeft) / O2PDF_STREAM_FACTOR)
         owner->_scanBytesLeft = NSIntegerMax;
     else
-        owner->_scanBytesLeft += length * O2PDF_SCAN_FACTOR;
+        owner->_scanBytesLeft += added * O2PDF_STREAM_FACTOR;
+    return YES;
 }
 
 - (BOOL) isByReference {
@@ -183,8 +225,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
             // Limits the work per document. Not kept: the object may be
             // reached by a shorter way.
-            if (owner->_depth >= O2PDF_DEPTH_LIMIT)
+            if (owner->_depth >= O2PDF_DEPTH_LIMIT) {
+                owner->_limitReached = YES;
                 return [O2PDFObject_const pdfObjectWithNull];
+            }
             owner->_depth++;
             @try {
 
@@ -239,12 +283,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [[stream dictionary] getIntegerForKey: "N" value: &count] &&
             [[stream dictionary] getIntegerForKey: "First" value: &first]) {
             decoded = NSMapGet(_objectStreams, (void *) streamNumber);
-            if (decoded == nil) {
+            if (decoded == nil && [self mayDecodeObjectStream: streamNumber]) {
                 // Limits the work per document.
                 if ((decoded = [stream data]) == nil)
                     decoded = [NSData data];
-                [self allowScanOf: [decoded length] ofObjectStream: streamNumber];
-                NSMapInsert(_objectStreams, (void *) streamNumber, decoded);
+                if ([self allowScanOf: [decoded length] ofObjectStream: streamNumber])
+                    NSMapInsert(_objectStreams, (void *) streamNumber, decoded);
+                else
+                    decoded = nil;
             }
         }
     } @finally {

@@ -918,8 +918,11 @@ static BOOL O2PDFParseObjectIn(const char *bytes, unsigned length,
         case O2PDFObjectTypeMark_array_open:
         case O2PDFObjectTypeMark_dictionary_open:
             // Limits the work per document.
-            if (++open > O2PDF_NESTING_LIMIT)
+            if (++open > O2PDF_NESTING_LIMIT) {
+                // not for page contents, which have no counter
+                [counter reachLimit];
                 return debugError(bytes, length, position, @"nested too deeply");
+            }
             if (stack == nil)
                 stack = [NSMutableArray array];
             [stack addObject: check];
@@ -1129,6 +1132,7 @@ static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
 
     if (held > *entriesLeft) {
         *entriesLeft = -1;
+        [table reachLimit];
         return debugError(bytes, length, position, @"Too many cross-reference entries");
     }
     *entriesLeft -= held;
@@ -1236,9 +1240,11 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
         for (; --count >= 0; number++) {
             O2PDFInteger fieldOne, fieldTwo;
 
-            if (--*entriesLeft < 0)
+            if (--*entriesLeft < 0) {
+                [table reachLimit];
                 return debugError(bytes, length, position,
                                   @"Too many cross-reference entries");
+            }
 
             if (!O2PDFScanIntegerIn(bytes, length, position, &position,
                                   &fieldOne, table))

@@ -173,7 +173,8 @@ static id identifierObject(const char *name, unsigned length) {
     O2PDFxref *_limitOwner;
     O2PDFInteger _stringBytesLeft, _scanBytesLeft, _encryptObjectNumber;
     int _depth;
-    BOOL _readingObjectStream;
+    BOOL _readingObjectStream, _limitReached;
+    O2PDFInteger _decodedBytesLeft;
     NSMapTable *_entryToObject, *_objectStreams, *_objectStreamOffsets, *_countedStreams;
     id _data, _security;
 }
@@ -182,7 +183,10 @@ static id identifierObject(const char *name, unsigned length) {
 - (BOOL) takeScannedBytes: (O2PDFInteger) count;
 - (id) entryWithNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation;
 - (id) objectNumber: (O2PDFInteger) number inObjectStream: (O2PDFInteger) stream;
-- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
+- (BOOL) mayDecodeObjectStream: (O2PDFInteger) number;
+- (BOOL) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
+- (void) reachLimit;
+- (BOOL) limitReached;
 - (O2PDFObject *) objectAtNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation;
 @end
 @interface NSObject : Root
@@ -215,9 +219,13 @@ static id identifierObject(const char *name, unsigned length) {
 - (id) dictionary;
 - (BOOL) getIntegerForKey: (const char *) key value: (O2PDFInteger *) value;
 @end
+static int decodings;
 @implementation O2PDFStream
 - (O2PDFxref *) xref { return document; }
-- (NSData *) data { return contents; }
+- (NSData *) data {
+    decodings++;
+    return contents;
+}
 - (id) dictionary { return self; }
 - (BOOL) getIntegerForKey: (const char *) key value: (O2PDFInteger *) value {
     *value = key[0] == 'N' ? count : first;
@@ -230,7 +238,7 @@ static O2PDFStream *objectStream;
 static int depth, deepest;
 static int O2PDFParseIndirectObject(id data, O2PDFInteger position, O2PDFObject **object, O2PDFInteger number,
                                     O2PDFInteger generation, O2PDFxref *xref) {
-    if (number == 5000) {
+    if (number >= 5000) {
         *object = objectStream;
         return 1;
     }
@@ -303,6 +311,7 @@ static O2PDFxref *document(long text, long scanned) {
     xref->_objectStreams = O2PDFCreateIntegerMapTable(0);
     xref->_objectStreamOffsets = O2PDFCreateIntegerMapTable(0);
     xref->_countedStreams = O2PDFCreateIntegerMapTable(0);
+    xref->_decodedBytesLeft = 1000000;
     return xref;
 }
 
@@ -358,12 +367,14 @@ int main(void) {
         O2PDFxref *xref = document(100, 1000);
         check("read", scan(held[i], xref, NO), i, i);
         check("counted", xref->_stringBytesLeft == 96, 100 - xref->_stringBytesLeft, 4);
+        check("nothing left out", ![xref limitReached], i, i);
     }
 
     O2PDFxref *newest = document(10, 1000), *older = document(10, 1000);
     [older shareLimitsOf: newest];
     check("within the limit", scan("(abcd)", newest, NO) && scan("(abcd)", older, NO), 0, 0);
     check("work limit 1", !scan("(abcd)", older, NO), 0, 0);
+    check("text limit told", [older limitReached] && [newest limitReached], 0, 0);
     buffers = 0;
     check("work limit 2", !scan("(a\\nb)", newest, NO) && !scan("<4142>", newest, NO) && buffers == 0, buffers, 0);
     check("number still read", scan("12 ", newest, NO), 0, 0);
@@ -403,7 +414,10 @@ int main(void) {
         parse("(abcdefgh) ", xref);
     check("work limit 4", !parse("12 ", xref) && xref->_scanBytesLeft < 0, xref->_scanBytesLeft, -1);
 
-    check("work limit 5", !parse("123456 ", document(100, 3)), 0, 0);
+    check("scan limit told", [xref limitReached] && [older limitReached], 0, 0);
+
+    O2PDFxref *small = document(100, 3);
+    check("work limit 5", !parse("123456 ", small) && [small limitReached], 0, 0);
 
     // Arrays and dictionaries inside one another.
     static char nested[8192];
@@ -414,8 +428,14 @@ int main(void) {
         used += sprintf(nested + used, " 1 ");
         for (int i = levels - 1; i >= 0; i--)
             used += sprintf(nested + used, i % 2 == 0 ? "]" : ">>");
-        check("nesting", parse(nested, document(1000, 100000)) == (levels == 500), levels, 500);
+        O2PDFxref *reader = document(1000, 100000);
+        check("nesting", parse(nested, reader) == (levels == 500), levels, 500);
+        check("nesting told", [reader limitReached] == (levels == 501), levels, 500);
     }
+    O2PDFxref *whole = document(0, 0), *section = document(0, 0);
+    [section shareLimitsOf: whole];
+    [section reachLimit];
+    check("told for the document", [whole limitReached] && [section limitReached], 0, 0);
     int used = sprintf(nested, "[");
     for (int i = 0; i < 600; i++)
         used += sprintf(nested + used, "[] <<>> ");
@@ -426,8 +446,9 @@ int main(void) {
     O2PDFxref *compressed = document(1000000, 1000);
     int read = readAll(compressed);
     check("stream objects read", read == HELD, read, HELD);
+    check("read in full", ![compressed limitReached], 0, 0);
     // Decoding the same stream again does not raise the limit again.
-    long left = 1000 + 4 * streamLength, expected = 0;
+    long left = 1000 + 2 * streamLength, expected = 0;
     for (int pass = 0; pass < 10; pass++) {
         left -= headerLength;
         for (int i = 0; i < HELD && left >= 0; i++) {
@@ -438,6 +459,20 @@ int main(void) {
     for (int pass = 1; pass < 10; pass++)
         read += readAll(compressed);
     check("work limit 8", read == expected && expected < 5 * HELD, read, expected);
+    check("later reading told", [compressed limitReached], 0, 0);
+
+    // Streams of many numbers, which decode to more than is read.
+    O2PDFxref *many = document(1000000, 1000000);
+    many->_decodedBytesLeft = 2 * streamLength + streamLength / 2;
+    decodings = 0;
+    int streams = 0;
+    for (int i = 0; i < 10; i++)
+        streams += [many objectNumber: 1 inObjectStream: 5000 + i] != nil;
+    check("streams read", streams == 2, streams, 2);
+    check("work limit 9", decodings == 3, decodings, 3);
+    check("stream limit told", [many limitReached], 0, 0);
+    many->_objectStreams = O2PDFCreateIntegerMapTable(0);
+    check("counted stream read again", [many objectNumber: 1 inObjectStream: 5001] != nil, 0, 0);
 
     // A stream decoded longer than before counts what is new.
     O2PDFxref *last = document(0, 0), *early = document(0, 0);
@@ -446,12 +481,15 @@ int main(void) {
     [last allowScanOf: 10 ofObjectStream: 7];
     [early allowScanOf: 25 ofObjectStream: 7];
     [last allowScanOf: 5 ofObjectStream: 7];
-    check("allowed 1", last->_scanBytesLeft == 100 && early->_scanBytesLeft == 0, last->_scanBytesLeft, 100);
+    check("allowed 1", last->_scanBytesLeft == 50 && early->_scanBytesLeft == 0 && last->_decodedBytesLeft == 999975,
+          last->_scanBytesLeft, 50);
+    last->_decodedBytesLeft = NSIntegerMax;
     [last allowScanOf: NSIntegerMax ofObjectStream: 8];
     check("allowed 2", last->_scanBytesLeft == NSIntegerMax, 0, 0);
     last->_scanBytesLeft = -1;
-    [last allowScanOf: 10 ofObjectStream: 9];
-    check("allowed 3", last->_scanBytesLeft == -1, last->_scanBytesLeft, -1);
+    last->_decodedBytesLeft = 10;
+    check("allowed 3", [last allowScanOf: 10 ofObjectStream: 9] && last->_scanBytesLeft == -1,
+          last->_scanBytesLeft, -1);
 
     // Page contents, as often as the page is drawn.
     O2PDFStream *stream = [O2PDFStream alloc];
@@ -466,10 +504,15 @@ int main(void) {
     check("contents read", drawn == 100, drawn, 100);
     check("contents not counted", stream->document->_scanBytesLeft == 100 && stream->document->_stringBytesLeft == 40,
           100 - stream->document->_scanBytesLeft, 0);
+    memset(nested, '[', 501);
+    nested[501] = '\0';
+    stream->contents->text = nested;
+    check("contents nesting", ![scanner scanStream: stream] && ![stream->document limitReached], 0, 0);
 
     O2PDFxref *deep = document(0, 0);
     [deep objectAtNumber: 1 generation: 0];
     check("work limit 6", deepest == 32, deepest, 32);
+    check("depth told", [deep limitReached], 0, 0);
     deepest = 0;
     [deep objectAtNumber: 900 generation: 0];
     check("work limit 7", deepest == 32 && deep->_depth == 0, deepest, 32);

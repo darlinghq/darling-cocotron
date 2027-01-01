@@ -69,7 +69,8 @@ static int O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger pos
 - (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation;
 - (void) addEntry: (O2PDFxrefEntry *) entry;
 - (BOOL) takeScannedBytes: (O2PDFInteger) count;
-- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
+- (BOOL) mayDecodeObjectStream: (O2PDFInteger) number;
+- (BOOL) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
 @end
 static long scanned;
 
@@ -79,7 +80,8 @@ static long scanned;
     scanned += count;
     return YES;
 }
-- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number {}
+- (BOOL) mayDecodeObjectStream: (O2PDFInteger) number { return YES; }
+- (BOOL) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number { return YES; }
 #include "xref.inc"
 @end
 
