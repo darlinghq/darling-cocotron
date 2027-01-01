@@ -1,5 +1,5 @@
 // A disabled toolbar item's template image (every system symbol is one) is drawn lighter than an enabled
-// one's. A non-template image keeps its own colours.
+// one's. A non-template image keeps its hue and fades toward the background.
 //
 // Build: clang -framework AppKit -fno-objc-arc appkit-toolbar-disabled-template-icon.m
 #import <AppKit/AppKit.h>
@@ -81,11 +81,17 @@ int main(void) {
 
         NSToolbarItem *coloured = [[[NSToolbarItem alloc] initWithItemIdentifier: @"coloured"] autorelease];
         [coloured setImage: squareImage([NSColor colorWithCalibratedRed: 1 green: 0 blue: 0 alpha: 1])];
-        for (int state = 1; state >= 0; state--) {
-            NSColor *pixel = centre(coloured, state, NO);
-            expect([pixel redComponent] > 0.5 && [pixel greenComponent] < 0.2,
-                   state ? "enabled coloured image keeps its colour" : "disabled coloured image keeps its colour");
-        }
+        NSColor *on = centre(coloured, YES, NO);
+        NSColor *off = centre(coloured, NO, NO);
+        printf("coloured: enabled %.2f %.2f %.2f disabled %.2f %.2f %.2f\n", [on redComponent], [on greenComponent],
+               [on blueComponent], [off redComponent], [off greenComponent], [off blueComponent]);
+        expect([on redComponent] > 0.5 && [on greenComponent] < 0.2, "enabled coloured image keeps its colour");
+        expect([off redComponent] + [off greenComponent] + [off blueComponent] >
+                       [on redComponent] + [on greenComponent] + [on blueComponent] + 0.2,
+               "disabled coloured image is lighter");
+        expect([off redComponent] > [off greenComponent] + 0.3 &&
+                       fabs([off greenComponent] - [off blueComponent]) < 0.1,
+               "disabled coloured image keeps its hue");
         [coloured setEnabled: NO];
         [item setEnabled: YES];
         NSColor *second = [draw(@[ coloured, item ], NO) colorAtX: 90 y: 30];
