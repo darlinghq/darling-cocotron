@@ -12,7 +12,7 @@
 #include <stdio.h>
 #include <unistd.h>
 
-static int failures, menus;
+static int failures, menus, closed;
 
 // A write to chosen is counted, and can select another item, choose the next one or unbind a binding while it is made,
 // or raise instead of storing the value.
@@ -133,6 +133,9 @@ static int reversals;
 @implementation MenuCounter
 - (void) menuOpened: (NSNotification *) note {
     menus++;
+}
+- (void) menuClosed: (NSNotification *) note {
+    closed++;
 }
 @end
 
@@ -516,7 +519,8 @@ static void testAnotherCellInTheButton(void) {
 }
 
 // A write that raises leaves the binding working in both directions, for a pop-up's cell and for the write-back of any
-// other view. The pop-up binding does so on macOS 26 too (hosted run 53110315322).
+// other view. The pop-up binding does so on macOS 26 too (hosted run 53110315322); there the model setter's exception
+// did not reach the caller of -performClick:, here it does. A choice from the menu has closed the menu by then.
 static void testAfterARaisingSetter(void) {
     NSString *what = @"raising, cell";
     NSPopUpButton *button = makeButton();
@@ -556,6 +560,28 @@ static void testAfterARaisingSetter(void) {
     view.level = num(7);
     CHECK([model.chosen isEqual: num(7)] && model->writes == 3);
     [view unbind: @"level"];
+
+    what = @"raising, menu";
+    button = makeButton();
+    model = makeModel(num(0));
+    bindTo([button cell], NSSelectedIndexBinding, model);
+    int before = closed;
+
+    raised = NO;
+    model->refuses = YES;
+    @try {
+        click(button, 1, @"\r", 36);
+    } @catch (id ex) {
+        raised = YES;
+    }
+    model->refuses = NO;
+    drainKeys();
+    [button removeFromSuperview];
+    CHECK(raised && closed == before + 1 && model->writes == 1);
+    model.chosen = num(0);
+    CHECK([button indexOfSelectedItem] == 0);
+    click(button, 1, @"\r", 36);
+    CHECK([model.chosen isEqual: num(1)] && model->writes == 3);
 }
 
 // A choice made while the previous one is being written is written too, and the model is observed afterwards.
@@ -603,6 +629,8 @@ int main(void) {
     alarm(120);
     [[NSNotificationCenter defaultCenter] addObserver: [MenuCounter new] selector: @selector(menuOpened:)
                                                  name: NSMenuDidBeginTrackingNotification object: nil];
+    [[NSNotificationCenter defaultCenter] addObserver: [MenuCounter new] selector: @selector(menuClosed:)
+                                                 name: NSMenuDidEndTrackingNotification object: nil];
     window = [[NSWindow alloc] initWithContentRect: NSMakeRect(300, 300, 500, 300) styleMask: NSWindowStyleMaskTitled
                                            backing: NSBackingStoreBuffered defer: NO];
     [window makeKeyAndOrderFront: nil];

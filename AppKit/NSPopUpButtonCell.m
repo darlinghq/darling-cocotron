@@ -1078,6 +1078,8 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         [window selectItemAtIndex: _selectedIndex];
 
     NSInteger itemIndex = [window runTrackingWithEvent: event];
+    NSInteger previous = _selectedIndex;
+
     if (itemIndex != NSNotFound) {
         if (NS_EXTRA(NSPopUpButtonCell, self)->_pullsDown) {
             // remember that thing we did with the first menu item?
@@ -1085,18 +1087,18 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
         }
         // We can be embedded in controls other than a PopUpButton - so don't
         // assume selectItemAtIndex: is available
-        NSInteger previous = _selectedIndex;
-
         if ([controlView respondsToSelector: @selector(selectItemAtIndex:)]) {
             [(id) controlView selectItemAtIndex: itemIndex];
         }
         _selectedIndex = itemIndex;
-        [self _userChangedSelectionFrom: previous inView: controlView];
     }
     [window close]; // release when closed=YES
     if ([[_menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[_menu delegate] menuDidClose: _menu];
     [center postNotificationName: NSMenuDidEndTrackingNotification object: _menu];
+    // Only once the menu is closed: the model's setter can raise.
+    if (itemIndex != NSNotFound)
+        [self _userChangedSelectionFrom: previous inView: controlView];
 
     return itemIndex != NSNotFound;
 }
