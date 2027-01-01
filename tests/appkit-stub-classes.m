@@ -132,7 +132,7 @@ static NSString *const inheritingClasses[] = {
     @"NSCandidateListTouchBarItem", @"NSCarbonMenuImpl", @"NSCatalogColor", @"NSClickGestureRecognizer",
     @"NSCollectionViewGridLayout", @"NSColorPickerTouchBarItem", @"NSColorScaleSliderCell", @"NSCustomTouchBarItem",
     @"NSGroupTouchBarItem", @"NSIBHelpConnector", @"NSMagnificationGestureRecognizer", @"NSMovieView",
-    @"NSOpenGLLayer", @"NSPageController", @"NSPopoverTouchBarItem", @"NSPredicateEditor",
+    @"NSOpenGLLayer", @"NSPopoverTouchBarItem", @"NSPredicateEditor",
     @"NSPressGestureRecognizer", @"NSPulseGestureRecognizer", @"NSRotationGestureRecognizer",
     @"NSRuleEditorViewSliceRow", @"NSScrubber", @"NSScrubberArrangedView", @"NSScrubberFlowLayout",
     @"NSScrubberItemView", @"NSScrubberLayout", @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle",
