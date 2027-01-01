@@ -670,14 +670,13 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
 - (NSRect) titleFrameOfColumn: (NSInteger) column {
     NSRect result;
-    CGFloat columnGap = NS_EXTRA(NSBrowser, self)->_separatesColumns ? [self seperatorWidth] : 0;
+    // Observed on macOS 10.14.4 and 26.7.3: the gap is there whatever separatesColumns says, and the widths are whole points.
+    CGFloat columnGap = [self seperatorWidth];
     NSInteger visibleCols = [self _effectiveVisibleColumns];
 
     column -= [self firstVisibleColumn];
 
-    result.size.width = ([self bounds].size.width -
-                         (visibleCols - 1) * columnGap) /
-                        visibleCols;
+    result.size.width = floor(([self bounds].size.width - (visibleCols - 1) * columnGap) / visibleCols + 0.5);
     result.size.height = [self titleHeight];
     result.origin.x = column * (result.size.width + columnGap);
     // Columns that resize automatically share the width of the browser evenly.
@@ -1273,11 +1272,12 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 - (CGFloat) widthOfColumn: (NSInteger) column {
     if (column < 0)
         return [self defaultColumnWidth];
-    if (column > [self lastColumn]) {
-        NSNumber *width = [NS_EXTRA(NSBrowser, self)->_columnWidths objectForKey: [NSString stringWithFormat: @"%ld", (long) column]];
-        return width != nil ? [width doubleValue] : [self defaultColumnWidth];
-    }
-    return NSWidth([self frameOfColumn: column]);
+    // A width that was set is the answer even where the columns resize automatically and are drawn with another (observed on
+    // macOS 10.14.4 and 26.7.3).
+    NSNumber *width = [NS_EXTRA(NSBrowser, self)->_columnWidths objectForKey: [NSString stringWithFormat: @"%ld", (long) column]];
+    if (width != nil)
+        return [width doubleValue];
+    return column > [self lastColumn] ? [self defaultColumnWidth] : NSWidth([self frameOfColumn: column]);
 }
 
 // Column -1 stands for the columns without a width of their own.

@@ -216,6 +216,8 @@ static void testColumnsShown(void) {
     [browser loadColumnZero];
     [browser selectRow: 0 inColumn: 0];
     CHECK([browser lastColumn] == 1);
+    CHECK(NSEqualRects(NSMakeRect(0, 0, 124, 1), NSMakeRect(NSMinX([browser frameOfColumn: 0]), 0, NSWidth([browser frameOfColumn: 0]), 1)));
+    CHECK(NSMinX([browser frameOfColumn: 1]) == 126);
     NSMatrix *matrix = [browser matrixInColumn: 1];
     CHECK([matrix window] == window);
     CHECK(NSIntersectsRect([browser convertRect: [matrix visibleRect] fromView: matrix], [browser frameOfColumn: 1]));
