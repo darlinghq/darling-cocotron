@@ -57,4 +57,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         originalContentsURL: (NSURL *) absoluteOriginalContentsURL
                       error: (NSError **) error;
 
+- (BOOL) configurePersistentStoreCoordinatorForURL: (NSURL *) url
+                                            ofType: (NSString *) fileType
+                                             error: (NSError **) error;
 @end

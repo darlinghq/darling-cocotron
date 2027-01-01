@@ -181,6 +181,10 @@ NSRecursiveLock *_NSAppKitGlobalLock = nil;
 - (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info;
 @end
 
+@interface NSDocument (Termination)
++ (void) _waitForBackgroundSaves;
+@end
+
 @interface NSApplication (Termination)
 - (BOOL) _hasSheetOrModalSession;
 - (BOOL) _waitForTerminateReply;
@@ -3576,6 +3580,7 @@ static NSUInteger terminateDepth, terminateAttempt;
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSApplicationWillTerminateNotification
                           object: self];
+    [NSDocument _waitForBackgroundSaves];
     exit(0);
     NS_HANDLER
     terminateDepth--;
