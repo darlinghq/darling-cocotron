@@ -567,6 +567,41 @@ static void strokeOval(NSRect rect, CGFloat line) {
     [ring stroke];
 }
 
+// Two loudspeaker cabinets side by side, each with a tweeter over a woofer.
+static void drawTwoHifiSpeakers(NSRect box, CGFloat line) {
+    for (int i = 0; i < 2; i++) {
+        CGFloat x = i * 0.6;
+        strokeBox(part(box, x, 0, x + 0.4, 1), line);
+        strokeOval(part(box, x + 0.07, 0.17, x + 0.33, 0.43), line);
+        [[NSBezierPath bezierPathWithOvalInRect: part(box, x + 0.13, 0.66, x + 0.27, 0.8)] fill];
+    }
+}
+
+// The bell symbol with a sound wave on each side.
+static void drawBellAndWaves(NSRect box, CGFloat line) {
+    NSImageSymbolDrawGlyph(@"bell", NSInsetRect(box, 0.1 * NSWidth(box), 0.1 * NSHeight(box)));
+    for (int side = 0; side < 2; side++) {
+        NSBezierPath *wave = strokePath(line);
+        [wave appendBezierPathWithArcWithCenter: at(box, 0.5, 0.5) radius: 0.48 * NSWidth(box)
+                                     startAngle: side * 180 - 35 endAngle: side * 180 + 35 clockwise: NO];
+        [wave stroke];
+    }
+}
+
+// A curve that leaves a point at the top left downwards and one at the bottom right upwards.
+static void drawCurveBetweenPoints(NSRect box, CGFloat line) {
+    NSBezierPath *curve = strokePath(line);
+    [curve moveToPoint: at(box, 0.14, 0.86)];
+    [curve curveToPoint: at(box, 0.86, 0.14) controlPoint1: at(box, 0.14, 0.14) controlPoint2: at(box, 0.86, 0.86)];
+    [curve stroke];
+    for (int i = 0; i < 2; i++) {
+        NSPoint point = at(box, i ? 0.86 : 0.14, i ? 0.14 : 0.86);
+        CGFloat radius = 0.14 * NSWidth(box);
+        [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(point.x - radius, point.y - radius, 2 * radius, 2 * radius)]
+                fill];
+    }
+}
+
 // Four corner brackets, each just over a quarter of the box long.
 static void strokeBrackets(NSRect box, CGFloat line) {
     for (int right = 0; right < 2; right++) {
@@ -1269,6 +1304,7 @@ static const struct {
     { "arrowshape.turn.up.backward.2", drawArrowsTurnedBack },
     { "arrowshape.turn.up.forward", drawArrowTurnedForward },
     { "bag.fill", drawBagFill },
+    { "bell.and.waves.left.and.right", drawBellAndWaves },
     { "bolt.horizontal", drawBoltHorizontal },
     { "bubbles.and.sparkles", drawBubbleSparkles },
     { "building.columns", drawColumns },
@@ -1304,6 +1340,7 @@ static const struct {
     { "globe", drawNetwork },
     { "heart.fill", drawHeartFill },
     { "highlighter", drawBrush },
+    { "hifispeaker.2", drawTwoHifiSpeakers },
     { "house.fill", drawHouseFill },
     { "info", drawInfo },
     { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
@@ -1335,6 +1372,7 @@ static const struct {
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },
     { "plus.square.on.square", drawOverlapPlus },
+    { "point.topleft.down.curvedto.point.bottomright.up", drawCurveBetweenPoints },
     { "radar", drawRadar },
     { "rectangle", drawRectangle },
     { "rectangle.2.swap", drawRectTwoSwap },
@@ -1950,6 +1988,7 @@ static const struct {
     { "arrow.up.arrow.down.circle.fill", "tabler-arrows-down-up", kDisc, NULL },
     { "arrow.up.backward.and.arrow.down.forward", "view-fullscreen-symbolic", kMirror, NULL },
     { "arrow.up.forward.square.fill", "tabler-square-filled", kCentre | kCut, "tabler-arrow-up-right" },
+    { "arrow.up.left.circle", "tabler-arrow-up-left", kRing, NULL },
     { "arrow.up.left.and.arrow.down.right", "view-fullscreen-symbolic", kMirror, NULL },
     { "arrow.uturn.down", "edit-undo-symbolic", kTurnLeft, NULL },
     { "arrowshape.down.circle", "tabler-arrow-big-down", kRing, NULL },
