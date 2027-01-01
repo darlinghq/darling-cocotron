@@ -2649,6 +2649,15 @@ static void observeThreads(void) {
     NS_EXTRA(NSWindow, self)->_isOpaque = value;
     [_platformWindow setOpaque: NS_EXTRA(NSWindow, self)->_isOpaque];
     [_backgroundView setNeedsDisplay: YES];
+    // A drawing that the main thread is in the middle of can still have the old value, and takes this back at its end.
+    // One request is enough, however many calls there are until it comes to it.
+    if (![NSThread isMainThread] && !__atomic_exchange_n(&NS_EXTRA(NSWindow, self)->_redrawPending, 1, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: @selector(_redrawBackground) withObject: nil waitUntilDone: NO];
+}
+
+- (void) _redrawBackground {
+    __atomic_store_n(&NS_EXTRA(NSWindow, self)->_redrawPending, 0, __ATOMIC_RELEASE);
+    [_backgroundView setNeedsDisplay: YES];
 }
 
 - (void) setParentWindow: (NSWindow *) value {
