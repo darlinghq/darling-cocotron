@@ -5,6 +5,17 @@
 
 APPKIT_EXPORT NSString *const NSRuleEditorRowsDidChangeNotification;
 
+// The keys of the dictionary that -ruleEditor:predicatePartsForCriterion:withDisplayValue:inRow: returns.
+typedef NSString *NSRuleEditorPredicatePartKey;
+
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateLeftExpression;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateRightExpression;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateComparisonModifier;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOptions;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOperatorType;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCustomSelector;
+APPKIT_EXPORT NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType;
+
 typedef NS_ENUM(NSUInteger, NSRuleEditorNestingMode) {
     NSRuleEditorNestingModeSingle,
     NSRuleEditorNestingModeList,
