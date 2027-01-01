@@ -1811,8 +1811,15 @@ static const CGFloat kTitleStripHeight = 22;
               arguments: (union wl_argument *) args
 {
     if (kind == CGSWaylandObjectXdgSurface) {
-        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE)
+        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE) {
             [self acknowledgeConfigure: args[0].u];
+            // The state takes effect with the next commit of the surface. An overlay draws to a subsurface and may
+            // never commit its own surface again: KWin kept it an ordinary window below the menu bar's place.
+            if (_displayOverlay && !_unmapping) {
+                WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, NULL);
+                [_waylandConnection flush];
+            }
+        }
         return;
     }
 

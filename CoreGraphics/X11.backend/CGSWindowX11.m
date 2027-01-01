@@ -479,6 +479,7 @@ static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
 		case kCGSOrderIn:
 			[self _applyToplevelLevelState];
 			[self _keepFocusFromBackgroundProgram];
+			[self _surfacesWillShow];
 			XMapWindow(_display, _window);
 			if (_toplevel && !_toplevelUnmanaged)
 				[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
@@ -492,6 +493,7 @@ static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
 		case kCGSOrderAbove:
 			// The window system asks for the contents with an expose event once it is shown
 			[self _keepFocusFromBackgroundProgram];
+			[self _surfacesWillShow];
 			XMapRaised(_display, _window);
 			[self _keepDesktopWindowBelow];
 			// A window manager answers a raise late, and several in a row in no order to rely on: while the focus is the
@@ -646,6 +648,16 @@ static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
 	}
 	XSetErrorHandler(g_previousErrorHandler);
 	g_previousErrorHandler = NULL;
+}
+
+-(void) _surfacesWillShow
+{
+	@synchronized(_surfaces)
+	{
+		for (CGSSurface* surface in [_surfaces objectEnumerator])
+			if ([surface isKindOfClass: [CGSSurfaceX11 class]])
+				[(CGSSurfaceX11*) surface _windowWillShow];
+	}
 }
 
 -(CGError) moveTo:(const CGPoint*) point
