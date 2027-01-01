@@ -414,7 +414,22 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (id) child: (NSInteger) index ofItem: (id) item {
+    // Observed on macOS 10.14.4 and 26.7.3: an index without a child is refused before the data source sees it.
+    NSInteger count = [self numberOfChildrenOfItem: item];
+    if (index < 0 || index >= count)
+        [NSException raise: NSRangeException format: @"child %ld of an item with %ld children", (long) index, (long) count];
     return childOfItemAtIndex(self, item, index);
+}
+
+- (NSInteger) childIndexForItem: (id) item {
+    if (item == nil || [self rowForItem: item] < 0)
+        return -1;
+    id parent = [self parentForItem: item];
+    NSInteger count = [self numberOfChildrenOfItem: parent];
+    for (NSInteger index = 0; index < count; index++)
+        if (childOfItemAtIndex(self, parent, index) == item)
+            return index;
+    return -1;
 }
 
 - (NSInteger) levelForItem: (id) item {
@@ -1404,13 +1419,13 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     return [_delegate outlineView: self heightOfRowByItem: item];
 }
 
-- (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+- (void) didAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
     LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(outlineView:didAddRowView:forRow:)])
         [_delegate outlineView: self didAddRowView: rowView forRow: row];
 }
 
-- (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+- (void) didRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
     LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(outlineView:didRemoveRowView:forRow:)])
         [_delegate outlineView: self didRemoveRowView: rowView forRow: row];

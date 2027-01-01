@@ -22,6 +22,7 @@
 #import <AppKit/NSCell.h>
 #import <AppKit/NSTableView.h>
 
+@class NSDraggingImageComponent;
 @class NSTextField, NSImageView;
 
 @interface NSTableCellView : NSView {
@@ -38,5 +39,7 @@
 @property (retain) id objectValue;
 @property NSBackgroundStyle backgroundStyle;
 @property NSTableViewRowSizeStyle rowSizeStyle;
+
+@property(readonly, copy) NSArray<NSDraggingImageComponent *> *draggingImageComponents;
 
 @end

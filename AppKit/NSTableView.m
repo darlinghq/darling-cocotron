@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPrivateConstants.h>
 #import <AppKit/NSTypeSelect.h>
 #import "NSWeakOwner.h"
+#import "NSViewDraggingImage-Private.h"
 #import <objc/runtime.h>
 #import "NSTableViewStyleData.h"
 
@@ -68,6 +69,12 @@ NSString *const NSTableViewCurrentRowSizeStyleDidChange = @"NSTableViewCurrentRo
 // The row height of a new table view, as macOS 10.14.4 gives it (17 points;
 // the intercell spacing is {3, 2}).
 const CGFloat NSTableViewDefaultRowHeight = 17.0f;
+
+// The diffable data source of a view-based table stands between the table and the program's delegate.
+@interface NSObject (NSTableViewDiffableDelegate)
+- (void) _setForwardedTableDelegate: (id) delegate;
+- (id) _forwardedTableDelegate;
+@end
 
 @interface NSTableView (NSTableView_notifications)
 
@@ -108,13 +115,15 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row;
 - (BOOL) _delegateSuppliesRowHeights;
 - (CGFloat) _delegateHeightOfRow: (NSInteger) row;
-- (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
-- (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
+- (void) didAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
+- (void) didRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (NSTableRowView *) _rowViewForRow: (NSInteger) row make: (BOOL) make;
 - (NSTableRowView *) _viewsOfRow: (NSInteger) row make: (BOOL) make;
 - (void) _viewWillDrawViewsOfRow: (NSInteger) row;
 - (void) _layoutViewsOfVisibleRows;
 - (void) _removeRowViewsOutsideRows: (NSRange) rows;
+- (void) _updateHiddenRowHeights;
+- (NSIndexSet *) _rows: (NSIndexSet *) rows movedWithMapping: (NSDictionary *) mapping;
 - (BOOL) _typeSelectEvent: (NSEvent *) event;
 - (void) _resetTypeSelect;
 - (void) _updateToolTipAreas;
@@ -628,6 +637,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     [NS_EXTRA(NSTableView, self)->_selectedColumns release];
     [NS_EXTRA(NSTableView, self)->_sortDescriptors release];
     [NS_EXTRA(NSTableView, self)->_registeredNibs release];
+    [NS_EXTRA(NSTableView, self)->_hiddenRows release];
     [NS_EXTRA(NSTableView, self)->_cellViews release];
     [NS_EXTRA(NSTableView, self)->_rowViews release];
     [NS_EXTRA(NSTableView, self)->_reuseQueues release];
@@ -659,7 +669,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - delegate {
-    return objc_loadWeak(&_delegate);
+    id diffable = NS_EXTRA(NSTableView, self)->_diffableDelegate;
+    return diffable != nil ? [diffable _forwardedTableDelegate] : objc_loadWeak(&_delegate);
 }
 
 - (NSTableHeaderView *) headerView {
@@ -921,6 +932,7 @@ static CGFloat styledRowHeightForStyle(NSTableViewRowSizeStyle rowSizeStyle,
         CGFloat height = [self _effectiveRowHeight];
         for (NSInteger i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount; i++)
             NS_EXTRA(NSTableView, self)->_rowHeights[i] = height;
+        [self _updateHiddenRowHeights];
     }
     NSInteger numberOfRows = NS_EXTRA(NSTableView, self)->_rowHeights != NULL
             ? NS_EXTRA(NSTableView, self)->_rowHeightsCount
@@ -964,6 +976,17 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     if (row < 0 || row >= [self numberOfRows]) {
         return NSZeroRect;
+    }
+
+    // QUIRK: a hidden row has the rectangle of the nearest shown row before it. Not documented. Evidence: black-box observation
+    // on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-table-hidden-rows.m
+    NSIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+    if ([hidden containsIndex: row]) {
+        NSInteger shown = row - 1;
+        while (shown >= 0 && [hidden containsIndex: shown])
+            shown--;
+        if (shown >= 0)
+            row = shown;
     }
 
     rect.origin.x = 0.;
@@ -1230,6 +1253,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setDelegate: delegate {
+    id diffable = NS_EXTRA(NSTableView, self)->_diffableDelegate;
+    if (diffable != nil && delegate != diffable) {
+        [diffable _setForwardedTableDelegate: delegate];
+        delegate = diffable;
+    }
     struct {
         NSString *name;
         SEL selector;
@@ -1289,6 +1317,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     for (i = 0; i < NS_EXTRA(NSTableView, self)->_rowHeightsCount &&
                 NS_EXTRA(NSTableView, self)->_rowHeights != NULL; i++)
         NS_EXTRA(NSTableView, self)->_rowHeights[i] = [self _effectiveRowHeight];
+    [self _updateHiddenRowHeights];
 
     [self tile];
     [self invalidateIntrinsicContentSize];
@@ -1296,6 +1325,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
 - (void) setIntercellSpacing: (NSSize) size {
     _intercellSpacing = size;
+    [self _updateHiddenRowHeights];
     [self setNeedsDisplay: YES];
     [self invalidateIntrinsicContentSize];
 }
@@ -2042,6 +2072,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         }
     }
 
+    [self _updateHiddenRowHeights];
+
     numberOfRows = [self numberOfRows];
     if (numberOfRows > 0 && [_tableColumns count] > 0) {
         CGFloat newHeight = NSMaxY([self rectOfRow: numberOfRows - 1]);
@@ -2076,6 +2108,220 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self invalidateIntrinsicContentSize];
 }
 
+- (NSDictionary *) registeredNibsByIdentifier {
+    return [[NS_EXTRA(NSTableView, self)->_registeredNibs copy] autorelease] ?: [NSDictionary dictionary];
+}
+
+- (NSInteger) focusedColumn {
+    return NS_EXTRA(NSTableView, self)->_focusedColumnPlusOne - 1;
+}
+
+- (void) setFocusedColumn: (NSInteger) column {
+    if (column < -1 || column >= [self numberOfColumns])
+        column = -1;
+    NS_EXTRA(NSTableView, self)->_focusedColumnPlusOne = column + 1;
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) shouldFocusCell: (NSCell *) cell atColumn: (NSInteger) column row: (NSInteger) row {
+    return cell != nil && [cell isEnabled] && column >= 0 && column < [self numberOfColumns] &&
+        row >= 0 && row < [self numberOfRows] && ![[_tableColumns objectAtIndex: column] isHidden];
+}
+
+// The effect of a click of the user on the cell. Observed on macOS 10.14.4 and 26.7.3: it leaves the selection and the focused column
+// alone, and a cell that is no button has nothing to do. The program gets the new value of a button after the action.
+// Test: tests/appkit-list-collection-apis.m
+- (void) performClickOnCellAtColumn: (NSInteger) column row: (NSInteger) row {
+    if (column < 0 || column >= [self numberOfColumns] || row < 0 || row >= [self numberOfRows])
+        return;
+    if ([self _delegateMakesCellViews]) {
+        NSView *view = [self viewAtColumn: column row: row makeIfNecessary: YES];
+        if ([view isKindOfClass: [NSButton class]])
+            [(NSButton *) view performClick: self];
+        return;
+    }
+    NSTableColumn *tableColumn = [_tableColumns objectAtIndex: column];
+    NSCell *cell = [self _dataCellForTableColumn: tableColumn row: row fromDelegate: NULL];
+    if (![cell isKindOfClass: [NSButtonCell class]] || ![cell isEnabled])
+        return;
+    NS_EXTRA(NSTableView, self)->_clickedColumn = column;
+    NS_EXTRA(NSTableView, self)->_clickedRow = row;
+    cell = [[cell retain] autorelease]; // the action may replace it
+    [cell setNextState];
+    NSNumber *value = [NSNumber numberWithInteger: [cell state]];
+    [self sendAction: [cell action] to: [cell target]];
+    if (row < [self numberOfRows] && [_tableColumns containsObject: tableColumn])
+        [self dataSourceSetObjectValue: value forTableColumn: tableColumn row: row];
+    forgetClickedCell(self);
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) textShouldBeginEditing: (NSText *) text {
+    id delegate = [self delegate];
+    return ![delegate respondsToSelector: @selector(control:textShouldBeginEditing:)] ||
+        [delegate control: self textShouldBeginEditing: text];
+}
+
+- (BOOL) textShouldEndEditing: (NSText *) text {
+    id delegate = [self delegate];
+    return ![delegate respondsToSelector: @selector(control:textShouldEndEditing:)] ||
+        [delegate control: self textShouldEndEditing: text];
+}
+
+- (NSIndexSet *) hiddenRowIndexes {
+    return [[NS_EXTRA(NSTableView, self)->_hiddenRows copy] autorelease] ?: [NSIndexSet indexSet];
+}
+
+- (void) _updateHiddenRowHeights {
+    NSIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+    CGFloat *heights = NS_EXTRA(NSTableView, self)->_rowHeights;
+    if (hidden == nil || heights == NULL)
+        return;
+    NSUInteger count = NS_EXTRA(NSTableView, self)->_rowHeightsCount;
+    for (NSUInteger row = [hidden firstIndex]; row != NSNotFound && row < count; row = [hidden indexGreaterThanIndex: row])
+        heights[row] = -_intercellSpacing.height;
+}
+
+// QUIRK: the name of the exception is not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: tests/appkit-table-hidden-rows.m
+- (void) _raiseForRowOutsideTable: (NSUInteger) row {
+    [NSException raise: @"NSTableViewException"
+                format: @"row %lu is outside the table, which has %ld rows", (unsigned long) row, (long) [self numberOfRows]];
+}
+
+- (void) hideRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animation {
+    if ([indexes count] == 0)
+        return;
+    if ([indexes lastIndex] >= (NSUInteger) [self numberOfRows])
+        [self _raiseForRowOutsideTable: [indexes lastIndex]];
+    if (NS_EXTRA(NSTableView, self)->_hiddenRows == nil)
+        NS_EXTRA(NSTableView, self)->_hiddenRows = [NSMutableIndexSet new];
+    [NS_EXTRA(NSTableView, self)->_hiddenRows addIndexes: indexes];
+    NSMutableDictionary *cells = NS_EXTRA(NSTableView, self)->_cellViews;
+    for (NSNumber *key in [cells allKeys]) {
+        NSInteger row = (NSInteger) ([key unsignedLongLongValue] >> 24);
+        if ([indexes containsIndex: row]) {
+            [self _recycleView: [cells objectForKey: key]];
+            [cells removeObjectForKey: key];
+        }
+    }
+    NSMutableDictionary *views = NS_EXTRA(NSTableView, self)->_rowViews;
+    for (NSNumber *key in [views allKeys])
+        if ([indexes containsIndex: [key integerValue]]) {
+            NSTableRowView *view = [[[views objectForKey: key] retain] autorelease];
+            [views removeObjectForKey: key];
+            [view removeFromSuperview];
+            [self didRemoveRowView: view forRow: -1]; // the row is not shown any more
+        }
+    // The row height cache packs the remaining rows together. There is no hide animation.
+    [self noteHeightOfRowsWithIndexesChanged: indexes];
+}
+
+- (void) unhideRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animation {
+    if ([indexes count] == 0)
+        return;
+    if ([indexes lastIndex] >= (NSUInteger) [self numberOfRows])
+        [self _raiseForRowOutsideTable: [indexes lastIndex]];
+    [NS_EXTRA(NSTableView, self)->_hiddenRows removeIndexes: indexes];
+    [self noteHeightOfRowsWithIndexesChanged: indexes];
+}
+
+- (void) _installDiffableDataSource: (id) source {
+    id old = [self delegate];
+    NS_EXTRA(NSTableView, self)->_diffableDelegate = source;
+    [source _setForwardedTableDelegate: old];
+    [self setDelegate: source];
+    [self setDataSource: source];
+}
+
+- (void) _uninstallDiffableDataSource: (id) source {
+    if (NS_EXTRA(NSTableView, self)->_diffableDelegate == source) {
+        id forwarded = [source _forwardedTableDelegate];
+        NS_EXTRA(NSTableView, self)->_diffableDelegate = nil;
+        [self setDelegate: forwarded];
+    }
+    if ([self dataSource] == nil || [self dataSource] == source) // the weak reference may be gone already
+        [self setDataSource: nil];
+}
+
+// mapping has the new row of each row that stays. The views of those rows and the selection move along; the other rows
+// give up theirs.
+- (void) _applyDiffableRowMapping: (NSDictionary *) mapping reloadedRows: (NSIndexSet *) reloaded {
+    // Giving up a view runs code of the program, so the dictionaries have their new contents before that.
+    NSMutableDictionary *cells = NS_EXTRA(NSTableView, self)->_cellViews;
+    NSMutableDictionary *keptCells = [NSMutableDictionary dictionary];
+    NSMutableArray *droppedCells = [NSMutableArray array];
+    for (NSNumber *key in cells) {
+        unsigned long long packed = [key unsignedLongLongValue];
+        NSNumber *after = [mapping objectForKey: [NSNumber numberWithUnsignedLongLong: packed >> 24]];
+        NSView *view = [cells objectForKey: key];
+        if (after != nil && ![reloaded containsIndex: [after unsignedIntegerValue]]) {
+            unsigned long long moved = ([after unsignedLongLongValue] << 24) | (packed & 0xFFFFFF);
+            [keptCells setObject: view forKey: [NSNumber numberWithUnsignedLongLong: moved]];
+        } else {
+            [droppedCells addObject: view];
+        }
+    }
+    [cells setDictionary: keptCells];
+
+    NSMutableDictionary *rows = NS_EXTRA(NSTableView, self)->_rowViews;
+    NSMutableDictionary *keptRows = [NSMutableDictionary dictionary];
+    NSMutableDictionary *droppedRows = [NSMutableDictionary dictionary];
+    for (NSNumber *key in rows) {
+        NSNumber *after = [mapping objectForKey: key];
+        NSTableRowView *row = [rows objectForKey: key];
+        if (after != nil && ![reloaded containsIndex: [after unsignedIntegerValue]])
+            [keptRows setObject: row forKey: after];
+        else
+            [droppedRows setObject: row forKey: key];
+    }
+    [rows setDictionary: keptRows];
+
+    NSMutableIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+    if ([hidden count] != 0) {
+        NSIndexSet *moved = [self _rows: hidden movedWithMapping: mapping];
+        [hidden removeAllIndexes];
+        [hidden addIndexes: moved];
+    }
+
+    // Rows that were selected and stay are still selected. Observed on macOS 10.14.4 and 26.7.3: the delegate hears of it once when
+    // their row numbers are others afterwards. Test: tests/appkit-diffable-data-source.m
+    NSIndexSet *before = [self selectedRowIndexes];
+    NSIndexSet *selection = [self _rows: before movedWithMapping: mapping];
+    BOOL changed = ![selection isEqualToIndexSet: before];
+    NSInteger last = NS_EXTRA(NSTableView, self)->_lastSelectedRow;
+    NSNumber *lastAfter = last >= 0 ? [mapping objectForKey: [NSNumber numberWithInteger: last]] : nil;
+
+    NS_EXTRA(NSTableView, self)->_numberOfRows = -1;
+    if ([before count] != 0) {
+        [self _setSelectedRowIndexes: selection announce: NO];
+        if (lastAfter != nil && [self isRowSelected: [lastAfter integerValue]])
+            [self _setLastSelectedRow: [lastAfter integerValue]];
+    }
+
+    for (NSView *view in droppedCells)
+        [self _recycleView: view];
+    for (NSNumber *key in droppedRows) {
+        NSTableRowView *row = [droppedRows objectForKey: key];
+        [row removeFromSuperview];
+        [self didRemoveRowView: row forRow: [key integerValue]];
+    }
+    [self noteNumberOfRowsChanged];
+    if (changed)
+        [self noteSelectionDidChange];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSIndexSet *) _rows: (NSIndexSet *) rows movedWithMapping: (NSDictionary *) mapping {
+    NSMutableIndexSet *moved = [NSMutableIndexSet indexSet];
+    for (NSUInteger row = [rows firstIndex]; row != NSNotFound; row = [rows indexGreaterThanIndex: row]) {
+        NSNumber *after = [mapping objectForKey: [NSNumber numberWithUnsignedInteger: row]];
+        if (after != nil)
+            [moved addIndex: [after unsignedIntegerValue]];
+    }
+    return moved;
+}
+
 - (void) beginUpdates {
     NS_EXTRA(NSTableView, self)->_updatesNestingCount++;
 }
@@ -2090,17 +2336,37 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     }
 }
 
+// Hidden rows stay hidden when the rows before them come and go.
 - (void) insertRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animationOptions {
+    NSMutableIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+    if ([hidden count] != 0)
+        for (NSUInteger row = [indexes firstIndex]; row != NSNotFound; row = [indexes indexGreaterThanIndex: row])
+            [hidden shiftIndexesStartingAtIndex: row by: 1];
     [self noteNumberOfRowsChanged];
     [self setNeedsDisplay: YES];
 }
 
 - (void) removeRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animationOptions {
+    NSMutableIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+    if ([hidden count] != 0)
+        for (NSUInteger row = [indexes lastIndex]; row != NSNotFound; row = [indexes indexLessThanIndex: row]) {
+            [hidden removeIndex: row];
+            [hidden shiftIndexesStartingAtIndex: row + 1 by: -1];
+        }
     [self noteNumberOfRowsChanged];
     [self setNeedsDisplay: YES];
 }
 
 - (void) moveRowAtIndex: (NSInteger) oldIndex toIndex: (NSInteger) newIndex {
+    NSMutableIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+    if ([hidden count] != 0 && oldIndex >= 0 && newIndex >= 0) {
+        BOOL moves = [hidden containsIndex: oldIndex];
+        [hidden removeIndex: oldIndex];
+        [hidden shiftIndexesStartingAtIndex: oldIndex + 1 by: -1];
+        [hidden shiftIndexesStartingAtIndex: newIndex by: 1];
+        if (moves)
+            [hidden addIndex: newIndex];
+    }
     [self noteNumberOfRowsChanged];
     [self setNeedsDisplay: YES];
 }
@@ -2112,6 +2378,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NS_EXTRA(NSTableView, self)->_numberOfRows = -1;
     NSInteger numberOfRows = [self numberOfRows];
     NSUInteger rowCount = numberOfRows > 0 ? (NSUInteger) numberOfRows : 0;
+    NSMutableIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+    if ([hidden count] != 0 && [hidden lastIndex] >= rowCount)
+        [hidden removeIndexesInRange: NSMakeRange(rowCount, [hidden lastIndex] - rowCount + 1)];
 
     [self _recycleCellViewsOutsideRows: NSMakeRange(0, rowCount)];
 
@@ -2184,6 +2453,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) reloadData {
+    [NS_EXTRA(NSTableView, self)->_hiddenRows removeAllIndexes]; // observed on macOS 10.14.4 and 26.7.3
     [self _recycleAllCellViews];
     [self noteNumberOfRowsChanged];
     [self setNeedsDisplay: YES];
@@ -3003,9 +3273,10 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
             // FIX: Always drawing entire rows is inefficient.
             //      Should draw visible cells, only.
-            while (drawThisRow < NSMaxRange(visibleRows) &&
-                   drawThisRow < numberOfRows)
-                [self drawRow: drawThisRow++ clipRect: clipRect];
+            NSIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
+            for (; drawThisRow < NSMaxRange(visibleRows) && drawThisRow < numberOfRows; drawThisRow++)
+                if (![hidden containsIndex: drawThisRow])
+                    [self drawRow: drawThisRow clipRect: clipRect];
         }
     }
 
@@ -3378,7 +3649,10 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
                 NSPasteboard *pasteboard =
                         [NSPasteboard pasteboardWithName: NSDragPboard];
                 LOAD_DATA_SOURCE;
-                if ([self _dataSourceHasPasteboardWriters]) {
+                if (!([self _dataSourceHasPasteboardWriters] || [self _dataSourceWritesRows]) ||
+                    ![self canDragRowsWithIndexes: rowIndexes atPoint: location]) {
+                    dragging = NO;
+                } else if ([self _dataSourceHasPasteboardWriters]) {
                     // The rows' writers are the dragging session's items; a row without one stays out
                     NSMutableArray *items = [NSMutableArray array];
                     NSMutableIndexSet *dragged = [NSMutableIndexSet indexSet];
@@ -3404,10 +3678,13 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
                                     toPasteboard: pasteboard] == NO)
                     dragging = NO;
                 else {
-                    NSImage *image = [[[NSImage alloc]
-                            initWithSize: NSMakeSize(0, 0)] autorelease];
+                    NSPoint offset = NSZeroPoint;
+                    NSImage *image = [self dragImageForRowsWithIndexes: rowIndexes tableColumns: _tableColumns event: event offset: &offset];
+                    if (image == nil)
+                        image = [[[NSImage alloc] initWithSize: NSMakeSize(0, 0)] autorelease];
                     [self dragImage: image
-                                    at: NSMakePoint(0, 0)
+                                    at: NSDraggingImageOriginInFlippedView(
+                                                [self convertPoint: [event locationInWindow] fromView: nil], [image size], offset)
                                 offset: NSMakeSize(0, 0)
                                  event: event
                             pasteboard: pasteboard
@@ -3562,6 +3839,64 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         [self _resizeColumns: [self _shownTableColumns]
                  uniformlyBy: [[self superview] bounds].size.width - [self _displayWidthOfColumns]];
     [self tile];
+}
+
+- (BOOL) canDragRowsWithIndexes: (NSIndexSet *) indexes atPoint: (NSPoint) point {
+    return [self rowAtPoint: point] >= 0;
+}
+
+- (NSImage *) dragImageForRows: (NSArray *) rows event: (NSEvent *) event dragImageOffset: (NSPoint *) offset {
+    NSMutableIndexSet *indexes = [NSMutableIndexSet indexSet];
+    for (NSNumber *row in rows)
+        if ([row integerValue] >= 0)
+            [indexes addIndex: [row unsignedIntegerValue]];
+    return [self dragImageForRowsWithIndexes: indexes tableColumns: [self tableColumns] event: event offset: offset];
+}
+
+- (NSImage *) dragImageForRowsWithIndexes: (NSIndexSet *) rows tableColumns: (NSArray *) columns
+                                   event: (NSEvent *) event offset: (NSPoint *) offset {
+    if (offset != NULL)
+        *offset = NSZeroPoint;
+    NSMutableArray *images = [NSMutableArray array];
+    NSMutableArray *frames = [NSMutableArray array];
+    NSRect extent = NSZeroRect;
+    NSInteger count = [self numberOfRows];
+    for (NSUInteger row = [rows firstIndex]; row != NSNotFound && row < (NSUInteger) count;
+         row = [rows indexGreaterThanIndex: row]) {
+        NSRect frame = NSZeroRect;
+        if ([NS_EXTRA(NSTableView, self)->_hiddenRows containsIndex: row])
+            continue;
+        if ([columns count] == 0)
+            frame = [self rectOfRow: row];
+        else
+            for (NSTableColumn *column in columns) {
+                NSUInteger index = [_tableColumns indexOfObjectIdenticalTo: column];
+                if (index != NSNotFound)
+                    frame = NSUnionRect(frame, [self frameOfCellAtColumn: index row: row]);
+            }
+        NSImage *image = NSDraggingImageOfViewRect(self, frame);
+        if (image != nil) {
+            [images addObject: image];
+            [frames addObject: [NSValue valueWithRect: frame]];
+            extent = NSUnionRect(extent, frame);
+        }
+    }
+    if (NSIsEmptyRect(extent))
+        return nil;
+    NSImage *image = [[[NSImage alloc] initWithSize: extent.size] autorelease];
+    [image lockFocus];
+    for (NSUInteger index = 0; index < [images count]; index++) {
+        NSRect frame = [[frames objectAtIndex: index] rectValue];
+        frame.origin = NSMakePoint(NSMinX(frame) - NSMinX(extent), NSMaxY(extent) - NSMaxY(frame));
+        [[images objectAtIndex: index] drawInRect: frame fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1];
+    }
+    [image unlockFocus];
+    if (offset != NULL && event != nil) {
+        NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
+        // measured upwards, in spite of the flipped view: observed on macOS 10.14.4 and 26.7.3
+        *offset = NSMakePoint(NSMidX(extent) - point.x, point.y - NSMidY(extent));
+    }
+    return image;
 }
 
 - (void) setDraggingSourceOperationMask: (NSDragOperation) mask
@@ -3812,8 +4147,13 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     }
     rowToSelect = MAX(MIN(rowToSelect, numberOfRows - 1), 0);
 
-    // Rows the delegate refuses are stepped over when moving without extending
+    // Rows the delegate refuses are stepped over when moving without extending, and so are hidden rows
     while (rowToSelect >= 0 && rowToSelect < numberOfRows) {
+        if ([NS_EXTRA(NSTableView, self)->_hiddenRows containsIndex: rowToSelect]) {
+            rowToSelect += step;
+            continue;
+        }
+
         NSIndexSet *proposed = [NSIndexSet indexSetWithIndex: rowToSelect];
 
         if (![self delegateSelectionShouldChange])
@@ -4391,7 +4731,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
 
         [rowViews removeObjectForKey: key];
         [rowView removeFromSuperview];
-        [self _delegateDidRemoveRowView: rowView forRow: row];
+        [self didRemoveRowView: rowView forRow: row];
     }
 }
 
@@ -4413,13 +4753,13 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
     return [_delegate tableView: self heightOfRow: row];
 }
 
-- (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+- (void) didAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
     LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:didAddRowView:forRow:)])
         [_delegate tableView: self didAddRowView: rowView forRow: row];
 }
 
-- (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+- (void) didRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
     LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:didRemoveRowView:forRow:)])
         [_delegate tableView: self didRemoveRowView: rowView forRow: row];
@@ -4466,7 +4806,7 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
             if (![[_tableColumns objectAtIndex: column] isHidden])
                 [self _cellViewAtColumn: column row: row make: YES];
     }
-    [self _delegateDidAddRowView: rowView forRow: row];
+    [self didAddRowView: rowView forRow: row];
     return rowView;
 }
 
@@ -4544,7 +4884,7 @@ static BOOL subtreeNeedsLayout(NSView *view) {
         BOOL worked = NO;
 
         for (NSUInteger row = rows.location; row < NSMaxRange(rows) && (NSInteger) row < [self numberOfRows]; row++) {
-            if (![self _rowNeedsLayout: row])
+            if ([NS_EXTRA(NSTableView, self)->_hiddenRows containsIndex: row] || ![self _rowNeedsLayout: row])
                 continue;
             NSTableRowView *old = [NS_EXTRA(NSTableView, self)->_rowViews
                     objectForKey: [NSNumber numberWithUnsignedInteger: row]];
