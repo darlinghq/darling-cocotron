@@ -1070,7 +1070,7 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
                 }
             }
         }
-        id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+        id delegate = objc_loadWeak(&NS_EXTRA(NSSplitView, self)->_delegate);
         if ([delegate respondsToSelector: @selector(_splitView:addItemLimitConstraintsTo:forVisibleSubviews:lengthAttribute:)])
             [delegate _splitView: self addItemLimitConstraintsTo: created forVisibleSubviews: visible lengthAttribute: length];
         [self addConstraints: created];
@@ -1096,7 +1096,7 @@ static NSLayoutPriority splitViewValidPriority(NSLayoutPriority priority) {
 - (void) layout {
     [super layout];
     if (objc_getAssociatedObject(self, &arrangedConstraintsKey) != nil) {
-        id delegate = NS_EXTRA(NSSplitView, self)->_delegate;
+        id delegate = objc_loadWeak(&NS_EXTRA(NSSplitView, self)->_delegate);
         if ([delegate respondsToSelector: @selector(_splitViewDidLayoutWithConstraints:)])
             [delegate _splitViewDidLayoutWithConstraints: self];
         return;
