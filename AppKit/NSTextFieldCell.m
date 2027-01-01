@@ -297,7 +297,8 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
 // The frame a bezeled value is laid out in. A rounded or search bezel keeps its height in a taller frame: the text goes
 // inside it, so that the field editor does not cover it. Not so when the text wraps and two lines fit in the frame, or
 // when a line does not fit in the bezel (1 point over is allowed: a small rounded bezel leaves 13 for a line of 14).
-// QUIRK: only the cell's font is measured, not fonts of an attributed value or placeholder.
+// GUESS: these two fallbacks; macOS has not been measured. Limit: only the cell's font is measured, not fonts of an
+// attributed value or placeholder.
 - (NSRect) _textFrameForFrame: (NSRect) frame {
     NSRect bezel = [self _aquaRoundedBezelRectForFrame: frame inView: [self controlView]];
     // what -_valueRectForBounds: takes off the height
