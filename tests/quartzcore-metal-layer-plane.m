@@ -21,9 +21,10 @@
  * Needs a display (X11 or Wayland) and a Metal device (any Vulkan driver, e.g.
  * lavapipe). Prints SKIP and exits 0 without a device.
  *
- * With the argument "subclass" the view's layer is a subclass of CAMetalLayer,
- * which is shown the same way.
+ * All of it is done with a CAMetalLayer and again with a subclass of it, which
+ * is shown the same way.
  */
+#include <objc/runtime.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -224,10 +225,9 @@ static void step(const char *name, CAMetalLayer *layer, BOOL covered, BOOL force
 	}
 }
 
-int main(int argc, char **argv)
+int main(void)
 {
 	@autoreleasepool {
-		layerClass = argc > 1 && strcmp(argv[1], "subclass") == 0 ? [SubclassedMetalLayer class] : [CAMetalLayer class];
 		device = MTLCreateSystemDefaultDevice();
 		if (device == nil) {
 			printf("SKIP: no Metal device\n");
@@ -237,48 +237,53 @@ int main(int argc, char **argv)
 		BOOL forcedGL = [[NSUserDefaults standardUserDefaults] boolForKey: @"CAMetalLayerForceOpenGL"];
 
 		[NSApplication sharedApplication];
-		NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
-		                                               styleMask: NSWindowStyleMaskBorderless
-		                                                 backing: NSBackingStoreBuffered
-		                                                   defer: NO];
-		[window setTitle: @"plane-test"];
-		NSView *root = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
-		root.wantsLayer = YES;
-		root.layer.backgroundColor = CGColorCreateGenericRGB(1, 1, 1, 1);
-		window.contentView = root;
+		Class classes[] = { [CAMetalLayer class], [SubclassedMetalLayer class] };
+		for (int i = 0; i < 2; i++) {
+			layerClass = classes[i];
+			printf("info: %s\n", class_getName(layerClass));
+			NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
+			                                               styleMask: NSWindowStyleMaskBorderless
+			                                                 backing: NSBackingStoreBuffered
+			                                                   defer: NO];
+			[window setTitle: @"plane-test"];
+			NSView *root = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
+			root.wantsLayer = YES;
+			root.layer.backgroundColor = CGColorCreateGenericRGB(1, 1, 1, 1);
+			window.contentView = root;
 
-		MetalView *metal = [[MetalView alloc] initWithFrame: NSMakeRect(20, 20, 120, 100)];
-		[root addSubview: metal];
-		CAMetalLayer *layer = (CAMetalLayer *) metal.layer;
-		if (![layer isKindOfClass: [CAMetalLayer class]]) {
-			printf("FAIL: the view's layer is not a CAMetalLayer\n");
-			return 1;
+			MetalView *metal = [[MetalView alloc] initWithFrame: NSMakeRect(20, 20, 120, 100)];
+			[root addSubview: metal];
+			CAMetalLayer *layer = (CAMetalLayer *) metal.layer;
+			if (![layer isKindOfClass: [CAMetalLayer class]]) {
+				printf("FAIL: the view's layer is not a CAMetalLayer\n");
+				return 1;
+			}
+
+			NSView *sibling = [[NSView alloc] initWithFrame: NSMakeRect(180, 60, 100, 100)];
+			sibling.wantsLayer = YES;
+			sibling.layer.backgroundColor = CGColorCreateGenericRGB(0, 0, 1, 1);
+			[root addSubview: sibling];
+
+			[window orderFront: nil];
+			spin(0.5);
+
+			step("uncovered", layer, NO, forcedGL, YES);
+			// this takes the layer out of its window for a moment
+			[root.layer insertSublayer: layer below: sibling.layer];
+			step("reordered", layer, NO, forcedGL, YES);
+			[sibling setFrameOrigin: NSMakePoint(100, 60)];
+			step("covered", layer, YES, forcedGL, YES);
+			[sibling setFrameOrigin: NSMakePoint(180, 60)];
+			step("uncovered-again", layer, NO, forcedGL, YES);
+			// a hidden view covers nothing
+			[sibling setHidden: YES];
+			[sibling setFrameOrigin: NSMakePoint(100, 60)];
+			step("hidden", layer, NO, forcedGL, NO);
+			[sibling setHidden: NO];
+			step("shown", layer, YES, forcedGL, YES);
+
+			[window orderOut: nil];
 		}
-
-		NSView *sibling = [[NSView alloc] initWithFrame: NSMakeRect(180, 60, 100, 100)];
-		sibling.wantsLayer = YES;
-		sibling.layer.backgroundColor = CGColorCreateGenericRGB(0, 0, 1, 1);
-		[root addSubview: sibling];
-
-		[window orderFront: nil];
-		spin(0.5);
-
-		step("uncovered", layer, NO, forcedGL, YES);
-		// this takes the layer out of its window for a moment
-		[root.layer insertSublayer: layer below: sibling.layer];
-		step("reordered", layer, NO, forcedGL, YES);
-		[sibling setFrameOrigin: NSMakePoint(100, 60)];
-		step("covered", layer, YES, forcedGL, YES);
-		[sibling setFrameOrigin: NSMakePoint(180, 60)];
-		step("uncovered-again", layer, NO, forcedGL, YES);
-		// a hidden view covers nothing
-		[sibling setHidden: YES];
-		[sibling setFrameOrigin: NSMakePoint(100, 60)];
-		step("hidden", layer, NO, forcedGL, NO);
-		[sibling setHidden: NO];
-		step("shown", layer, YES, forcedGL, YES);
-
-		[window orderOut: nil];
 		printf(failures ? "FAILED\n" : "OK\n");
 		return failures ? 1 : 0;
 	}
