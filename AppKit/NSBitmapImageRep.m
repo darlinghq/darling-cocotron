@@ -56,6 +56,53 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     return (bits * width + 7) / 8;
 }
 
+// Whether a byte order of an image only says which byte of a 16 or 32-bit sample comes first. Any other order
+// also exchanges samples (16-bit samples in 32-bit words, for example).
+static BOOL isSampleByteOrder(size_t bitsPerSample, CGBitmapInfo byteOrder) {
+    if (byteOrder == kCGBitmapByteOrderDefault)
+        return YES;
+    if (bitsPerSample == 16)
+        return byteOrder == kCGBitmapByteOrder16Little || byteOrder == kCGBitmapByteOrder16Big;
+    return bitsPerSample == 32 && (byteOrder == kCGBitmapByteOrder32Little || byteOrder == kCGBitmapByteOrder32Big);
+}
+
+// Whether the samples of an image have the other byte order than the host. The default order is big endian.
+static BOOL samplesNeedSwap(size_t bitsPerSample, CGBitmapInfo byteOrder) {
+    if ((bitsPerSample != 16 && bitsPerSample != 32) || !isSampleByteOrder(bitsPerSample, byteOrder))
+        return NO;
+
+    BOOL little = byteOrder == kCGBitmapByteOrder16Little || byteOrder == kCGBitmapByteOrder32Little;
+#ifdef __BIG_ENDIAN__
+    return little;
+#else
+    return !little;
+#endif
+}
+
+// Reverses the bytes of each sample, row by row, as a row need not be a whole number of samples long.
+static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow, size_t sampleBytes) {
+    size_t row, i;
+
+    if (bytesPerRow == 0)
+        return;
+    for (row = 0; row < length; row += bytesPerRow) {
+        size_t rowLength = length - row < bytesPerRow ? length - row : bytesPerRow;
+        unsigned char *p = bytes + row;
+
+        for (i = 0; i + sampleBytes <= rowLength; i += sampleBytes, p += sampleBytes) {
+            unsigned char first = p[0];
+
+            p[0] = p[sampleBytes - 1];
+            p[sampleBytes - 1] = first;
+            if (sampleBytes == 4) {
+                first = p[1];
+                p[1] = p[2];
+                p[2] = first;
+            }
+        }
+    }
+}
+
 @implementation NSBitmapImageRep
 
 + (BOOL) supportsSecureCoding {
@@ -530,11 +577,16 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 
         // Only 32-bit pixels of 8-bit samples in a little-endian order need reordering (Onyx2D draws
         // 16-bit little-endian ones like 32-bit ones). In the other orders the bytes are in component
-        // order whatever the alpha info. Wider samples keep the image's byte order (see -CGBitmapInfo).
+        // order whatever the alpha info. Samples of 16 and 32 bits go to the byte order of the host, which
+        // is what -getPixel:atX:y: reads.
         if (imageBitsPerPixel != 32 || imageBitsPerComponent != 8 ||
             (byteOrder != kCGBitmapByteOrder32Little && byteOrder != kCGBitmapByteOrder16Little)) {
-            for (i = 0; i < length; i++)
-                NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
+            unsigned char *plane = NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0];
+
+            if (length > 0)
+                memcpy(plane, bytes, length);
+            if (samplesNeedSwap(imageBitsPerComponent, byteOrder))
+                swapSamples(plane, length, _bytesPerRow, imageBitsPerComponent / 8);
         } else {
             for (i = 0; i + 4 <= length; i += 4) {
                 unsigned char b = bytes[i + 0];
@@ -811,7 +863,7 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 
 // Reads or writes the integer samples of one pixel. The pixel array holds one value per sample, in
 // plane order for planar data. Samples narrower than a byte are packed most significant bit first;
-// 16 and 32 bit samples use the byte order of the host. Floating point samples are not supported.
+// 16 and 32 bit samples use the byte order of the host. The value of a 32-bit floating point sample is its bits.
 - (void) _accessPixel: (NSUInteger[]) pixel atX: (NSInteger) x y: (NSInteger) y store: (BOOL) store {
     NSAssert(x >= 0 && x < [self pixelsWide], @"x out of bounds");
     NSAssert(y >= 0 && y < [self pixelsHigh], @"y out of bounds");
@@ -820,7 +872,7 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 
     int bitsPerSample = [self bitsPerSample];
 
-    if ((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) ||
+    if (((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) && bitsPerSample != 32) ||
         !(bitsPerSample == 1 || bitsPerSample == 2 || bitsPerSample == 4 || bitsPerSample == 8 ||
           bitsPerSample == 16 || bitsPerSample == 32)) {
         NSUnimplementedMethod();
@@ -888,7 +940,7 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     [self _accessPixel: pixel atX: x y: y store: YES];
 }
 
-// The color of a pixel of an integer-sample bitmap: gray, RGB or CMYK samples, with an optional
+// The color of a pixel: gray, RGB or CMYK samples, with an optional
 // alpha sample before or after them; premultiplied color samples are divided by the alpha.
 - (NSColor *) colorAtX: (NSInteger) x y: (NSInteger) y {
     if (x < 0 || y < 0 || x >= _pixelsWide || y >= _pixelsHigh)
@@ -898,10 +950,11 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 
     int samples = _samplesPerPixel;
     if (samples < 1 || samples > 8 || _bitsPerSample < 1 || _bitsPerSample > 32 ||
-        (_bitmapFormat & NSFloatingPointSamplesBitmapFormat) != 0)
+        ((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) != 0 && _bitsPerSample != 32))
         return nil;
 
     NSUInteger pixel[8];
+    double sample[8];
     [self getPixel: pixel atX: x y: y];
 
     BOOL alphaFirst = [self hasAlpha] && (_bitmapFormat & NSAlphaFirstBitmapFormat) != 0;
@@ -909,15 +962,27 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     int offset = alphaFirst ? 1 : 0;
     double maximum = _bitsPerSample >= 32 ? 4294967295.0 : (double) ((1ULL << _bitsPerSample) - 1);
 
+    for (int i = 0; i < samples; i++) {
+        if ((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) != 0) {
+            uint32_t bits = (uint32_t) pixel[i];
+            float value;
+
+            memcpy(&value, &bits, sizeof(value));
+            sample[i] = value;
+        } else {
+            sample[i] = pixel[i] / maximum;
+        }
+    }
+
     CGFloat alpha = 1.0;
     if ([self hasAlpha])
-        alpha = pixel[alphaFirst ? 0 : samples - 1] / maximum;
+        alpha = sample[alphaFirst ? 0 : samples - 1];
 
     CGFloat c[4] = { 0, 0, 0, 0 };
     if (colorCount < 1 || colorCount > 4)
         return nil;
     for (int i = 0; i < colorCount; i++) {
-        c[i] = pixel[offset + i] / maximum;
+        c[i] = sample[offset + i];
         if ([self hasAlpha] && (_bitmapFormat & NSAlphaNonpremultipliedBitmapFormat) == 0 && alpha > 0.0)
             c[i] = MIN(1.0, c[i] / alpha);
     }
@@ -973,8 +1038,11 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
 
     if (_bitmapFormat & NSFloatingPointSamplesBitmapFormat) {
         for (i = 0; i < numberOfComponents; i++) {
-            ((CGFloat *) pixels)[i] =
-                    MAX(0.0f, MIN(1.0f, components[i])); // clamp just in case
+            float value = MAX(0.0f, MIN(1.0f, components[i])); // clamp just in case
+            uint32_t bits;
+
+            memcpy(&bits, &value, sizeof(bits));
+            pixels[i] = bits;
         }
     } else {
         int maxValue = (1 << [self bitsPerSample]) - 1;
@@ -1264,7 +1332,8 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
     CGBitmapInfo result = kCGBitmapByteOrderDefault;
 
     if (![self hasAlpha]) {
-        if (_bitsPerPixel == 32 && _samplesPerPixel == 3) {
+        // A fourth sample that is not counted is the unused one of RGBX and XRGB.
+        if (_samplesPerPixel == 3 && _bitsPerPixel == 4 * (_bitsPerSample ? _bitsPerSample : 8)) {
             result |= (_bitmapFormat & NSAlphaFirstBitmapFormat) ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaNoneSkipLast;
         } else {
             result |= kCGImageAlphaNone;
@@ -1286,13 +1355,13 @@ static int64_t bytesForRow(int64_t bits, int64_t width) {
         result |= kCGBitmapFloatComponents;
 
     // Samples of 16 and 32 bits are stored (and read by -getPixel:atX:y:) in host byte order, which the default byte
-    // order of an image does not say. The planes of a rep made from an image are a copy of its bytes (see
-    // -createBitmapIfNeeded), so they keep that image's byte order.
+    // order of an image does not say. -createBitmapIfNeeded brings the samples of an image to that order, except the
+    // orders that also exchange samples, which stay as they are.
     size_t bitsPerSample = _bitsPerSample ? _bitsPerSample : (_samplesPerPixel ? _bitsPerPixel / _samplesPerPixel : 0);
     if (bitsPerSample == 16 || bitsPerSample == 32) {
         CGImageRef source = NS_EXTRA(NSBitmapImageRep, self)->_cgImage;
 
-        if (source != NULL)
+        if (source != NULL && !isSampleByteOrder(bitsPerSample, CGImageGetBitmapInfo(source) & kCGBitmapByteOrderMask))
             result |= CGImageGetBitmapInfo(source) & kCGBitmapByteOrderMask;
         else
             result |= bitsPerSample == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Host;

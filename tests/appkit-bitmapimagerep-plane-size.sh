@@ -14,6 +14,7 @@ trap 'rm -rf "$temp"' EXIT
 source=${1:-$root/AppKit/NSBitmapImageRep.m}
 image_source=${2:-$root/AppKit/NSImage.m}
 
+awk '/^static .*(isSampleByteOrder|samplesNeedSwap|swapSamples)\(/ { on = 1 } on { print } on && /^}/ { on = 0 }' "$source" >"$temp/helpers.inc"
 for method in _allocateOwnedPlanes createBitmapIfNeeded createCGImageIfNeeded; do
     awk -v m="$method" '$0 ~ "^- \\([A-Za-z]+\\) " m " \\{" { on = 1; found = 1 } on { print } on && /^}/ { on = 0 }
         END { exit !found }' "$source" || { echo "FAIL: no -$method in $source" >&2; exit 1; }
@@ -45,6 +46,7 @@ cat >"$temp/probe.c" <<'PROBE'
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 typedef signed char BOOL;
 #define YES 1
@@ -58,7 +60,8 @@ enum { kCGImageAlphaNone = 0, kCGImageAlphaLast = 3, kCGImageAlphaFirst = 4, kCG
        NSFloatingPointSamplesBitmapFormat = 4 };
 typedef struct { size_t width, height, bytesPerRow, bitsPerPixel; } Image;
 enum { kCGBitmapAlphaInfoMask = 31, kCGBitmapByteOrderMask = 0x7000, kCGBitmapByteOrderDefault = 0,
-       kCGBitmapByteOrder16Little = 1 << 12, kCGBitmapByteOrder32Little = 2 << 12, kCGBitmapByteOrder32Big = 4 << 12,
+       kCGBitmapByteOrder16Little = 1 << 12, kCGBitmapByteOrder32Little = 2 << 12, kCGBitmapByteOrder16Big = 3 << 12,
+       kCGBitmapByteOrder32Big = 4 << 12,
        kCGImageAlphaPremultipliedLast = 1, kCGImageAlphaPremultipliedFirst,
        kCGImageAlphaNoneSkipLast = 5, kCGImageAlphaNoneSkipFirst, NSAlphaFirstBitmapFormat = 1,
        kCGRenderingIntentDefault = 0 };
@@ -92,7 +95,8 @@ static int refuse;
 /* what the image's provider gives: allocated to its exact length, so that the sanitizer sees a read past it */
 static unsigned char *imageBytes;
 static long dataLength;
-static int bitsPerPixel = 8;
+static int bitsPerPixel = 8, bitsPerComponent = 8;
+static CGBitmapInfo byteOrder = kCGBitmapByteOrder32Little;
 
 static void *NSZoneCalloc(void *zone, size_t count, size_t size) {
     (void) zone;
@@ -113,10 +117,10 @@ static size_t CGImageGetHeight(CGImageRef image) { return ((Image *) image)->hei
 static size_t CGImageGetBytesPerRow(CGImageRef image) { return ((Image *) image)->bytesPerRow; }
 static void *CGImageGetColorSpace(CGImageRef image) { return image; }
 static size_t CGColorSpaceGetNumberOfComponents(void *space) { (void) space; return 3; }
-static int CGImageGetBitsPerComponent(CGImageRef image) { (void) image; return 8; }
+static int CGImageGetBitsPerComponent(CGImageRef image) { (void) image; return bitsPerComponent; }
 static int CGImageGetAlphaInfo(CGImageRef image) { (void) image; return kCGImageAlphaNone; }
 static void release(Rep *rep) { (void) rep; releasedReps++; }
-static CGBitmapInfo CGImageGetBitmapInfo(CGImageRef image) { (void) image; return kCGBitmapByteOrder32Little; }
+static CGBitmapInfo CGImageGetBitmapInfo(CGImageRef image) { (void) image; return byteOrder; }
 /* an image made for a copy leaves its pixel size to the case that runs */
 static size_t CGImageGetBitsPerPixel(CGImageRef image) {
     size_t own = ((Image *) image)->bitsPerPixel;
@@ -146,6 +150,7 @@ static CGDataProviderRef CGDataProviderCreateWithData(void *info, const void *da
 static void CGDataProviderRelease(CGDataProviderRef provider) { (void) provider; }
 #define CGImageCreate(...) ((CGImageRef) 0)
 
+#include "helpers.inc"
 #include "methods.inc"
 
 static Rep *newRep(CGImageRef image);
@@ -280,7 +285,27 @@ int main(void) {
     threw = create(&rep);
     check(!threw && rep._bitmapPlanes[0][16] == imageBytes[18] && rep._bitmapPlanes[0][20] == 0,
           "a pixel cut short in the data stays zero");
-    bitsPerPixel = 8;
+
+    /* wide samples get the byte order of the host, also in rows that end within a sample */
+    bitsPerPixel = bitsPerComponent = 16;
+    byteOrder = kCGBitmapByteOrder16Big;
+    provide(13);
+    rep = fromImage(5, 3);
+    threw = create(&rep);
+    check(!threw && ((uint16_t *) rep._bitmapPlanes[0])[0] == 0x0102 && rep._bitmapPlanes[0][4] == imageBytes[4] &&
+              rep._bitmapPlanes[0][5] == imageBytes[6] && rep._bitmapPlanes[0][12] == imageBytes[12],
+          "16-bit samples are swapped row by row");
+    bitsPerPixel = bitsPerComponent = 32;
+    byteOrder = kCGBitmapByteOrderDefault;
+    rep = fromImage(4, 3);
+    threw = create(&rep);
+    check(!threw && ((uint32_t *) rep._bitmapPlanes[0])[0] == 0x01020304, "32-bit samples are swapped");
+    byteOrder = kCGBitmapByteOrder16Big;
+    rep = fromImage(4, 3);
+    threw = create(&rep);
+    check(!threw && rep._bitmapPlanes[0][0] == imageBytes[0], "an order that also exchanges samples is kept");
+    bitsPerPixel = bitsPerComponent = 8;
+    byteOrder = kCGBitmapByteOrder32Little;
     provide(1 << 16);
 
     /* planes the caller owns: only their length is computed */
@@ -294,7 +319,7 @@ int main(void) {
     asked = imageLength;
     check(imageLength == 65536ULL * 65537, "the image of a large plane gets its full length");
 
-    return failures != 0 || checks != 36;
+    return failures != 0 || checks != 39;
 }
 PROBE
 ${CC:-cc} -w -g -fsanitize=address,undefined -fno-sanitize-recover=undefined -I"$temp" "$temp/probe.c" -o "$temp/probe"
