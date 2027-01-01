@@ -3950,7 +3950,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
     if ([descriptors count] == 0)
         return;
-    NS_EXTRA(NSTableView, self)->_restoredSortUnannounced = _dataSource == nil;
+    NS_EXTRA(NSTableView, self)->_restoredSortUnannounced = [self dataSource] == nil;
     [self setSortDescriptors: descriptors];
     [_headerView setNeedsDisplay: YES];
 }
@@ -3965,14 +3965,16 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // An application sorts its rows when it hears of the sort order, so a data source set after the restore hears of it too
 - (void) _announceRestoredSortDescriptors {
-    if (!NS_EXTRA(NSTableView, self)->_restoredSortUnannounced || _dataSource == nil)
+    id dataSource = [self dataSource];
+
+    if (!NS_EXTRA(NSTableView, self)->_restoredSortUnannounced || dataSource == nil)
         return;
     NS_EXTRA(NSTableView, self)->_restoredSortUnannounced = NO;
-    if ([_dataSource respondsToSelector: @selector(tableView:sortDescriptorsDidChange:)])
-        [_dataSource tableView: self sortDescriptorsDidChange: [NSArray array]];
+    if ([dataSource respondsToSelector: @selector(tableView:sortDescriptorsDidChange:)])
+        [dataSource tableView: self sortDescriptorsDidChange: [NSArray array]];
     if ([self isKindOfClass: [NSOutlineView class]] &&
-        [_dataSource respondsToSelector: @selector(outlineView:sortDescriptorsDidChange:)])
-        [_dataSource outlineView: (NSOutlineView *) self sortDescriptorsDidChange: [NSArray array]];
+        [dataSource respondsToSelector: @selector(outlineView:sortDescriptorsDidChange:)])
+        [dataSource outlineView: (NSOutlineView *) self sortDescriptorsDidChange: [NSArray array]];
 }
 
 // Puts the columns in the saved order, and gives the saved width and hidden state to the ones in restored
