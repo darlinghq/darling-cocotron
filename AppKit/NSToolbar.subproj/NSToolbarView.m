@@ -471,48 +471,48 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
         _overflow = NO;
     }
 
-    // The items before the first tracking separator keep their sizes and end at its divider: flexible spaces among
-    // them take the room up to it, else the separator does. The rest of the width goes to the items after it.
-    NSUInteger separator = NSNotFound;
-    CGFloat divider = 0;
-    for (NSUInteger i = 0; i < count && separator == NSNotFound; i++) {
+    // Each tracking separator with a known divider ends its section, the items after the previous such separator, at
+    // that divider: flexible spaces among them take the room up to it, else the separator does. The items keep their
+    // sizes; the rest of the width goes to those after the last such separator.
+    NSUInteger separator = NSNotFound, start = 0, flexible = 0;
+    CGFloat divider = 0, before = leftMargin;
+    BOOL previous = NO;
+
+    for (NSUInteger i = 0; i < count; i++) {
+        if (!visible[i])
+            continue;
         NSToolbarItem *item = [items objectAtIndex: i];
+        CGFloat width = frames[i].size.width;
 
-        if (visible[i] && [item isKindOfClass: [NSTrackingSeparatorToolbarItem class]] &&
-            [self _getDividerPosition: &divider ofSeparator: (NSTrackingSeparatorToolbarItem *) item])
-            separator = i;
-    }
-    if (separator != NSNotFound) {
-        CGFloat before = leftMargin;
-        NSUInteger flexible = 0;
-        BOOL previous = NO;
+        if (previous && !isFlexible[i])
+            before += kToolbarItemSpacing;
+        previous = !isFlexible[i];
+        if ([item isKindOfClass: [NSTrackingSeparatorToolbarItem class]] &&
+            [self _getDividerPosition: &divider ofSeparator: (NSTrackingSeparatorToolbarItem *) item]) {
+            CGFloat gap = floor(MIN(divider - before, desiredWidth - consumedWidth));
 
-        for (NSUInteger i = 0; i <= separator; i++) {
-            if (!visible[i])
-                continue;
-            if (previous && !isFlexible[i])
-                before += kToolbarItemSpacing;
-            previous = !isFlexible[i];
-            if (i < separator) {
-                before += frames[i].size.width;
-                flexible += isFlexible[i];
-            }
-        }
-        CGFloat gap = floor(MIN(divider - before, desiredWidth - consumedWidth));
-        if (gap > 0) {
-            consumedWidth += gap;
-            if (flexible == 0)
-                frames[separator].size.width += gap;
-            for (NSUInteger i = 0; i < separator && flexible > 0; i++) {
-                if (visible[i] && isFlexible[i]) {
-                    CGFloat share = floor(gap / flexible);
+            if (gap > 0) {
+                consumedWidth += gap;
+                before += gap;
+                if (flexible == 0)
+                    frames[i].size.width += gap;
+                for (NSUInteger j = start; j < i && flexible > 0; j++) {
+                    if (visible[j] && isFlexible[j]) {
+                        CGFloat share = floor(gap / flexible);
 
-                    frames[i].size.width += share;
-                    gap -= share;
-                    flexible--;
+                        frames[j].size.width += share;
+                        gap -= share;
+                        flexible--;
+                    }
                 }
             }
+            separator = i;
+            start = i + 1;
+            flexible = 0;
+        } else {
+            flexible += isFlexible[i];
         }
+        before += width;
     }
 
     // Distribute leftover.

@@ -319,8 +319,6 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
         newItem = [NSTrackingSeparatorToolbarItem trackingSeparatorToolbarItemWithIdentifier: identifier
                                                                                   splitView: nil
                                                                                dividerIndex: 0];
-        [newItem setMinSize: NSMakeSize(1, 1)];
-        [newItem setMaxSize: NSMakeSize(1, 1)];
         [newItem setEnabled: NO];
     } else if (item != nil) {
         newItem = [item view] == nil ? [[item copy] autorelease] : item;
