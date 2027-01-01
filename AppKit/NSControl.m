@@ -1049,13 +1049,20 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [self validateEditing];
     [self abortEditing];
 
+    // How the editing ended; delegates read it here as well as in the editor's notification.
+    NSNumber *movement = [[note userInfo] objectForKey: @"NSTextMovement"];
+    if (movement == nil)
+        movement = [NSNumber numberWithInt: 0];
+
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSControlTextDidEndEditingNotification
                           object: self
                         userInfo: [NSDictionary
-                                          dictionaryWithObject: [note object]
-                                                        forKey: @"NSFieldEdito"
-                                                                @"r"]];
+                                          dictionaryWithObjectsAndKeys: [note object],
+                                                                        @"NSFieldEditor",
+                                                                        movement,
+                                                                        @"NSTextMovement",
+                                                                        nil]];
 
     // If this control's value is bound to an object that conforms to
     // NSEditorRegistration, unregister as an editor.
