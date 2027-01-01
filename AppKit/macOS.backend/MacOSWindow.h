@@ -36,7 +36,7 @@
     BOOL _translucent; // its pixels have alpha
     CGRect _frame; // Cocoa global points
     NSMutableDictionary *_deviceDictionary;
-    BOOL _invalidated, _scaleUpdatePending, _frameReportPending, _loggedBackingSize, _loggedFrameLoss;
+    BOOL _invalidated, _scaleUpdatePending, _frameReportPending, _sizeReportPending, _loggedBackingSize, _loggedFrameLoss;
     BOOL _keyFocus, _focusReportPending, _focusReported; // the host's keyboard focus, and what AppKit was last told of it
     uint32_t _announcedPct; // the scale AppKit was last told of (-platformWindow:didChangeBackingScaleFrom:)
     // The backing and what of it the host has not been given. A flush can come from another thread, so these and _frame and

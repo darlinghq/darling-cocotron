@@ -211,6 +211,11 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
         win->scale_pct = scale;
         break;
     }
+    case DH_EV_MOVE:
+        out->kind = CGS_ACTION_MOVE;
+        out->move_x = ev->x;
+        out->move_y = ev->y;
+        break;
     case DH_EV_SCROLL: {
         int dx = DH_SCROLL_DX(ev->code), dy = DH_SCROLL_DY(ev->code);
         if (dx == 0 && dy == 0)

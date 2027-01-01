@@ -20,6 +20,7 @@
 #import "MacOSDisplay.h"
 
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSMenu.h>
 #import <AppKit/NSWindow.h>
 
 // The windows a modal session lets the user work with (NSMenu.m declares it the same way).
@@ -63,6 +64,16 @@ static NSArray *DeferredModes(void) {
 - (void) closeRequested {
     if (_invalidated || _delegate == nil)
         return;
+    // The host took a menu away (the program lost the keyboard focus): its tracking ends as if the user had dismissed it.
+    if (_popup) {
+        if ([_delegate respondsToSelector: @selector(menuView)]) {
+            NSMenu *root = [[(id) _delegate menuView] menu];
+            while ([root supermenu] != nil)
+                root = [root supermenu];
+            [root cancelTracking];
+        }
+        return;
+    }
     NSRunLoop *loop = [NSRunLoop currentRunLoop];
     [loop cancelPerformSelector: @selector(platformWindowWillClose:) target: _delegate argument: self];
     [loop performSelector: @selector(platformWindowWillClose:)
@@ -182,10 +193,14 @@ static NSArray *DeferredModes(void) {
 // The host's window cannot be as large as the frame asked for: the frame that holds is told to AppKit one pass later,
 // not inside the call that asked.
 - (void) hostChangedFrame: (CGRect) frame {
+    BOOL resized = !CGSizeEqualToSize(_frame.size, frame.size);
     @synchronized(self) {
         _frame = frame;
     }
-    [self dropBacking];
+    if (resized) { // a move alone keeps the pixels
+        _sizeReportPending = YES;
+        [self dropBacking];
+    }
     if (_frameReportPending)
         return;
     _frameReportPending = YES;
@@ -193,10 +208,11 @@ static NSArray *DeferredModes(void) {
 }
 
 - (void) frameReportDeferred {
-    _frameReportPending = NO;
+    BOOL resized = _sizeReportPending;
+    _frameReportPending = _sizeReportPending = NO;
     if (_invalidated || _delegate == nil)
         return;
-    [_delegate platformWindow: self frameChanged: NSRectFromCGRect(_frame) didSize: YES];
+    [_delegate platformWindow: self frameChanged: NSRectFromCGRect(_frame) didSize: resized];
 }
 
 @end

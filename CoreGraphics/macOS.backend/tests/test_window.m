@@ -261,5 +261,13 @@ int main(void) {
     CHECK(ntoplevel == 5 && toplevel[4] == kCGSToplevelEventFrameChanged &&
           w->_frame.origin.x == 10 && w->_frame.origin.y == 400 && w->_frame.size.width == 300 && w->_frame.size.height == 200);
     CHECK(w->_ev.frame.x == 10 && w->_ev.frame.y == 400 && w->_ev.frame.w == 300 && w->_ev.frame.h == 200);
+    // The user's moving: the size stays, y counts from the top of the main display.
+    w->_ev.main_max_y = 1000;
+    a.kind = CGS_ACTION_MOVE;
+    a.move_x = 40;
+    a.move_y = 150;
+    [w postAction: &a];
+    CHECK(w->_frame.origin.x == 40 && w->_frame.origin.y == 650 && w->_frame.size.width == 300 && w->_frame.size.height == 200);
+    CHECK(w->_ev.frame.x == 40 && w->_ev.frame.y == 650);
     return bad;
 }

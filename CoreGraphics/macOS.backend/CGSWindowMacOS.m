@@ -556,6 +556,16 @@ static uint32_t hostStyle(unsigned int mask) {
         [self postToplevelEvent: &size];
         break;
     }
+    case CGS_ACTION_MOVE: {
+        // The host's window is there already: nothing is set.
+        _frame.origin.x = action.move_x;
+        _frame.origin.y = _ev.main_max_y - action.move_y - _frame.size.height;
+        _ev.frame.x = _frame.origin.x;
+        _ev.frame.y = _frame.origin.y;
+        CGSToplevelEvent move = {.kind = kCGSToplevelEventFrameChanged, .rect = _frame};
+        [self postToplevelEvent: &move];
+        break;
+    }
     case CGS_ACTION_LOG:
         if (cgs_event_first_of_type(&sLoggedWindowEventTypes, action.log_type))
             NSLog(@"macOS.backend: the host's event type %u of a window is ignored", action.log_type);

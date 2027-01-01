@@ -96,6 +96,7 @@ typedef enum {
     CGS_ACTION_FOCUS,        // focused tells which
     CGS_ACTION_SCALE,        // the window's scale became scale_pct (it was old_scale_pct)
     CGS_ACTION_SIZE,         // the user made the window size_w x size_h pixels large
+    CGS_ACTION_MOVE,         // the user moved the window: move_x, move_y
     CGS_ACTION_SCREENS       // the connection queue: the displays changed
 } cgs_action_kind;
 
@@ -113,6 +114,7 @@ typedef struct cgs_action {
     uint32_t scale_pct, old_scale_pct;
     int clamped;             // a new size above the maximum: log it
     uint32_t size_w, size_h; // CGS_ACTION_SIZE, within the window's maximum
+    int32_t move_x, move_y;  // CGS_ACTION_MOVE: the top left corner in points from the top left of the main display
     // CGS_ACTION_KEY: the key code, whether it is an autorepeat, and the characters of the event as UTF-16 (len 0: none
     // given, the event keeps the characters CoreGraphics derives from the key code: right for arrows and function keys).
     // unmod is the same for the characters without modifiers (len 0: derived). no_chars: the key could carry text and the host

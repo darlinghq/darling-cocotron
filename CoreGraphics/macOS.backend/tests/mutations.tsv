@@ -206,3 +206,5 @@ event-size-max-w	CGSMacOSEvent.c	(uint32_t) ev->x < win->max_w ? (uint32_t) ev->
 event-size-max-h	CGSMacOSEvent.c	(uint32_t) ev->y < win->max_h ? (uint32_t) ev->y : win->max_h	(uint32_t) ev->y
 event-size-zero	CGSMacOSEvent.c	 || ev->x < 1 || ev->y < 1	
 window-size-top	CGSWindowMacOS.m	_frame.origin.y = top - _frame.size.height;	_frame.origin.y = top;
+event-move-y	CGSMacOSEvent.c	out->move_y = ev->y;	out->move_y = ev->x;
+window-move-height	CGSWindowMacOS.m	_ev.main_max_y - action.move_y - _frame.size.height;	_ev.main_max_y - action.move_y;

@@ -112,6 +112,10 @@ int main(void) {
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_RESIZE, .x = 10, .y = 10, .code = 0}, &a);
     CHECK(a.kind == CGS_ACTION_LOG && w.scale_pct == 400); // a scale of 0 is not one
 
+    // MOVE: the new top left corner, global points.
+    cgs_event_decode(&w, &(dh_event){.type = DH_EV_MOVE, .x = -30, .y = 45}, &a);
+    CHECK(a.kind == CGS_ACTION_MOVE && a.move_x == -30 && a.move_y == 45);
+
     // The ones nothing needs are dropped; the first of a type is the one to log.
     cgs_event_decode(&w, &(dh_event){.type = DH_EV_PRESENT_DONE}, &a);
     CHECK(a.kind == CGS_ACTION_NONE);
