@@ -18,6 +18,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/DarlingWindowPresenter.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSEvent.h>
@@ -219,6 +220,9 @@ static NSEvent *eventWithContext(NSEvent *event, NSGraphicsContext *context) {
 // event made from nothing is where the pointer is, and the hardware state functions of the event source report
 // the modifier flags and the buttons that are held.
 + (NSPoint) mouseLocation {
+    id<DarlingWindowPresenter> presenter = DarlingGetWindowPresenter();
+    if (presenter != nil)
+        return [presenter mouseLocation];
     CGEventRef event = CGEventCreate(NULL);
     if (event == NULL)
         return NSZeroPoint;
@@ -232,10 +236,16 @@ static NSEvent *eventWithContext(NSEvent *event, NSGraphicsContext *context) {
 }
 
 + (NSEventModifierFlags) modifierFlags {
+    id<DarlingWindowPresenter> presenter = DarlingGetWindowPresenter();
+    if (presenter != nil)
+        return [presenter modifierFlags];
     return (NSEventModifierFlags) CGEventSourceFlagsState(kCGEventSourceStateCombinedSessionState);
 }
 
 + (NSUInteger) pressedMouseButtons {
+    id<DarlingWindowPresenter> presenter = DarlingGetWindowPresenter();
+    if (presenter != nil)
+        return [presenter pressedMouseButtons];
     NSUInteger buttons = 0;
     for (unsigned button = 0; button < 32; button++) {
         if (CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, (CGMouseButton) button))
