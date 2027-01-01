@@ -134,10 +134,12 @@ int main(void) {
         expect(statesAre("01") && keys(1) == 1 && [value(1, kCTFontDescriptorMatchingResult) count] == 0,
                "no descriptors: an empty result and no asset size");
 
-        NSDictionary *wrong = [NSDictionary dictionaryWithObjectsAndKeys: firstName, (NSString *) kCTFontNameAttribute,
-                @"DarlingNoSuchFamily", (NSString *) kCTFontFamilyNameAttribute, nil];
-        id wrongFamily = [(id) CTFontDescriptorCreateWithAttributes((CFDictionaryRef) wrong) autorelease];
-        run([NSArray arrayWithObject: wrongFamily], [NSSet setWithObject: (NSString *) kCTFontFamilyNameAttribute], -1);
+        NSDictionary *unknown = [NSDictionary dictionaryWithObjectsAndKeys: firstName, (NSString *) kCTFontNameAttribute,
+                @"DarlingNoSuchValue", @"DarlingNoSuchAttribute", nil];
+        id extra = [(id) CTFontDescriptorCreateWithAttributes((CFDictionaryRef) unknown) autorelease];
+        run([NSArray arrayWithObject: extra], nil, -1);
+        expect(statesAre("071"), "an attribute no font has, not mandatory: a match");
+        run([NSArray arrayWithObject: extra], [NSSet setWithObject: @"DarlingNoSuchAttribute"], -1);
         expect(statesAre("01") && [value(1, kCTFontDescriptorMatchingResult) count] == 0,
                "a mandatory attribute that no font has: no match");
 

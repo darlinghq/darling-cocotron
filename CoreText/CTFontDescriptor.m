@@ -682,12 +682,15 @@ bool CTFontDescriptorMatchFontDescriptorsWithProgressHandler(CFArrayRef descript
         return true;
     NSArray *asked = [(NSArray *) descriptors copy];
     NSSet *mandatory = [(NSSet *) mandatoryAttributes copy];
-    // The block retains what it captures.
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+    // A private serial queue for each call, as Apple's documentation describes. The block retains what it captures, and
+    // the queue lives until the block has run.
+    dispatch_queue_t queue = dispatch_queue_create("org.darlinghq.CoreText.font-matching", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(queue, ^{
         NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
         reportMatches(asked, mandatory, progressBlock);
         [pool drain];
     });
+    dispatch_release(queue);
     [asked release];
     [mandatory release];
     return true;
