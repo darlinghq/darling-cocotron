@@ -28,6 +28,11 @@
     NSData *_backdropPixels;
     size_t _backdropBytesPerRow;
     CGRect _backdropPixelsRect;
+    // The last -createBackdropImage, its pixels, and where they differ from those before.
+    CGImageRef _backdropImage;
+    CFDataRef _backdropImagePixels;
+    CGRect _backdropImageDamage;
+    BOOL _backdropImageIsPlain; // the parent's pixels alone
 }
 
 - initWithParentWindow: (X11Window *) parent frame: (CGRect) frame;
@@ -37,6 +42,9 @@
 // viewport that shows a fraction of it.
 - (CGFloat) backingScaleFactor;
 - (CGSize) drawablePixelSize;
+
+// The server lost what was presented in the window.
+- (void) windowSystemDidExpose;
 
 // The window that holds this one has a new height (see -[X11Window placeSubWindows]).
 - (void) parentHeightDidChange;

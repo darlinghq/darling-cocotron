@@ -29,6 +29,12 @@ CA_EXPORT NSString *const kCARendererClearsDestination;
         unsigned int _filterProgram;
         BOOL _filterUnavailable;
         BOOL _compositesOnly;
+        BOOL _backdropUploaded;
+        // The layers were laid out, displayed and compared for the next -render, see -_prepareFrameInRect:...
+        BOOL _prepared;
+        BOOL _comparedBackdrop; // the tree had a backdrop then
+        NSData *_backdropCaptures;
+        CGRect _partialRect;
         NSMutableArray *_shadowCache;
         NSUInteger _shadowCacheBytes;
         uint64_t _shadowCacheUse;

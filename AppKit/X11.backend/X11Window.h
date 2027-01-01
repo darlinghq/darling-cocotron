@@ -127,6 +127,12 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 // A copy of the window's drawn pixels in a rectangle of device pixels from the top-left
 // corner, or NULL if the window has no backing yet. Release it.
 - (O2ImageRef) createBackingImageInDeviceRect: (O2Rect) rect;
+// The pixels that image is made from, 32 bits each, and its size, without a copy: valid until the window is drawn to or
+// resized. NULL when there are none.
+- (const uint8_t *) backingPixelsInDeviceRect: (O2Rect) rect
+                                  bytesPerRow: (size_t *) bytesPerRow
+                                        width: (size_t *) width
+                                       height: (size_t *) height;
 
 - (Window) windowHandle;
 - (BOOL) isMapped;

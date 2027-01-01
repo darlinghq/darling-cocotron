@@ -8,6 +8,10 @@
 // have been redrawn.
 extern NSString *const CGSubWindowBackdropDidChangeNotification;
 
+// Posted, with the subwindow as the object, when the window system lost pixels that had been presented in it (it was
+// uncovered or shown again): the owner presents the whole frame again. Window systems that keep them do not post it.
+extern NSString *const CGSubWindowContentsWereLostNotification;
+
 @interface CGSubWindow : NSObject
 
 - (void *) nativeWindow;
@@ -33,7 +37,11 @@ extern NSString *const CGSubWindowBackdropDidChangeNotification;
 // shows its transparent areas through to what the parent window has drawn beneath
 // the subwindow, which the owner draws first. Returns a copy of those pixels as a
 // new image to release, or NULL when the backend blends on its own (or has none).
+// It is the same object as the last time while the pixels are the same.
 - (CGImageRef) createBackdropImage;
+// Where the last image differs from the one returned before it: pixels, origin at the top left; CGRectInfinite when
+// that is not known.
+- (CGRect) backdropImageDamage;
 
 // Nor can it blend with the child windows of the same parent beneath it, so a subwindow's backdrop also holds what
 // the subwindows below it show there. The owner reads back what it drew in this rectangle of its drawable (pixels,

@@ -230,6 +230,14 @@ static const char kCAMetalLayerInternalKey = 0;
 	return NO;
 }
 
+- (unsigned long)_drawnContentsState
+{
+	if ([self class] != [CAMetalLayerInternal class]) {
+		return [[self _metalInternal] _drawnContentsState];
+	}
+	return 0;
+}
+
 - (BOOL)_drawLayerContents:(CGRect)bounds opacity:(CGFloat)opacity
 {
 	return [self _drawLayerContents:bounds opacity:opacity flipped:NO];
@@ -2148,6 +2156,16 @@ static CFStringRef defaultColorspaceName(MTLPixelFormat pixelFormat)
 - (NSNumber*)_textureId
 {
 	return [NSNumber numberWithUnsignedInt: _tex];
+}
+
+// Each present that was taken, and what else -_drawLayerContents:opacity:flipped: goes by.
+- (unsigned long)_drawnContentsState
+{
+	[_drawableCondition lock];
+	unsigned long state = _takenPresentCount;
+	[_drawableCondition unlock];
+	state = state * 31 + _tex;
+	return state * 4 + (_texWritten ? 2 : 0) + ([self presentsThroughSwapchain] ? 1 : 0);
 }
 
 // -prepareRender copies the queued drawable into _tex, so drawing the layer is

@@ -30,6 +30,17 @@
     GLint _swapInterval;
     pthread_t _passThread; // atomic: the thread in a pass, NULL without one, see -_beginPassThatDraws:
     BOOL _passDraws, _drawnSinceSwap; // belong to the pass
+    // What of a frame differs from the one before, in the coordinates of the projection: CGRectNull for nothing and
+    // CGRectInfinite for all of it. That of the last frames swapped, the last one first, and of those drawn since.
+    CGRect _swappedDamage[3];
+    CGRect _damageSinceSwap;
+    int _wholeFrames; // so many of the next frames are drawn whole
+    unsigned _wholeFramesAsked, _wholeFramesSeen; // how often that was asked for, and until the last frame was drawn
+    // Of the last frame drawn: the size of the surface, that of the viewport, the projection
+    GLint _surfaceSize[2];
+    GLsizei _viewportSize[2];
+    CGRect _projectedRect;
+    CGRect _capturedRect; // see -_captureBackdropPixelsWithHeight:
 }
 
 @property(readonly) CGLContextObj glContext;
