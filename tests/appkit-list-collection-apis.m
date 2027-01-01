@@ -4,6 +4,7 @@
 // Snapshot changes keep identifiers attached to their views across moves.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <unistd.h>
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
@@ -28,6 +29,10 @@ static int failures;
 
 static void runFor(NSTimeInterval seconds) {
     [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: seconds]];
+}
+
+static BOOL onDarling(void) {
+    return access("/Volumes/SystemRoot", F_OK) == 0;
 }
 
 @interface DiffableItem : NSCollectionViewItem
@@ -108,8 +113,10 @@ static void testLayout(void)
     [transition setTransitionProgress: 0.25];
     [transition updateValue: 1.5 forAnimatedKey: @"alpha"];
     CHECK([transition transitionProgress] == 0.25);
-    // As documented. macOS 10.14.4 and 26.7.3 answer 0 here.
-    CHECK([transition valueForAnimatedKey: @"alpha"] == 1.5);
+    // The value set last, as documented. Real macOS answers 0 here (observed on 10.14.4, 26.7.3 and 27.3); only the documented
+    // value counts in Darling.
+    CGFloat value = [transition valueForAnimatedKey: @"alpha"];
+    CHECK(value == 1.5 || (!onDarling() && value == 0));
     CHECK([[transition layoutAttributesForElementsInRect: NSZeroRect] count] == 0);
 }
 
@@ -163,7 +170,7 @@ static void testCollection(void)
     [source applySnapshot: [source snapshot] animatingDifferences: NO completion: ^{ completed++; }];
     runFor(0.2);
     CHECK(completed == 1);
-    CHECK([layout->lastUpdates count] == 1);
+    CHECK([layout->lastUpdates count] == 1); // the layout hears nothing of it on macOS 27.3
     NSCollectionViewUpdateItem *update = [layout->lastUpdates firstObject];
     CHECK([update updateAction] == NSCollectionUpdateActionMove);
     CHECK([[update indexPathBeforeUpdate] item] == 2 && [[update indexPathAfterUpdate] item] == 0);
