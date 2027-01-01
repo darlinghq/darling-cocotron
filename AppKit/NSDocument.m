@@ -514,6 +514,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 }
 
 - (void) showWindows {
+    NS_EXTRA(NSDocument, self)->_closed = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers makeObjectsPerformSelector: @selector(showWindow:)
                                         withObject: self];
 }
@@ -544,6 +545,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 }
 
 - (void) addWindowController: (NSWindowController *) controller {
+    NS_EXTRA(NSDocument, self)->_closed = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers addObject: controller];
     if ([controller document] == nil)
         [controller setDocument: self];
@@ -668,7 +670,11 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     NSTimeInterval delay = [[NSDocumentController sharedDocumentController] autosavingDelay];
     // The change count must also be non-zero: an active editor keeps -hasUnautosavedChanges true after a save, which would
     // reschedule an autosave after every save.
-    BOOL wanted = delay > 0 && [self hasUnautosavedChanges] && NS_EXTRA(NSDocument, self)->_changeCount != 0;
+    // A closed document is not autosaved: an application that ends text editing
+    // while the windows close would otherwise write what was just discarded.
+    BOOL wanted = !NS_EXTRA(NSDocument, self)->_closed && delay > 0 &&
+                  [self hasUnautosavedChanges] &&
+                  NS_EXTRA(NSDocument, self)->_changeCount != 0;
 
     if (wanted && !NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = YES;
@@ -1353,6 +1359,8 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 }
 
 - (void) close {
+    // Before the windows close: nothing is scheduled from here on.
+    NS_EXTRA(NSDocument, self)->_closed = YES;
     if (NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
         [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];

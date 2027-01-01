@@ -65,6 +65,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         NSMutableArray *_activeEditors; // registered via NSEditorRegistration
         BOOL _draft;
         BOOL _autosaveScheduled;
+        BOOL _closed; // -close ran and nothing has shown the document since
         NSString *_displayName;
         BOOL _displayNameReset;
         NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
