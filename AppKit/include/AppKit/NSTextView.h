@@ -218,6 +218,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         NSTextFinder *_textFinder;
         NSAttributedString *_placeholderForEmptyText;
         NSString *_contentType;
+        id _inspectorBarView; // the bar this view drives, retained
     NS_EXTRA_IVARS_END_IN_SUPER(NSTextView)
 }
 
