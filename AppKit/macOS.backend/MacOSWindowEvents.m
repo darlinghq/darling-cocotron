@@ -78,13 +78,35 @@ static NSArray *DeferredModes(void) {
 
 - (void) focusReportDeferred {
     _focusReportPending = NO;
+    [self reportFocus];
+}
+
+// What AppKit is told of the host's focus, now: the window is made key when it is shown (FOCUS 1 and then orderOut: of the
+// program leaves it out), and stops being key when the host's focus goes.
+- (void) reportFocus {
     if (_invalidated || _delegate == nil || _keyFocus == _focusReported)
+        return;
+    if (_keyFocus && ![_delegate isVisible])
         return;
     _focusReported = _keyFocus;
     if (_keyFocus)
         [_delegate platformWindowActivated: self displayIfNeeded: YES];
     else
         [_delegate platformWindowDeactivated: self checkForAppDeactivation: NO];
+}
+
+// A key event of this window is being read while the report of a focus gain is still to come: the report goes first, so
+// that the keys that follow FOCUS 1 in one drain find the window key. A pending loss waits: the keys that came before it
+// are this window's. Returns whether the host's focus is with this window as AppKit knows it.
+- (BOOL) applyPendingFocusGain {
+    if (_focusReportPending && _keyFocus && !_focusReported)
+        [self reportFocus];
+    return _focusReported;
+}
+
+// The NSWindow the display gives key events to (MacOSDisplay -windowNumber:location:forKeyEvent:); none once it is gone.
+- (NSWindow *) keyEventWindow {
+    return _invalidated ? nil : _delegate;
 }
 
 // A new scale is acted on one pass after the drain, so that a burst of events makes one new backing.

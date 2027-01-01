@@ -60,4 +60,8 @@
 - (void) flushBufferRetained;
 // What the host says of the window, on the main thread.
 - (void) toplevelEvent: (const CGSToplevelEvent *) event;
+- (void) reportFocus;
+- (BOOL) applyPendingFocusGain;
+// The NSWindow, for the display.
+- (NSWindow *) keyEventWindow;
 @end

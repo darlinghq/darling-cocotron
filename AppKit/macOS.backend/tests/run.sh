@@ -2,7 +2,9 @@
 # Copyright (C) 2026 Darling Developers
 #
 # Licensed under the MIT license, the same as the rest of this project.
-# Host tests of the plain C part of the AppKit macOS backend. usage: run.sh [test_name ...]   (default: every test_*.c)
+# Host tests of the AppKit macOS backend: the plain C files, and sections of the Objective-C files that are cut out and
+# compiled against stand-ins (test_*.m: they need clang and the host's Foundation, and are skipped when this is not macOS).
+# usage: run.sh [test_name ...]   (default: every test_*.c and test_*.m)
 here=$(cd "$(dirname "$0")" && pwd)
 cg_tests=$here/../../../CoreGraphics/macOS.backend/tests # check.h and mutate.py are shared with the CoreGraphics half
 SRC=${SRC:-$here/..} # the sources under test
@@ -22,9 +24,12 @@ for t in $tests; do
     # A test of Objective-C source: test_X.m compiles the part of MacOSWindow.m between "#pragma mark - Order" and the
     # makeKey comment, as order.inc, against the stand-in classes the test defines (Foundation of the host only).
     if [ -f "$here/$t.m" ]; then
+        [ "$(uname)" = Darwin ] || { echo "skip $t (not macOS)"; continue; }
         awk '/^#pragma mark - Order/{on=1} /^\/\/ Interface v1 has no request/{on=0} on' "$SRC/MacOSWindow.m" > "$out/order.inc"
         [ -s "$out/order.inc" ] || { echo "ERROR (no Order section) $t"; status=1; continue; }
-        clang -fno-objc-arc -Wall -Werror -Wno-unused-parameter -Wno-objc-method-access -I"$SRC" -I"$out" -o "$out/$t" "$here/$t.m" "$SRC/MacOSGeometry.c" \
+        awk '/^\/\/ The host.s keyboard focus reaches/{on=1} /^\/\/ A new scale is acted on/{on=0} on' "$SRC/MacOSWindowEvents.m" > "$out/focus.inc"
+        awk '/^#pragma mark - Keys/{on=1} /^#pragma mark - Clipboard/{on=0} on' "$SRC/MacOSDisplay.m" > "$out/keys.inc"
+        clang ${SAN:+-fsanitize=$SAN} -fno-objc-arc -Wall -Werror -Wno-unused-parameter -Wno-objc-method-access -I"$SRC" -I"$out" -o "$out/$t" "$here/$t.m" "$SRC/MacOSGeometry.c" \
             -framework Foundation || { echo "ERROR (build) $t"; status=1; continue; }
         (ulimit -t 60 2>/dev/null; "$out/$t")
         rc=$?
