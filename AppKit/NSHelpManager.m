@@ -85,3 +85,12 @@ static BOOL _isContextHelpModeActive = NO;
 }
 
 @end
+
+@implementation NSBundle (NSBundleHelpExtension)
+
+// Bundles keep this help in a compiled form whose contents are not documented, so none is found.
+- (NSAttributedString *) contextHelpForKey: (NSString *) key {
+    return nil;
+}
+
+@end
