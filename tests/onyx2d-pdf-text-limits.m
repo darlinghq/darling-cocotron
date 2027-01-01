@@ -19,7 +19,7 @@ typedef enum {
     kO2PDFObjectTypeNull, kO2PDFObjectTypeBoolean, kO2PDFObjectTypeInteger, kO2PDFObjectTypeReal,
     kO2PDFObjectTypeName, kO2PDFObjectTypeString, O2PDFObjectTypeMark_array_open,
     O2PDFObjectTypeMark_array_close, O2PDFObjectTypeMark_dictionary_open,
-    O2PDFObjectTypeMark_dictionary_close, O2PDFObjectType_identifier, O2PDFObjectType_R
+    O2PDFObjectTypeMark_dictionary_close, O2PDFObjectType_identifier, O2PDFObjectType_R, kO2PDFObjectTypeStream
 } O2PDFObjectType;
 typedef enum { O2PDFIdentifier_R, O2PDFIdentifierOther } O2PDFIdentifier;
 typedef struct {
@@ -42,6 +42,7 @@ static NSRange NSMakeRange(NSUInteger location, NSUInteger length) { return (NSR
 @interface O2PDFObject : Root {
   @public
     O2PDFObjectType type;
+    O2PDFInteger integer;
 }
 + (id) make: (O2PDFObjectType) type;
 - (O2PDFObjectType) objectType;
@@ -65,6 +66,10 @@ static NSRange NSMakeRange(NSUInteger location, NSUInteger length) { return (NSR
 - (BOOL) checkForType: (O2PDFObjectType) wanted value: (void *) value {
     if (type == kO2PDFObjectTypeName)
         *(const char **) value = "A";
+    if (type == kO2PDFObjectTypeInteger && wanted == type)
+        *(O2PDFInteger *) value = integer;
+    if (type == kO2PDFObjectTypeStream && wanted == type)
+        *(id *) value = self;
     return type == wanted;
 }
 + (id) pdfObjectArrayMark { return [self make: O2PDFObjectTypeMark_array_open]; }
@@ -73,7 +78,11 @@ static NSRange NSMakeRange(NSUInteger location, NSUInteger length) { return (NSR
 + (id) pdfObjectDictionaryMarkEnd { return [self make: O2PDFObjectTypeMark_dictionary_close]; }
 + (id) pdfObjectWithNull { return [self make: kO2PDFObjectTypeNull]; }
 + (id) pdfObjectWithMissingObject { return [self make: kO2PDFObjectTypeNull]; }
-+ (id) pdfObjectWithInteger: (O2PDFInteger) value { return [self make: kO2PDFObjectTypeInteger]; }
++ (id) pdfObjectWithInteger: (O2PDFInteger) value {
+    O2PDFObject *object = [self make: kO2PDFObjectTypeInteger];
+    object->integer = value;
+    return object;
+}
 + (id) pdfObjectWithReal: (O2PDFReal) value { return [self make: kO2PDFObjectTypeReal]; }
 + (id) pdfObjectWithEncodedBytes: (const char *) bytes length: (unsigned) length {
     return [self make: kO2PDFObjectTypeName];
@@ -164,7 +173,8 @@ static id identifierObject(const char *name, unsigned length) {
     O2PDFxref *_limitOwner;
     O2PDFInteger _stringBytesLeft, _scanBytesLeft, _encryptObjectNumber;
     int _depth;
-    NSMapTable *_entryToObject;
+    BOOL _readingObjectStream;
+    NSMapTable *_entryToObject, *_objectStreams, *_objectStreamOffsets, *_countedStreams;
     id _data, _security;
 }
 - (void) shareLimitsOf: (O2PDFxref *) newest;
@@ -172,6 +182,7 @@ static id identifierObject(const char *name, unsigned length) {
 - (BOOL) takeScannedBytes: (O2PDFInteger) count;
 - (id) entryWithNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation;
 - (id) objectNumber: (O2PDFInteger) number inObjectStream: (O2PDFInteger) stream;
+- (void) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
 - (O2PDFObject *) objectAtNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation;
 @end
 @interface NSObject : Root
@@ -179,10 +190,50 @@ static id identifierObject(const char *name, unsigned length) {
 @end
 @implementation NSObject @end
 
+@interface NSData : Root {
+  @public
+    const char *text;
+}
++ (id) data;
+- (const void *) bytes;
+- (NSUInteger) length;
+@end
+@implementation NSData
++ (id) data { return [self alloc]; }
+- (const void *) bytes { return text; }
+- (NSUInteger) length { return text != NULL ? strlen(text) : 0; }
+@end
+// A stream: the contents of a page, or an object stream.
+@interface O2PDFStream : O2PDFObject {
+  @public
+    O2PDFxref *document;
+    NSData *contents;
+    O2PDFInteger count, first;
+}
+- (O2PDFxref *) xref;
+- (NSData *) data;
+- (id) dictionary;
+- (BOOL) getIntegerForKey: (const char *) key value: (O2PDFInteger *) value;
+@end
+@implementation O2PDFStream
+- (O2PDFxref *) xref { return document; }
+- (NSData *) data { return contents; }
+- (id) dictionary { return self; }
+- (BOOL) getIntegerForKey: (const char *) key value: (O2PDFInteger *) value {
+    *value = key[0] == 'N' ? count : first;
+    return YES;
+}
+@end
+static O2PDFStream *objectStream;
+
 // Reading an object asks for the next one.
 static int depth, deepest;
 static int O2PDFParseIndirectObject(id data, O2PDFInteger position, O2PDFObject **object, O2PDFInteger number,
                                     O2PDFInteger generation, O2PDFxref *xref) {
+    if (number == 5000) {
+        *object = objectStream;
+        return 1;
+    }
     if (++depth > deepest)
         deepest = depth;
     if (number < 1000)
@@ -194,40 +245,21 @@ static int O2PDFParseIndirectObject(id data, O2PDFInteger position, O2PDFObject 
 
 #include "depth.inc"
 
+BOOL O2PDFScanInteger(const char *bytes, unsigned length, O2PDFInteger position, O2PDFInteger *lastPosition,
+                      O2PDFInteger *value);
+BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position, O2PDFInteger *lastPosition,
+                      O2PDFObject **objectp, O2PDFxref *xref);
+
 @implementation O2PDFxref
 - (id) entryWithNumber: (O2PDFInteger) number generation: (O2PDFInteger) generation {
     return [O2PDFxrefEntry alloc];
 }
-- (id) objectNumber: (O2PDFInteger) number inObjectStream: (O2PDFInteger) stream { return nil; }
 #include "xref.inc"
 @end
 
 #include "scan.inc"
 
 // The reader of page contents.
-@interface NSData : Root {
-  @public
-    const char *text;
-}
-- (const void *) bytes;
-- (NSUInteger) length;
-@end
-@implementation NSData
-- (const void *) bytes { return text; }
-- (NSUInteger) length { return strlen(text); }
-@end
-@interface O2PDFStream : Root {
-  @public
-    O2PDFxref *document;
-    NSData *contents;
-}
-- (O2PDFxref *) xref;
-- (NSData *) data;
-@end
-@implementation O2PDFStream
-- (O2PDFxref *) xref { return document; }
-- (NSData *) data { return contents; }
-@end
 @interface NSAutoreleasePool : Root
 - (id) init;
 - (void) drain;
@@ -268,6 +300,9 @@ static O2PDFxref *document(long text, long scanned) {
     xref->_stringBytesLeft = text;
     xref->_scanBytesLeft = scanned;
     xref->_entryToObject = O2PDFCreateIntegerMapTable(0);
+    xref->_objectStreams = O2PDFCreateIntegerMapTable(0);
+    xref->_objectStreamOffsets = O2PDFCreateIntegerMapTable(0);
+    xref->_countedStreams = O2PDFCreateIntegerMapTable(0);
     return xref;
 }
 
@@ -275,6 +310,40 @@ static BOOL scan(const char *text, O2PDFxref *xref, BOOL tokensOnly) {
     O2PDFInteger end;
     id object = nil;
     return O2PDFScanObjectIn(text, strlen(text), 0, &end, &object, xref, tokensOnly) && object != nil;
+}
+
+#define HELD 1000
+#define OBJECT "(abcdefghijklmnopqrstuvwxyz)"
+
+// An object stream of HELD strings, much longer decoded than the limit it starts under.
+static long streamLength, headerLength;
+static void makeObjectStream(void) {
+    static char text[64 * HELD];
+    long used = 0;
+    for (int i = 0; i < HELD; i++)
+        used += sprintf(text + used, "%d %d ", i + 1, i * (int) strlen(OBJECT " "));
+    headerLength = used - 1;
+    objectStream = [O2PDFStream make: kO2PDFObjectTypeStream];
+    objectStream->count = HELD;
+    objectStream->first = used;
+    for (int i = 0; i < HELD; i++)
+        used += sprintf(text + used, OBJECT " ");
+    streamLength = used;
+    objectStream->contents = [NSData data];
+    objectStream->contents->text = text;
+}
+
+// The number of objects read, when the stream is decoded anew.
+static int readAll(O2PDFxref *xref) {
+    int read = 0;
+    xref->_objectStreams = O2PDFCreateIntegerMapTable(0);
+    xref->_objectStreamOffsets = O2PDFCreateIntegerMapTable(0);
+    xref->_entryToObject = O2PDFCreateIntegerMapTable(0);
+    for (int i = 0; i < HELD; i++) {
+        O2PDFObject *object = [xref objectNumber: i + 1 inObjectStream: 5000];
+        read += object != nil && object->type == kO2PDFObjectTypeString;
+    }
+    return read;
 }
 
 static BOOL parse(const char *text, O2PDFxref *xref) {
@@ -335,6 +404,54 @@ int main(void) {
     check("work limit 4", !parse("12 ", xref) && xref->_scanBytesLeft < 0, xref->_scanBytesLeft, -1);
 
     check("work limit 5", !parse("123456 ", document(100, 3)), 0, 0);
+
+    // Arrays and dictionaries inside one another.
+    static char nested[8192];
+    for (int levels = 500; levels <= 501; levels++) {
+        int used = 0;
+        for (int i = 0; i < levels; i++)
+            used += sprintf(nested + used, i % 2 == 0 ? "[" : "<</A ");
+        used += sprintf(nested + used, " 1 ");
+        for (int i = levels - 1; i >= 0; i--)
+            used += sprintf(nested + used, i % 2 == 0 ? "]" : ">>");
+        check("nesting", parse(nested, document(1000, 100000)) == (levels == 500), levels, 500);
+    }
+    int used = sprintf(nested, "[");
+    for (int i = 0; i < 600; i++)
+        used += sprintf(nested + used, "[] <<>> ");
+    sprintf(nested + used, "]");
+    check("ordinary nesting", parse(nested, document(1000, 100000)), 600, 600);
+
+    makeObjectStream();
+    O2PDFxref *compressed = document(1000000, 1000);
+    int read = readAll(compressed);
+    check("stream objects read", read == HELD, read, HELD);
+    // Decoding the same stream again does not raise the limit again.
+    long left = 1000 + 4 * streamLength, expected = 0;
+    for (int pass = 0; pass < 10; pass++) {
+        left -= headerLength;
+        for (int i = 0; i < HELD && left >= 0; i++) {
+            left -= strlen(OBJECT);
+            expected += left >= 0;
+        }
+    }
+    for (int pass = 1; pass < 10; pass++)
+        read += readAll(compressed);
+    check("work limit 8", read == expected && expected < 5 * HELD, read, expected);
+
+    // A stream decoded longer than before counts what is new.
+    O2PDFxref *last = document(0, 0), *early = document(0, 0);
+    [early shareLimitsOf: last];
+    [early allowScanOf: 10 ofObjectStream: 7];
+    [last allowScanOf: 10 ofObjectStream: 7];
+    [early allowScanOf: 25 ofObjectStream: 7];
+    [last allowScanOf: 5 ofObjectStream: 7];
+    check("allowed 1", last->_scanBytesLeft == 100 && early->_scanBytesLeft == 0, last->_scanBytesLeft, 100);
+    [last allowScanOf: NSIntegerMax ofObjectStream: 8];
+    check("allowed 2", last->_scanBytesLeft == NSIntegerMax, 0, 0);
+    last->_scanBytesLeft = -1;
+    [last allowScanOf: 10 ofObjectStream: 9];
+    check("allowed 3", last->_scanBytesLeft == -1, last->_scanBytesLeft, -1);
 
     // Page contents, as often as the page is drawn.
     O2PDFStream *stream = [O2PDFStream alloc];
