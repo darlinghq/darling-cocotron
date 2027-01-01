@@ -674,7 +674,9 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
                 removeObserver: self
                           name: NSUndoManagerWillCloseUndoGroupNotification
                         object: NS_EXTRA(NSDocument, self)->_undoManager];
-        [NS_EXTRA(NSDocument, self)->_undoManager release];
+        // Not released at once: an action of that manager may be what replaces it, and the
+        // manager is still in its -undo then.
+        [NS_EXTRA(NSDocument, self)->_undoManager autorelease];
     }
 
     NS_EXTRA(NSDocument, self)->_undoManager = undoManager;
