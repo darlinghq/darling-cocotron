@@ -124,8 +124,6 @@ int main(void) {
                                                           defer: NO];
         [mailW setReleasedWhenClosed: NO];
         [mailW setContentViewController: outer];
-        // the window takes the size of the controller's view, which has none here
-        [mailW setContentSize: NSMakeSize(1276, 630)];
         [mailW layoutIfNeeded];
 
         // Before the application sizes the window, the container may still have no size.
