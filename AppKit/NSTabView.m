@@ -408,6 +408,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     font = [font retain];
     [_font release];
     _font = font;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setTabViewType: (NSTabViewType) type {

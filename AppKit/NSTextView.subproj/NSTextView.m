@@ -910,6 +910,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (void) setSelectedTextAttributes: (NSDictionary *) attributes {
     [NS_EXTRA(NSTextView, self)->_selectedTextAttributes autorelease];
     NS_EXTRA(NSTextView, self)->_selectedTextAttributes = [attributes retain];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setLinkTextAttributes: (NSDictionary *) attributes {

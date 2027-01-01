@@ -255,6 +255,7 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
 
 - (void) setBordered: (BOOL) flag {
     _isBordered = flag;
+    [self setNeedsDisplay: YES];
 }
 
 - (BOOL) supportsAlpha {

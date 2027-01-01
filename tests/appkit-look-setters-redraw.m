@@ -66,6 +66,12 @@ int main(void) {
         [field setStringValue: @"one two three four five six seven eight"];
         NSButton *button = [[NSButton alloc] initWithFrame: frame];
 
+        NSBox *box = [[NSBox alloc] initWithFrame: frame];
+        [box setTitle: @"Box"];
+        NSTabView *tabs = [[NSTabView alloc] initWithFrame: frame];
+        NSColorWell *well = [[NSColorWell alloc] initWithFrame: frame];
+        NSTextView *selecting = [[NSTextView alloc] initWithFrame: frame];
+
         Case cases[] = {
             {"NSTextView setBackgroundColor:", text, nil, ^{ [text setBackgroundColor: red]; }, YES},
             {"NSTextView setDrawsBackground:", plainText, nil, ^{ [plainText setDrawsBackground: YES]; }, YES},
@@ -86,6 +92,12 @@ int main(void) {
             {"NSTextField setLineBreakMode:", field, nil,
              ^{ [field setLineBreakMode: NSLineBreakByTruncatingTail]; }, NO},
             {"NSButton setImageScaling:", button, nil, ^{ [button setImageScaling: NSImageScaleNone]; }, NO},
+            {"NSBox setTitleFont:", box, nil, ^{ [box setTitleFont: [NSFont systemFontOfSize: 18]]; }, NO},
+            {"NSTabView setFont:", tabs, nil, ^{ [tabs setFont: [NSFont systemFontOfSize: 18]]; }, NO},
+            {"NSColorWell setBordered:", well, nil, ^{ [well setBordered: NO]; }, NO},
+            {"NSTextView setSelectedTextAttributes:", selecting, nil,
+             ^{ [selecting setSelectedTextAttributes:
+                        [NSDictionary dictionaryWithObject: red forKey: NSBackgroundColorAttributeName]]; }, NO},
         };
 
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
