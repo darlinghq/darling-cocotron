@@ -24,16 +24,21 @@ int mab_style_ok(uint64_t style_mask) {
     return (style_mask & MAB_STYLE_FRAME_BITS) == 0 || (style_mask & MAB_STYLE_TITLED) != 0;
 }
 
+int mab_is_popup(long level, uint64_t style_mask) {
+    return level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;
+}
+
 mab_prop_problem mab_props_problem(const mab_props *props) {
-    if (props->level != 0)
+    int popup = mab_is_popup(props->level, props->style_mask);
+    if (props->level != 0 && !popup)
         return MAB_PROP_LEVEL;
     if (!mab_style_ok(props->style_mask))
         return MAB_PROP_STYLE;
-    if (!props->opaque)
+    if (!props->opaque && !popup)
         return MAB_PROP_OPAQUE;
     if (props->alpha != 1.0)
         return MAB_PROP_ALPHA;
-    if (props->has_shadow && (props->style_mask & MAB_STYLE_TITLED) == 0) // the host gives a titled window its shadow
+    if (props->has_shadow && !popup && (props->style_mask & MAB_STYLE_TITLED) == 0) // the host gives a titled window its shadow
         return MAB_PROP_SHADOW;
     if (props->ignores_mouse)
         return MAB_PROP_IGNORES_MOUSE;

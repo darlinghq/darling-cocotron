@@ -19,7 +19,8 @@
  SOFTWARE. */
 
 // Plain C. plans/gui-backend-contract.md section 9 ("CGWindow -setLevel:, ..."): the host windows are borderless, opaque,
-// without shadow, at the normal level, and they take the mouse.
+// without shadow, at the normal level, and they take the mouse. A borderless window above the normal level (a menu) is a
+// pop-up of the host: above the other windows, never with the keyboard focus, with a shadow, translucent if it asks for it.
 
 #ifndef MACOSPROPS_H
 #define MACOSPROPS_H
@@ -53,6 +54,8 @@ typedef enum {
 
 // Whether a style mask is one the host can show: titled (the host draws the title bar) or borderless, whatever else is set (AppKit's private window bit among it).
 int mab_style_ok(uint64_t style_mask);
+// Whether a window of this level and style is shown as a pop-up.
+int mab_is_popup(long level, uint64_t style_mask);
 // The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
 mab_prop_problem mab_props_problem(const mab_props *props);
 

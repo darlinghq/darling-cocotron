@@ -84,7 +84,7 @@ static uint32_t hostStyle(unsigned int mask) {
     CGSConnectionMacOS *connection = [self macConnection];
     // CREATE takes x = y = 0; the position is set by FRAME.
     dh_window_desc create = {0, 0, width, height, maxW, maxH, _hostStyle, _scalePct, PIXEL_ORDER,
-                             DH_ALPHA_OPAQUE_X};
+                             _hostAlpha};
     int32_t status;
     cgs_hwin *hwin = cgs_hwin_create(connection->_host, &create, &status);
     if (hwin == NULL) {
@@ -116,7 +116,8 @@ static uint32_t hostStyle(unsigned int mask) {
         return nil;
     }
     _frame = attributes->frame;
-    _hostStyle = hostStyle(attributes->frameStyle);
+    _hostStyle = attributes->unmanaged ? DH_STYLE_BORDERLESS | DH_STYLE_POPUP : hostStyle(attributes->frameStyle);
+    _hostAlpha = attributes->translucent ? DH_ALPHA_PREMUL : DH_ALPHA_OPAQUE_X;
     _scalePct = _presentScalePct = scale;
     cgs_rect points = {_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
     dh_window_desc desc;

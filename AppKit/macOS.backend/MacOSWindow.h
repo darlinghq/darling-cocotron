@@ -32,6 +32,8 @@
     CGSWindow *_cgsWindow; // the host's window; its id is this window's number
     MacOSDisplay *_display;
     NSUInteger _styleMask;
+    BOOL _popup;       // above the others and never with the focus (a menu)
+    BOOL _translucent; // its pixels have alpha
     CGRect _frame; // Cocoa global points
     NSMutableDictionary *_deviceDictionary;
     BOOL _invalidated, _scaleUpdatePending, _frameReportPending, _loggedBackingSize, _loggedFrameLoss;

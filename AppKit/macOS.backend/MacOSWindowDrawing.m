@@ -160,7 +160,7 @@
                                              height: height
                                         bytesPerRow: stride
                                              damage: damage
-                                             opaque: YES
+                                             opaque: !_translucent
                                               owner: context];
     BOOL again = NO;
     @synchronized(self) {

@@ -1,11 +1,11 @@
 # name	file	search	replace (one line each; \n is a line break)
-props-level	MacOSProps.c	props->level != 0	props->level > 0
+props-level	MacOSProps.c	props->level != 0 && !popup	props->level > 0 && !popup
 props-style-resizable	MacOSProps.h	0x0Fu	0x07u
 props-style-titled	MacOSProps.c	(style_mask & MAB_STYLE_TITLED) != 0	0
 props-style-any	MacOSProps.c	(style_mask & MAB_STYLE_TITLED) != 0	1
 props-style-closable	MacOSProps.h	0x0Fu	0x0Du
 props-style-mini	MacOSProps.h	0x0Fu	0x0Bu
-props-opaque	MacOSProps.c	if (!props->opaque)	if (props->opaque > 1)
+props-opaque	MacOSProps.c	if (!props->opaque &&	if (props->opaque > 1 &&
 props-alpha	MacOSProps.c	props->alpha != 1.0	props->alpha < 1.0
 props-shadow	MacOSProps.c	if (props->has_shadow &&	if (props->has_shadow > 1 &&
 props-shadow-titled	MacOSProps.c	 && (props->style_mask & MAB_STYLE_TITLED) == 0	
@@ -132,3 +132,7 @@ focus-settled-key	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWi
 focus-activated-third	MacOSDisplay.m	    if (key == window || key == before) {	    if ((key == window || key == before) || 1) {
 focus-registered	MacOSDisplay.m	platform == nil || CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, CFArrayGetCount(_windows)), platform) < 0	platform == nil
 focus-before-registered	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWindowOf: before];	    _hostKeyWindow = (MacOSWindow *) [before _platformWindow];
+popup-level	MacOSProps.c	return level > 0 &&	return level >= 0 &&
+popup-style	MacOSProps.c	return level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return level > 0;
+popup-opaque	MacOSProps.c	!props->opaque && !popup	!props->opaque
+popup-shadow	MacOSProps.c	props->has_shadow && !popup	props->has_shadow

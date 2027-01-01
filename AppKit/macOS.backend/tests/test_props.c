@@ -18,8 +18,19 @@ int main(void) {
     CHECK(mab_props_problem(&ok) == MAB_PROP_OK);
 
     mab_props p = ok;
-    p.level = 3; // NSFloatingWindowLevel
+    p.level = 3; // NSFloatingWindowLevel, borderless: a pop-up, which may be translucent and has the host's shadow
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    p.opaque = 0;
+    p.has_shadow = 1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    p.alpha = 0.5;
+    CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
+    p = ok;
+    p.level = 3;
+    p.style_mask = 0x01; // a titled window above the others is not supported
     CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
+    CHECK(mab_is_popup(1, 0) && mab_is_popup(101, 0x8000000));
+    CHECK(!mab_is_popup(0, 0) && !mab_is_popup(-1, 0) && !mab_is_popup(3, 0x01));
     p = ok;
     p.level = -1;
     CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
