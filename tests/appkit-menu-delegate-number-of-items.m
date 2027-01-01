@@ -40,6 +40,28 @@ static void expect(BOOL condition, const char *what) {
 }
 @end
 
+static BOOL leaverGone, updatedAfterGone;
+
+// Gives up its only reference when it is asked for the number of items.
+@interface Leaver : Filler
+@end
+@implementation Leaver
+- (NSInteger) numberOfItemsInMenu: (NSMenu *) menu {
+    [self release];
+    return 2;
+}
+- (BOOL) menu: (NSMenu *) menu updateItem: (NSMenuItem *) item atIndex: (NSInteger) index shouldCancel: (BOOL) cancel {
+    if (leaverGone)
+        updatedAfterGone = YES;
+    [item setTitle: @"Kept"];
+    return YES;
+}
+- (void) dealloc {
+    leaverGone = YES;
+    [super dealloc];
+}
+@end
+
 static NSString *titles(NSMenu *menu) {
     return [[[menu itemArray] valueForKey: @"title"] componentsJoinedByString: @","];
 }
@@ -78,6 +100,13 @@ int main(void) {
         filler->stopAfter = 1;
         popUp(menu, window, filler, 3);
         expect([menu numberOfItems] == 3 && filler->updates == 1, "NO ends the updates, the items stay");
+
+        // Last: a delegate that is gone too early can crash what follows.
+        Leaver *leaver = [[Leaver alloc] init];
+        [menu setDelegate: leaver];
+        [menu popUpMenuPositioningItem: nil atLocation: NSMakePoint(40, 150) inView: [window contentView]];
+        expect(!updatedAfterGone && [titles(menu) isEqualToString: @"Kept,Kept"],
+               "a delegate released in the callback lasts until the items are filled");
 
         [menu setDelegate: nil];
         [menu release];

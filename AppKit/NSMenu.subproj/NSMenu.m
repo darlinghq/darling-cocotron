@@ -935,6 +935,9 @@ BOOL itemIsEnabled(NSMenuItem *item) {
 
 // The delegate's other way to fill a menu: it names the number of items, then fills each one.
 static void askDelegateForItems(NSMenu *menu, id delegate) {
+    // A callback may release the delegate, which the menu does not retain.
+    [[delegate retain] autorelease];
+
     NSInteger count = [delegate numberOfItemsInMenu: menu];
 
     // Apple documents a negative count as "leave the items"; taking zero as "no items" is a guess.
