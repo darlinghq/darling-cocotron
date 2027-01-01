@@ -1,0 +1,110 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit
+//
+// A selection binding of the pop-up button's cell applies its value without the button's own binding of the same key
+// writing it back: not when the cell is bound, and not when the model changes. macOS does the same for each of the four
+// keys, with the two bindings on one model or on two, and announces nothing for the button's key. Not documented.
+// Evidence: black-box observation on macOS 26 (x86_64, hosted runs 53094980214 and 53095300681).
+#import <AppKit/AppKit.h>
+#include <stdio.h>
+
+static int failures;
+#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s (%s)\n", __LINE__, #c, [what UTF8String]); failures++; } } while (0)
+#define CHECK_WRITES(model, n) do { if ((model)->writes != (n)) { printf("FAIL line %d: %s->writes == %d, not %d (%s)\n", \
+    __LINE__, #model, (model)->writes, (n), [what UTF8String]); failures++; } } while (0)
+
+@interface Model : NSObject {
+    NSArray *_things;
+    id _chosen;
+    @public
+    int writes;
+}
+@property(retain) NSArray *things;
+@property(retain) id chosen;
+@end
+@implementation Model
+@synthesize things = _things, chosen = _chosen;
+- (void) setChosen: (id) chosen {
+    writes++;
+    [chosen retain];
+    [_chosen release];
+    _chosen = chosen;
+}
+@end
+
+static Model *makeModel(id chosen) {
+    Model *model = [[Model new] autorelease];
+
+    model.things = [NSArray arrayWithObjects: @"Alpha", @"Beta", @"Gamma", nil];
+    model.chosen = chosen;
+    model->writes = 0;
+    return model;
+}
+
+static NSPopUpButton *makeButton(void) {
+    return [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 200, 22) pullsDown: NO] autorelease];
+}
+
+static void bindTo(id holder, NSString *binding, Model *model) {
+    [holder bind: NSContentBinding toObject: model withKeyPath: @"things" options: nil];
+    [holder bind: binding toObject: model withKeyPath: @"chosen" options: nil];
+}
+
+static void testBinding(NSString *binding, id first, id second, id third) {
+    NSString *what = binding;
+    NSPopUpButton *button = makeButton();
+    Model *model = makeModel(second), *other;
+
+    // both on one model
+    bindTo(button, binding, model);
+    bindTo([button cell], binding, model);
+    CHECK([button indexOfSelectedItem] == 1);
+    CHECK_WRITES(model, 0);
+
+    // code changes the model: the only write is its own
+    model->writes = 0;
+    model.chosen = third;
+    CHECK([button indexOfSelectedItem] == 2);
+    CHECK_WRITES(model, 1);
+
+    // the button's binding still writes a selection
+    model->writes = 0;
+    [button selectItemAtIndex: 0];
+    CHECK([model.chosen isEqual: first]);
+    CHECK_WRITES(model, 1);
+
+    // two models: the cell's value does not reach the button's
+    button = makeButton();
+    model = makeModel(first);
+    other = makeModel(second);
+    bindTo(button, binding, model);
+    bindTo([button cell], binding, other);
+    CHECK([button indexOfSelectedItem] == 1);
+    CHECK([model.chosen isEqual: first]);
+    CHECK_WRITES(model, 0);
+    model->writes = 0;
+    other.chosen = third;
+    CHECK([button indexOfSelectedItem] == 2);
+    CHECK([model.chosen isEqual: first]);
+    CHECK_WRITES(model, 0);
+}
+
+static NSNumber *num(NSInteger value) {
+    return [NSNumber numberWithInteger: value];
+}
+
+int main(void) {
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    [NSApplication sharedApplication];
+    testBinding(NSSelectedIndexBinding, num(0), num(1), num(2));
+    testBinding(NSSelectedTagBinding, num(0), num(1), num(2));
+    testBinding(NSSelectedObjectBinding, @"Alpha", @"Beta", @"Gamma");
+    testBinding(NSSelectedValueBinding, @"Alpha", @"Beta", @"Gamma");
+    if (failures == 0)
+        printf("PASS appkit-popup-cell-binding-no-echo\n");
+    else
+        printf("%d failures\n", failures);
+    [pool release];
+    return failures != 0;
+}
