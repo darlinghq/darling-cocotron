@@ -4880,15 +4880,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // This should get migrated down into event queue.
     [[self _platformWindow] captureEvents];
 
-    NSEvent *event;
-    do {
-        event = [NSApp nextEventMatchingMask: mask
-                                   untilDate: untilDate
-                                      inMode: mode
-                                     dequeue: dequeue];
-    } while (event != nil && !(mask & NSEventMaskFromType([event type])));
-
-    return event;
+    return [NSApp nextEventMatchingMask: mask
+                              untilDate: untilDate
+                                 inMode: mode
+                                dequeue: dequeue];
 }
 
 - (void) discardEventsMatchingMask: (NSUInteger) mask
