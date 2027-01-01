@@ -47,7 +47,8 @@
 // with atomic operations). Without the file, a process counts on its own.
 // The same file holds the other state the processes of the container share, as further 32-bit words: word 0 is the
 // window id counter, word 1 the cursor scale (the bits of a float, 0 while it was never set). The window list follows on
-// the second page; the descriptor stays open for its locks, which closing it would drop.
+// the second page; the descriptor stays open for its locks, which closing it would drop. The numbers in the file are
+// little endian.
 static atomic_uint* g_sharedState;
 static int g_sharedStateDescriptor = -1;
 
@@ -106,10 +107,12 @@ CGSSharedWindowList* _CGSSharedWindowList(int* outDescriptor)
 
 	// 1 ... INT32_MAX; a window id stays positive when it is read as a signed number, and never repeats while the
 	// counter is not exhausted.
-	uint32_t last = atomic_load(shared), next;
+	uint32_t stored = atomic_load(shared), next;
 	do
+	{
+		uint32_t last = CFSwapInt32LittleToHost(stored);
 		next = last >= INT32_MAX || last == 0 ? 1 : last + 1;
-	while (!atomic_compare_exchange_strong(shared, &last, next));
+	} while (!atomic_compare_exchange_strong(shared, &stored, CFSwapInt32HostToLittle(next)));
 	return next;
 }
 

@@ -157,6 +157,10 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
 }
 
 - (NSColor *) colorWithName: (NSString *) colorName {
+    return [[self class] systemColorWithName: colorName];
+}
+
++ (NSColor *) systemColorWithName: (NSString *) colorName {
     // The disabled text colour and the menu highlight are the values macOS 10.14 returns in the light
     // appearance, converted to sRGB. There is no public menu background or menu text colour to read back; the
     // menu text takes the label colour's value. The menu background and the menu bar colour are the sRGB values
@@ -170,7 +174,10 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 246.0f / 255 green: 246.0f / 255 blue: 246.0f / 255 alpha: 1.0f],
                                 [NSColor colorWithSRGBRed: 55.0f / 255 green: 55.0f / 255 blue: 55.0f / 255 alpha: 1.0f]);
     if ([colorName isEqual: @"mainMenuBarColor"])
-        return [NSColor colorWithSRGBRed: 251.0f / 255 green: 252.0f / 255 blue: 251.0f / 255 alpha: 1.0f];
+        // QUIRK: the dark menu bar is the sRGB grey 34 on all its rows, without a line at its edge. Evidence: screen images
+        // on macOS 10.14.4 in dark mode (tier 2, black-box). Test: appkit-menu-bar-dark.m
+        return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 251.0f / 255 green: 252.0f / 255 blue: 251.0f / 255 alpha: 1.0f],
+                                [NSColor colorWithSRGBRed: 34.0f / 255 green: 34.0f / 255 blue: 34.0f / 255 alpha: 1.0f]);
     if ([colorName isEqual: @"controlShadowColor"])
         return [NSColor darkGrayColor];
     if ([colorName isEqual: @"controlLightHighlightColor"])
@@ -195,11 +202,6 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return [NSColor colorWithGenericGamma22White: 0.0f alpha: 1.0f];
     if ([colorName isEqual: @"alternateSelectedControlTextColor"])
         return [NSColor colorWithGenericGamma22White: 1.0f alpha: 1.0f];
-    if ([colorName isEqual: @"alternateSelectedControlColor"])
-        return [NSColor colorWithSRGBRed: 0.0f
-                                   green: 0.388235f
-                                    blue: 0.882353f
-                                    alpha: 1.0f];
     if ([colorName isEqual: @"controlDarkShadowColor"])
         return [NSColor colorWithCalibratedRed: 0.0f
                                          green: 0.0f
@@ -219,11 +221,6 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return [NSColor colorWithSRGBRed: 0.666667f
                                    green: 0.666667f
                                     blue: 0.666667f
-                                    alpha: 1.0f];
-    if ([colorName isEqual: @"secondarySelectedControlColor"])
-        return [NSColor colorWithSRGBRed: 0.862745f
-                                   green: 0.862745f
-                                    blue: 0.862745f
                                     alpha: 1.0f];
     if ([colorName isEqual: @"selectedKnobColor"])
         return [NSColor colorWithSRGBRed: 0.40f
@@ -443,8 +440,12 @@ static int compareFontPatterns(const void *a, const void *b) {
     return ret;
 }
 
-- (CGFloat) scrollerWidth {
++ (CGFloat) systemScrollerWidth {
     return 15.0;
+}
+
+- (CGFloat) scrollerWidth {
+    return [[self class] systemScrollerWidth];
 }
 
 - (CGFloat) doubleClickInterval {

@@ -3,10 +3,11 @@
 //
 // A press on a transparent part of a window goes to what is below the window, if the window is not opaque and was never sent
 // -setIgnoresMouseEvents:, and +[NSWindow windowNumberAtPoint:belowWindowWithWindowNumber:] names the window that gets it.
-// This covers the QUIRK in CoreGraphics/CGSDrawnMask.h. What is visible has to take the press at any time, also before the
-// first frame and after a new size.
+// This covers the QUIRK in CoreGraphics/CGSDrawnMask.h. The window draws by itself or with layers. What is visible has to
+// take the press at any time: before the first frame is read, after an animation, a new size, and while it moves.
 // The pointer is moved by appkit-window-transparent-part-mouse.sh (Wayland, KWin): "CLICK x y", "PRESS x y", "MOVE x y" and
-// "RELEASE" ask for it there. Not run on macOS: it shows windows and needs real input.
+// "RELEASE" ask for it there. See appkit-window-mouse-where-drawn-x11.m for X11. Not run on macOS: it shows windows and
+// needs real input.
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -14,11 +15,13 @@
 #include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <sys/resource.h>
 #include <unistd.h>
 
 static int failures;
 static NSWindow *below;
 static NSPanel *panel;
+static BOOL layers;
 static const char *kind = "plain";
 
 #define CHECK(cond, ...) \
@@ -91,6 +94,7 @@ static PartView *makePanel(void) {
                                            defer: NO];
     PartView *view = [[[PartView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)] autorelease];
     view->height = 40;
+    [view setWantsLayer: layers];
     [panel setReleasedWhenClosed: NO];
     [panel setOpaque: NO];
     [panel setBackgroundColor: [NSColor clearColor]];
@@ -101,10 +105,11 @@ static PartView *makePanel(void) {
 
 static PartView *showPanel(void) {
     PartView *view = makePanel();
-    // Wherever the list has it at this moment
-    CHECK(found(150, 120) == [panel windowNumber] ||
-              [NSWindow windowNumberAtPoint: place(150, 120) belowWindowWithWindowNumber: [below windowNumber]] == [panel windowNumber],
-          "%s: the whole window counts before a frame is shown", kind);
+    // Wherever the list has it at this moment. On X11 the window shows its own picture as soon as it is ordered in.
+    if (layers || getenv("WAYLAND_DISPLAY") != NULL)
+        CHECK(found(150, 120) == [panel windowNumber] ||
+                  [NSWindow windowNumberAtPoint: place(150, 120) belowWindowWithWindowNumber: [below windowNumber]] == [panel windowNumber],
+              "%s: the whole window counts before a frame is shown", kind);
     waitFor(0, 0.7);
     return view;
 }
@@ -240,6 +245,12 @@ static void testOtherThread(void) {
     [panel close];
 }
 
+static double processorTime(void) {
+    struct rusage usage;
+    getrusage(RUSAGE_SELF, &usage);
+    return usage.ru_utime.tv_sec + usage.ru_stime.tv_sec + (usage.ru_utime.tv_usec + usage.ru_stime.tv_usec) / 1e6;
+}
+
 enum { ignores, ignoresNot, opaque, opaqueNot, calls };
 
 // Changes how the window takes the mouse many times; the argument is the last call.
@@ -297,9 +308,13 @@ static void testCallsOfOtherThread(void) {
     }
     CHECK(presses == rounds, "%s: presses go where the last call of another thread says, %d of %d times", kind, presses, rounds);
     CHECK(lookups == rounds, "%s: and the lookup, %d of %d times", kind, lookups, rounds);
+    waitFor(0, 0.5);
+    double before = processorTime();
+    waitFor(0, 1);
+    double used = processorTime() - before;
+    CHECK(used < 0.05, "%s: the closed windows draw nothing any more, %.0f ms of processor time in a second", kind, used * 1000);
 }
 
-// What a child surface shows is not looked at here, but where it is counts.
 static void testChild(void) {
     showPanel();
     NSView *child = [[[NSView alloc] initWithFrame: NSMakeRect(100, 60, 80, 60)] autorelease];
@@ -320,6 +335,76 @@ static void testChild(void) {
     waitFor(0, 0.3);
 }
 
+static void testAnimation(void) {
+    PartView *view = showPanel();
+    CALayer *box = [CALayer layer];
+    [CATransaction begin];
+    [CATransaction setDisableActions: YES];
+    [box setFrame: CGRectMake(0, 60, 80, 60)];
+    [box setBackgroundColor: CGColorGetConstantColor(kCGColorBlack)];
+    [[view layer] addSublayer: box];
+    [CATransaction commit];
+    waitFor(0, 0.5);
+
+    CABasicAnimation *move = [CABasicAnimation animationWithKeyPath: @"position.x"];
+    [move setFromValue: [NSNumber numberWithDouble: 40]];
+    [move setToValue: [NSNumber numberWithDouble: 260]];
+    // Without a GPU it can take a tenth of a second and two frames until the window takes the mouse at the new place.
+    [move setDuration: 3];
+    [move setAutoreverses: YES];
+    [move setRepeatCount: 1000];
+    [box addAnimation: move forKey: @"move"];
+    waitFor(0, 0.3);
+    int hits = 0, lost = 0, lookups = 0;
+    srandom(1);
+    for (int i = 0; i < 1000; i++) {
+        // The box goes on until the press arrives, and takes the mouse a little later: 10 points at its sides are left out.
+        CGPoint middle = [(CALayer *) [box presentationLayer] position];
+        CGFloat x = middle.x - 30 + random() % 61, y = 62 + random() % 57;
+        lookups += found(x, y) == [panel windowNumber];
+        ask("CLICK", x, y);
+        NSEvent *event = waitFor(NSEventMaskLeftMouseDown, 2);
+        hits += event != nil && [event window] == panel;
+        lost += event == nil;
+    }
+    CHECK(hits == 1000, "a press on a box that moves hits the window, %d of 1000 times (%d did not arrive)", hits, lost);
+    CHECK(lookups == 1000, "the lookup finds the window there, %d of 1000 times", lookups);
+
+    // The last frame of an animation is the one that counts then.
+    [box removeAnimationForKey: @"move"];
+    [CATransaction begin];
+    [CATransaction setAnimationDuration: 0.3];
+    [box setFrame: CGRectMake(220, 60, 80, 60)];
+    [CATransaction commit];
+    waitFor(0, 0.8);
+    kind = "after an animation";
+    expect(260, 90, panel, "to where the box came to rest");
+    expect(150, 90, below, "through where it went past");
+    expect(40, 90, below, "through where it came from");
+
+    // A change does not wait until the next value of an animation that jumps from one to the other.
+    CAKeyframeAnimation *jumps = [CAKeyframeAnimation animationWithKeyPath: @"opacity"];
+    [jumps setValues: [NSArray arrayWithObjects: [NSNumber numberWithInt: 1], [NSNumber numberWithDouble: 0.5], nil]];
+    [jumps setKeyTimes: [NSArray arrayWithObjects: [NSNumber numberWithInt: 0], [NSNumber numberWithDouble: 0.5], [NSNumber numberWithInt: 1], nil]];
+    [jumps setCalculationMode: kCAAnimationDiscrete];
+    [jumps setDuration: 60];
+    [jumps setRepeatCount: 1000];
+    [box addAnimation: jumps forKey: @"jumps"];
+    waitFor(0, 0.8);
+    kind = "between two values of an animation that jumps";
+    for (int i = 0; i < 2; i++) {
+        CGFloat to = i == 0 ? 20 : 220, from = i == 0 ? 220 : 20;
+        [CATransaction begin];
+        [CATransaction setDisableActions: YES];
+        [box setFrame: CGRectMake(to, 60, 80, 60)];
+        [CATransaction commit];
+        waitFor(0, 0.8);
+        expect(to + 40, 90, panel, "to where the box was put");
+        expect(from + 40, 90, below, "through where it was");
+    }
+    [panel close];
+}
+
 int main(void) {
     [[NSAutoreleasePool alloc] init];
     setvbuf(stdout, NULL, _IOLBF, 0);
@@ -338,6 +423,12 @@ int main(void) {
     testChild();
     testOtherThread();
     testCallsOfOtherThread();
+    layers = YES;
+    kind = "layers";
+    testParts();
+    testOtherThread();
+    testCallsOfOtherThread();
+    testAnimation();
     if (failures)
         printf("FAILED %d\n", failures);
     else

@@ -13,9 +13,11 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <unistd.h>
 
 
 #ifdef __LP64__
+extern int _CGSNativeConnectionKind(void); // 1: X11, 2: Wayland (CGSNativeConnection.h, which is Objective-C)
 // The part of XWindowAttributes up to the map state (Xlib.h, on a 64-bit system); the rest is padding
 typedef struct {
     int x, y, width, height, border_width, depth;
@@ -44,8 +46,8 @@ int main(void)
 #else
     CGSConnectionID cid = CGSMainConnectionID();
     void *display = cid ? _CGSNativeDisplay(cid) : NULL;
-    if (!display) {
-        printf("SKIP coregraphics-cgs-surface-order (no window system)\n");
+    if (!display || _CGSNativeConnectionKind() != 1) {
+        printf("SKIP coregraphics-cgs-surface-order (no X server)\n");
         return 0;
     }
     CGRect frame = CGRectMake(100, 120, 200, 150);
@@ -69,9 +71,15 @@ int main(void)
 
     // ordered in it is shown, ordered out it is hidden again
     CHECK(CGSOrderSurface(cid, wid, sid, 1, 0) == kCGErrorSuccess);
-    XSync(display, 0);
-    memset(&attributes, 0, sizeof(attributes));
-    CHECK(XGetWindowAttributes(display, native, &attributes) != 0 && attributes.map_state == kViewable);
+    // (it is viewable when the window is, which a window manager maps in its own time)
+    for (int i = 0; i < 100; i++) {
+        XSync(display, 0);
+        memset(&attributes, 0, sizeof(attributes));
+        if (XGetWindowAttributes(display, native, &attributes) == 0 || attributes.map_state == kViewable)
+            break;
+        usleep(20000);
+    }
+    CHECK(attributes.map_state == kViewable);
     CHECK(attributes.width == 200 && attributes.height == 150);
     CHECK(CGSOrderSurface(cid, wid, sid, 0, 0) == kCGErrorSuccess);
     XSync(display, 0);

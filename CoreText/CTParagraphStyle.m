@@ -2,6 +2,8 @@
 #import <CoreText/CTTextTab.h>
 #import <CoreText/CTLine.h>
 #import "CTLineSPI.h"
+#import "KTFrameInternal.h"
+#import <Foundation/NSArray.h>
 #include "CTFontSPI.h"
 #include <CoreFoundation/CFArray.h>
 #include <CoreFoundation/CFRuntime.h>
@@ -100,6 +102,13 @@ static CFArrayRef defaultTabs(void) {
     return result;
 }
 
+// QUIRK: both spacing names share one value. The last setting wins.
+// Not documented. Evidence: black-box observation on macOS 27.3 arm64 (tier 2).
+// Test: tests/coretext-line-heights.m
+static CTParagraphStyleSpecifier storageSpecifier(CTParagraphStyleSpecifier spec) {
+    return spec == kCTParagraphStyleSpecifierLineSpacing ? kCTParagraphStyleSpecifierMinimumLineSpacing : spec;
+}
+
 CTParagraphStyleRef CTParagraphStyleCreate(const CTParagraphStyleSetting *settings, size_t settingCount) {
     if (settings == NULL && settingCount != 0) return NULL;
     union ParagraphValue values[kCTParagraphStyleSpecifierCount] = {0};
@@ -133,7 +142,8 @@ CTParagraphStyleRef CTParagraphStyleCreate(const CTParagraphStyleSetting *settin
             CFRelease(owned);
             if (tabs == NULL) goto invalid;
         } else {
-            memcpy(&values[spec], settings[index].value, valueSize(spec));
+            CTParagraphStyleSpecifier slot = storageSpecifier(spec);
+            memcpy(&values[slot], settings[index].value, valueSize(spec));
             if (spec == kCTParagraphStyleSpecifierAlignment) {
                 if (values[spec].alignment > kCTTextAlignmentNatural) goto invalid;
             } else if (spec == kCTParagraphStyleSpecifierLineBreakMode) {
@@ -141,13 +151,13 @@ CTParagraphStyleRef CTParagraphStyleCreate(const CTParagraphStyleSetting *settin
             } else if (spec == kCTParagraphStyleSpecifierBaseWritingDirection) {
                 if (values[spec].direction < kCTWritingDirectionNatural || values[spec].direction > kCTWritingDirectionRightToLeft) goto invalid;
             } else if (spec != kCTParagraphStyleSpecifierLineBoundsOptions) {
-                if (!isfinite(values[spec].number)) goto invalid;
+                if (!isfinite(values[slot].number)) goto invalid;
                 if ((spec == kCTParagraphStyleSpecifierFirstLineHeadIndent ||
                      spec == kCTParagraphStyleSpecifierHeadIndent ||
                      spec == kCTParagraphStyleSpecifierMaximumLineHeight ||
                      spec == kCTParagraphStyleSpecifierMinimumLineHeight ||
                      spec == kCTParagraphStyleSpecifierLineSpacing ||
-                     spec == kCTParagraphStyleSpecifierParagraphSpacing) && values[spec].number < 0) goto invalid;
+                     spec == kCTParagraphStyleSpecifierParagraphSpacing) && values[slot].number < 0) goto invalid;
             }
         }
     }
@@ -179,7 +189,7 @@ bool CTParagraphStyleGetValueForSpecifier(CTParagraphStyleRef style, CTParagraph
     if (style == NULL || CFGetTypeID(style) != CTParagraphStyleGetTypeID() ||
         bufferSize < valueSize(spec)) return false;
     if (spec == kCTParagraphStyleSpecifierTabStops) memcpy(buffer, &style->tabs, sizeof(style->tabs));
-    else memcpy(buffer, &style->values[spec], valueSize(spec));
+    else memcpy(buffer, &style->values[storageSpecifier(spec)], valueSize(spec));
     return true;
 }
 
@@ -205,4 +215,82 @@ uint8_t CTParagraphStyleGetCompositionLanguageForLanguage(CFStringRef language) 
         CFEqual(language, CFSTR("zh-HK")))
         return 4; /* kCTCompositionLanguageTraditionalChinese */
     return 1; /* kCTCompositionLanguageNone */
+}
+
+// Declare the public messages without a dependency on the framework that supplies the style.
+@interface NSObject (KTParagraphLayoutProperties)
+- (NSUInteger)alignment;
+- (NSUInteger)lineBreakMode;
+- (CGFloat)firstLineHeadIndent;
+- (CGFloat)headIndent;
+- (CGFloat)tailIndent;
+- (CGFloat)lineHeightMultiple;
+- (CGFloat)minimumLineHeight;
+- (CGFloat)maximumLineHeight;
+- (CGFloat)lineSpacing;
+- (CGFloat)paragraphSpacing;
+- (CGFloat)paragraphSpacingBefore;
+- (CGFloat)defaultTabInterval;
+- (NSArray *)tabStops;
+@end
+
+CTTextAlignment KTTextAlignmentFromNS(unsigned long value)
+{
+#if TARGET_CPU_ARM64
+    if (value == kCTTextAlignmentRight) return kCTTextAlignmentCenter;
+    if (value == kCTTextAlignmentCenter) return kCTTextAlignmentRight;
+#endif
+    return value <= kCTTextAlignmentNatural ? (CTTextAlignment)value : kCTTextAlignmentNatural;
+}
+
+static CGFloat finiteNumber(CGFloat value)
+{
+    return isfinite(value) ? value : 0;
+}
+
+void KTGetParagraphLayout(CFTypeRef attribute, KTParagraphLayout *style)
+{
+    memset(style, 0, sizeof(*style));
+    style->attribute = attribute;
+    style->alignment = kCTTextAlignmentNatural;
+    style->maxSpacing = 10000000;
+    if (attribute == NULL) return;
+
+    if (CFGetTypeID(attribute) == CTParagraphStyleGetTypeID()) {
+        CTParagraphStyleRef paragraph = attribute;
+#define VALUE(name) paragraph->values[kCTParagraphStyleSpecifier##name]
+        style->alignment = VALUE(Alignment).alignment;
+        style->breakMode = VALUE(LineBreakMode).breakMode;
+        style->firstIndent = VALUE(FirstLineHeadIndent).number;
+        style->headIndent = VALUE(HeadIndent).number;
+        style->tailIndent = VALUE(TailIndent).number;
+        style->heightMultiple = VALUE(LineHeightMultiple).number;
+        style->minHeight = VALUE(MinimumLineHeight).number;
+        style->maxHeight = VALUE(MaximumLineHeight).number;
+        style->minSpacing = VALUE(MinimumLineSpacing).number;
+        style->maxSpacing = VALUE(MaximumLineSpacing).number;
+        style->spacingAdjustment = VALUE(LineSpacingAdjustment).number;
+        style->paragraphSpacing = VALUE(ParagraphSpacing).number;
+        style->paragraphSpacingBefore = VALUE(ParagraphSpacingBefore).number;
+        style->tabInterval = VALUE(DefaultTabInterval).number;
+        style->tabs = paragraph->tabs;
+#undef VALUE
+    } else if ([(id)attribute respondsToSelector:@selector(alignment)]) {
+        id paragraph = (id)attribute;
+        style->alignment = KTTextAlignmentFromNS([paragraph alignment]);
+        if (![paragraph respondsToSelector:@selector(firstLineHeadIndent)]) return;
+        NSUInteger mode = [paragraph lineBreakMode];
+        if (mode <= kCTLineBreakByTruncatingMiddle) style->breakMode = (CTLineBreakMode)mode;
+        style->firstIndent = finiteNumber([paragraph firstLineHeadIndent]);
+        style->headIndent = finiteNumber([paragraph headIndent]);
+        style->tailIndent = finiteNumber([paragraph tailIndent]);
+        style->heightMultiple = finiteNumber([paragraph lineHeightMultiple]);
+        style->minHeight = finiteNumber([paragraph minimumLineHeight]);
+        style->maxHeight = finiteNumber([paragraph maximumLineHeight]);
+        style->minSpacing = finiteNumber([paragraph lineSpacing]);
+        style->paragraphSpacing = finiteNumber([paragraph paragraphSpacing]);
+        style->paragraphSpacingBefore = finiteNumber([paragraph paragraphSpacingBefore]);
+        style->tabInterval = finiteNumber([paragraph defaultTabInterval]);
+        style->tabs = (CFArrayRef)[paragraph tabStops];
+    }
 }

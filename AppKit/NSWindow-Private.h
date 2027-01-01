@@ -28,6 +28,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSCursor, NSTrackingArea;
 
+// Tells a view and its subviews of a new effective appearance, stopping at views with an appearance of their own.
+void propagateAppearanceChangeToView(NSView *view);
+
 @interface NSWindow (NSWindow_private)
 // The window system's edge of a window with a shadow that the window system does not frame (a borderless window with
 // -hasShadow, such as a menu window): drawn by the platform window over the outermost pixels of its backing every time
@@ -51,6 +54,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // The CGSToplevelTitlebarKind of the window, and telling the platform window of it.
 - (int) _titlebarKindForStyleMask: (NSUInteger) styleMask;
 - (void) _updatePlatformTitlebarKindForStyleMask: (NSUInteger) styleMask;
+// The window's effective appearance is another one (its own, its source's or the application's changed): its views are told
+// and drawn again, and the window system's frame follows.
+- (void) _effectiveAppearanceDidChange;
 // What the window is to the window system: a DarlingWindowPresentation (see
 // DarlingWindowPresentation.h), decided from the window's current state.
 - (int) _windowPresentation;

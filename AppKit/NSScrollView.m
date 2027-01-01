@@ -62,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSTextInspectorBarView.h"
 #include <pthread.h>
 
 NSString *const NSScrollViewDidEndLiveScrollNotification =
@@ -561,6 +562,24 @@ static Class _rulerViewClass = nil;
         [_horizontalScroller removeFromSuperview];
 }
 
+- (_NSTextInspectorBarView *) _inspectorBarView {
+    return (_NSTextInspectorBarView *) NS_EXTRA(NSScrollView, self)->_inspectorBarView;
+}
+
+// A text view's formatting bar lies above everything else in the scroll view.
+- (void) _setInspectorBarView: (_NSTextInspectorBarView *) bar {
+    NSView *old = NS_EXTRA(NSScrollView, self)->_inspectorBarView;
+
+    if (bar == old)
+        return;
+    NS_EXTRA(NSScrollView, self)->_inspectorBarView = [bar retain];
+    [old removeFromSuperview];
+    [old release];
+    if (bar != nil)
+        [self addSubview: bar];
+    [self tile];
+}
+
 // How much room the find bar takes while it is shown: its frame's height.
 - (CGFloat) _findBarHeight {
     NSView *bar = NS_EXTRA(NSScrollView, self)->_findBarView;
@@ -582,6 +601,7 @@ static Class _rulerViewClass = nil;
 // Not followed: on macOS 26.7.3 the content reaches under them also with a header view.
 - (BOOL) _hasViewAboveContent {
     return [self _headerView] != nil || ([self rulersVisible] && [self hasHorizontalRuler]) ||
+           NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil ||
            ([self _findBarHeight] > 0 &&
             NS_EXTRA(NSScrollView, self)->_findBarPosition != NSScrollViewFindBarPositionBelowContent);
 }
@@ -594,6 +614,11 @@ static Class _rulerViewClass = nil;
         covered = MIN(covered, bounds.size.height);
         bounds.origin.y += covered;
         bounds.size.height -= covered;
+    }
+    if (NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil) {
+        CGFloat height = MIN([_NSTextInspectorBarView barHeight], bounds.size.height);
+        bounds.origin.y += height;
+        bounds.size.height -= height;
     }
     return bounds;
 }
@@ -992,6 +1017,7 @@ static Class _rulerViewClass = nil;
     [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
     [NS_EXTRA(NSScrollView, self)->_backgroundColor release];
     [NS_EXTRA(NSScrollView, self)->_findBarView release];
+    [NS_EXTRA(NSScrollView, self)->_inspectorBarView release];
     NS_EXTRA_FREE(NSScrollView, self);
     [super dealloc];
 }
@@ -1304,10 +1330,12 @@ static Class _rulerViewClass = nil;
     [_clipView setDrawsBackground: value];
     if (!NS_EXTRA(NSScrollView, self)->_drawsBackground)
         [_clipView setCopiesOnScroll: NO];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     [_clipView setBackgroundColor: color];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBorderType: (NSBorderType) borderType {
@@ -1717,6 +1745,16 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     if (NS_EXTRA(NSScrollView, self)->_findBarVisible)
         [NS_EXTRA(NSScrollView, self)->_findBarView setFrame: [self findBarFrame]];
 
+    if (NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil) {
+        NSRect barFrame = [self _boundsBelowTitlebar];
+        // A scroll view lower than the bar gives it what there is below the title bar.
+        NSRect inner = [self _borderInsetBounds];
+        CGFloat top = NSMinY(inner) + MIN(NS_EXTRA(NSScrollView, self)->_automaticTopInset, NSHeight(inner));
+        barFrame.size.height = MIN([_NSTextInspectorBarView barHeight], NSMinY(barFrame) - top);
+        barFrame.origin.y -= barFrame.size.height;
+        [NS_EXTRA(NSScrollView, self)->_inspectorBarView setFrame: barFrame];
+    }
+
     frame = [self headerClipViewFrame];
     [_headerClipView setFrame: frame];
 
@@ -1872,8 +1910,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         break;
 
     case NSLineBorder:
-        [[NSColor blackColor] set];
-        NSFrameRect(_bounds);
+        [[self graphicsStyle] drawTextFieldBorderInRect: _bounds bezeledNotLine: NO];
         break;
 
     case NSBezelBorder:

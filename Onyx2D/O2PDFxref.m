@@ -35,8 +35,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initWithData: (NSData *) data {
     _data = [data retain];
     _previous = nil;
+    // A value is an entry or an array of entries; the map is all that holds the array.
     _numberToEntries = NSCreateMapTable(
-            NSIntegerMapKeyCallBacks, NSNonRetainedObjectMapValueCallBacks, 0);
+            NSIntegerMapKeyCallBacks, NSObjectMapValueCallBacks, 0);
     _entryToObject = NSCreateMapTable(NSNonRetainedObjectMapKeyCallBacks,
                                       NSObjectMapValueCallBacks, 0);
     _entriesInOrder = [NSMutableArray new];
@@ -71,22 +72,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _previous;
 }
 
-- (NSArray *) allEntries {
-    NSMutableArray *result = [NSMutableArray array];
-    NSMapEnumerator state = NSEnumerateMapTable(_numberToEntries);
-    int key;
-    id value;
-
-    while (NSNextMapEnumeratorPair(&state, (void **) &key, (void **) &value)) {
-        if ([value isKindOfClass: [NSArray class]])
-            [result addObjectsFromArray: value];
-        else
-            [result addObject: value];
-    }
-
-    return result;
-}
-
 - (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number
                           generation: (O2PDFInteger) generation
 {
@@ -106,9 +91,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             if ([entry generation] == generation)
                 return entry;
         }
+        return nil;
     }
 
-    return check;
+    // A reference with another generation is to an undefined object (ISO 32000-1 7.3.10). Answering it with this entry
+    // would keep the null it reads as for the entry's own generation too.
+    return [(O2PDFxrefEntry *) check generation] == generation ? check : nil;
 }
 
 - (O2PDFObject *) objectAtNumber: (O2PDFInteger) number
@@ -215,7 +203,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [check addObject: entry];
     else if ([check isKindOfClass: [O2PDFxrefEntry class]])
         NSMapInsert(_numberToEntries, key,
-                    [NSMutableArray arrayWithObject: entry]);
+                    [NSMutableArray arrayWithObjects: check, entry, nil]);
 }
 
 - (void) addEntry: (O2PDFxrefEntry *) entry object: (O2PDFObject *) object {

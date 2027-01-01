@@ -270,6 +270,15 @@ static void checkRedrawnNames(void) {
         { "key", { {20, 5}, {12, 23}, {25, 9}, {18, 19} }, { {8, 8}, {24, 24}, {20, 9} } },
         // A single note: nothing where the second one of a pair would be.
         { "music.note", { {16, 4}, {12, 24}, {23, 11}, {16, 16} }, { {8, 8}, {6, 16}, {26, 24} } },
+        // An arrow towards the top left in a ring.
+        { "arrow.up.left.circle", { {12, 17}, {19, 19}, {17, 12}, {2, 16} }, { {22, 11}, {11, 22}, {23, 16} } },
+        // A curve from a point at the top left to one at the bottom right.
+        { "point.topleft.down.curvedto.point.bottomright.up", { {7, 6}, {25, 25}, {16, 16}, {8, 13} },
+          { {25, 6}, {6, 25}, {16, 6} } },
+        // Two speaker cabinets with a gap between them.
+        { "hifispeaker.2", { {2, 16}, {29, 16}, {8, 10}, {23, 18} }, { {16, 16}, {8, 21}, {8, 15} } },
+        // A bell with a wave on each side.
+        { "bell.and.waves.left.and.right", { {16, 7}, {16, 18}, {3, 15}, {28, 15} }, { {16, 13}, {16, 2}, {16, 28} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -287,6 +296,8 @@ static void checkRedrawnNames(void) {
             }
         }
     }
+    CHECK(!sameBitmap(render(@"arrow.up.left.circle"), render(@"arrow.up.left")));
+    CHECK(!sameBitmap(render(@"bell.and.waves.left.and.right"), render(@"bell")));
 }
 
 static void checkSymbolNames(void) {
@@ -772,6 +783,15 @@ int main(void) {
     NSImage *circle = [NSImage imageWithSystemSymbolName: @"magnifyingglass.circle" accessibilityDescription: @"search"];
     CHECK(circle != nil);
     CHECK([circle isTemplate]);
+
+    // largecircle.fill.circle (a public SF Symbols name): a disc inside a ring, so neither circle nor circle.fill
+    NSBitmapImageRep *large = render(@"largecircle.fill.circle");
+    CHECK(large != nil);
+    if (large) {
+        CHECK(inkAround(large, 16, 16));
+        CHECK(clearAround(large, 3, 3) && clearAround(large, 28, 28));
+        CHECK(!sameBitmap(large, render(@"circle")) && !sameBitmap(large, render(@"circle.fill")));
+    }
 
     [pool release];
     if (failures == 0)

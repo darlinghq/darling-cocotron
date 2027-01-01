@@ -344,18 +344,25 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     return newItem;
 }
 
-- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers {
+// The delegate is told whether the items are for the toolbar, or only to show what could go there.
+- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers
+          willBeInsertedIntoToolbar: (BOOL) intoToolbar
+{
     NSMutableArray *result = [NSMutableArray array];
 
     for (NSToolbarItemIdentifier identifier in identifiers) {
         NSToolbarItem *item = [self _itemForItemIdentifier: identifier
-                                 willBeInsertedIntoToolbar: NO];
+                                 willBeInsertedIntoToolbar: intoToolbar];
 
         if (item != nil)
             [result addObject: item];
     }
 
     return result;
+}
+
+- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers {
+    return [self _itemsWithIdentifiers: identifiers willBeInsertedIntoToolbar: NO];
 }
 
 // The height of an expanded toolbar over a full-size content view depends on whether there are items and on their views.
@@ -512,12 +519,17 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
 }
 
 - (NSArray *) _defaultToolbarItems {
+    return [self _defaultToolbarItemsToBeInserted: NO];
+}
+
+- (NSArray *) _defaultToolbarItemsToBeInserted: (BOOL) intoToolbar {
     NSArray *result = nil;
 
     if ([_delegate
                 respondsToSelector: @selector(toolbarDefaultItemIdentifiers:)])
         result = [self _itemsWithIdentifiers:
-                               [_delegate toolbarDefaultItemIdentifiers: self]];
+                               [_delegate toolbarDefaultItemIdentifiers: self]
+                   willBeInsertedIntoToolbar: intoToolbar];
 
     if (result == nil)
         result = _defaultItems;
@@ -529,7 +541,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     if (_loadDefaultItems) {
         _loadDefaultItems = NO;
 
-        NSArray *items = [self _defaultToolbarItems];
+        NSArray *items = [self _defaultToolbarItemsToBeInserted: YES];
 
         while ([_items count])
             [self _removeItemAtIndex: 0];
@@ -674,7 +686,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     [self setDisplayMode: displayMode];
     [self setSizeMode: sizeMode];
 
-    _items = [[self _itemsWithIdentifiers: identifiers] mutableCopy];
+    _items = [[self _itemsWithIdentifiers: identifiers willBeInsertedIntoToolbar: YES] mutableCopy];
 
     [self setVisible: visible];
     [self setAutosavesConfiguration: autosavesConfiguration];

@@ -21,6 +21,7 @@
 #import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import "NSLayoutConstraintInternal.h"
+#import "DarlingLayoutEngine.h"
 #import "DarlingLayoutItem.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSCoder.h>
@@ -130,6 +131,7 @@ static CGFloat _NSLayoutLegalConstant(CGFloat constant)
         NS_EXTRA(NSLayoutConstraint, self)->_multiplier = 1;
         NS_EXTRA(NSLayoutConstraint, self)->_priority = NSLayoutPriorityRequired;
         NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = 1.0;
+        NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     }
     return self;
 }
@@ -345,6 +347,7 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_constant == constant)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_constant = constant;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
@@ -359,6 +362,7 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_priority == priority)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_priority = priority;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
 }
 
@@ -370,7 +374,16 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
     if (NS_EXTRA(NSLayoutConstraint, self)->_tierWeight == weight)
         return;
     NS_EXTRA(NSLayoutConstraint, self)->_tierWeight = weight;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
     constraintDidChange(NS_EXTRA(NSLayoutConstraint, self)->_owner, self);
+}
+
+- (uint64_t)_layoutRevision { return NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision; }
+
+static void setActive(NSLayoutConstraint *self, BOOL active)
+{
+    NS_EXTRA(NSLayoutConstraint, self)->_active = active;
+    NS_EXTRA(NSLayoutConstraint, self)->_layoutRevision = DarlingLayoutNextStamp();
 }
 
 - (NSString *)identifier { return NS_EXTRA(NSLayoutConstraint, self)->_identifier; }
@@ -401,7 +414,7 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
             constraintDidChange(owner, self);
         } else if (owner != nil)
             [owner removeConstraint:self];
-        NS_EXTRA(NSLayoutConstraint, self)->_active = NO;
+        setActive(self, NO);
         return;
     }
     if (NS_EXTRA(NSLayoutConstraint, self)->_active && NS_EXTRA(NSLayoutConstraint, self)->_owner != nil)
@@ -447,14 +460,14 @@ static void constraintDidChange(id owner, NSLayoutConstraint *self)
         [NS_EXTRA(NSLayoutConstraint, self)->_owner removeConstraint:self];
     NS_EXTRA(NSLayoutConstraint, self)->_owner = owner;
     NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = nil;
-    NS_EXTRA(NSLayoutConstraint, self)->_active = YES;
+    setActive(self, YES);
 }
 
 - (void)_detachFromOwner:(id)owner
 {
     if (NS_EXTRA(NSLayoutConstraint, self)->_owner == owner) {
         NS_EXTRA(NSLayoutConstraint, self)->_owner = nil;
-        NS_EXTRA(NSLayoutConstraint, self)->_active = NO;
+        setActive(self, NO);
     }
     if (NS_EXTRA(NSLayoutConstraint, self)->_privateOwner == owner)
         NS_EXTRA(NSLayoutConstraint, self)->_privateOwner = nil;

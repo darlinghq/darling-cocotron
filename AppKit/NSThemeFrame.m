@@ -271,6 +271,10 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds, CGFloat to
         if (button == nil)
             continue;
         NSView *superview = [button superview];
+        // A button that had a place and has none now was taken out by the application, and stays out.
+        if (superview == nil && (_placedButtons & (1u << kind)))
+            continue;
+        _placedButtons |= 1u << kind;
         if (!shown) {
             // The window manager shows the title bar: the buttons wait in the hidden title bar view.
             if (superview == nil || superview == self) {

@@ -7,10 +7,12 @@
 |----------------------------------------------------------------------------*/
 #pragma once
 #include <algorithm>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <limits>
 #include <memory>
+#include <unordered_map>
 #include <vector>
 #include "constraint.h"
 #include "errors.h"
@@ -48,7 +50,7 @@ class SolverImpl
 
 	using VarMap = MapType<Variable, Symbol>;
 
-	using CnMap = MapType<Constraint, Tag>;
+	using CnMap = std::unordered_map<Constraint, Tag, Constraint::Hash>;
 
 	using EditMap = MapType<Variable, EditInfo>;
 
@@ -128,7 +130,7 @@ public:
 			insertRow( subject, rowptr.release() );
 		}
 
-		m_cns[ constraint ] = tag;
+		m_cns.emplace( constraint, tag );
 
 		// Optimizing after each constraint is added performs less
 		// aggregate work due to a smaller average system size. It
@@ -187,6 +189,78 @@ public:
 	bool hasConstraint( const Constraint& constraint ) const
 	{
 		return m_cns.find( constraint ) != m_cns.end();
+	}
+
+	// Each pair is a required constraint and its replacement with a new
+	// constant. The markers give the translation of the current basis.
+	template <typename Check>
+	bool tryEditConstants( const std::vector<std::pair<Constraint, Constraint>>& edits, Check check )
+	{
+		std::vector<double> changes( m_rowById.size() );
+		double objectiveChange = 0.0;
+		// Inexact or large changes can use the normal pivot path.
+		auto smallInteger = []( double x ) { return std::abs( x ) <= 1048576 && std::trunc( x ) == x; };
+		for( const auto& edit : edits )
+		{
+			auto found = m_cns.find( edit.first );
+			if( found == m_cns.end() || hasConstraint( edit.second ) ||
+				edit.first.strength() != strength::required || edit.second.strength() != strength::required ||
+				edit.first.op() != edit.second.op() )
+				return false;
+			Symbol marker = found->second.marker;
+			double delta = edit.second.expression().constant() - edit.first.expression().constant();
+			if( !smallInteger( delta ) )
+				return false;
+			if( edit.first.op() == OP_GE )
+				delta = -delta;
+			std::size_t index = static_cast<std::size_t>( marker.id() );
+			if( findRow( marker ) )
+				changes[index] -= delta;
+			else if( index < m_cols.size() )
+				for( Symbol::Id id : m_cols[index] )
+				{
+					double change = m_rowById[id]->coefficientFor( marker ) * delta;
+					if( !smallInteger( change ) )
+						return false;
+					changes[id] += change;
+				}
+			objectiveChange += m_objective->coefficientFor( marker ) * delta;
+		}
+
+		for( std::size_t i = 0; i < changes.size(); ++i )
+		{
+			if( changes[i] == 0.0 )
+				continue;
+			double before = m_rowById[i]->constant();
+			double after = before + changes[i];
+			if( !smallInteger( before ) || !smallInteger( after ) ||
+				( m_rowTypeById[i] != Symbol::External && ( before < 0.0 || after < 0.0 ) ) ||
+				( m_rowTypeById[i] == Symbol::Dummy && ( before != 0.0 || after != 0.0 ) ) )
+				return false;
+		}
+
+		std::vector<std::pair<Variable, double>> shifts;
+		for( const auto& entry : m_vars )
+		{
+			std::size_t i = static_cast<std::size_t>( entry.second.id() );
+			if( i < changes.size() && changes[i] != 0.0 )
+				shifts.emplace_back( entry.first, changes[i] );
+		}
+		if( !check( shifts ) )
+			return false;
+
+		for( const auto& edit : edits )
+		{
+			Tag tag = m_cns.find( edit.first )->second;
+			m_cns.emplace( edit.second, tag );
+			m_cns.erase( edit.first );
+		}
+		for( std::size_t i = 0; i < changes.size(); ++i )
+			if( changes[i] != 0.0 )
+				m_rowById[i]->add( changes[i] );
+		m_objective->add( objectiveChange );
+		updateVariables();
+		return true;
 	}
 
 	/* Add an edit variable to the solver.
@@ -363,28 +437,25 @@ private:
 		return symIdx < m_rowById.size() ? m_rowById[ symIdx ] : nullptr;
 	}
 
-	void colAdd( Symbol::Id colId, Symbol::Id rowId )
+	Symbol::Id colAdd( Symbol::Id colId, Symbol::Id rowId )
 	{
 		std::size_t colIdx = static_cast<std::size_t>( colId );
 		if( colIdx >= m_cols.size() )
 			m_cols.resize( colIdx + 1 );
 		m_cols[ colIdx ].push_back( rowId );
+		return static_cast<Symbol::Id>( m_cols[ colIdx ].size() - 1 );
 	}
 
-	void colRemove( Symbol::Id colId, Symbol::Id rowId )
+	void colRemove( Symbol::Id colId, Symbol::Id index )
 	{
-		std::size_t colIdx = static_cast<std::size_t>( colId );
-		if( colIdx >= m_cols.size() )
-			return;
-		auto& col = m_cols[ colIdx ];
-		for( std::size_t i = 0; i < col.size(); ++i )
+		auto& col = m_cols[ static_cast<std::size_t>( colId ) ];
+		Symbol::Id last = col.back();
+		col.pop_back();
+		// Keep the column's swap removal order for pivot ties.
+		if( index < col.size() )
 		{
-			if( col[ i ] == rowId )
-			{
-				col[ i ] = col.back();
-				col.pop_back();
-				return;
-			}
+			col[ index ] = last;
+			m_rowById[ static_cast<std::size_t>( last ) ]->setColumnIndex( colId, index );
 		}
 	}
 
@@ -400,8 +471,8 @@ private:
 		m_rowById[ rowIdx ] = row;
 		m_rowTypeById[ rowIdx ] = static_cast<uint8_t>( sym.type() );
 		++m_rowCount;
-		for( const auto& cell : row->cells() )
-			colAdd( cell.first.id(), symId );
+		for( auto& cell : row->cells() )
+			cell.columnIndex = colAdd( cell.first.id(), symId );
 	}
 
 	Row* takeRow( const Symbol& sym )
@@ -413,7 +484,7 @@ private:
 		m_rowTypeById[ rowIdx ] = static_cast<uint8_t>( Symbol::Invalid );
 		--m_rowCount;
 		for( const auto& cell : row->cells() )
-			colRemove( cell.first.id(), symId );
+			colRemove( cell.first.id(), cell.columnIndex );
 		return row;
 	}
 
@@ -503,8 +574,12 @@ private:
 			std::size_t newRowIdx = static_cast<std::size_t>( newRowId );
 			newRowById[ newRowIdx ] = row;
 			newRowTypeById[ newRowIdx ] = m_rowTypeById[ oldIdx ];
-			for( const auto& cell : row->cells() )
-				newCols[ static_cast<std::size_t>( cell.first.id() ) ].push_back( newRowId );
+			for( auto& cell : row->cells() )
+			{
+				auto& col = newCols[ static_cast<std::size_t>( cell.first.id() ) ];
+				cell.columnIndex = static_cast<Symbol::Id>( col.size() );
+				col.push_back( newRowId );
+			}
 		}
 		m_rowById.swap( newRowById );
 		m_rowTypeById.swap( newRowTypeById );
@@ -522,7 +597,7 @@ private:
 		auto it = m_vars.find( variable );
 		if( it != m_vars.end() )
 			return it->second;
-		Symbol symbol( Symbol::External, m_id_tick++ );
+		Symbol symbol( nextSymbol( Symbol::External ) );
 		m_vars[ variable ] = symbol;
 		return symbol;
 	}
@@ -570,12 +645,12 @@ private:
 			case OP_GE:
 			{
 				double coeff = constraint.op() == OP_LE ? 1.0 : -1.0;
-				Symbol slack( Symbol::Slack, m_id_tick++ );
+				Symbol slack( nextSymbol( Symbol::Slack ) );
 				tag.marker = slack;
 				row->insert( slack, coeff );
 				if( constraint.strength() < strength::required )
 				{
-					Symbol error( Symbol::Error, m_id_tick++ );
+					Symbol error( nextSymbol( Symbol::Error ) );
 					tag.other = error;
 					row->insert( error, -coeff );
 					m_objective->insert( error, constraint.strength() );
@@ -586,8 +661,8 @@ private:
 			{
 				if( constraint.strength() < strength::required )
 				{
-					Symbol errplus( Symbol::Error, m_id_tick++ );
-					Symbol errminus( Symbol::Error, m_id_tick++ );
+					Symbol errplus( nextSymbol( Symbol::Error ) );
+					Symbol errminus( nextSymbol( Symbol::Error ) );
 					tag.marker = errplus;
 					tag.other = errminus;
 					row->insert( errplus, -1.0 ); // v = eplus - eminus
@@ -597,7 +672,7 @@ private:
 				}
 				else
 				{
-					Symbol dummy( Symbol::Dummy, m_id_tick++ );
+					Symbol dummy( nextSymbol( Symbol::Dummy ) );
 					tag.marker = dummy;
 					row->insert( dummy );
 				}
@@ -654,7 +729,7 @@ private:
  	bool addWithArtificialVariable( const Row& row )
  	{
 		// Create and add the artificial variable to the tableau
-		Symbol art( Symbol::Slack, m_id_tick++ );
+		Symbol art( nextSymbol( Symbol::Slack ) );
 		insertRow( art, new Row( row ) );
 		m_artificial.reset( new Row( row ) );
 
@@ -714,14 +789,17 @@ private:
 				Row* target = m_rowById[ rowIdx ];
 				target->substitute(
 					symbol, row,
-					[this, rowId]( Symbol::Id colId ) { colAdd( colId, rowId ); },
-					[this, rowId]( Symbol::Id colId ) { colRemove( colId, rowId ); } );
+					[this, rowId]( Symbol::Id colId ) { return colAdd( colId, rowId ); },
+					[this]( Symbol::Id colId, Symbol::Id index ) { colRemove( colId, index ); } );
 				if( m_rowTypeById[ rowIdx ] != Symbol::External &&
 					target->constant() < 0.0 )
 					m_infeasible_rows.push_back( Symbol( static_cast<Symbol::Type>( m_rowTypeById[ rowIdx ] ), rowId ) );
 			}
 			if( m_infeasible_rows.size() - infeasBase > 1 )
 				std::sort( m_infeasible_rows.begin() + static_cast<std::ptrdiff_t>( infeasBase ), m_infeasible_rows.end() );
+			// A later pivot can put this symbol back in the same column.
+			affected.clear();
+			affected.swap( m_cols[ symIdx ] );
 		}
 		m_objective->substitute( symbol, row );
 		if( m_artificial.get() )
@@ -992,6 +1070,13 @@ private:
 				return false;
 		}
 		return true;
+	}
+
+	Symbol nextSymbol( Symbol::Type type )
+	{
+		if( m_id_tick > Symbol::maxId() )
+			throw InternalSolverError( "Too many symbols." );
+		return Symbol( type, m_id_tick++ );
 	}
 
 	CnMap m_cns;

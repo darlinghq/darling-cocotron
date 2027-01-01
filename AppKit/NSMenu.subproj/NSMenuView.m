@@ -268,12 +268,14 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         [[menu delegate] menuWillOpen: menu];
 }
 
-- (void) _didEndTracking {
+// `contextView` is the view of a context menu, told between -menuDidClose: and the end notification.
+- (void) _didEndTrackingInContextView: (NSView *) contextView event: (NSEvent *) contextEvent {
     NSMenu *menu = [self menu];
 
     if (![self _isMenuBar] &&
         [[menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[menu delegate] menuDidClose: menu];
+    [contextView didCloseMenu: menu withEvent: contextEvent];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSMenuDidEndTrackingNotification
                           object: menu];
@@ -313,20 +315,26 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 }
 
 // Left or Right in the menu opened from a title of the bar closes it and
-// opens the menu of the next title that way, wrapping around. NO when that
-// title has no menu: the caller then ends the tracking, as a bar tracking with
-// no menu open would take the next click.
+// opens the menu of the next title that way, wrapping around. The arrow of a
+// bar that is too narrow, whose index is the item count, comes after the last
+// title that fits; the other titles are in its list. NO when the next title has
+// no menu: the caller then ends the tracking, as a bar tracking with no menu
+// open would take the next click.
 - (BOOL) _openAdjacentBarMenu: (NSInteger) step
                    onto: (NSMutableArray *) stack
                  screen: (NSScreen *) screen {
-    NSUInteger count = [[self itemArray] count];
-
     [self _popBranch: stack];
+    NSUInteger count = [[self itemArray] count];
     if (count == 0)
         return NO;
     NSUInteger index = [self selectedItemIndex];
-    index = index == NSNotFound ? 0 : (index + count + step) % count;
-    [self setSelectedItemIndex: index];
+    NSUInteger arrow = [(NSMainMenuView *) self overflowIndex];
+    NSUInteger places = arrow == NSNotFound ? count : arrow + 1;
+    if (step > 0 && index >= arrow && index < count)
+        index = arrow; // from the title that is cut off next to it
+    else
+        index = index == NSNotFound ? 0 : (MIN(index, places - 1) + places + step) % places;
+    [self setSelectedItemIndex: index == arrow ? count : index];
 
     NSMenuView *branch = [self viewAtSelectedIndexPositionOnScreen: screen];
     if (branch == nil)
@@ -336,12 +344,15 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 }
 
 - (NSMenuItem *) trackForEvent: (NSEvent *) event {
-    return [self _trackForEvent: event session: nil];
+    return [self _trackForEvent: event session: nil contextView: nil event: nil];
 }
 
 // With a session, the caller has already begun tracking (begin notification,
 // update, -menuWillOpen:) and made it cancellable; this ends it.
-- (NSMenuItem *) _trackForEvent: (NSEvent *) event session: (_NSMenuTrackingSession *) session {
+- (NSMenuItem *) _trackForEvent: (NSEvent *) event
+                        session: (_NSMenuTrackingSession *) session
+                    contextView: (NSView *) contextView
+                          event: (NSEvent *) contextEvent {
     NSMenuItem *item = nil;
 
     enum {
@@ -371,6 +382,17 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     if (session == nil) {
         session = _NSMenuTrackingBegin([self menu]);
         [self _willBeginTracking];
+    }
+
+    // No event can arrive without a screen: end at once, as a dismissed menu does.
+    if ([[NSScreen screens] count] == 0) {
+        _NSMenuTrackingEnd(session);
+        if (_selectedItemIndex != NSNotFound)
+            [self _delegateWillHighlightItemAtIndex: NSNotFound];
+        [self _didEndTrackingInContextView: contextView event: contextEvent];
+        _selectedItemIndex = NSNotFound;
+        [[self window] setAcceptsMouseMovedEvents: oldAcceptsMouseMovedEvents];
+        return nil;
     }
 
     // And we, of course, are first on the stack
@@ -969,7 +991,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     // Test: appkit-menu-will-highlight-item (test_quirk_highlight_cleared_before_did_close)
     if (_selectedItemIndex != NSNotFound)
         [self _delegateWillHighlightItemAtIndex: NSNotFound];
-    [self _didEndTracking];
+    [self _didEndTrackingInContextView: contextView event: contextEvent];
 
     _selectedItemIndex = NSNotFound;
     [[self window] setAcceptsMouseMovedEvents: oldAcceptsMouseMovedEvents];

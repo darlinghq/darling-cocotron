@@ -26,6 +26,7 @@ static const void *directBytes(O2Image *self) {
     return self->_directBytes;
 }
 
+#include "O2PixelSamples.h"
 #include "readers.inc"
 
 enum { WIDTH = 23, HEIGHT = 3, UNTOUCHED = 0x5A };

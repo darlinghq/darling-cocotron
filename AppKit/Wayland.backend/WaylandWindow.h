@@ -132,7 +132,7 @@ typedef enum {
     BOOL _popupDismissed;
     BOOL _ignoresMouse; // what the window system window was told last
     BOOL _mouseWhereDrawn; // it takes the mouse only where it draws something (see CGSDrawnMask.h)
-    int _mouseCallPending, _drawnRectsPending; // another thread asked the main thread for this already (atomic)
+    int _mouseCallPending, _drawnRectsPending, _parentCommitPending; // another thread asked the main thread for this already (atomic)
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
@@ -159,6 +159,7 @@ typedef enum {
     BOOL _scaleUpdatePending, _subwindowRedrawPending, _subwindowRedrawNeeded;
     BOOL _clientDecorated, _pendingClientDecorated, _decorationForcedClient;
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
+    BOOL _darkFrame; // the frame is dark, as the window's content is (see -setDarkFrame:)
     BOOL _maximized, _pendingMaximized, _reportForced;
     NSSize _unmaximizedSize;
     // What the configure being applied said of fullscreen, what the last one applied said (told to the delegate), and the

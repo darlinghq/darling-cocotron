@@ -58,12 +58,25 @@ static size_t O2DataConsumerPutBytes(O2DataConsumerRef left, const void *bytes, 
 static size_t O2ImageGetWidth(O2ImageRef image) { return image; }
 static size_t O2ImageGetHeight(O2ImageRef image) { return 1; }
 
-static uint8_t *O2ImageCreateStraightRGBA8(O2ImageRef image, bool *hasAlpha) {
-    *hasAlpha = false;
-    return calloc(image + 1, 4);
+typedef const void *CFStringRef;
+static CFStringRef kO2ColorSpaceLinearGray;
+static CFStringRef O2ImageGetColorSpace(O2ImageRef image) { return NULL; }
+static CFStringRef O2ColorSpaceGetName(CFStringRef space) { return space; }
+static bool CFEqual(CFStringRef a, CFStringRef b) { return a == b; }
+
+typedef struct {
+    uint8_t *bytes;
+    size_t rowBytes;
+    unsigned depth, colors;
+    bool hasAlpha, premultiplied;
+} O2EncoderSamples;
+
+static bool O2ImageCopyEncoderSamples(O2ImageRef image, unsigned maxDepth, bool keepPremultiplied, O2EncoderSamples *samples) {
+    O2EncoderSamples result = {calloc(image + 1, 3), image * 3, 8, 3, false};
+    *samples = result;
+    return result.bytes != NULL;
 }
 
-static void *NSZoneMalloc(void *zone, size_t size) { return malloc(size ? size : 1); }
 static void NSZoneFree(void *zone, void *pointer) { free(pointer); }
 
 // The encoder's png_write_info, without metadata
@@ -90,6 +103,7 @@ typedef struct {
     void *_options;
     bool _hasImage;
 } *O2ImageDestinationRef;
+typedef struct { bool _failed; } *O2TIFFEncoderRef;
 static void O2TIFFEncoderEnd(void *encoder) {}
 static void O2TIFFEncoderDealloc(void *encoder) {}
 static void O2BMPEncoderDealloc(void *encoder) {}
