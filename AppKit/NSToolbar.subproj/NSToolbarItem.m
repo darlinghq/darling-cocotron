@@ -34,6 +34,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarItemView.h>
 #import <AppKit/NSToolbarView.h>
 #import <Foundation/NSSet.h>
+#import <objc/objc-internal.h>
+#import <objc/runtime.h>
 
 const NSToolbarItemIdentifier NSToolbarCustomizeToolbarItemIdentifier =
         @"NSToolbarCustomizeToolbarItem";
@@ -255,7 +257,7 @@ extern NSSize _NSToolbarIconSizeSmall;
 - (void) dealloc {
     if (NS_EXTRA_ALLOCATED(NSToolbarItem, self)) {
         [NS_EXTRA(NSToolbarItem, self)->_itemIdentifier release];
-        NS_EXTRA(NSToolbarItem, self)->_toolbar = nil;
+        objc_storeWeak((id *) &NS_EXTRA(NSToolbarItem, self)->_toolbar, nil);
         [NS_EXTRA(NSToolbarItem, self)->_enclosingView setToolbarItem: nil];
         [NS_EXTRA(NSToolbarItem, self)->_enclosingView release];
         [NS_EXTRA(NSToolbarItem, self)->_toolTip release];
@@ -289,6 +291,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     NS_EXTRA_COPY(NSToolbarItem, copy, self);
 
     NS_EXTRA(NSToolbarItem, copy)->_itemIdentifier = [NS_EXTRA(NSToolbarItem, self)->_itemIdentifier copy];
+    // A plain store: NSCopyObject copied the bits of a weak reference that is registered for the original only.
     NS_EXTRA(NSToolbarItem, copy)->_toolbar = nil;
     NS_EXTRA(NSToolbarItem, copy)->_toolTip = [NS_EXTRA(NSToolbarItem, self)->_toolTip copy];
     NS_EXTRA(NSToolbarItem, copy)->_image = [NS_EXTRA(NSToolbarItem, self)->_image copy];
@@ -314,7 +317,9 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (void) _setToolbar: (NSToolbar *) toolbar {
-    NS_EXTRA(NSToolbarItem, self)->_toolbar = toolbar;
+    // Weak: the app may keep an item, also one the toolbar only handed out, after the toolbar is gone.
+    // OrNil: a toolbar subclass may hand out an item from its own -dealloc.
+    objc_storeWeakOrNil((id *) &NS_EXTRA(NSToolbarItem, self)->_toolbar, toolbar);
 }
 
 - (NSToolbarItemIdentifier) itemIdentifier {
@@ -322,7 +327,7 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (NSToolbar *) toolbar {
-    return NS_EXTRA(NSToolbarItem, self)->_toolbar;
+    return objc_loadWeak((id *) &NS_EXTRA(NSToolbarItem, self)->_toolbar);
 }
 
 - (NSString *) label {
@@ -368,7 +373,7 @@ static NSView *copyToolbarItemView(NSView *view) {
 
 - (void) _contentViewDidChange {
     [NS_EXTRA(NSToolbarItem, self)->_enclosingView setSubview: [self _contentView]];
-    [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+    [[self toolbar] _itemViewIntrinsicSizeDidChange: self];
     [self _didChange];
 }
 
@@ -449,9 +454,9 @@ static NSView *copyToolbarItemView(NSView *view) {
     [oldLabel release];
     NS_EXTRA(NSToolbarItem, self)->_label = label;
     if (changed && !NS_EXTRA(NSToolbarItem, self)->_hidden &&
-        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil &&
-        [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeIconOnly) {
-        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+        [self toolbar] != nil &&
+        [[self toolbar] displayMode] != NSToolbarDisplayModeIconOnly) {
+        [[self toolbar] _itemViewIntrinsicSizeDidChange: self];
     }
     [self _didChange];
 }
@@ -484,8 +489,8 @@ static NSView *copyToolbarItemView(NSView *view) {
     NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes = YES;
     if ((!hadExplicit || !NSEqualSizes(oldSize, size)) &&
         !NS_EXTRA(NSToolbarItem, self)->_hidden &&
-        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil) {
-        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+        [self toolbar] != nil) {
+        [[self toolbar] _itemViewIntrinsicSizeDidChange: self];
     }
     [self _didChange];
 }
@@ -497,8 +502,8 @@ static NSView *copyToolbarItemView(NSView *view) {
     NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes = YES;
     if ((!hadExplicit || !NSEqualSizes(oldSize, size)) &&
         !NS_EXTRA(NSToolbarItem, self)->_hidden &&
-        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil) {
-        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+        [self toolbar] != nil) {
+        [[self toolbar] _itemViewIntrinsicSizeDidChange: self];
     }
     [self _didChange];
 }
@@ -508,8 +513,8 @@ static NSView *copyToolbarItemView(NSView *view) {
     NS_EXTRA(NSToolbarItem, self)->_visibilityPriority = value;
     if (oldValue != value &&
         !NS_EXTRA(NSToolbarItem, self)->_hidden &&
-        NS_EXTRA(NSToolbarItem, self)->_toolbar != nil) {
-        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+        [self toolbar] != nil) {
+        [[self toolbar] _itemViewIntrinsicSizeDidChange: self];
     }
     [self _didChange];
 }
@@ -674,7 +679,7 @@ static NSView *copyToolbarItemView(NSView *view) {
 
 // The room the label needs: as wide as the widest of the label and the possible labels.
 - (NSSize) _labelSizeForSizeMode: (NSToolbarSizeMode) sizeMode {
-    NSDictionary *attributes = [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode: sizeMode];
+    NSDictionary *attributes = [[self toolbar] _labelAttributesForSizeMode: sizeMode];
     NSSize size = [NS_EXTRA(NSToolbarItem, self)->_label sizeWithAttributes: attributes];
 
     for (NSString *label in NS_EXTRA(NSToolbarItem, self)->_possibleLabels)
@@ -683,7 +688,7 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (NSSize) _labelSize {
-    switch ([NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode]) {
+    switch ([[self toolbar] displayMode]) {
     case NSToolbarDisplayModeIconOnly:
         return NSZeroSize;
 
@@ -691,7 +696,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-        return [self _labelSizeForSizeMode: [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]];
+        return [self _labelSizeForSizeMode: [[self toolbar] sizeMode]];
     }
 }
 
@@ -760,8 +765,8 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (NSSize) constrainedSize {
-    return [self sizeForSizeMode: [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]
-                     displayMode: [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode]
+    return [self sizeForSizeMode: [[self toolbar] sizeMode]
+                     displayMode: [[self toolbar] displayMode]
                          minSize: [self minSize]
                          maxSize: [self maxSize]];
 }
@@ -794,9 +799,9 @@ static NSView *copyToolbarItemView(NSView *view) {
     CGFloat labelHeight = 0;
     CGFloat padding = 4;
 
-    if ([NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeIconOnly) {
+    if ([[self toolbar] displayMode] != NSToolbarDisplayModeIconOnly) {
         NSMutableDictionary *attributes = [NSMutableDictionary
-                dictionaryWithDictionary: [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributes]];
+                dictionaryWithDictionary: [[self toolbar] _labelAttributes]];
         NSColor *color = [self isEnabled] ? [NSColor controlTextColor]
                                           : [NSColor disabledControlTextColor];
 
@@ -827,12 +832,12 @@ static NSView *copyToolbarItemView(NSView *view) {
         labelHeight += padding;
     }
 
-    if ([NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeLabelOnly) {
+    if ([[self toolbar] displayMode] != NSToolbarDisplayModeLabelOnly) {
         if ([self _contentView] == nil) {
             NSImage *image = [self image];
             NSRect imageRect;
 
-            if ([NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode] == NSToolbarSizeModeSmall)
+            if ([[self toolbar] sizeMode] == NSToolbarSizeModeSmall)
                 imageRect.size = _NSToolbarIconSizeSmall;
             else
                 imageRect.size = _NSToolbarIconSizeRegular;
@@ -918,8 +923,8 @@ static NSView *copyToolbarItemView(NSView *view) {
     BOOL changed = !NS_EXTRA(NSToolbarItem, self)->_hidden != !hidden;
     NS_EXTRA(NSToolbarItem, self)->_hidden = hidden;
     [[self _enclosingView] setHidden: hidden];
-    if (changed && NS_EXTRA(NSToolbarItem, self)->_toolbar != nil)
-        [(NSToolbarView *) [NS_EXTRA(NSToolbarItem, self)->_toolbar _view] layoutViews];
+    if (changed && [self toolbar] != nil)
+        [(NSToolbarView *) [[self toolbar] _view] layoutViews];
 }
 
 - (BOOL) isNavigational {
@@ -965,8 +970,8 @@ static NSView *copyToolbarItemView(NSView *view) {
     [NS_EXTRA(NSToolbarItem, self)->_possibleLabels release];
     NS_EXTRA(NSToolbarItem, self)->_possibleLabels = labels;
     if (!NS_EXTRA(NSToolbarItem, self)->_hidden &&
-        [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeIconOnly)
-        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
+        [[self toolbar] displayMode] != NSToolbarDisplayModeIconOnly)
+        [[self toolbar] _itemViewIntrinsicSizeDidChange: self];
 }
 
 - (NSColor *) backgroundTintColor {
