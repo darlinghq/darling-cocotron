@@ -549,7 +549,7 @@ typedef struct __VFlags {
         // TODO: do we need to order the subviews here in back-to-front order ourselves?
         [coder encodeObject: _subviews forKey: @"NSSubviews"];
         [coder encodeObject: _window forKey: @"NSWindow"];
-        [coder encodeObject: _superview forKey: @"NSSuperview"];
+        [coder encodeConditionalObject: _superview forKey: @"NSSuperview"];
         [coder encodeObject: [self nextKeyView] forKey: @"NSNextKeyView"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_shadow forKey: @"NSViewShadow"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_compositingFilter
