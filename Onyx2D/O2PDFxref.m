@@ -30,6 +30,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFSecurity.h>
 #import <Onyx2D/O2PDFxrefEntry.h>
 
+// Limits the work per document: the bytes of the strings and names read from it,
+// one GiB, which is several times what a document of some hundred MiB holds even
+// when compressed object streams hold most of it.
+#define O2PDF_STRING_LIMIT (1024 * 1024 * 1024)
+
 @implementation O2PDFxref
 
 - initWithData: (NSData *) data {
@@ -43,6 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                       NSObjectMapValueCallBacks, 0);
     _entriesInOrder = [NSMutableArray new];
     _trailer = nil;
+    _stringBytesLeft = O2PDF_STRING_LIMIT;
     _objectStreams = O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
     _objectStreamOffsets =
             O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
@@ -65,6 +71,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_security release];
     [_replacedObjects release];
     [super dealloc];
+}
+
+- (void) shareLimitsOf: (O2PDFxref *) newest {
+    _limitOwner = newest;
+}
+
+// Counts `count` bytes against the limit of the document. NO once it is reached.
+- (BOOL) takeStringBytes: (O2PDFInteger) count {
+    O2PDFxref *owner = _limitOwner != nil ? _limitOwner : self;
+
+    if (owner->_stringBytesLeft < 0)
+        return NO;
+    if (count > owner->_stringBytesLeft) {
+        owner->_stringBytesLeft = -1;
+        NSLog(@"O2PDF: a document holds more text than is read");
+        return NO;
+    }
+    owner->_stringBytesLeft -= count;
+    return YES;
 }
 
 - (BOOL) isByReference {
