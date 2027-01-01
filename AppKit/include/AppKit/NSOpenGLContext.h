@@ -103,6 +103,8 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
 - (int) currentVirtualScreen;
 - (void) setCurrentVirtualScreen: (int) screen;
 - (void) setFullScreen;
+@property(nullable, readonly, strong) NSOpenGLPixelFormat *pixelFormat;
+- (void) setOffScreen: (void *) bytes width: (GLsizei) width height: (GLsizei) height rowbytes: (GLint) rowbytes;
 - (void) setOffscreen: (void *) bytes
                 width: (long) width
                height: (long) height
