@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2ImageSource_BMP.h>
 #import <assert.h>
 #import <limits.h>
+#import <pthread.h>
 
 typedef unsigned char uint8;
 typedef unsigned short uint16;
@@ -498,8 +499,13 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
 stbi_uc *stbi_bmp_load_from_memory(const stbi_uc *buffer, int len, int *x,
                                    int *y, int *comp, int req_comp)
 {
+    // The reader keeps its state in static variables.
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    pthread_mutex_lock(&lock);
     start_mem(buffer, len);
-    return bmp_load(x, y, comp, req_comp);
+    stbi_uc *result = bmp_load(x, y, comp, req_comp);
+    pthread_mutex_unlock(&lock);
+    return result;
 }
 
 @implementation O2ImageSource_BMP
