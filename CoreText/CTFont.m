@@ -72,6 +72,10 @@ static CTFontRef fontWithCascade(CTFontRef font, id cascade) {
 // does not carry it (the traits come from the font tables), so it is kept with the font object.
 static char fontVerticalKey;
 
+BOOL KTFontIsVertical(KTFont *font) {
+    return objc_getAssociatedObject(font, &fontVerticalKey) != nil;
+}
+
 static CTFontRef fontWithVertical(CTFontRef font, BOOL vertical) {
     if (font != NULL && vertical)
         objc_setAssociatedObject(ktFont(font), &fontVerticalKey, (id) kCFBooleanTrue,
@@ -2256,7 +2260,7 @@ double CTFontGetAdvancesForGlyphs(CTFontRef font, CTFontOrientation orientation,
         if (orientation == kCTFontOrientationVertical)
             [object getVerticalAdvancements: &advance forGlyphs: &glyphs[i] count: 1];
         else
-            [object getAdvancements: &advance forGlyphs: &glyphs[i] count: 1];
+            [object _getHorizontalAdvances: &advance forGlyphs: &glyphs[i] count: 1];
         if (advances != NULL)
             advances[i] = advance;
         sum += advance.width;

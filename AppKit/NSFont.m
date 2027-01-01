@@ -375,6 +375,20 @@ static NSFont *fontInFamilyWithWeight(NSString *family, CGFloat size, NSFontWeig
     return [self systemFontOfSize: size];
 }
 
++ (NSFont *) systemFontOfSize: (CGFloat) size weight: (NSFontWeight) weight width: (NSFontWidth) width {
+    NSFont *font = [self systemFontOfSize: size weight: weight];
+    if (width == 0)
+        return font;
+
+    NSFontDescriptor *descriptor = [font fontDescriptor];
+    NSMutableDictionary *traits = [NSMutableDictionary dictionaryWithDictionary: [descriptor objectForKey: NSFontTraitsAttribute]];
+    [traits setObject: [NSNumber numberWithDouble: width] forKey: NSFontWidthTrait];
+    descriptor = [descriptor fontDescriptorByAddingAttributes:
+                  [NSDictionary dictionaryWithObject: traits forKey: NSFontTraitsAttribute]];
+    // Core Text can fall back to the available face if the system family lacks the requested width.
+    return [self fontWithDescriptor: descriptor size: [font pointSize]] ?: font;
+}
+
 + (NSFont *) _monospacedFaceOfSize: (CGFloat) size
                                  weight: (NSFontWeight) weight {
     NSFont *font = [self userFixedPitchFontOfSize: size];
@@ -527,6 +541,22 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
         [coder encodeObject: _name forKey: @"NSName"];
 #endif
         [coder encodeFloat: _pointSize forKey: @"NSSize"];
+        // The matrix, which has the size in it, is archived as six big-endian floats when the size does not tell it.
+        const CGFloat *matrix = NS_EXTRA(NSFont, self)->_matrix;
+        if (matrix[0] != _pointSize || matrix[1] != 0 || matrix[2] != 0 || matrix[3] != _pointSize || matrix[4] != 0 || matrix[5] != 0) {
+            uint32_t floats[6];
+            for (int i = 0; i < 6; i++) {
+                union {
+                    float flt;
+                    uint32_t dword;
+                } value;
+                value.flt = (float) matrix[i];
+                floats[i] = NSSwapHostIntToBig(value.dword);
+            }
+            [coder encodeBytes: (const uint8_t *) floats length: sizeof(floats) forKey: @"NSMatrix"];
+        }
+        if ([self isVertical])
+            [coder encodeObject: [self fontDescriptor] forKey: @"NSDescriptor"];
     } else {
         [NSException raise: NSInvalidArgumentException
                     format: @"%@ can not encodeWithCoder:%@", [self class],
@@ -537,6 +567,8 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
 - initWithCoder: (NSCoder *) coder {
     NSString *name;
     CGFloat size;
+    CGFloat matrix[6];
+    BOOL hasMatrix = NO, vertical = NO;
 
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
@@ -553,7 +585,10 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
                 (const uint32_t *) [keyed decodeBytesForKey: @"NSMatrix"
                                              returnedLength: &matrixLen];
 
-        if (matrixLen >= 6 * sizeof(float) && matrixBytes) {
+        hasMatrix = matrixBytes != NULL && matrixLen >= 6 * sizeof(float);
+        NSFontDescriptor *descriptor = [keyed decodeObjectOfClass: [NSFontDescriptor class] forKey: @"NSDescriptor"];
+        vertical = ([descriptor symbolicTraits] & kCTFontVerticalTrait) != 0;
+        if (hasMatrix) {
             for (int i = 0; i < 6; i++) {
                 union {
                     uint32_t dword;
@@ -561,7 +596,7 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
                 } ff;
 
                 ff.dword = NSSwapBigIntToHost(matrixBytes[i]);
-                NS_EXTRA(NSFont, self)->_matrix[i] = ff.flt;
+                matrix[i] = ff.flt;
             }
         }
     } else {
@@ -633,11 +668,13 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
     }
 
     [self release];
-    NSFont *realFont = [[NSFont fontWithName: name size: size] retain];
+    NSFont *realFont = hasMatrix ? [NSFont fontWithName: name matrix: matrix] : [NSFont fontWithName: name size: size];
+    if (vertical)
+        realFont = [realFont verticalFont];
 
     O2FontLog(@"coded font name: %@ translated font name: %@ rendered font: %@",
               fontName, name, realFont);
-    return realFont;
+    return [realFont retain];
 }
 
 - (id) _initWithName: (NSString *) name
@@ -784,8 +821,20 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
                            size: (CGFloat) size
                   textTransform: (NSAffineTransform *) transform
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSFont *font = [self fontWithDescriptor: descriptor size: size];
+    if (font == nil || transform == nil)
+        return font;
+    // As in a font's matrix, the size is part of the transform: it replaces that of the descriptor.
+    NSAffineTransformStruct values = [transform transformStruct];
+    CGFloat matrix[6] = {values.m11, values.m12, values.m21, values.m22, values.tX, values.tY};
+    if (matrix[3] > 0 && matrix[0] == matrix[3] && matrix[1] == 0 && matrix[2] == 0)
+        return [self fontWithDescriptor: descriptor size: matrix[3]];
+    return [self fontWithName: [font fontName] matrix: matrix];
+}
+
++ (NSFont *) fontWithDescriptor: (NSFontDescriptor *) descriptor
+                  textTransform: (NSAffineTransform *) transform {
+    return [self fontWithDescriptor: descriptor size: 0 textTransform: transform];
 }
 
 - (NSFont *) fontWithSize: (CGFloat) fontSize {
@@ -1011,6 +1060,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
             NS_EXTRA(NSFont, result)->_cgFont = CGFontRetain(NS_EXTRA(NSFont, self)->_cgFont);
             NS_EXTRA(NSFont, result)->_ctFont = (CTFontRef) [(id) NS_EXTRA(NSFont, self)->_ctFont retain];
             NS_EXTRA(NSFont, result)->_isScreenFont = YES;
+            NS_EXTRA(NSFont, result)->_isVertical = NS_EXTRA(NSFont, self)->_isVertical;
             NS_EXTRA(NSFont, result)->_renderingMode = mode;
             NS_EXTRA(NSFont, self)->_screenFonts[mode] = result;
         }
@@ -1095,8 +1145,35 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 }
 
 - (NSRect) boundingRectForGlyph: (NSGlyph) glyph {
-    NSUnimplementedMethod();
-    return NSMakeRect(0, 0, 0, 0);
+    return [self boundingRectForCGGlyph: (CGGlyph) glyph];
+}
+
+- (NSRect) boundingRectForCGGlyph: (CGGlyph) glyph {
+    NSRect rect = NSZeroRect;
+    [self getBoundingRects: &rect forCGGlyphs: &glyph count: 1];
+    return rect;
+}
+
+- (BOOL) isVertical {
+    return NS_EXTRA(NSFont, self)->_isVertical;
+}
+
+// The font itself when it has no metrics for vertical text, as on macOS 10.14.4 and 27.3.
+- (NSFont *) verticalFont {
+    if ([self isVertical])
+        return self;
+    CTFontRef font = NS_EXTRA(NSFont, self)->_ctFont;
+    CFDataRef metrics = CTFontCopyTable(font, kCTFontTableVmtx, kCTFontTableOptionNoOptions);
+    if (metrics == NULL)
+        return self;
+    CFRelease(metrics);
+    CTFontRef vertical = CTFontCreateCopyWithSymbolicTraits(font, 0, NULL,
+                                                          kCTFontVerticalTrait, kCTFontVerticalTrait);
+    if (vertical == NULL)
+        return self;
+    NSFont *result = [NSFont _fontWithCoreTextFont: vertical];
+    CFRelease(vertical);
+    return result;
 }
 
 - (NSMultibyteGlyphPacking) glyphPacking {
@@ -1108,8 +1185,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 }
 
 - (NSGlyph) glyphWithName: (NSString *) name {
-    NSUnimplementedMethod();
-    return 0;
+    return CTFontGetGlyphWithName(NS_EXTRA(NSFont, self)->_ctFont, (CFStringRef) name);
 }
 
 - (BOOL) glyphIsEncoded: (NSGlyph) glyph {
@@ -1117,14 +1193,13 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
 }
 
 - (NSSize) advancementForGlyph: (NSGlyph) glyph {
-    CGSize cgSize;
-    CGGlyph cgGlyphs[1] = {glyph};
+    return [self advancementForCGGlyph: (CGGlyph) glyph];
+}
 
-    CTFontGetAdvancesForGlyphs(NS_EXTRA(NSFont, self)->_ctFont, 0, cgGlyphs, &cgSize, 1);
-
-    if (fontUsesIntegerAdvancements(self))
-        cgSize.width = floor(cgSize.width + 0.5);
-    return NSMakeSize(cgSize.width, cgSize.height);
+- (NSSize) advancementForCGGlyph: (CGGlyph) glyph {
+    NSSize advance = NSZeroSize;
+    [self getAdvancements: &advance forCGGlyphs: &glyph count: 1];
+    return advance;
 }
 
 - (NSSize) maximumAdvancement {
@@ -1301,35 +1376,64 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
                forGlyphs: (const NSGlyph *) glyphs
                    count: (NSUInteger) count
 {
-    CGGlyph cgGlyphs[count];
-    NSInteger i;
+    if (advancements == NULL || glyphs == NULL)
+        return;
+    CGGlyph converted[128];
+    while (count != 0) {
+        NSUInteger length = MIN(count, sizeof(converted) / sizeof(*converted));
+        for (NSUInteger i = 0; i < length; i++)
+            converted[i] = (CGGlyph) glyphs[i];
+        [self getAdvancements: advancements forCGGlyphs: converted count: length];
+        count -= length;
+        glyphs += length;
+        advancements += length;
+    }
+}
 
-    for (i = 0; i < count; i++)
-        cgGlyphs[i] = glyphs[i];
-
-    CTFontGetAdvancesForGlyphs(NS_EXTRA(NSFont, self)->_ctFont, 0, cgGlyphs, advancements, count);
-
+- (void) getAdvancements: (NSSize *) advancements
+              forCGGlyphs: (const CGGlyph *) glyphs
+                    count: (NSUInteger) count {
+    if (count == 0 || advancements == NULL || glyphs == NULL)
+        return;
+    CTFontGetAdvancesForGlyphs(NS_EXTRA(NSFont, self)->_ctFont,
+                              [self isVertical] ? kCTFontOrientationVertical : kCTFontOrientationHorizontal,
+                              glyphs, advancements, count);
     if (fontUsesIntegerAdvancements(self))
-        for (i = 0; i < count; i++)
+        for (NSUInteger i = 0; i < count; i++)
             advancements[i].width = floor(advancements[i].width + 0.5);
 }
 
 - (void) getAdvancements: (NSSize *) advancements
          forPackedGlyphs: (const void *) packed
-                  length: (NSUInteger) length
-{
-    CTFontGetAdvancesForGlyphs(NS_EXTRA(NSFont, self)->_ctFont, 0, packed, advancements, length);
-
-    if (fontUsesIntegerAdvancements(self))
-        for (NSUInteger i = 0; i < length; i++)
-            advancements[i].width = floor(advancements[i].width + 0.5);
+                  length: (NSUInteger) length {
+    [self getAdvancements: advancements forCGGlyphs: packed count: length];
 }
 
 - (void) getBoundingRects: (NSRect *) rects
                 forGlyphs: (const NSGlyph *) glyphs
-                    count: (NSUInteger) count
-{
-    NSUnimplementedMethod();
+                    count: (NSUInteger) count {
+    if (rects == NULL || glyphs == NULL)
+        return;
+    CGGlyph converted[128];
+    while (count != 0) {
+        NSUInteger length = MIN(count, sizeof(converted) / sizeof(*converted));
+        for (NSUInteger i = 0; i < length; i++)
+            converted[i] = (CGGlyph) glyphs[i];
+        [self getBoundingRects: rects forCGGlyphs: converted count: length];
+        count -= length;
+        glyphs += length;
+        rects += length;
+    }
+}
+
+- (void) getBoundingRects: (NSRect *) rects
+              forCGGlyphs: (const CGGlyph *) glyphs
+                    count: (NSUInteger) count {
+    if (count == 0 || rects == NULL || glyphs == NULL)
+        return;
+    CTFontGetBoundingRectsForGlyphs(NS_EXTRA(NSFont, self)->_ctFont,
+                                   [self isVertical] ? kCTFontOrientationVertical : kCTFontOrientationHorizontal,
+                                   glyphs, rects, count);
 }
 
 - (NSUInteger) getGlyphs: (NSGlyph *) glyphs
@@ -1395,6 +1499,7 @@ static const CGFloat NSFontDefaultScreenIntegerAdvancementsLimit = 16;
     NS_EXTRA(NSFont, font)->_matrix[0] = font->_pointSize;
     NS_EXTRA(NSFont, font)->_matrix[3] = font->_pointSize;
     NS_EXTRA(NSFont, font)->_encoding = encoding;
+    NS_EXTRA(NSFont, font)->_isVertical = (CTFontGetSymbolicTraits(ctFont) & kCTFontVerticalTrait) != 0;
     NS_EXTRA(NSFont, font)->_cgFont = cgFont;
     NS_EXTRA(NSFont, font)->_ctFont = (CTFontRef) [(id) ctFont retain];
     return [font autorelease];
