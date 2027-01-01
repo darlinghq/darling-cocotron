@@ -132,7 +132,7 @@ typedef enum {
     BOOL _popupDismissed;
     BOOL _ignoresMouse; // what the window system window was told last
     BOOL _mouseWhereDrawn; // it takes the mouse only where it draws something (see CGSDrawnMask.h)
-    int _mouseCallPending, _drawnRectsPending; // another thread asked the main thread for this already (atomic)
+    int _mouseCallPending, _drawnRectsPending, _parentCommitPending; // another thread asked the main thread for this already (atomic)
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
