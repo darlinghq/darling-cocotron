@@ -2,8 +2,9 @@
 //
 // A selection binding of the pop-up button's cell applies its value without the button's own binding of the same key
 // writing it back: not when the cell is bound, and not when the model changes. macOS does the same for each of the four
-// keys, with the two bindings on one model or on two, and announces nothing for the button's key. Not documented.
-// Evidence: black-box observation on macOS 26 (x86_64, hosted runs 53094980214 and 53095300681).
+// keys, with the two bindings on one model or on two, and announces nothing for the button's key. With two models, a
+// change of one side's content shows that side's value. Not documented. Evidence: black-box observation on macOS 26
+// (x86_64, hosted runs 53094980214, 53095300681 and 53096173495).
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -53,6 +54,9 @@ static void testBinding(NSString *binding, id first, id second, id third) {
     NSString *what = binding;
     NSPopUpButton *button = makeButton();
     Model *model = makeModel(second), *other;
+    // different arrays: a content array equal to what the items already stand for is not applied again here
+    NSArray *more = [NSArray arrayWithObjects: @"Alpha", @"Beta", @"Gamma", @"Delta", nil];
+    NSArray *longer = [more arrayByAddingObject: @"Epsilon"];
 
     // both on one model
     bindTo(button, binding, model);
@@ -86,6 +90,31 @@ static void testBinding(NSString *binding, id first, id second, id third) {
     CHECK([button indexOfSelectedItem] == 2);
     CHECK([model.chosen isEqual: first]);
     CHECK_WRITES(model, 0);
+
+    // a change of one side's content shows that side's value
+    model->writes = other->writes = 0;
+    other.things = more;
+    CHECK([button numberOfItems] == 4 && [button indexOfSelectedItem] == 2);
+    model.things = longer;
+    CHECK([button indexOfSelectedItem] == 0);
+    other.things = more;
+    CHECK([button indexOfSelectedItem] == 2);
+    CHECK_WRITES(model, 0);
+    CHECK_WRITES(other, 0);
+
+    // also with the cell bound first
+    button = makeButton();
+    model = makeModel(first);
+    other = makeModel(second);
+    bindTo([button cell], binding, other);
+    bindTo(button, binding, model);
+    CHECK([button indexOfSelectedItem] == 0);
+    other.things = more;
+    CHECK([button indexOfSelectedItem] == 1);
+    model.things = longer;
+    CHECK([button indexOfSelectedItem] == 0);
+    CHECK_WRITES(model, 0);
+    CHECK_WRITES(other, 0);
 }
 
 static NSNumber *num(NSInteger value) {
