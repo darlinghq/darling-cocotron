@@ -213,13 +213,14 @@ static BOOL valuesEqual(id a, id b) {
         return;
     }
     NSUserDefaults *defaults = [[_defaults retain] autorelease];
-    BOOL appliesImmediately = _appliesImmediately;
     [_lock unlock];
-
-    BOOL writes = appliesImmediately && defaults != nil;
 
     [self willChangeValueForKey: key];
     [_lock lock];
+    // Read with the mark, so that an edit cannot miss the write-out that
+    // happens when the flag turns YES.
+    BOOL appliesImmediately = _appliesImmediately;
+    BOOL writes = appliesImmediately && defaults != nil;
     if (writes)
         [_writingKeys addObject: key];
     if (!_invalidated) {
