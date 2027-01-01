@@ -183,7 +183,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
         if (untilMouseUp) {
             if (_autorepeat && sendAction)
-                [(NSControl *) controlView sendAction: _action to: _target];
+                [(NSControl *) controlView sendAction: _action to: [self target]];
 
             event = [[controlView window]
                     nextEventMatchingMask: NSPeriodicMask | NSLeftMouseUpMask |

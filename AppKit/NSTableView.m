@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <stdlib.h>
 #import <AppKit/NSPrivateConstants.h>
 #import <AppKit/NSTypeSelect.h>
+#import "NSWeakOwner.h"
 #import "NSTableViewStyleData.h"
 
 NSString *const NSTableViewSelectionIsChangingNotification =
@@ -358,8 +359,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         [coder decodeValuesOfObjCTypes: "@@@ff@@f::i", &headerView, &cornerView, &cols, &spacingW, &spacingH, &bgColor,
                                         &gridColor, &rowH, &action, &doubleAction, &flags];
         id aDelegate = [coder decodeObject];
-        _dataSource = [coder decodeObject];
-        NS_EXTRA(NSTableView, self)->_target = [coder decodeObject];
+        storeWeakOwner(&_dataSource, [coder decodeObject]);
+        storeWeakOwner(&NS_EXTRA(NSTableView, self)->_target, [coder decodeObject]);
         [self setDelegate: aDelegate];
 
         _headerView = headerView;
@@ -444,6 +445,9 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (void) dealloc {
+    objc_storeWeak(&_delegate, nil);
+    objc_storeWeak(&_dataSource, nil);
+    objc_storeWeak(&NS_EXTRA(NSTableView, self)->_target, nil);
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     free(NS_EXTRA(NSTableView, self)->_rowHeights);
     NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
@@ -471,8 +475,9 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     [super dealloc];
 }
 
+// The target, data source and delegate are zeroing weak references, as the public documentation declares them
 - target {
-    return NS_EXTRA(NSTableView, self)->_target;
+    return objc_loadWeak(&NS_EXTRA(NSTableView, self)->_target);
 }
 
 - (SEL) action {
@@ -484,11 +489,11 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - dataSource {
-    return _dataSource;
+    return objc_loadWeak(&_dataSource);
 }
 
 - delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (NSTableHeaderView *) headerView {
@@ -638,6 +643,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 // after the nib is loaded, by which time the nib's bindings are made.
 // Observed on macOS 26.7.3 and Mac OS X 10.14.4 (tests/appkit-table-data-source-check.m).
 - (void) _checkDataSource {
+    LOAD_DATA_SOURCE;
     NS_EXTRA(NSTableView, self)->_dataSourceCheckPending = NO;
     if (_dataSource == nil || [self _binderForBinding: @"content"] != nil ||
         [_dataSource respondsToSelector: @selector(numberOfRowsInTableView:)])
@@ -653,6 +659,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (NSInteger) numberOfRows {
+    LOAD_DATA_SOURCE;
     if (NS_EXTRA(NSTableView, self)->_dataSourceCheckPending && !NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib)
         [self _checkDataSource];
 
@@ -739,6 +746,7 @@ static CGFloat styledRowHeightForStyle(NSTableViewRowSizeStyle rowSizeStyle,
 }
 
 - (void) _updateLayoutForStyledRowHeightChange {
+    LOAD_DELEGATE;
     if (NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom)
         NS_EXTRA(NSTableView, self)->_styledRowHeight =
                 styledRowHeightForStyle([self effectiveRowSizeStyle], [self style]);
@@ -1012,7 +1020,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setTarget: target {
-    NS_EXTRA(NSTableView, self)->_target = target;
+    storeWeakOwner(&NS_EXTRA(NSTableView, self)->_target, target);
 }
 
 - (void) setAction: (SEL) action {
@@ -1024,7 +1032,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setDataSource: dataSource {
-    _dataSource = dataSource;
+    storeWeakOwner(&_dataSource, dataSource);
     if (NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib)
         NS_EXTRA(NSTableView, self)->_dataSourceCheckPending = YES;
     else
@@ -1053,7 +1061,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                                                             name: notes[i].name
                                                           object: self];
 
-    _delegate = delegate;
+    storeWeakOwner(&_delegate, delegate);
+    LOAD_DELEGATE;
 
     for (i = 0; notes[i].name != nil; ++i)
         if ([_delegate respondsToSelector: notes[i].selector])
@@ -1277,6 +1286,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (id) dataSourceObjectValueForTableColumn: (NSTableColumn *) tableColumn
                                        row: (NSInteger) row
 {
+    LOAD_DATA_SOURCE;
     if ([self _delegateMakesCellViews])
         return nil;
 
@@ -1415,6 +1425,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setSortDescriptors: (NSArray *) value {
+    LOAD_DATA_SOURCE;
     if (NS_EXTRA(NSTableView, self)->_sortDescriptors != value) {
         NSArray *old = [NS_EXTRA(NSTableView, self)->_sortDescriptors autorelease];
         NS_EXTRA(NSTableView, self)->_sortDescriptors = [value copy];
@@ -2607,6 +2618,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) delegateShouldSelectTableColumn: (NSTableColumn *) tableColumn {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:
                                                shouldSelectTableColumn:)])
         return [_delegate tableView: self shouldSelectTableColumn: tableColumn];
@@ -2615,6 +2627,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) delegateShouldSelectRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:shouldSelectRow:)])
         return [_delegate tableView: self shouldSelectRow: row];
 
@@ -2625,6 +2638,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
                    forTableColumn: (NSTableColumn *) tableColumn
                               row: (NSInteger) row
 {
+    LOAD_DATA_SOURCE;
     if ([_dataSource respondsToSelector: @selector
                      (tableView:setObjectValue:forTableColumn:row:)])
         [_dataSource tableView: self
@@ -2736,6 +2750,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 - (BOOL) delegateShouldEditTableColumn: (NSTableColumn *) tableColumn
                                    row: (NSInteger) row
 {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:
                                                shouldEditTableColumn:row:)])
         return [_delegate tableView: self
@@ -2754,6 +2769,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (void) drawRect: (NSRect) clipRect {
+    LOAD_DELEGATE;
     NSRange visibleRows;
     NSInteger drawThisRow, numberOfRows = [self numberOfRows];
 
@@ -2832,6 +2848,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // row. Programmatic changes (selectRowIndexes:byExtendingSelection:) are not
 // subject to the delegate.
 - (NSIndexSet *) _delegateFilteredSelection: (NSIndexSet *) proposed {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:selectionIndexesForProposedSelection:)]) {
         NSIndexSet *result = [_delegate tableView: self selectionIndexesForProposedSelection: proposed];
 
@@ -2955,6 +2972,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) delegateSelectionShouldChange {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector
                    (selectionShouldChangeInTableView:)])
         return [_delegate selectionShouldChangeInTableView: self];
@@ -2996,6 +3014,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) dataSourceCanSetObjectValue {
+    LOAD_DATA_SOURCE;
     return [_dataSource respondsToSelector: @selector
                         (tableView:setObjectValue:forTableColumn:row:)];
 }
@@ -3042,6 +3061,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     // Button cells track the mouse by default; the delegate can change that for any cell
     BOOL tracksCell = [clickedCell isKindOfClass: [NSButtonCell class]];
 
+    LOAD_DELEGATE;
     if (clickedColumnObject != nil &&
         [_delegate respondsToSelector: @selector(tableView:shouldTrackCell:forTableColumn:row:)])
         tracksCell = [_delegate tableView: self
@@ -3139,6 +3159,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
                 NSPasteboard *pasteboard =
                         [NSPasteboard pasteboardWithName: NSDragPboard];
+                LOAD_DATA_SOURCE;
                 if ([self _dataSourceHasPasteboardWriters]) {
                     // The rows' writers are the dragging session's items; a row without one stays out
                     NSMutableArray *items = [NSMutableArray array];
@@ -3295,6 +3316,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // Double-clicking the divider after a column: the delegate may name the width.
 - (void) _sizeColumnToFit: (NSInteger) columnIndex {
+    LOAD_DELEGATE;
     NSTableColumn *column = [_tableColumns objectAtIndex: columnIndex];
     CGFloat oldWidth = [column width], width;
 
@@ -3340,15 +3362,18 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // The data source can give the rows to drag: as pasteboard writers, which come first, or onto a pasteboard
 - (BOOL) _dataSourceHasPasteboardWriters {
+    LOAD_DATA_SOURCE;
     return [_dataSource respondsToSelector: @selector(tableView:pasteboardWriterForRow:)];
 }
 
 - (BOOL) _dataSourceWritesRows {
+    LOAD_DATA_SOURCE;
     return [self _dataSourceHasPasteboardWriters] ||
            [_dataSource respondsToSelector: @selector(tableView:writeRowsWithIndexes:toPasteboard:)];
 }
 
 - (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row {
+    LOAD_DATA_SOURCE;
     return [_dataSource tableView: self pasteboardWriterForRow: row];
 }
 
@@ -3359,6 +3384,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (void) draggingSession: (NSDraggingSession *) session willBeginAtPoint: (NSPoint) screenPoint {
+    LOAD_DATA_SOURCE;
     NSIndexSet *rows = NS_EXTRA(NSTableView, self)->_draggedRows ?: [NSIndexSet indexSet];
     if ([_dataSource respondsToSelector: @selector(tableView:draggingSession:willBeginAtPoint:forRowIndexes:)])
         [_dataSource tableView: self draggingSession: session willBeginAtPoint: screenPoint forRowIndexes: rows];
@@ -3368,6 +3394,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
             endedAtPoint: (NSPoint) screenPoint
                operation: (NSDragOperation) operation
 {
+    LOAD_DATA_SOURCE;
     if ([_dataSource respondsToSelector: @selector(tableView:draggingSession:endedAtPoint:operation:)])
         [_dataSource tableView: self draggingSession: session endedAtPoint: screenPoint operation: operation];
     [NS_EXTRA(NSTableView, self)->_draggedRows release];
@@ -3426,10 +3453,12 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // The data source's side of a drop. NSOutlineView overrides these to ask its data source about items.
 - (BOOL) _dataSourceValidatesDrops {
+    LOAD_DATA_SOURCE;
     return [_dataSource respondsToSelector: @selector(tableView:validateDrop:proposedRow:proposedDropOperation:)];
 }
 
 - (NSDragOperation) _dataSourceValidateDrop: (id<NSDraggingInfo>) info {
+    LOAD_DATA_SOURCE;
     return [_dataSource tableView: self
                      validateDrop: info
                       proposedRow: NS_EXTRA(NSTableView, self)->_draggingRow
@@ -3437,6 +3466,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) _dataSourceAcceptDrop: (id<NSDraggingInfo>) info {
+    LOAD_DATA_SOURCE;
     if (![_dataSource respondsToSelector: @selector(tableView:acceptDrop:row:dropOperation:)])
         return NO;
     return [_dataSource tableView: self
@@ -3447,6 +3477,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // A drop forced on a table whose data source validates no drops
 - (BOOL) _dataSourceAcceptUnvalidatedDrop: (id<NSDraggingInfo>) info {
+    LOAD_DATA_SOURCE;
     // QUIRK: a drop that reaches a table whose data source implements no validateDrop (the drag itself
     // was refused, so this is only a drop forced on the table) still goes to acceptDrop, with the
     // target row -2 and NSTableViewDropOn; a data source without acceptDrop is not asked.
@@ -3611,6 +3642,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (NSString *) _typeSelectStringForColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:typeSelectStringForTableColumn:row:)])
         return [_delegate tableView: self typeSelectStringForTableColumn: column row: row];
 
@@ -3622,11 +3654,13 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) _shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (NSString *) search {
+    LOAD_DELEGATE;
     return ![_delegate respondsToSelector: @selector(tableView:shouldTypeSelectForEvent:withCurrentSearchString:)] ||
         [_delegate tableView: self shouldTypeSelectForEvent: event withCurrentSearchString: search];
 }
 
 - (NSInteger) _typeSelectMatchFromRow: (NSInteger) startRow toRow: (NSInteger) endRow forString: (NSString *) search {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:nextTypeSelectMatchFromRow:toRow:forString:)])
         return [_delegate tableView: self nextTypeSelectMatchFromRow: startRow toRow: endRow forString: search];
 
@@ -3736,6 +3770,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (NSString *) view: (NSView *) view stringForToolTip: (NSToolTipTag) tag point: (NSPoint) point userData: (void *) data {
+    LOAD_DELEGATE;
     NSInteger row = [self rowAtPoint: point], column = [self columnAtPoint: point];
 
     if (view != self || row < 0 || column < 0 ||
@@ -3887,6 +3922,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // Group rows come from the delegate (tableView:isGroupRow:) and span all columns.
 - (BOOL) _isGroupRow: (NSInteger) row {
+    LOAD_DELEGATE;
     return [_delegate respondsToSelector: @selector(tableView:isGroupRow:)] &&
            [_delegate tableView: self isGroupRow: row];
 }
@@ -3964,26 +4000,31 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
 }
 
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:rowViewForRow:)])
         return [_delegate tableView: self rowViewForRow: row];
     return nil;
 }
 
 - (BOOL) _delegateSuppliesRowHeights {
+    LOAD_DELEGATE;
     return ![self usesAutomaticRowHeights] && _delegate != nil &&
            [_delegate respondsToSelector: @selector(tableView:heightOfRow:)];
 }
 
 - (CGFloat) _delegateHeightOfRow: (NSInteger) row {
+    LOAD_DELEGATE;
     return [_delegate tableView: self heightOfRow: row];
 }
 
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:didAddRowView:forRow:)])
         [_delegate tableView: self didAddRowView: rowView forRow: row];
 }
 
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:didRemoveRowView:forRow:)])
         [_delegate tableView: self didRemoveRowView: rowView forRow: row];
 }
@@ -4122,10 +4163,12 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // Whether the table is view-based: its delegate makes the cell views. An
 // outline view asks its delegate with the outline view methods instead.
 - (BOOL) _delegateMakesCellViews {
+    LOAD_DELEGATE;
     return [_delegate respondsToSelector: @selector(tableView:viewForTableColumn:row:)];
 }
 
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     return [_delegate tableView: self viewForTableColumn: column row: row];
 }
 
@@ -4133,6 +4176,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // (tableView:dataCellForTableColumn:row:), else the column's data cell. Documented in NSTableViewDelegate.
 // Test: tests/appkit-table-delegate-data-cell.m
 - (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     if (![_delegate respondsToSelector: @selector(tableView:dataCellForTableColumn:row:)])
         return nil;
     return [_delegate tableView: self dataCellForTableColumn: column row: row];
@@ -4197,6 +4241,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 }
 
 - (void) _willDisplayCell: (NSCell *) cell forTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:willDisplayCell:forTableColumn:row:)])
         [_delegate tableView: self willDisplayCell: cell forTableColumn: column row: row];
 }
@@ -4218,6 +4263,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // column of a group row are black-box observations on macOS 10.14.4 and
 // 26.7.3. Test: tests/appkit-table-cell-view-object-value.m
 - (void) _setObjectValueOfCellView: (NSView *) view column: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DATA_SOURCE;
     if (![view respondsToSelector: @selector(setObjectValue:)] ||
         ![_dataSource respondsToSelector: @selector(tableView:objectValueForTableColumn:row:)])
         return;
