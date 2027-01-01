@@ -198,14 +198,13 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
                    isEqualToDate: NS_EXTRA(NSDocument, self)->_agreedFileDate];
 }
 
-// A document whose file another program changed is not autosaved any more, so
-// the user is told, once until the file's date is recorded again (a save or a
-// revert): a program that keeps writing the file must not bring up an alert at
+// A failed autosave leaves the document edited and keeps failing, so the user is
+// told, once until the file's date is recorded again (a save or a revert): not at
 // every autosave.
-- (void) _reportChangeByAnotherProcess {
-    if (NS_EXTRA(NSDocument, self)->_changeReported ||
-        ![[self class] autosavesInPlace] ||
-        ![self _isFileChangedByAnotherProcess])
+- (void) _reportFailedAutosave: (NSError *) error {
+    if (NS_EXTRA(NSDocument, self)->_autosaveFailureReported ||
+        ([[error domain] isEqualToString: NSCocoaErrorDomain] &&
+         [error code] == NSUserCancelledError))
         return;
 
     // Not on top of a sheet, which may be the question asked on closing.
@@ -218,11 +217,24 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     }
 
     // Recorded first: presenting runs the event loop.
-    NS_EXTRA(NSDocument, self)->_changeReported = YES;
+    NS_EXTRA(NSDocument, self)->_autosaveFailureReported = YES;
 
-    NSError *error = [self _changedByAnotherProcessError];
     NSLog(@"%@: %@", [self displayName], [error localizedDescription]);
     [self presentError: error];
+}
+
+// For a save that failed without saying why.
+- (NSError *) _saveFailedError {
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be saved.", nil,
+            [NSBundle bundleForClass: [NSDocument class]], @"");
+
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: NSFileWriteUnknownError
+                   userInfo: [NSDictionary
+                                     dictionaryWithObject: reason
+                                                   forKey: NSLocalizedDescriptionKey]];
 }
 
 - (instancetype) initWithContentsOfURL: (NSURL *) url
@@ -359,7 +371,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     value = [value copy];
     [NS_EXTRA(NSDocument, self)->_fileModificationDate release];
     NS_EXTRA(NSDocument, self)->_fileModificationDate = value;
-    NS_EXTRA(NSDocument, self)->_changeReported = NO;
+    NS_EXTRA(NSDocument, self)->_autosaveFailureReported = NO;
 }
 
 - (void) setFileURL: (NSURL *) url {
@@ -687,11 +699,16 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 
 - (void) _autosaveAfterDelay {
     NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
-    // Autosave is implicit: a failure leaves the document edited, so the user is told
-    // when they save or close it, and nothing is presented here. A file changed by
-    // another program is the exception: autosaving stays off until then.
-    [self autosaveWithImplicitCancellability: YES completionHandler: nil];
-    [self _reportChangeByAnotherProcess];
+    // Autosave is implicit: it leaves the document edited when it fails, and the
+    // failure is reported once. The method takes a block, so a slice without
+    // Blocks has none to call.
+#if __BLOCKS__
+    [self autosaveWithImplicitCancellability: YES
+                           completionHandler: ^(NSError *error) {
+                               if (error != nil)
+                                   [self _reportFailedAutosave: error];
+                           }];
+#endif /* __BLOCKS__ */
 }
 
 - (BOOL) readFromData: (NSData *) data
@@ -1164,7 +1181,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                              error: &error];
 
     if (!success) {
-        [self presentError: error];
+        [self presentError: error != nil ? error : [self _saveFailedError]];
     }
 
     if ([delegate respondsToSelector: selector]) {
@@ -1298,11 +1315,17 @@ struct CloseQuestion {
     id delegate;
     SEL selector;
     void *info;
+    BOOL saveFailed; // the answer to "could not be saved", not to "save changes?"
 };
 
-// The answer: save, then tell the delegate whether it was saved, or tell it at once whether the document may close.
+// The answer: save (elsewhere, after a failed save), then tell the delegate whether it was saved, or tell it at once whether the document may close.
 - (void) _closeQuestion: (struct CloseQuestion *) question decided: (NSModalResponse) response {
-    if (response == NSAlertFirstButtonReturn)
+    if (response == NSAlertFirstButtonReturn && question->saveFailed)
+        [self runModalSavePanelForSaveOperation: NSSaveAsOperation
+                                       delegate: question->delegate
+                                didSaveSelector: question->selector
+                                    contextInfo: question->info];
+    else if (response == NSAlertFirstButtonReturn)
         [self saveDocumentWithDelegate: question->delegate didSaveSelector: question->selector contextInfo: question->info];
     else
         NSDocumentCanCloseDecided(self, question->delegate, question->selector, response == NSAlertThirdButtonReturn,
@@ -1316,6 +1339,63 @@ struct CloseQuestion {
     [question->delegate release];
     free(question);
     [self release];
+}
+
+// The question is a sheet of the document window, or a panel when there is no window to show it on.
+- (void) _askCloseQuestion: (NSAlert *) alert
+                saveFailed: (BOOL) saveFailed
+                  delegate: delegate
+       shouldCloseSelector: (SEL) selector
+               contextInfo: (void *) info
+{
+    NSWindow *window = [self windowForSheet];
+    if (window != nil && [window isVisible]) {
+        // The document and the delegate are kept until the sheet ends.
+        struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
+        question->delegate = [delegate retain];
+        question->selector = selector;
+        question->info = info;
+        question->saveFailed = saveFailed;
+        [self retain];
+        [alert beginSheetModalForWindow: window
+                          modalDelegate: self
+                         didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
+                            contextInfo: question];
+    } else {
+        struct CloseQuestion question = { delegate, selector, info, saveFailed };
+        [self _closeQuestion: &question decided: [alert runModal]];
+    }
+}
+
+// Without this a document whose save fails could be neither closed nor, with its
+// application, quit: Save As, Cancel, or close without saving.
+- (void) _askAfterFailedSave: (NSError *) error
+                    delegate: delegate
+         shouldCloseSelector: (SEL) selector
+                 contextInfo: (void *) info
+{
+    if ([[error domain] isEqualToString: NSCocoaErrorDomain] &&
+        [error code] == NSUserCancelledError) {
+        NSDocumentCanCloseDecided(self, delegate, selector, NO, info);
+        return;
+    }
+
+    NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText: [NSString stringWithFormat:
+                                             NSLocalizedStringFromTableInBundle(
+                                                     DARLING_USTR("The document “%@” could not be saved."), nil,
+                                                     bundle, @""),
+                                             [self displayName]]];
+    [alert setInformativeText: [error localizedDescription]];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(DARLING_USTR("Save As…"), nil, bundle, @"")];
+    [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(DARLING_USTR("Don’t Save"), nil, bundle, @"")];
+    [self _askCloseQuestion: alert
+                 saveFailed: YES
+                   delegate: delegate
+        shouldCloseSelector: selector
+                contextInfo: info];
 }
 
 - (void) canCloseDocumentWithDelegate: delegate
@@ -1343,7 +1423,13 @@ struct CloseQuestion {
     if (autosavesInPlace && [self fileURL] != nil && !changedElsewhere) {
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
-                                   NSDocumentCanCloseDecided(self, delegate, selector, error == nil, info);
+                                   if (error == nil)
+                                       NSDocumentCanCloseDecided(self, delegate, selector, YES, info);
+                                   else
+                                       [self _askAfterFailedSave: error
+                                                        delegate: delegate
+                                             shouldCloseSelector: selector
+                                                     contextInfo: info];
                                }];
         return;
     }
@@ -1380,23 +1466,11 @@ struct CloseQuestion {
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : DARLING_USTR("Don’t Save"),
                                                                   nil, bundle, @"")];
 
-    // The question is a sheet of the document window, or a panel when there is no window to show it on.
-    NSWindow *window = [self windowForSheet];
-    if (window != nil && [window isVisible]) {
-        // The document and the delegate are kept until the sheet ends.
-        struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
-        question->delegate = [delegate retain];
-        question->selector = selector;
-        question->info = info;
-        [self retain];
-        [alert beginSheetModalForWindow: window
-                          modalDelegate: self
-                         didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
-                            contextInfo: question];
-    } else {
-        struct CloseQuestion question = { delegate, selector, info };
-        [self _closeQuestion: &question decided: [alert runModal]];
-    }
+    [self _askCloseQuestion: alert
+                 saveFailed: NO
+                   delegate: delegate
+        shouldCloseSelector: selector
+                contextInfo: info];
 }
 
 - (void) shouldCloseWindowController: (NSWindowController *) controller
@@ -2008,7 +2082,7 @@ struct CloseQuestion {
                 forSaveOperation: saveOperation
                            error: &error];
     if (!saved && error == nil)
-        error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileWriteUnknownError userInfo: nil];
+        error = [self _saveFailedError];
     if (completionHandler)
         completionHandler(saved ? nil : error);
 }
