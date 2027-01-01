@@ -1296,6 +1296,8 @@ static BOOL isRecent(uint64_t since) {
     // The tracker survives hiding: _frame keeps the fullscreen size, so the size
     // from before fullscreen would be lost if the next map saved it again.
     _pendingFullscreen = _fullscreenRecheckPending = NO;
+    _pendingMaximized = _pendingTiled = _pendingResizing = NO;
+    _refusedSize = _refusedAgainst = NSZeroSize;
     _appSizeUncommitted = NO;
     _fullscreenReported = NO;
     _maximized = NO;
@@ -2567,7 +2569,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingHeight = placed ? 0 : configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
         if (!placed)
             _pendingActivated = NO;
-        _pendingMaximized = _pendingFullscreen = NO;
+        _pendingMaximized = _pendingFullscreen = _pendingTiled = NO;
         [self scheduleConfigureApply];
         return;
     }
@@ -3014,6 +3016,14 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 // Whether the compositor currently holds the window fullscreen.
 - (BOOL) isFullScreen {
     return _mapped && [_cgsWindow toplevelIsFullscreen];
+}
+
+// Whether the compositor dictates the window's size (fullscreen, maximized, or a resizable tiled
+// window), so automatic constraint-based window fitting must not override it.
+- (BOOL) hasCompositorBoundSize {
+    BOOL resizable = (_styleMask & NSWindowStyleMaskResizable) != 0;
+    return _toplevel != NULL && _configured && _popupParent == nil &&
+           (_pendingFullscreen || _pendingMaximized || (_pendingTiled && resizable));
 }
 
 - (void) fullScreenChangedDeferred: (NSNumber *) fullscreen {

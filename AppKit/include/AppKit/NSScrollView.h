@@ -101,6 +101,7 @@ typedef NS_ENUM(NSInteger, NSScrollViewFindBarPosition) {
         CGFloat _automaticTopInset;
         CGFloat _automaticTopContentInset;
         BOOL _followsContentInsets;
+        NSView *_inspectorBarView;
     NS_EXTRA_IVARS_END(NSScrollView)
 }
 

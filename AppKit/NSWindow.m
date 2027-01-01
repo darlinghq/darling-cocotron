@@ -607,6 +607,7 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 @optional
 - (BOOL) isFullScreen;
 - (BOOL) frameSizeIsForced;
+- (BOOL) hasCompositorBoundSize;
 // The size of the frame when the user's resize began.
 - (NSSize) resizeStartFrameSize;
 - (BOOL) takeKeyRequest;
@@ -4258,6 +4259,12 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) _fitContentSizeToConstraints {
     if (_contentView == nil || [self isMiniaturized] ||
         (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskFullScreen))
+        return;
+    // Do not fight a compositor-bound (maximized/tiled/fullscreen) window size; leave the fit
+    // generation untouched so leaving that state can fit constraints again.
+    id<NSWindowPlatformWindowQueries> platform = (id<NSWindowPlatformWindowQueries>) _platformWindow;
+    if ([platform respondsToSelector: @selector(hasCompositorBoundSize)] &&
+        [platform hasCompositorBoundSize])
         return;
     if (DarlingLayoutLastGeneration(_contentView, DarlingLayoutKindWindowFit) == DarlingLayoutGeneration())
         return;
