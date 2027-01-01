@@ -146,8 +146,6 @@ input-nul-ctrl	CGSMacOSEvent.c	out->chars_len == 0 && (ev->mods & DH_MOD_CTRL) &
 input-ctrl-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x1F || ev->y == 0x7F)
 input-del-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x20)
 input-up-unheld	CGSMacOSEvent.c	if (!down && !is_held(win, ev->code))	if (0)
-input-ctrl-unmod-x	CGSMacOSEvent.c	if (ev->x == 0 && ev->y != 0 &&	if (ev->y != 0 &&
-
 post-scroll-sign	CGSConnectionMacOS.m	2, action->scroll_dy,	2, -action->scroll_dy,
 post-scroll-dy-both	CGSConnectionMacOS.m	action->scroll_dx, 0);	action->scroll_dy, 0);
 post-scroll-dx-swap	CGSConnectionMacOS.m	2, action->scroll_dy,\n                                                      action->scroll_dx, 0)	2, action->scroll_dx,\n                                                      action->scroll_dy, 0)
@@ -182,3 +180,21 @@ post-text-twice	CGSConnectionMacOS.m	if (action->text_only) {	if (1) {
 post-text-none	CGSConnectionMacOS.m	if (action->text_only) {	if (0) {
 post-text-type	CGSConnectionMacOS.m	CGEventSetType(event, kCGEventKeyUp);	(void) event;
 post-text-repeat	CGSConnectionMacOS.m	        CGEventSetIntegerValueField(event, kCGKeyboardEventAutorepeat, 0);\n        _CGSEventStreamPost(event);	        _CGSEventStreamPost(event);
+window-keys-never	CGSWindowMacOS.m	    cgs_event_decode(&_ev, event, &action);\n    [self postAction: &action];	    cgs_event_decode(&_ev, event, &action);\n    (void) action;
+window-gone-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    CGSToplevelEvent close	    [self releaseHeldButtons];\n    CGSToplevelEvent close
+window-gone-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    CGSToplevelEvent close	    [self releaseHeldKeys];\n    CGSToplevelEvent close
+window-gone-order	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    CGSToplevelEvent close	    [self releaseHeldButtons];\n    [self releaseHeldKeys];\n    CGSToplevelEvent close
+window-gone-once	CGSWindowMacOS.m	    if (_lostClosePosted)\n        return;	    (void) _lostClosePosted;
+window-invalidate-keys	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldButtons];\n        _invalidated = YES;
+window-invalidate-buttons	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldKeys];\n        _invalidated = YES;
+window-invalidate-late	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;\n        [self invalidateHost];	        _invalidated = YES;\n        [self invalidateHost];\n        [self releaseHeldKeys];\n        [self releaseHeldButtons];
+window-recreate-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (_title	    [self releaseHeldButtons];\n    if (_title
+window-recreate-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (_title	    [self releaseHeldKeys];\n    if (_title
+window-recreate-max	CGSWindowMacOS.m	    cgs_hwin_destroy(old);\n    if (_retired == nil)\n        _retired = [NSMutableArray new];\n    [_retired addObject: [NSValue valueWithPointer: old]];\n    _ev.max_w = maxW;	    cgs_hwin_destroy(old);\n    if (_retired == nil)\n        _retired = [NSMutableArray new];\n    [_retired addObject: [NSValue valueWithPointer: old]];\n    (void) maxW;
+window-route-key	CGSWindowMacOS.m	    case CGS_ACTION_KEY:\n        [[self macConnection] postKeyAction: &action forWindow: self];	    case CGS_ACTION_KEY:\n        [[self macConnection] postScrollAction: &action forWindow: self];
+window-route-scroll	CGSWindowMacOS.m	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postScrollAction: &action forWindow: self];	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postKeyAction: &action forWindow: self];
+window-route-focus	CGSWindowMacOS.m	action.focused ? kCGSToplevelEventFocusGained : kCGSToplevelEventFocusLost	action.focused ? kCGSToplevelEventFocusLost : kCGSToplevelEventFocusGained
+window-scale-store	CGSWindowMacOS.m	        _scalePct = action.scale_pct;	        (void) action.scale_pct;
+window-release-keys-max	CGSWindowMacOS.m	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX + 1)	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX)
+window-release-buttons	CGSWindowMacOS.m	cgs_event_release_held(&_ev, ups, 32)	cgs_event_release_held(&_ev, ups, 0)
+input-ctrl-unmod-x	CGSMacOSEvent.c	if (ev->x == 0 && ev->y != 0 &&	if (ev->y != 0 &&
