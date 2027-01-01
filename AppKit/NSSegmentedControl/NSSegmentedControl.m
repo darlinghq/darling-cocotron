@@ -19,7 +19,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSSegmentedCell.h>
 #import <AppKit/NSSegmentedControl.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSEvent.h>
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void) _wasDrawnWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
@@ -90,6 +92,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
     return YES;
 }
+// With full keyboard access on, the left and right arrows select a segment of a focused control that selects one, and
+// send the action; otherwise they go up the responder chain. The NSSegmentedControl reference page says that with Full
+// Keyboard Access the keyboard moves between and selects segments; which keys do it is Darling's choice.
+// Limit: momentary and select-any controls need a key segment apart from the selection, which is not kept yet.
+- (void) keyDown: (NSEvent *) event {
+    NSString *characters = [event charactersIgnoringModifiers];
+    unichar key = [characters length] == 1 ? [characters characterAtIndex: 0] : 0;
+    NSUInteger modifiers = NSShiftKeyMask | NSControlKeyMask | NSAlternateKeyMask | NSCommandKeyMask;
+
+    if ((key != NSLeftArrowFunctionKey && key != NSRightArrowFunctionKey) || ([event modifierFlags] & modifiers) != 0 ||
+        [self trackingMode] != NSSegmentSwitchTrackingSelectOne || ![self isEnabled] ||
+        ![NSApp isFullKeyboardAccessEnabled]) {
+        [super keyDown: event];
+        return;
+    }
+
+    NSInteger before = [self selectedSegment];
+
+    if (key == NSRightArrowFunctionKey)
+        [_cell makeNextSegmentKey];
+    else
+        [_cell makePreviousSegmentKey];
+    if ([self selectedSegment] != before)
+        [self sendAction: [self action] to: [self target]];
+}
+
 + (Class) cellClass {
     return [NSSegmentedCell class];
 }
@@ -342,7 +370,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) _selectedLabel {
-    return [_cell labelForSegment: [_cell selectedSegment]];
+    NSInteger selected = [_cell selectedSegment];
+
+    return selected < 0 ? nil : [_cell labelForSegment: selected];
 }
 
 - (void) _setSelectedLabel: (id) label {

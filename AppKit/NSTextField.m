@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSStringDrawer.h>
+#import <AppKit/NSTableView.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextStorage.h>
@@ -223,7 +224,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super encodeWithCoder: coder];
 
     if (coder.allowsKeyedCoding) {
-        [coder encodeObject: objc_loadWeak(&_delegate) forKey: @"NSDelegate"];
+        id delegate = objc_loadWeak(&_delegate);
+        // A delegate that can be archived goes with the field; one that cannot is kept only where something else
+        // encodes it, so that copying the field does not raise
+        if ([delegate conformsToProtocol: @protocol(NSCoding)])
+            [coder encodeObject: delegate forKey: @"NSDelegate"];
+        else
+            [coder encodeConditionalObject: delegate forKey: @"NSDelegate"];
         [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTextField, self)->_errorAction)
                      forKey: @"NSErrorAction"];
         [coder encodeDouble: NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth
@@ -657,15 +664,52 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+- (BOOL) _isInTableView {
+    for (NSView *view = [self superview]; view != nil; view = [view superview])
+        if ([view isKindOfClass: [NSTableView class]])
+            return YES;
+    return NO;
+}
+
 - (void) textDidEndEditing: (NSNotification *) note {
 
     int movement = [[[note userInfo] objectForKey: @"NSTextMovement"] intValue];
 
+    // The delegate and the action may release the field or close the window.
+    [[self retain] autorelease];
+    NSWindow *window = [[[self window] retain] autorelease];
+    BOOL wasVisible = [window isVisible];
+    // A secure field is edited in a view of its own, and is left as it was after Return
+    BOOL sharedEditor = movement == NSReturnTextMovement && [note object] == [window fieldEditor: NO forObject: self];
+
     [super textDidEndEditing: note];
 
+    BOOL sent = NO;
     if (movement == NSReturnTextMovement ||
         [[self selectedCell] sendsActionOnEndEditing])
-        [self sendAction: [self action] to: [self target]];
+        sent = [self sendAction: [self action] to: [self target]];
+
+    // QUIRK: Return goes on to the default button unless the action took it; an action that is also sent whenever
+    // editing ends does not take it. Not documented. Evidence: real key presses on macOS 26.7.3 (tier 2); Mac OS X
+    // 10.14.4 not observed. A window closed on the way has answered Return.
+    // Test: tests/appkit-window-default-button-return.m
+    if (movement == NSReturnTextMovement && (!sent || [[self selectedCell] sendsActionOnEndEditing]) &&
+        (!wasVisible || [window isVisible])) {
+        // A button that is hidden or gone from the window is not pressed, as for its key equivalent
+        NSView *button = [[window defaultButtonCell] controlView];
+        if ([[window defaultButtonCell] isEnabled] && [button window] == window && ![button isHiddenOrHasHiddenAncestor])
+            [window insertNewline: self];
+    }
+
+    // QUIRK: after Return the field is edited again, all of its text selected. Evidence: black-box observation on
+    // macOS 26.7.3 (tier 2). Test: tests/appkit-textfield-return-keeps-editing.m
+    // The field is still the
+    // first responder unless the action or the button moved the focus or closed the window, and a field in a table
+    // ends its editing there.
+    // A value the formatter rejected gets no editor: its field would refuse to give up the focus again
+    if (sharedEditor && [[self window] firstResponder] == self &&
+        [[self selectedCell] hasValidObjectValue] && (!wasVisible || [window isVisible]) && ![self _isInTableView])
+        [self selectText: nil];
 
     if (movement == NSTabTextMovement)
         [[self window] selectKeyViewFollowingView: self];

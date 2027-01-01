@@ -157,7 +157,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (NS_EXTRA(NSControl, self)->_ignoresMultiClick)
             [coder encodeBool: YES forKey: @"NSIgnoreMultiClick"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
-        [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
+        [coder encodeConditionalObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
             [coder encodeObject: NSStringFromSelector(_aux.action)
                          forKey: @"NSControlAction"];
@@ -1054,13 +1054,20 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [self validateEditing];
     [self abortEditing];
 
+    // How the editing ended; delegates read it here as well as in the editor's notification.
+    NSNumber *movement = [[note userInfo] objectForKey: @"NSTextMovement"];
+    if (movement == nil)
+        movement = [NSNumber numberWithInt: 0];
+
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSControlTextDidEndEditingNotification
                           object: self
                         userInfo: [NSDictionary
-                                          dictionaryWithObject: [note object]
-                                                        forKey: @"NSFieldEdito"
-                                                                @"r"]];
+                                          dictionaryWithObjectsAndKeys: [note object],
+                                                                        @"NSFieldEditor",
+                                                                        movement,
+                                                                        @"NSTextMovement",
+                                                                        nil]];
 
     // If this control's value is bound to an object that conforms to
     // NSEditorRegistration, unregister as an editor.

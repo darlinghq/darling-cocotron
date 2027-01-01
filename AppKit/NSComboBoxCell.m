@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTableView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSLegacyIvarAccess.h>
 
 @interface NSTextView (NSComboBoxEditing)
 - (BOOL) _beginEditing;
@@ -35,6 +36,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSComboTableView
 @end
+
+#ifdef __i386__
+_Static_assert(sizeof(NSComboBoxCell) == 88, "NSComboBoxCell must keep Apple's i386 instance size");
+#endif
 
 @implementation NSComboBoxCell
 
@@ -48,6 +53,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [self setScrollable: YES];
         _objectValues = [NSMutableArray new];
         _numberOfVisibleItems = 5;
+        _hasVerticalScroller = YES; // the documented default
         _isButtonBordered = YES;
         _buttonEnabled = YES;
         _buttonPressed = NO;
@@ -59,6 +65,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if ((self = [super initImageCell: image])) {
         _objectValues = [NSMutableArray new];
         _numberOfVisibleItems = 5;
+        _hasVerticalScroller = YES; // the documented default
         _isButtonBordered = YES;
         _buttonEnabled = YES;
         _buttonPressed = NO;
@@ -66,8 +73,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+// Keyed only: NSCell raises for any other coder. The Darling keys are for settings whose keys in
+// Apple's archives are not read here.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+
+    [coder encodeObject: _objectValues forKey: @"NSPopUpListData"];
+    [coder encodeInt: (int) _numberOfVisibleItems forKey: @"NSVisibleItemCount"];
+    [coder encodeBool: _usesDataSource forKey: @"NSUsesDataSource"];
+    [coder encodeBool: _hasVerticalScroller forKey: @"NSHasVerticalScroller"];
+    [coder encodeBool: _completes forKey: @"NSCompletes"];
+    [coder encodeConditionalObject: _dataSource forKey: @"NSDataSource"];
+    [coder encodeBool: _isButtonBordered forKey: @"DarlingButtonBordered"];
+    [coder encodeDouble: _itemHeight forKey: @"DarlingItemHeight"];
+    [coder encodeDouble: _intercellSpacing.width forKey: @"DarlingIntercellSpacingWidth"];
+    [coder encodeDouble: _intercellSpacing.height forKey: @"DarlingIntercellSpacingHeight"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -84,7 +104,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _hasVerticalScroller =
                 [keyed decodeBoolForKey: @"NSHasVerticalScroller"];
         _completes = [keyed decodeBoolForKey: @"NSCompletes"];
-        _isButtonBordered = YES;
+        _isButtonBordered = ![keyed containsValueForKey: @"DarlingButtonBordered"] ||
+                            [keyed decodeBoolForKey: @"DarlingButtonBordered"];
+        _itemHeight = [keyed decodeDoubleForKey: @"DarlingItemHeight"];
+        _intercellSpacing.width = [keyed decodeDoubleForKey: @"DarlingIntercellSpacingWidth"];
+        _intercellSpacing.height = [keyed decodeDoubleForKey: @"DarlingIntercellSpacingHeight"];
         _buttonEnabled = YES;
         _buttonPressed = NO;
     } else {
@@ -125,13 +149,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) dealloc {
     [_objectValues release];
+    NS_EXTRA_FREE(NSComboBoxCell, self);
     [super dealloc];
 }
 
 - copyWithZone: (NSZone *) zone {
     NSComboBoxCell *copy = [super copyWithZone: zone];
 
-    copy->_objectValues = [_objectValues copy];
+    copy->_objectValues = [_objectValues mutableCopy];
+    NS_EXTRA_COPY(NSComboBoxCell, copy, self);
+    NS_EXTRA(NSComboBoxCell, copy)->_list = nil;
 
     return copy;
 }
@@ -327,7 +354,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self _updateButtonEnabled];
 }
 
+// The list selection follows the content: the item equal to it is selected, until it is deselected.
+// New content ends that; setting an equal value again does not.
+- (void) setObjectValue: (id<NSCopying>) value {
+    if ((id) value != [self objectValue] && ![(id) value isEqual: [self objectValue]])
+        _listDeselected = NO;
+    [super setObjectValue: value];
+}
+
 - (NSInteger) indexOfSelectedItem {
+    if (_listDeselected)
+        return -1;
     NSInteger index = _usesDataSource ? [self indexOfItemWithObjectValue: [self objectValue]]
                                       : (NSInteger) [_objectValues indexOfObject: [self objectValue]];
     return (index != NSNotFound) ? index : -1;
@@ -335,7 +372,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - objectValueOfSelectedItem {
     if (!_usesDataSource)
-        return [self objectValue];
+        return _listDeselected ? nil : [self objectValue];
     else {
         NSLog(@"*** -[%@ %s] should not be called when usesDataSource is set "
               @"to YES",
@@ -348,6 +385,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (index < 0 || index >= [self numberOfItems])
         return;
 
+    _listDeselected = NO;
     [self setObjectValue: [self itemObjectValueAtIndex: index]];
 }
 
@@ -361,16 +399,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
               [self class], sel_getName(_cmd));
 }
 
+// Only the list selection is dropped; the text stays.
+// https://developer.apple.com/documentation/appkit/nscomboboxcell/deselectitem(at:)
 - (void) deselectItemAtIndex: (NSInteger) index {
-    NSUnimplementedMethod();
+    if (index >= 0 && index == [self indexOfSelectedItem])
+        _listDeselected = YES;
+}
+
+// The open list scrolls now; otherwise the last request is applied when it opens.
+- (void) _scrollListToItemAtIndex: (NSInteger) index toTop: (BOOL) toTop {
+    NSComboBoxWindow *list = NS_EXTRA(NSComboBoxCell, self)->_list;
+
+    if (list != nil) {
+        [list scrollItemAtIndex: index toTop: toTop];
+    } else {
+        NS_EXTRA(NSComboBoxCell, self)->_scrollIndex = index;
+        NS_EXTRA(NSComboBoxCell, self)->_scrollRequest = toTop ? 1 : 2;
+    }
 }
 
 - (void) scrollItemAtIndexToTop: (NSInteger) index {
-    NSUnimplementedMethod();
+    [self _scrollListToItemAtIndex: index toTop: YES];
 }
 
 - (void) scrollItemAtIndexToVisible: (NSInteger) index {
-    NSUnimplementedMethod();
+    [self _scrollListToItemAtIndex: index toTop: NO];
 }
 
 - (void) noteNumberOfItemsChanged {
@@ -487,7 +540,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _buttonPressed = YES;
     [nc postNotificationName: NSComboBoxWillPopUpNotification object: controlView];
     [window makeKeyAndOrderFront: self];
-    selectedIndex = [window runTrackingWithEvent: event];
+    [window layoutListWithVisibleItems: _numberOfVisibleItems scroller: _hasVerticalScroller];
+    if (selectedIndex != NSNotFound)
+        [window scrollItemAtIndex: selectedIndex toTop: NO];
+    if (NS_EXTRA(NSComboBoxCell, self)->_scrollRequest != 0)
+        [window scrollItemAtIndex: NS_EXTRA(NSComboBoxCell, self)->_scrollIndex
+                            toTop: NS_EXTRA(NSComboBoxCell, self)->_scrollRequest == 1];
+    NS_EXTRA(NSComboBoxCell, self)->_scrollRequest = 0;
+    NS_EXTRA(NSComboBoxCell, self)->_list = window;
+    @try {
+        selectedIndex = [window runTrackingWithEvent: event];
+    } @finally {
+        NS_EXTRA(NSComboBoxCell, self)->_list = nil;
+    }
     [nc postNotificationName: NSComboBoxWillDismissNotification object: controlView];
     [window close]; // release when closed=YES
     _buttonPressed = NO;
@@ -499,6 +564,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             return YES;
 
         id object = [items objectAtIndex: selectedIndex];
+        _listDeselected = NO;
         [self setObjectValue: object];
         [nc postNotificationName: NSComboBoxSelectionDidChangeNotification object: controlView];
 
