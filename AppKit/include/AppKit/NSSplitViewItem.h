@@ -51,6 +51,9 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
     BOOL _canCollapse;
     NSLayoutPriority _holdingPriority;
     CGFloat _minimumThickness;
+    CGFloat _automaticMaximumThickness;
+    CGFloat _preferredThicknessFraction;
+    int _collapseFromWindowResize; // 1 or -1 once it was set, 0 before
     CGFloat _maximumThickness;
     NSSplitViewItemCollapseBehavior _collapseBehavior;
     BOOL _springLoaded;
@@ -87,6 +90,9 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 // Both limits default to NSSplitViewItemUnspecifiedDimension (270 for an inspector,
 // a minimum of 140 for a sidebar and of 200 for a content list); assigning
 // NSSplitViewItemUnspecifiedDimension stores it, which sets no limit.
+@property CGFloat automaticMaximumThickness API_AVAILABLE(macos(10.11));
+@property CGFloat preferredThicknessFraction API_AVAILABLE(macos(10.11));
+@property BOOL canCollapseFromWindowResize API_AVAILABLE(macos(10.14));
 @property CGFloat minimumThickness;
 @property CGFloat maximumThickness;
 @property NSSplitViewItemCollapseBehavior collapseBehavior;

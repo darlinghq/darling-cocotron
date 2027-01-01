@@ -18,8 +18,12 @@
 */
 
 #import "NSSplitViewItemInternal.h"
+#import <AppKit/NSScrollEdgeEffectStyle.h>
+#import <objc/runtime.h>
 
 // NSSplitViewItem shows the view above or below the view of the item. automaticallyAppliesContentInsets is stored only.
+static const char preferredEdgeStyleKey;
+
 @implementation NSSplitViewItemAccessoryViewController
 
 // A hidden accessory takes no height and stays in its place in the view hierarchy (documented).
@@ -31,6 +35,16 @@
     _hidden = hidden;
     [_splitViewItem _tileAccessories];
 }
+
+// Stored only: no scroll edge effect is drawn here.
+- (NSScrollEdgeEffectStyle *) preferredScrollEdgeEffectStyle {
+    return objc_getAssociatedObject(self, &preferredEdgeStyleKey);
+}
+
+- (void) setPreferredScrollEdgeEffectStyle: (NSScrollEdgeEffectStyle *) style {
+    objc_setAssociatedObject(self, &preferredEdgeStyleKey, style, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 @synthesize automaticallyAppliesContentInsets = _automaticallyAppliesContentInsets;
 
 - (instancetype) initWithNibName: (NSString *) nibName bundle: (NSBundle *) bundle {

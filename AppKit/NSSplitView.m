@@ -89,6 +89,8 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
     if ([coder allowsKeyedCoding]) {
         [coder encodeBool: NS_EXTRA(NSSplitView, self)->_isVertical forKey: @"NSIsVertical"];
         [coder encodeInteger: NS_EXTRA(NSSplitView, self)->_dividerStyle forKey: @"NSDividerStyle"];
+        if (NS_EXTRA(NSSplitView, self)->_isPaneSplitter)
+            [coder encodeBool: YES forKey: @"NSIsPaneSplitter"];
     }
 }
 
@@ -106,6 +108,7 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
 
         NS_EXTRA(NSSplitView, self)->_isVertical = [keyed decodeBoolForKey: @"NSIsVertical"];
+        NS_EXTRA(NSSplitView, self)->_isPaneSplitter = [keyed decodeBoolForKey: @"NSIsPaneSplitter"];
         // Written for the thin and pane splitter styles; without it the
         // divider is thick, the default.
         if ([keyed containsValueForKey: @"NSDividerStyle"])
@@ -225,6 +228,17 @@ NSString *const NSSplitViewWillResizeSubviewsNotification =
      * (vertical).
      */
     return [subview isHidden];
+}
+
+// QUIRK: a flag of its own that is kept and archived: neither the divider style nor its thickness follows it. Not
+// documented. Evidence: black-box observation on macOS 10.14.4, 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-layout-controls-api.m
+- (BOOL) isPaneSplitter {
+    return NS_EXTRA(NSSplitView, self)->_isPaneSplitter;
+}
+
+- (void) setIsPaneSplitter: (BOOL) paneSplitter {
+    NS_EXTRA(NSSplitView, self)->_isPaneSplitter = paneSplitter;
 }
 
 - (void) setDividerStyle: (NSSplitViewDividerStyle) style {

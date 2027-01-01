@@ -19,6 +19,8 @@
 
 #import <AppKit/NSViewController.h>
 
+@class NSScrollEdgeEffectStyle;
+
 API_AVAILABLE(macos(26.0))
 @interface NSSplitViewItemAccessoryViewController : NSViewController {
     NSView *_containerView; // holds the view while a split view item shows it
@@ -31,6 +33,7 @@ API_AVAILABLE(macos(26.0))
 }
 
 @property(getter=isHidden) BOOL hidden;
+@property(nullable, retain) NSScrollEdgeEffectStyle *preferredScrollEdgeEffectStyle;
 @property BOOL automaticallyAppliesContentInsets;
 
 @end

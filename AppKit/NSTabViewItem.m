@@ -94,7 +94,13 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArchiveOperationException format: @"a tab view item needs a keyed archiver"];
+    [coder encodeObject: _identifier forKey: @"NSIdentifier"];
+    [coder encodeObject: _label forKey: @"NSLabel"];
+    [coder encodeObject: _view forKey: @"NSView"];
+    [coder encodeObject: _color forKey: @"NSColor"];
+    [coder encodeConditionalObject: _tabView forKey: @"NSTabView"];
 }
 
 - initWithCoder: (NSCoder *) coder {
