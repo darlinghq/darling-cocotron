@@ -53,6 +53,9 @@
 - (NSArray *) _layoutEngineConstraints;
 // Whether a view of this thread is updating its constraints or being laid out.
 + (BOOL) _isLayingOut;
+// Sent by a view to itself after it changed either of those lists: the layout engine keeps what it read from them,
+// without retaining it, and reads them again only when told.
+- (void) _layoutEngineListsChanged;
 // Whether the guide is the one -safeAreaLayoutGuide made.
 - (BOOL) _isSafeAreaGuide: (NSLayoutGuide *) guide;
 @end
