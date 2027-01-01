@@ -211,3 +211,8 @@ window-move-height	CGSWindowMacOS.m	_ev.main_max_y - action.move_y - _frame.size
 event-menu-number	CGSMacOSEvent.c	out->menu_number = ev->code;	out->menu_number = ev->code + 1;
 event-menu-serial	CGSMacOSEvent.c	out->menu_serial = (uint32_t) ev->x;	out->menu_serial = (uint32_t) ev->y;
 event-quit	CGSMacOSEvent.c	? CGS_ACTION_QUIT	? CGS_ACTION_NONE
+order-show-shown	CGSMacOSOrder.c	    if (!already_shown)\n        return 1;	    return 1;
+order-show-relative	CGSMacOSOrder.c	mode == CGS_ORDER_IN || (mode == CGS_ORDER_ABOVE && relative == 0)	mode == CGS_ORDER_IN || mode == CGS_ORDER_ABOVE
+order-show-front	CGSMacOSOrder.c	mode == CGS_ORDER_IN || (	(
+order-show-out	CGSMacOSOrder.c	    if (mode == CGS_ORDER_OUT)\n        return 0;\n    if (!already_shown)	    if (!already_shown)
+order-show-back	CGSMacOSOrder.c	(mode == CGS_ORDER_ABOVE && relative == 0)	(mode != CGS_ORDER_OUT && relative == 0)

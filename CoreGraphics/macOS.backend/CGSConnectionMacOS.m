@@ -55,7 +55,7 @@ _Static_assert(CGS_DEVICE_LCTL == NX_DEVICELCTLKEYMASK && CGS_DEVICE_LSHIFT == N
                        CGS_FLAG_SECONDARY_FN == kCGEventFlagMaskSecondaryFn,
                "NX_DEVICE*KEYMASK");
 _Static_assert((int) CGS_ORDER_BELOW == (int) kCGSOrderBelow && (int) CGS_ORDER_OUT == (int) kCGSOrderOut &&
-                       (int) CGS_ORDER_ABOVE == (int) kCGSOrderAbove,
+                       (int) CGS_ORDER_ABOVE == (int) kCGSOrderAbove && (int) CGS_ORDER_IN == (int) kCGSOrderIn,
                "CGSWindowOrderingMode");
 
 // How long the connection waits between looks at the host's connection queue when no doorbell rings: a provider that

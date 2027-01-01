@@ -22,6 +22,7 @@
 
 #import <CoreGraphics/CGSWindow.h>
 
+#import "CGSMacOSOrder.h"
 #import "CGSSurfaceMacOS.h"
 
 // The pixel layout the host is told the backing has.
@@ -298,11 +299,17 @@ static uint32_t hostStyle(unsigned int mask) {
     if (_invalidated || _hwin == NULL)
         return kCGErrorIllegalArgument;
     CGSConnectionMacOS *connection = [self macConnection];
-    [connection orderWindowID: _windowId mode: place relativeTo: window != nil ? window.windowId : 0];
+    CGSWindowID relativeId = window != nil ? window.windowId : 0;
+    BOOL wasShown = _shown;
+    [connection orderWindowID: _windowId mode: place relativeTo: relativeId];
     _shown = place != kCGSOrderOut;
     if (place == kCGSOrderOut) {
         [self cancelRetryTimer];
         cgs_hwin_retry_cancel(_hwin);
+    } else if (!cgs_order_needs_show(wasShown, (cgs_order_mode) place, (int32_t) relativeId)) {
+        // Shown already, and the order does not ask for the front: the host has no other order than SHOW, which would bring
+        // the window to the front and give it the keyboard again.
+        return kCGSErrorSuccess;
     }
     int32_t status = cgs_hwin_set(_hwin, place == kCGSOrderOut ? DH_WSET_HIDE : DH_WSET_SHOW, NULL, NULL, 0);
     [connection noteStatus: status call: place == kCGSOrderOut ? "dh_window_set(HIDE)" : "dh_window_set(SHOW)"];

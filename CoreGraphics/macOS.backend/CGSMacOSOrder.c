@@ -45,3 +45,11 @@ size_t cgs_order_place(int32_t *ids, size_t count, int32_t id, cgs_order_mode mo
     ids[at] = id;
     return out + 1;
 }
+
+int cgs_order_needs_show(int already_shown, cgs_order_mode mode, int32_t relative) {
+    if (mode == CGS_ORDER_OUT)
+        return 0;
+    if (!already_shown)
+        return 1;
+    return mode == CGS_ORDER_IN || (mode == CGS_ORDER_ABOVE && relative == 0);
+}

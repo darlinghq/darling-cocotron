@@ -42,5 +42,18 @@ int main(void) {
     CHECK(place((int32_t[]){A, B, 0}, A, CGS_ORDER_ABOVE, A, (int32_t[]){A, B, 0})); // relative to itself: front
     CHECK(place((int32_t[]){A, B, C, 0}, B, CGS_ORDER_ABOVE, D, (int32_t[]){B, A, C, 0})); // relative not in list
     CHECK(place((int32_t[]){A, B, C, 0}, B, CGS_ORDER_BELOW, D, (int32_t[]){A, C, B, 0}));
+
+    // Which orders are told to the host as a SHOW (front and key). A window that is not shown is always shown; a shown one only
+    // when the order asks for the front: a child window put next to its parent when the parent loses the focus, or a window sent
+    // to the back, must not take the keyboard again.
+    CHECK(cgs_order_needs_show(0, CGS_ORDER_IN, 0) && cgs_order_needs_show(0, CGS_ORDER_ABOVE, 0) &&
+          cgs_order_needs_show(0, CGS_ORDER_ABOVE, B) && cgs_order_needs_show(0, CGS_ORDER_BELOW, B) &&
+          cgs_order_needs_show(0, CGS_ORDER_BELOW, 0));
+    CHECK(cgs_order_needs_show(1, CGS_ORDER_IN, 0) && cgs_order_needs_show(1, CGS_ORDER_ABOVE, 0));
+    CHECK(!cgs_order_needs_show(1, CGS_ORDER_ABOVE, B) && !cgs_order_needs_show(1, CGS_ORDER_BELOW, B) &&
+          !cgs_order_needs_show(1, CGS_ORDER_BELOW, 0));
+    CHECK(!cgs_order_needs_show(0, CGS_ORDER_OUT, 0) && !cgs_order_needs_show(1, CGS_ORDER_OUT, 0));
+    // In is the front, as the list has it.
+    CHECK(place((int32_t[]){A, B, C, 0}, C, CGS_ORDER_IN, 0, (int32_t[]){C, A, B, 0}));
     CHECK_DONE();
 }
