@@ -304,6 +304,8 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
 
     if (scrolls) {
         mask |= NSScrollWheelMask | NSPeriodicMask;
+        // A matrix tracking the cell has periodic events of its own, and starting them twice raises
+        [NSEvent stopPeriodicEvents];
         [NSEvent startPeriodicEventsAfterDelay: 0.1 withPeriod: 0.05];
     }
 
