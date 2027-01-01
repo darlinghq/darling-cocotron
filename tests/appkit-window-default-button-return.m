@@ -31,10 +31,14 @@ static NSButton *lastButton;
 - (void) closingEnded: (NSNotification *) note { [[(NSView *) [note object] window] close]; }
 @end
 
-static NSEvent *returnEvent(NSWindow *window) {
+static NSEvent *keyEvent(NSWindow *window, NSString *characters, unsigned short code) {
     return [NSEvent keyEventWithType: NSEventTypeKeyDown location: NSZeroPoint modifierFlags: 0 timestamp: 0
-                        windowNumber: [window windowNumber] context: nil characters: @"\r"
-         charactersIgnoringModifiers: @"\r" isARepeat: NO keyCode: 36];
+                        windowNumber: [window windowNumber] context: nil characters: characters
+         charactersIgnoringModifiers: characters isARepeat: NO keyCode: code];
+}
+
+static NSEvent *returnEvent(NSWindow *window) {
+    return keyEvent(window, @"\r", 36);
 }
 
 static NSWindow *makeWindow(Counter *counter, NSView *content) {
@@ -116,7 +120,8 @@ int main(void) {
         [w3 sendEvent: returnEvent(w3)];
         CHECK(c3->clicks == 0, "disabled default button: clicks %d", c3->clicks);
 
-        // A delegate that refuses to end editing: no action, no click.
+        // A delegate that refuses to end editing: no action, no click, still editing. It is asked only once
+        // something was typed.
         Counter *c4 = [[Counter alloc] init];
         NSTextField *f4 = [[NSTextField alloc] initWithFrame: NSMakeRect(10, 100, 200, 22)];
         NSWindow *w4 = makeWindow(c4, f4);
@@ -124,8 +129,10 @@ int main(void) {
         [f4 setAction: @selector(fieldAction:)];
         [f4 setDelegate: (id) c4];
         [w4 makeFirstResponder: f4];
+        [w4 sendEvent: keyEvent(w4, @"a", 0)];
         [w4 sendEvent: returnEvent(w4)];
         CHECK(c4->fieldActions == 0 && c4->clicks == 0, "refused end editing: action %d clicks %d", c4->fieldActions, c4->clicks);
+        CHECK([f4 currentEditor] != nil, "refused end editing: the field is no longer edited");
 
         // A field action that closes the window: the default button is not clicked as well.
         Counter *c5 = [[Counter alloc] init];
