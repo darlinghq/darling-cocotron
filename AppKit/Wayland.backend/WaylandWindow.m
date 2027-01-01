@@ -1728,6 +1728,9 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) updateDialogForToplevel {
+    // The window of the modal session; a sheet is modal to its own document only, so it is not one here.
+    if (_toplevel != NULL)
+        [_cgsWindow setToplevelModal: _delegate != nil && _delegate == [NSApp modalWindow]];
     BOOL dialog = _toplevel != NULL && [self isDialogToplevel] &&
                   _display->_dialogManager != NULL && [_cgsWindow toplevelParent] != nil;
     if (!dialog) {
@@ -2488,6 +2491,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         break;
     case kCGSToplevelEventDismissed:
         [self dismissed];
+        break;
+    case kCGSToplevelEventModalCovered:
+        if (_mapped && !_invalidated && _delegate == [NSApp modalWindow]) {
+            [self mapAgain];
+            [_display flush];
+        }
         break;
     case kCGSToplevelEventInputMethodPreedit:
     case kCGSToplevelEventInputMethodCommit:
