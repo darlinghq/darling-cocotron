@@ -129,7 +129,11 @@ int main(void)
     expect(copy != nil && ![copy allowsTypeSelect], "type select stays off");
     expect([copy draggingSourceOperationMaskForLocal: YES] == NSDragOperationMove &&
            [copy draggingSourceOperationMaskForLocal: NO] == NSDragOperationCopy, "the drag masks are kept");
-    expect([[copy sortDescriptors] isEqual: order], "the sort descriptors are kept");
+    // NSSortDescriptor has no -isEqual: of its own here
+    expect([[copy sortDescriptors] count] == [order count] &&
+           [[[copy sortDescriptors] valueForKey: @"key"] isEqual: [order valueForKey: @"key"]] &&
+           [[[copy sortDescriptors] valueForKey: @"ascending"] isEqual: [order valueForKey: @"ascending"]],
+           "the sort descriptors are kept");
     expect([[[copy makeViewWithIdentifier: @"cell" owner: nil] identifier] isEqual: @"marker"],
            "the registered nib is kept");
 

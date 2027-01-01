@@ -44,7 +44,9 @@ int main(void)
     NSTableColumn *copy = roundTrip(column);
     expect([copy isHidden] && [[copy headerToolTip] isEqual: @"the name"], "hidden and the tool tip are kept");
     expect([copy resizingMask] == NSTableColumnAutoresizingMask, "the resizing mask is kept");
-    expect([[copy sortDescriptorPrototype] isEqual: order], "the sort descriptor prototype is kept");
+    // NSSortDescriptor has no -isEqual: of its own here
+    expect([[[copy sortDescriptorPrototype] key] isEqual: @"name"] && ![[copy sortDescriptorPrototype] ascending] &&
+           [copy sortDescriptorPrototype] != nil, "the sort descriptor prototype is kept");
     expect([[copy identifier] isEqual: @"name"] && [[copy title] isEqual: @"Name"], "the identifier and title are kept");
     expect([copy width] == 140 && [copy minWidth] == 20 && [copy maxWidth] == 300, "the widths are kept");
     expect(copy != nil && ![copy isEditable] && ![copy isResizable], "the flags are kept");
