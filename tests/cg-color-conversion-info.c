@@ -2,14 +2,18 @@
 //
 // CGColorConversionInfo (public CGColorConversionInfo.h): the CF type, the
 // creators with their list and va_list forms, the option keys and the
-// transform type values. Darling only records what an info is created with, so
-// nothing here converts colours. The test runs on macOS 26.7.3 and 10.14.4 too and states what they
+// transform type values. The public tests run on macOS 26.7.3 and 10.14.4 too and states what they
 // answer: the option key strings, NULL colour spaces and invalid transform types (the quirks below).
 // Known gap, not tested: macOS answers NULL for a list whose steps cannot be chained.
 #include <CoreGraphics/CoreGraphics.h>
 #include <string.h>
 #include <stdarg.h>
 #include <stdio.h>
+
+#ifdef DARLING
+#include <CoreGraphics/CGColorConversionInfoPrivate.h>
+#include <math.h>
+#endif
 
 // The public header declares the reference as a pointer to const.
 _Static_assert(_Generic((CGColorConversionInfoRef) 0, const struct CGColorConversionInfo *: 1, default: 0),
@@ -41,9 +45,75 @@ static CGColorConversionInfoRef createWithArguments(CFDictionaryRef options, CGC
     return info;
 }
 
+#ifdef DARLING
+static void testConversion(CGColorSpaceRef srgb, CGColorSpaceRef p3) {
+    CGColorSpaceRef linear = CGColorSpaceCreateWithName(kCGColorSpaceExtendedLinearSRGB);
+    CGColorConversionInfoRef info = createWithArguments(
+        NULL, srgb, kCGColorConversionTransformFromSpace, kCGRenderingIntentRelativeColorimetric,
+        linear, kCGColorConversionTransformToSpace, kCGRenderingIntentDefault, NULL);
+    float source[] = {0.5f, 0.04f, 1, 0, 0.25f, 0.75f}, result[6];
+    CGColorConversionLayout layout;
+    CHECK(_CGColorConversionInfoConvertColors(info, 0, NULL, NULL, &layout, NULL, 0) &&
+          layout.sourceComponents == 3 && layout.destinationComponents == 3 &&
+          layout.matrixStages == 2, "layout of a matrix conversion");
+    CHECK(_CGColorConversionInfoConvertColors(info, 2, source, result, NULL, NULL, 0) &&
+          fabsf(result[0] - 0.214041f) < 1e-5f && fabsf(result[1] - 0.04f / 12.92f) < 1e-6f &&
+          fabsf(result[4] - 0.050876f) < 1e-5f && fabsf(result[5] - 0.522522f) < 1e-5f,
+          "convert a tightly packed batch with the sRGB transfer");
+    CFRelease(info);
+
+    info = CGColorConversionInfoCreate(p3, linear);
+    CGColorConversionInfoRef proof = CGColorConversionInfoCreateFromList(
+        NULL, p3, kCGColorConversionTransformFromSpace, kCGRenderingIntentDefault,
+        srgb, kCGColorConversionTransformApplySpace, kCGRenderingIntentPerceptual,
+        linear, kCGColorConversionTransformToSpace, kCGRenderingIntentDefault, NULL);
+    const float red[] = {1, 0, 0};
+    CHECK(_CGColorConversionInfoConvertColors(info, 1, red, result, NULL, NULL, 0) &&
+          result[0] > 1.22f && result[1] < -0.04f, "extended PCS round trip keeps out-of-range values");
+    CHECK(_CGColorConversionInfoConvertColors(proof, 1, red, result, NULL, NULL, 0) &&
+          fabsf(result[0] - 1) < 1e-5f && fabsf(result[1]) < 1e-5f, "apply visits the limited sRGB gamut");
+    CFRelease(info);
+    CFRelease(proof);
+
+    info = CGColorConversionInfoCreate(srgb, NULL);
+    CHECK(!_CGColorConversionInfoConvertColors(info, 1, red, result, NULL, NULL, 0), "missing destination fails conversion");
+    CFRelease(info);
+
+    info = CGColorConversionInfoCreateFromList(
+        NULL, srgb, kCGColorConversionTransformToSpace, kCGRenderingIntentDefault,
+        p3, kCGColorConversionTransformToSpace, kCGRenderingIntentDefault, NULL);
+    CHECK(info && !_CGColorConversionInfoConvertColors(info, 0, NULL, NULL, NULL, NULL, 0),
+          "an unchainable list fails when used");
+    if (info)
+        CFRelease(info);
+
+    CGColorSpaceRef device = CGColorSpaceCreateDeviceRGB();
+    CFMutableDictionaryRef options = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                               &kCFTypeDictionaryValueCallBacks);
+    CFDictionarySetValue(options, kCGColorConversionBlackPointCompensation, kCFBooleanFalse);
+    info = CGColorConversionInfoCreateWithOptions(device, srgb, options);
+    CFDictionarySetValue(options, kCGColorConversionBlackPointCompensation, kCFBooleanTrue);
+    CGColorConversionInfoRef noBlackPoint = CGColorConversionInfoCreateWithOptions(device, srgb, options);
+    CFRelease(options);
+    CHECK(_CGColorConversionInfoConvertColors(info, 1, source, result, &layout, NULL, 0) &&
+          layout.matrixStages == 0 && fabsf(result[0] - source[0]) < 1e-5f,
+          "device matching uses the original options and the existing device-color path");
+    CHECK(!_CGColorConversionInfoConvertColors(noBlackPoint, 0, NULL, NULL, NULL, NULL, 0),
+          "compensation fails when the device black point is unknown");
+    CFRelease(noBlackPoint);
+    CFRelease(info);
+    CGColorSpaceRelease(device);
+    CGColorSpaceRelease(linear);
+}
+#endif
+
 int main(void) {
     CGColorSpaceRef srgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
     CGColorSpaceRef p3 = CGColorSpaceCreateWithName(kCGColorSpaceDisplayP3);
+
+#ifdef DARLING
+    testConversion(srgb, p3);
+#endif
 
     CHECK(kCGColorConversionBlackPointCompensation != NULL && kCGColorConversionTRCSize != NULL, "option keys");
     // QUIRK test: the key strings are what macOS holds (the black point one is not spelt like its name).

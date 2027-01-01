@@ -27,9 +27,7 @@
 CF_IMPLICIT_BRIDGING_ENABLED
 
 // A description of a conversion of colours between colour spaces. Retain and
-// release it with CFRetain and CFRelease. Darling only records what it is
-// created with: conversion is not provided, and nothing converts colours with it.
-// Only the colour spaces are recorded, not the transform types or rendering intents.
+// release it with CFRetain and CFRelease.
 typedef const struct CF_BRIDGED_TYPE(id) CGColorConversionInfo *CGColorConversionInfoRef;
 
 // What a colour space in a list passed to CGColorConversionInfoCreateFromList
@@ -40,7 +38,7 @@ typedef CF_ENUM(uint32_t, CGColorConversionInfoTransformType) {
     kCGColorConversionTransformApplySpace,
 };
 
-// Options for the Create functions. They are accepted and not applied.
+// Options for the Create functions.
 // A CFBoolean:
 COREGRAPHICS_EXPORT const CFStringRef kCGColorConversionBlackPointCompensation;
 // A CFNumber, the number of samples of a tone curve:
