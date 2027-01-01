@@ -109,6 +109,19 @@ static void checkRange(NSString *string, NSRange range) {
         [NSException raise: NSRangeException format: @"The range is not inside the string"];
 }
 
+// The checking options that ask for a language.
+static NSDictionary *languageOptions(NSString *language) {
+    NSDictionary *languageMap =
+            [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: language]
+                                        forKey: @"Latn"];
+    NSOrthography *orthography =
+            [NSOrthography orthographyWithDominantScript: @"Latn"
+                                             languageMap: languageMap];
+
+    return [NSDictionary dictionaryWithObject: orthography
+                                       forKey: NSTextCheckingOrthographyKey];
+}
+
 @implementation NSSpellChecker
 
 - init {
@@ -329,23 +342,12 @@ static NSSpellChecker *shared = nil;
            inSpellDocumentWithTag: (NSInteger) tag
                         wordCount: (NSInteger *) wordCount
 {
-
-    NSMutableDictionary *options = [NSMutableDictionary dictionary];
-
     if (language == nil) {
         language = [self currentLanguage];
     }
 
-    if (language != nil) {
-        NSDictionary *languageMap = [NSDictionary
-                dictionaryWithObject: [NSArray arrayWithObject: language]
-                              forKey: @"Latn"];
-        NSOrthography *orthography =
-                [NSOrthography orthographyWithDominantScript: @"Latn"
-                                                 languageMap: languageMap];
-
-        [options setObject: orthography forKey: NSTextCheckingOrthographyKey];
-    }
+    NSDictionary *options = language ? languageOptions(language)
+                                     : [NSDictionary dictionary];
 
     NSArray *checking = [self checkString: string
                                     range: NSMakeRange(offset,
@@ -721,8 +723,33 @@ static NSString *candidateReplacement(NSString *word) {
                              language: (NSString *) language
                inSpellDocumentWithTag: (NSInteger) tag
 {
-    NSUnimplementedMethod();
-    return 0;
+    checkRange(string, range);
+    NSString *word = [string substringWithRange: range];
+
+    // A learned or ignored word is acceptable to the user.
+    if ([word length] == 0 || [self hasLearnedWord: word] ||
+        [[self ignoredWordsInSpellDocumentWithTag: tag] containsObject: word])
+        return nil;
+
+    if (language == nil)
+        language = [self language] ? [self language] : [self currentLanguage];
+
+    // Only what the engine's text checking calls a correction of exactly this
+    // word; a misspelling or a guess is not one.
+    NSArray *results = [self checkString: string
+                                   range: range
+                                   types: (NSTextCheckingTypes) NSTextCheckingTypeCorrection
+                                 options: language ? languageOptions(language) : nil
+                  inSpellDocumentWithTag: tag
+                             orthography: NULL
+                               wordCount: NULL];
+
+    for (NSTextCheckingResult *result in results)
+        if ([result resultType] == NSTextCheckingTypeCorrection &&
+            NSEqualRanges([result range], range))
+            return [result replacementString];
+
+    return nil;
 }
 
 - (void) recordResponse: (NSCorrectionResponse) response
