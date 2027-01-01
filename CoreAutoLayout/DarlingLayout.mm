@@ -849,15 +849,18 @@ private:
         return kiwi::Expression();
     }
 
+    static bool isLeadingOrTrailing(NSInteger attr) {
+        return attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing;
+    }
+
     // The distance between two anchors (-anchorWithOffsetToAnchor:). Both ends follow the holder's direction; right to
     // left, a distance with a leading or trailing end (either one) is measured leftwards. Not measured on macOS.
     kiwi::Expression distance(NSLayoutAnchor *anchor, bool rtl, Built &made) {
         NSLayoutAnchor *start = [anchor _distanceStart], *end = [anchor _distanceEnd];
         kiwi::Expression to = attribute(standIn([end item], [end attribute], [start item], made), [end attribute], rtl, made);
         kiwi::Expression length = to - attribute(standIn([start item], [start attribute], [end item], made), [start attribute], rtl, made);
-        for (NSLayoutAnchor *side in @[ start, end ])
-            if (rtl && ([side attribute] == NSLayoutAttributeLeading || [side attribute] == NSLayoutAttributeTrailing))
-                return -length;
+        if (rtl && (isLeadingOrTrailing([start attribute]) || isLeadingOrTrailing([end attribute])))
+            return -length;
         return length;
     }
 
@@ -1305,7 +1308,7 @@ private:
             expression = expression - distance(secondDistance, rtl, made) * [constraint multiplier];
         // Right to left, leading and trailing are measured leftwards: leading == other.trailing + 5 is 5 to its left,
         // and trailing >= other.trailing is at or left of it.
-        if (rtl && (solverAttribute == NSLayoutAttributeLeading || solverAttribute == NSLayoutAttributeTrailing))
+        if (rtl && isLeadingOrTrailing(solverAttribute))
             expression = -expression;
         expression = expression - [constraint constant];
         switch ([constraint relation]) {
