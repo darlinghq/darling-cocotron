@@ -222,6 +222,19 @@ NSMapTableKeyCallBacks O2PDFOwnedCStringKeyCallBacks = {O2PDFHashCString,
     return NSCountMapTable(_table);
 }
 
+- (void) applyRawFunction: (void (*)(const char *key, O2PDFObject *value,
+                                    void *info)) function
+                     info: (void *) info
+{
+    NSMapEnumerator state = NSEnumerateMapTable(_table);
+    const char *key;
+    O2PDFObject *value;
+
+    while (NSNextMapEnumeratorPair(&state, (void **) &key, (void **) &value))
+        function(key, value, info);
+    NSEndMapTableEnumeration(&state);
+}
+
 - (void) applyFunction: (void (*)(const char *key, O2PDFObject *value,
                                   void *info)) function
                   info: (void *) info

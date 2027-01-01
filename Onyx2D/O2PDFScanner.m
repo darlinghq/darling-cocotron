@@ -1163,9 +1163,10 @@ BOOL O2PDFParse_xref(NSData *data, O2PDFxref **xrefp) {
         if (!O2PDFParse_xrefAtPosition(data, position, &table))
             return NO;
 
-        if (lastTable == nil)
+        if (lastTable == nil) {
+            [table setStartxref: position];
             *xrefp = table;
-        else
+        } else
             [lastTable setPreviousTable: table];
 
         lastTable = table;
