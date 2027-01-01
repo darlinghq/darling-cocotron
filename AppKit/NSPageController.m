@@ -284,10 +284,13 @@
     [self willChangeValueForKey: @"arrangedObjects"];
     [NS_EXTRA(NSPageController, self)->_arrangedObjects release];
     NS_EXTRA(NSPageController, self)->_arrangedObjects = [objects copy];
-    [self _changeSelectedIndex: [objects count] - 1];
+    // The delegate hears of the change before the observers of selectedIndex do (observed on macOS 10.14.4 and 26.7.3).
+    [self willChangeValueForKey: @"selectedIndex"];
+    NS_EXTRA(NSPageController, self)->_selectedIndex = [objects count] - 1;
     [self didChangeValueForKey: @"arrangedObjects"];
     [self _showSelection];
     [self _transitionEnded];
+    [self didChangeValueForKey: @"selectedIndex"];
 }
 
 // A change the user asked for, between the live transition calls. The delegate
@@ -305,13 +308,15 @@
     // The delegate may have changed the arranged objects.
     count = [NS_EXTRA(NSPageController, self)->_arrangedObjects count];
     if (count > 0) {
-        [self _changeSelectedIndex: MIN(index, (NSInteger) count - 1)];
+        [self willChangeValueForKey: @"selectedIndex"];
+        NS_EXTRA(NSPageController, self)->_selectedIndex = MIN(index, (NSInteger) count - 1);
         // The view controller is still the old one here, as documented.
         delegate = [self delegate];
         id object = [self _selectedObject];
         if (object != nil && [delegate respondsToSelector: @selector(pageController:didTransitionToObject:)])
             [delegate pageController: self didTransitionToObject: object];
         [self _showSelection];
+        [self didChangeValueForKey: @"selectedIndex"];
     }
     delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(pageControllerDidEndLiveTransition:)])
