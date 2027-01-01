@@ -29,7 +29,7 @@ static int calls;
 }
 @end
 
-static void check(NSTableColumn *column, NSString *kind)
+static void expect(NSTableColumn *column, NSString *kind)
 {
     expect([column.identifier isEqual: @""], [NSString stringWithFormat: @"%@: the identifier is empty, not nil", kind]);
     expect(column.width == 100 && column.minWidth == 10 && column.maxWidth == FLT_MAX,
@@ -46,8 +46,8 @@ int main(void)
 {
     @autoreleasepool {
         [NSApplication sharedApplication];
-        check([[NSTableColumn alloc] init], @"init");
-        check([[Column alloc] init], @"subclass init");
+        expect([[NSTableColumn alloc] init], @"init");
+        expect([[Column alloc] init], @"subclass init");
         expect(calls == 1, [NSString stringWithFormat: @"-init calls an overridden -initWithIdentifier: once (%d)", calls]);
     }
     printf("%s\n", failures ? "FAILED" : "ALL PASSED");
