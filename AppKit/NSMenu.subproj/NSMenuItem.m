@@ -24,6 +24,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuItem.h>
+#import <Foundation/NSUserDefaults.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSGraphics.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSMenuItemBadge.h>
+#import <Foundation/NSNotification.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSButtonCell.h>
@@ -58,12 +65,30 @@ void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item) {
     objc_setAssociatedObject(view, &kViewMenuItemKey, item, OBJC_ASSOCIATION_ASSIGN);
 }
 
+static BOOL usesUserKeyEquivalents = YES;
+// What the preferences say, as long as they do not change: every item is
+// looked up when a menu opens or a key is pressed.
+static NSDictionary *userKeyEquivalents;
+static BOOL userKeyEquivalentsRead;
+
 @implementation NSMenuItem
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItem, alternate, _alternate, BOOL, isAlternate, setAlternate:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItem, allowsKeyEquivalentWhenHidden, _allowsKeyEquivalentWhenHidden, BOOL, allowsKeyEquivalentWhenHidden, setAllowsKeyEquivalentWhenHidden:)
 NS_EXTRA_SYNTHESIZE_COPY(NSMenuItem, identifier, _identifier, NSUserInterfaceItemIdentifier, identifier, setIdentifier:)
-NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, setBadge:)
+
+- (NSMenuItemBadge *) badge {
+    return NS_EXTRA(NSMenuItem, self)->_badge;
+}
+
+- (void) setBadge: (NSMenuItemBadge *) badge {
+    NSMenuItemBadge *old = NS_EXTRA(NSMenuItem, self)->_badge;
+    if (old != badge) {
+        NS_EXTRA(NSMenuItem, self)->_badge = [badge retain];
+        [old release];
+        [_menu itemChanged: self];
+    }
+}
 
 // QUIRK: the private class method +_systemImageNameForAction:tag: exists and answers nil instead of
 // raising for an unrecognized selector. Not documented. Evidence: black-box observation (tier 2) on
@@ -97,6 +122,13 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [coder encodeObject: _title forKey: @"NSTitle"];
+    NSString *subtitle = objc_getAssociatedObject(self, &kMenuItemSubtitleKey);
+    if (subtitle != nil)
+        [coder encodeObject: subtitle forKey: @"NSMenuItemSubtitle"];
+    if ([self isSectionHeader])
+        [coder encodeBool: YES forKey: @"NSIsGroupHeader"];
+    // A badge cannot be archived: macOS 26.7.3 and 27.3 raise an exception, here
+    // it is left out.
     [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_keyEquivalent forKey: @"NSKeyEquiv"];
     [coder encodeInt: NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask
               forKey: @"NSKeyEquivModMask"];
@@ -145,6 +177,11 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
 
 - initWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
+        // The keys are an observation on macOS 26.7.3.
+        objc_setAssociatedObject(self, &kMenuItemSubtitleKey, [coder decodeObjectForKey: @"NSMenuItemSubtitle"],
+                                 OBJC_ASSOCIATION_COPY_NONATOMIC);
+        NS_EXTRA(NSMenuItem, self)->_isSectionHeader = [coder decodeBoolForKey: @"NSIsGroupHeader"];
+
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
         NSString *title = [keyed decodeObjectForKey: @"NSTitle"];
         NSString *keyEquivalent = [keyed decodeObjectForKey: @"NSKeyEquiv"];
@@ -268,6 +305,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, copy)->_keyEquivalent = [NS_EXTRA(NSMenuItem, self)->_keyEquivalent copyWithZone: zone];
     ;
     NS_EXTRA(NSMenuItem, copy)->_image = [NS_EXTRA(NSMenuItem, self)->_image retain];
+    [copy _copyPaletteColorFrom: self];
     NS_EXTRA(NSMenuItem, copy)->_onStateImage = [NS_EXTRA(NSMenuItem, self)->_onStateImage retain];
     NS_EXTRA(NSMenuItem, copy)->_mixedStateImage = [NS_EXTRA(NSMenuItem, self)->_mixedStateImage retain];
     NS_EXTRA(NSMenuItem, copy)->_offStateImage = [NS_EXTRA(NSMenuItem, self)->_offStateImage retain];
@@ -422,11 +460,19 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     return NS_EXTRA(NSMenuItem, self)->_state;
 }
 
+// The one the user has chosen for the item takes the place of the
+// application's.
 - (NSString *) keyEquivalent {
+    NSString *key = [self _userKeyEquivalentWithModifierMask: NULL];
+    if (key != nil)
+        return key;
     return NS_EXTRA(NSMenuItem, self)->_keyEquivalent;
 }
 
 - (unsigned) keyEquivalentModifierMask {
+    NSUInteger mask;
+    if ([self _userKeyEquivalentWithModifierMask: &mask] != nil)
+        return mask;
     return NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask;
 }
 
@@ -652,12 +698,12 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
 // written with names and Command shows as Ctrl. Option is Alt, Shift and
 // Control are themselves. The symbols are in the macOS order.
 - (NSString *) _keyEquivalentDescription {
-    NSString *key = NS_EXTRA(NSMenuItem, self)->_keyEquivalent;
+    NSString *key = [self keyEquivalent];
 
     if ([key length] == 0)
         return @"";
 
-    NSUInteger mask = NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask;
+    NSUInteger mask = [self keyEquivalentModifierMask];
     BOOL command = (mask & NSCommandKeyMask) != 0;
     BOOL control = (mask & NSControlKeyMask) != 0;
     BOOL alt = (mask & NSAlternateKeyMask) != 0;
@@ -770,8 +816,12 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
     [_menu itemChanged: self];
 }
 
-- (NSString *) subtitle {
+- (NSString *) _menuSubtitle {
     return objc_getAssociatedObject(self, &kMenuItemSubtitleKey);
+}
+
+- (NSString *) subtitle {
+    return [self _menuSubtitle];
 }
 
 - (void) setSubtitle: (NSString *) subtitle {
@@ -825,6 +875,147 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
     objc_setAssociatedObject(self, &kMenuItemAlternateNonmatchingKey,
                              [NSNumber numberWithBool: flag],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
++ (BOOL) usesUserKeyEquivalents {
+    @synchronized([NSMenuItem class]) {
+        return usesUserKeyEquivalents;
+    }
+}
+
++ (void) setUsesUserKeyEquivalents: (BOOL) flag {
+    @synchronized([NSMenuItem class]) {
+        usesUserKeyEquivalents = flag;
+    }
+}
+
++ (NSArray *) writingToolsItems {
+    // No system Writing Tools menu provider is available.
+    return [NSArray array];
+}
+
+- (BOOL) isHiddenOrHasHiddenAncestor {
+    for (NSMenuItem *item = self; item != nil; item = [item parentItem])
+        if ([item isHidden])
+            return YES;
+    return NO;
+}
+
+- (void) setMenu: (NSMenu *) menu {
+    [self _setMenu: menu];
+}
+
++ (void) _userDefaultsDidChange: (NSNotification *) note {
+    @synchronized([NSMenuItem class]) {
+        userKeyEquivalentsRead = NO;
+    }
+}
+
++ (NSDictionary *) _userKeyEquivalents {
+    @synchronized([NSMenuItem class]) {
+        if (!usesUserKeyEquivalents)
+            return nil;
+        if (!userKeyEquivalentsRead) {
+            static BOOL observing;
+            if (!observing) {
+                observing = YES;
+                [[NSNotificationCenter defaultCenter] addObserver: [NSMenuItem class]
+                                                         selector: @selector(_userDefaultsDidChange:)
+                                                             name: NSUserDefaultsDidChangeNotification
+                                                           object: nil];
+            }
+            // Before reading, which may post the notification.
+            userKeyEquivalentsRead = YES;
+            NSDictionary *keys =
+                    [[NSUserDefaults standardUserDefaults] dictionaryForKey: @"NSUserKeyEquivalents"];
+            [userKeyEquivalents release];
+            userKeyEquivalents = [keys count] != 0 ? [keys copy] : nil;
+        }
+        return [[userKeyEquivalents retain] autorelease];
+    }
+}
+
+// The entry for the item in the keyboard shortcuts of the user: under its title,
+// or under the titles of its menus and its own, each after an escape character.
+- (NSString *) _userKeyEquivalentWithModifierMask: (NSUInteger *) mask {
+    NSDictionary *keys = [NSMenuItem _userKeyEquivalents];
+    if (keys == nil || [_title length] == 0)
+        return nil;
+
+    NSMutableString *path = [NSMutableString string];
+    for (NSMenuItem *item = self; item != nil; item = [item parentItem])
+        [path insertString: [@"\033" stringByAppendingString: [item title] != nil ? [item title] : @""] atIndex: 0];
+    NSString *value = [keys objectForKey: path];
+    if (value == nil)
+        value = [keys objectForKey: _title];
+    if (![value isKindOfClass: [NSString class]] || [value length] == 0)
+        return nil;
+
+    NSUInteger modifiers = 0;
+    NSUInteger index = 0;
+    // The last character is the key, also if it is one of these.
+    for (; index + 1 < [value length]; index++) {
+        unichar marker = [value characterAtIndex: index];
+        if (marker == '@')
+            modifiers |= NSCommandKeyMask;
+        else if (marker == '~')
+            modifiers |= NSAlternateKeyMask;
+        else if (marker == '^')
+            modifiers |= NSControlKeyMask;
+        else if (marker == '$')
+            modifiers |= NSShiftKeyMask;
+        else
+            break;
+    }
+    if (mask != NULL)
+        *mask = modifiers;
+    return [value substringFromIndex: index];
+}
+
+- (NSString *) userKeyEquivalent {
+    NSString *key = [self _userKeyEquivalentWithModifierMask: NULL];
+    return key != nil ? key : @"";
+}
+
+static const char paletteColorKey, paletteTemplateKey, paletteSwatchKey;
+
+- (void) _setPaletteColor: (NSColor *) color templateImage: (NSImage *) image {
+    objc_setAssociatedObject(self, &paletteColorKey, color, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &paletteTemplateKey, image, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &paletteSwatchKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (void) _copyPaletteColorFrom: (NSMenuItem *) item {
+    [self _setPaletteColor: objc_getAssociatedObject(item, &paletteColorKey)
+             templateImage: objc_getAssociatedObject(item, &paletteTemplateKey)];
+}
+
+- (NSImage *) _menuImage {
+    NSImage *image = [self image];
+    NSColor *color = objc_getAssociatedObject(self, &paletteColorKey);
+    if (image != nil || color == nil)
+        return image;
+
+    NSImage *swatch = objc_getAssociatedObject(self, &paletteSwatchKey);
+    if (swatch == nil) {
+        NSImage *shape = objc_getAssociatedObject(self, &paletteTemplateKey);
+        NSSize size = shape != nil ? [shape size] : NSMakeSize(14, 14);
+        if (size.width <= 0 || size.height <= 0)
+            return nil;
+        NSRect rect = NSMakeRect(0, 0, size.width, size.height);
+        swatch = [[[NSImage alloc] initWithSize: size] autorelease];
+        [swatch lockFocus];
+        [color setFill];
+        if (shape != nil) {
+            [shape drawInRect: rect fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1];
+            NSRectFillUsingOperation(rect, NSCompositeSourceIn);
+        } else {
+            [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(rect, 1, 1)] fill];
+        }
+        [swatch unlockFocus];
+        objc_setAssociatedObject(self, &paletteSwatchKey, swatch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return swatch;
 }
 
 @end

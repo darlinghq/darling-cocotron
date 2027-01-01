@@ -82,3 +82,19 @@ void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item);
 - (void) _setIsAlternateDespiteNonmatchingModifiers: (BOOL) flag;
 
 @end
+
+@interface NSMenu (MenuTrackingState)
+- (NSRect) _confinementRectOnScreen: (NSScreen *) screen;
+- (void) _setTrackingHighlight: (NSMenuItem *) item;
+- (void) _setAttachedMenu: (NSMenu *) menu;
+@end
+
+@interface NSMenuItem (MenuDrawingState)
+- (NSString *) _menuSubtitle;
+// The shortcut the user has chosen, or nil.
+- (NSString *) _userKeyEquivalentWithModifierMask: (NSUInteger *) mask;
+// The image, or what stands for the color of an item in a palette.
+- (NSImage *) _menuImage;
+- (void) _setPaletteColor: (NSColor *) color templateImage: (NSImage *) image;
+- (void) _copyPaletteColorFrom: (NSMenuItem *) item;
+@end
