@@ -545,6 +545,17 @@ static void checkArchives(void) {
     CHECK(NSEqualPoints([restored imageOrigin], NSMakePoint(2, 4)));
 }
 
+static void checkGlyphNames(void) {
+    NSFont *font = [NSFont fontWithName: @"Helvetica" size: 12];
+    unichar character = 'A';
+    CGGlyph glyph = 0;
+    CHECK(CTFontGetGlyphsForCharacters((CTFontRef) font, &character, &glyph, 1));
+    CHECK(glyph != 0 && [font glyphWithName: @"A"] == glyph);
+    CHECK([font glyphWithName: @"nonesuch"] == 0);
+    CHECK([font glyphWithName: @""] == 0);
+    CHECK([font glyphWithName: nil] == 0);
+}
+
 static void checkFontsAndSpelling(void) {
     NSFont *font = [NSFont systemFontOfSize: 16 weight: NSFontWeightRegular];
     if ([NSFont respondsToSelector: @selector(systemFontOfSize:weight:width:)])
@@ -837,6 +848,7 @@ int main(void) {
     checkTables();
     checkDrawing();
     checkArchives();
+    checkGlyphNames();
     checkFontsAndSpelling();
     checkAttributes();
     checkTextActions();
