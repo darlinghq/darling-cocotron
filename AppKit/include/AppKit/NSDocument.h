@@ -65,6 +65,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         NSMutableArray *_activeEditors; // registered via NSEditorRegistration
         BOOL _draft;
         BOOL _autosaveScheduled;
+        BOOL _closed; // -close ran and nothing has shown the document since
         NSString *_displayName;
         BOOL _displayNameReset;
         NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
@@ -72,7 +73,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         NSOperationQueue *_presenterQueue; // made when first asked for: -presentedItemOperationQueue
         BOOL _autosaveFailureReported; // the user was told that autosaving fails
     BOOL _savedForClosing;
-        NSDate *_recordedFileDate; // the file's date at the last load or save
+        NSDate *_recordedFileDate; // the file's date at the last load or save, or failed write of ours
         NSDate *_agreedFileDate; // the date of the version the user agreed to overwrite
     NS_EXTRA_IVARS_END(NSDocument)
 }
