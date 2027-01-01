@@ -26,11 +26,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindow.h>
+#import "NSWindowFullSizeContent.h"
 
 @interface NSWindow (private)
 - (BOOL) hasMainMenu;
 + (BOOL) hasMainMenuForStyleMask: (NSUInteger) styleMask;
 + (BOOL) _reservesMenuStripForStyleMask: (NSUInteger) styleMask;
+- (void) _layerBackStandardWindowButtonsIfCovered;
+@end
+
+@interface NSView (NSThemeFrameLayers)
+- (void) _createLayersInTreeIfNeeded;
 @end
 
 static void fillThemeBackground(NSWindow *window, NSRect rect) {
@@ -99,7 +105,7 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
 
     case NSWindowToolTipBorderType:
         fillThemeBackground([self window], rect);
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect(bounds);
         return;
 
@@ -184,10 +190,24 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     [toolbarView setFrame: toolbarFrame];
     [toolbarView layoutViews];
 
-    // A hidden toolbar takes no room
-    if (toolbarView != nil && ![toolbarView isHidden])
+    // A hidden toolbar takes no room, nor does one that lies over a full-size content view
+    if (toolbarView != nil && ![toolbarView isHidden] && ![[self window] _hasFullSizeContentView])
         contentFrame.size.height -= toolbarFrame.size.height;
     [contentView setFrame: contentFrame];
+}
+
+// What the menu strip, the title bar and the toolbar cover of a window with a full-size content view. The content view
+// inherits the part that lies over it.
+- (NSEdgeInsets) safeAreaInsets {
+    NSEdgeInsets insets = [super safeAreaInsets];
+    NSWindow *window = [self window];
+
+    if ([window _hasFullSizeContentView]) {
+        insets.top += [window _contentCoverHeight];
+        if ([window hasMainMenu])
+            insets.top += [NSMainMenuView menuHeight];
+    }
+    return insets;
 }
 
 // Height of the title bar of a titled window: 22 points on macOS 10.14
@@ -201,8 +221,11 @@ static const CGFloat NSThemeFrameTitlebarHeight = 22;
 // 10.14.4 (black-box: -[NSButton frame] of the window's buttons in window
 // coordinates; macOS 26.7.3 puts its 14 point buttons at 9, 32 and 55, 9
 // points below the top).
-static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
-    return NSMakeRect(NSMinX(bounds) + 7 + 20 * kind, NSMaxY(bounds) - 3 - 16, 14, 16);
+// Beside a toolbar that lies over the content they are in the middle of its height.
+static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds, CGFloat toolbarHeight) {
+    CGFloat top = toolbarHeight > 0 ? floor((toolbarHeight - 16) / 2) : 3;
+
+    return NSMakeRect(NSMinX(bounds) + 7 + 20 * kind, NSMaxY(bounds) - top - 16, 14, 16);
 }
 
 // QUIRK: a window's standard buttons are subviews of a title bar view, inside a title bar container view at the top of the
@@ -234,39 +257,89 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
     _updatingStandardButtons = YES;
     BOOL shown = [window _hasInvisibleTitlebarForStyleMask: [window styleMask]];
     NSView *holder = nil;
+    // Below the menu strip, where the window has one. A strip that comes or goes later resizes the frame view
+    // without moving its subviews.
+    NSRect area = [self bounds];
+    if (shown && [window hasMainMenu])
+        area.size.height -= [NSMainMenuView menuHeight];
+    NSToolbarView *toolbarView = [[window toolbar] _view];
+    CGFloat toolbarHeight = [window _hasFullSizeContentView] && toolbarView != nil && ![toolbarView isHidden]
+            ? NSHeight([toolbarView frame]) : 0;
 
     for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
         NSButton *button = [window standardWindowButton: kind];
         if (button == nil)
             continue;
         NSView *superview = [button superview];
+        // A button that had a place and has none now was taken out by the application, and stays out.
+        if (superview == nil && (_placedButtons & (1u << kind)))
+            continue;
+        _placedButtons |= 1u << kind;
         if (!shown) {
             // The window manager shows the title bar: the buttons wait in the hidden title bar view.
             if (superview == nil || superview == self) {
                 if (holder == nil)
                     holder = [self _hiddenTitlebarView];
-                [button setFrame: standardButtonFrame(kind, [holder bounds])];
+                [button setFrame: standardButtonFrame(kind, [holder bounds], 0)];
                 [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
                 [holder addSubview: button];
             }
         } else if (superview == nil || (_titlebarContainer != nil && [superview isDescendantOf: _titlebarContainer])) {
             // Placed once: the application may move them afterwards.
-            [button setFrame: standardButtonFrame(kind, [self bounds])];
+            [button setFrame: standardButtonFrame(kind, area, toolbarHeight)];
             [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
             [self addSubview: button positioned: NSWindowAbove relativeTo: nil];
+        } else if (superview == self && toolbarHeight != _buttonsToolbarHeight &&
+                   NSEqualRects([button frame], standardButtonFrame(kind, area, _buttonsToolbarHeight))) {
+            // The toolbar came, went or changed its height, and the button is where it was put.
+            [button setFrame: standardButtonFrame(kind, area, toolbarHeight)];
         }
     }
+    _buttonsToolbarHeight = shown ? toolbarHeight : 0;
     _updatingStandardButtons = NO;
+    if (shown)
+        [window _layerBackStandardWindowButtonsIfCovered];
+}
+
+// The native window of a layer-backed view, or of an OpenGL context, covers what views without a layer draw in the
+// window's backing store, also the standard buttons of a window that shows no title bar of its own. macOS keeps them
+// above the content, so they are given layers, and with them native windows stacked in view order. The buttons in the
+// hidden title bar view are not shown and stay as they are.
+// Test: tests/appkit-window-buttons-over-layer-content.m
+- (void) _layerBackStandardWindowButtons {
+    Class buttonClass = NSClassFromString(@"NSStandardWindowButton");
+    for (NSView *view in [[_subviews copy] autorelease]) {
+        if ([view isKindOfClass: buttonClass] && [view layer] == nil) {
+            [view _createLayersInTreeIfNeeded];
+            [view setNeedsDisplay: YES];
+        }
+    }
 }
 
 // The buttons stay in front of the content, also of a content view set after
 // they were shown.
+// QUIRK: the frame view answers the private -_updateMouseTracking, which applications send to it after they change the
+// window. Not documented. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2, runtime queries only): NSThemeFrame
+// responds to it, the frame view of a titled window is an NSThemeFrame, and the message returns normally. Here it makes the
+// window collect its tracking areas again the next time it needs them, as a frame change does.
+// Test: tests/appkit-theme-frame-update-mouse-tracking.m
+- (void) _updateMouseTracking {
+    [[self window] _invalidateTrackingAreas];
+}
+
 - (void) didAddSubview: (NSView *) subview {
     [super didAddSubview: subview];
 
     Class buttonClass = NSClassFromString(@"NSStandardWindowButton");
     if ([subview isKindOfClass: buttonClass])
         return;
+    // So does a toolbar that lies over it.
+    NSView *toolbarView = [[[self window] toolbar] _view];
+    if (toolbarView != nil && subview != toolbarView && [toolbarView superview] == self &&
+        [[self window] _hasFullSizeContentView]) {
+        [self addSubview: toolbarView positioned: NSWindowAbove relativeTo: nil]; // comes back here for the buttons
+        return;
+    }
     for (NSView *view in [[_subviews copy] autorelease])
         if ([view isKindOfClass: buttonClass])
             [self addSubview: view positioned: NSWindowAbove relativeTo: nil];
@@ -292,8 +365,9 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
         return YES;
 
     NSPoint point = [self convertPoint: location fromView: nil];
+    CGFloat strip = [window hasMainMenu] ? [NSMainMenuView menuHeight] : 0;
     return [window _hasInvisibleTitlebarForStyleMask: [window styleMask]] &&
-           point.y >= NSMaxY([self bounds]) - NSThemeFrameTitlebarHeight;
+           point.y >= NSMaxY([self bounds]) - strip - NSThemeFrameTitlebarHeight;
 }
 
 // The frame view is the window's own chrome: the press that activates a window

@@ -45,6 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
         NSStoryboard *_storyboard;
         BOOL _loadingWindowLifecycle;
         BOOL _loadingWindowNib;
+        NSViewController *_storyboardContentViewController;
     NS_EXTRA_IVARS_END(NSWindowController)
 }
 

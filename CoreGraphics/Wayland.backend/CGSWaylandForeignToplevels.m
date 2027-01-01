@@ -60,6 +60,10 @@ static void destroyHandle(struct wl_proxy *handle) {
     [_pending removeAllObjects];
 }
 
+- (BOOL) listsActivatedToplevel {
+    return [_activated count] > 0;
+}
+
 - (void) handleEvent: (uint32_t) opcode
                 kind: (CGSWaylandObjectKind) kind
                proxy: (struct wl_proxy *) proxy

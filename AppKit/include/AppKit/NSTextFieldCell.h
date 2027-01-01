@@ -39,6 +39,7 @@ typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) {
         id _placeholder;
         NSArray<NSString *> *_allowedInputSourceLocales;
         NSInteger _maximumNumberOfLines;
+        BOOL _wantsNotificationForMarkedText;
     NS_EXTRA_IVARS_END(NSTextFieldCell)
 }
 
@@ -51,6 +52,8 @@ typedef NS_ENUM(NSUInteger, NSTextFieldBezelStyle) {
 
 @property(nullable, nonatomic, copy) NSString *placeholderString;
 @property(nullable, nonatomic, copy) NSAttributedString *placeholderAttributedString;
+
+- (void)setWantsNotificationForMarkedText:(BOOL)flag API_AVAILABLE(macos(10.5));
 
 
 

@@ -60,8 +60,10 @@ id<CGSDragSession> _CGSDragBegin(const CGSDragDescription* description)
 
 void _CGSDragSetDestination(CGSWindowID window, id<CGSDragDestination> destination)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* connection = dragConnection();
 	if (!_CGSDragAvailable())
 		return;
-	[[connection windowForId: window] setDragDestination: destination];
+	CGS_SCOPED_WINDOW target = [connection copyWindowForId: window];
+	[target setDragDestination: destination];
 }

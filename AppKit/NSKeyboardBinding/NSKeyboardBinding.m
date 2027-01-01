@@ -68,7 +68,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSString *) description {
     return [NSString
             stringWithFormat:
-                    @"<%@[%p] string: %@ modifierMask: %p selectorNames: %@>",
+                    @"<%@[%p] string: %@ modifierMask: 0x%x selectorNames: %@>",
                     [self class], self, _string, _modifierMask, _selectorNames];
 }
 

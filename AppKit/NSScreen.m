@@ -22,11 +22,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSColorSpace.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindow-Private.h>
+#import "private-include/AppKit/NSMenuBarController.h"
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #include <math.h>
+#import "NSDisplayLinkInternal.h"
 
 NSNotificationName const NSScreenColorSpaceDidChangeNotification = @"NSScreenColorSpaceDidChangeNotification";
 
@@ -200,6 +203,8 @@ static NSString *monitorNameFromEDID(NSData *edid) {
 - initWithFrame: (NSRect) frame visibleFrame: (NSRect) visibleFrame {
     NS_EXTRA(NSScreen, self)->_frame = frame;
     NS_EXTRA(NSScreen, self)->_visibleFrame = visibleFrame;
+    // Windows on every screen are drawn in 8-bit RGB, which is what the screen reports as its depth.
+    NS_EXTRA(NSScreen, self)->_depth = NSWindowDepthTwentyfourBitRGB;
     return self;
 }
 
@@ -224,10 +229,36 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return result;
 }
 
++ (NSScreen *) deepestScreen {
+    NSArray<NSScreen *> *screens = [self screens];
+    NSScreen *best = nil;
+    NSInteger bestBits = -1;
+    for (NSScreen *screen in screens) {
+        NSInteger bits = NSBitsPerPixelFromDepth([screen depth]);
+        if (bits > bestBits) {
+            bestBits = bits;
+            best = screen;
+        }
+    }
+    return best ?: [self mainScreen];
+}
+
 + (NSArray *) screens {
     // Without a display (connections to the window system denied) there are no screens.
     NSArray *screens = [[NSDisplay currentDisplay] screens];
     return screens != nil ? screens : [NSArray array];
+}
+
+// Documented to follow the user's setting that gives each display its own Spaces. There are no Spaces here to give a
+// display, and a desktop has one place for the menu bar, so it is as with the setting off.
++ (BOOL) screensHaveSeparateSpaces {
+    return NO;
+}
+
+// Every screen takes a window of any of the available depths (the macOS screens observed list
+// exactly those). -depth is one of them.
+- (const NSWindowDepth *) supportedWindowDepths {
+    return NSAvailableWindowDepths();
 }
 
 - (NSWindowDepth) depth {
@@ -238,8 +269,23 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return NS_EXTRA(NSScreen, self)->_frame;
 }
 
+// The visible frame leaves out the panels of the desktop, and the menu bar, which is on the first screen. That screen's frame
+// has the origin of the global space.
 - (NSRect) visibleFrame {
-    return NS_EXTRA(NSScreen, self)->_visibleFrame;
+    NSRect visible = NS_EXTRA(NSScreen, self)->_visibleFrame;
+    CGRect bounds = CGDisplayBounds(NS_EXTRA(NSScreen, self)->_directDisplayID);
+    CGRect area = _CGSDisplayFreeArea(NS_EXTRA(NSScreen, self)->_directDisplayID);
+
+    // Both have y pointing down.
+    if (!CGRectIsNull(area)) {
+        visible.origin.x += area.origin.x - bounds.origin.x;
+        visible.origin.y += CGRectGetMaxY(bounds) - CGRectGetMaxY(area);
+        visible.size = area.size;
+    }
+
+    if (NSEqualPoints(NS_EXTRA(NSScreen, self)->_frame.origin, NSZeroPoint) && [NSMenuBarController menuBarCoversScreen])
+        visible.size.height -= [NSMainMenuView menuHeight];
+    return visible;
 }
 
 - (CGFloat) userSpaceScaleFactor {
@@ -400,6 +446,15 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     return [self minimumRefreshInterval];
 }
 
+// A link for this screen. Unlike the links of NSView and NSWindow it does not follow anything to another screen.
+- (CADisplayLink *) displayLinkWithTarget: (id) target selector: (SEL) selector {
+    _NSDisplayLinkTarget *proxy = [[_NSDisplayLinkTarget alloc] initWithOwner: self target: target selector: selector];
+    CADisplayLink *link = [proxy displayLink];
+
+    [proxy release];
+    return link;
+}
+
 - (id) description {
     return [NSString stringWithFormat: @"< %@ - frame %@, visible %@ >",
                                        [super description],
@@ -411,15 +466,17 @@ static NSString *monitorNameFromEDID(NSData *edid) {
     // AppKit clients use this documented string key to obtain the same display
     // ID used by CoreGraphics and assigned by the window-system backend.
     // The other keys describe the screen as a drawing device: its size in
-    // points, 72 dpi per backing scale unit, and 8-bit RGB.
+    // points, 72 dpi per backing scale unit, and the color space and bits per
+    // sample of its depth.
     CGFloat dpi = 72.0 * [self backingScaleFactor];
+    NSWindowDepth depth = [self depth];
     return [NSDictionary dictionaryWithObjectsAndKeys:
         [NSNumber numberWithUnsignedInt: [self cgDirectDisplayID]], @"NSScreenNumber",
         [NSValue valueWithSize: NS_EXTRA(NSScreen, self)->_frame.size], NSDeviceSize,
         [NSValue valueWithSize: NSMakeSize(dpi, dpi)], NSDeviceResolution,
         @"YES", NSDeviceIsScreen,
-        NSCalibratedRGBColorSpace, NSDeviceColorSpaceName,
-        [NSNumber numberWithInt: 8], NSDeviceBitsPerSample,
+        NSColorSpaceFromDepth(depth), NSDeviceColorSpaceName,
+        [NSNumber numberWithInteger: NSBitsPerSampleFromDepth(depth)], NSDeviceBitsPerSample,
     nil];
 }
 

@@ -105,7 +105,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSString *) description {
     return [NSString
             stringWithFormat:
-                    @"<%@ 0x%08lx identifier: \"%@\" headerCell: %@ "
+                    @"<%@ %p identifier: \"%@\" headerCell: %@ "
                     @"dataCell: %@ width: %f minWidth: %f maxWidth: %f>",
                     [self class], self, _identifier, NS_EXTRA(NSTableColumn, self)->_headerCell, NS_EXTRA(NSTableColumn, self)->_dataCell,
                     NS_EXTRA(NSTableColumn, self)->_width, NS_EXTRA(NSTableColumn, self)->_minWidth, NS_EXTRA(NSTableColumn, self)->_maxWidth];

@@ -33,6 +33,10 @@ NSString *const NSComboBoxWillDismissNotification =
 NSString *const NSComboBoxWillPopUpNotification =
         @"NSComboBoxWillPopUpNotification";
 
+@interface NSTextView (NSComboBoxEditing)
+- (BOOL) _beginEditing;
+@end
+
 @implementation NSComboBox
 
 + (Class) cellClass {
@@ -203,6 +207,10 @@ NSString *const NSComboBoxWillPopUpNotification =
 }
 
 - (void) mouseDown: (NSEvent *) event {
+    // A disabled control does not react to the mouse.
+    // https://developer.apple.com/documentation/appkit/nscontrol/isenabled
+    if (![self isEnabled])
+        return;
     if (![[self cell] trackMouse: event
                           inRect: [self bounds]
                           ofView: self
@@ -215,12 +223,20 @@ NSString *const NSComboBoxWillPopUpNotification =
 // ...i also thought it might be fun to preserve the half-typed text in
 // objectValue index 0...
 - (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector {
+    // The control's delegate comes first, as for any text field.
+    if ([super textView: textView doCommandBySelector: selector])
+        return YES;
+
     NSInteger index =
             [[self cell] indexOfItemWithObjectValue: [self objectValue]];
     id objectCache = nil;
 
     if ([textView rangeForUserCompletion].location != NSNotFound)
         return NO;
+
+    // GUESS: choosing an item with the keyboard begins editing, so that the delegate can refuse it.
+    if ((selector == @selector(moveUp:) || selector == @selector(moveDown:)) && ![textView _beginEditing])
+        return YES;
 
     if (index == NSNotFound) {
         // With a data source the items are not stored here, so the typed text has nowhere to be kept.

@@ -53,6 +53,8 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
     NSImageLoadStatusReadError,
 };
 
+struct OpaqueIconRef;
+
 // Legacy ObjC ABI (i386): instance size must stay 0x1c, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
@@ -115,6 +117,8 @@ typedef NS_ENUM(NSUInteger, NSImageLoadStatus) {
                        flipped: (BOOL) flipped
                 drawingHandler: (BOOL (^)(NSRect destinationRect)) handler;
 #endif /* __BLOCKS__ */
+// Icon Services' IconRef
+- (instancetype) initWithIconRef: (struct OpaqueIconRef *) iconRef;
 - (nullable instancetype) initWithData: (NSData *) data;
 - (nullable instancetype) initWithContentsOfFile: (NSString *) path;
 - (nullable instancetype) initWithContentsOfURL: (NSURL *) url;
@@ -469,5 +473,10 @@ APPKIT_EXPORT NSImageName const NSImageNameTouchBarUserTemplate;
 APPKIT_EXPORT NSImageName const NSImageNameTouchBarVolumeDownTemplate;
 APPKIT_EXPORT NSImageName const NSImageNameTouchBarVolumeUpTemplate;
 APPKIT_EXPORT NSImageName const NSImageNameTouchBarPlayheadTemplate;
+
+#if __OBJC2__ // as the protocols in Foundation
+@interface NSImage (NSItemProvider) <NSItemProviderReading, NSItemProviderWriting>
+@end
+#endif
 
 NS_ASSUME_NONNULL_END

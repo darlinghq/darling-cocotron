@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSColor.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSWorkspace+Private.h>
@@ -29,7 +30,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <dispatch/dispatch.h>
 #include <notify.h>
 #include <pthread.h>
+#include <sys/event.h>
 #import <AppKit/NSPrivateConstants.h>
+
+@interface NSRunningApplication (NSWorkspaceRunningApplications)
++ (NSArray<NSRunningApplication *> *) _allApplications;
+@end
 
 NSString *const NSWorkspaceApplicationKey = @"NSWorkspaceApplicationKey";
 
@@ -99,6 +105,9 @@ const NSNotificationName NSWorkspaceScreensDidWakeNotification =
         @"NSWorkspaceScreensDidWakeNotification";
 const NSNotificationName NSWorkspaceWillSleepNotification =
         @"NSWorkspaceWillSleepNotification";
+// Nothing posts this yet.
+const NSNotificationName NSWorkspaceWillLaunchApplicationNotification =
+        @"NSWorkspaceWillLaunchApplicationNotification";
 const NSNotificationName NSWorkspaceSessionDidBecomeActiveNotification =
         @"NSWorkspaceSessionDidBecomeActiveNotification";
 const NSNotificationName NSWorkspaceSessionDidResignActiveNotification =
@@ -128,9 +137,32 @@ static void sharedWorkspaceInit(void) {
     return sharedWorkspaceInstance;
 }
 
-// The front application and the menu bar owning application, as last seen by this process, and
+// The Finder's labels, at the index of their label number: no label, then gray, green, purple, blue, yellow, red and
+// orange (the names and colors of macOS 26.7.3, black-box observation).
+- (NSArray<NSString *> *) fileLabels {
+    return [NSArray arrayWithObjects: @"None", @"Gray", @"Green", @"Purple", @"Blue", @"Yellow", @"Red", @"Orange", nil];
+}
+
+- (NSArray<NSColor *> *) fileLabelColors {
+    static const CGFloat components[8][3] = {
+        {0, 0, 0},                      {0.65626, 0.65626, 0.65626},  {0.699229, 0.83595, 0.265629},
+        {0.746105, 0.546883, 0.843763}, {0.339849, 0.628916, 0.996109}, {0.933608, 0.851575, 0.265629},
+        {0.980484, 0.382818, 0.347662}, {0.960952, 0.660166, 0.25391},
+    };
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity: 8];
+
+    for (int i = 0; i < 8; i++)
+        [colors addObject: [NSColor colorWithCalibratedRed: components[i][0]
+                                                     green: components[i][1]
+                                                      blue: components[i][2]
+                                                     alpha: 1.0]];
+    return colors;
+}
+
+// The front application and the menu bar owning application, as last reported by this process, and
 // whether a refresh is under way (key-value observing reads the old value through the getter,
-// which must not start another one). All are guarded by @synchronized([NSWorkspace class]).
+// which must not start another one). Only the main thread uses them once the workspace is made, and
+// only it reports changes: observers may wait for it, so it must not wait for a thread that reports.
 static NSRunningApplication *frontApplication;
 static NSRunningApplication *menuBarOwner;
 static BOOL refreshingFrontApplication;
@@ -162,27 +194,27 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
 // deactivation of the old and the activation of the new application. Without notify, only the
 // stored values are brought up to date.
 - (void) _refreshFrontApplicationPosting: (BOOL) post {
-    @synchronized([NSWorkspace class]) {
-        if (refreshingFrontApplication)
-            return;
-        NSRunningApplication *now = QueryFrontApplication();
-        NSRunningApplication *old = frontApplication;
-        NSRunningApplication *ownerNow = QueryMenuBarOwner();
-        NSRunningApplication *ownerOld = menuBarOwner;
-        BOOL frontChanged = !SameApplication(now, old);
-        BOOL ownerChanged = !SameApplication(ownerNow, ownerOld);
-        if (!frontChanged && !ownerChanged)
-            return;
+    if (refreshingFrontApplication)
+        return;
+    NSRunningApplication *now = QueryFrontApplication();
+    NSRunningApplication *old = frontApplication;
+    NSRunningApplication *ownerNow = QueryMenuBarOwner();
+    NSRunningApplication *ownerOld = menuBarOwner;
+    BOOL frontChanged = !SameApplication(now, old);
+    BOOL ownerChanged = !SameApplication(ownerNow, ownerOld);
+    if (!frontChanged && !ownerChanged)
+        return;
 
-        if (!post) {
-            frontApplication = [now retain];
-            menuBarOwner = [ownerNow retain];
-            [old release];
-            [ownerOld release];
-            return;
-        }
+    if (!post) {
+        frontApplication = [now retain];
+        menuBarOwner = [ownerNow retain];
+        [old release];
+        [ownerOld release];
+        return;
+    }
 
-        refreshingFrontApplication = YES;
+    refreshingFrontApplication = YES;
+    @try {
         if (frontChanged)
             [self willChangeValueForKey: @"frontmostApplication"];
         if (ownerChanged)
@@ -193,28 +225,60 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
             [self didChangeValueForKey: @"menuBarOwningApplication"];
         if (frontChanged)
             [self didChangeValueForKey: @"frontmostApplication"];
-        refreshingFrontApplication = NO;
-
-        // The activation comes before the deactivation of the old front application, as on macOS.
-        if (frontChanged && now != nil)
-            [_notificationCenter postNotificationName: NSWorkspaceDidActivateApplicationNotification
-                                               object: self
-                                             userInfo: [NSDictionary dictionaryWithObject: now forKey: NSWorkspaceApplicationKey]];
-        if (frontChanged && old != nil)
-            [_notificationCenter postNotificationName: NSWorkspaceDidDeactivateApplicationNotification
-                                               object: self
-                                             userInfo: [NSDictionary dictionaryWithObject: old forKey: NSWorkspaceApplicationKey]];
-        [old release];
-        [ownerOld release];
+    } @finally {
+        refreshingFrontApplication = NO; // also when an observer raises: later changes are still reported
     }
+
+    // The activation comes before the deactivation of the old front application, as on macOS.
+    if (frontChanged && now != nil)
+        [_notificationCenter postNotificationName: NSWorkspaceDidActivateApplicationNotification
+                                           object: self
+                                         userInfo: [NSDictionary dictionaryWithObject: now forKey: NSWorkspaceApplicationKey]];
+    if (frontChanged && old != nil)
+        [_notificationCenter postNotificationName: NSWorkspaceDidDeactivateApplicationNotification
+                                           object: self
+                                         userInfo: [NSDictionary dictionaryWithObject: old forKey: NSWorkspaceApplicationKey]];
+    [old release];
+    [ownerOld release];
 }
 
 #if __BLOCKS__
+// Exceptions of observers, until the run loop raises them again. Only the main thread uses these.
+static NSMutableArray *exceptions;
+static CFRunLoopSourceRef exceptionSource;
+
+static void raiseAgain(void *info) {
+    id exception = [[[exceptions objectAtIndex: 0] retain] autorelease];
+
+    [exceptions removeObjectAtIndex: 0];
+    if ([exceptions count] != 0)
+        CFRunLoopSourceSignal(exceptionSource);
+    @throw exception;
+}
+
+// For an exception in a block of the main queue: libdispatch ends the process for one that leaves the block. The caller
+// of the run loop gets it instead (NSApplication reports it and goes on).
+static void raiseFromRunLoop(id exception) {
+    if (exceptionSource == NULL) {
+        CFRunLoopSourceContext context = {.version = 0, .perform = raiseAgain};
+        exceptions = [NSMutableArray new];
+        exceptionSource = CFRunLoopSourceCreate(NULL, 0, &context);
+        CFRunLoopAddSource(CFRunLoopGetMain(), exceptionSource, kCFRunLoopCommonModes);
+    }
+    [exceptions addObject: exception];
+    CFRunLoopSourceSignal(exceptionSource);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 static void watchFrontProcess(void) {
     int token;
     notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
         ^(int unused) {
-            [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+            @try {
+                [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+            } @catch (id exception) {
+                raiseFromRunLoop(exception);
+            }
         });
 }
 #else
@@ -238,49 +302,205 @@ static pthread_once_t frontProcessWatchOnce = PTHREAD_ONCE_INIT;
 }
 
 - (NSRunningApplication *) frontmostApplication {
+    if (![NSThread isMainThread])
+        return QueryFrontApplication();
     [self _refreshFrontApplicationPosting: YES];
-    @synchronized([NSWorkspace class]) {
-        return [[frontApplication retain] autorelease];
-    }
+    return [[frontApplication retain] autorelease];
 }
 
 // The menu bar belongs to the last regular application that became active, which an application
 // that is not regular (an agent) taking the focus does not change, as long as a Darling
 // application has the focus (see _CGSGetMenuBarOwnerProcess).
 - (NSRunningApplication *) menuBarOwningApplication {
+    if (![NSThread isMainThread])
+        return QueryMenuBarOwner();
     [self _refreshFrontApplicationPosting: YES];
-    @synchronized([NSWorkspace class]) {
-        return [[menuBarOwner retain] autorelease];
+    return [[menuBarOwner retain] autorelease];
+}
+
+// The array -runningApplications returns: replaced, not changed, and only on the main thread once it was made.
+static NSArray<NSRunningApplication *> *runningApplications;
+static pthread_mutex_t runningApplicationsLock = PTHREAD_MUTEX_INITIALIZER; // guards the pointer
+static pthread_once_t runningApplicationsOnce = PTHREAD_ONCE_INIT;
+static int exitQueue = -1; // a kqueue with the exit of every application in the array
+
+static NSArray<NSRunningApplication *> *copyRunningApplications(void) {
+    pthread_mutex_lock(&runningApplicationsLock);
+    NSArray *applications = [runningApplications retain];
+    pthread_mutex_unlock(&runningApplicationsLock);
+    return applications;
+}
+
+static void setRunningApplications(NSArray<NSRunningApplication *> *applications) {
+    pthread_mutex_lock(&runningApplicationsLock);
+    NSArray *old = runningApplications;
+    runningApplications = [applications copy];
+    pthread_mutex_unlock(&runningApplicationsLock);
+    [old release];
+}
+
+// The applications that are not in the array yet. Their exit is watched from here on; one that ended meanwhile
+// cannot be watched and is left out.
+static NSArray<NSRunningApplication *> *newApplications(void) {
+    NSMutableArray *result = [NSMutableArray array];
+
+    for (NSRunningApplication *application in [NSRunningApplication _allApplications]) {
+        pid_t pid = [application processIdentifier];
+        struct kevent event;
+
+        // This process is always among all applications, but may not have connected to the window system
+        if ([runningApplications containsObject: application] || (pid == getpid() && !_CGSProcessHasConnection(pid)))
+            continue;
+        EV_SET(&event, pid, EVFILT_PROC, EV_ADD | EV_ONESHOT, NOTE_EXIT, 0, NULL);
+        if (kevent(exitQueue, &event, 1, NULL, 0, NULL) < 0)
+            continue;
+        [application activationPolicy]; // finds the bundle, which it cannot do once the application ended
+        [result addObject: application];
     }
+    return result;
+}
+
+// Launches and exits are announced for regular applications only; key-value observers see all of them.
+static void postIfRegular(NSNotificationName name, NSRunningApplication *application) {
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+
+    if ([application activationPolicy] == NSApplicationActivationPolicyRegular)
+        [workspace->_notificationCenter postNotificationName: name
+                                                      object: workspace
+                                                    userInfo: [NSDictionary dictionaryWithObject: application
+                                                                                          forKey: NSWorkspaceApplicationKey]];
+}
+
+static void changeRunningApplications(NSKeyValueChange change, NSIndexSet *indexes, NSArray *applications) {
+    NSWorkspace *workspace = [NSWorkspace sharedWorkspace];
+
+    [workspace willChange: change valuesAtIndexes: indexes forKey: @"runningApplications"];
+    setRunningApplications(applications);
+    [workspace didChange: change valuesAtIndexes: indexes forKey: @"runningApplications"];
+}
+
+static void startRunningApplications(void);
+
+// A process connected to the window system
+static void applicationsConnected(void *context) {
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
+
+    NSArray *added = newApplications();
+    if ([added count] == 0)
+        return;
+    changeRunningApplications(NSKeyValueChangeInsertion,
+                              [NSIndexSet indexSetWithIndexesInRange: NSMakeRange([runningApplications count], [added count])],
+                              [runningApplications arrayByAddingObjectsFromArray: added]);
+    for (NSRunningApplication *application in added)
+        postIfRegular(NSWorkspaceDidLaunchApplicationNotification, application);
+}
+
+// The kqueue is readable
+static void applicationsExited(CFSocketRef socket, CFSocketCallBackType type, CFDataRef address, const void *data,
+                               void *info) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    struct timespec now = {0, 0};
+    struct kevent event;
+
+    // Another thread may still be making the array: an exit taken from the queue before that would be lost
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
+    @try {
+        while (kevent(exitQueue, NULL, 0, &event, 1, &now) > 0) {
+            for (NSUInteger i = 0; i < [runningApplications count]; i++) {
+                NSRunningApplication *application = [[[runningApplications objectAtIndex: i] retain] autorelease];
+                if ([application processIdentifier] != (pid_t) event.ident)
+                    continue;
+
+                NSMutableArray *left = [NSMutableArray arrayWithArray: runningApplications];
+                [left removeObjectAtIndex: i];
+                changeRunningApplications(NSKeyValueChangeRemoval, [NSIndexSet indexSetWithIndex: i], left);
+                postIfRegular(NSWorkspaceDidTerminateApplicationNotification, application);
+                break;
+            }
+        }
+    } @finally {
+        CFSocketEnableCallBacks(socket, kCFSocketReadCallBack); // also when an observer raises
+    }
+    [pool drain];
+}
+
+static void startRunningApplications(void) {
+    // As in NSApplication.m, the kqueue is watched as a CFSocket, which every architecture has. The callback
+    // enables the next one.
+    exitQueue = kqueue();
+    CFSocketRef socket = CFSocketCreateWithNative(NULL, exitQueue, kCFSocketReadCallBack, applicationsExited, NULL);
+    CFSocketSetSocketFlags(socket, CFSocketGetSocketFlags(socket) & ~kCFSocketAutomaticallyReenableReadCallBack);
+    CFRunLoopSourceRef source = CFSocketCreateRunLoopSource(NULL, socket, 0);
+    CFRunLoopAddSource(CFRunLoopGetMain(), source, kCFRunLoopCommonModes);
+    CFRelease(source);
+    CFRelease(socket);
+
+    // Watched before the first look, so that no application is missed in between
+#if __BLOCKS__
+    int token;
+    notify_register_dispatch(kCGSProcessConnectionsNotificationName, &token, dispatch_get_main_queue(),
+        ^(int unused) {
+            @try {
+                applicationsConnected(NULL);
+            } @catch (id exception) {
+                raiseFromRunLoop(exception);
+            }
+        });
+#else
+    _NSObserveNotifyNameOnMainRunLoop(kCGSProcessConnectionsNotificationName, applicationsConnected, NULL, NULL);
+#endif
+    setRunningApplications(newApplications());
+}
+
+// The array is made, and followed from then on, when something first asks for it: that looks at every process.
+- (NSArray<NSRunningApplication *> *) runningApplications {
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
+    return [copyRunningApplications() autorelease];
+}
+
+- (void) addObserver: (NSObject *) observer
+          forKeyPath: (NSString *) keyPath
+             options: (NSKeyValueObservingOptions) options
+             context: (void *) context
+{
+    // An observer need not read the array for it to be followed
+    if ([keyPath isEqualToString: @"runningApplications"])
+        pthread_once(&runningApplicationsOnce, startRunningApplications);
+    [super addObserver: observer forKeyPath: keyPath options: options context: context];
 }
 
 - (NSNotificationCenter *) notificationCenter {
     NSWorkspaceVolumeEventsStart(self);
+    pthread_once(&runningApplicationsOnce, startRunningApplications);
     return _notificationCenter;
 }
 
-// Increase Contrast is the increaseContrast preference of com.apple.universalaccess. Nothing else of the
-// accessibility display options is bridged yet, so those report the standard, unmodified display mode.
+// Increase Contrast is the increaseContrast preference of com.apple.universalaccess. The other unbridged
+// accessibility display options report the standard, unmodified display mode (see showToolbarButtonShapes below).
 // QUIRK: reading the preference is what +accessibilityDisplayShouldIncreaseContrast does here; macOS asks its
 // accessibility server, which this preference drives.
 // Evidence: black-box reads on macOS 10.14.4 and 26.7.3 (tier 2): writing increaseContrast in
 // com.apple.universalaccess and starting a new process flips the property, and removing the key flips it back.
 // Test: tests/appkit-appearance-theme.m
-BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
-    CFPropertyListRef value = CFPreferencesCopyAppValue(CFSTR("increaseContrast"), CFSTR("com.apple.universalaccess"));
+static BOOL NSUniversalAccessFlag(CFStringRef key) {
+    CFPropertyListRef value = CFPreferencesCopyAppValue(key, CFSTR("com.apple.universalaccess"));
     BOOL result = NO;
 
     if (value != NULL) {
         if (CFGetTypeID(value) == CFBooleanGetTypeID())
             result = CFBooleanGetValue(value) ? YES : NO;
         else if (CFGetTypeID(value) == CFNumberGetTypeID()) {
-            int n = 0;
-            CFNumberGetValue(value, kCFNumberIntType, &n);
-            result = n != 0;
+            double n = 0.0;
+            if (CFNumberGetValue(value, kCFNumberDoubleType, &n))
+                result = (n != 0.0) && (n == n);
         }
         CFRelease(value);
     }
     return result;
+}
+
+BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
+    return NSUniversalAccessFlag(CFSTR("increaseContrast"));
 }
 - (BOOL) accessibilityDisplayShouldDifferentiateWithoutColor { return NO; }
 - (BOOL) accessibilityDisplayShouldIncreaseContrast {
@@ -291,6 +511,12 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 - (BOOL) accessibilityDisplayShouldReduceMotion { return NO; }
 // Not in the public NSWorkspace documentation (GUESS: NO, the unmodified display mode, like its siblings); Mac Catalyst clients ask for it.
 - (BOOL) accessibilityDisplayShouldUseGrayscale { return NO; }
+// GUESS: the preference key. The property is documented in Apple's public developer documentation,
+// so the key name is by analogy with increaseContrast; absent or unset reads NO, the unmodified display mode.
+// Test: tests/appkit-workspace-toolbar-shapes.m
+- (BOOL) accessibilityDisplayShouldShowToolbarButtonShapes {
+    return NSUniversalAccessFlag(CFSTR("showToolbarButtonShapes"));
+}
 
 // No assistive-technology client exists on this platform, so VoiceOver and Switch Control are never running.
 - (BOOL) isVoiceOverEnabled { return NO; }
@@ -299,6 +525,11 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 // no assistive-technology full keyboard access service exists on this platform). SwiftUI accessibility
 // settings queries it on the shared workspace (for example when opening Settings).
 - (BOOL) isAccessibilityFullKeyboardAccessEnabled { return NO; }
+
+// Darling draws no desktop behind the windows, so no screen has a desktop image.
+- (NSURL *) desktopImageURLForScreen: (NSScreen *) screen {
+    return nil;
+}
 
 - (NSImage *) iconForFile: (NSString *) path {
     NSInvalidAbstractInvocation();
@@ -514,11 +745,6 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
 - (NSArray *) launchedApplications {
     NSInvalidAbstractInvocation();
     return 0;
-}
-
-- (NSArray *) runningApplications {
-    // NSInvalidAbstractInvocation();
-    return [NSArray array];
 }
 
 - (BOOL) launchApplication: (NSString *) application {

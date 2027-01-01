@@ -196,15 +196,6 @@ typedef NS_ENUM(NSInteger, NSTextMovement) {
 
 @end
 
-@interface NSObject (NSText_delegate)
-- (BOOL) textShouldBeginEditing: (NSText *) text;
-- (BOOL) textShouldEndEditing: (NSText *) text;
-
-- (void) textDidBeginEditing: (NSNotification *) note;
-- (void) textDidChange: (NSNotification *) note;
-- (void) textDidEndEditing: (NSNotification *) note;
-@end
-
 @protocol NSTextDelegate <NSObject>
 @optional
 

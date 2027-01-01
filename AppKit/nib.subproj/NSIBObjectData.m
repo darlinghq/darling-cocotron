@@ -159,7 +159,7 @@ static void replaceDecodedObject(NSKeyedUnarchiver *keyed, NSMapTable *replaceme
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
         NSMutableDictionary *nameTable = [NSMutableDictionary
-                dictionaryWithDictionary: [[keyed delegate] externalNameTable]];
+                dictionaryWithDictionary: [(NSNib *) [keyed delegate] externalNameTable]];
         NSMapTable *replacements = [NSMapTable mapTableWithKeyOptions: NSPointerFunctionsObjectPointerPersonality | NSPointerFunctionsStrongMemory
                                                          valueOptions: NSPointerFunctionsObjectPointerPersonality | NSPointerFunctionsStrongMemory];
         int i, count;

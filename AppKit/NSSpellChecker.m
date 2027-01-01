@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <dispatch/dispatch.h>
 #import <Foundation/NSUserDefaults.h>
 #import <AppKit/NSPrivateConstants.h>
+#include "darling-ustring.h"
 
 // Values observed on macOS 26.1 (black-box probe of the public constants).
 NSString *const NSSpellCheckerDidChangeAutomaticTextCompletionNotification = @"NSSpellCheckerDidChangeAutomaticTextCompletionNotification";
@@ -420,7 +421,7 @@ static NSSpellChecker *shared = nil;
 static NSRange candidateWordRange(NSString *string, NSRange selectedRange) {
     NSMutableCharacterSet *wordCharacters =
             [[[NSCharacterSet alphanumericCharacterSet] mutableCopy] autorelease];
-    [wordCharacters addCharactersInString: @"'\u2019"];
+    [wordCharacters addCharactersInString: DARLING_USTR("'\u2019")];
 
     NSUInteger length = [string length];
     NSUInteger start = MIN(selectedRange.location, length);

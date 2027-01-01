@@ -307,6 +307,11 @@ COREGRAPHICS_EXPORT void CGContextSetLineDash(CGContextRef context,
 COREGRAPHICS_EXPORT void
 CGContextSetRenderingIntent(CGContextRef context,
                             CGColorRenderingIntent renderingIntent);
+// Not public; does nothing
+COREGRAPHICS_EXPORT void CGContextSetLineWidthThreshold(CGContextRef context, CGFloat threshold);
+COREGRAPHICS_EXPORT bool CGContextSetEDRTargetHeadroom(CGContextRef context,
+                                                       float headroom);
+COREGRAPHICS_EXPORT float CGContextGetEDRTargetHeadroom(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetBlendMode(CGContextRef context,
                                                CGBlendMode blendMode);
 
@@ -383,6 +388,8 @@ COREGRAPHICS_EXPORT void
 CGContextDrawLayerInRect(CGContextRef context, CGRect rect, CGLayerRef layer);
 COREGRAPHICS_EXPORT void CGContextDrawPDFPage(CGContextRef context,
                                               CGPDFPageRef page);
+COREGRAPHICS_EXPORT void CGContextDrawPDFDocument(CGContextRef context, CGRect rect,
+                                                  CGPDFDocumentRef document, int page);
 
 COREGRAPHICS_EXPORT void CGContextFlush(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSynchronize(CGContextRef context);

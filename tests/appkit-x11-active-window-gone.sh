@@ -5,7 +5,8 @@
 # Runs tests/appkit-x11-active-window-gone.m (built as $1) on $DISPLAY while another client keeps making a window
 # the focused one (_NET_ACTIVE_WINDOW) and destroying it (x11-active-window-gone.c). The X11 backend watches the
 # focused window of another client to judge occlusion; that window can be gone between the server naming it and the
-# backend's requests about it, and the resulting BadWindow is no error. The test fails when the X server reported any
+# backend's requests about it, and the resulting BadWindow is no error. The same holds for the list of all windows,
+# which the program keeps asking for. The test fails when the X server reported any
 # error to the program. $2 is the command that runs the guest binary, such as "darling shell"; output goes to $3.
 # Needs cc and Xlib headers for the helper.
 set -euo pipefail

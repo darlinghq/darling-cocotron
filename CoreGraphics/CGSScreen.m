@@ -28,7 +28,10 @@
 @synthesize backingScale = _backingScale;
 @synthesize nativeFrame = _nativeFrame;
 @synthesize hasNativeFrame = _hasNativeFrame;
+@synthesize freeArea = _freeArea;
+@synthesize desktopOrigin = _desktopOrigin;
 @synthesize name = _name;
+@synthesize connectorName = _connectorName;
 @synthesize colorInfo = _colorInfo;
 
 -(void) dealloc
@@ -36,6 +39,7 @@
 	[_edid release];
 	[_modes release];
 	[_name release];
+	[_connectorName release];
 	[_colorInfo release];
 	[super dealloc];
 }

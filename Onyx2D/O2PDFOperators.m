@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFCharWidths.h>
 #import <Onyx2D/O2PDFContentStream.h>
+#import <Onyx2D/O2PDFDocument.h>
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFFont.h>
 #import <Onyx2D/O2PDFFunction_Type2.h>
@@ -36,6 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSArray.h>
 #import <Foundation/NSData.h>
 #import <Foundation/NSString.h>
+#import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2Color.h>
 #import <Onyx2D/O2ColorSpace+PDF.h>
 #import <Onyx2D/O2Context.h>
@@ -43,8 +45,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Function+PDF.h>
 #import <Onyx2D/O2Image+PDF.h>
 #import <Onyx2D/O2Shading+PDF.h>
+#import <Onyx2D/O2Surface.h>
 
+#include <math.h>
 #import <stddef.h>
+#include <stdint.h>
 
 static O2Context *kgContextFromInfo(void *info) {
     return (O2Context *) info;
@@ -324,6 +329,9 @@ void O2PDF_render_Do(O2PDFScanner *scanner, void *info) {
         NSUInteger count;
         BOOL layer = NO;
 
+        if (![content mayDrawForm: stream])
+            return;
+
         if (![dictionary getDictionaryForKey: "Resources" value: &resources])
             resources = nil;
 
@@ -371,11 +379,20 @@ void O2PDF_render_Do(O2PDFScanner *scanner, void *info) {
                                                             info: info]
                 autorelease];
 
-        [doScanner scan];
-
-        if (layer)
-            O2ContextEndTransparencyLayer(context);
-        O2ContextRestoreGState(context);
+        @try {
+            [doScanner scan];
+        } @finally {
+            // the states the form saved and did not restore, its layer, then its own state
+            while ([contentStream restoreState])
+                O2ContextRestoreGState(context);
+            @try {
+                if (layer)
+                    O2ContextEndTransparencyLayer(context);
+            } @finally {
+                // compositing the layer may raise as well
+                O2ContextRestoreGState(context);
+            }
+        }
     } else if (strcmp(subtype, "Image") == 0) {
         O2Image *image = [O2Image imageWithPDFObject: stream];
 
@@ -485,6 +502,264 @@ static void establishFontInContext(O2Context *context, O2PDFFont *pdfFont,
     O2ContextSetFontSize(context, scale);
     O2ContextSetEncoding(context, [pdfFont encoding]);
     O2ContextSetPDFCharWidths(context, [pdfFont pdfCharWidths]);
+}
+
+static void releaseSoftMaskData(void *info, const void *data, size_t size) {
+    free((void *) data);
+}
+
+static O2Float clampUnit(O2Float v) {
+    if (!isfinite(v) || v < 0.0f)
+        return 0.0f;
+    if (v > 1.0f)
+        return 1.0f;
+    return v;
+}
+
+// Render an ExtGState /SMask dictionary (ISO 32000-1 11.6.5) into a device-space
+// grayscale mask matching the target bitmap surface and install it on context.
+static void applySoftMaskDictionary(O2Context *context, O2PDFScanner *scanner,
+                                    O2PDFDictionary *dictionary)
+{
+    static __thread int smaskDepth = 0;
+    const char *subtype = NULL;
+    BOOL isLuminosity = NO;
+    O2PDFStream *groupStream = NULL;
+    O2PDFDictionary *groupDict = NULL;
+    const char *formSubtype = NULL;
+
+    if (smaskDepth >= 8) {
+        O2PDFFix(__FILE__, __LINE__, @"SMask nesting limit exceeded");
+        return;
+    }
+
+    if (![dictionary getNameForKey: "S" value: &subtype]) {
+        O2PDFFix(__FILE__, __LINE__, @"SMask missing /S");
+        return;
+    }
+    if (strcmp(subtype, "Alpha") == 0) {
+        isLuminosity = NO;
+    } else if (strcmp(subtype, "Luminosity") == 0) {
+        isLuminosity = YES;
+    } else {
+        O2PDFFix(__FILE__, __LINE__, @"SMask unsupported subtype=%s", subtype);
+        return;
+    }
+
+    if (![dictionary getStreamForKey: "G" value: &groupStream]) {
+        O2PDFFix(__FILE__, __LINE__, @"SMask missing /G form stream");
+        return;
+    }
+    groupDict = [groupStream dictionary];
+    if (![groupDict getNameForKey: "Subtype" value: &formSubtype] ||
+        strcmp(formSubtype, "Form") != 0) {
+        O2PDFFix(__FILE__, __LINE__, @"SMask /G is not a Form XObject");
+        return;
+    }
+
+    O2Surface *targetSurface = [context surface];
+    if (targetSurface == nil)
+        return;
+
+    size_t surfW = O2ImageGetWidth(targetSurface);
+    size_t surfH = O2ImageGetHeight(targetSurface);
+    if (surfW == 0 || surfH == 0 || surfW > 16384 || surfH > 16384 ||
+        SIZE_MAX / 4 / surfW < surfH)
+        return;
+
+    size_t pixelCount = surfW * surfH;
+    O2ColorSpaceRef rgbSpace = NULL;
+    O2ContextRef maskCtx = NULL;
+    O2argb8u *row = NULL;
+    uint8_t *maskBytes = NULL;
+    O2DataProviderRef provider = NULL;
+    O2ColorSpaceRef graySpace = NULL;
+    O2ImageRef maskImage = NULL;
+
+    // the group is a form: not one that is being drawn, and counted with the others
+    if (![[scanner contentStream] mayDrawForm: groupStream])
+        return;
+
+    smaskDepth++;
+
+    rgbSpace = O2ColorSpaceCreateDeviceRGB();
+    maskCtx = O2BitmapContextCreate(NULL, surfW, surfH, 8, surfW * 4, rgbSpace,
+                                    kO2ImageAlphaPremultipliedLast);
+    if (maskCtx == nil)
+        goto cleanup;
+
+    if (isLuminosity) {
+        O2Float bc[3] = {0, 0, 0};
+        O2PDFArray *bcArray = NULL;
+        if ([dictionary getArrayForKey: "BC" value: &bcArray]) {
+            O2PDFReal *nums = NULL;
+            NSUInteger count = 0;
+            if ([bcArray getNumbers: &nums count: &count]) {
+                if (count == 1) {
+                    O2Float g = clampUnit(nums[0]);
+                    bc[0] = bc[1] = bc[2] = g;
+                } else if (count == 3) {
+                    bc[0] = clampUnit(nums[0]);
+                    bc[1] = clampUnit(nums[1]);
+                    bc[2] = clampUnit(nums[2]);
+                } else if (count == 4) {
+                    O2Float k = clampUnit(nums[3]);
+                    bc[0] = 1.0f - clampUnit(clampUnit(nums[0]) + k);
+                    bc[1] = 1.0f - clampUnit(clampUnit(nums[1]) + k);
+                    bc[2] = 1.0f - clampUnit(clampUnit(nums[2]) + k);
+                } else {
+                    O2PDFFix(__FILE__, __LINE__,
+                             @"SMask unsupported /BC component count=%lu",
+                             (unsigned long) count);
+                }
+                NSZoneFree(NULL, nums);
+            }
+        }
+        O2ContextSetRGBFillColor(maskCtx, bc[0], bc[1], bc[2], 1.0f);
+        O2ContextFillRect(maskCtx,
+                          O2RectMake(0, 0, (O2Float) surfW, (O2Float) surfH));
+    } else {
+        void *maskData = O2BitmapContextGetData(maskCtx);
+        if (maskData == NULL)
+            goto cleanup;
+        memset(maskData, 0, pixelCount * 4);
+    }
+
+    O2GState *targetGState = O2ContextCurrentGState(context);
+    O2GState *maskGState = O2ContextCurrentGState(maskCtx);
+    O2GStateSetDeviceSpaceCTM(maskGState, targetGState->_deviceSpaceTransform);
+    O2GStateSetUserSpaceCTM(maskGState, targetGState->_userSpaceTransform);
+
+    O2ContextSaveGState(maskCtx);
+    O2PDFArray *array = NULL;
+    O2PDFReal *numbers = NULL;
+    NSUInteger count = 0;
+    if ([groupDict getArrayForKey: "Matrix" value: &array] &&
+        [array getNumbers: &numbers count: &count]) {
+        if (count == 6)
+            O2ContextConcatCTM(maskCtx, O2AffineTransformMake(
+                                                numbers[0], numbers[1],
+                                                numbers[2], numbers[3],
+                                                numbers[4], numbers[5]));
+        NSZoneFree(NULL, numbers);
+    }
+    if ([groupDict getArrayForKey: "BBox" value: &array] &&
+        [array getNumbers: &numbers count: &count]) {
+        if (count == 4) {
+            O2Float x0 = MIN(numbers[0], numbers[2]);
+            O2Float x1 = MAX(numbers[0], numbers[2]);
+            O2Float y0 = MIN(numbers[1], numbers[3]);
+            O2Float y1 = MAX(numbers[1], numbers[3]);
+            O2ContextClipToRect(maskCtx, O2RectMake(x0, y0, x1 - x0, y1 - y0));
+        }
+        NSZoneFree(NULL, numbers);
+    }
+
+    O2PDFDictionary *resources = nil;
+    if (![groupDict getDictionaryForKey: "Resources" value: &resources])
+        resources = nil;
+    O2PDFContentStream *contentStream = [[[O2PDFContentStream alloc]
+            initWithStream: groupStream
+                 resources: resources
+                    parent: [scanner contentStream]] autorelease];
+    O2PDFOperatorTable *operatorTable = [O2PDFOperatorTable renderingOperatorTable];
+    O2PDFScanner *groupScanner = [[[O2PDFScanner alloc]
+            initWithContentStream: contentStream
+                    operatorTable: operatorTable
+                             info: maskCtx] autorelease];
+    @try {
+        [groupScanner scan];
+    } @catch (id exception) {
+        O2ContextRelease(maskCtx);
+        O2ColorSpaceRelease(rgbSpace);
+        smaskDepth--;
+        @throw;
+    }
+    O2ContextRestoreGState(maskCtx);
+
+    O2Function *trFunc = nil;
+    const char *trName = NULL;
+    O2PDFDictionary *trDict = NULL;
+    O2PDFStream *trStream = NULL;
+    if ([dictionary getNameForKey: "TR" value: &trName]) {
+        if (strcmp(trName, "Identity") != 0)
+            O2PDFFix(__FILE__, __LINE__, @"SMask unsupported /TR name=%s", trName);
+    } else if ([dictionary getDictionaryForKey: "TR" value: &trDict]) {
+        trFunc = [O2Function createFunctionWithDictionary: trDict];
+    } else if ([dictionary getStreamForKey: "TR" value: &trStream]) {
+        // Avoid calling createFunctionWithStream: until its autorelease ownership matches master.
+        O2PDFFix(__FILE__, __LINE__, @"SMask stream /TR not implemented");
+    }
+    if (trFunc != nil &&
+        (![trFunc isKindOfClass: [O2PDFFunction_Type2 class]] ||
+         [trFunc domainCount] != 2 || [trFunc rangeCount] != 2)) {
+        O2PDFFix(__FILE__, __LINE__, @"SMask unsupported /TR function");
+        trFunc = nil;
+    }
+
+    maskBytes = malloc(pixelCount);
+    row = malloc(surfW * sizeof(O2argb8u));
+    if (maskBytes == NULL || row == NULL) {
+        free(maskBytes);
+        maskBytes = NULL;
+        goto cleanup;
+    }
+
+    O2Surface *maskSurface = [maskCtx surface];
+    for (size_t y = 0; y < surfH; y++) {
+        memset(row, 0, surfW * sizeof(O2argb8u));
+        const O2argb8u *px =
+                O2Image_read_argb8u(maskSurface, 0, (int) y, row, (int) surfW);
+        if (px == NULL)
+            px = row;
+        uint8_t *dst = maskBytes + y * surfW;
+        for (size_t x = 0; x < surfW; x++) {
+            O2argb8u p = px[x];
+            uint8_t val = isLuminosity
+                                  ? (uint8_t) lroundf(0.30f * p.r +
+                                                      0.59f * p.g +
+                                                      0.11f * p.b)
+                                  : p.a;
+            if (trFunc != nil) {
+                O2Float out = 0.0f;
+                O2FunctionEvaluate(trFunc, (O2Float) val / 255.0f, &out);
+                O2Float mapped = clampUnit(out);
+                val = (uint8_t) lroundf(mapped * 255.0f);
+            }
+            dst[x] = val;
+        }
+    }
+
+    provider = O2DataProviderCreateWithData(NULL, maskBytes, pixelCount,
+                                            releaseSoftMaskData);
+    if (provider == NULL) {
+        free(maskBytes);
+        maskBytes = NULL;
+        goto cleanup;
+    }
+    maskBytes = NULL; // Owned by provider from here on.
+
+    graySpace = O2ColorSpaceCreateDeviceGray();
+    maskImage = O2ImageCreate(surfW, surfH, 8, 8, surfW, graySpace,
+                              kO2ImageAlphaNone, provider, NULL, NO,
+                              kO2RenderingIntentDefault);
+    if (maskImage != NULL) {
+        O2AffineTransform flip =
+                O2AffineTransformMake(1, 0, 0, -1, 0, (O2Float) surfH);
+        O2ContextSetSoftMask(context, maskImage,
+                             O2RectMake(0, 0, (O2Float) surfW, (O2Float) surfH),
+                             flip);
+    }
+
+cleanup:
+    O2ImageRelease(maskImage);
+    O2ColorSpaceRelease(graySpace);
+    O2DataProviderRelease(provider);
+    free(maskBytes);
+    free(row);
+    O2ContextRelease(maskCtx);
+    O2ColorSpaceRelease(rgbSpace);
+    smaskDepth--;
 }
 
 // Set parameters from graphics state parameter dictionary
@@ -634,17 +909,14 @@ void O2PDF_render_gs(O2PDFScanner *scanner, void *info) {
 
     if ([graphicsState getNameForKey: "SMask" value: &name]) {
         // the name None (the initial value) means no soft mask
-        if (strcmp(name, "None") != 0)
+        if (strcmp(name, "None") == 0)
+            O2ContextSetSoftMask(context, NULL, O2RectZero,
+                                 O2AffineTransformIdentity);
+        else
             O2PDFFix(__FILE__, __LINE__, @"SMask not implemented, name=%s", name);
     } else if ([graphicsState getDictionaryForKey: "SMask"
                                             value: &dictionary]) {
-        O2PDFFix(__FILE__, __LINE__, @"SMask not implemented");
-#if 0   
-    O2ImageRef mask=[O2Image imageWithPDFObject:dictionary];
-    
-    if(mask!=NULL)
-     O2ContextClipToMask(context,O2RectMake(0,0,1,1),mask);
-#endif
+        applySoftMaskDictionary(context, scanner, dictionary);
     }
 
     if ([graphicsState getNumberForKey: "CA" value: &number]) {
@@ -680,81 +952,90 @@ void O2PDF_render_i(O2PDFScanner *scanner, void *info) {
     O2ContextSetFlatness(context, flatness);
 }
 
+// The full name for an abbreviation an inline image may use (PDF 32000-1 8.9.7).
+static const char *inlineImageFullName(const char *name) {
+    static const char *const names[][2] = {
+            {"BPC", "BitsPerComponent"}, {"CS", "ColorSpace"}, {"D", "Decode"}, {"DP", "DecodeParms"},
+            {"F", "Filter"}, {"H", "Height"}, {"IM", "ImageMask"}, {"I", "Interpolate"}, {"W", "Width"},
+            {"G", "DeviceGray"}, {"RGB", "DeviceRGB"}, {"CMYK", "DeviceCMYK"},
+            {"AHx", "ASCIIHexDecode"}, {"A85", "ASCII85Decode"}, {"LZW", "LZWDecode"},
+            {"Fl", "FlateDecode"}, {"RL", "RunLengthDecode"}, {"CCF", "CCITTFaxDecode"}, {"DCT", "DCTDecode"}};
+
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(name, names[i][0]) == 0)
+            return names[i][1];
+    return name;
+}
+
+// A colour space or filter value with its names spelled out. I means Indexed as a colour space
+// and Interpolate as a key, so it is not in the table above.
+static O2PDFObject *inlineImageFullValue(O2PDFObject *value) {
+    const char *name;
+    O2PDFArray *array;
+
+    if ([value checkForType: kO2PDFObjectTypeName value: &name])
+        return [O2PDFObject_Name
+                pdfObjectWithCString: strcmp(name, "I") == 0 ? "Indexed" : inlineImageFullName(name)];
+    if (![value checkForType: kO2PDFObjectTypeArray value: &array])
+        return value;
+
+    O2PDFArray *result = [O2PDFArray pdfArray];
+
+    for (NSUInteger i = 0; i < [array count]; i++) {
+        O2PDFObject *element;
+
+        if ([array getObjectAtIndex: i value: &element])
+            [result addObject: inlineImageFullValue(element)];
+    }
+    return result;
+}
+
 // Begin inline image data
 void O2PDF_render_ID(O2PDFScanner *scanner, void *info) {
-    O2PDFDictionary *dictionary = [O2PDFDictionary pdfDictionary];
+    O2Context *context = kgContextFromInfo(info);
+    O2PDFStream *stream = [O2PDFStream pdfStreamWithData: O2PDFScannerInlineImageData(scanner)];
+    O2PDFDictionary *dictionary = [stream dictionary];
+    O2PDFObject *value;
+    const char *key;
+    O2PDFBoolean imageMask = NO;
 
-    while (YES) {
-        O2PDFObject *value;
-        const char *key;
-
-        if (!O2PDFScannerPopObject(scanner, &value))
-            break;
-
+    while (O2PDFScannerPopObject(scanner, &value)) {
         if (!O2PDFScannerPopName(scanner, &key)) {
             O2PDFError(__FILE__, __LINE__, @"popName failed");
-            break;
+            return;
         }
-
-        [dictionary setObjectForKey: key value: value];
+        key = inlineImageFullName(key);
+        // Popped from the last one: it counts, as for the scanner that looks for the end of the data.
+        O2PDFObject *set;
+        if ([dictionary getObjectForKey: key value: &set] && set != nil)
+            continue;
+        // the keys of an image XObject that an inline image may have
+        if (strcmp(key, "Width") == 0 || strcmp(key, "Height") == 0 || strcmp(key, "BitsPerComponent") == 0 ||
+            strcmp(key, "ImageMask") == 0 || strcmp(key, "Interpolate") == 0 || strcmp(key, "Intent") == 0 ||
+            strcmp(key, "Decode") == 0 || strcmp(key, "DecodeParms") == 0)
+            [dictionary setObjectForKey: key value: value];
+        else if (strcmp(key, "Filter") == 0 || strcmp(key, "ColorSpace") == 0)
+            [dictionary setObjectForKey: key value: inlineImageFullValue(value)];
     }
 
-    O2PDFInteger bitsPerComponent = 0;
-    O2PDFObject *colorSpace = NULL;
-    O2PDFArray *decode = NULL;
-    O2PDFObject *decodeParms = NULL;
-    O2PDFObject *filter = NULL;
-    O2PDFInteger height = 0;
-    O2PDFBoolean imageMask = NO;
-    O2PDFObject *intent = NULL;
-    O2PDFBoolean interpolate = NO;
-    O2PDFInteger width = 0;
+    // any other name is one of the page's ColorSpace resources
+    const char *name;
+    if ([dictionary getNameForKey: "ColorSpace" value: &name] && strncmp(name, "Device", 6) != 0) {
+        O2PDFObject *resource = [[scanner contentStream] resourceForCategory: "ColorSpace" name: name];
 
-    if (![dictionary getIntegerForKey: "BPC" value: &bitsPerComponent])
-        if (![dictionary getIntegerForKey: "BitsPerComponent"
-                                    value: &bitsPerComponent]) {
-        }
+        if (resource != nil)
+            [dictionary setObjectForKey: "ColorSpace" value: resource];
+    }
+    // an image mask need not say that it has one bit
+    if ([dictionary getBooleanForKey: "ImageMask" value: &imageMask] && imageMask)
+        [dictionary setIntegerForKey: "BitsPerComponent" value: 1];
 
-    if (![dictionary getObjectForKey: "CS" value: &colorSpace])
-        if (![dictionary getObjectForKey: "ColorSpace" value: &colorSpace]) {
-        }
+    O2Image *image = [O2Image imageWithPDFObject: stream];
 
-    if (![dictionary getArrayForKey: "D" value: &decode])
-        if (![dictionary getArrayForKey: "Decode" value: &decode]) {
-        }
-
-    if (![dictionary getObjectForKey: "DP" value: &decodeParms])
-        if (![dictionary getObjectForKey: "DecodeParms" value: &decodeParms]) {
-        }
-
-    if (![dictionary getObjectForKey: "F" value: &filter])
-        if (![dictionary getObjectForKey: "Filter" value: &filter]) {
-        }
-
-    if (![dictionary getIntegerForKey: "H" value: &height])
-        if (![dictionary getIntegerForKey: "Height" value: &height]) {
-        }
-
-    if (![dictionary getBooleanForKey: "IM" value: &imageMask])
-        if (![dictionary getBooleanForKey: "ImageMask" value: &imageMask]) {
-        }
-#if 0
-   if(![dictionary getObjectForKey:"Intent" value:&intent]){
-   }
-#endif
-
-    if (![dictionary getBooleanForKey: "I" value: &interpolate])
-        if (![dictionary getBooleanForKey: "Interpolate" value: &interpolate]) {
-        }
-
-    if (![dictionary getIntegerForKey: "W" value: &width])
-        if (![dictionary getIntegerForKey: "Width" value: &width]) {
-        }
-
-    size_t bytesPerRow = (width * bitsPerComponent) / 8;
-
-    NSData *data =
-            O2PDFScannerCreateDataWithLength(scanner, height * bytesPerRow);
+    if (image != NULL) {
+        O2ContextDrawImage(context, O2RectMake(0, 0, 1, 1), image);
+        [image release];
+    }
 }
 
 // setlinejoin, Set line join style
@@ -900,13 +1181,16 @@ void O2PDF_render_q(O2PDFScanner *scanner, void *info) {
     O2Context *context = kgContextFromInfo(info);
 
     O2ContextSaveGState(context);
+    [[scanner contentStream] saveState];
 }
 
 // grestore
 void O2PDF_render_Q(O2PDFScanner *scanner, void *info) {
     O2Context *context = kgContextFromInfo(info);
 
-    O2ContextRestoreGState(context);
+    // a surplus Q must not restore a state saved outside this stream
+    if ([[scanner contentStream] restoreState])
+        O2ContextRestoreGState(context);
 }
 
 // Append rectangle to path
@@ -1189,29 +1473,15 @@ void O2PDF_render_Tf(O2PDFScanner *scanner, void *info) {
         return;
     }
 
-    if ([resource objectType] == O2PDFObjectTypeCached)
-        pdfFont = (O2PDFFont *) resource;
-    else {
+    if (![resource checkForType: kO2PDFObjectTypeDictionary
+                          value: &dictionary]) {
+        O2PDFError(__FILE__, __LINE__, @"Font resource is not a dictionary");
+        return;
+    }
 
-        if (![resource checkForType: kO2PDFObjectTypeDictionary
-                              value: &dictionary]) {
-            O2PDFError(__FILE__, __LINE__,
-                       @"Font resource is not a dictionary");
-            return;
-        }
-
-        if ((pdfFont = [O2PDFFont createWithPDFDictionary: dictionary]) ==
-            nil) {
-            O2PDFError(__FILE__, __LINE__, @"Unable to create font object");
-            return;
-        }
-
-        [content replaceResource: dictionary
-                     forCategory: "Font"
-                            name: name
-                      withObject: pdfFont];
-
-        [pdfFont release];
+    if ((pdfFont = [[content document] fontForDictionary: dictionary]) == nil) {
+        O2PDFError(__FILE__, __LINE__, @"Unable to create font object");
+        return;
     }
 
     establishFontInContext(context, pdfFont, scale);
@@ -1379,7 +1649,9 @@ void O2PDF_render_v(O2PDFScanner *scanner, void *info) {
     if (!O2PDFScannerPopNumber(scanner, &x2))
         return;
 
-    O2ContextAddQuadCurveToPoint(context, x2, y2, x3, y3);
+    // the first control point is the current point (ISO 32000-1, table 59)
+    O2Point current = O2ContextGetPathCurrentPoint(context);
+    O2ContextAddCurveToPoint(context, current.x, current.y, x2, y2, x3, y3);
 }
 
 // setlinewidth, Set line width

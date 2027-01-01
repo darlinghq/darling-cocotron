@@ -1,6 +1,6 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// CTFontManagerRegisterFontsForURL and ATSApplicationFontsPath.
+// CTFontManagerRegisterFontsForURL(s), CTFontManagerUnregisterFontsForURLs, ATSApplicationFontsPath and UIAppFonts.
 // Usage: coretext-font-manager-register-url FIXTURE_DIRECTORY SCRATCH_DIRECTORY
 // FIXTURE_DIRECTORY holds DarlingVerticalTest.ttf (generate-vertical-font.py), a font no system
 // has installed. Error codes: black-box observation on macOS 26.7.3.
@@ -43,32 +43,65 @@ static void expectError(CFErrorRef error, CFIndex code, const char *what) {
     CFRelease(error);
 }
 
-// The test re-runs itself inside a bundle whose Info.plist names the font in ATSApplicationFontsPath.
-static int bundleCase(NSString *fixture, NSString *scratch, const char *self) {
+// The array forms: false as soon as one URL fails, with and without an errors array, and the
+// other URLs are still handled. FONT is registered on entry and on return.
+static void arrayForms(NSString *font, NSString *missing) {
+    CFArrayRef one = (CFArrayRef) @[ [NSURL fileURLWithPath: font] ];
+    CFArrayRef both = (CFArrayRef) @[ [NSURL fileURLWithPath: font], [NSURL fileURLWithPath: missing] ];
+    CFArrayRef errors = NULL;
+
+    expect(!CTFontManagerUnregisterFontsForURLs(both, kCTFontManagerScopeProcess, NULL),
+           "unregister with a failure and no errors array");
+    expect(!CTFontManagerUnregisterFontsForURLs(one, kCTFontManagerScopeProcess, &errors),
+           "the other URL was unregistered");
+    expect(errors != NULL && CFArrayGetCount(errors) == 1, "one unregistration error");
+    if (errors != NULL) CFRelease(errors);
+    errors = NULL;
+
+    expect(!CTFontManagerRegisterFontsForURLs(both, kCTFontManagerScopeProcess, NULL),
+           "register with a failure and no errors array");
+    expect(!CTFontManagerRegisterFontsForURLs(both, kCTFontManagerScopeProcess, &errors),
+           "register with failures");
+    expect(errors != NULL && CFArrayGetCount(errors) == 2, "the other URL was registered: two errors");
+    if (errors != NULL) CFRelease(errors);
+    errors = NULL;
+
+    expect(CTFontManagerUnregisterFontsForURLs(one, kCTFontManagerScopeProcess, &errors), "unregister the array");
+    expect(errors == NULL, "no errors array on success");
+    expect(CTFontManagerRegisterFontsForURLs(one, kCTFontManagerScopeProcess, &errors), "register the array");
+    expect(errors == NULL, "no errors array on success");
+    expect(fontResolves(), "a font registered through the array form is found");
+}
+
+// The test re-runs itself inside a bundle whose Info.plist names the font under KEY.
+static int bundleCase(NSString *fixture, NSString *scratch, const char *self, NSString *key, id value) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *app = [scratch stringByAppendingPathComponent: @"Fonts.app"];
+    [fm removeItemAtPath: app error: NULL];
     NSString *macos = [app stringByAppendingPathComponent: @"Contents/MacOS"];
     NSString *resources = [app stringByAppendingPathComponent: @"Contents/Resources/AppFonts"];
     [fm createDirectoryAtPath: macos withIntermediateDirectories: YES attributes: nil error: NULL];
     [fm createDirectoryAtPath: resources withIntermediateDirectories: YES attributes: nil error: NULL];
     NSString *exe = [macos stringByAppendingPathComponent: @"probe"];
-    [fm removeItemAtPath: exe error: NULL];
-    expect([fm copyItemAtPath: [NSString stringWithUTF8String: self] toPath: exe error: NULL], "copy executable");
-    [fm removeItemAtPath: [resources stringByAppendingPathComponent: @"DarlingVerticalTest.ttf"] error: NULL];
-    expect([fm copyItemAtPath: [fixture stringByAppendingPathComponent: @"DarlingVerticalTest.ttf"]
-                       toPath: [resources stringByAppendingPathComponent: @"DarlingVerticalTest.ttf"]
-                        error: NULL], "copy font");
+    BOOL copiedExe = [fm copyItemAtPath: [NSString stringWithUTF8String: self] toPath: exe error: NULL];
+    expect(copiedExe, "copy executable");
+    BOOL copiedFont = [fm copyItemAtPath: [fixture stringByAppendingPathComponent: @"DarlingVerticalTest.ttf"]
+                                  toPath: [resources stringByAppendingPathComponent: @"DarlingVerticalTest.ttf"]
+                                   error: NULL];
+    expect(copiedFont, "copy font");
     NSDictionary *info = @{ @"CFBundleExecutable": @"probe", @"CFBundleIdentifier": @"test.fonts",
                             @"CFBundlePackageType": @"APPL",
-                            @"ATSApplicationFontsPath": @"AppFonts" };
-    expect([info writeToFile: [app stringByAppendingPathComponent: @"Contents/Info.plist"] atomically: NO],
-           "write Info.plist");
+                            key: value };
+    BOOL wrotePlist = [info writeToFile: [app stringByAppendingPathComponent: @"Contents/Info.plist"] atomically: NO];
+    expect(wrotePlist, "write Info.plist");
+    if (!copiedExe || !copiedFont || !wrotePlist)
+        return 1;
     NSTask *task = [[NSTask alloc] init];
     [task setLaunchPath: exe];
     [task setArguments: @[ @"bundle-child" ]];
     [task launch];
     [task waitUntilExit];
-    expect([task terminationStatus] == 0, "a font in ATSApplicationFontsPath is registered at launch");
+    expect([task terminationStatus] == 0, [[NSString stringWithFormat: @"a font in %@ is registered at launch", key] UTF8String]);
     [task release];
     return 0;
 }
@@ -105,7 +138,10 @@ int main(int argc, char **argv) {
 
         expect(!CTFontManagerRegisterFontsForURL((CFURLRef) [NSURL URLWithString: @"http://example.invalid/a.ttf"],
                                                  kCTFontManagerScopeProcess, NULL), "NULL error is allowed");
-        bundleCase(fixture, scratch, argv[0]);
+        arrayForms(font, [scratch stringByAppendingPathComponent: @"missing.ttf"]);
+        bundleCase(fixture, scratch, argv[0], @"ATSApplicationFontsPath", @"AppFonts");
+        bundleCase(fixture, scratch, argv[0], @"UIAppFonts",
+                   @[ @"", @42, @"AppFonts/DarlingVerticalTest.ttf", @"AppFonts/DarlingVerticalTest.ttf" ]);
     }
     if (failures == 0) puts("PASS");
     return failures ? 1 : 0;

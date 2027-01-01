@@ -29,6 +29,15 @@ COREDATA_EXPORT NSString *const NSValidationObjectErrorKey;
 COREDATA_EXPORT NSString *const NSValidationPredicateErrorKey;
 COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
 
+typedef NS_OPTIONS(NSUInteger, NSSnapshotEventType) {
+    NSSnapshotEventUndoInsertion = 1 << 1,
+    NSSnapshotEventUndoDeletion = 1 << 2,
+    NSSnapshotEventUndoUpdate = 1 << 3,
+    NSSnapshotEventRollback = 1 << 4,
+    NSSnapshotEventRefresh = 1 << 5,
+    NSSnapshotEventMergePolicy = 1 << 6,
+};
+
 @interface NSManagedObject : NSObject <NSFetchRequestResult> {
     NSManagedObjectID *_objectID;
     long long _storeVersion;
@@ -37,6 +46,9 @@ COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
     NSDictionary *_committedValues;
     NSMutableDictionary *_changedValues;
     void *_observationInfo;
+    // The state of its own. An i386 or ppc subclass is compiled with the size of Apple's class, so the instance must
+    // not grow beyond it.
+    struct _NSManagedObjectState *_state;
 }
 
 + (NSEntityDescription *)entity;
@@ -59,6 +71,14 @@ COREDATA_EXPORT NSString *const NSValidationValueErrorKey;
 
 - (void) awakeFromFetch;
 - (void) awakeFromInsert;
+- (void) awakeFromSnapshotEvents: (NSSnapshotEventType) flags;
+- (void) prepareForDeletion;
++ (BOOL) contextShouldIgnoreUnmodeledPropertyChanges;
+- (BOOL) hasChanges;
+- (BOOL) hasPersistentChangedValues;
+- (NSUInteger) faultingState;
+- (NSDictionary *) changedValuesForCurrentEvent;
+- (NSArray *) objectIDsForRelationshipNamed: (NSString *) key;
 - (NSDictionary *) changedValues;
 - (NSDictionary *) committedValuesForKeys: (NSArray *) keys;
 - (void) dealloc;

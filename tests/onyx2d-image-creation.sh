@@ -23,7 +23,9 @@ sed -n '/^- (void) drawImage: (O2Image \*) image inRect: (O2Rect) rect {$/,/^}$/
 sed -n '/^O2ImageRef O2ImageCreate(size_t/,/^}$/p' "$source" >"$out/create.inc"
 {
     sed -n '/^ONYX2D_STATIC_INLINE const void \*scanlineAtY(.*{$/,/^}$/p' "$source"
+    sed -n '/^ONYX2D_STATIC_INLINE uint8_t blankSample(/,/^}$/p' "$source"
     sed -n '/^ONYX2D_STATIC const uint8_t \*scanlineOrBlank(.*{$/,/^}$/p' "$source"
+    sed -n '/^static inline uint32_t grayWord(/,/^}$/p' "$source"
     sed -n '/^O2argb8u \*O2ImageRead_G8_to_argb8u(/,/^}$/p' "$source"
     sed -n '/^static inline [A-Za-z0-9_]* RI_\(MIN\|MAX\|INT_CLAMP\)(.*{$/,/^}$/p' \
         "$tests/../Onyx2D/include/Onyx2D/VGmath.h"

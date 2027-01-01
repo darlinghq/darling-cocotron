@@ -33,6 +33,7 @@ NS_ASSUME_NONNULL_BEGIN
     NS_EXTRA_IVARS_BEGIN(NSButton)
         NSColor *_contentTintColor;
         BOOL _hasDestructiveAction;
+        BOOL _guarded;
         NSImageSymbolConfiguration *_symbolConfiguration;
         NSView *_contentView;
     NS_SIDE_IVARS_END(NSButton)

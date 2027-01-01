@@ -22,6 +22,7 @@
 
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAccessibilityConstants.h>
+#import <AppKit/NSApplication.h>
 #import <Foundation/NSValue.h>
 
 // Values set through the setters, by attribute name. An explicit nil is kept as NSNull,
@@ -34,13 +35,36 @@ __attribute__((visibility("hidden"))) BOOL _NSAccessibilityStoredBool(id element
 __attribute__((visibility("hidden"))) NSRect _NSAccessibilityStoredRect(id element, NSString *key, NSRect fallback);
 // What -accessibilityDocument answers while nothing has been set: nil, except for a window.
 __attribute__((visibility("hidden"))) NSString *_NSAccessibilityDefaultDocument(id element);
+// What -accessibilitySubrole, -isAccessibilityFocused and -isAccessibilityHidden answer while nothing has been set. Setting
+// the last two acts on an object that has the focus or can be hidden, and is stored for any other.
+__attribute__((visibility("hidden"))) NSString *_NSAccessibilityDefaultSubrole(id element);
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityDefaultFocused(id element);
+__attribute__((visibility("hidden"))) void _NSAccessibilitySetFocused(id element, BOOL value);
+__attribute__((visibility("hidden"))) void _NSAccessibilitySetHidden(id element, BOOL value);
 
 // The legacy attribute methods read and write through the protocol's methods, so that a
 // subclass overriding either kind is seen by both.
-__attribute__((visibility("hidden"))) NSArray *_NSAccessibilityLegacyAttributeNames(void);
+__attribute__((visibility("hidden"))) NSArray *_NSAccessibilityLegacyAttributeNames(id element);
 __attribute__((visibility("hidden"))) id _NSAccessibilityLegacyAttributeValue(id element, NSString *attribute);
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityLegacyIsAttributeSettable(id element, NSString *attribute);
 __attribute__((visibility("hidden"))) SEL _NSAccessibilityModernSetterForAttribute(NSString *attribute);
+// Whether a method comes from AppKit and not from a subclass elsewhere.
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilityIsOwnMethod(id element, SEL selector);
+// The old action methods, on top of the -accessibilityPerform... ones
+__attribute__((visibility("hidden"))) NSArray *_NSAccessibilityLegacyActionNames(id element);
+__attribute__((visibility("hidden"))) void _NSAccessibilityLegacyPerformAction(id element, NSString *action);
+// Answers NO, and does nothing, for an attribute that is not one of the element's own or cannot be set.
+__attribute__((visibility("hidden"))) BOOL _NSAccessibilitySetOwnAttributeValue(id element, NSString *attribute, id value);
 __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id value);
+
+// What a class of AppKit can say about itself (all optional).
+@interface NSObject (NSAccessibilityDefaults)
+- (NSString *) _accessibilityDefaultSubrole;
+// The names of the attributes it has besides the common ones
+- (NSArray *) _accessibilityOwnAttributeNames;
+- (BOOL) _accessibilityCanSetAttribute: (NSString *) attribute;
+- (NSArray *) _accessibilityOwnActionNames;
+@end
 
 // Keys for properties without an attribute constant of their own.
 #define _NSAccessibilityElementKey @"_NSAccessibilityElement"
@@ -48,13 +72,15 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
 #define _NSAccessibilityCustomActionsKey @"_NSAccessibilityCustomActions"
 
 // The setters, and the properties that only hold what was set, are the same for every class.
-#define ACCESSIBILITY_STORED_OBJECT(type, getter, setter, key)                                      \
+#define ACCESSIBILITY_OBJECT(type, getter, setter, key, fallback)                                   \
     - (type) getter {                                                                               \
-        return _NSAccessibilityStoredObject(self, key, nil);                                        \
+        return _NSAccessibilityStoredObject(self, key, fallback);                                   \
     }                                                                                               \
     - (void) setter (type) value {                                                                  \
         _NSAccessibilitySetStoredValue(self, key, value);                                           \
     }
+
+#define ACCESSIBILITY_STORED_OBJECT(type, getter, setter, key) ACCESSIBILITY_OBJECT(type, getter, setter, key, nil)
 
 #define ACCESSIBILITY_STORED_BOOL(getter, setter, key)                                              \
     - (BOOL) getter {                                                                               \
@@ -70,8 +96,14 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
     }
 
 #define ACCESSIBILITY_COMMON_METHODS                                                                \
-    ACCESSIBILITY_STORED_OBJECT(NSAccessibilitySubrole, accessibilitySubrole,                       \
-                                setAccessibilitySubrole:, NSAccessibilitySubroleAttribute)          \
+    - (NSAccessibilitySubrole) accessibilitySubrole {                                               \
+        id value;                                                                                   \
+        if (_NSAccessibilityStoredValue(self, NSAccessibilitySubroleAttribute, &value))             \
+            return value;                                                                           \
+        return _NSAccessibilityDefaultSubrole(self);                                                \
+    }                                                                                               \
+    ACCESSIBILITY_SETTER(NSAccessibilitySubrole, setAccessibilitySubrole:,                          \
+                         NSAccessibilitySubroleAttribute)                                           \
     ACCESSIBILITY_STORED_OBJECT(NSString *, accessibilityIdentifier, setAccessibilityIdentifier:,   \
                                 NSAccessibilityIdentifierAttribute)                                 \
     ACCESSIBILITY_STORED_OBJECT(NSString *, accessibilityHelp, setAccessibilityHelp:,               \
@@ -99,8 +131,13 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
                                 NSAccessibilityRowsAttribute)                                       \
     ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilityColumns, setAccessibilityColumns:,          \
                                 NSAccessibilityColumnsAttribute)                                    \
-    ACCESSIBILITY_STORED_BOOL(isAccessibilityHidden, setAccessibilityHidden:,                       \
-                              NSAccessibilityHiddenAttribute)                                       \
+    - (BOOL) isAccessibilityHidden {                                                                \
+        return _NSAccessibilityStoredBool(self, NSAccessibilityHiddenAttribute,                     \
+                                          (id) self == NSApp && [NSApp isHidden]);                  \
+    }                                                                                               \
+    - (void) setAccessibilityHidden: (BOOL) value {                                                 \
+        _NSAccessibilitySetHidden(self, value);                                                     \
+    }                                                                                               \
     - (NSInteger) accessibilityOrientation {                                                        \
         id value = _NSAccessibilityStoredObject(self, NSAccessibilityOrientationAttribute, nil);    \
         return value ? [value integerValue]                                                         \
@@ -128,8 +165,13 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
                                 NSAccessibilityTitleUIElementAttribute)                             \
     ACCESSIBILITY_STORED_OBJECT(NSArray *, accessibilityCustomActions,                              \
                                 setAccessibilityCustomActions:, _NSAccessibilityCustomActionsKey)   \
-    ACCESSIBILITY_STORED_BOOL(isAccessibilityFocused, setAccessibilityFocused:,                     \
-                              NSAccessibilityFocusedAttribute)                                      \
+    - (BOOL) isAccessibilityFocused {                                                               \
+        return _NSAccessibilityStoredBool(self, NSAccessibilityFocusedAttribute,                    \
+                                          _NSAccessibilityDefaultFocused(self));                    \
+    }                                                                                               \
+    - (void) setAccessibilityFocused: (BOOL) value {                                                \
+        _NSAccessibilitySetFocused(self, value);                                                    \
+    }                                                                                               \
     ACCESSIBILITY_STORED_BOOL(isAccessibilitySelected, setAccessibilitySelected:,                   \
                               NSAccessibilitySelectedAttribute)                                     \
     ACCESSIBILITY_STORED_BOOL(isAccessibilityRequired, setAccessibilityRequired:,                   \
@@ -169,25 +211,27 @@ __attribute__((visibility("hidden"))) void _NSAccessibilityLegacySetAttributeVal
         return ![self isAccessibilityElement];                                                      \
     }                                                                                               \
     - (NSArray *) accessibilityAttributeNames {                                                     \
-        return _NSAccessibilityLegacyAttributeNames();                                              \
+        return _NSAccessibilityLegacyAttributeNames(self);                                          \
     }                                                                                               \
     - (id) accessibilityAttributeValue: (NSString *) attribute {                                    \
         return _NSAccessibilityLegacyAttributeValue(self, attribute);                               \
     }                                                                                               \
     - (BOOL) accessibilityIsAttributeSettable: (NSString *) attribute {                             \
-        return NO;                                                                                  \
+        return _NSAccessibilityLegacyIsAttributeSettable(self, attribute);                          \
     }                                                                                               \
     - (void) accessibilitySetValue: (id) value forAttribute: (NSString *) attribute {               \
-        _NSAccessibilityLegacySetAttributeValue(self, attribute, value);                            \
+        if (!_NSAccessibilitySetOwnAttributeValue(self, attribute, value))                          \
+            _NSAccessibilityLegacySetAttributeValue(self, attribute, value);                        \
     }                                                                                               \
     - (NSArray *) accessibilityParameterizedAttributeNames {                                        \
         return [NSArray array];                                                                     \
     }                                                                                               \
     - (NSArray *) accessibilityActionNames {                                                        \
-        return [NSArray array];                                                                     \
+        return _NSAccessibilityLegacyActionNames(self);                                             \
     }                                                                                               \
     - (NSString *) accessibilityActionDescription: (NSString *) action {                            \
         return NSAccessibilityActionDescription(action);                                            \
     }                                                                                               \
     - (void) accessibilityPerformAction: (NSString *) action {                                      \
+        _NSAccessibilityLegacyPerformAction(self, action);                                          \
     }

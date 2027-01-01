@@ -67,6 +67,12 @@ ONYX2D_STATIC_INLINE uint32_t Mul8x2(uint32_t pair, uint32_t alpha) {
     return (i + ((i >> 8) & rbmask)) >> 8 & rbmask;
 }
 
+// Two channels held 16 bits apart, each at most 510, limited to 255.
+ONYX2D_STATIC_INLINE uint32_t O2SaturatePair(uint32_t pair) {
+    uint32_t over = (pair >> 8) & 0x00010001;
+    return (pair | ((over << 8) - over)) & 0x00FF00FF;
+}
+
 static inline O2argb8u O2argb8uMultiplyByMask8u(O2argb8u result, uint32_t value)
 {
     result.r = O2Image_8u_mul_8u_div_255(result.r, value);

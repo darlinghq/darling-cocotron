@@ -26,11 +26,14 @@
 #import "WaylandRender.h"
 #import "WaylandToplevelRequests.h"
 
+#import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSSurface.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSProcessInfo.h>
 #import <Foundation/NSString.h>
+#include <pthread.h>
 #import <sys/mman.h>
 #include <unistd.h>
 #include <string.h>
@@ -77,7 +80,51 @@ static uint64_t sOrderCounter;
 
     // The role (and with it the initial commit) is made by -ensureRole once the level and style
     // are known.
+    [self listingChanged];
     return self;
+}
+
+- (CGSWindowListing) listing {
+    CGRect frame = _ui ? _uiFrame : _frame;
+    // The windows of the UI layer that are ordered in have a place (see -[CGSConnectionWayland orderedToplevelWindowIDs]),
+    // the others follow them.
+    CGSWindowListing listing = {
+        .x = frame.origin.x,
+        .y = frame.origin.y,
+        .width = frame.size.width,
+        .height = frame.size.height,
+        .alpha = [self listedAlpha],
+        .place = _ui && [self isOrderedIn] ? [self orderRank] : 0,
+        .level = _role == CGSWaylandRoleLayer ? kCGMainMenuWindowLevel
+                 : _role == CGSWaylandRolePopup ? kCGPopUpMenuWindowLevel : kCGNormalWindowLevel,
+        // A window ordered in by an application that is not active waits for activation before it is mapped (the compositor
+        // would give it the focus); it is on screen as far as the window list goes, as on macOS.
+        .onScreen = [self isOrderedIn] && !_uiMinimized,
+        .yUp = _ui,
+        .sharing = _sharingType,
+        .ignoresMouse = [self ignoresMouse],
+    };
+    return listing;
+}
+
+- (BOOL) ignoresMouse {
+    return _ui ? _uiIgnoresMouse : [super ignoresMouse];
+}
+
+- (BOOL) takesMouseAtPoint: (CGPoint) point {
+    return ![self ignoresMouse] && [self inputRegionContainsPoint: CGPointMake(point.x + _uiContentOffset.x, point.y + _uiContentOffset.y)];
+}
+
+// The compositor tells other processes nothing of the window, so what they list of it is told here, at every change.
+- (void) listingChanged {
+    CGSWindowListing listing = [self listing];
+    [self shareListing: &listing];
+    [_waylandConnection frameChangedOfSurface: _surface];
+}
+
+- (void) setSharingType: (CGWindowSharingType) type {
+    [super setSharingType: type];
+    [self listingChanged];
 }
 
 - (void) colorManagerAvailable {
@@ -154,8 +201,15 @@ static uint64_t sOrderCounter;
     _representationSurface = NULL;
     [self destroyRole];
     [self presentTeardown];
+    free(_uiDrawnMask);
+    free(_uiDrawnRects);
+    free(_uiDrawnChildRects);
+    if (_ui)
+        pthread_mutex_destroy(&_uiFrameLock);
+    [_uiInputRegion release];
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [[_waylandConnection renderManager] destroySurface: _surface];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -201,10 +255,11 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 // window it is attached to, and a compositor places toplevel windows by itself, so only the window that the popup
 // belongs to puts the popup next to what it comes out of.
 - (CGSWindowWayland *) windowToAttachTo: (BOOL) allowBar {
-    CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil;
+    CGSWindowWayland *bar = nil, *active = nil, *any = nil, *under = nil, *underActive = nil, *floating = nil;
     BOOL popup = _level > kCGMainMenuWindowLevel;
     // A modal dialog or sheet is in front of every window of the program, the floating ones too, so it belongs to
-    // the window the user works in whatever its kind, and not to a document window below a floating one.
+    // the front floating window when there is one (a child of the document window would be a sibling of the floating
+    // windows), else to the window the user works in.
     BOOL modal = [self isModalLevel];
     NSArray *windows = [_waylandConnection copyAllWindows];
     for (CGSWindow *candidate in windows) {
@@ -220,10 +275,15 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                 if (window->_activated)
                     underActive = window;
             }
-            if (![window isFloating] || (modal && ![window isModalLevel])) {
+            // The list of windows has no order of its own: the front one is found by its rank.
+            if (![window isFloating]) {
                 if (window->_activated)
                     active = window;
-                any = window;
+                if (any == nil || [window orderRank] > [any orderRank])
+                    any = window;
+            } else if (modal && ![window isModalLevel]) {
+                if (floating == nil || [window orderRank] > [floating orderRank])
+                    floating = window;
             }
         }
     }
@@ -234,6 +294,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         result = underActive;
     else if (popup && under != nil)
         result = under;
+    else if (floating != nil)
+        result = floating;
     else
         result = (allowBar && bar != nil) ? bar : active != nil ? active : any;
     [result retain];
@@ -251,6 +313,20 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     return CGSWaylandRoleToplevel;
 }
 
+// Called before anything is asked of the new object that the compositor answers. The objects made of it inherit the queue.
+- (void) useRoleQueue: (struct wl_proxy *) object {
+    if (_roleQueue != NULL)
+        WL.wl_proxy_set_queue(object, _roleQueue);
+}
+
+// The main thread takes the events of the role from now on.
+- (void) handOverRole {
+    struct wl_proxy *const objects[] = {_xdgSurface, _toplevel, _popup, _layerSurface};
+    struct wl_event_queue *queue = _roleQueue;
+    _roleQueue = NULL;
+    [_waylandConnection handOverObjects: objects count: 4 ofQueue: queue];
+}
+
 - (void) createToplevelRole {
     union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
     _xdgSurface = [_waylandConnection createObject: _waylandConnection->_wmBase
@@ -261,6 +337,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                                             object: self];
     if (_xdgSurface == NULL)
         return;
+    [self useRoleQueue: _xdgSurface];
     args[0].o = NULL;
     _toplevel = [_waylandConnection createObject: _xdgSurface
                                           opcode: WP_XDG_SURFACE_GET_TOPLEVEL
@@ -279,11 +356,15 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     [self updatePlasmaSurface];
 }
 
-// The menu bar: a strip along the top of the output as wide as the output and as high as the window,
-// which other windows keep clear of.
+// The menu bar: a strip along the top of the output the window lies on, as wide as the output and as high as the window,
+// which other windows keep clear of. The bar of a logical screen (_CGSDisplaySetLogicalSize), which is a part in the
+// middle of the output, is instead along the top of that part and as wide as it, and keeps nothing clear: the
+// compositor centres the program's windows on the whole output, as the screen is.
 - (void) createLayerRole {
     int32_t height = MAX(1, (int32_t) ceil(_frame.size.height));
-    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = NULL},
+    // The output has to be named, or the compositor chooses one.
+    struct wl_proxy *output = [_waylandConnection outputProxyForDisplayRect: _frame];
+    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) output},
                                  {.u = WP_LAYER_TOP}, {.s = "menubar"}};
     _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell
                                               opcode: WP_LAYER_SHELL_GET_LAYER_SURFACE
@@ -293,19 +374,71 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                                               object: self];
     if (_layerSurface == NULL)
         return;
+    [self useRoleQueue: _layerSurface];
     _role = CGSWaylandRoleLayer;
-    union wl_argument anchor[1] = {{.u = WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT}};
+    CGPoint origin = CGPointZero;
+    BOOL logical = _CGSDisplayGetLogicalOrigin(CGMainDisplayID(), &origin) == kCGErrorSuccess;
+    union wl_argument anchor[1] = {{.u = logical ? WP_LAYER_ANCHOR_TOP
+                                                 : (WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT | WP_LAYER_ANCHOR_RIGHT)}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_ANCHOR, NULL, 0, anchor);
-    union wl_argument size[2] = {{.u = 0}, {.u = (uint32_t) height}};
+    int32_t width = logical ? MAX(1, (int32_t) ceil(_frame.size.width)) : 0;
+    union wl_argument size[2] = {{.u = (uint32_t) width}, {.u = (uint32_t) height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
-    union wl_argument zone[1] = {{.i = height}};
+    if (logical) {
+        // top, right, bottom, left
+        union wl_argument margin[4] = {{.i = (int32_t) origin.y}, {.i = 0}, {.i = 0}, {.i = 0}};
+        WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_MARGIN, NULL, 0, margin);
+    }
+    if (!logical)
+        [self setReservesSpace: YES];
+    // (-1: not moved by the zones that other surfaces keep clear)
+    union wl_argument zone[1] = {{.i = logical ? -1 : height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
     // The bar takes no keyboard focus (the protocol default): the menus it opens are tracked with the
     // application's own input.
 }
 
+// Takes the grab for the pop-up, which is not mapped yet: the compositor then gives it the keys and dismisses it on a
+// press elsewhere. Without the serial of a press there is no grab to take.
+- (BOOL) grabPopupWithSerial: (uint32_t) serial {
+    if (serial == 0 || [_waylandConnection seat] == NULL)
+        return NO;
+    union wl_argument args[2] = {{.o = (struct wl_object *) [_waylandConnection seat]}, {.u = serial}};
+    WaylandMarshal(_popup, WP_POPUP_GRAB, NULL, 0, args);
+    return YES;
+}
+
+// The grabbed pop-up that no other grabbed one belongs to: xdg-shell lets only its child take a further grab.
+- (CGSWindowWayland *) topGrabbedPopup {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    CGSWindowWayland *top = nil;
+    for (CGSWindowWayland *window in windows) {
+        if (window == self || window->_role != CGSWaylandRolePopup || !window->_popupGrabbed)
+            continue;
+        BOOL parent = NO;
+        for (CGSWindowWayland *other in windows)
+            parent = parent || (other != self && other->_popupGrabbed && other->_popupParent == window);
+        if (!parent) {
+            top = window;
+            break;
+        }
+    }
+    [windows release];
+    return top;
+}
+
+- (CGError) setToplevelHoldsInputForMenu: (BOOL) holds {
+    // The UI layer passes a grab serial instead (-setToplevelPopupGrabSerial:).
+    if (_ui)
+        return [super setToplevelHoldsInputForMenu: holds];
+    // Taken when the pop-up is made, which is when the window is first shown.
+    _holdsMenuInput = holds;
+    return kCGSErrorSuccess;
+}
+
 // A pop-up window: placed where it asked to be, relative to the window it belongs to, which is the
-// layer surface of the menu bar or an xdg surface. Not grabbed: the application orders it out itself.
+// layer surface of the menu bar or an xdg surface. Only a menu that asked for it is grabbed: the application orders the
+// others out itself.
 - (void) createPopupRole: (CGSWindowWayland *) parent {
     union wl_argument args[4] = {{.o = NULL}};
     struct wl_proxy *positioner = [_waylandConnection createObject: _waylandConnection->_wmBase
@@ -348,6 +481,7 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
                                               kind: CGSWaylandObjectXdgSurface
                                             object: self];
     if (_xdgSurface != NULL) {
+        [self useRoleQueue: _xdgSurface];
         BOOL layerParent = parent->_layerSurface != NULL;
         args[0].o = NULL;
         args[1].o = layerParent ? NULL : (struct wl_object *) parent->_xdgSurface;
@@ -366,6 +500,13 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         if (_popup != NULL) {
             _popupParent = [parent retain];
             _role = CGSWaylandRolePopup;
+            _popupConfigured = NO;
+            if (_holdsMenuInput && !_grabRefused) {
+                // A submenu is opened by the press that opened its menu.
+                uint32_t serial = parent->_popupGrabbed ? parent->_popupSerial : [_waylandConnection pressSerial];
+                _popupGrabbed = [self grabPopupWithSerial: serial];
+                _popupSerial = serial;
+            }
         }
     }
     WaylandMarshal(positioner, WP_POSITIONER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
@@ -388,12 +529,15 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         // bound to the old one), and stays what it was otherwise.
         if (_surfaceKind != 0 && (wanted == CGSWaylandRoleSubsurface) != (_surfaceKind == 2) && ![self renewRawSurface])
             wanted = _surfaceKind == 2 ? CGSWaylandRoleSubsurface : CGSWaylandRoleToplevel;
+        _roleQueue = [_waylandConnection newQueueOfThread];
         switch (wanted) {
         case CGSWaylandRoleLayer:
             [self createLayerRole];
             break;
         case CGSWaylandRolePopup: {
-            CGSWindowWayland *parent = [self windowToAttachTo: YES];
+            CGSWindowWayland *parent = _holdsMenuInput ? [self topGrabbedPopup] : nil;
+            if (parent == nil)
+                parent = [self windowToAttachTo: YES];
             if (parent != nil)
                 [self createPopupRole: parent];
             break;
@@ -408,15 +552,21 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
             [self createToplevelRole];
         if (_role == CGSWaylandRoleNone) {
             [self destroyRole];
+            [self handOverRole];
             return NO;
         }
         _surfaceKind = _role == CGSWaylandRoleSubsurface ? 2 : 1;
+        [self listingChanged];
 
         [self colorManagerAvailable];
 
         union wl_argument none[1] = {{.o = NULL}};
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
-        if (WL.wl_display_roundtrip(_waylandConnection->_wlDisplay) < 0) {
+        _popupMaking = YES;
+        int roundtrip = [_waylandConnection roundtripOnQueue: _roleQueue];
+        [self handOverRole];
+        _popupMaking = NO;
+        if (roundtrip < 0) {
             NSLog(@"CoreGraphics Wayland backend: the connection failed while "
                   @"creating a window (error %d)",
                   WL.wl_display_get_error(_waylandConnection->_wlDisplay));
@@ -424,26 +574,73 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
         }
         if (_role == CGSWaylandRoleToplevel)
             [self updateLevelParent];
+        // The compositor refused the grab while the pop-up was being made: it is made again without one.
+        if (_grabRefused && _popupGrabbed) {
+            [self unmapPopup];
+            return [self ensureRole];
+        }
         return YES;
     }
 }
 
+// A pop-up can not be shown again once dismissed: its role goes, and the surface is left without a buffer.
+- (void) unmapPopup {
+    [self destroyRole];
+    union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+}
+
+// Pop-ups go from the top down: those of this window go before it, whichever order they are closed in.
+- (void) dismissChildPopups {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows) {
+        if (window == self || window->_role != CGSWaylandRolePopup || window->_popupParent != self ||
+            (!window->_popupGrabbed && !_popupGrabbed))
+            continue;
+        [window retain];
+        [window unmapPopup];
+        CGSToplevelEvent event = {.kind = kCGSToplevelEventDismissed, .rect = CGRectNull};
+        [window postToplevelEvent: &event];
+        [window release];
+    }
+    [windows release];
+}
+
+- (void) setReservesSpace: (BOOL) reserves {
+    if (_reservesSpace == reserves)
+        return;
+    _reservesSpace = reserves;
+    _CGSMenuBarWindowReservesSpace(reserves);
+}
+
 - (void) destroyRole {
+    [self dismissChildPopups];
+    _popupGrabbed = NO;
+    [self setReservesSpace: NO];
     [self presentSurfaceHidden];
     destroyProxy(&_uiAppMenu, WP_APPMENU_RELEASE);
+    destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
     destroyProxy(&_decoration, WP_TOPLEVEL_DECORATION_DESTROY);
     [self leaveSubsurfaceRole];
     destroyProxy(&_plasmaSurface, WP_PLASMA_SURFACE_DESTROY);
     _uiPositionSent = NO;
     destroyProxy(&_toplevel, WP_TOPLEVEL_DESTROY);
     destroyProxy(&_popup, WP_POPUP_DESTROY);
+    if (_uiLayerPlaced)
+        _waylandConnection->_placedLayerCount--;
+    _uiLayerPlaced = NO;
     destroyProxy(&_layerSurface, WP_LAYER_SURFACE_DESTROY);
+    [self forgetLayerPlaces];
     destroyProxy(&_xdgSurface, WP_XDG_SURFACE_DESTROY);
+    _activated = NO;
     _geometrySet = NO;
     [_popupParent release];
     _popupParent = nil;
     _levelParent = nil;
     _role = CGSWaylandRoleNone;
+    [self listingChanged];
 }
 
 // A floating window is a child of the window the user works in, so that the compositor keeps it in
@@ -463,12 +660,31 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
     }
     if (parent != nil && parent->_toplevel == NULL)
         parent = nil;
+    // Two windows can be named as each other's owner. A window that is its own ancestor is a protocol error, which
+    // ends the connection: the relation that stands is kept, and this window gets no parent.
+    int depth = 0;
+    for (CGSWindowWayland *up = parent; up != nil && depth < 16; up = up->_levelParent, depth++)
+        if (up == self) {
+            parent = nil;
+            break;
+        }
     if (parent == _levelParent)
         return;
     _levelParent = parent;
     union wl_argument args[1] = {{.o = (struct wl_object *) (parent != nil ? parent->_toplevel : NULL)}};
     WaylandMarshal(_toplevel, WP_TOPLEVEL_SET_PARENT, NULL, 0, args);
     [_waylandConnection flush];
+}
+
+- (void) reparentModalChildren {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows)
+        if (window != self && !window->_ui && window->_role == CGSWaylandRoleToplevel && [window isModalLevel] &&
+            window->_levelParent == self) {
+            window->_levelParent = nil;
+            [window updateLevelParent];
+        }
+    [windows release];
 }
 
 // A compositor that follows the xdg-shell rule that an unmapped toplevel goes back to its initial state
@@ -507,6 +723,67 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
             continue;
         if (![window withContentsFunction: noContentsAction context: NULL])
             continue;
+        [window orderWindow: kCGSOrderOut relativeTo: nil];
+        [window orderWindow: kCGSOrderIn relativeTo: nil];
+    }
+}
+
+- (void) mapModalWindowsAgain: (NSArray *) windows {
+    for (CGSWindowWayland *window in windows) {
+        if (window == self || window->_role != CGSWaylandRoleToplevel || !window->_shown || ![window isModalLevel] ||
+            window->_levelParent != self)
+            continue;
+        if (![window withContentsFunction: noContentsAction context: NULL])
+            continue;
+        [window orderWindow: kCGSOrderOut relativeTo: nil];
+        [window orderWindow: kCGSOrderIn relativeTo: nil];
+    }
+}
+
+// A compositor that knows no modal windows (wlroots ones, sway) puts the window the user clicks in front of the others,
+// its own children included, so a click on another window of the program hides the modal dialog, while the program takes
+// no clicks but the dialog's. A modal window is in front of every other window of its program: the modal windows are
+// mapped again after such a click, which puts them in front. Done after the event that reported it was handled, once for
+// a click that is reported both as a button press and as an activation. KWin (the plasma shell) keeps a child window in
+// front of its parent itself, and the UI layer orders its own windows.
+- (void) keepModalWindowsInFront {
+    CGSWindowWayland *clicked = [self subsurfaceRoot];
+    if (_modalRaisePending || clicked->_ui || clicked->_role != CGSWaylandRoleToplevel || !clicked->_shown ||
+        [clicked isModalLevel] || _waylandConnection->_plasmaShell != NULL)
+        return;
+    _modalRaisePending = YES;
+    [self performSelectorOnMainThread: @selector(mapModalWindowsInFront) withObject: nil waitUntilDone: NO];
+}
+
+// While a modal window is away to be mapped again, the compositor activates another window, as for any window that is
+// closed. That activation is no click: the modal windows would be mapped again for it, and so on without an end. So
+// activations say nothing from then on until a modal window is activated; a button press always counts.
+- (void) activatedAmongModalWindows {
+    if ([self isModalLevel])
+        _waylandConnection->_modalWindowsReturning = NO;
+    else if (!_waylandConnection->_modalWindowsReturning)
+        [self keepModalWindowsInFront];
+}
+
+- (void) mapModalWindowsInFront {
+    _modalRaisePending = NO;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    NSMutableArray *modals = [NSMutableArray array];
+    for (CGSWindow *candidate in windows) {
+        CGSWindowWayland *window = (CGSWindowWayland *) candidate;
+        if (!window->_ui && window->_role == CGSWaylandRoleToplevel && window->_shown && [window isModalLevel] &&
+            [window withContentsFunction: noContentsAction context: NULL]) {
+            // In the order they were shown in, so that the last shown one is in front again.
+            NSUInteger i = [modals count];
+            while (i > 0 && ((CGSWindowWayland *) [modals objectAtIndex: i - 1])->_rawShownOrder > window->_rawShownOrder)
+                i--;
+            [modals insertObject: window atIndex: i];
+        }
+    }
+    [windows release];
+    if ([modals count] > 0)
+        _waylandConnection->_modalWindowsReturning = YES;
+    for (CGSWindowWayland *window in modals) {
         [window orderWindow: kCGSOrderOut relativeTo: nil];
         [window orderWindow: kCGSOrderIn relativeTo: nil];
     }
@@ -562,11 +839,42 @@ static const CGFloat kTitleStripHeight = 22;
     for (CGSWindowWayland *up = owner; up != nil && depth < 16; up = up->_subsurfaceParent, depth++)
         if (up == self)
             return nil;
+    // A window of the same owner that could not be attached to it is a toplevel related to it, which the compositor keeps in
+    // front of the owner and of everything attached to it. A window shown later is in front of that one (the Window Manager
+    // puts a window it shows in front): it is attached to the last shown of those windows that it lies within.
+    CGSWindowWayland *front = nil;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindowWayland *window in windows) {
+        if (window != self && !window->_ui && window->_shown && window->_role == CGSWaylandRoleToplevel &&
+            window->_ownerID == _ownerID && window->_level < kCGMainMenuWindowLevel &&
+            (_rawBelow == nil || window->_rawShownOrder < _rawBelow->_rawShownOrder) &&
+            (front == nil || window->_rawShownOrder > front->_rawShownOrder) &&
+            CGRectContainsRect(window->_frame, [self rawSurfaceRect]))
+            front = window;
+    }
+    [windows release];
+    if (front != nil)
+        return front;
     // What is attached to a window shows only inside it (a compositor clips the surfaces of a toplevel to its geometry): the
     // window, with its title strip, has to lie within the owner. The others stay toplevels, related to the owner.
     if (!CGRectContainsRect(owner->_frame, [self rawSurfaceRect]))
         return nil;
     return owner;
+}
+
+// The conditions of -rawOwner, for a window that need not be shown yet. A window with a GL surface keeps the role it has.
+- (BOOL) canAttachToOwnerWindow: (CGSWindow *) window {
+    if (![window isKindOfClass: [CGSWindowWayland class]] || window == self)
+        return NO;
+    CGSWindowWayland *owner = (CGSWindowWayland *) window;
+    if (_ui || owner->_ui || _level >= kCGMainMenuWindowLevel || owner->_level >= kCGMainMenuWindowLevel || _displayOverlay ||
+        owner->_displayOverlay)
+        return NO;
+    if (_waylandConnection->_subcompositor == NULL || _waylandConnection->_plasmaShell != NULL)
+        return NO;
+    if (_surfaceObject != nil || [_surfaces count] > 0)
+        return NO;
+    return CGRectContainsRect(owner->_frame, [self rawSurfaceRect]);
 }
 
 - (CGRect) rawSurfaceRect {
@@ -624,6 +932,7 @@ static const CGFloat kTitleStripHeight = 22;
     [self attachedToRoot];
     [self commitSubsurfaceParent];
     [self updateTitleStrip];
+    [self noteSubsurfaceCreated];
 }
 
 - (void) destroyTitleStrip {
@@ -631,6 +940,7 @@ static const CGFloat kTitleStripHeight = 22;
         WaylandMarshal(_titleSubsurface, WP_SUBSURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
     _titleSubsurface = NULL;
+    [_waylandConnection forgetDetachedPointerSurface: _titleSurface];
     if (_titleSurface != NULL)
         WaylandMarshal(_titleSurface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -759,6 +1069,10 @@ static const CGFloat kTitleStripHeight = 22;
     [_waylandConnection flush];
 }
 
+- (CGFloat) titleStripHeight {
+    return kTitleStripHeight;
+}
+
 - (BOOL) isTitleStripSurface: (struct wl_proxy *) surface {
     return surface != NULL && surface == _titleSurface;
 }
@@ -779,8 +1093,15 @@ static const CGFloat kTitleStripHeight = 22;
         } else if ((_role == CGSWaylandRoleSubsurface) != (wanted != nil)) {
             [self orderWindow: kCGSOrderOut relativeTo: nil];
         } else if (_role == CGSWaylandRoleToplevel) {
-            // Not attached (it lies outside its owner): related to it instead.
+            // Not attached (it lies outside its owner): related to it instead. A compositor without KWin's shell puts a window
+            // that is shown over all others, also over one that becomes its child then: that one is mapped again, over it.
+            CGSWindowWayland *before = _levelParent;
             [self updateLevelParent];
+            if (_shown && _levelParent != nil && _levelParent != before && _levelParent->_rawShownOrder > _rawShownOrder &&
+                _waylandConnection->_plasmaShell == NULL && [self withContentsFunction: noContentsAction context: NULL]) {
+                [self orderWindow: kCGSOrderOut relativeTo: nil];
+                [self orderWindow: kCGSOrderIn relativeTo: nil];
+            }
             [_waylandConnection flush];
         }
     }
@@ -806,6 +1127,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (_subsurface == NULL) {
         _role = CGSWaylandRoleNone;
         _shown = NO;
+        [self listingChanged];
         return;
     }
     _subsurfaceParent = [parent retain];
@@ -816,6 +1138,7 @@ static const CGFloat kTitleStripHeight = 22;
     [self attachedToRoot];
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
+    [self noteSubsurfaceCreated];
 }
 
 // A new wl_surface for a window whose role changes kind. What was made for the old one goes with it. Refused (NO) for a
@@ -832,6 +1155,7 @@ static const CGFloat kTitleStripHeight = 22;
     _representationSurface = NULL;
     [self presentTeardown];
     [[_waylandConnection renderManager] destroySurface: _surface];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -847,6 +1171,8 @@ static const CGFloat kTitleStripHeight = 22;
     [[_waylandConnection renderManager] observeSurface: _surface];
     _surfaceKind = 0;
     _unmappedToplevel = NO;
+    if (_uiAlphaSet)
+        [self applyUIAlpha];
     [_waylandConnection flush];
     return YES;
 }
@@ -935,6 +1261,7 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     [self attachedToRoot];
     [self commitSubsurfaceParent];
+    [self noteSubsurfaceCreated];
 }
 
 // The owner's commit is what applies a subsurface's position and stacking.
@@ -978,6 +1305,7 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
+    [_waylandConnection pointerTargetsChanged];
 }
 
 // The windows attached to this one follow a change of where its surface starts.
@@ -1003,6 +1331,15 @@ static const CGFloat kTitleStripHeight = 22;
     CGSWindowWayland *root = _subsurfaceParent;
     while (root != nil && root->_role == CGSWaylandRoleSubsurface)
         root = root->_subsurfaceParent;
+    // The compositor may leave the pointer on the surface of a window that goes: the pointer is then where it was in
+    // the tree.
+    if (root != nil) {
+        CGPoint offset = [self offsetInSubsurfaceRoot];
+        [_waylandConnection pointerSurface: _surface detachedFrom: root->_surface offset: offset];
+        if (_titleSurface != NULL)
+            [_waylandConnection pointerSurface: _titleSurface detachedFrom: root->_surface
+                                        offset: CGPointMake(offset.x, offset.y - kTitleStripHeight)];
+    }
     BOOL hadKeys = root != nil && root->_keySubsurface == self;
     if (hadKeys)
         root->_keySubsurface = nil;
@@ -1012,6 +1349,7 @@ static const CGFloat kTitleStripHeight = 22;
     destroyProxy(&_subsurface, WP_SUBSURFACE_DESTROY);
     [_subsurfaceParent release];
     _subsurfaceParent = nil;
+    [_waylandConnection pointerTargetsChanged];
     if (hadKeys)
         [root restoreRootActivation];
 }
@@ -1025,10 +1363,116 @@ static const CGFloat kTitleStripHeight = 22;
                    (sibling->_role == CGSWaylandRoleSubsurface && sibling->_subsurfaceParent == _subsurfaceParent);
     if (!related)
         return;
+    [self noteSubsurfaceOrderNextTo: sibling above: above];
     union wl_argument args[1] = {{.o = (struct wl_object *) sibling->_surface}};
     WaylandMarshal(_subsurface, above ? WP_SUBSURFACE_PLACE_ABOVE : WP_SUBSURFACE_PLACE_BELOW, NULL, 0, args);
     [self commitSubsurfaceParent];
     [_waylandConnection flush];
+    [_waylandConnection pointerTargetsChanged];
+}
+
+#pragma mark Hit testing of the surface tree
+
+// A compositor gives the pointer to another surface only when the pointer moves. A window attached to its owner that is
+// shown, moved or restacked under a pointer that stays still is not told, and the press goes to the surface that had the
+// pointer before. The process knows its own tree of surfaces, so it finds the surface under the pointer itself.
+
+// The windows attached to this one, the front one first. Those with a positive order are above this window.
+- (NSArray *) subsurfaceChildrenFrontFirst {
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    NSMutableArray *children = [NSMutableArray array];
+    for (CGSWindowWayland *window in windows)
+        if ([window isKindOfClass: [CGSWindowWayland class]] && window->_role == CGSWaylandRoleSubsurface &&
+            window->_subsurfaceParent == self) {
+            NSUInteger index = 0;
+            while (index < [children count] &&
+                   ((CGSWindowWayland *) [children objectAtIndex: index])->_subsurfaceOrder > window->_subsurfaceOrder)
+                index++;
+            [children insertObject: window atIndex: index];
+        }
+    [windows release];
+    return children;
+}
+
+// A new subsurface is put above its parent and all of the parent's other subsurfaces.
+- (void) noteSubsurfaceCreated {
+    double top = 0;
+    for (CGSWindowWayland *sibling in [_subsurfaceParent subsurfaceChildrenFrontFirst])
+        if (sibling != self && sibling->_subsurfaceOrder > top)
+            top = sibling->_subsurfaceOrder;
+    _subsurfaceOrder = top + 1;
+    [_waylandConnection pointerTargetsChanged];
+}
+
+- (void) noteSubsurfaceOrderNextTo: (CGSWindowWayland *) sibling above: (BOOL) above {
+    // Next to the parent: below all that is above it, or above all that is below it.
+    double mark = sibling == _subsurfaceParent ? 0 : sibling->_subsurfaceOrder;
+    double next = above ? mark + 2 : mark - 2;
+    for (CGSWindowWayland *other in [_subsurfaceParent subsurfaceChildrenFrontFirst]) {
+        double order = other->_subsurfaceOrder;
+        if (other != self && (above ? order > mark && order < next : order < mark && order > next))
+            next = order;
+    }
+    _subsurfaceOrder = (mark + next) / 2;
+}
+
+// Where this window's surface is in the surface of the toplevel at the root of its tree.
+- (CGPoint) offsetInSubsurfaceRoot {
+    CGPoint offset = CGPointZero;
+    int depth = 0;
+    for (CGSWindowWayland *window = self;
+         window->_role == CGSWaylandRoleSubsurface && window->_subsurfaceParent != nil && depth < 16;
+         window = window->_subsurfaceParent, depth++) {
+        offset.x += window->_subsurfaceOffset.x;
+        offset.y += window->_subsurfaceOffset.y;
+    }
+    return offset;
+}
+
+- (BOOL) hasContentsOnSurface {
+    return _uiCommittedSize.width >= 1 || _surfaceObject != nil;
+}
+
+- (BOOL) takesPointerAtPoint: (CGPoint) point {
+    if (!_shown || (_ui && !_uiConfigured) || [self ignoresMouse])
+        return NO;
+    // A surface with no content is not shown, so it takes no input.
+    if (_ui && ![self hasContentsOnSurface])
+        return NO;
+    CGSize size = _ui ? [self uiSurfaceRect].size : _frame.size;
+    return point.x >= 0 && point.y >= 0 && point.x < size.width && point.y < size.height &&
+           [self inputRegionContainsPoint: point];
+}
+
+// The surface of this window's tree at the point of this window's surface, and the point in that surface; NULL when the
+// point is on none of them.
+- (struct wl_proxy *) surfaceAtPoint: (CGPoint) point localPoint: (CGPoint *) local depth: (int) depth {
+    if (depth > 16)
+        return NULL;
+    NSArray *children = [self subsurfaceChildrenFrontFirst];
+    for (int above = 1; above >= 0; above--) {
+        for (CGSWindowWayland *child in children) {
+            if (!child->_shown || (child->_subsurfaceOrder > 0) != (above != 0))
+                continue;
+            CGPoint inChild = CGPointMake(point.x - child->_subsurfaceOffset.x, point.y - child->_subsurfaceOffset.y);
+            struct wl_proxy *found = [child surfaceAtPoint: inChild localPoint: local depth: depth + 1];
+            if (found != NULL)
+                return found;
+        }
+        if (above == 0)
+            break;
+        // The title strip lies above the window's top edge (see -updateTitleStrip).
+        if (_titleSurface != NULL && _shown && point.x >= 0 && point.x < _frame.size.width &&
+            point.y >= -kTitleStripHeight && point.y < 0) {
+            *local = CGPointMake(point.x, point.y + kTitleStripHeight);
+            return _titleSurface;
+        }
+        if ([self takesPointerAtPoint: point]) {
+            *local = point;
+            return _surface;
+        }
+    }
+    return NULL;
 }
 
 // Unless the client says otherwise, the geometry of a toplevel is the bounding box of its surface and the surfaces attached
@@ -1050,6 +1494,8 @@ static const CGFloat kTitleStripHeight = 22;
 // What the root of the tree the window is attached to shows of itself: the geometry is told when a window is attached.
 - (void) attachedToRoot {
     CGSWindowWayland *root = [self subsurfaceRoot];
+    if (root != self)
+        [_waylandConnection pointerSurface: _surface attachedTo: root->_surface offset: [self offsetInSubsurfaceRoot]];
     if (root == self || root->_role != CGSWaylandRoleToplevel)
         return;
     CGSize size = root->_ui ? (root->_uiCommittedSize.width >= 1 ? root->_uiCommittedSize : root->_uiFrame.size)
@@ -1203,6 +1649,7 @@ static const CGFloat kTitleStripHeight = 22;
         }
     }
     _subsurfaceOffset = offset;
+    [self listingChanged];
     union wl_argument position[2] = {{.i = (int32_t) offset.x}, {.i = (int32_t) offset.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     [self commitSubsurfaceParent];
@@ -1252,17 +1699,23 @@ static const CGFloat kTitleStripHeight = 22;
             return;
     }
     if (!_uiFullscreen && !_uiPending.maximized && !CGRectIsNull(_uiFrame)) {
-        CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
-        CGPoint topLeft = CGPointMake(_uiFrame.origin.x - _uiContentOffset.x,
-                                      mainHeight - CGRectGetMaxY(_uiFrame) - _uiContentOffset.y);
-        // Only a corner that the application moved is sent: the compositor does not report where the user put the
-        // window, and sending the same corner again would put it back.
-        if (!_uiPositionSent || !CGPointEqualToPoint(topLeft, _uiPositionSentTopLeft)) {
+        // Only a move by the application is sent: the compositor does not report where the user put the window, so
+        // whatever is sent puts it back. A resize that keeps the top edge or the bottom edge is not a move (the
+        // latter is also how the menu bar inside a window comes and goes).
+        BOOL moved = !_uiPositionSent || !CGPointEqualToPoint(_uiContentOffset, _uiPositionOffset) ||
+                     CGRectGetMinX(_uiFrame) != CGRectGetMinX(_uiPositionFrame) ||
+                     (CGRectGetMinY(_uiFrame) != CGRectGetMinY(_uiPositionFrame) &&
+                      CGRectGetMaxY(_uiFrame) != CGRectGetMaxY(_uiPositionFrame));
+        _uiPositionFrame = _uiFrame;
+        _uiPositionOffset = _uiContentOffset;
+        if (moved) {
+            CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+            CGPoint topLeft = CGPointMake(_uiFrame.origin.x - _uiContentOffset.x,
+                                          mainHeight - CGRectGetMaxY(_uiFrame) - _uiContentOffset.y);
             CGPoint where = [_waylandConnection compositorPointForDisplayPoint: topLeft];
             union wl_argument position[2] = {{.i = (int32_t) lround(where.x)}, {.i = (int32_t) lround(where.y)}};
             WaylandMarshal(_plasmaSurface, WP_PLASMA_SURFACE_SET_POSITION, NULL, 0, position);
             _uiPositionSent = YES;
-            _uiPositionSentTopLeft = topLeft;
         }
     }
     union wl_argument skip[1] = {{.u = _uiSkipsTaskbar ? 1 : 0}};
@@ -1347,9 +1800,26 @@ static const CGFloat kTitleStripHeight = 22;
         [self handleToplevelEvent: opcode kind: kind arguments: args];
         return;
     }
+    // Another thread may be ordering the window out.
+    @synchronized (self) {
+        [self handleRawEvent: opcode kind: kind arguments: args];
+    }
+}
+
+- (void) handleRawEvent: (uint32_t) opcode
+                   kind: (CGSWaylandObjectKind) kind
+              arguments: (union wl_argument *) args
+{
     if (kind == CGSWaylandObjectXdgSurface) {
-        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE)
+        if (opcode == WP_XDG_SURFACE_EV_CONFIGURE) {
             [self acknowledgeConfigure: args[0].u];
+            // The state takes effect with the next commit of the surface. An overlay draws to a subsurface and may
+            // never commit its own surface again: KWin kept it an ordinary window below the menu bar's place.
+            if (_displayOverlay && !_unmapping) {
+                WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, NULL);
+                [_waylandConnection flush];
+            }
+        }
         return;
     }
 
@@ -1361,6 +1831,7 @@ static const CGFloat kTitleStripHeight = 22;
                                      args[2].u != 0 ? args[2].u : _frame.size.height);
             if (!CGSizeEqualToSize(size, _frame.size)) {
                 _frame.size = size;
+                [self listingChanged];
                 [_surfaceObject windowResizedTo: size];
                 [self resizeContentsTo: size];
                 _CGSPostWindowEvent(kCGSWindowEventBounds, self.windowId, _frame);
@@ -1370,8 +1841,31 @@ static const CGFloat kTitleStripHeight = 22;
     }
 
     if (kind == CGSWaylandObjectPopup) {
-        // The compositor places the popup as it was asked to; it has no say in the size. When it
-        // dismisses the popup the application's own ordering out still follows.
+        if (opcode == WP_POPUP_EV_CONFIGURE) {
+            _popupConfigured = YES;
+            // The compositor may have moved the menu to fit it on the screen: the program is told where it is.
+            if (_popupGrabbed && _popupParent != nil) {
+                CGPoint origin = CGPointMake(_popupParent->_frame.origin.x + args[0].i,
+                                             _popupParent->_frame.origin.y + args[1].i);
+                if (!CGPointEqualToPoint(origin, _frame.origin)) {
+                    _frame.origin = origin;
+                    [self listingChanged];
+                }
+            }
+        } else if (opcode == WP_POPUP_EV_DONE && _popupGrabbed) {
+            if (_popupMaking || !_popupConfigured) {
+                // Never seen: not a dismissal by the user, but a grab the compositor would not give.
+                _grabRefused = YES;
+                if (!_popupMaking) {
+                    [self unmapPopup];
+                    [self ensureRole];
+                }
+            } else {
+                CGSToplevelEvent event = {.kind = kCGSToplevelEventDismissed, .rect = CGRectNull};
+                [self postToplevelEvent: &event];
+            }
+        }
+        // Otherwise the application's own ordering out follows.
         return;
     }
 
@@ -1387,6 +1881,7 @@ static const CGFloat kTitleStripHeight = 22;
             CGSize size = CGSizeMake(args[0].i, args[1].i);
             if (!CGSizeEqualToSize(size, _frame.size)) {
                 _frame.size = size;
+                [self listingChanged];
                 [_surfaceObject windowResizedTo: size];
                 [self resizeContentsTo: size];
                 _CGSPostWindowEvent(kCGSWindowEventBounds, self.windowId, _frame);
@@ -1403,6 +1898,8 @@ static const CGFloat kTitleStripHeight = 22;
             _activated = activated;
             if (activated)
                 [self bumpOrder];
+            if (activated)
+                [self activatedAmongModalWindows];
             _CGSPostWindowEvent(activated ? kCGSWindowEventActivated : kCGSWindowEventDeactivated,
                                 self.windowId, CGRectNull);
         }
@@ -1422,7 +1919,13 @@ static const CGFloat kTitleStripHeight = 22;
     if (self == nil)
         return nil;
     _ui = YES;
+    pthread_mutexattr_t recursive;
+    pthread_mutexattr_init(&recursive);
+    pthread_mutexattr_settype(&recursive, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&_uiFrameLock, &recursive);
+    pthread_mutexattr_destroy(&recursive);
     _uiFrame = attributes->frame;
+    [self listingChanged];
     return self;
 }
 
@@ -1445,13 +1948,19 @@ static const CGFloat kTitleStripHeight = 22;
         [self updateSubsurfaceChildren];
     }
 }
-- (void) noteToplevelFrame: (CGRect) frame { _uiFrame = frame; }
+- (void) noteToplevelFrame: (CGRect) frame {
+    _uiFrame = frame;
+    [self listingChanged];
+}
 - (CGRect) toplevelFrame { return _ui ? _uiFrame : CGRectNull; }
 
 - (CGError) setToplevelHints: (const CGSToplevelHints *) hints {
     if (!_ui || hints == NULL)
         return kCGErrorNotImplemented;
     _uiHints = *hints;
+    // Committed with the surface's next contents.
+    if (_uiLayerKeyboardOffered && _role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced)
+        [self sendPlacedLayerKeyboard];
     return kCGSErrorSuccess;
 }
 
@@ -1460,14 +1969,15 @@ static const CGFloat kTitleStripHeight = 22;
     return _ui ? kCGSErrorSuccess : kCGErrorNotImplemented;
 }
 
-// The window's frame, whose origin is the one the UI layer asked for: a popup is placed relative to its parent and a
-// layer surface along the output's top edge, so the origin matters to those only.
+// The window's frame, whose origin is the one the UI layer asked for: it matters to a popup, which is placed relative to
+// its parent, and to a window of the kind kCGSToplevelKindPlaced.
 - (CGError) setToplevelFrame: (CGRect) frame {
     if (!_ui)
         return kCGErrorNotImplemented;
     BOOL moved = !CGPointEqualToPoint(frame.origin, _uiFrame.origin);
     BOOL sized = !CGSizeEqualToSize(frame.size, _uiFrame.size);
     _uiFrame = frame;
+    [self listingChanged];
     if (_role == CGSWaylandRoleSubsurface && (moved || sized) && !_subsurfaceDragging) {
         [self updateSubsurfacePosition];
     } else if (_role == CGSWaylandRoleToplevel && (moved || sized) && _plasmaSurface != NULL) {
@@ -1480,6 +1990,9 @@ static const CGFloat kTitleStripHeight = 22;
         WaylandMarshal(positioner, WP_POSITIONER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
         [_waylandConnection flush];
+    } else if (_role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced) {
+        // Also without a change: the displays the frame is measured from may have changed.
+        [self movePlacedLayerSurface: sized];
     } else if (_role == CGSWaylandRoleLayer && sized) {
         [self updateUILayerSize];
     }
@@ -1515,19 +2028,18 @@ static const CGFloat kTitleStripHeight = 22;
 // UINT32_MAX for fully opaque. Without the protocol the opacity is not applied (the compositor composites the window as
 // it is); the UI layer decides what to do with a window that must be invisible (see -toplevelWindowSystemComposites).
 - (CGError) setToplevelAlpha: (CGFloat) alpha {
-    if (!_ui)
-        return kCGErrorNotImplemented;
     _uiAlpha = alpha > 0 ? (alpha < 1 ? alpha : 1) : 0;
     [self applyUIAlpha];
+    [self listingChanged];
     return kCGSErrorSuccess;
 }
 
 - (CGFloat) listedAlpha {
-    return _ui && _uiAlphaSet ? _uiAlpha : 1;
+    return _uiAlphaSet ? _uiAlpha : 1;
 }
 
 - (void) alphaModifierAvailable {
-    if (_ui && _uiAlphaSet)
+    if (_uiAlphaSet)
         [self applyUIAlpha];
 }
 
@@ -1535,13 +2047,69 @@ static const CGFloat kTitleStripHeight = 22;
     _surfaceCommitObserver = observer;
 }
 
+// While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
+// one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
+// presents may itself wait for something of the caller.
+- (BOOL) commitPendingState {
+    if (pthread_mutex_trylock(&_uiFrameLock) != 0)
+        return NO;
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    pthread_mutex_unlock(&_uiFrameLock);
+    return YES;
+}
+
 - (void) commitUISurface {
     if (_surface == NULL)
         return;
     id token = [_surfaceCommitObserver willCommitParentSurface];
-    union wl_argument none[1] = {{.o = NULL}};
-    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    const BOOL onMainThread = [NSThread isMainThread];
+    if (_uiMouseWhereDrawn && onMainThread)
+        [self updateInputRegion];
+    // The commit of the other thread may be out already: ask for another one.
+    if (![self commitPendingState] && _uiMouseWhereDrawn)
+        [self frameOfOtherThreadCommitted];
     [_surfaceCommitObserver didCommitParentSurface: token];
+    if (_uiMouseWhereDrawn && !onMainThread)
+        [self frameOfOtherThreadCommitted];
+    if (_uiLayerPlaced && !CGPointEqualToPoint(_uiLayerOrigin, _uiLayerCommittedOrigin))
+        [self layerPlaceCommitted];
+}
+
+// The compositor measures the pointer in the surface from where the surface is for it then. It answers in order: the events
+// before the answer to this sync were measured from the place before.
+- (void) layerPlaceCommitted {
+    union wl_argument args[1] = {{.o = NULL}};
+    struct wl_proxy *sync = [_waylandConnection createObject: (struct wl_proxy *) _waylandConnection->_wlDisplay
+                                                      opcode: WP_DISPLAY_SYNC
+                                                   interface: &wl_callback_interface
+                                                   arguments: args
+                                                        kind: CGSWaylandObjectLayerPlaceSync
+                                                      object: self];
+    _uiLayerCommittedOrigin = _uiLayerOrigin;
+    _uiLayerPlaces = realloc(_uiLayerPlaces, (_uiLayerPlaceCount + 1) * sizeof(*_uiLayerPlaces));
+    _uiLayerPlaces[_uiLayerPlaceCount++] = (struct CGSLayerPlace) {sync, _uiLayerOrigin};
+}
+
+- (void) layerPlaceTaken: (struct wl_proxy *) sync {
+    WL.wl_proxy_destroy(sync);
+    _uiLayerTakenOrigin = _uiLayerPlaces[0].origin;
+    memmove(_uiLayerPlaces, _uiLayerPlaces + 1, --_uiLayerPlaceCount * sizeof(*_uiLayerPlaces));
+}
+
+- (void) forgetLayerPlaces {
+    for (unsigned i = 0; i < _uiLayerPlaceCount; i++)
+        WL.wl_proxy_destroy(_uiLayerPlaces[i].sync);
+    free(_uiLayerPlaces);
+    _uiLayerPlaces = NULL;
+    _uiLayerPlaceCount = 0;
+}
+
+- (BOOL) getPlacedLayerOrigin: (CGPoint *) origin {
+    if (!_uiLayerPlaced)
+        return NO;
+    *origin = _uiLayerTakenOrigin;
+    return YES;
 }
 
 - (void) applyUIAlpha {
@@ -1562,7 +2130,7 @@ static const CGFloat kTitleStripHeight = 22;
     union wl_argument value[1] = {{.u = (uint32_t) ((double) _uiAlpha * (double) UINT32_MAX)}};
     WaylandMarshal(_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_SET_MULTIPLIER, NULL, 0, value);
     // The multiplier is double-buffered: a surface that shows content takes it with its next commit.
-    if (_uiConfigured) {
+    if (_ui ? _uiConfigured : _shown) {
         [self commitUISurface];
         [_waylandConnection flush];
     }
@@ -1610,6 +2178,40 @@ static const CGFloat kTitleStripHeight = 22;
     _uiMenuService = [service copy];
     _uiMenuPath = [path copy];
     [self applyApplicationMenu];
+    return kCGSErrorSuccess;
+}
+
+// The palette is the path of a colour scheme. Releasing the object gives the window the compositor's default again.
+- (void) applyDarkFrame {
+    const char *scheme = _uiDarkFrame ? [[CGSWindow hostDarkColorScheme] UTF8String] : NULL;
+    if (_toplevel == NULL || _waylandConnection->_paletteManager == NULL || scheme == NULL) {
+        if (_uiPalette != NULL) {
+            destroyProxy(&_uiPalette, WP_DECORATION_PALETTE_RELEASE);
+            [_waylandConnection flush];
+        }
+        return;
+    }
+    if (_uiPalette != NULL)
+        return;
+    union wl_argument args[2] = {{.o = NULL}, {.o = (struct wl_object *) _surface}};
+    _uiPalette = [_waylandConnection createObject: _waylandConnection->_paletteManager
+                                           opcode: WP_DECORATION_PALETTE_MANAGER_CREATE
+                                        interface: &org_kde_kwin_server_decoration_palette_interface
+                                        arguments: args
+                                             kind: CGSWaylandObjectNone
+                                           object: nil];
+    if (_uiPalette == NULL)
+        return;
+    union wl_argument palette[1] = {{.s = scheme}};
+    WaylandMarshal(_uiPalette, WP_DECORATION_PALETTE_SET_PALETTE, NULL, 0, palette);
+    [_waylandConnection flush];
+}
+
+- (CGError) setToplevelDarkFrame: (BOOL) dark {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    _uiDarkFrame = dark;
+    [self applyDarkFrame];
     return kCGSErrorSuccess;
 }
 
@@ -1696,8 +2298,10 @@ static const CGFloat kTitleStripHeight = 22;
     if (point.x >= layout->size.width - border) edge |= 8;
     union wl_argument args[3] = {{.o = (struct wl_object *) seat}, {.u = serial}, {.u = edge}};
     if (edge != 0) {
-        if (layout->resizable)
+        if (layout->resizable) {
             WaylandMarshal(_toplevel, WP_TOPLEVEL_RESIZE, NULL, 0, args);
+            [_waylandConnection pointerGrabGivenToCompositor];
+        }
     } else if (!CGRectIsNull(layout->closeButton) && CGRectContainsPoint(layout->closeButton, point)) {
         CGSToplevelEvent event = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
         [self postToplevelEvent: &event];
@@ -1709,6 +2313,7 @@ static const CGFloat kTitleStripHeight = 22;
                        none);
     } else {
         WaylandMarshal(_toplevel, WP_TOPLEVEL_MOVE, NULL, 0, args);
+        [_waylandConnection pointerGrabGivenToCompositor];
     }
     [_waylandConnection flush];
     return YES;
@@ -1722,6 +2327,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     union wl_argument args[2] = {{.o = (struct wl_object *) seat}, {.u = serial}};
     WaylandMarshal(_toplevel, WP_TOPLEVEL_MOVE, NULL, 0, args);
+    [_waylandConnection pointerGrabGivenToCompositor];
     [_waylandConnection flush];
     return kCGSErrorSuccess;
 }
@@ -1759,6 +2365,8 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui)
         return kCGErrorNotImplemented;
     _uiIgnoresMouse = ignores;
+    [self listingChanged];
+    [self setInputRegion: nil]; // the next commit gives it one again if the window has one
     struct wl_proxy *region = NULL;
     if (ignores) {
         union wl_argument regionArgs[1] = {{.o = NULL}};
@@ -1787,6 +2395,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     destroyProxy(&_alphaModifier, WP_ALPHA_MODIFIER_SURFACE_DESTROY);
     [self presentTeardown];
+    [_waylandConnection forgetDetachedPointerSurface: _surface];
     if (_surface != NULL)
         WaylandMarshal(_surface, WP_SURFACE_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY,
                        (union wl_argument[1]) {{.o = NULL}});
@@ -1801,6 +2410,8 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     _uiFrame = attributes->frame;
     _uiIgnoresMouse = NO;
+    [self forgetDrawnMask];
+    [self listingChanged];
     [_waylandConnection flush];
     return kCGSErrorSuccess;
 }
@@ -1808,6 +2419,10 @@ static const CGFloat kTitleStripHeight = 22;
 - (CGSWaylandRole) wantedUIRole {
     if ((_uiHints.kind == kCGSToplevelKindDock || _uiHints.kind == kCGSToplevelKindDesktop) &&
         _waylandConnection->_layerShell != NULL)
+        return CGSWaylandRoleLayer;
+    // Before version 4 a layer surface has the keyboard focus never or all the time, whatever the user clicks.
+    if (_uiHints.kind == kCGSToplevelKindPlaced && _waylandConnection->_layerShell != NULL &&
+        WL.wl_proxy_get_version(_waylandConnection->_layerShell) >= 4)
         return CGSWaylandRoleLayer;
     BOOL popupKind = _uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu ||
                      _uiHints.kind == kCGSToplevelKindTooltip;
@@ -1824,6 +2439,7 @@ static const CGFloat kTitleStripHeight = 22;
 - (void) updateUILayerSize {
     if (_uiHints.kind == kCGSToplevelKindDesktop)
         return;   // anchored to all four edges, the compositor gives it the size of the output
+    [self setReservesSpace: YES];
     int32_t height = MAX(1, (int32_t) ceil(_uiFrame.size.height));
     union wl_argument size[2] = {{.u = 0}, {.u = (uint32_t) height}};
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
@@ -1831,17 +2447,108 @@ static const CGFloat kTitleStripHeight = 22;
     WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
 }
 
-- (void) createUILayerRole {
-    // The desktop background: the bottom layer, on the output the frame lies on, over all of it and not moved by the
-    // exclusive zones of other surfaces (-1); the bar is anchored to the top edge.
-    BOOL desktop = _uiHints.kind == kCGSToplevelKindDesktop;
-    struct wl_proxy *output = NULL;
-    if (desktop) {
-        // The frame is in the space of -setToplevelFrame: (y up); the outputs are found in the display space (y down).
-        CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
-        output = [_waylandConnection outputProxyForDisplayRect: CGRectMake(_uiFrame.origin.x, mainHeight - CGRectGetMaxY(_uiFrame),
-                                                                           _uiFrame.size.width, _uiFrame.size.height)];
+// The frame in the display space (y down).
+- (CGRect) uiDisplayFrame {
+    CGFloat mainHeight = CGDisplayBounds(CGMainDisplayID()).size.height;
+    return CGRectMake(_uiFrame.origin.x, mainHeight - CGRectGetMaxY(_uiFrame), _uiFrame.size.width, _uiFrame.size.height);
+}
+
+// A placed surface hangs on the top left corner of its output, with the distance to the frame as the margins (they may be
+// negative, and larger than the output). Double buffered, as the size is.
+- (void) placeLayerSurfaceInDisplay: (CGRect) display {
+    CGRect frame = [self uiDisplayFrame];
+    _uiLayerX = (int32_t) floor(frame.origin.x - display.origin.x);
+    _uiLayerY = (int32_t) floor(frame.origin.y - display.origin.y);
+    _uiLayerOrigin = CGPointMake(display.origin.x + _uiLayerX, display.origin.y + _uiLayerY);
+    // top, right, bottom, left
+    union wl_argument margin[4] = {{.i = _uiLayerY}, {.i = 0}, {.i = 0}, {.i = _uiLayerX}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_MARGIN, NULL, 0, margin);
+    union wl_argument size[2] = {{.u = (uint32_t) MAX(1, ceil(frame.size.width))},
+                                 {.u = (uint32_t) MAX(1, ceil(frame.size.height))}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_SIZE, NULL, 0, size);
+}
+
+- (BOOL) placedLayerSurfaceLeftOutput {
+    CGRect display;
+    return _uiLayerOutput != NULL &&
+           [_waylandConnection outputProxyForPlacingRect: [self uiDisplayFrame] displayBounds: &display] != _uiLayerOutput;
+}
+
+- (void) movePlacedLayerSurface: (BOOL) sized {
+    CGRect display;
+    struct wl_proxy *output = [_waylandConnection outputProxyForPlacingRect: [self uiDisplayFrame] displayBounds: &display];
+    if (output != _uiLayerOutput) {
+        // A layer surface stays on the output it was made for, and compositors may show it nowhere else. Until the UI layer
+        // shows it anew it is placed from there.
+        CGSToplevelEvent event = {.kind = kCGSToplevelEventDisplayLeft, .rect = CGRectNull};
+        [self postToplevelEvent: &event];
+        display.origin = CGPointMake(_uiLayerOrigin.x - _uiLayerX, _uiLayerOrigin.y - _uiLayerY);
     }
+    int32_t x = _uiLayerX, y = _uiLayerY;
+    [self placeLayerSurfaceInDisplay: display];
+    // A new size is committed with the contents of that size.
+    if (!sized && (x != _uiLayerX || y != _uiLayerY)) {
+        [self commitUISurface];
+        [_waylandConnection flush];
+    }
+}
+
+- (void) sendPlacedLayerKeyboard {
+    union wl_argument mode[1] = {{.u = _uiHints.acceptsKeyboardInput ? WP_LAYER_KEYBOARD_ON_DEMAND : WP_LAYER_KEYBOARD_NONE}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_KEYBOARD_INTERACTIVITY, NULL, 0, mode);
+}
+
+// A placed window that takes keyboard input has the keyboard when the user gives it to it, by a click: "on demand" (of
+// protocol version 4, which the role needs). It is asked for only once the pointer is there: a compositor may give
+// a surface that is mapped with it the focus at once, and showing the window is not to take the keyboard.
+- (void) pointerEnteredSurfaceTree {
+    if (_uiLayerKeyboardOffered || _role != CGSWaylandRoleLayer || _uiHints.kind != kCGSToplevelKindPlaced ||
+        !_uiHints.acceptsKeyboardInput)
+        return;
+    _uiLayerKeyboardOffered = YES;
+    [self sendPlacedLayerKeyboard];
+    [self commitUISurface];
+    [_waylandConnection flush];
+}
+
+// A window at its frame: over all other windows, moved by no other surface's exclusive zone (-1), and without the keyboard
+// focus until the user gives it (see -pointerEnteredSurfaceTree).
+- (void) createPlacedLayerRole {
+    CGRect display;
+    _uiLayerOutput = [_waylandConnection outputProxyForPlacingRect: [self uiDisplayFrame] displayBounds: &display];
+    union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) _uiLayerOutput},
+                                 {.u = _uiHints.aboveFullscreen ? WP_LAYER_OVERLAY : WP_LAYER_TOP}, {.s = "window"}};
+    _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell
+                                              opcode: WP_LAYER_SHELL_GET_LAYER_SURFACE
+                                           interface: &zwlr_layer_surface_v1_interface
+                                           arguments: args
+                                                kind: CGSWaylandObjectLayerSurface
+                                              object: self];
+    if (_layerSurface == NULL)
+        return;
+    _role = CGSWaylandRoleLayer;
+    _uiLayerKeyboardOffered = NO;
+    union wl_argument anchor[1] = {{.u = WP_LAYER_ANCHOR_TOP | WP_LAYER_ANCHOR_LEFT}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_ANCHOR, NULL, 0, anchor);
+    union wl_argument zone[1] = {{.i = -1}};
+    WaylandMarshal(_layerSurface, WP_LAYER_SURFACE_SET_EXCLUSIVE_ZONE, NULL, 0, zone);
+    [self placeLayerSurfaceInDisplay: display];
+    // It is nowhere else before.
+    _uiLayerCommittedOrigin = _uiLayerTakenOrigin = _uiLayerOrigin;
+    _uiLayerPlaced = YES;
+    _waylandConnection->_placedLayerCount++;
+}
+
+- (void) createUILayerRole {
+    if (_uiHints.kind == kCGSToplevelKindPlaced) {
+        [self createPlacedLayerRole];
+        return;
+    }
+    // The desktop background: the bottom layer, over all of the output and not moved by the exclusive zones of other
+    // surfaces (-1); the bar is anchored to the top edge. Both name the output the frame lies on, or the
+    // compositor would choose one.
+    BOOL desktop = _uiHints.kind == kCGSToplevelKindDesktop;
+    struct wl_proxy *output = [_waylandConnection outputProxyForDisplayRect: [self uiDisplayFrame]];
     union wl_argument args[5] = {{.o = NULL}, {.o = (struct wl_object *) _surface}, {.o = (struct wl_object *) output},
                                  {.u = desktop ? WP_LAYER_BACKGROUND : WP_LAYER_TOP}, {.s = desktop ? "desktop" : "menubar"}};
     _layerSurface = [_waylandConnection createObject: _waylandConnection->_layerShell
@@ -1905,6 +2612,10 @@ static const CGFloat kTitleStripHeight = 22;
     args[0].u = WP_POSITIONER_GRAVITY_BOTTOM_RIGHT;
     WaylandMarshal(positioner, WP_POSITIONER_SET_GRAVITY, NULL, 0, args);
     args[0].u = WP_POSITIONER_SLIDE_X | WP_POSITIONER_SLIDE_Y | WP_POSITIONER_FLIP_X | WP_POSITIONER_FLIP_Y;
+    // A menu scrolls: where it does not fit even when moved (a panel takes room of the screen, of which the client
+    // is not told), the compositor may make it lower, and the configure says how high it is.
+    if (_uiHints.kind == kCGSToplevelKindDropdownMenu || _uiHints.kind == kCGSToplevelKindPopupMenu)
+        args[0].u |= WP_POSITIONER_RESIZE_Y;
     WaylandMarshal(positioner, WP_POSITIONER_SET_CONSTRAINT_ADJUSTMENT, NULL, 0, args);
     return positioner;
 }
@@ -1944,11 +2655,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (_popup == NULL)
         return;
     _role = CGSWaylandRolePopup;
-    if (_uiPopupGrabSerial != 0 && [_waylandConnection seat] != NULL) {
-        args[0].o = (struct wl_object *) [_waylandConnection seat];
-        args[1].u = _uiPopupGrabSerial;
-        WaylandMarshal(_popup, WP_POPUP_GRAB, NULL, 0, args);
-    }
+    [self grabPopupWithSerial: _uiPopupGrabSerial];
 }
 
 - (void) createUIToplevelRole {
@@ -1982,15 +2689,17 @@ static const CGFloat kTitleStripHeight = 22;
     [self applyUIToplevelLimits];
     [self applyUIDecoration];
     [self applyApplicationMenu];
+    [self applyDarkFrame];
     [self updateUIPlasmaSurface];
 }
 
 - (CGError) showToplevel {
     if (_role != CGSWaylandRoleNone) {
         _shown = YES;
+        [self listingChanged];
         return kCGSErrorSuccess;
     }
-    _uiMinimizeAdvertised = NO;
+    _uiMinimizeAdvertised = _uiMinimizeWaits = NO;
     _uiDecorationReported = NO;
     memset(&_uiPending, 0, sizeof(_uiPending));
     switch ([self wantedUIRole]) {
@@ -2012,6 +2721,7 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorFailure;
     }
     _shown = YES;
+    [self listingChanged];
     [self presentSurfaceShown];
     CGSToplevelEvent event = {.kind = kCGSToplevelEventWillShow, .rect = CGRectNull};
     [self postToplevelEvent: &event];
@@ -2023,6 +2733,7 @@ static const CGFloat kTitleStripHeight = 22;
     // shown (the client chooses the size) with a frame it draws itself.
     if (_role == CGSWaylandRoleSubsurface) {
         _uiConfigured = YES;
+        [_waylandConnection pointerTargetsChanged];
         [self postSubsurfaceConfigureActivated: NO];
     }
     return kCGSErrorSuccess;
@@ -2035,7 +2746,9 @@ static const CGFloat kTitleStripHeight = 22;
     [_waylandConnection inputMethodWindowUnmapped: self];
     [_waylandConnection surfaceUnmapped: _surface];
     _shown = NO;
+    _uiHeldBack = NO;
     _uiConfigured = NO;
+    [self listingChanged];
     if (_role == CGSWaylandRoleNone)
         return kCGSErrorSuccess;
     // The toplevel is gone, and so is what the compositor did to it.
@@ -2177,11 +2890,16 @@ static const CGFloat kTitleStripHeight = 22;
     }
     _uiSawDecorationConfigure = NO;
     _uiConfigured = YES;
+    [_waylandConnection pointerTargetsChanged];
     // The UI layer applies what the configure says before the backing is shown again (see -toplevelConfigureApplied).
     _uiConfigureUnapplied = YES;
     _lastConfigure = event.configure;
     [self postToplevelEvent: &event];
     [self applyConfiguredState];
+    if (_uiMinimizeWaits) {
+        _uiMinimizeWaits = NO;
+        [self miniaturizeToplevel];
+    }
     if (_role == CGSWaylandRoleToplevel && _keySubsurface != nil)
         [_keySubsurface setSubsurfaceActivated: _rootActivated];
     // What the window drew while it waited for the configure is shown now.
@@ -2202,6 +2920,7 @@ static const CGFloat kTitleStripHeight = 22;
 
 - (void) bumpOrder {
     _orderStamp = ++sOrderCounter;
+    [self listingChanged];
 }
 
 - (BOOL) isOrderedIn {
@@ -2306,6 +3025,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_ui)
         return kCGErrorNotImplemented;
     _uiHeldBack = heldBack;
+    [self listingChanged];
     return kCGSErrorSuccess;
 }
 
@@ -2321,6 +3041,30 @@ static const CGFloat kTitleStripHeight = 22;
 
 - (CGSWindow *) toplevelParent {
     return _ui ? _levelParent : nil;
+}
+
+- (CGError) setToplevelParentToWindowManagerWindow {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    CGSWindowWayland *active = nil, *newest = nil;
+    NSArray *windows = [_waylandConnection copyAllWindows];
+    for (CGSWindow *candidate in windows) {
+        if (![candidate isKindOfClass: [CGSWindowWayland class]])
+            continue;
+        CGSWindowWayland *window = (CGSWindowWayland *) candidate;
+        if (window->_ui || !window->_shown || [window isFloating])
+            continue;
+        window = [window subsurfaceRoot];
+        if (window->_role != CGSWaylandRoleToplevel)
+            continue;
+        if (window->_activated)
+            active = window;
+        if (newest == nil || window.windowId > newest.windowId)
+            newest = window;
+    }
+    CGSWindowWayland *parent = active != nil ? active : newest;
+    [windows release];  // the connection still holds the windows
+    return parent != nil ? [self setToplevelParent: parent] : kCGErrorFailure;
 }
 
 - (CGError) setToplevelParent: (CGSWindow *) parentWindow {
@@ -2495,11 +3239,18 @@ static const CGFloat kTitleStripHeight = 22;
         return kCGErrorNotImplemented;
     if (_uiMinimized)
         return kCGSErrorSuccess;
+    // The capabilities come before the first configure. Until then it is not known what the request would do, and a window
+    // that is not on the screen yet could not be brought back.
+    if (!_uiConfigured && ![self compositorMinimizes]) {
+        _uiMinimizeWaits = YES;
+        return kCGSErrorSuccess;
+    }
     WaylandToplevelSetMinimized(_toplevel);
     [_waylandConnection flush];
     if (_waylandConnection->_activation == NULL || ![self compositorMinimizes])
         return kCGSErrorSuccess;
     _uiMinimized = YES;
+    [self listingChanged];
 #if __BLOCKS__
     [_waylandConnection performAfterDispatch: ^{
         [self postMiniaturizedState];
@@ -2513,6 +3264,44 @@ static const CGFloat kTitleStripHeight = 22;
     return kCGSErrorSuccess;
 }
 
+// Asks the compositor to activate the toplevel (xdg-activation-v1), which it may refuse.
+- (CGError) requestToplevelKeyboardFocus {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    if (_role == CGSWaylandRoleLayer && _uiHints.kind == kCGSToplevelKindPlaced)
+        [self requestKeyboardForLayerSurface];
+    else
+        [_waylandConnection requestActivationOfWindow: self];
+    return kCGSErrorSuccess;
+}
+
+// The same request for a window that is not a toplevel of the UI layer. The compositor cannot be asked whether any
+// window has the focus, so only the active process asks; a window that is not mapped yet is left to the compositor,
+// which decides about the focus of new toplevels by itself.
+- (CGError) requestPlainKeyboardFocus: (BOOL) active {
+    if (_ui)
+        return kCGErrorIllegalArgument;
+    if (active && [self isShown] && [self role] == CGSWaylandRoleToplevel)
+        [_waylandConnection requestActivationOfWindow: self];
+    return kCGSErrorSuccess;
+}
+
+// A layer surface gets the keyboard focus on demand from now on: KWin gives it to a surface that starts to accept it at
+// once, other compositors at the user's next click on it. The surface may accept it already, so that is taken back first.
+// Never "exclusive": the wlroots compositors then keep the keyboard on the surface whatever the user clicks, for as long
+// as the surface is there, also when its program hangs.
+- (void) requestKeyboardForLayerSurface {
+    if (_uiLayerKeyboardOffered) {
+        _uiHints.acceptsKeyboardInput = false;
+        [self sendPlacedLayerKeyboard];
+        [self commitUISurface];
+    }
+    _uiHints.acceptsKeyboardInput = _uiLayerKeyboardOffered = true;
+    [self sendPlacedLayerKeyboard];
+    [self commitUISurface];
+    [_waylandConnection flush];
+}
+
 // The only client-side way to bring a minimized toplevel back is to ask for its activation (xdg-activation-v1); the
 // compositor decides, and may only mark the window as wanting attention. The window counts as shown again from the
 // request on. If no request could be made (one is waiting for its token) the state stays, and asking again later works. A
@@ -2521,7 +3310,8 @@ static const CGFloat kTitleStripHeight = 22;
 - (CGError) deminiaturizeToplevel {
     if (!_ui)
         return kCGErrorNotImplemented;
-    if (_uiMinimized && [_waylandConnection requestActivationOfWindow: self])
+    _uiMinimizeWaits = NO;
+    if (_uiMinimized && [_waylandConnection requestRestoreOfWindow: self])
         [self endMinimized];
     return kCGSErrorSuccess;
 }
@@ -2535,6 +3325,7 @@ static const CGFloat kTitleStripHeight = 22;
     if (!_uiMinimized)
         return;
     _uiMinimized = NO;
+    [self listingChanged];
 #if __BLOCKS__
     [_waylandConnection performAfterDispatch: ^{
         [self postDeminiaturizedState];
@@ -2564,10 +3355,17 @@ static const CGFloat kTitleStripHeight = 22;
     return _surface;
 }
 
+// Whether a surface of this window is a subsurface of its wl_surface
+- (BOOL) takesSubsurfaces {
+    if (_waylandConnection->_subcompositor == NULL)
+        return NO;
+    return _role == CGSWaylandRoleToplevel || (_ui && _role == CGSWaylandRoleNone);
+}
+
 - (CGSSurface *) createSurface {
     // The surfaces of a toplevel window are subsurfaces (any number); the surface of any other window is the
     // window's own, and there is one
-    BOOL sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    BOOL sub = [self takesSubsurfaces];
     if (!sub && _surfaceObject != nil) {
         NSLog(@"CoreGraphics Wayland backend: window %d already has a surface; "
               @"more than one surface per window needs subsurfaces, which a toplevel window has",
@@ -2575,9 +3373,11 @@ static const CGFloat kTitleStripHeight = 22;
         return nil;
     }
 
-    if (![self ensureRole])
+    // A window of the UI layer that was not shown yet has no role. It can be given a drawable already: the subsurface is
+    // of its wl_surface, which keeps it when the role is made, and is seen once the window is shown.
+    if (![self ensureRole] && !(_ui && [self takesSubsurfaces]))
         return nil;
-    sub = _role == CGSWaylandRoleToplevel && _waylandConnection->_subcompositor != NULL;
+    sub = [self takesSubsurfaces];
     CGSSurfaceID surfaceID = _nextSurfaceId++;
     CGSSurfaceWayland *surface =
             [[CGSSurfaceWayland alloc] initWithWindow: self surfaceID: surfaceID];
@@ -2594,6 +3394,30 @@ static const CGFloat kTitleStripHeight = 22;
     return surface;
 }
 
+// kCGSOrderAbove without a sibling is the front of the process' windows of the level. The compositor stacks toplevels,
+// but the order within a toplevel's surfaces is ours: this window (and what it is attached to) goes above the other
+// attached windows, and the windows attached to it that are not of a higher level go below it.
+- (void) raiseAmongAttachedWindows {
+    int depth = 0;
+    for (CGSWindowWayland *window = self; window->_role == CGSWaylandRoleSubsurface && depth < 16;
+         window = window->_subsurfaceParent, depth++) {
+        CGSWindowWayland *front = nil;
+        for (CGSWindowWayland *sibling in [window->_subsurfaceParent subsurfaceChildrenFrontFirst])
+            if (sibling != window && sibling->_shown && sibling->_level <= window->_level) {
+                front = sibling;
+                break;
+            }
+        if (front != nil && front->_subsurfaceOrder > MAX(window->_subsurfaceOrder, 0))
+            [window placeSubsurfaceNextTo: front above: YES];
+        else if (window->_subsurfaceOrder < 0)
+            [window placeSubsurfaceNextTo: window->_subsurfaceParent above: YES];
+    }
+    // Back one first: each goes directly below this window, so their order among themselves is kept.
+    for (CGSWindowWayland *child in [[self subsurfaceChildrenFrontFirst] reverseObjectEnumerator])
+        if (child->_subsurfaceOrder > 0 && child->_level <= _level)
+            [child placeSubsurfaceNextTo: self above: NO];
+}
+
 - (CGError) orderWindow: (CGSWindowOrderingMode) place
              relativeTo: (CGSWindow *) window
 {
@@ -2603,6 +3427,18 @@ static const CGFloat kTitleStripHeight = 22;
         if (place == kCGSOrderIn || place == kCGSOrderAbove)
             return [self showToplevel];
         return kCGErrorNotImplemented;
+    }
+    // A window of the Window Manager that is shown behind another one of the process is not attached to that one, nor to the
+    // windows shown after it (see -rawOwner), and it is put below the window when both are attached to the same one.
+    if (window != nil && place == kCGSOrderBelow && [window isKindOfClass: [CGSWindowWayland class]] &&
+        !((CGSWindowWayland *) window)->_ui && ((CGSWindowWayland *) window)->_shown && window != self) {
+        CGSWindowWayland *sibling = (CGSWindowWayland *) window;
+        _rawBelow = sibling;
+        CGError error = [self orderWindow: kCGSOrderIn relativeTo: nil];
+        _rawBelow = nil;
+        if (error == kCGSErrorSuccess)
+            [self placeSubsurfaceNextTo: sibling above: NO];
+        return error;
     }
     if (window != nil) {
         // Wayland gives a client no say in how its toplevels stack: the caller shows the window instead (the Carbon
@@ -2620,6 +3456,8 @@ static const CGFloat kTitleStripHeight = 22;
         [_waylandConnection inputMethodWindowUnmapped: self];
         [_waylandConnection surfaceUnmapped: _surface];
         _shown = NO;
+        _activated = NO;
+        [self listingChanged];
         // The pointer lock held for an overlay that goes away is made on a window again.
         if (_displayOverlay)
             [_waylandConnection pointerLockTargetMayHaveChanged];
@@ -2638,9 +3476,18 @@ static const CGFloat kTitleStripHeight = 22;
         }
         if (_role == CGSWaylandRoleToplevel)
             [self rawWindowHidden];
-        if (_role == CGSWaylandRolePopup) {
+        // The events of the role are the main thread's, which may be waiting for this one, so the answer that is needed to
+        // show the same role again cannot be waited for on another thread.
+        BOOL main = pthread_main_np() != 0;
+        if (_role == CGSWaylandRolePopup || !main) {
             // A popup cannot be shown again: its role is made anew when the window is next shown.
-            [self destroyRole];
+            @synchronized (self) {
+                [self destroyRole];
+            }
+            if (!main) {
+                _unmappedToplevel = NO;
+                [self reparentModalChildren];
+            }
             union wl_argument attach[3] = {{.o = NULL}, {.i = 0}, {.i = 0}};
             union wl_argument none[1] = {{.o = NULL}};
             WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
@@ -2660,6 +3507,7 @@ static const CGFloat kTitleStripHeight = 22;
             return kCGErrorFailure;
         _unmapping = YES;
         _unmappedToplevel = YES;
+        [self setReservesSpace: NO];
         WaylandMarshal(_surface, WP_SURFACE_ATTACH, NULL, 0, attach);
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
         WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
@@ -2669,6 +3517,8 @@ static const CGFloat kTitleStripHeight = 22;
             _hasPendingConfigure = NO;
             [self acknowledgeConfigure: _pendingConfigureSerial];
         }
+        // The compositor dropped the parent of the hidden window's children: a modal dialog gets another one.
+        [self reparentModalChildren];
         if (result < 0) {
             NSLog(@"CoreGraphics Wayland backend: the connection failed while "
                   @"hiding window %d", (int) self.windowId);
@@ -2694,6 +3544,11 @@ static const CGFloat kTitleStripHeight = 22;
             return kCGErrorFailure;
         BOOL wasShown = _shown;
         _shown = YES;
+        [self listingChanged];
+        static unsigned long shownOrder;
+        _rawShownOrder = ++shownOrder;
+        if (place == kCGSOrderAbove)
+            [self raiseAmongAttachedWindows];
         BOOL restored = _unmappedToplevel;
         if (restored)
             [self restoreToplevelState];
@@ -2712,10 +3567,10 @@ static const CGFloat kTitleStripHeight = 22;
                     [window updateLevelParent];
             [windows release];
         }
-        // A toplevel is mapped by its first committed buffer. A window that a program draws into
+        // A toplevel is mapped by its first committed buffer. A window that a program draws into (or has drawn into)
         // shows its contents, or a blank window while it has drawn none; the others appear when
         // their surface swaps.
-        if (_usesContents)
+        if (_usesContents || [self withContentsFunction: noContentsAction context: NULL])
             [self _showBlankContentsIfNone];
         if (restored) {
             // KWin takes the parent of a shown-again toplevel only when it changes
@@ -2730,6 +3585,12 @@ static const CGFloat kTitleStripHeight = 22;
         if (!wasShown && [self isDocumentLike] && _usesContents) {
             NSArray *windows = [_waylandConnection copyAllWindows];
             [self mapFloatingWindowsAgain: windows];
+            [windows release];
+        }
+        // The same for a modal dialog that was shown before the floating window it now belongs to.
+        if (!wasShown && [self isFloating] && ![self isModalLevel] && _usesContents) {
+            NSArray *windows = [_waylandConnection copyAllWindows];
+            [self mapModalWindowsAgain: windows];
             [windows release];
         }
         // The pointer of the relative mouse mode is locked to an overlay while there is one.
@@ -2796,6 +3657,7 @@ static const CGFloat kTitleStripHeight = 22;
         _level < kCGMainMenuWindowLevel && _waylandConnection->_subcompositor != NULL &&
         _waylandConnection->_plasmaShell == NULL) {
         _frame.origin = *point;
+        [self listingChanged];
         if (_role == CGSWaylandRoleSubsurface) {
             [self updateRawSubsurfacePosition];
             [self updateRawSubsurfaceChildren];
@@ -2805,13 +3667,43 @@ static const CGFloat kTitleStripHeight = 22;
     // A Wayland client cannot place its own toplevels (xdg_toplevel.move only starts an interactive
     // drag, which is not what this asks for); a compositor with KDE's plasma shell takes a position.
     // The role of a layer surface or a popup fixes where it is.
-    if (_waylandConnection->_plasmaShell == NULL || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup)
+    if (_waylandConnection->_plasmaShell == NULL || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup) {
+        // A toplevel that is not on the screen has no place there: the compositor chooses one when the window
+        // is mapped. Until then a move is taken as asked, so that the origin -getRect: reports as the requested
+        // one (which the window's pointer locations are measured from) is the last one asked for, and not the
+        // one the window was made with.
+        if (!_shown && !_ui && [self wantedRole] == CGSWaylandRoleToplevel) {
+            _frame.origin = *point;
+            [self listingChanged];
+            return kCGSErrorSuccess;
+        }
         return kCGErrorNotImplemented;
+    }
     _frame.origin = *point;
+    [self listingChanged];
     if (_role == CGSWaylandRoleToplevel) {
         [self updatePlasmaSurface];
         [_waylandConnection flush];
     }
+    return kCGSErrorSuccess;
+}
+
+// Where the compositor places the window, the origin is what was asked for when the window was made. A caller that
+// keeps the window's content in place while it grows or shrinks at the top (a menu strip) says so here, so that
+// the following -setRegion: is a resize and the content's origin stays as reported.
+- (CGError) recordOrigin: (const CGPoint *) point {
+    if (point == NULL)
+        return kCGErrorIllegalArgument;
+    // Only for a toplevel of the Window Manager that -moveTo: cannot place.
+    BOOL attachable = _ownerID != 0 && _level < kCGMainMenuWindowLevel && _waylandConnection->_subcompositor != NULL;
+    if (_ui || _role == CGSWaylandRoleLayer || _role == CGSWaylandRolePopup || _role == CGSWaylandRoleSubsurface ||
+        attachable || _waylandConnection->_plasmaShell != NULL)
+        return kCGErrorNotImplemented;
+    _frame.origin = *point;
+    [self listingChanged];
+    // The windows attached to this one keep their places, which are relative to the origin.
+    [self updateRawSubsurfaceChildren];
+    [_waylandConnection flush];
     return kCGSErrorSuccess;
 }
 
@@ -2832,6 +3724,7 @@ static const CGFloat kTitleStripHeight = 22;
 
     if (!CGSizeEqualToSize(rect.size, _frame.size)) {
         _frame.size = rect.size;
+        [self listingChanged];
         // A window of a fixed size may be no other size than it is now: the limits follow the new size
         if (_styleFlags & kCGSWindowStyleFixedSize)
             [self applyToplevelStyle: kCGSWindowStyleFixedSize];
@@ -2870,6 +3763,7 @@ static const CGFloat kTitleStripHeight = 22;
 
         [_title release];
         _title = [title copy];
+        [self shareTitle: _title];
 
         if (_toplevel != NULL) {
             union wl_argument args[1] = {{.s = _title ? [_title UTF8String] : ""}};
@@ -3040,6 +3934,7 @@ static void presentWindowContents(const void *bytes, size_t rowBytes, CGSize siz
     [super setStyle: styleFlags];
 
     if (changed & kCGSWindowStyleIgnoresMouse) {
+        [self listingChanged];
         // An empty input region lets pointer input reach the surfaces below; no region restores the default.
         struct wl_proxy *region = NULL;
         if (styleFlags & kCGSWindowStyleIgnoresMouse) {

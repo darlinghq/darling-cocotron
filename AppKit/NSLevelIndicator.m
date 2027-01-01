@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSLevelIndicator.h>
 #import <AppKit/NSLevelIndicatorCell.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSWindow.h>
 
 @implementation NSLevelIndicator
 
@@ -55,11 +56,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[self _indicatorCell] criticalValue];
 }
 
-- (int) numberOfTickMarks {
+- (NSInteger) numberOfTickMarks {
     return [[self _indicatorCell] numberOfTickMarks];
 }
 
-- (int) numberOfMajorTickMarks {
+- (NSInteger) numberOfMajorTickMarks {
     return [[self _indicatorCell] numberOfMajorTickMarks];
 }
 
@@ -87,12 +88,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self setNeedsDisplay: YES];
 }
 
-- (void) setNumberOfTickMarks: (int) count {
+- (void) setNumberOfTickMarks: (NSInteger) count {
     [[self _indicatorCell] setNumberOfTickMarks: count];
     [self setNeedsDisplay: YES];
 }
 
-- (void) setNumberOfMajorTickMarks: (int) count {
+- (void) setNumberOfMajorTickMarks: (NSInteger) count {
     [[self _indicatorCell] setNumberOfMajorTickMarks: count];
     [self setNeedsDisplay: YES];
 }
@@ -155,11 +156,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     } while (event != nil);
 }
 
-- (double) tickMarkValueAtIndex: (int) index {
+- (double) tickMarkValueAtIndex: (NSInteger) index {
     return [[self _indicatorCell] tickMarkValueAtIndex: index];
 }
 
-- (NSRect) rectOfTickMarkAtIndex: (int) index {
+- (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
     return [[self _indicatorCell] rectOfTickMarkAtIndex: index];
 }
 

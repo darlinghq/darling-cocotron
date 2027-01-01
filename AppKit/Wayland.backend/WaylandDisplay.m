@@ -51,6 +51,7 @@
 #import <objc/message.h>
 #include <errno.h>
 #include <poll.h>
+#include <pthread.h>
 #include <string.h>
 #include <strings.h>
 #include <sys/mman.h>
@@ -217,6 +218,12 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 
 @implementation WaylandDisplay
 
+// The compositor places pop-ups (xdg_positioner's constraint adjustment), and a client is not told where its windows
+// are, so AppKit must not move a menu by the screen's edges itself.
+- (BOOL) _keepsPopUpsOnScreen {
+    return YES;
+}
+
 - (instancetype) init {
     // WaylandBackendSelected() is shared with CoreGraphics' Wayland backend (see
     // WaylandLibrary.h): the two frameworks pick a display server independently, and
@@ -239,6 +246,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _outputs = [NSMutableArray new];
     _afterDispatch = [NSMutableArray new];
     _windows = CFArrayCreateMutable(NULL, 0, NULL);
+    _layerWindows = CFArrayCreateMutable(NULL, 0, NULL);
 
     // The process has one connection to the compositor and CoreGraphics owns it: it reads its socket and
     // dispatches the events of every object on it, this display's included, then tells the observer
@@ -347,6 +355,8 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     [_afterDispatch release];
     if (_windows != NULL)
         CFRelease(_windows);
+    if (_layerWindows != NULL)
+        CFRelease(_layerWindows);
 
     [super dealloc];
 }
@@ -503,9 +513,17 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     [_toplevelIcons applicationIconChanged];
 }
 
+// Protects _afterDispatch, which any thread that orders or resizes a window adds to and the main thread empties. Held for
+// the change of the array only, never while a queued call runs or is released.
+static pthread_mutex_t afterDispatchLock = PTHREAD_MUTEX_INITIALIZER;
+
 #if __BLOCKS__
 - (void) performAfterDispatch: (void (^)(void)) block {
-    [_afterDispatch addObject: [[block copy] autorelease]];
+    block = [block copy];
+    pthread_mutex_lock(&afterDispatchLock);
+    [_afterDispatch addObject: block];
+    pthread_mutex_unlock(&afterDispatchLock);
+    [block release];
 }
 
 - (void) performAfterRunLoopPass: (void (^)(void)) block {
@@ -519,7 +537,9 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
                                                                      action: action
                                                                      object: object
                                                                       other: other];
+    pthread_mutex_lock(&afterDispatchLock);
     [_afterDispatch addObject: call];
+    pthread_mutex_unlock(&afterDispatchLock);
     [call release];
 }
 
@@ -534,13 +554,17 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 // thread here and starve the run loop, as events and timers are only serviced
 // between iterations.
 - (void) runAfterDispatchBlocks {
-    if ([_afterDispatch count] == 0)
+    pthread_mutex_lock(&afterDispatchLock);
+    NSArray *blocks = [_afterDispatch count] > 0 ? [_afterDispatch copy] : nil;
+    [_afterDispatch removeAllObjects]; // the copy keeps them
+    pthread_mutex_unlock(&afterDispatchLock);
+    if (blocks == nil)
         return;
-    NSArray *blocks = [_afterDispatch copy];
-    [_afterDispatch removeAllObjects];
     _pendingCursorMotionWindow = nil;
+    NSUInteger next = 0, count = [blocks count];
     @try {
-        for (id entry in blocks) {
+        while (next < count) {
+            id entry = [blocks objectAtIndex: next++];
 #if __BLOCKS__
             if (![entry isKindOfClass: [WaylandDeferredCall class]]) {
                 ((void (^)(void)) entry)();
@@ -550,22 +574,29 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
             [(WaylandDeferredCall *) entry run];
         }
     } @finally {
+        // After a call that raised, the ones behind it still have to run: a window's configure may be among them.
+        pthread_mutex_lock(&afterDispatchLock);
+        if (next < count)
+            [_afterDispatch replaceObjectsInRange: NSMakeRange(0, 0)
+                             withObjectsFromArray: blocks
+                                            range: NSMakeRange(next, count - next)];
+        BOOL more = [_afterDispatch count] > 0;
+        pthread_mutex_unlock(&afterDispatchLock);
         [blocks release];
-        if ([_afterDispatch count] > 0)
+        if (more)
             [self scheduleAfterDispatchRun];
     }
 }
 
 // Wakes the main run loop to run the blocks that were queued during a pass.
 - (void) scheduleAfterDispatchRun {
-    if (_afterDispatchRunQueued)
+    if (__atomic_exchange_n(&_afterDispatchRunQueued, YES, __ATOMIC_ACQ_REL))
         return;
-    _afterDispatchRunQueued = YES;
     [self retain];
     CFRunLoopRef loop = CFRunLoopGetMain();
 #if __BLOCKS__
     CFRunLoopPerformBlock(loop, kCFRunLoopCommonModes, ^{
-        _afterDispatchRunQueued = NO;
+        __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
         [self runAfterDispatchBlocks];
         if (_wlDisplay != NULL)
             WL.wl_display_flush(_wlDisplay);
@@ -583,7 +614,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 #if !__BLOCKS__
 // The run loop pass -scheduleAfterDispatchRun asked for.
 - (void) afterDispatchRunFired {
-    _afterDispatchRunQueued = NO;
+    __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
     [self runAfterDispatchBlocks];
     if (_wlDisplay != NULL)
         WL.wl_display_flush(_wlDisplay);
@@ -607,6 +638,11 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 // outputs of this display as they are after the same pass (see -publishOutput:).
 - (void) nativeConnectionDisplayLayoutChanged {
     [self outputsDidChange];
+}
+
+// What the panels leave free of an output that changed is known a moment after the change itself, which was announced already.
+- (void) nativeConnectionDisplayFreeAreaKnown {
+    [self _postScreenParametersChanged];
 }
 
 // The preferred description of one of our surfaces changed. CoreGraphics gave us the feedback
@@ -1042,6 +1078,17 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     case WaylandObjectSeat:
         // The pointer, the keyboard and the touch screen of the seat are CoreGraphics': it binds its own seat
         // object and decodes them into CGEvents.
+        if (opcode == WP_SEAT_EV_CAPABILITIES)
+            _seatHasKeyboard = (args[0].u & WP_SEAT_CAPABILITY_KEYBOARD) != 0;
+        break;
+
+    case WaylandObjectFocusQuestion:
+        if (opcode == WP_KEYBOARD_EV_KEYMAP)
+            close(args[1].h);
+        else if (opcode == WP_KEYBOARD_EV_ENTER)
+            _answeredFocus = (struct wl_proxy *) args[1].o;
+        else if (opcode == WP_KEYBOARD_EV_LEAVE)
+            _answeredFocus = NULL;
         break;
 
         break;
@@ -1109,7 +1156,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     WaylandWindow *window = _pointerWindow;
     if (window != nil && !_CGSNativeConnectionPointerLocked() &&
         !(_pressedButtons == 0 && [window isDecorationPoint: _pointerSurfacePoint])) {
-        [self performAfterDispatchTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(setCursorEventDeferred:) object: window other: nil];
     }
 }
 
@@ -1125,7 +1172,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     _pressedButtons = 0;
     [self consumeDragPress];
     if (left != nil && !_CGSNativeConnectionPointerLocked())
-        [self performAfterDispatchTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: left other: nil];
     _pointerWindow = nil;
     _pendingCursorMotionWindow = nil;
     _pointerEnterSerial = 0;
@@ -1208,6 +1255,9 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     WaylandWindow *window = [self windowForSurface: surface];
     id delegate = [window delegate];
     int64_t number = CGEventGetIntegerValueField(event, kCGMouseEventButtonNumber);
+    // A surface of none of this display's windows belongs to a window made with CoreGraphics alone (a classic
+    // program's windows, for instance, next to an AppKit panel): its events are not this display's to refuse.
+    BOOL wanted = window == nil || delegate != nil;
 
     switch (CGEventGetType(event)) {
     case kCGEventLeftMouseDown:
@@ -1223,23 +1273,30 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         _firstPressSerial = firstPress ? serial : 0;
         if (delegate != nil)
             CGEventSetIntegerValueField(event, kCGSMouseEventWindowKeyState, [delegate isKeyWindow] ? 1 : 2);
-        return delegate != nil;
+        [window pressed];
+        return wanted;
     }
     case kCGEventLeftMouseUp:
     case kCGEventRightMouseUp:
     case kCGEventOtherMouseUp:
         _pressedButtons &= ~buttonMaskForNumber(number);
+        if (_pressedButtons == 0)
+            [window pointerReleased];
         if (buttonCodeForNumber(number) == _dragPressButton)
             [self consumeDragPress];
-        return delegate != nil;
+        return wanted;
     case kCGEventMouseMoved:
     case kCGEventLeftMouseDragged:
     case kCGEventRightMouseDragged:
     case kCGEventOtherMouseDragged:
-        return delegate != nil && (CGEventGetType(event) != kCGEventMouseMoved || [delegate acceptsMouseMovedEvents]);
+        return wanted && (CGEventGetType(event) != kCGEventMouseMoved || window == nil || [delegate acceptsMouseMovedEvents]);
     default:
-        return delegate != nil;
+        return wanted;
     }
+}
+
+- (BOOL) pointerHeldInWindow: (WaylandWindow *) window {
+    return _pressedButtons != 0 && _pointerWindow == window;
 }
 
 // The NSEvent of a press is what popup grabs and drags are tied to (see -popupGrabSerialForParent: and
@@ -1277,6 +1334,11 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     WaylandWindow *window = [self windowForSurface: (struct wl_proxy *) surface];
     if (window == nil)
         return NO;
+    CGPoint origin;
+    if ([window getPlacedOrigin: &origin]) {
+        *location = CGPointMake(origin.x + point.x, origin.y + point.y);
+        return YES;
+    }
     NSPoint local = [window transformPoint: point];
     O2Rect frame = [window frame];
     NSArray *screens = [self screens];
@@ -1314,7 +1376,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // The window system's input method follows the first responder and the caret (see NSCGSInputMethod): the window
 // tells CoreGraphics, which runs the text input protocol.
 - (void) textInputCandidateRectChangedInWindow: (NSWindow *) window {
-    WaylandWindow *platformWindow = (WaylandWindow *) [window platformWindow];
+    WaylandWindow *platformWindow = (WaylandWindow *) [window _platformWindow];
 
     if ([platformWindow isKindOfClass: [WaylandWindow class]])
         [platformWindow updateInputMethodSpot];
@@ -1380,6 +1442,32 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     return [self windowForSurface: (struct wl_proxy *) _CGSNativeConnectionKeyboardFocus()];
 }
 
+// The surface of this process that has the keyboard, NULL when none has it, from the compositor and not from the events
+// handled so far: the user may have clicked another client's window while this process was busy. A keyboard object is told
+// of the focus when it is made. The answer comes to a queue of its own, so that nothing else is handled meanwhile.
+- (struct wl_proxy *) askKeyboardFocus {
+    if (!_seatHasKeyboard)
+        return NULL;
+    struct wl_event_queue *queue = WL.wl_display_create_queue(_wlDisplay);
+    if (queue == NULL)
+        return NULL;
+    union wl_argument none[1] = {{.o = NULL}};
+    struct wl_proxy *keyboard =
+            WaylandCreateObject(_seat, WP_SEAT_GET_KEYBOARD, &wl_keyboard_interface, none, WaylandObjectFocusQuestion, self);
+    WL.wl_proxy_set_queue(keyboard, queue);
+    _answeredFocus = NULL;
+    if (WL.wl_display_roundtrip_queue(_wlDisplay, queue) < 0)
+        _answeredFocus = NULL;
+    if (WL.wl_proxy_get_version(keyboard) >= 3)
+        WaylandMarshal(keyboard, WP_KEYBOARD_RELEASE, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    else
+        WL.wl_proxy_destroy(keyboard);
+    WL.wl_event_queue_destroy(queue);
+    // What was read for the other queues meanwhile is announced by nothing any more.
+    [self performAfterRunLoopPassTarget: self action: @selector(processPendingEvents) object: nil other: nil];
+    return _answeredFocus;
+}
+
 // The compositor lists a toplevel of another client as the activated one while none of this application's windows
 // is shown and none has the keyboard: no surface of ours could be told. The application is no longer active.
 - (void) nativeConnectionFocusMovedToAnotherClient {
@@ -1389,7 +1477,12 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 - (void) nativeConnectionKeyboardFocusChanged: (void *) surface {
     if (surface != NULL) {
         _keyboardWindowUnmapped = NO;
-        _keyboardFocusWindow = [self windowForSurface: (struct wl_proxy *) surface];
+        WaylandWindow *window = [self windowForSurface: (struct wl_proxy *) surface];
+        if (window != _keyboardFocusWindow) {
+            [_keyboardFocusWindow keyboardFocusOnSurface: NO];
+            [window keyboardFocusOnSurface: YES];
+        }
+        _keyboardFocusWindow = window;
         return;
     }
     // The keyboard focus leaves a window that the application itself unmapped (the last window closed,
@@ -1401,6 +1494,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     BOOL ownUnmapping = _keyboardWindowUnmapped ||
             ([_keyboardFocusWindow isPopup] && ![_keyboardFocusWindow isTooltip] && ![_keyboardFocusWindow isGenericPopup]);
     _keyboardWindowUnmapped = NO;
+    [_keyboardFocusWindow keyboardFocusOnSurface: NO];
     _keyboardFocusWindow = nil;
     if (!ownUnmapping)
         [self applicationFocusMayHaveLeft];
@@ -1422,7 +1516,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 // pop-up that holds the focus. A pop-up that cannot become the key window (a child panel the key window keeps
 // the keyboard for) does not hold the keyboard.
 - (WaylandWindow *) keyEventTargetForSurfaceWindow: (WaylandWindow *) window {
-    id keyPlatformWindow = [[NSApp keyWindow] platformWindow];
+    id keyPlatformWindow = [[NSApp keyWindow] _platformWindow];
     if ([keyPlatformWindow isKindOfClass: [WaylandWindow class]] &&
         (window == nil || ![window isPopup] ||
          ([window isGenericPopup] && ![[window delegate] canBecomeKeyWindow])))
@@ -1570,7 +1664,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         return _inputWindow;
     if (_pointerWindow != window && [_pointerWindow isMapped])
         return _pointerWindow;
-    id key = [[NSApp keyWindow] platformWindow];
+    id key = [[NSApp keyWindow] _platformWindow];
     if (key != window && [key isKindOfClass: [WaylandWindow class]] && [key isMapped])
         return key;
     // No pointer, input or key window yet (the compositor has not configured and activated the
@@ -1587,12 +1681,18 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 
 // The window a pop-up window of the application (see DarlingWindowPresentation.h) is shown as a
 // popup of: the window it is attached to as a child window, else the application's main window,
-// else its key window. It must be mapped (a popup of a window that is not shown is a protocol
-// error); the caller waits for its first configure.
+// else its key window. A popup of a window that is not shown is a protocol error, so the caller
+// waits for the parent's first configure. A child window belongs to its parent alone: while the
+// parent is not on screen (not mapped yet, or fully transparent) the child waits for it instead of
+// being shown at its offset from another window (on macOS a child window is shown whatever its
+// parent's alpha). The other candidates must be mapped.
 - (WaylandWindow *) popupParentForGenericPopup: (WaylandWindow *) window {
+    id attachedTo = [[[window delegate] parentWindow] _platformWindow];
+    if ([attachedTo isKindOfClass: [WaylandWindow class]] && attachedTo != window)
+        return attachedTo;
     NSWindow *candidates[3] = {[[window delegate] parentWindow], [NSApp mainWindow], [NSApp keyWindow]};
     for (int i = 0; i < 3; i++) {
-        id platform = [candidates[i] platformWindow];
+        id platform = [candidates[i] _platformWindow];
         if ([platform isKindOfClass: [WaylandWindow class]] && platform != window && [platform isMapped])
             return platform;
     }
@@ -1609,7 +1709,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     NSMutableArray *result = [NSMutableArray array];
 
     for (int i = 0; i < 4; i++) {
-        id platform = [candidates[i] platformWindow];
+        id platform = [candidates[i] _platformWindow];
         if (![platform isKindOfClass: [WaylandWindow class]] || platform == window || ![platform isMapped] ||
             [platform isPopup])
             continue;
@@ -1624,6 +1724,17 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     // Never use a stale serial for a programmatically opened popup.
     return _inputWindow == parent && _inputEvent != nil && [NSApp currentEvent] == _inputEvent
             ? _inputSerial : 0;
+}
+
+// The pop-up windows of the application (not menus or tool tips) that are mapped as popups of `parent`.
+- (NSArray *) genericPopupsOfParent: (WaylandWindow *) parent {
+    NSMutableArray *result = [NSMutableArray array];
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
+        WaylandWindow *window = (WaylandWindow *) CFArrayGetValueAtIndex(_windows, i);
+        if ([window popupParent] == parent && [window isGenericPopup])
+            [result addObject: window];
+    }
+    return result;
 }
 
 - (void) unmapPopupsForParent: (WaylandWindow *) parent {
@@ -1645,8 +1756,8 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
         [window unmap];
 }
 
-// Menus that were ordered in before their parent's first configure are mapped now that a window
-// has been configured (each decides again which window it belongs to).
+// Popups that were ordered in before their parent had contents are mapped now that a window was configured or
+// showed its first frame (each decides again which window it belongs to, and may go on waiting).
 - (void) mapPopupsWaitingForParent {
     NSMutableArray *waiting = [NSMutableArray array];
     for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++) {
@@ -1656,6 +1767,12 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     }
     for (WaylandWindow *window in waiting)
         [window ensureMapped];
+}
+
+- (void) mapDismissedPopups {
+    for (CFIndex i = 0; i < CFArrayGetCount(_windows); i++)
+        [(WaylandWindow *) CFArrayGetValueAtIndex(_windows, i) allowDismissedPopup];
+    [self mapPopupsWaitingForParent];
 }
 
 - (void) cancelPopupMenus {
@@ -1734,6 +1851,16 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     CFArrayAppendValue(_windows, window);
 }
 
+// A compositor can take a toplevel's activated state while the keyboard stays with the application, as sway does for a
+// click in a menu of the menu bar's layer surface. The application has not lost the focus then, and it does not resign
+// while another client's window is not the activated one. A keyboard that leaves afterwards is reported by itself.
+- (BOOL) applicationKeepsFocusOfWindow: (WaylandWindow *) window {
+    if (_CGSNativeConnectionAnotherClientIsActivated())
+        return NO;
+    WaylandWindow *keyboard = [self keyboardWindow];
+    return keyboard != nil && (keyboard == window || [keyboard wantsLayerSurface] || [keyboard isPopup]);
+}
+
 // A window lost the keyboard focus or the compositor's activation. The focus moving from one of our
 // surfaces to another arrives as a loss and a gain in the same dispatch; a loss that no gain follows
 // means another client has it.
@@ -1749,6 +1876,13 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
             return;
     }
     [self keyboardFocusLeftApplication];
+}
+
+// The compositor ends a menu's grab for a click elsewhere. The keyboard may stay with the window below the menu even
+// when that click was on another client's window: if one of those is the activated toplevel now, the focus is there.
+- (void) menuGrabEndedByCompositor {
+    if (_CGSNativeConnectionAnotherClientIsActivated())
+        [self keyboardFocusLeftApplication];
 }
 
 // Another client has the keyboard focus: no window of the application is active any more, including
@@ -1778,11 +1912,67 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     _CGSNativeConnectionPointerLockTargetChanged();
 }
 
+#pragma mark - Windows above other applications
+
+- (void) layerWindowMapped: (WaylandWindow *) window {
+    CFArrayAppendValue(_layerWindows, window);
+}
+
+// Orders a window that is a layer surface of its own above or below the others, within its level, and shows it. The
+// compositor stacks the surfaces of a layer in the order they were mapped in and has no request to change that, so the
+// windows that have to be above it, and are not, are mapped again. That takes the keyboard from the one that has it: KWin
+// gives it to another client's window until the new surface is there. It raises a surface that it activates, so there the
+// window with the keyboard is raised by asking for the keyboard again, and keeps it.
+- (void) orderLayerWindow: (WaylandWindow *) window above: (BOOL) above other: (WaylandWindow *) other {
+    NSMutableArray *wanted = [NSMutableArray array];
+    CFIndex count = CFArrayGetCount(_layerWindows);
+    for (CFIndex i = 0; i < count; i++) {
+        WaylandWindow *shown = (WaylandWindow *) CFArrayGetValueAtIndex(_layerWindows, i);
+        // One that was ordered out goes away at the end of the run loop pass.
+        if (shown != window && ![shown isUnmapPending])
+            [wanted addObject: shown];
+    }
+    NSInteger rank = [window layerRank];
+    NSUInteger place = [wanted indexOfObjectIdenticalTo: other];
+    if (place != NSNotFound && [other layerRank] == rank) {
+        place += above ? 1 : 0;
+    } else {
+        for (place = 0; place < [wanted count]; place++) {
+            NSInteger its = [(WaylandWindow *) [wanted objectAtIndex: place] layerRank];
+            if (above ? its > rank : its >= rank)
+                break;
+        }
+    }
+    [wanted insertObject: window atIndex: place];
+
+    // What is mapped in the wanted order already, from the lowest up, stays.
+    NSUInteger kept = 0;
+    for (CFIndex i = 0; i < count && kept < [wanted count]; i++)
+        if (CFArrayGetValueAtIndex(_layerWindows, i) == [wanted objectAtIndex: kept])
+            kept++;
+    for (; kept < [wanted count]; kept++) {
+        WaylandWindow *next = [wanted objectAtIndex: kept];
+        if (_plasmaShell == NULL || ![next raiseWithKeyboard]) {
+            [next mapAgain];
+            continue;
+        }
+        CFArrayRemoveValueAtIndex(_layerWindows,
+                                  CFArrayGetFirstIndexOfValue(_layerWindows, CFRangeMake(0, CFArrayGetCount(_layerWindows)), next));
+        CFArrayAppendValue(_layerWindows, next);
+    }
+}
+
 - (void) windowUnmapped: (WaylandWindow *) window {
+    CFIndex layer = CFArrayGetFirstIndexOfValue(_layerWindows, CFRangeMake(0, CFArrayGetCount(_layerWindows)), window);
+    if (layer >= 0)
+        CFArrayRemoveValueAtIndex(_layerWindows, layer);
     // The window to lock the pointer to may be another one now (after the window is gone from the list).
     [self performAfterDispatchTarget: self action: @selector(pointerLockTargetChangedDeferred) object: nil other: nil];
     if (_dragPressWindow == window) [self consumeDragPress];
     if (_pointerWindow == window) {
+        // The pointer is over no part of a window that is gone, and the compositor's leave for it, if one comes, no
+        // longer names it: its tracking areas are exited here.
+        [self performAfterRunLoopPassTarget: self action: @selector(pointerLeftWindow:) object: window other: nil];
         _pointerWindow = nil;
         _pointerEnterSerial = 0;
         _pressedButtons = 0;
@@ -1886,7 +2076,7 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
     // The bell is associated with the window that asked for it when there is one; a NULL surface is
     // also valid and says there is no particular toplevel (NSBeep is often called without an event).
     struct wl_proxy *surface = NULL;
-    id platformWindow = [[NSApp keyWindow] platformWindow];
+    id platformWindow = [[NSApp keyWindow] _platformWindow];
     if ([platformWindow isKindOfClass: [WaylandWindow class]])
         surface = [(WaylandWindow *) platformWindow surface];
     union wl_argument args[1] = {{.o = surface != NULL ? (struct wl_object *) surface : NULL}};

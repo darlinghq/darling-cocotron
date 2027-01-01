@@ -16,6 +16,7 @@
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
 
+#import <CoreGraphics/CGSDrawnMask.h>
 #import <CoreGraphics/CGSubWindow.h>
 #import <QuartzCore/CAMetalLayerSurface.h>
 #import "WaylandScale.h"
@@ -28,6 +29,7 @@ struct wl_egl_window;
 @interface WaylandSubWindow : CGSubWindow <CAMetalLayerSurfaceProvider> {
     WaylandWindow *_parent;
     struct wl_proxy *_surface, *_subsurface, *_viewport, *_fractionalScale;
+    BOOL _synchronized; // the subsurface is in synchronized mode
     uint32_t _preferredScale120;
     BOOL _scaleUpdatePending, _needsScaleRedraw, _scaleRedrawRequested;
     struct wl_egl_window *_eglWindow;
@@ -35,11 +37,17 @@ struct wl_egl_window;
     WaylandSwapchainViewportTracker _viewportTracker;
     BOOL _surfaceStatePending;
     CGRect _frame, _clipRect, _fullRect, _pendingRect, _presentedRect;
+    CGRect _shownRect; // what of the parent's surface this subwindow may cover
     BOOL _visible, _clipped, _opaque;
+    // What the owner draws, in points of the whole frame, for a drawable of this size; NULL: not known, all of it. On the
+    // main thread.
+    CGSDrawnRect *_drawnRects;
+    size_t _drawnRectCount;
+    CGSize _drawnRectsSize;
     int _flushPending; // a flush hop to the main thread is queued (atomic)
     // Color-management objects for this subwindow's EGL surface.
     struct wl_proxy *_colorSurface, *_representationSurface, *_surfaceFeedback;
-    // OpenGL layers that asked for EDR content, by layer (not retained).
+    // OpenGL layers and contexts that asked for EDR content (not retained).
     NSHashTable *_edrLayers;
     // The surfaces Metal layers present to, by layer (not retained): WaylandMetalSurface objects.
     NSMapTable *_metalSurfaces;
@@ -49,14 +57,17 @@ struct wl_egl_window;
 }
 - (id) initWithParentWindow: (WaylandWindow *) parent frame: (CGRect) frame;
 - (void) updateGeometry;
-- (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset;
-- (void) completeAfterParentCommit: (BOOL) needsTrailingUnset;
+- (BOOL) flushPendingBeforeParentCommit;
+- (void) cropBeforeParentCommitOfSize: (CGSize) size;
+- (void) parentSurfaceCommitted;
 - (void) setOpaque: (BOOL) opaque;
 - (void) preferredScaleChanged: (uint32_t) scale120;
 - (struct wl_proxy *) presentedSurface;
 - (void) placeAboveSurface: (struct wl_proxy *) surface;
 // Stacks the Metal layers' surfaces above `below`; returns the topmost surface.
 - (struct wl_proxy *) stackMetalSurfacesAbove: (struct wl_proxy *) below;
+// Adds the CGSDrawnRects that this window and its Metal layers cover of the parent's surface.
+- (void) appendDrawnRectsTo: (NSMutableData *) rects;
 - (void) detachMetalSubsurfaces;
 - (void) attachMetalSubsurfaces;
 // The parent window replaces its wl_surface (see -[WaylandWindow prepareSurfaceForRole:]): the

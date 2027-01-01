@@ -315,8 +315,9 @@ int main(void) {
         CHECK(NSAccessibilityEntryPointIsAttributeSupported(view, NSAccessibilityRoleAttribute) == NO);
         CHECK([view attributeNamesCalls] == 2);
         NSAccessibilityEntryPointPerformAction(view, NSAccessibilityConfirmAction);
-        CHECK([view performActionCalls] == 1);
-        CHECK([[view lastAction] isEqualToString: NSAccessibilityPressAction]);
+        // The new method is still allowed. The one of NSResponder calls the old one (macOS 26.7.3).
+        CHECK([view performActionCalls] == 2);
+        CHECK([[view lastAction] isEqualToString: NSAccessibilityConfirmAction]);
 
         // Re-enabling selectors via isAccessibilitySelectorAllowed: allows calls again.
         [view setAllowSettable: YES];
@@ -328,7 +329,7 @@ int main(void) {
         CHECK(NSAccessibilityEntryPointIsAttributeSupported(view, NSAccessibilityValueAttribute) == YES);
         CHECK([view attributeNamesCalls] == 3);
         NSAccessibilityEntryPointPerformAction(view, NSAccessibilityConfirmAction);
-        CHECK([view performActionCalls] == 2);
+        CHECK([view performActionCalls] == 3);
         CHECK([[view lastAction] isEqualToString: NSAccessibilityConfirmAction]);
 
         // Modern NSAccessibilityButton protocol mock and NSSwitch control.
@@ -372,8 +373,8 @@ int main(void) {
 
         NSView *defaultView = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 10, 10)] autorelease];
         CHECK(NSAccessibilityEntryPointIsAttributeSupported(defaultView, NSAccessibilityRoleAttribute) == YES);
-        CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityFocusedAttribute) == YES);
-        CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityValueAttribute) == YES);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityFocusedAttribute) == NO);
+        CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityValueAttribute) == NO);
         CHECK(NSAccessibilityEntryPointIsAttributeSettable(defaultView, NSAccessibilityRoleAttribute) == NO);
 
         // Nil accessibilityAttributeNames array returns NO safely.

@@ -72,6 +72,10 @@ static NSBundle *_bundleOfNibPath(NSString *path) {
     return [NSBundle mainBundle];
 }
 
+@interface NSNib (NSNibLoadingPrivate)
+- (id) initWithContentsOfFile: (NSString *) path;
+@end
+
 @implementation NSObject (NSNibLoading)
 
 - (void) awakeFromNib {

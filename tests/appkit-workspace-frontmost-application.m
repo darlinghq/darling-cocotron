@@ -194,14 +194,17 @@ int main(int argc, char **argv) {
                    "key-value observers see menuBarOwningApplication change");
             expect(indexOf(recorder, deactivated) != NSNotFound, "the current application is reported deactivated");
             expect(indexOf(recorder, activated) != NSNotFound, "the child is reported activated");
-            expect(indexOf(recorder, deactivated) < indexOf(recorder, activated), "deactivation comes first");
+            // As on macOS 10.14.4.
+            expect(indexOf(recorder, activated) < indexOf(recorder, deactivated), "activation comes first");
 
             // The child ends; its window goes and the window system gives the focus back.
             [recorder.log removeAllObjects];
             stopChild(child);
             expect(waitForFront(me), "frontmostApplication is the current application again");
             pumpFor(0.3);
-            expect(indexOf(recorder, [NSString stringWithFormat: @"deactivate %d", (int) child]) != NSNotFound,
+            // macOS 10.14.4 reports the application that ended with process identifier -1.
+            expect(indexOf(recorder, [NSString stringWithFormat: @"deactivate %d", (int) child]) != NSNotFound ||
+                       indexOf(recorder, @"deactivate -1") != NSNotFound,
                    "the ended child is reported deactivated");
             expect(indexOf(recorder, [NSString stringWithFormat: @"activate %d", (int) me]) != NSNotFound,
                    "the current application is reported activated again");

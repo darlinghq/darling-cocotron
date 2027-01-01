@@ -29,6 +29,8 @@ typedef NS_ENUM(NSInteger, NSBezierPathElement) {
     NSBezierPathElementLineTo,
     NSBezierPathElementCurveTo,
     NSBezierPathElementClosePath,
+    NSBezierPathElementCubicCurveTo = NSBezierPathElementCurveTo,
+    NSBezierPathElementQuadraticCurveTo = 4,
 };
 
 // Names used before the modern spellings; plain constants, so Swift does not see them.
@@ -132,18 +134,21 @@ enum {
 @property(nonatomic) NSLineJoinStyle lineJoinStyle;
 
 - (void) getLineDash: (nullable CGFloat *) dashes
-               count: (null_unspecified int *) count
+               count: (null_unspecified NSInteger *) count
                phase: (nullable CGFloat *) phase;
 
 @property(nonatomic) BOOL cachesBezierPath;
 
-- (int) elementCount;
-- (NSBezierPathElement) elementAtIndex: (int) index;
-- (NSBezierPathElement) elementAtIndex: (int) index
+- (NSInteger) elementCount;
+// The path as a CGPath; setting it replaces the elements
+@property CGPathRef CGPath;
+
+- (NSBezierPathElement) elementAtIndex: (NSInteger) index;
+- (NSBezierPathElement) elementAtIndex: (NSInteger) index
                       associatedPoints: (null_unspecified NSPoint *) points;
 
 - (void) setLineDash: (nullable const CGFloat *) dashes
-               count: (int) count
+               count: (NSInteger) count
                phase: (CGFloat) phase;
 
 - (BOOL) isEmpty;
@@ -157,6 +162,8 @@ enum {
 - (void) curveToPoint: (NSPoint) point
         controlPoint1: (NSPoint) cp1
         controlPoint2: (NSPoint) cp2;
+- (void) curveToPoint: (NSPoint) point controlPoint: (NSPoint) controlPoint;
+- (void) relativeCurveToPoint: (NSPoint) point controlPoint: (NSPoint) controlPoint;
 - (void) closePath;
 - (void) relativeMoveToPoint: (NSPoint) point;
 - (void) relativeLineToPoint: (NSPoint) point;
@@ -164,7 +171,7 @@ enum {
                 controlPoint1: (NSPoint) cp1
                 controlPoint2: (NSPoint) cp2;
 
-- (void) appendBezierPathWithPoints: (null_unspecified NSPoint *) points count: (unsigned) count;
+- (void) appendBezierPathWithPoints: (null_unspecified NSPoint *) points count: (NSInteger) count;
 - (void) appendBezierPathWithRect: (NSRect) rect;
 - (void) appendBezierPathWithOvalInRect: (NSRect) rect;
 - (void) appendBezierPathWithArcFromPoint: (NSPoint) point
@@ -184,14 +191,14 @@ enum {
                                  clockwise: (BOOL) clockwise;
 - (void) appendBezierPathWithGlyph: (NSGlyph) glyph inFont: (NSFont *) font;
 - (void) appendBezierPathWithGlyphs: (NSGlyph *) glyphs
-                              count: (unsigned) count
+                              count: (NSInteger) count
                              inFont: (NSFont *) font;
 - (void) appendBezierPathWithPackedGlyphs: (const char *) packed;
 - (void) appendBezierPath: (NSBezierPath *) other;
 
 - (void) transformUsingAffineTransform: (NSAffineTransform *) matrix;
 - (void) removeAllPoints;
-- (void) setAssociatedPoints: (null_unspecified NSPoint *) points atIndex: (int) index;
+- (void) setAssociatedPoints: (null_unspecified NSPoint *) points atIndex: (NSInteger) index;
 
 - (NSBezierPath *) bezierPathByFlatteningPath;
 - (NSBezierPath *) bezierPathByReversingPath;

@@ -1,4 +1,9 @@
+#import "CARetire.h"
+#import "CALayerDrawnMask.h"
+#import <CoreGraphics/CGSDrawnMask.h>
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSDate.h>
 #import <Foundation/NSString.h>
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
@@ -17,7 +22,43 @@
 @interface CAMetalLayer (ContextPrivate)
 - (BOOL) hasQueuedDrawables;
 - (void) prepareRender;
+- (void) _finishMetalPresent: (BOOL)displayed;
+- (void) _dropQueuedMetalPresents;
+- (void) _setHiddenDrawableRefreshRate: (uint32_t)millihertz;
 @end
+
+static void setHiddenMetalRefreshRate(CALayer *layer, uint32_t millihertz) {
+    if ([layer isKindOfClass: [CAMetalLayer class]] &&
+        [layer respondsToSelector: @selector(_setHiddenDrawableRefreshRate:)])
+        [(CAMetalLayer *)layer _setHiddenDrawableRefreshRate: millihertz];
+    CALayer *mask = layer.mask;
+    if (mask)
+        setHiddenMetalRefreshRate(mask, millihertz);
+    for (CALayer *child in layer.sublayers)
+        setHiddenMetalRefreshRate(child, millihertz);
+}
+
+static void finishMetalPresents(CALayer *layer, BOOL displayed, BOOL dropQueued) {
+    // A presented handler can replace the layer tree during this walk.
+    NSArray *children = [layer.sublayers retain];
+    CALayer *mask = [layer.mask retain];
+    @try {
+        if ([layer isKindOfClass: [CAMetalLayer class]]) {
+            CAMetalLayer *metal = (CAMetalLayer *)layer;
+            if (dropQueued && [metal respondsToSelector: @selector(_dropQueuedMetalPresents)])
+                [metal _dropQueuedMetalPresents];
+            else if ([metal respondsToSelector: @selector(_finishMetalPresent:)])
+                [metal _finishMetalPresent: displayed];
+        }
+        for (CALayer *child in children)
+            finishMetalPresents(child, displayed, dropQueued);
+        if (mask)
+            finishMetalPresents(mask, displayed, dropQueued);
+    } @finally {
+        [children release];
+        [mask release];
+    }
+}
 #endif /* __ppc__ */
 
 // A layer can be given its EDR property before the view has a native surface,
@@ -48,7 +89,9 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     // Wayland a pixel format without one gets XRGB buffers, which the compositor shows opaque (black where
     // the layers draw nothing).
     // Test: tests/appkit-layer-backed-transparency.m
-    CGLPixelFormatAttribute attributes[3] = {
+    CGLPixelFormatAttribute attributes[4] = {
+            // the layers are drawn to the back buffer, which the flush swaps
+            kCGLPFADoubleBuffer,
             kCGLPFAAlphaSize,
             (CGLPixelFormatAttribute) 8,
             0,
@@ -70,6 +113,8 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
         return nil;
     }
 
+    [self _updateSurfaceOpacity: nil];
+
     _frame = rect;
     _clipRect = CGRectInfinite;
     _deleteTextureIds = [[NSMutableArray alloc] init];
@@ -81,6 +126,21 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     return self;
 }
 
+// The window system blends what the context draws with what is below, unless the root layer is sure to fill the
+// surface. -isOpaque alone does not say so: such a layer may draw nothing (yet), and macOS then shows what is below.
+// The surface of a context is opaque by default, but only some EGL drivers can enforce that
+// (EGL_EXT_present_opaque): with them the parts that no layer draws were black.
+// Tests: tests/quartzcore-layer-context-opacity.m, tests/appkit-layer-backed-transparency.m
+- (void) _updateSurfaceOpacity: (CALayer *) root {
+    CGColorRef background = [root backgroundColor];
+    GLint wanted = [root isOpaque] && background != NULL && CGColorGetAlpha(background) >= 1 && ![root isHidden] &&
+                   [root opacity] >= 1 && [root cornerRadius] == 0 && [root mask] == nil;
+    GLint opacity = -1;
+    CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opacity);
+    if (opacity != wanted)
+        CGLSetParameter(_glContext, kCGLCPSurfaceOpacity, &wanted);
+}
+
 - (void) dealloc {
     [_timer invalidate];
     [_timer release];
@@ -89,6 +149,7 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     if ([_layer _context] == self)
         [_layer _setContext: nil];
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    free(_drawnMask); // its GL objects go with the context
     [_renderer release];
     [_deleteTextureIds release];
     CGLReleaseContext(_glContext);
@@ -144,6 +205,17 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
 // A transparent or hidden root layer still has a native child window.
 - (void) setHidden: (BOOL) hidden {
     _hidden = hidden;
+#ifndef __ppc__
+    uint32_t rate = 0;
+    if (hidden) {
+        if ([_subwindow respondsToSelector: @selector(refreshMillihertz)])
+            rate = [_subwindow refreshMillihertz];
+        if (rate == 0)
+            rate = 60000;
+    }
+    if (__atomic_exchange_n(&_hiddenMetalRefreshRate, rate, __ATOMIC_RELAXED) != rate)
+        setHiddenMetalRefreshRate(_layer, rate);
+#endif
     if (hidden) {
         [_subwindow hide];
     } else {
@@ -152,6 +224,10 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
         if (_layer != nil)
             [self startTimerIfNeeded];
     }
+}
+
+- (uint32_t) hiddenMetalRefreshRate {
+    return __atomic_load_n(&_hiddenMetalRefreshRate, __ATOMIC_RELAXED);
 }
 
 // The pixels beneath the subwindow were redrawn: the layers blend with them again.
@@ -190,6 +266,7 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     _cglWindow = CGLGetWindowForContext(_glContext, [_subwindow nativeWindow]);
     _ownsCglWindow = _cglWindow != NULL;
     _swapInterval = -1;
+    _drawnSinceSwap = NO;
 
     [_subwindow setClipRect: _clipRect];
     [_subwindow show];
@@ -264,8 +341,9 @@ static GLint metalLayerSwapInterval(CALayer *layer);
         _cglWindow = CGLGetWindowForContext(_glContext, [_subwindow nativeWindow]);
         _ownsCglWindow = _cglWindow != NULL;
     }
-    // The swap interval belongs to the drawable.
+    // The swap interval and what was drawn belong to the drawable.
     _swapInterval = -1;
+    _drawnSinceSwap = NO;
 }
 
 // The largest drawable dimension, in pixels, that the layer context renders.
@@ -313,17 +391,76 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 // A pass runs app code (presented handlers, layout, delegates). If that code asks
 // for another pass, for example through -[CAMetalLayer nextDrawable] on the main
 // thread, a nested composite and buffer swap in the middle of this one would
-// corrupt the frame. Every entry point (timer, NSView display, nextDrawable) goes
-// through here, so the guard lives here.
+// corrupt the frame. Another thread that draws the view can come here at any time too,
+// and OpenGL does not allow two threads to use one context at the same time. So every use
+// of the context is a pass: drawing (timer, NSView display, nextDrawable), changing the
+// drawable, and the swap. Nothing waits for a pass, as that could wait for the program.
+// What is refused is drawn and shown by the timer, except inside a drawing pass of the same
+// thread: its frame is still to come, and a layer that displays its view would never stop.
+- (BOOL) _beginPassThatDraws: (BOOL) draws {
+    pthread_t holder = NULL;
+    if (__atomic_compare_exchange_n(&_passThread, &holder, pthread_self(), NO, __ATOMIC_ACQUIRE, __ATOMIC_RELAXED)) {
+        _passDraws = draws;
+        return YES;
+    }
+    if (holder != pthread_self() || !_passDraws)
+        [self startTimerIfNeeded];
+    return NO;
+}
+
+- (void) _endPass {
+    __atomic_store_n(&_passThread, NULL, __ATOMIC_RELEASE);
+}
+
+- (BOOL) _isInPass {
+    return __atomic_load_n(&_passThread, __ATOMIC_RELAXED) != NULL;
+}
+
 - (void) renderLayer: (CALayer *) layer {
-    if (_renderInProgress)
+    if (![self _beginPassThatDraws: YES])
         return;
-    _renderInProgress = YES;
     @try {
         [self renderLayerTree: layer];
     } @finally {
-        _renderInProgress = NO;
+        [self _endPass];
     }
+}
+
+// Returns NO while the GPU is not done. The context is current.
+- (BOOL) _readDrawnMaskBeforeSwap: (BOOL) swapFollows {
+    if (!CALayerDrawnMaskPending(_drawnMask))
+        return YES;
+    if (!CALayerDrawnMaskReady(_drawnMask))
+        return NO;
+    const uint8_t *mask = CALayerDrawnMaskMap(_drawnMask);
+    [_subwindow setDrawnMask: mask
+                        cell: _drawnMask->cell
+                drawableSize: CGSizeMake(_drawnMask->width, _drawnMask->height)
+                 swapFollows: swapFollows];
+    CALayerDrawnMaskUnmap(_drawnMask);
+    return YES;
+}
+
+// Gives the subwindow the mask of the frame before, if the GPU is done with it, and asks for that of the frame just drawn.
+// Nothing waits here, and there is one mask at a time, with a pause after it: the timer comes back for the frame that got
+// none. Only the main thread does this, and only within a pass: that the context is current here would not keep another
+// thread from using it between two commands.
+- (void) _updateDrawnMaskOfSize: (CGSize) size scale: (CGFloat) scale {
+    const CFTimeInterval start = CACurrentMediaTime();
+    _drawnMaskMissed = ![self _readDrawnMaskBeforeSwap: YES] || start < _drawnMaskPause;
+    if (_drawnMaskMissed)
+        return;
+    GLint opaque = 0;
+    CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opaque);
+    BOOL started = NO;
+    if (!opaque)
+        started = CALayerDrawnMaskStart(&_drawnMask, (int) size.width, (int) size.height, scale);
+    if (!started)
+        [_subwindow setDrawnMask: NULL cell: 1 drawableSize: size swapFollows: YES];
+    if (opaque)
+        return;
+    const CFTimeInterval now = CACurrentMediaTime();
+    _drawnMaskPause = now + CGSDrawnMaskPause(now - start, &_drawnMaskTook);
 }
 
 - (void) renderLayerTree: (CALayer *) layer {
@@ -347,6 +484,9 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
         return;
 
     @try {
+        // The context is current: a change makes its window surface again.
+        [self _updateSurfaceOpacity: layer];
+
         // A context's draw and read buffers start out as NONE when it is first
         // made current without a window surface, and a Metal layer does that to
         // create its drawables. Attaching the window later does not change them,
@@ -360,10 +500,75 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
                  pixelsWidth: pixelWidth
                 pixelsHeight: pixelHeight
                  topRowFirst: NO];
+        _drawnSinceSwap = YES;
+        [self _captureBackdropPixelsWithHeight: pixelHeight];
+        if ([NSThread isMainThread] && [_subwindow wantsDrawnMask])
+            [self _updateDrawnMaskOfSize: CGSizeMake(pixelWidth, pixelHeight) scale: (CGFloat) pixelWidth / width];
     } @finally {
         if (previous != _glContext)
             CGLSetCurrentContext(previous);
     }
+}
+
+// The mask of the last frame, when no other follows. Returns whether the timer is still needed for it.
+- (BOOL) _finishDrawnMask {
+    if (_cglWindow == NULL || ![_subwindow wantsDrawnMask]) {
+        _drawnMaskMissed = NO;
+        return NO;
+    }
+    if ([self _isInPass] || ![self _beginPassThatDraws: NO])
+        return YES;
+    BOOL waits = YES;
+    CGLContextObj previous = CGLGetCurrentContext();
+    @try {
+        if (CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) == kCGLNoError)
+            waits = ![self _readDrawnMaskBeforeSwap: NO];
+    } @finally {
+        if (previous != _glContext)
+            CGLSetCurrentContext(previous);
+        [self _endPass];
+    }
+    return waits;
+}
+
+// After a frame that another thread drew, which has no mask: the timer draws it again for that, unless the main thread draws
+// one first. While the other thread goes on that is at most ten times a second.
+- (void) _drawnByOtherThread {
+    if (!_drawnMaskMissed)
+        _drawnMaskRedraw = CACurrentMediaTime() + .1;
+    _drawnMaskMissed = YES;
+    [self _startTimerForDrawnMask];
+}
+
+- (BOOL) _drawnMaskIsDue {
+    // The window can have stopped asking for masks since the last one was missed.
+    return [_subwindow wantsDrawnMask] && (_drawnMaskMissed || CALayerDrawnMaskPending(_drawnMask));
+}
+
+// Reads back, from the frame just drawn, what the subwindows above this one show over it (see
+// -[CGSubWindow backdropCaptureRect]).
+- (void) _captureBackdropPixelsWithHeight: (GLsizei) pixelHeight {
+    CGRect rect = [_subwindow backdropCaptureRect];
+    if (CGRectIsNull(rect) || CGRectIsEmpty(rect))
+        return;
+    size_t width = (size_t) rect.size.width, height = (size_t) rect.size.height;
+    size_t bytesPerRow = width * 4;
+    uint8_t *pixels = malloc(bytesPerRow * height);
+    uint8_t *row = malloc(bytesPerRow);
+    if (pixels != NULL && row != NULL) {
+        glPixelStorei(GL_PACK_ALIGNMENT, 4);
+        glReadPixels((GLint) rect.origin.x, pixelHeight - (GLint) CGRectGetMaxY(rect), (GLsizei) width,
+                     (GLsizei) height, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+        // GL gives the bottom row first.
+        for (size_t top = 0, bottom = height - 1; top < bottom; top++, bottom--) {
+            memcpy(row, pixels + top * bytesPerRow, bytesPerRow);
+            memcpy(pixels + top * bytesPerRow, pixels + bottom * bytesPerRow, bytesPerRow);
+            memcpy(pixels + bottom * bytesPerRow, row, bytesPerRow);
+        }
+        [_subwindow setBackdropPixels: pixels bytesPerRow: bytesPerRow inRect: rect];
+    }
+    free(row);
+    free(pixels);
 }
 
 - (void) _drawLayerTree: (CALayer *) layer
@@ -416,46 +621,67 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
         glOrtho(CGRectGetMinX(rect), CGRectGetMaxX(rect),
                 CGRectGetMinY(rect), CGRectGetMaxY(rect), -1, 1);
 
-    GLsizei i = 0;
-    NSUInteger deleteCount = [_deleteTextureIds count];
-    GLuint deleteIds[deleteCount];
+    NSArray *deleted;
+    @synchronized(_deleteTextureIds) {
+        deleted = [[_deleteTextureIds copy] autorelease];
+        [_deleteTextureIds removeAllObjects];
+    }
+    NSUInteger deleteCount = [deleted count];
+    if (deleteCount > 0) {
+        GLuint deleteIds[deleteCount];
+        GLsizei i = 0;
 
-    for (NSNumber *number in _deleteTextureIds)
-        deleteIds[i++] = [number unsignedIntValue];
-
-    if (i > 0)
+        for (NSNumber *number in deleted)
+            deleteIds[i++] = [number unsignedIntValue];
         glDeleteTextures(i, deleteIds);
-
-    [_deleteTextureIds removeAllObjects];
+    }
 
     [self prepareMetalLayersInLayerTree: layer];
 
     // A subwindow that cannot blend with its parent supplies what is beneath it.
-    // One that can (no backdrop) is cleared to transparent, so the window shows
-    // through where the layers leave it uncovered or partly transparent.
+    // The frame starts transparent also with a backdrop: that of a window that is
+    // not opaque has transparent parts, and what is behind the window shows there.
     CGImageRef backdrop = [_subwindow createBackdropImage];
     [_renderer _setBackdropImage: backdrop];
-    if (backdrop == NULL)
-        [_renderer _setClearsToTransparent: YES];
+    [_renderer _setClearsToTransparent: YES];
     CGImageRelease(backdrop);
 
     [_renderer render];
 }
 
 - (void) render {
-    [self updateDrawable];
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        [self _renderFrame];
+        [pool drain];
+    } @finally {
+        CAFrameEnd(frame);
+    }
+}
+
+- (void) _renderFrame {
+    if (![self _beginPassThatDraws: NO])
+        return;
+    @try {
+        [self updateDrawable];
+    } @finally {
+        [self _endPass];
+    }
     // Without a window surface, attaching would leave the context without a
     // drawable and the tree would be drawn into nothing.
-    if (_layer == nil || _cglWindow == NULL)
+    if (_layer == nil)
         return;
+    if (_cglWindow == NULL) {
+#ifndef __ppc__
+        finishMetalPresents(_layer, NO, YES);
+#endif
+        return;
+    }
     [self renderLayer: _layer];
 }
 
-static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
-    if (layer == nil)
-        return NO;
-    if ([layer _hasActiveAnimations])
-        return YES;
+BOOL CALayerWantsEveryFrame(CALayer *layer) {
     // A Metal layer's frames arrive as presents from the app rather than as
     // layer-tree mutations, so the tree stays animation-free between them and the
     // animation check alone stops the timer after every present, costing a fresh
@@ -467,8 +693,16 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 #endif /* __ppc__ */
     // An asynchronous OpenGL layer is asked for a new frame every tick; a
     // synchronous one only draws after -setNeedsDisplay, which starts the timer.
-    if ([layer isKindOfClass: [CAOpenGLLayer class]] &&
-        [(CAOpenGLLayer *) layer isAsynchronous])
+    return [layer isKindOfClass: [CAOpenGLLayer class]] &&
+           [(CAOpenGLLayer *) layer isAsynchronous];
+}
+
+static const CFTimeInterval kFrameInterval = 1.0 / 60.0;
+
+static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
+    if (layer == nil)
+        return NO;
+    if ([layer _hasActiveAnimations] || CALayerWantsEveryFrame(layer))
         return YES;
     CALayer *mask = [layer mask];
     if (mask != nil && mask != layer && layerTreeNeedsAnotherFrame(mask))
@@ -479,16 +713,39 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     return NO;
 }
 
+// -[CAMetalLayer nextDrawable] on the main thread runs this to get a drawable back, in the
+// middle of whatever the caller is doing (often its own -displayLayer: or a frame of a
+// renderer that is not reentrant). On macOS the call only waits: it never lays out or
+// displays layers, so no delegate is called back from inside it. The pass therefore only
+// composites the tree as it is; the layers that need display are displayed by the next
+// regular pass.
 - (BOOL) renderPendingPresents {
-    if (_renderInProgress || ![NSThread isMainThread])
+    if ([self _isInPass] || _hidden || ![NSThread isMainThread])
         return NO;
 
-    [self render];
+    [_renderer _setCompositesOnly: YES];
+    @try {
+        [self render];
+    } @finally {
+        [_renderer _setCompositesOnly: NO];
+    }
     [self flush];
     return YES;
 }
 
+// The walks over the tree here read it like a frame does.
 - (void) timer: (NSTimer *) timer {
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        [self _timerFired];
+        [pool drain];
+    } @finally {
+        CAFrameEnd(frame);
+    }
+}
+
+- (void) _timerFired {
     // Nothing is drawn or presented for a hidden context; showing it again
     // starts the timer.
     if (_hidden) {
@@ -496,15 +753,35 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         [_timer invalidate];
         [_timer release];
         _timer = nil;
+#ifndef __ppc__
+        finishMetalPresents(_layer, NO, YES);
+#endif
         return;
     }
+    if (_drawnMaskOnly && !_renderRequested && CACurrentMediaTime() < _nextStep) {
+        if ([self _finishDrawnMask] ||
+            (_drawnMaskMissed && ([self _isInPass] || CACurrentMediaTime() < MAX(_drawnMaskPause, _drawnMaskRedraw))))
+            return;
+        if (!_drawnMaskMissed) {
+            _drawnMaskOnly = NO;
+            [self _waitForNextStep];
+            return;
+        }
+    }
+    _drawnMaskOnly = NO;
     // Consume requests for this frame before callbacks can request another.
     _renderRequested = NO;
+    _timerWaits = NO;
     [_renderer beginFrameAtTime: CACurrentMediaTime() timeStamp: NULL];
 
-    [self render];
-
-    [_renderer endFrame];
+    CFTimeInterval next = 0;
+    @try {
+        [self render];
+        if (!_renderRequested)
+            next = [_renderer _nextStepTime];
+    } @finally {
+        [_renderer endFrame];
+    }
 
     // Animation frames aren't part of a view display pass, so present them here.
     [self flush];
@@ -513,11 +790,31 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
     // just drawn shows the final values: stop until an animation is added again,
     // or until a Metal layer has another present waiting to be composited,
     // or unless callbacks requested a subsequent frame while rendering or presenting this one.
-    if (!_renderRequested && !layerTreeNeedsAnotherFrame(_layer)) {
-        [_timer invalidate];
-        [_timer release];
-        _timer = nil;
+    if (_renderRequested)
+        return;
+    _nextStep = INFINITY;
+    if (layerTreeNeedsAnotherFrame(_layer)) {
+        if (!isfinite(next) || next - CACurrentMediaTime() <= kFrameInterval)
+            return;
+        _nextStep = next;
     }
+    if ([self _drawnMaskIsDue])
+        _drawnMaskOnly = YES;
+    else
+        [self _waitForNextStep];
+}
+
+// An animation that jumps from value to value (a blinking cursor) shows nothing new before its next
+// jump. The timer waits for it unless something else asks for a frame, and ends if there is none.
+- (void) _waitForNextStep {
+    if (isfinite(_nextStep)) {
+        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: _nextStep - CACurrentMediaTime() + 0.001]];
+        _timerWaits = YES;
+        return;
+    }
+    [_timer invalidate];
+    [_timer release];
+    _timer = nil;
 }
 
 - (void) startTimerIfNeeded {
@@ -532,8 +829,25 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
         return;
     }
     _renderRequested = YES;
+    [self _startTimer];
+}
+
+- (void) _startTimerForDrawnMask {
+    if ((_timer != nil && !_timerWaits) || ![self _drawnMaskIsDue])
+        return;
+    if (_timer == nil)
+        _nextStep = INFINITY;
+    _drawnMaskOnly = YES;
+    [self _startTimer];
+}
+
+- (void) _startTimer {
+    if (_timerWaits) {
+        _timerWaits = NO;
+        [_timer setFireDate: [NSDate dateWithTimeIntervalSinceNow: kFrameInterval]];
+    }
     if (_timer == nil) {
-        _timer = [[NSTimer timerWithTimeInterval: 1.0 / 60.0
+        _timer = [[NSTimer timerWithTimeInterval: kFrameInterval
                                           target: self
                                         selector: @selector(timer:)
                                         userInfo: nil
@@ -550,8 +864,12 @@ static BOOL layerTreeNeedsAnotherFrame(CALayer *layer) {
 }
 
 - (void) deleteTextureId: (NSNumber *) textureId {
-    if (textureId != nil)
+    if (textureId == nil)
+        return;
+    // also called by a thread that takes a layer out of the tree
+    @synchronized(_deleteTextureIds) {
         [_deleteTextureIds addObject: textureId];
+    }
 }
 
 // The swap interval the Metal layers in a tree ask for: 1 if any of them has
@@ -570,39 +888,74 @@ static GLint metalLayerSwapInterval(CALayer *layer) {
     return interval;
 }
 
-- (void) flush {
-    if (_cglWindow == NULL)
-        return;
-
-    // See -renderLayer:.
-    if ([_subwindow requiresMainThreadPresentation] && ![NSThread isMainThread])
-        return;
-
+- (BOOL) _swapBuffers {
     // The swap applies to the current context's surface. Code run during the
     // frame, such as a Metal layer's present, may have made another context
     // current, so make this one current on its window first.
     CGLContextObj previous = CGLGetCurrentContext();
     if (CGLContextMakeCurrentAndAttachToWindow(_glContext, _cglWindow) != kCGLNoError)
+        return NO;
+
+    @try {
+        // A Metal layer's frames are synchronized with the display refresh unless
+        // its displaySyncEnabled is NO, and they reach the screen through this
+        // swap. Other trees keep the context's own setting.
+        GLint interval = metalLayerSwapInterval(_layer);
+        if (interval >= 0 && interval != _swapInterval &&
+            CGLSetParameter(_glContext, kCGLCPSwapInterval, &interval) == kCGLNoError)
+            _swapInterval = interval;
+
+        // The swap and whatever the backend does to present it happen together on
+        // the thread the backend requires. First pace it to the refresh rate of the
+        // output the window is on; 0 means unknown.
+        CGLSetDrawableRefreshRate(_glContext,
+            [_subwindow respondsToSelector: @selector(refreshMillihertz)]
+            ? [_subwindow refreshMillihertz] : 0);
+        if (CGLFlushDrawable(_glContext) != kCGLNoError)
+            return NO;
+        [_subwindow flush];
+        return YES;
+    } @finally {
+        if (previous != _glContext)
+            CGLSetCurrentContext(previous);
+    }
+}
+
+- (void) flush {
+    if (_cglWindow == NULL || _hidden) {
+#ifndef __ppc__
+        finishMetalPresents(_layer, NO, NO);
+#endif
+        return;
+    }
+
+    // See -renderLayer:.
+    if ([_subwindow requiresMainThreadPresentation] && ![NSThread isMainThread])
         return;
 
-    // A Metal layer's frames are synchronized with the display refresh unless
-    // its displaySyncEnabled is NO, and they reach the screen through this
-    // swap. Other trees keep the context's own setting.
-    GLint interval = metalLayerSwapInterval(_layer);
-    if (interval >= 0 && interval != _swapInterval &&
-        CGLSetParameter(_glContext, kCGLCPSwapInterval, &interval) == kCGLNoError)
-        _swapInterval = interval;
-
-    // The swap and whatever the backend does to present it happen together on
-    // the thread the backend requires. First pace it to the refresh rate of the
-    // output the window is on; 0 means unknown.
-    CGLSetDrawableRefreshRate(_glContext,
-        [_subwindow respondsToSelector: @selector(refreshMillihertz)]
-        ? [_subwindow refreshMillihertz] : 0);
-    if (CGLFlushDrawable(_glContext) == kCGLNoError)
-        [_subwindow flush];
-    if (previous != _glContext)
-        CGLSetCurrentContext(previous);
+    if (![self _beginPassThatDraws: NO])
+        return;
+    BOOL displayed = NO;
+    @try {
+        // Another thread's swap may have shown this thread's frame too. The back buffer is undefined after a swap.
+        if (!_drawnSinceSwap)
+            return;
+        _drawnSinceSwap = NO;
+        displayed = [self _swapBuffers];
+    } @finally {
+        [self _endPass];
+    }
+    if ([NSThread isMainThread])
+        [self _startTimerForDrawnMask];
+    else if (displayed && [_subwindow wantsDrawnMask])
+        [self performSelectorOnMainThread: @selector(_drawnByOtherThread)
+                               withObject: nil
+                            waitUntilDone: NO
+                                    modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSRunLoopCommonModes,
+                                             @"NSModalPanelRunLoopMode", nil]];
+#ifndef __ppc__
+    finishMetalPresents(_layer, displayed, NO);
+#endif
 }
 
 @end

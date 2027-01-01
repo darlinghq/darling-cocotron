@@ -1,5 +1,6 @@
 #import <CoreText/CTTextTab.h>
 #include <CoreFoundation/CFRuntime.h>
+#include <stdint.h>
 #include <pthread.h>
 #include <math.h>
 
@@ -15,8 +16,24 @@ static void finalizeTab(CFTypeRef value) {
     if (tab->options != NULL) CFRelease(tab->options);
 }
 
+static CFHashCode hashNumber(double value) {
+    union { double number; uint64_t bits; } raw = { value == 0 ? 0 : value }; // 0 and -0 are equal
+    return (CFHashCode)(raw.bits ^ (raw.bits >> 32));
+}
+
+static Boolean equalTabs(CFTypeRef one, CFTypeRef other) {
+    CTTextTabRef a = one, b = other;
+    return a->alignment == b->alignment && a->location == b->location &&
+           (a->options == b->options || (a->options != NULL && b->options != NULL && CFEqual(a->options, b->options)));
+}
+
+static CFHashCode hashTab(CFTypeRef value) {
+    CTTextTabRef tab = value;
+    return hashNumber(tab->location) * 31 + tab->alignment;
+}
+
 static const CFRuntimeClass tabClass = {
-    0, "CTTextTab", NULL, NULL, finalizeTab, NULL, NULL, NULL, NULL,
+    0, "CTTextTab", NULL, NULL, finalizeTab, equalTabs, hashTab, NULL, NULL,
 };
 static CFTypeID tabType;
 static pthread_once_t registerTabOnce = PTHREAD_ONCE_INIT;

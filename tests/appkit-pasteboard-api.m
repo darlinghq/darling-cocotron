@@ -88,6 +88,9 @@ static void testConstants(void) {
     CHECK([NSGeneralPboard isEqual: @"Apple CFPasteboard general"], "general name");
     CHECK([NSPasteboardNameGeneral isEqual: NSGeneralPboard], "general names agree");
     CHECK([NSFindPboard isEqual: @"Apple CFPasteboard find"], "find name");
+    CHECK([NSFindPanelSearchOptionsPboardType isEqual: @"NSFindPanel search options pasteboard type"], "find options type");
+    CHECK([NSFindPanelCaseInsensitiveSearch isEqual: @"NSFindPanelCaseInsensitiveSearch"], "find option case");
+    CHECK([NSFindPanelSubstringMatch isEqual: @"NSFindPanelSubstringMatch"], "find option substring");
     CHECK([NSFontPboard isEqual: @"Apple CFPasteboard font"], "font name");
     CHECK([NSRulerPboard isEqual: @"Apple CFPasteboard ruler"], "ruler name");
     CHECK([NSDragPboard isEqual: @"Apple CFPasteboard drag"], "drag name");

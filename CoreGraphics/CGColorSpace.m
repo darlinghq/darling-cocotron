@@ -51,12 +51,24 @@ const CFStringRef kCGColorSpaceGenericLab = CFSTR("kCGColorSpaceGenericLab");
 const CFStringRef kCGColorSpaceACESCGLinear =
         CFSTR("kCGColorSpaceACESCGLinear");
 const CFStringRef kCGColorSpaceITUR_709 = CFSTR("kCGColorSpaceITUR_709");
+const CFStringRef kCGColorSpaceCoreMedia709 = CFSTR("kCGColorSpaceCoreMedia709");
 const CFStringRef kCGColorSpaceITUR_709_PQ = CFSTR("kCGColorSpaceITUR_709_PQ");
+const CFStringRef kCGColorSpaceITUR_709_HLG = CFSTR("kCGColorSpaceITUR_709_HLG");
 const CFStringRef kCGColorSpaceITUR_2020 = CFSTR("kCGColorSpaceITUR_2020");
 const CFStringRef kCGColorSpaceITUR_2020_sRGBGamma =
         CFSTR("kCGColorSpaceITUR_2020_sRGBGamma");
 const CFStringRef kCGColorSpaceITUR_2100_PQ = CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceITUR_2100_HLG = CFSTR("kCGColorSpaceITUR_2100_HLG");
+// Deprecated names, with the values of macOS 26.7.3: those of the spaces that
+// replaced them. Test: tests/coregraphics-colorspace-alias-names.c
+const CFStringRef kCGColorSpaceDisplayP3_PQ_EOTF =
+        CFSTR("kCGColorSpaceDisplayP3_PQ");
+const CFStringRef kCGColorSpaceITUR_2020_HLG =
+        CFSTR("kCGColorSpaceITUR_2100_HLG");
+const CFStringRef kCGColorSpaceITUR_2020_PQ =
+        CFSTR("kCGColorSpaceITUR_2100_PQ");
+const CFStringRef kCGColorSpaceITUR_2020_PQ_EOTF =
+        CFSTR("kCGColorSpaceITUR_2100_PQ");
 const CFStringRef kCGColorSpaceROMMRGB = CFSTR("kCGColorSpaceROMMRGB");
 const CFStringRef kCGColorSpaceDCIP3 = CFSTR("kCGColorSpaceDCIP3");
 const CFStringRef kCGColorSpaceExtendedSRGB =
@@ -323,6 +335,10 @@ static const CGColorSpaceRangeForms rangeForms[] = {
     {&kCGColorSpaceExtendedITUR_2020, &kCGColorSpaceITUR_2020, &kCGColorSpaceExtendedITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020},
     {&kCGColorSpaceLinearITUR_2020, &kCGColorSpaceLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020},
     {&kCGColorSpaceExtendedLinearITUR_2020, &kCGColorSpaceLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020, &kCGColorSpaceExtendedLinearITUR_2020},
+    {&kCGColorSpaceGenericGrayGamma2_2, &kCGColorSpaceGenericGrayGamma2_2, &kCGColorSpaceExtendedGray, &kCGColorSpaceExtendedLinearGray},
+    {&kCGColorSpaceExtendedGray, &kCGColorSpaceGenericGrayGamma2_2, &kCGColorSpaceExtendedGray, &kCGColorSpaceExtendedLinearGray},
+    {&kCGColorSpaceLinearGray, &kCGColorSpaceLinearGray, &kCGColorSpaceExtendedLinearGray, &kCGColorSpaceExtendedLinearGray},
+    {&kCGColorSpaceExtendedLinearGray, &kCGColorSpaceLinearGray, &kCGColorSpaceExtendedLinearGray, &kCGColorSpaceExtendedLinearGray},
 };
 
 static const CGColorSpaceRangeForms *rangeFormsForSpace(CGColorSpaceRef space) {
@@ -370,7 +386,8 @@ bool CGColorSpaceUsesITUR_2100TF(CGColorSpaceRef space) {
            CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
            CFEqual(name, kCGColorSpaceDisplayP3_PQ) ||
            CFEqual(name, kCGColorSpaceDisplayP3_HLG) ||
-           CFEqual(name, kCGColorSpaceITUR_709_PQ);
+           CFEqual(name, kCGColorSpaceITUR_709_PQ) ||
+           CFEqual(name, kCGColorSpaceITUR_709_HLG);
 }
 
 bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
@@ -378,7 +395,17 @@ bool CGColorSpaceIsHLGBased(CGColorSpaceRef space) {
     if (name == NULL)
         return false;
     return CFEqual(name, kCGColorSpaceITUR_2100_HLG) ||
-           CFEqual(name, kCGColorSpaceDisplayP3_HLG);
+           CFEqual(name, kCGColorSpaceDisplayP3_HLG) ||
+           CFEqual(name, kCGColorSpaceITUR_709_HLG);
+}
+
+bool CGColorSpaceIsPQBased(CGColorSpaceRef space) {
+    CFStringRef name = space != NULL ? CGColorSpaceGetName(space) : NULL;
+    if (name == NULL)
+        return false;
+    return CFEqual(name, kCGColorSpaceITUR_2100_PQ) ||
+           CFEqual(name, kCGColorSpaceDisplayP3_PQ) ||
+           CFEqual(name, kCGColorSpaceITUR_709_PQ);
 }
 
 // Documented: true if the gamut is greater than 85% of the NTSC gamut. NULL, device, indexed and pattern spaces
@@ -396,8 +423,8 @@ bool CGColorSpaceIsWideGamutRGB(CGColorSpaceRef space) {
     }
 
     // The PQ, HLG and sRGB-gamma names have no ICC data here. BT.2100 takes its primaries, which alone give the gamut,
-    // from BT.2020, and the Display P3 names have those of Display P3; they are measured as these. ITUR_709_PQ has the
-    // narrow BT.709 primaries, so the false that a space without ICC data gives is right for it.
+    // from BT.2020, and the Display P3 names have those of Display P3; they are measured as these. ITUR_709_PQ and _HLG
+    // have the narrow BT.709 primaries, so the false that a space without ICC data gives is right for them.
     CFStringRef name = CGColorSpaceGetName(space);
     CFStringRef samePrimaries = NULL;
     if (name != NULL) {
@@ -514,6 +541,24 @@ bool CGColorSpaceEqualToColorSpace(CGColorSpaceRef space1, CGColorSpaceRef space
     return equal;
 }
 
+// QUIRK: spaces that differ only in range (standard or extended) are equal; the primaries and the transfer function
+// still count. Two NULL spaces are equal, a NULL space and another one are not. Not documented. Evidence: black-box
+// observation on macOS 15.8.4, arm64 and x86_64 (tier 2).
+// Test: tests/coregraphics-colorspace-equal-ignoring-range.c
+bool CGColorSpaceEqualToColorSpaceIgnoringRange(CGColorSpaceRef space1, CGColorSpaceRef space2) {
+    if (space1 == space2)
+        return true;
+    if (space1 == NULL || space2 == NULL)
+        return false;
+
+    CGColorSpaceRef standard1 = CGColorSpaceCreateCopyWithStandardRange(space1);
+    CGColorSpaceRef standard2 = CGColorSpaceCreateCopyWithStandardRange(space2);
+    bool equal = CGColorSpaceEqualToColorSpace(standard1, standard2);
+    CGColorSpaceRelease(standard1);
+    CGColorSpaceRelease(standard2);
+    return equal;
+}
+
 CFStringRef CGColorSpaceCopyICCProfileDescription(CGColorSpaceRef space) {
     if (space == NULL)
         return NULL;
@@ -525,3 +570,20 @@ CFStringRef CGColorSpaceCopyICCProfileDescription(CGColorSpaceRef space) {
     return description;
 }
 
+
+// Not public. GUESS: whether an ICC profile can describe colours of the space, which the gray, RGB, CMYK, Lab and XYZ
+// models allow and indexed and pattern spaces do not.
+bool CGColorSpaceIsICCCompatible(CGColorSpaceRef space) {
+    if (space == NULL)
+        return false;
+    switch (CGColorSpaceGetModel(space)) {
+    case kCGColorSpaceModelMonochrome:
+    case kCGColorSpaceModelRGB:
+    case kCGColorSpaceModelCMYK:
+    case kCGColorSpaceModelLab:
+    case kCGColorSpaceModelXYZ:
+        return true;
+    default:
+        return false;
+    }
+}

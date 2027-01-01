@@ -18,9 +18,11 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2PDFDocument.h>
+#import <Onyx2D/O2PDFSecurity.h>
 
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFDictionary.h>
+#import <Onyx2D/O2PDFFont.h>
 #import <Onyx2D/O2PDFPage.h>
 #import <Onyx2D/O2PDFScanner.h>
 #import <Onyx2D/O2PDFString.h>
@@ -31,17 +33,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation O2PDFDocument
 
 - initWithData: (NSData *) data {
-    if (!O2PDFScanVersion([data bytes], [data length], &_version)) {
+    O2PDFString *version = nil;
+    if (!O2PDFScanVersion([data bytes], [data length], &version)) {
         [self dealloc];
         return nil;
     }
-    [_version retain];
+    _version = [version retain];
 
     if (!O2PDFParse_xref(data, &_xref)) {
         [self dealloc];
         return nil;
     }
     [_xref retain];
+    [self setUpSecurity];
 
     return self;
 }
@@ -55,8 +59,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    [_version release];
     [_xref release];
+    [_security release];
+    if (_fonts != NULL)
+        NSFreeMapTable(_fonts);
     [super dealloc];
+}
+
+- (O2PDFFont *) fontForDictionary: (O2PDFDictionary *) dictionary {
+    if (_fonts == NULL)
+        _fonts = NSCreateMapTable(NSObjectMapKeyCallBacks,
+                                  NSObjectMapValueCallBacks, 0);
+
+    O2PDFFont *font = NSMapGet(_fonts, dictionary);
+
+    if (font == nil &&
+        (font = [O2PDFFont createWithPDFDictionary: dictionary]) != nil) {
+        NSMapInsert(_fonts, dictionary, font);
+        [font release];
+    }
+    return font;
+}
+
+- (O2PDFString *) version {
+    return _version;
 }
 
 - (O2PDFxref *) xref {
@@ -94,6 +121,60 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return result;
 }
 
+// A file encrypted with an empty user password opens unlocked (ISO 32000-1 7.6.3.1).
+- (void) setUpSecurity {
+    O2PDFObject *encryption = nil;
+
+    // A trailer whose Encrypt is not a dictionary leaves nothing to decrypt.
+    _encrypted = [self encryptDictionary] != nil;
+    _unlocked = !_encrypted;
+    if (!_encrypted) {
+        _ownerUnlocked = ![[self trailer] getObjectForKey: "Encrypt" value: &encryption] ||
+                         [encryption objectType] == kO2PDFObjectTypeNull;
+        return;
+    }
+
+    O2PDFArray *identifiers;
+    O2PDFString *identifier = nil;
+
+    if ([[self trailer] getArrayForKey: "ID" value: &identifiers])
+        [identifiers getStringAtIndex: 0 value: &identifier];
+    _security = [[O2PDFSecurity alloc]
+            initWithDictionary: [self encryptDictionary]
+                    identifier: identifier ? [NSData dataWithBytes: [identifier bytes] length: [identifier length]]
+                                           : [NSData data]];
+    [self unlockWithPassword: ""];
+}
+
+- (BOOL) isUnlocked {
+    return _unlocked;
+}
+
+- (BOOL) unlockWithPassword: (const char *) password {
+    BOOL isOwner = NO;
+
+    if (!_encrypted)
+        return YES;
+    _unlocked = password != NULL && [_security authenticatePassword: password isOwner: &isOwner];
+    _ownerUnlocked = _unlocked && isOwner;
+    // The file key is the same for every password, so objects are decrypted once.
+    if (_unlocked && !_keyInstalled) {
+        _keyInstalled = YES;
+        [_xref setSecurity: _security
+            skippingObject: [[self trailer] objectNumberOfReferenceForKey: "Encrypt"]];
+    }
+    return _unlocked;
+}
+
+// The permissions are those of ISO 32000-1 table 22; the owner password gives all of them.
+- (BOOL) allowsCopying {
+    return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 4)) != 0);
+}
+
+- (BOOL) allowsPrinting {
+    return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 2)) != 0);
+}
+
 - (O2PDFDictionary *) pagesRoot {
     O2PDFDictionary *result;
 
@@ -109,12 +190,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (![[self pagesRoot] getIntegerForKey: "Count" value: &result])
         return 0;
 
-    return result;
+    return result < 0 ? 0 : result > INT_MAX ? INT_MAX : (int) result;
 }
+
+// A file may lead back to a Kids array or share one, so the walk notes how far it is with each. A shared
+// one is searched again only when its count says that the page is in it, and only once.
+enum { kKidsActive = 1, kKidsSearched, kKidsSearchedTwice };
+
+// Pages nest a few levels in practice. This only keeps the recursion inside a small stack.
+#define kMaximumPageTreeDepth 1000
 
 - (O2PDFPage *) pageAtNumber: (int) pageNumber
                        pages: (O2PDFDictionary *) pages
                  pagesOffset: (int) pagesOffset
+                     visited: (CFMutableDictionaryRef) visited
+                       depth: (int) depth
 {
     O2PDFArray *kids;
     O2PDFInteger i, kidsCount, pageCount;
@@ -124,6 +214,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     if (![pages getIntegerForKey: "Count" value: &pageCount])
         return nil;
+
+    if (depth > kMaximumPageTreeDepth)
+        return nil;
+    CFDictionarySetValue(visited, kids, (void *) kKidsActive);
 
     kidsCount = [kids count];
     for (i = 0; i < kidsCount; i++) {
@@ -144,19 +238,43 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
             pagesOffset++;
         } else if (strcmp(type, "Pages") == 0) {
+            O2PDFArray *checkKids = nil;
+            O2PDFInteger checkCount = 0;
+            uintptr_t state = 0;
+            BOOL counted = [check getIntegerForKey: "Count" value: &checkCount];
+
+            if ([check getArrayForKey: "Kids" value: &checkKids])
+                state = (uintptr_t) CFDictionaryGetValue(visited, checkKids);
+            if (state == kKidsActive)
+                continue;
+            if (state != 0 && checkCount <= pageNumber - pagesOffset) {
+                if (checkCount > 0)
+                    pagesOffset += (int) checkCount;
+                continue;
+            }
+            if (state == kKidsSearchedTwice)
+                return nil;
+
             O2PDFPage *checkPage = [self pageAtNumber: pageNumber
                                                 pages: check
-                                          pagesOffset: pagesOffset];
+                                          pagesOffset: pagesOffset
+                                              visited: visited
+                                                depth: depth + 1];
 
             if (checkPage != nil)
                 return checkPage;
             else {
-                O2PDFInteger checkCount;
-
-                if (![check getIntegerForKey: "Count" value: &checkCount])
+                if (checkKids != nil)
+                    CFDictionarySetValue(visited, checkKids,
+                                         (void *) (uintptr_t) (state ? kKidsSearchedTwice : kKidsSearched));
+                if (!counted)
                     return nil;
 
-                pagesOffset += checkCount;
+                // The page was within this node's count and not found, or the count is nonsense.
+                if (checkCount > pageNumber - pagesOffset)
+                    return nil;
+                if (checkCount > 0)
+                    pagesOffset += (int) checkCount;
             }
         } else
             return nil;
@@ -165,10 +283,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (O2PDFPage *) pageAtNumber: (int) pageNumber {
+    if (!_unlocked)
+        return nil;
+
     O2PDFDictionary *pages = [self pagesRoot];
+    CFMutableDictionaryRef visited = CFDictionaryCreateMutable(NULL, 0, NULL, NULL);
     O2PDFPage *page = [self pageAtNumber: pageNumber - 1
                                    pages: pages
-                             pagesOffset: 0];
+                             pagesOffset: 0
+                                 visited: visited
+                                   depth: 0];
+    CFRelease(visited);
 
     return page;
 }

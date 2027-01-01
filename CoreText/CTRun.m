@@ -38,7 +38,9 @@ CFDictionaryRef CTRunGetAttributes(CTRunRef run)
 
 CTRunStatus CTRunGetStatus(CTRunRef run)
 {
-    return kCTRunStatusNoStatus;
+    if (run == NULL)
+        return kCTRunStatusNoStatus;
+    return (CTRunStatus) KTCoreTextDictionaryGetIndex(KTCoreTextObjectDictionary(run), KTRunStatusKey);
 }
 
 const CGGlyph *CTRunGetGlyphsPtr(CTRunRef run)

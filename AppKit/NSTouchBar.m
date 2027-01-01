@@ -20,6 +20,7 @@
 #import <AppKit/NSTouchBar.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSPrivateConstants.h>
+#import "NSStubForwarding-Private.h"
 
 // i'm assuming this inherits from NSView (TODO: check this assumption)
 @interface NSTouchBarView : NSView
@@ -46,6 +47,54 @@
 
 @synthesize delegate = _delegate;
 @synthesize defaultItemIdentifiers = _defaultItemIdentifiers;
+@synthesize customizationIdentifier = _customizationIdentifier;
+@synthesize customizationAllowedItemIdentifiers = _customizationAllowedItemIdentifiers;
+@synthesize customizationRequiredItemIdentifiers = _customizationRequiredItemIdentifiers;
+
+// QUIRK: a new bar has empty allowed and required lists. Setting nil leaves the allowed list empty but the required one
+// nil. The keys below are the ones an archived bar uses. Tier 2 (black-box), macOS 26,
+// tests/appkit-touchbar-customization.m
+- (instancetype) init {
+    if ((self = [super init]) != nil) {
+        _customizationAllowedItemIdentifiers = [[NSArray alloc] init];
+        _customizationRequiredItemIdentifiers = [[NSArray alloc] init];
+    }
+    return self;
+}
+
+- (void) setCustomizationAllowedItemIdentifiers: (NSArray *) identifiers {
+    NSArray *copy = identifiers != nil ? [identifiers copy] : [[NSArray alloc] init];
+    [_customizationAllowedItemIdentifiers release];
+    _customizationAllowedItemIdentifiers = copy;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [self init]) != nil) {
+        // GUESS: a key the archive lacks leaves the value of a new bar.
+        // Known difference: only these four keys are read and written. Items in the
+        // archive, such as template items, are left out.
+        if ([coder containsValueForKey: @"NSTouchBarCustomizationIdentifier"])
+            [self setCustomizationIdentifier: [coder decodeObjectForKey: @"NSTouchBarCustomizationIdentifier"]];
+        if ([coder containsValueForKey: @"NSTouchBarCustomizationAllowedItemIdentifiers"])
+            [self setCustomizationAllowedItemIdentifiers:
+                    [coder decodeObjectForKey: @"NSTouchBarCustomizationAllowedItemIdentifiers"]];
+        if ([coder containsValueForKey: @"NSTouchBarCustomizationRequiredItemIdentifiers"])
+            [self setCustomizationRequiredItemIdentifiers:
+                    [coder decodeObjectForKey: @"NSTouchBarCustomizationRequiredItemIdentifiers"]];
+        if ([coder containsValueForKey: @"NSTouchBarDefaultItemIdentifiers"])
+            [self setDefaultItemIdentifiers: [coder decodeObjectForKey: @"NSTouchBarDefaultItemIdentifiers"]];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: _customizationIdentifier forKey: @"NSTouchBarCustomizationIdentifier"];
+    [coder encodeObject: _customizationAllowedItemIdentifiers
+                 forKey: @"NSTouchBarCustomizationAllowedItemIdentifiers"];
+    [coder encodeObject: _customizationRequiredItemIdentifiers
+                 forKey: @"NSTouchBarCustomizationRequiredItemIdentifiers"];
+    [coder encodeObject: _defaultItemIdentifiers forKey: @"NSTouchBarDefaultItemIdentifiers"];
+}
 
 + (void) presentSystemModalTouchBar: (NSTouchBar *) touchBar
            systemTrayItemIdentifier: (NSTouchBarItemIdentifier) identifier
@@ -95,17 +144,12 @@
     (void) touchBar;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 - (void) dealloc {
+    [_customizationIdentifier release];
+    [_customizationAllowedItemIdentifiers release];
+    [_customizationRequiredItemIdentifiers release];
     [_defaultItemIdentifiers release];
     [_items release];
     [super dealloc];
@@ -135,29 +179,13 @@
 
 @implementation NSTouchBarView
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
 
 @implementation NSTouchBarItemContainerView
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
 

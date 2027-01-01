@@ -1,7 +1,9 @@
+// CFLAGS: -framework CoreText -framework CoreFoundation
 /* CTFontCollectionCreateMatchingFontDescriptorsWithOptions, as CTFontCollection.h describes it: with NULL options it
  * returns the results of CTFontCollectionCreateMatchingFontDescriptors, using the options the collection was created
  * with; no match gives NULL. The options of the call apply to a collection created without any. Whether they replace or
- * add to creation options is not documented and is not checked here. A NULL collection gives NULL. */
+ * add to creation options is not documented and is not checked here. A NULL collection gives NULL.
+ * CTFontCollectionCreateMatchingFontDescriptorsForFamily is taken to handle its options the same way (GUESS). */
 #include <CoreText/CoreText.h>
 #include <dlfcn.h>
 #include <stdio.h>
@@ -58,12 +60,26 @@ int main(void) {
         CHECK(CFArrayGetCount(nullDeduplicated) < CFArrayGetCount(plain));
     }
 
+    CFArrayRef family = CTFontCollectionCreateMatchingFontDescriptorsForFamily(collection, CFSTR("Helvetica"), NULL);
+    CFArrayRef familyUnique = CTFontCollectionCreateMatchingFontDescriptorsForFamily(collection, CFSTR("Helvetica"),
+                                                                                     removeDuplicates);
+    CFArrayRef familyDeduplicated = CTFontCollectionCreateMatchingFontDescriptorsForFamily(deduplicating,
+                                                                                           CFSTR("Helvetica"), NULL);
+    CHECK(family != NULL && familyUnique != NULL && familyDeduplicated != NULL);
+    if (family != NULL && familyUnique != NULL && familyDeduplicated != NULL) {
+        CHECK(CFArrayGetCount(familyUnique) < CFArrayGetCount(family));
+        CHECK(CFArrayGetCount(familyDeduplicated) == CFArrayGetCount(familyUnique));
+    }
+
     CTFontCollectionRef empty = CTFontCollectionCreateWithFontDescriptors(NULL, NULL);
     CHECK(matching(empty, NULL) == NULL);
     CHECK(matching(empty, removeDuplicates) == NULL);
     CHECK(matching(NULL, NULL) == NULL);
     CHECK(matching(NULL, removeDuplicates) == NULL);
 
+    if (family) CFRelease(family);
+    if (familyUnique) CFRelease(familyUnique);
+    if (familyDeduplicated) CFRelease(familyDeduplicated);
     if (plain) CFRelease(plain);
     if (withNull) CFRelease(withNull);
     if (unique) CFRelease(unique);

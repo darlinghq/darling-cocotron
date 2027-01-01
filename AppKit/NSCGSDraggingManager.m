@@ -20,10 +20,12 @@
 
 #import "NSCGSDraggingManager.h"
 #import "NSCGSDropSession.h"
+#import "NSControl-Private.h"
 #import "NSPasteboardAliases.h"
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSScreen.h>
 #import <AppKit/NSWindow.h>
 #import <CoreGraphics/CGSDrag.h>
 #import <Foundation/NSDate.h>
@@ -232,6 +234,7 @@ static void pumpDragEvents(NSDate *until, void *context) {
     [dragSource release];
     if (session == nil)
         return;
+    _NSControlTrackingCancel();
 
     NSImage *heldImage = [image retain];
     id heldSource = [source retain];

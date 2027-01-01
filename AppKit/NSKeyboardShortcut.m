@@ -22,6 +22,7 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#include "darling-ustring.h"
 
 // Expected values were observed on macOS 26.7.3; test: tests/appkit-keyboard-shortcut.m.
 
@@ -102,37 +103,37 @@ static NSString *specialKeyName(unichar c)
     switch (c) {
     case '\t':
     case 0x19: // back tab
-        return @"⇥";
+        return DARLING_USTR("⇥");
     case '\r':
     case '\n':
-        return @"↩";
+        return DARLING_USTR("↩");
     case 0x03: // enter
-        return @"⌤";
+        return DARLING_USTR("⌤");
     case 0x1b:
-        return @"⎋";
+        return DARLING_USTR("⎋");
     case 0x08:
-        return @"⌫";
+        return DARLING_USTR("⌫");
     case 0x7f:
     case NSDeleteFunctionKey:
-        return @"⌦";
+        return DARLING_USTR("⌦");
     case ' ':
         return @"Space";
     case NSUpArrowFunctionKey:
-        return @"↑";
+        return DARLING_USTR("↑");
     case NSDownArrowFunctionKey:
-        return @"↓";
+        return DARLING_USTR("↓");
     case NSLeftArrowFunctionKey:
-        return @"←";
+        return DARLING_USTR("←");
     case NSRightArrowFunctionKey:
-        return @"→";
+        return DARLING_USTR("→");
     case NSHomeFunctionKey:
-        return @"↖";
+        return DARLING_USTR("↖");
     case NSEndFunctionKey:
-        return @"↘";
+        return DARLING_USTR("↘");
     case NSPageUpFunctionKey:
-        return @"⇞";
+        return DARLING_USTR("⇞");
     case NSPageDownFunctionKey:
-        return @"⇟";
+        return DARLING_USTR("⇟");
     case NSClearLineFunctionKey:
         return @"ClrLn";
     case NSHelpFunctionKey:
@@ -160,13 +161,13 @@ static NSString *specialKeyName(unichar c)
         || ![_keyEquivalent isEqualToString:[_keyEquivalent lowercaseString]];
     NSMutableString *result = [NSMutableString string];
     if (_modifierMask & NSEventModifierFlagControl)
-        [result appendString:@"⌃"];
+        [result appendString:DARLING_USTR("⌃")];
     if (_modifierMask & NSEventModifierFlagOption)
-        [result appendString:@"⌥"];
+        [result appendString:DARLING_USTR("⌥")];
     if (shift)
-        [result appendString:@"⇧"];
+        [result appendString:DARLING_USTR("⇧")];
     if (_modifierMask & NSEventModifierFlagCommand)
-        [result appendString:@"⌘"];
+        [result appendString:DARLING_USTR("⌘")];
     if (_modifierMask & NSEventModifierFlagFunction)
         [result appendString:[result length] != 0 ? @"-fn-" : @"fn-"];
     return result;

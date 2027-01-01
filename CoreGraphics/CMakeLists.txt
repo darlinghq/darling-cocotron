@@ -29,6 +29,7 @@ set_property(SOURCE
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
@@ -64,6 +65,7 @@ set_property(SOURCE
 	CGSubWindow.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSRegion.m
@@ -103,13 +105,14 @@ set(CoreGraphics_sources
 	CGContextDelegate.m
 	CGDataConsumer.m
 	CGDataProvider.m
+	CGDisplayList.m
 	CGDirectDisplay.m
 	CGDirectPalette.m
 	CGDisplayConfiguration.m
+	CGDisplayGamma.c
 	CGDisplayStream.m
 	src/CGEvent.c
 	src/CPS.c
-	src/stubs.c
 	CGFont.m
 	CGFunction.m
 	CGGeometry.m
@@ -142,12 +145,14 @@ set(CoreGraphics_sources
 	CGDisplayFade.m
 	CGS.m
 	CGSConnection.m
+	CGSSharedWindows.m
 	CGSWindow.m
 	CGSSurface.m
 	CGSKeyboardLayout.m
 	CGSKeySymToUnicode.m
 	CGSDisplaySPI.c
 	CGSSessionSPI.c
+	CGSession.c
 	CGUnimplemented.c
 	CGSRegion.m
 	CGSScreen.m
@@ -161,12 +166,13 @@ set(CoreGraphics_sources
 	DarlingFileURIList.m
 	CGSSpaceSPI.c
 	CGBitmapContextSPI.c
-	CGSUnimplemented.c
 	CGEvent.m
 	CGEventKeyboardCharacters.m
 	CGEventSource.m
 	CGEventTap.m
 	CGEventStream.m
+	CGEventPort.m
+	CGSecureEventInput.m
 	CGSVirtualHID.m
 	CGSTabletEvent.m
 	CGEventObjC.m
@@ -213,6 +219,8 @@ endif ()
 
 # NSBundle finds the backends through the framework's Resources link.
 InstallSymlink("Versions/Current/Resources" "${CMAKE_INSTALL_PREFIX}/libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Resources")
+install(FILES SecureEventInput.lock
+	DESTINATION libexec/darling/System/Library/Frameworks/CoreGraphics.framework/Versions/${FRAMEWORK_VERSION}/Resources)
 
 # Since macOS 14 the CoreGraphics Swift overlay is part of CoreGraphics.framework, so applications bind symbols such
 # as $sSo12CGContextRefa12CoreGraphicsE7addLine2toySo7CGPointV_tF to CoreGraphics. CoreGraphics therefore re-exports
@@ -280,10 +288,13 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSConnectionWayland.m
 	CGSWaylandKeyboard.m
 	CGSWaylandForeignToplevels.m
+	CGSWaylandFreeArea.m
 	CGSWaylandPointer.m
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m
 	CGSWaylandDrag.m
+	CGSWaylandInput.m
+	CGSWaylandPortal.m
 	CGSWaylandPortalShortcuts.m
 	CGSWaylandTouch.m
 	CGSWaylandInputMethod.m
@@ -303,6 +314,17 @@ if (DARLING_PPC)
 	set(cf_ppc_mirror_dir "${CMAKE_BINARY_DIR}/src/external/corefoundation/ppc-mirror")
 	set(fnd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/foundation/ppc-mirror/foundation")
 	set(o2_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/Onyx2D/ppc-mirror/onyx2d")
+	# Onyx2D's FreeType font header includes fontconfig's, which is found after the SDK's headers, as for CoreText
+	find_package(PkgConfig REQUIRED)
+	pkg_check_modules(PC_FONTCONFIG fontconfig)
+	set(fontconfig_ppc_include_options "")
+	foreach (dir IN LISTS PC_FONTCONFIG_INCLUDE_DIRS)
+		list(APPEND fontconfig_ppc_include_options -idirafter "${dir}")
+	endforeach ()
+	find_path(fontconfig_ppc_header_dir fontconfig/fontconfig.h)
+	if (fontconfig_ppc_header_dir)
+		list(APPEND fontconfig_ppc_include_options -idirafter "${fontconfig_ppc_header_dir}")
+	endif ()
 	set(coregraphics_ppc_sources "")
 	foreach (source IN LISTS CoreGraphics_sources)
 		# Display streams (Mac OS X 10.8) and IOSurface contexts (10.6) did not exist on PPC Macs. The OpenGL surface needs
@@ -314,7 +336,7 @@ if (DARLING_PPC)
 	# The X11 window-server backend. Its key composition (libxkbcommon) and the Wayland backend are left out.
 	set(x11_backend_ppc_sources "")
 	foreach (source IN ITEMS CGSConnectionX11.m CGSX11Keyboard.m CGSX11Pointer.m CGSX11Selection.m CGSX11Drag.m
-			CGSX11InputMethod.m CGSX11Touch.m CGSX11Tablet.m CGSWindowX11.m CGSSurfaceX11.m)
+			CGSX11InputMethod.m CGSX11Touch.m CGSX11Tablet.m CGSWindowX11.m CGSSurfaceX11.m CGSX11ScreenImage.m CGSX11EventInjector.m)
 		list(APPEND x11_backend_ppc_sources "${cg_ppc_mirror}/X11.backend/${source}")
 	endforeach ()
 	# The Wayland backend's: its own sources, the key composition and the client glue it shares with AppKit's backend
@@ -344,6 +366,7 @@ if (DARLING_PPC)
 		COMPILE_OPTIONS
 			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings -UHAVE_PIPEWIRE
 			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+			${fontconfig_ppc_include_options}
 		OUTPUT_NAME CoreGraphics
 		INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/CoreGraphics
 		COMPATIBILITY_VERSION 64.0.0
@@ -369,6 +392,7 @@ if (DARLING_PPC)
 		COMPILE_OPTIONS
 			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
 			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+			${fontconfig_ppc_include_options}
 		OUTPUT_NAME X11
 		INSTALL_NAME /System/Library/Frameworks/CoreGraphics.framework/Versions/A/Resources/Backends/X11.backend/Contents/MacOS/X11
 		LIBRARIES system CoreFoundation objc Foundation CoreGraphics X11 Xext Xi XRandR Xcursor fontconfig xkbfile

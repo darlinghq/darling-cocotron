@@ -18,6 +18,7 @@
 */
 
 #import <AppKit/NSStoryboard.h>
+#import <AppKit/NSWindowController.h>
 
 // Name-table key for the object a scene's external placeholders stand for. NSStoryboard's API
 // gives callers no way to pass external objects, so the only one a scene can ask for is its storyboard.
@@ -28,6 +29,10 @@ static NSString *const NSStoryboardSceneExternalObjectKey = @"NSStoryboardSceneE
 + (NSStoryboard *) _instantiatingStoryboard;
 - (NSString *) _pathForNibNamed: (NSString *) name;
 - (void) _instantiateAsMainStoryboard;
+@end
+
+@interface NSWindowController (NSStoryboard_private)
+- (void) _installStoryboardContentViewController;
 @end
 
 // File's Owner of a scene nib; compiled scenes connect its sceneController outlet to the scene's own controller.

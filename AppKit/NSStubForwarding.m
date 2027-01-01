@@ -35,7 +35,7 @@ void NSStubLogUnimplementedOnce(Class cls, SEL selector) {
             return;
         [stubLoggedClasses addObject: cls];
     }
-    NSLog(@"Stub called: %@ in %@ (further calls to this class are not stubLoggedClasses)",
+    NSLog(@"Stub called: %@ in %@ (further calls to this class are not logged)",
           NSStringFromSelector(selector), cls);
 }
 

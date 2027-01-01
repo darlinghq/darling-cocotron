@@ -4,6 +4,7 @@
 // functions from Onyx2D. Pixels and spans are allocated at their exact size, so that
 // AddressSanitizer sees any access outside them.
 
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>

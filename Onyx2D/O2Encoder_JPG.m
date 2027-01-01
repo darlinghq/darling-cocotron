@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Encoder_JPG.h>
 #import <Onyx2D/O2ImageDestination.h>
+#import <Onyx2D/O2ImageMetadata.h>
 
 #ifdef LIBJPEG_PRESENT
 #import <jpeglib.h>
@@ -16,16 +17,6 @@ void O2JPGEncoderDealloc(O2JPGEncoderRef self) {
     NSZoneFree(NULL, self);
 }
 
-static void pack_argb8u_as_rgb8u(O2argb8u *imageRow, size_t width,
-                                 uint8_t *rowbuffer)
-{
-    while (width--) {
-        O2argb8u pixel = *imageRow++;
-        *rowbuffer++ = pixel.r;
-        *rowbuffer++ = pixel.g;
-        *rowbuffer++ = pixel.b;
-    }
-}
 void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
                             CFDictionaryRef props)
 {
@@ -35,6 +26,18 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
     size_t width = O2ImageGetWidth(image);
     size_t height = O2ImageGetHeight(image);
 
+    if (width == 0 || height == 0 || width > JPEG_MAX_DIMENSION || height > JPEG_MAX_DIMENSION)
+        return;
+
+    O2ColorSpaceRef space = O2ImageGetColorSpace(image);
+    int channels = space != NULL && O2ColorSpaceGetModel(space) == kO2ColorSpaceModelMonochrome ? 1 : 3;
+    O2argb8u *span = calloc(width, sizeof(*span));
+    uint8_t *rowBuffer = malloc(width * channels);
+    if (span == NULL || rowBuffer == NULL) {
+        free(span);
+        free(rowBuffer);
+        return;
+    }
     uint8_t *outbuffer = NULL;
 
     struct jpeg_compress_struct cinfo = {0};
@@ -46,8 +49,8 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
 
     cinfo.image_width = width;
     cinfo.image_height = height;
-    cinfo.input_components = 3;
-    cinfo.in_color_space = JCS_RGB;
+    cinfo.input_components = channels;
+    cinfo.in_color_space = channels == 1 ? JCS_GRAYSCALE : JCS_RGB;
 
     jpeg_set_defaults(&cinfo);
 
@@ -60,6 +63,15 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
         cinfo.density_unit = 0;
         cinfo.X_density = dpiValue; /* Horizontal pixel density */
         cinfo.Y_density = dpiValue; /* Vertical pixel density */
+    }
+
+    double xResolution, yResolution;
+    uint16_t unit;
+    if (O2ImageMetadataResolution(properties, YES, &xResolution, &yResolution, &unit) &&
+        xResolution < 65535 && yResolution < 65535) {
+        cinfo.density_unit = 0;
+        cinfo.X_density = xResolution + 0.5;
+        cinfo.Y_density = yResolution + 0.5;
     }
 
     NSNumber *compression = [properties
@@ -83,21 +95,33 @@ void O2JPGEncoderWriteImage(O2JPGEncoderRef self, O2ImageRef image,
 
     jpeg_start_compress(&cinfo, TRUE);
 
-    O2argb8u imageRowBuffer[width];                  // a ARGB pixel row
-    uint8_t rgbdata[width * cinfo.input_components]; // a RGB pixel row
-    JSAMPROW row_pointer[1];                         // Array of a single row
-    row_pointer[0] = rgbdata;
-    while (cinfo.next_scanline < cinfo.image_height) {
-        // Read a single row in argb u8 format
-        O2argb8u *imageRow = image->_read_argb8u(image, 0, cinfo.next_scanline,
-                                                 imageRowBuffer, width);
-        if (imageRow == NULL) {
-            imageRow = imageRowBuffer;
-        }
-        pack_argb8u_as_rgb8u(imageRow, width, rgbdata);
-
-        jpeg_write_scanlines(&cinfo, row_pointer, 1);
+    // Exif goes in an APP1 segment (Exif 2.3, section 4.7.2), which holds 65533 bytes
+    NSData *exif = O2ImageMetadataExifData(properties, width, height);
+    if (exif != nil && [exif length] <= 65533 - 6) {
+        NSMutableData *segment = [NSMutableData dataWithBytes: "Exif\0\0" length: 6];
+        [segment appendData: exif];
+        jpeg_write_marker(&cinfo, JPEG_APP0 + 1, [segment bytes], [segment length]);
     }
+
+    while (cinfo.next_scanline < cinfo.image_height) {
+        O2argb8u *pixels = O2Image_read_argb8u(image, 0, cinfo.next_scanline, span, width);
+        if (pixels == NULL)
+            pixels = span;
+        if (channels == 1) {
+            for (size_t x = 0; x < width; x++)
+                rowBuffer[x] = pixels[x].r;
+        } else {
+            for (size_t x = 0; x < width; x++) {
+                rowBuffer[x * 3] = pixels[x].r;
+                rowBuffer[x * 3 + 1] = pixels[x].g;
+                rowBuffer[x * 3 + 2] = pixels[x].b;
+            }
+        }
+        JSAMPROW row = rowBuffer;
+        jpeg_write_scanlines(&cinfo, &row, 1);
+    }
+    free(rowBuffer);
+    free(span);
 
     jpeg_finish_compress(&cinfo);
 

@@ -36,8 +36,12 @@ CF_IMPLICIT_BRIDGING_ENABLED
 COREGRAPHICS_EXPORT CFArrayRef CGFontCopyTableTags(CGFontRef font);
 
 COREGRAPHICS_EXPORT CFTypeID CGFontGetTypeID(void);
+// Not public; no cache here, so no argument is read
+COREGRAPHICS_EXPORT void *CGFontCacheGetLocalCache(void);
+COREGRAPHICS_EXPORT void CGFontCacheReset(void);
 
 COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithFontName(CFStringRef name);
+COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference); // Deprecated
 COREGRAPHICS_EXPORT CGFontRef CGFontRetain(CGFontRef self);
 COREGRAPHICS_EXPORT void CGFontRelease(CGFontRef self);
 

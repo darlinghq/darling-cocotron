@@ -14,11 +14,14 @@
 //                                                      and exits without releasing;
 //                                                      the runner checks the display
 //                                                      went back to its mode
+//        coregraphics-display-mode-switch thread       another thread switches to that
+//                                                      mode and back, prints PASS
 // Exit code 0 is success, otherwise the number of the failed check.
 // Link with -framework AppKit -framework CoreGraphics: the test creates an
 // NSApplication and observes NSScreen's reaction, so it needs AppKit itself.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CoreGraphics.h>
+#include <pthread.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -57,6 +60,34 @@ static CFDictionaryRef findMode(CGDirectDisplayID display, size_t width, size_t 
     return exact ? mode : NULL;
 }
 
+static CGError configure(CGDirectDisplayID display, size_t width, size_t height, CGConfigureOption option) {
+    CGDisplayConfigRef config = NULL;
+    CGError error = CGBeginDisplayConfiguration(&config);
+    CFArrayRef all = CGDisplayCopyAllDisplayModes(display, NULL);
+    for (CFIndex i = 0; error == kCGErrorSuccess && i < CFArrayGetCount(all); i++) {
+        CGDisplayModeRef mode = (CGDisplayModeRef) CFArrayGetValueAtIndex(all, i);
+        if (CGDisplayModeGetWidth(mode) == width && CGDisplayModeGetHeight(mode) == height)
+            error = CGConfigureDisplayWithDisplayMode(config, display, mode, NULL);
+    }
+    CFRelease(all);
+    return error == kCGErrorSuccess ? CGCompleteDisplayConfiguration(config, option) : error;
+}
+
+struct switches {
+    CGDirectDisplayID display;
+    CFDictionaryRef modes[2];
+    CGError results[2];
+    volatile int done;
+};
+
+static void *switchModes(void *argument) {
+    struct switches *switches = argument;
+    for (int i = 0; i < 2; i++)
+        switches->results[i] = CGDisplaySwitchToMode(switches->display, switches->modes[i]);
+    switches->done = 1;
+    return NULL;
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -71,6 +102,42 @@ int main(int argc, char **argv) {
         CHECK(3, origWidth != wantWidth || origHeight != wantHeight);
         CFDictionaryRef target = findMode(display, wantWidth, wantHeight);
         CHECK(4, target != NULL);
+
+        // Configuration transactions; what each leaves behind is checked by the runner. Darling's own behaviour, for
+        // the runner's private display only.
+        if (argc > 1 && strcmp(argv[1], "configure-app") == 0) {
+            CHECK(51, configure(display, wantWidth, wantHeight, kCGConfigureForAppOnly) == kCGErrorSuccess);
+            CHECK(52, CGDisplayPixelsWide(display) == wantWidth);
+            exit(0); // the mode goes back
+        }
+        if (argc > 1 && strcmp(argv[1], "configure-session") == 0) {
+            CHECK(53, configure(display, wantWidth, wantHeight, kCGConfigureForSession) == kCGErrorSuccess);
+            CHECK(54, CGDisplayPixelsWide(display) == wantWidth);
+            CGRestorePermanentDisplayConfiguration();
+            CHECK(55, CGDisplayPixelsWide(display) == origWidth);
+            CHECK(56, configure(display, wantWidth, wantHeight, kCGConfigureForSession) == kCGErrorSuccess);
+            CHECK(57, CGDisplayPixelsWide(display) == wantWidth);
+            exit(0); // the mode stays
+        }
+
+        if (argc > 1 && strcmp(argv[1], "thread") == 0) {
+            CFDictionaryRef original = CFRetain(CGDisplayCurrentMode(display));
+            for (int round = 0; round < 2; round++) {
+                struct switches switches = {display, {target, original}, {kCGErrorFailure, kCGErrorFailure}, 0};
+                pthread_t thread;
+                pthread_create(&thread, NULL, switchModes, &switches);
+                // The second time this thread waits for the other one, which needs nothing of it.
+                while (round == 0 && !switches.done)
+                    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.02]];
+                pthread_join(thread, NULL);
+                CHECK(58, switches.results[0] == kCGErrorSuccess && switches.results[1] == kCGErrorSuccess);
+                spin();
+                CHECK(59, CGDisplayPixelsWide(display) == origWidth && CGDisplayPixelsHigh(display) == origHeight);
+            }
+            CFRelease(original);
+            printf("PASS\n");
+            return 0;
+        }
 
         if (argc > 1 && strcmp(argv[1], "exit") == 0) {
             CHECK(5, CGDisplaySwitchToMode(display, target) == kCGErrorSuccess);

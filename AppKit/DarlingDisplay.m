@@ -170,7 +170,10 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 246.0f / 255 green: 246.0f / 255 blue: 246.0f / 255 alpha: 1.0f],
                                 [NSColor colorWithSRGBRed: 55.0f / 255 green: 55.0f / 255 blue: 55.0f / 255 alpha: 1.0f]);
     if ([colorName isEqual: @"mainMenuBarColor"])
-        return [NSColor colorWithSRGBRed: 251.0f / 255 green: 252.0f / 255 blue: 251.0f / 255 alpha: 1.0f];
+        // QUIRK: the dark menu bar is the sRGB grey 34 on all its rows, without a line at its edge. Evidence: screen images
+        // on macOS 10.14.4 in dark mode (tier 2, black-box). Test: appkit-menu-bar-dark.m
+        return dynamicMenuColor(colorName, [NSColor colorWithSRGBRed: 251.0f / 255 green: 252.0f / 255 blue: 251.0f / 255 alpha: 1.0f],
+                                [NSColor colorWithSRGBRed: 34.0f / 255 green: 34.0f / 255 blue: 34.0f / 255 alpha: 1.0f]);
     if ([colorName isEqual: @"controlShadowColor"])
         return [NSColor darkGrayColor];
     if ([colorName isEqual: @"controlLightHighlightColor"])
@@ -195,11 +198,6 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return [NSColor colorWithGenericGamma22White: 0.0f alpha: 1.0f];
     if ([colorName isEqual: @"alternateSelectedControlTextColor"])
         return [NSColor colorWithGenericGamma22White: 1.0f alpha: 1.0f];
-    if ([colorName isEqual: @"alternateSelectedControlColor"])
-        return [NSColor colorWithSRGBRed: 0.0f
-                                   green: 0.388235f
-                                    blue: 0.882353f
-                                    alpha: 1.0f];
     if ([colorName isEqual: @"controlDarkShadowColor"])
         return [NSColor colorWithCalibratedRed: 0.0f
                                          green: 0.0f
@@ -219,11 +217,6 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return [NSColor colorWithSRGBRed: 0.666667f
                                    green: 0.666667f
                                     blue: 0.666667f
-                                    alpha: 1.0f];
-    if ([colorName isEqual: @"secondarySelectedControlColor"])
-        return [NSColor colorWithSRGBRed: 0.862745f
-                                   green: 0.862745f
-                                    blue: 0.862745f
                                     alpha: 1.0f];
     if ([colorName isEqual: @"selectedKnobColor"])
         return [NSColor colorWithSRGBRed: 0.40f
@@ -277,7 +270,7 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
     FcObjectSet *props = FcObjectSetCreate();
     FcObjectSetAdd(props, FC_FAMILY);
 
-    FcFontSet *set = FcFontList(O2FontSharedFontConfig(), pat, props);
+    FcFontSet *set = O2FontListFonts(pat, props);
     NSMutableSet *ret = [NSMutableSet set];
 
     for (int i = 0; i < set->nfont; i++) {
@@ -310,7 +303,7 @@ static NSString *matchedFamily(FcConfig *config, NSString *family) {
     FcDefaultSubstitute(pat);
 
     FcResult result;
-    FcPattern *match = FcFontMatch(config, pat, &result);
+    FcPattern *match = O2FontMatchFont(pat, &result);
     FcPatternDestroy(pat);
     if (match == NULL)
         return nil;
@@ -396,7 +389,7 @@ static int compareFontPatterns(const void *a, const void *b) {
     FcObjectSetAdd(props, FC_WIDTH);
     FcObjectSetAdd(props, FC_WEIGHT);
 
-    FcFontSet *set = FcFontList(O2FontSharedFontConfig(), pat, props);
+    FcFontSet *set = O2FontListFonts(pat, props);
     NSMutableArray *ret = [NSMutableArray array];
     qsort(set->fonts, set->nfont, sizeof(FcPattern *), compareFontPatterns);
 

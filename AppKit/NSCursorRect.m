@@ -22,6 +22,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSCursorRect.h>
+#import <AppKit/NSApplication.h>
+#import "NSWindow-Private.h"
 
 @implementation NSCursorRect
 
@@ -47,6 +49,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) cursorUpdate: (NSEvent *) theEvent {
     [_cursor set];
+    [NSApp _setCursorRectCursor: _cursor];
 }
 
 @end

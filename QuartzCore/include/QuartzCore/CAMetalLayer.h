@@ -44,6 +44,7 @@ struct _CAMetalLayerPrivate;
 @property NSUInteger maximumDrawableCount;
 @property BOOL allowsNextDrawableTimeout;
 @property(copy) NSDictionary* developerHUDProperties;
+@property(readonly) id<MTLResidencySet> residencySet;
 
 - (id<CAMetalDrawable>)nextDrawable;
 

@@ -19,6 +19,7 @@
 #define CGSDISPLAYSPI_H
 
 #include <CoreGraphics/CGDirectDisplay.h>
+#include <CoreGraphics/CGColorSpace.h>
 #include <CoreGraphics/CGError.h>
 #include <CoreGraphics/CoreGraphicsExport.h>
 #include <IOKit/IOKitLib.h>
@@ -27,8 +28,17 @@
 // CGSInternal header collection (CGSDisplays.h).
 COREGRAPHICS_EXPORT CGDirectDisplayID CGSMainDisplayID(void);
 COREGRAPHICS_EXPORT CGDisplayErr CGSGetOnlineDisplayList(uint32_t maxDisplays, CGDirectDisplayID *displays, uint32_t *outDisplayCount);
+// The colour space of a display, retained, through the second argument; the caller releases it.
+COREGRAPHICS_EXPORT CGError CGSCopyDisplayColorSpace(CGDirectDisplayID display, CGColorSpaceRef *outColorSpace);
 COREGRAPHICS_EXPORT CGError CGSAcceleratorForDisplayNumber(CGDirectDisplayID display,
                                                          io_service_t *accelerator,
                                                          uint32_t *framebufferIndex);
+
+// From CGSInternal's CGSDisplays.h, which publishes this one query.
+typedef enum {
+    CGSDisplayQueryMirrorStatus = 9,
+} CGSDisplayQuery;
+COREGRAPHICS_EXPORT CGError CGSDisplayStatusQuery(CGDirectDisplayID display, CGSDisplayQuery query);
+COREGRAPHICS_EXPORT CGError CGSSetDisplayAcceleratorBoost(void);
 
 #endif

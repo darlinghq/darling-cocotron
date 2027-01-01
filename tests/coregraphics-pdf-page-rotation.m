@@ -66,6 +66,39 @@ static unsigned checkDrawingTransform(void) {
     return failures;
 }
 
+// The page's rotation and the requested one count together. Observed on macOS 26.7.3.
+static unsigned checkOddRotations(void) {
+    const struct {
+        const char *page;
+        int request;
+        int turns;
+    } cases[] = {
+        {"/Rotate 45", 0, 0}, {"/Rotate 45", 90, 0}, {"/Rotate 45", 45, 1},
+        {"/Rotate -45", 45, 0}, {"/Rotate -45", 315, 3}, {"/Rotate 135", 45, 2},
+        {"/Rotate 135", 315, 1}, {"/Rotate 90", 45, 0}, {"/Rotate 225", 45, 3},
+    };
+    // The 20 by 12 box of the document, turned, centred in a 100 by 100 square.
+    const CGAffineTransform expected[] = {
+        {1, 0, 0, 1, 30, 39}, {0, -1, 1, 0, 39, 70}, {-1, 0, 0, -1, 70, 61}, {0, 1, -1, 0, 61, 30}
+    };
+    unsigned failures = 0;
+    for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef)documentData("", cases[i].page));
+        CGPDFDocumentRef document = CGPDFDocumentCreateWithProvider(provider);
+        CGDataProviderRelease(provider);
+        CGAffineTransform t = CGPDFPageGetDrawingTransform(CGPDFDocumentGetPage(document, 1),
+            kCGPDFMediaBox, CGRectMake(0, 0, 100, 100), cases[i].request, true);
+        CGAffineTransform e = expected[cases[i].turns];
+        if (!(fabs(t.a - e.a) < 1e-6 && fabs(t.b - e.b) < 1e-6 && fabs(t.c - e.c) < 1e-6 &&
+              fabs(t.d - e.d) < 1e-6 && fabs(t.tx - e.tx) < 1e-6 && fabs(t.ty - e.ty) < 1e-6)) {
+            fprintf(stderr, "PDF odd rotation case %u: [%g %g %g %g %g %g]\n", i, t.a, t.b, t.c, t.d, t.tx, t.ty);
+            ++failures;
+        }
+        CGPDFDocumentRelease(document);
+    }
+    return failures;
+}
+
 int main(void) {
     @autoreleasepool {
         int (*rotation)(CGPDFPageRef) = dlsym(RTLD_DEFAULT, "CGPDFPageGetRotationAngle");
@@ -76,7 +109,15 @@ int main(void) {
         }
         struct { const char *root; const char *page; int expected; } cases[] = {
             {"", "", 0}, {"/Rotate 90", "", 90}, {"/Rotate 90", "/Rotate 270", 270},
-            {"", "/Rotate -90", -90}, {"", "/Rotate 450", 450}
+            {"", "/Rotate -90", -90}, {"", "/Rotate 450", 450},
+            // QUIRK cases (see O2PDFPage.m): values observed on 10.14.4 and 26.7.3.
+            {"", "/Rotate 45", 45}, {"", "/Rotate -45", -45}, {"", "/Rotate 91", 91},
+            {"/Rotate 45", "", 45}, {"", "/Rotate 90.0", 0}, {"/Rotate 180", "/Rotate 90.0", 180},
+            {"/Rotate 90", "/Rotate 45", 45}, {"/Rotate 90", "/Rotate /Wrong", 90},
+            {"/Rotate 90", "/Rotate (270)", 90}, {"/Rotate 90", "/Rotate null", 90},
+#if __LP64__
+            {"/Rotate 90", "/Rotate 2147483648", 0},
+#endif
         };
         for (unsigned i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
             CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef)documentData(cases[i].root, cases[i].page));
@@ -91,26 +132,8 @@ int main(void) {
             }
             CGPDFDocumentRelease(document);
         }
-        const char *invalid[] = {"/Rotate 45", "/Rotate /Wrong", "/Rotate 2147483648"};
-        for (unsigned i = 0; i < sizeof(invalid) / sizeof(invalid[0]); i++) {
-            CGDataProviderRef provider = CGDataProviderCreateWithCFData((CFDataRef)documentData("/Rotate 90", invalid[i]));
-            CGPDFDocumentRef document = CGPDFDocumentCreateWithProvider(provider);
-            CGDataProviderRelease(provider);
-            CGPDFPageRef page = CGPDFDocumentGetPage(document, 1);
-            BOOL rejected = NO;
-            @try {
-                if (rotation) rotation(page);
-                else [(O2PDFPage *)page rotationAngle];
-            } @catch (NSException *exception) {
-                rejected = [[exception name] isEqualToString:NSInvalidArgumentException];
-            }
-            if (!rejected) {
-                fprintf(stderr, "invalid page rotation accepted: %s\n", invalid[i]);
-                failures++;
-            }
-            CGPDFDocumentRelease(document);
-        }
         failures += checkDrawingTransform();
+        failures += checkOddRotations();
         if (failures) return failures;
         puts("PDF inherited page rotation and drawing transforms passed");
     }

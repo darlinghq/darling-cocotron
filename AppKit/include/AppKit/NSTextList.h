@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
+#import <Foundation/NSObjCRuntime.h>
 
 APPKIT_EXPORT NSString *const NSTextListMarkerDecimal;
 APPKIT_EXPORT NSString *const NSTextListMarkerDisc;
@@ -38,13 +39,14 @@ APPKIT_EXPORT NSString *const NSTextListMarkerUppercaseLatin;
 APPKIT_EXPORT NSString *const NSTextListMarkerLowercaseRoman;
 APPKIT_EXPORT NSString *const NSTextListMarkerUppercaseRoman;
 
-enum { NSTextListPrependEnclosingMarker = 0x01 };
+typedef NS_OPTIONS(NSUInteger, NSTextListOptions) { NSTextListPrependEnclosingMarker = 0x01 };
+typedef NSString *NSTextListMarkerFormat;
 
 #define _NS_SIDE_NSTextList 0, 1,
 #define _NS_HAS_EXTRA_IVARS_NSTextList 1
 // Legacy ObjC ABI (i386): instance size must stay 20, Apple's. Add new state
 // to the extra struct, never as an ivar.
-@interface NSTextList : NSObject {
+@interface NSTextList : NSObject <NSSecureCoding, NSCopying> {
     NSString *_markerFormat;
     unsigned _options;
     NS_LEGACY_IVAR_PAD(_NSTextListReserved, 8)
@@ -53,12 +55,12 @@ enum { NSTextListPrependEnclosingMarker = 0x01 };
     NS_SIDE_IVARS_END(NSTextList)
 }
 
-- initWithMarkerFormat: (NSString *) format options: (unsigned) options;
+- initWithMarkerFormat: (NSString *) format options: (NSUInteger) options;
 
 - (NSString *) markerFormat;
-- (unsigned) listOptions;
+- (NSUInteger) listOptions;
 
-- (NSString *) markerForItemNumber: (int) index;
+- (NSString *) markerForItemNumber: (NSInteger) index;
 
 // the number of the list's first item; 1 unless set
 @property NSInteger startingItemNumber;

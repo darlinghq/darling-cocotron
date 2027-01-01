@@ -18,6 +18,8 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Onyx2D/O2PDFDictionary.h>
+#import <Onyx2D/O2PDFSecurity.h>
+#import <Onyx2D/O2PDFObject_R.h>
 
 #import <Foundation/NSString.h>
 #import <Onyx2D/O2PDFArray.h>
@@ -261,6 +263,26 @@ NSMapTableKeyCallBacks O2PDFOwnedCStringKeyCallBacks = {O2PDFHashCString,
         [encoder encodePDFObject: value];
     }
     [encoder appendString: @">>\n"];
+}
+
+- (void) decryptWithSecurity: (O2PDFSecurity *) security
+                objectNumber: (O2PDFInteger) number
+                  generation: (O2PDFInteger) generation
+{
+    NSMapEnumerator state = NSEnumerateMapTable(_table);
+    const char *key;
+    O2PDFObject *value;
+
+    while (NSNextMapEnumeratorPair(&state, (void **) &key, (void **) &value))
+        [value decryptWithSecurity: security objectNumber: number generation: generation];
+    NSEndMapTableEnumeration(&state);
+}
+
+// The object number a value refers to, or -1 when it is not a reference.
+- (O2PDFInteger) objectNumberOfReferenceForKey: (const char *) key {
+    O2PDFObject *value = NSMapGet(_table, key);
+
+    return [value objectTypeNoParsing] == O2PDFObjectType_R ? [(O2PDFObject_R *) value objectNumber] : -1;
 }
 
 @end

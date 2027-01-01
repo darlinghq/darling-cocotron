@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Color.h>
 #import <Onyx2D/O2ColorSpace.h>
 #import <objc/runtime.h>
+#include <stdint.h>
 #import "CGContentHeadroom.h"
 
 // Content headroom is an associated object on the O2Color; none means unspecified.
@@ -39,11 +40,29 @@ static void setColorHeadroom(CGColorRef color, float headroom) {
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
-// CGColorRef is an O2Color; give it CGColor's type ID for CFGetTypeID.
-@implementation O2Color (CGColorTypeID)
+static NSUInteger hashNumber(double value) {
+    union { double number; uint64_t bits; } raw = { value == 0 ? 0 : value }; // 0 and -0 are equal
+    return (NSUInteger)(raw.bits ^ (raw.bits >> 32));
+}
+
+// CGColorRef is an O2Color; give it CGColor's type ID for CFGetTypeID, and CGColor's equality for CFEqual.
+@implementation O2Color (CGColorType)
 
 - (CFTypeID) _cfTypeID {
     return CGColorGetTypeID();
+}
+
+- (BOOL) isEqual: (id) other {
+    return other == self || ([other isKindOfClass: [O2Color class]] && CGColorEqualToColor((CGColorRef) self, (CGColorRef) other));
+}
+
+- (NSUInteger) hash {
+    const O2Float *components = O2ColorGetComponents(self);
+    size_t count = O2ColorGetNumberOfComponents(self);
+    NSUInteger hash = [O2ColorGetColorSpace(self) hash];
+    for (size_t i = 0; i < count; i++)
+        hash = hash * 31 + hashNumber(components[i]);
+    return hash;
 }
 
 @end

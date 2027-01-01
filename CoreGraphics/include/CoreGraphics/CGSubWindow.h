@@ -35,6 +35,27 @@ extern NSString *const CGSubWindowBackdropDidChangeNotification;
 // new image to release, or NULL when the backend blends on its own (or has none).
 - (CGImageRef) createBackdropImage;
 
+// Nor can it blend with the child windows of the same parent beneath it, so a subwindow's backdrop also holds what
+// the subwindows below it show there. The owner reads back what it drew in this rectangle of its drawable (pixels,
+// origin at the top left) after each frame and passes it to -setBackdropPixels:bytesPerRow:inRect:, for the
+// subwindows above that cover it. CGRectNull, the default, when there are none (or the backend blends on its own).
+- (CGRect) backdropCaptureRect;
+// The pixels the owner drew in the -backdropCaptureRect it was given: RGBA, 8 bits each, the top row first.
+- (void) setBackdropPixels: (const void *) pixels bytesPerRow: (size_t) bytesPerRow inRect: (CGRect) rect;
+
+// Whether the backend wants to know where the owner draws something, because the window takes the mouse only there (see
+// CGSDrawnMask.h). An owner that does not tell it covers the whole subwindow. The default is NO.
+- (BOOL) wantsDrawnMask;
+// The mask of a frame that was drawn, with a byte for a square of `cell` pixels of a drawable of this size; NULL when the
+// owner cannot tell. On the main thread. swapFollows: the owner swaps the drawable right after this.
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows;
+
+// For the surface of an application's OpenGL context, which shows nothing until a frame was swapped to it:
+// -showAtFirstPresent keeps the subwindow out of sight, and -willPresent, called on the swapping thread before its
+// first swap, shows it. Backends whose subwindows are invisible without a frame need neither.
+- (void) showAtFirstPresent;
+- (void) willPresent;
+
 // Present after a successful drawable swap, on the window/UI thread.
 - (void) flush;
 - (BOOL) requiresMainThreadPresentation;

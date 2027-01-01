@@ -2,6 +2,7 @@
  * This file is part of Darling.
  *
  * Copyright (C) 2026 Lubos Dolezel
+ * Copyright (C) 2026 Marco Rolappe
  *
  * Darling is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -19,6 +20,7 @@
 
 
 #include <pthread.h>
+#import "CALayerInternal.h"
 #import "CALayerPlane.h"
 #import <QuartzCore/CATransform3D.h>
 #import <QuartzCore/CATransformLayer.h>
@@ -41,6 +43,9 @@ CGRect CALayerPlaneFrameInRoot(CALayer *layer, CALayer *root) {
 
         rect.origin.x += position.x - anchor.x * layerBounds.size.width - layerBounds.origin.x - parentOrigin.x;
         rect.origin.y += position.y - anchor.y * layerBounds.size.height - layerBounds.origin.y - parentOrigin.y;
+        // A flipped parent counts from its top. What it holds stays upright.
+        if ([parent isGeometryFlipped])
+            rect.origin.y = [parent bounds].size.height - CGRectGetMaxY(rect);
         layer = parent;
     }
     return rect;
@@ -96,7 +101,7 @@ static BOOL subtreeDrawsInRect(CALayer *layer, CALayer *root, CGRect rect) {
     if (draws && CGRectIntersectsRect(frame, rect))
         return YES;
 
-    if ([layer masksToBounds]) {
+    if ([layer _clipsContents]) {
         rect = CGRectIntersection(rect, frame);
         if (CGRectIsEmpty(rect))
             return NO;
@@ -108,10 +113,23 @@ static BOOL subtreeDrawsInRect(CALayer *layer, CALayer *root, CGRect rect) {
     return NO;
 }
 
+// Whether the rounded corners of a clipping layer may cut into `frame` (root coordinates). A surface of
+// its own is a rectangle, so it would show what the corners take away. A continuous corner reaches a
+// little over one and a half radii.
+static BOOL cornersCut(CALayer *clipping, CALayer *root, CGRect frame) {
+    if (![clipping _clipsContents] || [clipping maskedCorners] == 0)
+        return NO;
+    CGFloat radius = [clipping _renderedCornerRadius];
+    if (radius <= 0)
+        return NO;
+    CGRect inner = CGRectInset(CALayerPlaneFrameInRoot(clipping, root), 1.6 * radius, 1.6 * radius);
+    return !CGRectContainsRect(inner, frame);
+}
+
 // The layer's own state allows it to stand for itself on a plane.
 static BOOL layerIsPlain(CALayer *layer) {
     return ![layer isHidden] && [layer opacity] >= 1 && CATransform3DIsIdentity([layer transform]) &&
-           ![layer isGeometryFlipped] && [layer zPosition] == 0 && !hasEffects(layer) &&
+           [layer zPosition] == 0 && !hasEffects(layer) &&
            [[layer animationKeys] count] == 0;
 }
 
@@ -119,12 +137,14 @@ BOOL CALayerCanPresentOnOwnPlane(CALayer *layer, CALayer *root) {
     if (layer == nil || root == nil)
         return NO;
 
-    if (!layerIsPlain(layer) || ![layer isOpaque] ||
+    // Flipping the layer's own geometry moves its sublayers, not its drawable, which stays upright.
+    // Where they are then is not worked out here, so sublayers keep such a layer composited.
+    if (!layerIsPlain(layer) || ([layer isGeometryFlipped] && [[layer sublayers] count] > 0) || ![layer isOpaque] ||
         ([layer borderWidth] > 0 && colorIsVisible([layer borderColor])) || [layer shadowOpacity] > 0)
         return NO;
 
     CGRect frame = CALayerPlaneFrameInRoot(layer, root);
-    if (CGRectIsEmpty(frame))
+    if (CGRectIsEmpty(frame) || cornersCut(layer, root, frame))
         return NO;
 
     // What is drawn over the layer: its own sublayers first.
@@ -137,12 +157,13 @@ BOOL CALayerCanPresentOnOwnPlane(CALayer *layer, CALayer *root) {
         CALayer *parent = [current superlayer];
         if (parent == nil)
             return NO; // not in root's tree
-        if (!layerIsPlain(parent) || !CATransform3DIsIdentity([parent sublayerTransform]))
+        if (!layerIsPlain(parent) || !CATransform3DIsIdentity([parent sublayerTransform]) ||
+            cornersCut(parent, root, frame))
             return NO;
 
         // Clipped by the parent's bounds: only a clip that leaves the whole
         // layer visible keeps it on its plane.
-        if ([parent masksToBounds] || parent == root) {
+        if ([parent _clipsContents] || parent == root) {
             CGRect parentFrame = CALayerPlaneFrameInRoot(parent, root);
             if (!CGRectContainsRect(parentFrame, frame))
                 return NO;

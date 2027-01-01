@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <AppKit/DarlingLayout.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
@@ -381,29 +382,39 @@ static NSView *copyToolbarItemView(NSView *view) {
     return [self _contentView] != nil && !NS_EXTRA(NSToolbarItem, self)->_hasExplicitSizes;
 }
 
-- (NSSize) _viewSize {
+- (NSSize) _viewSizeAllowingWidthExpansion: (BOOL) allowExpansion {
     NSView *view = [self _contentView];
     NSSize size = [view intrinsicContentSize];
     NSSize frameSize = [view frame].size;
     BOOL fitWidth = size.width == NSViewNoIntrinsicMetric;
     BOOL fitHeight = size.height == NSViewNoIntrinsicMetric;
     NSSize fitting = fitWidth || fitHeight ? [view fittingSize] : NSZeroSize;
-    if (fitWidth)
-        size.width = fitting.width > 0 ? fitting.width : frameSize.width;
+    if (fitWidth) {
+        if (allowExpansion && fitting.width > 0) {
+            NSSize maxFitting = DarlingLayoutMaxFittingSize(view);
+            size.width = MAX(fitting.width, maxFitting.width);
+        } else {
+            size.width = fitting.width > 0 ? fitting.width : frameSize.width;
+        }
+    }
     if (fitHeight)
         size.height = fitting.height > 0 ? fitting.height : frameSize.height;
     return size;
 }
 
+- (NSSize) _viewSize {
+    return [self _viewSizeAllowingWidthExpansion: NO];
+}
+
 - (NSSize) minSize {
     if ([self _sizeFollowsView])
-        return [self _viewSize];
+        return [self _viewSizeAllowingWidthExpansion: NO];
     return NS_EXTRA(NSToolbarItem, self)->_minSize;
 }
 
 - (NSSize) maxSize {
     if ([self _sizeFollowsView])
-        return [self _viewSize];
+        return [self _viewSizeAllowingWidthExpansion: YES];
     return NS_EXTRA(NSToolbarItem, self)->_maxSize;
 }
 
@@ -416,7 +427,10 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (BOOL) allowsDuplicatesInToolbar {
-    return NO;
+    NSString *identifier = NS_EXTRA(NSToolbarItem, self)->_itemIdentifier;
+    return [identifier isEqualToString: NSToolbarSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarFlexibleSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarSeparatorItemIdentifier];
 }
 
 - (void) _didChange {
@@ -658,6 +672,16 @@ static NSView *copyToolbarItemView(NSView *view) {
     }
 }
 
+// The room the label needs: as wide as the widest of the label and the possible labels.
+- (NSSize) _labelSizeForSizeMode: (NSToolbarSizeMode) sizeMode {
+    NSDictionary *attributes = [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode: sizeMode];
+    NSSize size = [NS_EXTRA(NSToolbarItem, self)->_label sizeWithAttributes: attributes];
+
+    for (NSString *label in NS_EXTRA(NSToolbarItem, self)->_possibleLabels)
+        size.width = MAX(size.width, [label sizeWithAttributes: attributes].width);
+    return size;
+}
+
 - (NSSize) _labelSize {
     switch ([NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode]) {
     case NSToolbarDisplayModeIconOnly:
@@ -667,9 +691,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     case NSToolbarDisplayModeIconAndLabel:
     case NSToolbarDisplayModeDefault:
     default:
-        return [NS_EXTRA(NSToolbarItem, self)->_label
-                sizeWithAttributes: [NS_EXTRA(NSToolbarItem, self)->_toolbar _labelAttributesForSizeMode:
-                                                      [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]]];
+        return [self _labelSizeForSizeMode: [NS_EXTRA(NSToolbarItem, self)->_toolbar sizeMode]];
     }
 }
 
@@ -701,9 +723,7 @@ static NSView *copyToolbarItemView(NSView *view) {
     if (maxSize.height > 0 && result.height > maxSize.height)
         result.height = maxSize.height;
 
-    NSSize labelSize = [NS_EXTRA(NSToolbarItem, self)->_label
-            sizeWithAttributes: [NS_EXTRA(NSToolbarItem, self)->_toolbar
-                                        _labelAttributesForSizeMode: sizeMode]];
+    NSSize labelSize = [self _labelSizeForSizeMode: sizeMode];
     labelSize.width += 8; // label margins
 
     CGFloat labelHeight = labelSize.height > 0 ? labelSize.height + 4 : 0;
@@ -925,14 +945,28 @@ static NSView *copyToolbarItemView(NSView *view) {
 }
 
 - (NSSet<NSString *> *) possibleLabels {
-    NSSet *labels = NS_EXTRA(NSToolbarItem, self)->_possibleLabels;
-    return labels != nil ? labels : [NSSet set];
+    return [NSSet setWithArray: [self _allPossibleLabelsToFit]];
 }
 
 - (void) setPossibleLabels: (NSSet<NSString *> *) labels {
+    [self _setAllPossibleLabelsToFit: [labels allObjects]];
+}
+
+// QUIRK: the private array form of possibleLabels: each setter replaces what the other set, it is empty
+// by default, and the item is wide enough for the widest of them. Tier 2 (black-box), macOS 26.
+// Test: tests/appkit-private-messages.m
+- (NSArray *) _allPossibleLabelsToFit {
+    NSArray *labels = NS_EXTRA(NSToolbarItem, self)->_possibleLabels;
+    return labels != nil ? labels : [NSArray array];
+}
+
+- (void) _setAllPossibleLabelsToFit: (NSArray *) labels {
     labels = [labels copy];
     [NS_EXTRA(NSToolbarItem, self)->_possibleLabels release];
     NS_EXTRA(NSToolbarItem, self)->_possibleLabels = labels;
+    if (!NS_EXTRA(NSToolbarItem, self)->_hidden &&
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode] != NSToolbarDisplayModeIconOnly)
+        [NS_EXTRA(NSToolbarItem, self)->_toolbar _itemViewIntrinsicSizeDidChange: self];
 }
 
 - (NSColor *) backgroundTintColor {

@@ -20,14 +20,62 @@
 #import <QuartzCore/CALayer.h>
 #import <QuartzCore/CALayerContext.h>
 #import <QuartzCore/CARenderer.h>
+#import <QuartzCore/CAShapeLayer.h>
 
 @class CAArchiveWriter, CAArchiveReader;
 
+@class CATransition;
+
+// Where the selected part of the contents goes in rect (the layer's bounds,
+// relative to their corner, in the layer's own orientation: y = 0 is the
+// bounds origin, which is the bottom on screen unless the layer is flipped).
+// size is the part's size in points. The gravity names refer to the layer's
+// coordinates, so "top" is the maxY edge, which a flipped layer shows at the
+// bottom of the screen.
+__attribute__((visibility("hidden")))
+CGRect CALayerContentsRectForGravity(NSString *gravity, CGRect rect, CGSize size);
+
+#ifndef __ppc__ // no IOSurface on ppc (Mac OS X 10.6 API)
+#import <IOSurface/IOSurface.h>
+#import <IOSurface/IOSurfacePriv.h>
+
+// Whether the surface holds something that was not there when its seed was `seed`. A GPU API
+// that keeps a copy of the surface (a Metal texture without DMA-BUF) does not move the seed when
+// it renders: the pixels reach the surface's memory, and the seed changes, at the next lock.
+// Until then IOSurface knows the rendering as pending.
+static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
+    return IOSurfaceGetSeed(surface) != seed || _IOSurfaceHasPendingGPUWrite(surface);
+}
+@interface CAShapeLayer (CAShapeLayerAnimation)
+// Gives a presentation copy the model's shape properties.
+- (void) _copyShapeValuesTo: (CAShapeLayer *) copy;
+// The presentation copy that -display draws while a shape property is animated, else nil.
+- (void) _setDrawnValues: (CAShapeLayer *) values;
+- (CGRect) _pathExtent;
+@end
+
+#endif /* __ppc__ */
+
 @interface CALayer (Internal)
+// The layer stands for a window of its own (UIKit's sheets): nothing in it
+// shows outside its bounds, whatever masksToBounds says.
+- (void) _setOwnSurface: (BOOL) value;
+// Whether rendering keeps the contents inside the bounds.
+- (BOOL) _clipsContents;
+// cornerRadius as drawn: a layer that stands for a window has the window's
+// corners unless it sets its own.
+- (CGFloat) _renderedCornerRadius;
+// The layer's local time for a time of its superlayer (CAMediaTiming).
+- (CFTimeInterval) _localTimeForParentTime: (CFTimeInterval) time;
+// The copy of the layer tree taken when the running transition was added, and
+// the transition; nil without one.
+- (CALayer *) _transitionSnapshot: (CATransition **) transition;
 - (CALayerContext *) _context;
 - (void) _setContext: (CALayerContext *) context;
 // Asks the layer's context for a frame; safe to call from any thread.
 - (void) _startContextTimer;
+// Asks for the action of a property that is about to change, and runs it.
+- (void) _requestImplicitActionForKey: (NSString *) key;
 - (NSNumber *) _textureId;
 - (void) _setTextureId: (NSNumber *) value;
 // The contents object last uploaded to the layer's texture.
@@ -53,10 +101,14 @@
 // layer's own coordinates. A CALayerHost draws the hosted context's frame
 // instead, at that frame's size, where the hosted tree lies.
 - (id) _contentsForRendering: (CGRect *) rect;
+// -contents with a reference for the caller, for code that is not part of a frame. AppKit uses it too.
+- (id) _copyContents;
 // The rectangle, in the layer's own coordinates, that -display fills with content
 // and CARenderer draws it over. The default is the bounds. A shape layer is not
 // clipped to its bounds, so its extent is where its path lies.
 - (CGRect) _contentsExtent;
+// The pixels of the contents for each point: contentsScale, or less when -display had to make fewer for a very large layer
+- (CGFloat) _pixelsPerPoint;
 // Called by CARenderer before -display with the part of the layer, in the layer's own
 // coordinates, that shows in the frame (CGRectNull: not known). A layer whose
 // extent can be huge makes content for that part only. The default ignores it.
@@ -64,12 +116,35 @@
 // YES for a layer whose content is its own state (a path), which a delegate's
 // -displayLayer: must not replace.
 - (BOOL) _drawsOwnContent;
+// Whether cornerRadius rounds the contents also without masksToBounds.
+- (BOOL) _roundsOwnContent;
 // Lock-free check for whether any animations are currently attached to the layer.
 - (BOOL) _hasAnyAnimations;
+// -displayIfNeeded, also for a layer to redraw because of its animations at its local time.
+- (void) _displayIfNeededAtTime: (CFTimeInterval) time;
+// Versions of the values that determine this layer's appearance in a shadow.
+// Placement excludes the shadow root's transform, position, opacity, colour and offset.
+- (uint32_t) _shadowIdentity;
+- (uint32_t) _shadowGeneration;
+- (uint32_t) _shadowRootGeneration;
+- (void) _markShadowChanged;
+- (void) _markShadowPlacementChanged;
+// Subclasses may opt in only for their exact class when every visible change
+// reaches the shadow versions above.
+- (BOOL) _canCacheRendererShadow;
 // Keyed archiving: subclasses call super, then write or read their own keys.
 - (void) _encodeAttributes: (CAArchiveWriter *) writer;
 - (void) _decodeAttributes: (CAArchiveReader *) reader;
 @end
+
+// A number that is different after each change to the layer that shows (CALayer.m).
+__attribute__((visibility("hidden")))
+unsigned long CALayerChangeStamp(CALayer *layer);
+
+// Whether the layer can show something new in every frame without being changed: a Metal layer with
+// presents waiting, an asynchronous OpenGL layer (CALayerContext.m).
+__attribute__((visibility("hidden")))
+BOOL CALayerWantsEveryFrame(CALayer *layer);
 
 @interface CALayerContext (Internal)
 // Draws the part of the tree that lies in rect into the framebuffer bound to
@@ -82,6 +157,29 @@
             topRowFirst: (BOOL) topRowFirst;
 @end
 
+// Applies the values the model layer's animations have at the given time to
+// another layer, the presentation copy (CARenderer.m).
+void _CALayerApplyAnimations(CALayer *model, CALayer *presentation, CFTimeInterval time);
+
+// Whether an animation that shows at the given time changes a key for which the class of the
+// layer asks to redraw it (+needsDisplayForKey:). *ended, if given, tells whether all of those have
+// ended and only show their final values.
+__attribute__((visibility("hidden"))) BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time, BOOL *ended);
+
+// Reads (set NO) or writes a member of a transform named as in the key paths
+// transform.rotation.z or transform.scale.x (CALayer.m).
+BOOL CALayerTransformComponent(NSString *component, CATransform3D *transform, CGFloat *value, BOOL set);
+
+// Key paths of a layer or an emitter cell that go through an array to the element with a name, such as
+// emitterCells.<name>.birthRate. Return NO if the path does not lead through an array.
+__attribute__((visibility("hidden"))) BOOL CALayerGetNamedElementPath(id object, NSString *path, id *value);
+__attribute__((visibility("hidden"))) BOOL CALayerSetNamedElementPath(id object, NSString *path, id value);
+
+// The part of a rect that a key path like contentsRect.size.width addresses after its first component.
+// They return nil and NO if there is no such part.
+__attribute__((visibility("hidden"))) id CALayerGetRectComponent(CGRect rect, NSString *component);
+__attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect, NSString *component, id value);
+
 @interface CARenderer (Internal)
 // Clear to transparent rather than opaque black before drawing, for frames
 // that are composited again elsewhere.
@@ -89,6 +187,13 @@
 // An image drawn over the cleared drawable before the layers, for a drawable that cannot
 // blend with what is behind it (nil for none; retained). Fills the drawable.
 - (void) _setBackdropImage: (CGImageRef) image;
+// While set, -render draws the tree as it is: it neither lays out the layers nor has them
+// display, so no delegate or layer subclass code runs in the pass.
+- (void) _setCompositesOnly: (BOOL) value;
+// As -nextFrameTime, but an animation that jumps from value to value only counts with its next jump.
+- (CFTimeInterval) _nextStepTime;
+// The time -render draws the layers at: the one the frame began with, or now outside a frame.
+- (CFTimeInterval) _renderTime;
 // The area -render draws the tree into at the given time, in the coordinates
 // of the root layer's superlayer (where its position is), or CGRectNull when
 // it draws nothing: the frames of the visible layers, with their transforms,
@@ -99,3 +204,7 @@
                          rootFrame: (CGRect *) rootFrame
                             atTime: (CFTimeInterval) time;
 @end
+
+NSDictionary *_CALayerValues(CALayer *self);
+// nil removes it.
+__attribute__((visibility("hidden"))) void _CALayerSetValue(CALayer *self, NSString *key, id value);

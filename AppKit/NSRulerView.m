@@ -391,7 +391,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     // Draw major hash marks with labels.
     frame = originalFrame;
-    [[NSColor controlShadowColor] setStroke];
     for (i = 0; i < count; ++i) {
         if (_orientation == NSHorizontalRuler) {
             if (frame.origin.x > NSMaxX(dirtyRect)) {
@@ -410,6 +409,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         if (i == 0 && scrollViewHasOtherRuler == NO) {
             // Nothing to do
         } else {
+            // set for each mark: drawing a label changes the fill colour
+            [[NSColor controlShadowColor] setFill];
             NSFrameRect(frame);
         }
 
@@ -433,6 +434,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     // Start minor hash mark processing. size.width still contains the width of
     // major marks.
+    [[NSColor controlShadowColor] setFill];
     do {
         CGFloat thisCycle = [[cycles objectAtIndex: 0] doubleValue];
         CGFloat pointsPerMark = pointsPerUnit * thisCycle;
@@ -450,7 +452,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         else
             frame.size.width *= thisCycle;
 
-        frame.size.height = floor(frame.size.height);
+        // the shortest marks stay visible: NSFrameRect paints nothing in an empty rect
+        frame.size.height = MAX(floor(frame.size.height), 1);
 
         if (HASH_MARK_REQUIRED_WIDTH < pointsPerMark * scale) {
             count = length / (pointsPerMark * scale);
@@ -528,7 +531,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [[NSColor windowBackgroundColor] setFill];
     NSRectFill(dirtyRect);
 
-    [[NSColor controlShadowColor] setStroke];
+    [[NSColor controlShadowColor] setFill];
     if (_orientation == NSHorizontalRuler) {
         rect.origin.y += rect.size.height - 1;
         rect.size.height = 1;

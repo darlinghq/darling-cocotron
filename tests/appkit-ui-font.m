@@ -55,6 +55,10 @@ int main(void) {
         expect(uiSize.width > 0 && uiSize.width == nsSize.width && uiSize.height == nsSize.height, @"text measures the same with a UIFont as with its NSFont");
         expect([font respondsToSelector:@selector(fontName)] && [font respondsToSelector:@selector(defaultLineHeightForFont)], @"a UIFont responds to the NSFont messages it forwards");
         expect(![font respondsToSelector:NSSelectorFromString(@"noSuchFontMessage")], @"a UIFont does not respond to an unknown message");
+        // The font manager's selected font is an NSFont; the attributes keep the UIFont.
+        [[NSFontManager sharedFontManager] setSelectedAttributes:@{NSFontAttributeName: font} isMultiple:NO];
+        NSFont *selected = [[NSFontManager sharedFontManager] selectedFont];
+        expect([selected isKindOfClass:[NSFont class]] && [[selected fontName] isEqualToString:[font fontName]] && [selected pointSize] == 17, @"the font manager selects the wrapped NSFont");
         // An archive holds the wrapped NSFont: it unarchives anywhere, as an NSFont of the same face and size.
         NSError *error = nil;
         NSData *archive = [NSKeyedArchiver archivedDataWithRootObject:font requiringSecureCoding:YES error:&error];
@@ -66,6 +70,8 @@ int main(void) {
         expect(decoded != nil, @"the archive of a UIFont unarchives");
         expect([decoded isKindOfClass:[NSFont class]] && [[decoded fontName] isEqualToString:[font fontName]] && [decoded pointSize] == [font pointSize], @"the unarchived font has the face and size of the original");
         NSKeyedUnarchiver *reader = [[NSKeyedUnarchiver alloc] initForReadingFromData:archive error:&error];
+        // This initializer requires secure coding, and then -decodeObjectForKey: decodes no object.
+        [reader setRequiresSecureCoding:NO];
         [reader setClass:[UIFont class] forClassName:@"NSFont"];
         id asUIFont = [reader decodeObjectForKey:NSKeyedArchiveRootObjectKey];
         [reader finishDecoding];

@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSText.h>
+#import <AppKit/NSTextContent.h>
 #import <AppKit/NSTextInput.h>
 #import <AppKit/NSTextInputClient.h>
 #import <AppKit/NSLayoutManager.h>
@@ -106,7 +107,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 // Legacy ObjC ABI (i386): instance size must stay 0x54, Apple's. All state
 // is in the extra struct, which NSText holds the pointer to. Add new state to
 // the extra struct, never as an ivar.
-@interface NSTextView : NSText <NSTextInput, NSTextInputClient, NSTextLayoutOrientationProvider, NSUserInterfaceValidations> {
+@interface NSTextView : NSText <NSTextInput, NSTextInputClient, NSTextLayoutOrientationProvider, NSUserInterfaceValidations,
+        NSTextContent> {
     NS_EXTRA_IVARS_BEGIN(NSTextView)
         NSTextStorage *_textStorage;
         NSTextContainer *_textContainer;
@@ -139,6 +141,9 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _usesFontPanel;
         BOOL _usesFindBar;
         BOOL _allowsUndo;
+        // Set while a method changes the text for the application, which records no undo
+        int _programmaticChange;
+        BOOL _commandRecordsUndo;
 
         NSMutableArray *_selectedRanges;
         NSArray *_initialRanges; // selected ranges at the start of a selection
@@ -152,6 +157,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         BOOL _didSendTextDidEndNotification;
         NSUInteger _selectionOrigin; // for keyboard selection sanity.
+        BOOL _hasVerticalGoal; // the last command moved up or down
+        CGFloat _verticalGoal; // the x position it keeps on the way
         NSInteger _killSequenceKind; // the last kill command's kind, 0 after anything else
         NSUInteger _killSequenceLocation; // insertion point it left behind
 
@@ -164,7 +171,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         NSUndoManager *_fieldEditorUndoManager;
         BOOL _processingKeyEvent;
-        BOOL _firstResponderButNotEditingYet;
+        BOOL _editing; // the user has begun to edit: see -_beginEditing
 
         NSInteger _spellCheckerDocumentTag;
         BOOL _isContinuousSpellCheckingEnabled;
@@ -209,6 +216,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         NSUInteger _writingToolsAllowedInputOptions;
         NSInteger _mathExpressionCompletionType;
         NSTextFinder *_textFinder;
+        NSAttributedString *_placeholderForEmptyText;
+        NSString *_contentType;
     NS_EXTRA_IVARS_END_IN_SUPER(NSTextView)
 }
 
@@ -469,35 +478,6 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 // Text views for document contents, rich and plain, in a scroll view (10.14)
 + (NSScrollView *) scrollableDocumentContentTextView;
 + (NSScrollView *) scrollablePlainDocumentContentTextView;
-
-@end
-
-@interface NSObject (NSTextView_undoManager)
-- (NSUndoManager *) undoManagerForTextView: (NSTextView *) textView;
-@end
-
-@interface NSObject (NSTextView_delegate)
-
-- (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector;
-- (NSArray *) textView: (NSTextView *) textView
-                completions: (NSArray *) words
-        forPartialWordRange: (NSRange) range
-        indexOfSelectedItem: (NSInteger *) index;
-
-- (void) textViewDidChangeSelection: (NSNotification *) note;
-
-- (NSRange) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRange: (NSRange) oldSelectedCharRange
-                             toCharacterRange: (NSRange) newSelectedCharRange;
-- (NSArray *) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRanges:
-                (NSArray *) oldSelectedCharRanges
-                             toCharacterRanges:
-                                     (NSArray *) newSelectedCharRanges;
-
-- (BOOL) textView: (NSTextView *) textView
-        shouldChangeTextInRange: (NSRange) affectedCharRange
-              replacementString: (NSString *) replacementString;
 
 @end
 

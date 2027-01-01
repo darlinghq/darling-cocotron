@@ -121,17 +121,22 @@
         count = [functionsArray count];
         functions = [NSMutableArray arrayWithCapacity: count];
         for (i = 0; i < count; i++) {
-            O2PDFDictionary *subfnDictionary;
+            O2PDFObject *subfnObject;
             O2Function *subfn;
 
-            if (![functionsArray getDictionaryAtIndex: i
-                                                value: &subfnDictionary]) {
-                NSLog(@"Functions[%d] not a dictionary", i);
+            if (![functionsArray getObjectAtIndex: i value: &subfnObject] ||
+                subfnObject == nil) {
+                NSLog(@"Functions[%d] missing", i);
+                return nil;
+            }
+            if ([subfnObject objectType] != kO2PDFObjectTypeDictionary &&
+                [subfnObject objectType] != kO2PDFObjectTypeStream) {
+                NSLog(@"Functions[%d] not a dictionary or stream", i);
                 return nil;
             }
 
-            if ((subfn = [O2Function
-                         createFunctionWithDictionary: subfnDictionary]) == nil)
+            if ((subfn = [O2Function createFunctionWithObject: subfnObject]) ==
+                nil)
                 return nil;
 
             [functions addObject: subfn];
@@ -204,23 +209,40 @@
         [dictionary getArrayForKey: "Encode" value: &encode];
         [dictionary getArrayForKey: "Decode" value: &decode];
 
-        return [[O2PDFFunction_Type0 alloc] initWithDomain: domain
-                                                     range: range
-                                                      size: size
-                                             bitsPerSample: bitsPerSample
-                                                     order: order
-                                                    encode: encode
-                                                    decode: decode
-                                                      data: [stream data]];
+        return [[[O2PDFFunction_Type0 alloc] initWithDomain: domain
+                                                      range: range
+                                                       size: size
+                                              bitsPerSample: bitsPerSample
+                                                      order: order
+                                                     encode: encode
+                                                     decode: decode
+                                                       data: [stream data]]
+                autorelease];
     }
 
     if (type == 4) {
-        return [[O2PDFFunction_Type4 alloc] initWithDomain: domain
-                                                     range: range
-                                                calculator: [stream data]];
+        return [[[O2PDFFunction_Type4 alloc] initWithDomain: domain
+                                                      range: range
+                                                 calculator: [stream data]]
+                autorelease];
     }
 
     NSLog(@"Unknown function type in stream=%ld", (long)type);
+    return nil;
+}
+
++ (O2Function *) createFunctionWithObject: (O2PDFObject *) object {
+    object = [object realObject];
+    if (object == nil)
+        return nil;
+
+    if ([object objectType] == kO2PDFObjectTypeDictionary)
+        return [self
+                createFunctionWithDictionary: (O2PDFDictionary *) object];
+
+    if ([object objectType] == kO2PDFObjectTypeStream)
+        return [self createFunctionWithStream: (O2PDFStream *) object];
+
     return nil;
 }
 

@@ -49,6 +49,7 @@ typedef enum {
     WaylandDisplay *_display;
     BOOL _invalidated;
     NSMutableArray *_subwindows; // nonretained pointers; children retain their parent
+    NSMutableArray *_requestedOrder; // those of them that the last -orderSubWindows: gave, in its order
     int _level;
     NSUInteger _styleMask;
     CGSBackingStoreType _backingType; // stored, but ignored
@@ -103,6 +104,7 @@ typedef enum {
     // The size of the surface the compositor last saw committed (0 before the first commit): what it knows of the size.
     // The configure that is pending has the toplevel tiled or being resized, or answers a request for the decoration mode.
     BOOL _pendingTiled, _pendingResizing, _pendingAnswersDecoration;
+    NSSize _resizeStartSize; // the frame size when the user's resize began, NSZeroSize outside one
     // The application changed the size of the frame (-setFrame:) and no commit of that size has been made yet (see
     // -configured:), and whether the configure being applied was received before it was.
     BOOL _appSizeUncommitted, _pendingOlderThanAppSize;
@@ -118,6 +120,8 @@ typedef enum {
     // Ordered in by an application that may not take the input focus, so not mapped yet (see
     // -mapWouldTakeFocusFromOthers).
     BOOL _mapDeferred;
+    BOOL _staysLayerSurface; // it is one, and is mapped again
+    BOOL _mappedAboveFullscreen; // the layer it was mapped in (see -isShownAboveFullscreen)
     // The window was ordered out and is still mapped: the unmap waits for the end of the run loop pass, in
     // case the window is ordered in again within it (see -hideWindow).
     BOOL _unmapPending;
@@ -125,23 +129,37 @@ typedef enum {
     // created for a surface that has no role and configuration yet, and as a toplevel the
     // compositor would place and size it.
     BOOL _popupWaitingForParent;
+    BOOL _popupDismissed;
+    BOOL _ignoresMouse; // what the window system window was told last
+    BOOL _mouseWhereDrawn; // it takes the mouse only where it draws something (see CGSDrawnMask.h)
+    int _mouseCallPending, _drawnRectsPending, _parentCommitPending; // another thread asked the main thread for this already (atomic)
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
+    // Since when the keyboard is wanted for a surface that the compositor does not show yet: the window was made key, or
+    // the surface before had the keyboard. 0 when it is not.
+    uint64_t _keyboardWanted;
+    // When the window appeared to the user, or was pressed without having the keyboard. The program can answer -isKeyWindow
+    // itself, without a -makeKey: such a window gets the keyboard then, if it says that it is key.
+    uint64_t _keyboardOffered;
     // Activations in the compositor's configure events of this window whose report to the NSWindow is still queued
     // on the display (see -awaitsActivation).
     NSUInteger _pendingActivationReports;
+    // Size configures applied and reported to the NSWindow; presenting is held while they differ.
+    NSUInteger _sizeSerial, _reportedSizeSerial;
     // The activation is being reported to the NSWindow; its -becomeKeyWindow asks -makeKey, which is no new request.
     BOOL _reportingActivation;
     BOOL _configured;
     BOOL _toplevelIconSet; // the compositor was given an icon for the toplevel
     BOOL _activated;
     NSMutableSet *_surfaceOutputs;
+    BOOL _enteredOutput; // the surface has been on an output since it was mapped
     int32_t _bufferScale; // Integer output fallback, not fractional wire scale.
     uint32_t _renderScale120;
     BOOL _scaleUpdatePending, _subwindowRedrawPending, _subwindowRedrawNeeded;
     BOOL _clientDecorated, _pendingClientDecorated, _decorationForcedClient;
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
+    BOOL _darkFrame; // the frame is dark, as the window's content is (see -setDarkFrame:)
     BOOL _maximized, _pendingMaximized, _reportForced;
     NSSize _unmaximizedSize;
     // What the configure being applied said of fullscreen, what the last one applied said (told to the delegate), and the
@@ -173,6 +191,9 @@ typedef enum {
 - (void) removeSubwindow: (WaylandSubWindow *) child;
 - (void) updateSubwindows;
 - (void) scheduleSubwindowRedraw;
+- (BOOL) takesMouseWhereDrawn;
+// What the subwindows draw has changed, and no commit of the parent follows.
+- (void) commitDrawnRects;
 - (void) stackSubwindows;
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface;
 - (BOOL) isInvalidated;
@@ -198,6 +219,9 @@ typedef enum {
 - (BOOL) isPopup;
 - (struct wl_proxy *) layerSurface;
 - (BOOL) isPopupWaitingForParent;
+// Shown again as a popup of its parent once the parent is shown again (the parent was hidden, this window was not).
+- (void) waitForParent;
+- (void) allowDismissedPopup;
 - (void) ensureMapped;
 // A tool tip window: placed as an ungrabbed popup next to the pointer.
 - (BOOL) isTooltip;
@@ -207,6 +231,21 @@ typedef enum {
 - (WaylandWindow *) popupParent;
 - (void) updateLevelParent;
 - (uint32_t) popupGrabSerial;
+// Whether the window is shown as a layer surface, as the menu bar is.
+- (BOOL) wantsLayerSurface;
+// The place of a window that is a layer surface of its own among the others: higher is further in front.
+- (NSInteger) layerRank;
+// The keyboard focus came to the window's surface or left it. Only layer surfaces need it: a toplevel is told by the
+// activated state of its configures.
+- (void) keyboardFocusOnSurface: (BOOL) focused;
+- (void) mapAgain;
+- (void) pressed;
+// Asks for the keyboard anew for a layer surface that has it; NO for any other window.
+- (BOOL) raiseWithKeyboard;
+- (BOOL) isUnmapPending;
+- (void) pointerReleased;
+// Where a window that is a layer surface of its own is on the screen (see -[CGSWindowWayland getPlacedLayerOrigin:]).
+- (BOOL) getPlacedOrigin: (CGPoint *) origin;
 - (struct wl_proxy *) xdgSurface;
 - (void) unmap;
 // Tells the compositor where the application's main menu is (KDE's appmenu

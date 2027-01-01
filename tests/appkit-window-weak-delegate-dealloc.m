@@ -151,11 +151,15 @@ static NSWindow *createDeferredWindow(void) {
     return window;
 }
 
+// The application looks for released windows at the start of an event pass, before
+// the delayed updates of a window, which retain it, have run: one is not enough.
 static void drainReleasedWindows(void) {
-    [NSApp nextEventMatchingMask: NSEventMaskAny
-                       untilDate: [NSDate distantPast]
-                          inMode: NSDefaultRunLoopMode
-                         dequeue: NO];
+    for (int pass = 0; pass < 10; pass++) {
+        [NSApp nextEventMatchingMask: NSEventMaskAny
+                           untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
+                              inMode: NSDefaultRunLoopMode
+                             dequeue: NO];
+    }
 }
 
 static void testDelegateDeallocatesWhileAssigned(void) {

@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSMainMenuView.h>
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuWindow.h>
 #import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSWindow.h>
@@ -46,10 +47,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [NSFont menuBarFontOfSize: 0];
 }
 
-// The menu bar is part of the system's look and follows no menu's or application's appearance; only the light
-// appearance of the bar was measured (macOS 10.14.4, black-box), so it is always drawn in it.
+// The strip is part of its window's look and follows no menu's appearance (NSMenuView's answer). The window of the menu bar
+// along the top of the screen answers with the system's interface style.
 - (NSAppearance *) effectiveAppearance {
-    return [NSAppearance appearanceNamed: NSAppearanceNameAqua];
+    NSWindow *window = [self window];
+    return window != nil ? [window effectiveAppearance] : [NSAppearance appearanceNamed: NSAppearanceNameAqua];
+}
+
+- (BOOL) isDark {
+    NSAppearanceName name = [[self effectiveAppearance]
+        bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]];
+    return [name isEqualToString: NSAppearanceNameDarkAqua];
+}
+
+// QUIRK: in the dark menu bar the titles are white at full opacity, while the items of a dark menu are white at 84.7%.
+// Evidence: screen images of the menu bar on macOS 10.14.4 (tier 2, black-box). Test: appkit-menu-bar-dark.m
+- (NSColor *) titleColorSelected: (BOOL) selected {
+    if (selected)
+        return [NSColor selectedMenuItemTextColor];
+    return [self isDark] ? [NSColor whiteColor] : [NSColor menuItemTextColor];
 }
 
 // The menu bar is 22 points high on macOS 10.14.4 (-[NSMenu menuBarHeight], the thickness of the status bar and
@@ -65,11 +81,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _font = [[[self class] menuFont] retain];
     _selectedItemIndex = NSNotFound;
     [self sizeToFit];
+    [self observeMenu];
 
     return self;
 }
 
+// The strip has the titles of the menu's items, so it is drawn again when one is added, removed or changed. A menu
+// bar title is the title of the item's submenu, which changes with no item notification.
+- (void) observeMenu {
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    NSNotificationName names[] = {NSMenuDidAddItemNotification, NSMenuDidRemoveItemNotification,
+                                  NSMenuDidChangeItemNotification, _NSMenuDidChangeTitleNotification};
+
+    for (NSUInteger i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+        [center removeObserver: self name: names[i] object: nil];
+        [center addObserver: self selector: @selector(menuContentsChanged:) name: names[i] object: nil];
+    }
+}
+
+- (void) menuContentsChanged: (NSNotification *) note {
+    NSMenu *changed = [note object];
+
+    if (changed == [self menu] || [changed supermenu] == [self menu])
+        [self setNeedsDisplay: YES];
+}
+
 - (void) dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
     // [_menu release]; NSView does this for us
     [_font release];
     [_applicationName release];
@@ -91,6 +129,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setMenu: (NSMenu *) menu {
     [super setMenu: menu];
     [self sizeToFit];
+    [self setNeedsDisplay: YES];
 }
 
 // The menu bar names the first menu after the application and draws it in
@@ -127,9 +166,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     return [NSDictionary dictionaryWithObjectsAndKeys:
         font, NSFontAttributeName,
-        selected
-                ? [NSColor selectedMenuItemTextColor]
-                : [NSColor menuItemTextColor], NSForegroundColorAttributeName, nil
+        [self titleColorSelected: selected], NSForegroundColorAttributeName, nil
     ];
 }
 
@@ -279,10 +316,9 @@ static void drawSunkenBorder(NSRect rect) {
                     withAttributes: [self boldTitleAttributesSelected:
                                                   (i == _selectedItemIndex)]];
         else
-            [[self graphicsStyle] drawMenuItemText: title
-                                            inRect: titleRect
-                                           enabled: YES
-                                          selected: (i == _selectedItemIndex)];
+            [[self graphicsStyle] drawMenuBarItemText: title
+                                               inRect: titleRect
+                                                color: [self titleColorSelected: (i == _selectedItemIndex)]];
 
         previousBorderRect = borderRect;
 
@@ -299,17 +335,26 @@ static void drawSunkenBorder(NSRect rect) {
         NSPoint origin;
         NSRect fill = rect;
 
-        [[NSColor controlColor] setFill];
+        BOOL dark = [self isDark];
+
+        // The dark controlColor is translucent and would let the title below show through.
+        [(dark ? [NSColor mainMenuBarColor] : [NSColor controlColor]) setFill];
         fill.origin.x -= 4;
         fill.size.width += 4;
         NSRectFill(fill);
 
-        if (_selectedItemIndex == count)
-            drawSunkenBorder(rect);
+        if (_selectedItemIndex == count) {
+            if (dark)
+                [[self graphicsStyle] drawMenuBarItemBorderInRect: rect hover: NO selected: YES];
+            else
+                drawSunkenBorder(rect);
+        }
 
         origin = rect.origin;
         origin.x += 3;
         origin.y += floor((rect.size.height - size.height) / 2);
+        if (dark) // the arrow is black, or grey in a window that is not the key window
+            image = [image _imageByApplyingTintColor: [NSColor colorWithCalibratedWhite: 1 alpha: [[self window] isKeyWindow] ? 1 : 0.5]];
         [image compositeToPoint: origin operation: NSCompositeSourceOver];
     }
 }
@@ -337,11 +382,18 @@ static void drawSunkenBorder(NSRect rect) {
 
 // A press on the strip where no menu title is drags a window that is movable by
 // its background. Anything else tracks the menu as usual.
+//
+// A press that reaches a strip that is not on the screen any more (the event waited in the queue while the bar was
+// ordered out) starts nothing: the menu it would open has no strip to open from, and its place, computed from the
+// strip's frame in screen coordinates, is not where the window that would then be its parent is.
 - (void) mouseDown: (NSEvent *) event {
     NSWindow *window = [self window];
+    if (window == nil || ![window isVisible])
+        return;
+
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
 
-    if (window != nil && [window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
+    if ([window isMovableByWindowBackground] && [self itemIndexAtPoint: point] == NSNotFound) {
         [window performWindowDragWithEvent: event];
         return;
     }

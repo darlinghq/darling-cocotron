@@ -79,6 +79,7 @@ set(Onyx2D_sources
 	O2ImageDecoder_JPEG_libjpeg.m
 	O2ImageDecoder.m
 	O2ImageDestination.m
+	O2ImageMetadata.m
 	O2Image.m
 	O2Image+PDF.m
 	O2ImageSource_BMP.m
@@ -88,6 +89,7 @@ set(Onyx2D_sources
 	O2ImageSource.m
 	O2ImageSource_PNG.m
 	O2ImageSource_PSD.m
+	O2ImageSource_TGA.m
 	O2ImageSource_TIFF.m
 	O2Layer.m
 	O2LZW.m
@@ -128,6 +130,7 @@ set(Onyx2D_sources
 	O2PDFOperatorTable.m
 	O2PDFPage.m
 	O2PDFScanner.m
+	O2PDFSecurity.m
 	O2PDFStream.m
 	O2PDFString.m
 	O2PDFxrefEntry.m
@@ -199,7 +202,7 @@ if (DARLING_PPC)
 		INSTALL_NAME /System/Library/PrivateFrameworks/Onyx2D.framework/Versions/A/Onyx2D
 		LIBRARIES system launch system_notify system_asl system_dnssd system_kernel system_c system_malloc
 			system_pthread platform system_dyld compiler_rt macho keymgr unwind system_m system_blocks system_info
-			system_coreservices CoreFoundation objc Foundation z ColorSync
+			system_coreservices commonCrypto CoreFoundation objc Foundation z ColorSync
 			FreeType fontconfig jpeg png tiff gif
 		STATIC_LIBGCC
 		# __darling_vchroot_expand is looked up weakly (the ppc slice has no virtual chroot)

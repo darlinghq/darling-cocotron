@@ -6,6 +6,10 @@
 #import <Foundation/NSRaise.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSURL.h>
+#import <Foundation/NSValue.h>
+
+extern id objc_storeWeak(id *location, id value);
+extern id objc_loadWeak(id *location);
 
 @implementation NSManagedObjectID
 
@@ -22,6 +26,7 @@
 }
 
 - (void) dealloc {
+    objc_storeWeak((id *) &_persistentStore, nil);
     [_entity release];
     [_storeIdentifier release];
     [_referenceObject release];
@@ -58,8 +63,8 @@
     NSString *component;
     if (_isTemporaryID)
         component = [@"t" stringByAppendingString:_referenceObject];
-    else if (_persistentStore != nil)
-        component = [_persistentStore _URIComponentForReferenceObject:_referenceObject];
+    else if (_storeClass != Nil) // the URI stays the same once the store is gone
+        component = [_storeClass _URIComponentForReferenceObject:_referenceObject];
     else
         component = [_referenceObject description];
     NSString *path = [[@"/" stringByAppendingPathComponent:[_entity name]] stringByAppendingPathComponent:component];
@@ -69,8 +74,23 @@
                                      path: path] autorelease];
 }
 
+// for sort descriptors on objectID: temporary IDs first as on macOS, then p2 before p10
+- (NSComparisonResult) compare: (NSManagedObjectID *) other {
+    if (_isTemporaryID != [other isTemporaryID])
+        return _isTemporaryID ? NSOrderedAscending : NSOrderedDescending;
+    NSComparisonResult result = [(_storeIdentifier ?: @"") compare: ([other storeIdentifier] ?: @"")];
+    if (result == NSOrderedSame)
+        result = [([_entity name] ?: @"") compare: ([[other entity] name] ?: @"")];
+    if (result != NSOrderedSame)
+        return result;
+    id reference = [other referenceObject];
+    if ([_referenceObject isKindOfClass: [NSNumber class]] && [reference isKindOfClass: [NSNumber class]])
+        return [_referenceObject compare: reference];
+    return [([_referenceObject description] ?: @"") compare: ([reference description] ?: @"") options: NSNumericSearch];
+}
+
 - (NSPersistentStore *) persistentStore {
-    return _persistentStore;
+    return objc_loadWeak((id *) &_persistentStore); // nil once the store is deallocated
 }
 
 - (void) setStoreIdentifier: (NSString *) value {
@@ -87,7 +107,8 @@
 }
 
 - (void) setPersistentStore: (NSPersistentStore *) store {
-    _persistentStore = store;
+    objc_storeWeak((id *) &_persistentStore, store);
+    _storeClass = [store class];
 }
 
 - (NSString *) description {

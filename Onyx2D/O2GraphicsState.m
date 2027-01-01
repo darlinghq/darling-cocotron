@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Geometry.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2Surface.h>
+#include <math.h>
 
 @implementation O2GState
 
@@ -62,6 +63,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _style = NULL;
     _shouldAntialiasFonts = YES;
     _focusRingColor = nil;
+    _edrTargetHeadroom = 1.0f;
     return self;
 }
 
@@ -260,13 +262,11 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
 }
 
 - (O2Rect) convertRectToDeviceSpace: (O2Rect) rect {
-    O2UnimplementedMethod();
-    return O2RectZero;
+    return O2RectApplyAffineTransform(rect, _deviceSpaceTransform);
 }
 
 - (O2Rect) convertRectToUserSpace: (O2Rect) rect {
-    O2UnimplementedMethod();
-    return O2RectZero;
+    return O2RectApplyAffineTransform(rect, O2AffineTransformInvert(_deviceSpaceTransform));
 }
 
 void O2GStateSetDeviceSpaceCTM(O2GState *self, O2AffineTransform transform) {
@@ -307,6 +307,12 @@ void O2GStateAddClipToMask(O2GState *self, O2Image *image, O2Rect rect) {
     [self->_clipState addMask: image
                        inRect: rect
                     transform: self->_deviceSpaceTransform];
+}
+
+void O2GStateSetSoftMask(O2GState *self, O2Image *image, O2Rect rect,
+                         O2AffineTransform transform)
+{
+    [self->_clipState setSoftMask: image inRect: rect transform: transform];
 }
 
 O2ColorRef O2GStateStrokeColor(O2GState *self) {
@@ -534,8 +540,21 @@ void O2GStateSetMiterLimit(O2GState *self, O2Float limit) {
 void O2GStateSetLineDash(O2GState *self, O2Float phase, const O2Float *lengths,
                          size_t count)
 {
+    // Lengths of which one is negative or all are zero change nothing, not even the phase. Observed on macOS 26.7.3
+    // (black box). Test: tests/coregraphics-dash-odd-count.c
+    if (lengths != NULL && count > 0) {
+        BOOL usable = NO;
+        for (size_t i = 0; i < count; i++) {
+            if (lengths[i] < 0)
+                return;
+            usable |= lengths[i] != 0;
+        }
+        if (!usable)
+            return;
+    }
+
     self->_dashPhase = phase;
-    self->_dashLengthsCount = count;
+    self->_dashLengthsCount = lengths != NULL ? count : 0;
 
     if (self->_dashLengths != NULL)
         NSZoneFree(NULL, self->_dashLengths);

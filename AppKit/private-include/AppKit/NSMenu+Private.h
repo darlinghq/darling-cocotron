@@ -27,6 +27,9 @@
 // application's (see the NSAppearanceCustomization documentation).
 NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 
+// Posted by a menu when -setTitle: changes its title, for the menu bar, which shows the title of an item's submenu.
+extern NSString *const _NSMenuDidChangeTitleNotification;
+
 @interface NSMenu (Private)
 
 // Asks for padding at one edge of the menu. Menus have no edge padding
@@ -47,6 +50,14 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 // The delegate's -menuNeedsUpdate: for this menu, then the validation of its own items (not of its submenus'
 // items, which are brought up to date when they are shown): what happens to a menu that is about to be shown.
 - (void) _updateWithoutSubmenus;
+
+// Shows the menu and tracks it: what -popUpMenuPositioningItem:atLocation:inView: does, but the chosen item is returned
+// and its action is not sent. A `cellHeight` above 0 is for the menu of a pop-up cell with its top left corner at the
+// point: the item (the first one for nil) lies over the middle of the cell, and is highlighted until the pointer moves.
+- (NSMenuItem *) _trackPositioningItem: (NSMenuItem *) item
+                         atScreenPoint: (NSPoint) screenPoint
+                            cellHeight: (CGFloat) cellHeight
+                                inView: (NSView *) view;
 
 // The view the menu is being presented from while a pop-up presentation is active: the view of
 // +popUpContextMenu:withEvent:forView: or of -popUpMenuPositioningItem:atLocation:inView:. nil when the menu is not

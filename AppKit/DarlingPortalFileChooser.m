@@ -61,6 +61,8 @@ static NSString *const HostRoot = @"/Volumes/SystemRoot";
 
 @interface NSSavePanel (DarlingPortalPrivate)
 - (NSString *) _nameWithAllowedExtension: (NSString *) name;
+- (BOOL) _shouldConfirmReplacingPath: (NSString *) path;
+- (BOOL) _confirmReplacingModal: (NSString *) path;
 - (void) _setFilename: (NSString *) filename;
 - (void) _setAcceptedPaths: (NSArray *) paths;
 @end
@@ -291,8 +293,13 @@ static NSString *globForExtension(NSString *extension) {
         NSString *name = [self nameFieldStringValue];
         if ([name length] == 0)
             name = [[self filename] lastPathComponent];
+        // The dialog of the host takes a file name, which has ":" for a "/" of the name field.
         if ([name length] > 0)
-            [options setObject: name forKey: @"current_name"];
+            [options setObject: [name stringByReplacingOccurrencesOfString: @"/"
+                                                                withString: @":"
+                                                                   options: NSLiteralSearch
+                                                                     range: NSMakeRange(0, [name length])]
+                        forKey: @"current_name"];
     }
 
     return [NSDictionary dictionaryWithObjectsAndKeys:
@@ -514,8 +521,10 @@ NSString *DarlingPortalHostPathForGuestPath(NSString *path) {
     NSString *host = [path substringFromIndex: [HostRoot length]];
     if ([host length] > 1 && [host hasSuffix: @"/"])
         host = [host substringToIndex: [host length] - 1];
-    if ([host rangeOfString: @"\0"].location != NSNotFound ||
-        [[host componentsSeparatedByString: @"/"] containsObject: @".."])
+    // Path checks search literally.
+    NSCharacterSet *slash = [NSCharacterSet characterSetWithCharactersInString: @"/"];
+    if ([host rangeOfString: @"\0" options: NSLiteralSearch].location != NSNotFound ||
+        [[host componentsSeparatedByCharactersInSet: slash] containsObject: @".."])
         return nil;
     return host;
 }
@@ -1117,10 +1126,19 @@ static unsigned long long requestCounter;
                 NSString *path = [paths objectAtIndex: 0];
                 // The portal returns the name as typed; the panel adds the first
                 // allowed extension, like its own.
-                [_panel _setFilename: [[path stringByDeletingLastPathComponent]
-                                              stringByAppendingPathComponent:
-                                                      [_panel _portalNameWithRequiredExtension:
-                                                                      [path lastPathComponent]]]];
+                NSString *name = [_panel _portalNameWithRequiredExtension: [path lastPathComponent]];
+                NSString *target = [[path stringByDeletingLastPathComponent]
+                        stringByAppendingPathComponent: name];
+                // The dialog could only confirm replacing the name it returned.
+                if (![name isEqualToString: [path lastPathComponent]] &&
+                    [_panel _shouldConfirmReplacingPath: target]) {
+                    // The answer is in: nothing more is read while the question runs its own loop.
+                    [self invalidate];
+                    if (![_panel _confirmReplacingModal: target])
+                        response = NSCancelButton;
+                }
+                if (response == NSOKButton)
+                    [_panel _setFilename: target];
             }
         }
     }

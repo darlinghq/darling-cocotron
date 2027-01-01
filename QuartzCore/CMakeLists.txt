@@ -27,7 +27,9 @@ set(QuartzCore_sources
 	CADisplay.m
 	CADisplayMode.m
 	CADisplayLink.m
+	CADynamicProperties.m
 	CAPackage.m
+	CAPathSegments.m
 	CAState.m
 	CAStateController.m
 	CAWindowServer.m
@@ -40,15 +42,18 @@ set(QuartzCore_sources
 	CAEmitterLayer.m
 	CAFrameRateRange.m
 	CALayerContext.m
+	CALayerDrawnMask.m
 	CALayerPlane.m
 	CAKeyedCoding.m
 	CALayer.m
+	CALayerRender.m
 	CALayerHost.m
 	CARemoteLayer.m
 	CATextLayer.m
 	CAMediaTimingFunction.m
 	CAPropertyAnimation.m
 	CARenderer.m
+	CARetire.m
 	CATransactionGroup.m
 	CATransaction.m
 	CATransform3D.m
@@ -81,8 +86,10 @@ set(QuartzCore_sources
 	CAOpenGLLayer.m
 	CAPresentationModifier.m
 	CAMetalLayer.mm
+	CAMetalPresentationScheduler.cpp
 	CAEAGLLayer.m
 	CAMetalDrawable.mm
+	CAMetalDisplayLink.mm
 	CAMetalZeroCopy.mm
 	CAMetalZeroCopyEGL.mm
 	CAMetalZeroCopySelfTest.mm
@@ -166,7 +173,7 @@ if (DARLING_PPC)
 	# CARemoteLayer.m (CARemoteLayerServer and CARemoteLayerClient, Mac OS X 10.7) needs remote contexts, which the ppc
 	# slice lacks (see CAContext.m), and blocks
 	foreach (source IN LISTS QuartzCore_sources)
-		if (source MATCHES "\\.mm$" OR source STREQUAL "CAEAGLLayer.m" OR source STREQUAL "CARemoteLayer.m")
+		if (source MATCHES "\\.mm$" OR source STREQUAL "CAEAGLLayer.m" OR source STREQUAL "CARemoteLayer.m" OR source STREQUAL "CAMetalPresentationScheduler.cpp")
 			continue ()
 		endif ()
 		list(APPEND quartzcore_ppc_sources "${qc_ppc_mirror}/${source}")
@@ -192,6 +199,7 @@ if (DARLING_PPC)
 		COMPATIBILITY_VERSION ${DYLIB_COMPAT_VERSION}
 		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
 		LIBRARIES system CoreFoundation objc Foundation Onyx2D OpenGL CoreGraphics CoreText ImageIO
+		REEXPORT CoreImage
 		STATIC_LIBGCC)
 	add_dependencies(QuartzCore_ppc quartzcore_ppc_mirror_target coretext_ppc_mirror_target
 		coregraphics_ppc_mirror_target onyx2d_ppc_mirror_target cf_ppc_mirror foundation_ppc_mirror_target)

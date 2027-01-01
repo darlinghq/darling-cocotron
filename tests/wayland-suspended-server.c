@@ -5,13 +5,16 @@
 // compositor does for a toplevel it stops repainting: it suspends each toplevel two seconds after the toplevel's
 // first configure was acknowledged (and whenever the client asks to be minimized), and lifts the suspension three
 // seconds later. Prints SUSPENDED and RESUMED lines. Usage: wayland-suspended-server <socket name>
-// With "<socket name> <width> <height> maximized|maximized-stay|sequence|fullscreen|plain" it instead sends each toplevel one more
-// configure of that size after the first one is acknowledged, with that state or none, and prints CONFIGURED. The
-// maximized and sequence toplevels are then configured further, each step after the client acknowledged the last
-// configure and committed a surface of that width: maximized, then 0x0 without states (UNMAXIMIZED); sequence:
-// maximized, fullscreen, maximized, then 0x0 without states (sequence: or 500 ms after the
-// acknowledgement, whichever comes first; maximized: 500 ms after the last commit, restarted by every commit). It never suspends. Every commit of a shm buffer prints
-// COMMIT <width> <height>, and a commit without a new shm buffer prints COMMIT-NOBUF.
+// With "<socket name> <width> <height> maximized|maximized-stay|maximized-release|sequence|fullscreen|plain" it instead
+// sends each toplevel one more configure of that size after the first one is acknowledged, with that state or none, and
+// prints CONFIGURED. The maximized and sequence toplevels are then configured further, each step after the client
+// acknowledged the last configure and committed a surface of that width: maximized, then 0x0 without states
+// (UNMAXIMIZED); sequence: maximized, fullscreen, maximized, then 0x0 without states (sequence: or 500 ms after the
+// acknowledgement, whichever comes first; maximized: 500 ms after the last commit, restarted by every commit).
+// maximized-release: maximized-stay, but every shm buffer is released once it has been looked at, and the configure of
+// the given size is sent 200 ms after the last initial shm buffer commit (restarted on each shm commit) instead of
+// on the first acknowledgement, so that initial-show redraws settle before the configure arrives. It never suspends.
+// Every commit of a shm buffer prints COMMIT <width> <height>, and a commit without a new shm buffer prints COMMIT-NOBUF.
 // Build: cc wayland-suspended-server.c xdg-shell-server.c -lwayland-server (xdg-shell-server-protocol.h and
 // xdg-shell-server.c come from wayland-scanner server-header and private-code on xdg-shell.xml)
 #include <stdio.h>
@@ -28,6 +31,7 @@ static const uint32_t *later_steps; // after the first forced configure; 0 is th
 static int later_count, later_next, last_acked;
 static uint32_t last_serial;
 static struct toplevel *current;
+static int release_buffers, configure_on_commit;
 
 struct toplevel {
     struct wl_resource *surface, *toplevel;
@@ -79,8 +83,12 @@ static void next_step(struct toplevel *t) {
 
 static int timer_fired(void *data) {
     struct toplevel *t = data;
-    if (forced_width > 0) { // forced-size mode: the timer only advances the steps
-        next_step(t);
+    if (forced_width > 0) { // forced-size mode: send the delayed configure or advance the steps
+        if (configure_on_commit && current == t) {
+            configure_on_commit = 0;
+            send_forced_size(t, forced_width, forced_height, forced_state);
+        } else
+            next_step(t);
         return 0;
     }
     if (t->phase == 1) {
@@ -106,11 +114,31 @@ static struct wl_resource *attached;
 static void surface_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {
     attached = b;
 }
+// Whether a pixel of the buffer is red (tests/appkit-window-configured-size-first-present.m paints a stale layout so).
+static int has_red(struct wl_shm_buffer *buffer) {
+    int red = 0;
+    wl_shm_buffer_begin_access(buffer);
+    for (int y = 0; y < wl_shm_buffer_get_height(buffer) && !red; y++) {
+        const uint32_t *row = (const uint32_t *) ((const char *) wl_shm_buffer_get_data(buffer) +
+                                                  y * wl_shm_buffer_get_stride(buffer));
+        for (int x = 0; x < wl_shm_buffer_get_width(buffer) && !red; x++)
+            red = ((row[x] >> 16) & 0xff) > 200 && ((row[x] >> 8) & 0xff) < 60 && (row[x] & 0xff) < 60;
+    }
+    wl_shm_buffer_end_access(buffer);
+    return red;
+}
+
 static void surface_commit(struct wl_client *c, struct wl_resource *r) {
     struct wl_shm_buffer *buffer = attached ? wl_shm_buffer_get(attached) : NULL;
     if (buffer) {
         printf("COMMIT %d %d\n", wl_shm_buffer_get_width(buffer), wl_shm_buffer_get_height(buffer));
+        if (has_red(buffer))
+            printf("RED %d %d\n", wl_shm_buffer_get_width(buffer), wl_shm_buffer_get_height(buffer));
         fflush(stdout);
+        if (release_buffers)
+            wl_buffer_send_release(attached);
+        if (current && configure_on_commit)
+            wl_event_source_timer_update(current->timer, 200);
         if (current && last_acked && later_next < later_count && wl_shm_buffer_get_width(buffer) == forced_width) {
             if (later_count == 1) // maximized: step only after 500 ms without a commit, so the forced size stays up
                 wl_event_source_timer_update(current->timer, 500);
@@ -219,7 +247,9 @@ static void xdg_surface_ack(struct wl_client *c, struct wl_resource *r, uint32_t
         last_acked = 1;
     if (t != NULL && t->phase == 0) {
         t->phase = 1;
-        if (forced_width > 0) {
+        if (release_buffers) {
+            configure_on_commit = 1;
+        } else if (forced_width > 0) {
             send_forced_size(t, forced_width, forced_height, forced_state);
         } else
             wl_event_source_timer_update(t->timer, 2000);
@@ -248,7 +278,8 @@ static void bind_wm(struct wl_client *c, void *data, uint32_t version, uint32_t 
 
 int main(int argc, char **argv) {
     if (argc != 2 && argc != 5) {
-        fprintf(stderr, "usage: %s <socket name> [<width> <height> maximized|maximized-stay|sequence|fullscreen|plain]\n", argv[0]);
+        fprintf(stderr, "usage: %s <socket name> [<width> <height> "
+                        "maximized|maximized-stay|maximized-release|sequence|fullscreen|plain]\n", argv[0]);
         return 2;
     }
     if (argc == 5) {
@@ -256,7 +287,8 @@ int main(int argc, char **argv) {
         forced_height = atoi(argv[3]);
         static const uint32_t unmaximize[] = {0}, sequence[] = {XDG_TOPLEVEL_STATE_FULLSCREEN,
                                                                  XDG_TOPLEVEL_STATE_MAXIMIZED, 0};
-        forced_state = !strcmp(argv[4], "maximized") || !strcmp(argv[4], "maximized-stay") ||
+        release_buffers = !strcmp(argv[4], "maximized-release");
+        forced_state = release_buffers || !strcmp(argv[4], "maximized") || !strcmp(argv[4], "maximized-stay") ||
                        !strcmp(argv[4], "sequence") ? XDG_TOPLEVEL_STATE_MAXIMIZED
                        : !strcmp(argv[4], "fullscreen") ? XDG_TOPLEVEL_STATE_FULLSCREEN : 0;
         if (!strcmp(argv[4], "maximized")) {

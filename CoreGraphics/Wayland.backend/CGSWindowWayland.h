@@ -103,6 +103,8 @@ typedef enum {
     CGPoint _subsurfaceGrab, _subsurfaceGrabOffset;
     // The offset in the parent's surface that was sent last.
     CGPoint _subsurfaceOffset;
+    // The place among the windows attached to the same one: above it when positive, below when negative.
+    double _subsurfaceOrder;
     // The window system's activation of the toplevel at the root of the tree, which subsurface windows share.
     BOOL _rootActivated;
     // A window of the Window Manager (not the UI layer's): the window it belongs to, and the strip above it that the
@@ -118,15 +120,25 @@ typedef enum {
     NSString *_titleDrawn;
     CGSToplevelConfigure _lastConfigure; // the last configure the compositor sent a toplevel, for reporting it again
     CGSWaylandRole _role;
+    // While a thread that is not the main one makes the role: the queue the events of the role's objects come on.
+    struct wl_event_queue *_roleQueue;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
     CGSWindowWayland *_popupParent;
+    // A menu that is tracked (-setToplevelHoldsInputForMenu:): its pop-up takes a grab, with the serial it was taken with.
+    BOOL _holdsMenuInput, _popupGrabbed, _popupConfigured, _popupMaking, _grabRefused;
+    uint32_t _popupSerial;
     // The window a floating window is a child of (not retained, see -updateLevelParent).
     CGSWindowWayland *_levelParent;
     BOOL _shown; // ordered in and not ordered out since
+    BOOL _modalRaisePending; // -keepModalWindowsInFront has its work queued
+    unsigned long _rawShownOrder; // a window of the Window Manager: when it was last ordered in, counting up
+    CGSWindowWayland *_rawBelow; // while it is ordered in behind that window, not retained
     // While the window is being unmapped the configures that arrive include ones the compositor sent
     // before it saw the unmapping, and acknowledging those is a protocol error: only the last one, the
     // answer to the empty commit, is acknowledged, when the unmapping is over.
     BOOL _unmapping;
+    // The layer surface is a menu bar that keeps its space free.
+    BOOL _reservesSpace;
     // The toplevel was unmapped by ordering it out; the compositor forgets its title, size limits and parent then.
     BOOL _unmappedToplevel;
     BOOL _hasPendingConfigure;
@@ -149,6 +161,16 @@ typedef enum {
     BOOL _ui;
     CGRect _uiFrame; // in the space of -setToplevelFrame:
     CGSToplevelHints _uiHints;
+    // A kCGSToplevelKindPlaced surface: its output (only to compare with), and what the compositor was told last.
+    struct wl_proxy *_uiLayerOutput;
+    BOOL _uiLayerKeyboardOffered; // a placed window was told it may have the keyboard
+    int32_t _uiLayerX, _uiLayerY;
+    BOOL _uiLayerPlaced; // there is such a surface now
+    // Where its top left corner is in the display space: as asked for, as last committed, and as the compositor has it in
+    // the events read now. In between are the commits it has not answered the sync of yet, oldest first.
+    CGPoint _uiLayerOrigin, _uiLayerCommittedOrigin, _uiLayerTakenOrigin;
+    struct CGSLayerPlace { struct wl_proxy *sync; CGPoint origin; } *_uiLayerPlaces;
+    unsigned _uiLayerPlaceCount;
     CGSize _uiMinimumSize, _uiMaximumSize;
     BOOL _uiLimitsSet;
     // Who draws the window's frame, as asked: 0 not asked, 1 the compositor, 2 the client, 3 asked to leave it open.
@@ -169,6 +191,10 @@ typedef enum {
     // org_kde_kwin_appmenu object that tells the compositor, while the window is a toplevel and there is a manager.
     NSString *_uiMenuService, *_uiMenuPath;
     struct wl_proxy *_uiAppMenu;
+    // Whether the compositor is asked for a dark frame (see -setToplevelDarkFrame:), and the
+    // org_kde_kwin_server_decoration_palette object that asks, while the window is a toplevel and there is a manager.
+    BOOL _uiDarkFrame;
+    struct wl_proxy *_uiPalette;
     // What the window shows of a title bar and who draws the frame (see -setToplevelTitlebarKind:), and the frame the
     // UI layer draws inside the surface (see -setToplevelClientDecorationLayout:).
     CGSToplevelTitlebarKind _uiTitlebarKind;
@@ -180,10 +206,30 @@ typedef enum {
     // What the events of the configure sequence in progress said.
     CGSToplevelConfigure _uiPending;
     BOOL _uiMinimizeAdvertised;
-    BOOL _uiPositionSent; // the plasma surface was told the position below
-    CGPoint _uiPositionSentTopLeft;
+    BOOL _uiPositionSent; // the plasma surface was told where the window is; the frame and offset seen last:
+    CGRect _uiPositionFrame;
+    CGPoint _uiPositionOffset;
     BOOL _uiSkipsTaskbar; // the task lists leave the window out (plasma shell)
     BOOL _uiIgnoresMouse;
+    // Where the window takes the mouse when that is where it draws something: the mask of the backing that was committed last
+    // (NULL: none yet, the whole window takes it), and the rectangles of it and of the child surfaces. Only the main thread
+    // uses this, but for what is named below.
+    BOOL _uiMouseWhereDrawn;
+    uint8_t *_uiDrawnMask;
+    size_t _uiDrawnMaskWidth, _uiDrawnMaskHeight, _uiDrawnCell; // cells, and pixels of one
+    CGSDrawnRect *_uiDrawnRects, *_uiDrawnChildRects;
+    size_t _uiDrawnRectCount, _uiDrawnChildRectCount;
+    CGRect _uiDrawnStale;     // the part of the backing that the mask is not up to date with, in pixels
+    CFAbsoluteTime _uiDrawnPause; // the mask is not updated before this
+    double _uiDrawnTook;          // the last update, in seconds
+    BOOL _uiDrawnUpdatePending;
+    CGRect _uiDrawnElsewhere;     // the part of the backing that another thread presented since
+    int _uiDrawnElsewherePending; // the main thread was asked to look at it (atomic)
+    // The input region the surface has: the rectangles, or nil for all of it. Read by any thread.
+    // Recursive. Held by the thread that presents a frame from the attach to the commit, so that the main thread's commit
+    // of other state does not fall in between.
+    pthread_mutex_t _uiFrameLock;
+    NSData *_uiInputRegion;
     // The compositor's first configure of the role was acknowledged: content may be attached.
     BOOL _uiConfigured;
     // alpha-modifier-v1's object for the surface, and the opacity the UI layer asked for.
@@ -199,6 +245,7 @@ typedef enum {
     size_t _uiBackingWidth, _uiBackingHeight, _uiBackingRowBytes;
     CGRect _uiBackingDamage; // in backing pixels; CGRectNull while there is none
     BOOL _uiBackingPending, _uiBackingOpaque;
+    unsigned _uiBackingMarks; // counts what was marked, to tell a frame marked during a present
     struct CGSWaylandPresentBuffer _uiBuffers[2];
     struct wl_proxy *_uiFrameCallback;
     BOOL _uiReleasePollPending; // a look at the release points of the buffers is scheduled
@@ -221,6 +268,7 @@ typedef enum {
     uint64_t _orderStamp, _creationStamp;
     BOOL _uiActivated, _uiSuspended;
     BOOL _uiMinimized;
+    BOOL _uiMinimizeWaits; // to be minimized when the first configure arrives
     // Fullscreen: what was asked for, what the compositor said, and whether a change waits for its answer.
     BOOL _uiFullscreenRequested, _uiFullscreen, _uiFullscreenSettling;
     NSUInteger _uiSettleToken;
@@ -238,6 +286,8 @@ typedef enum {
 // The order of the window among the process' windows (see the connection's -orderedToplevelWindowIDs): larger is further
 // in front. A window that was never ordered or activated is behind those that were, the older window in front.
 - (uint64_t) orderRank;
+// The window was clicked or activated: the program's modal windows go back in front of it.
+- (void) keepModalWindowsInFront;
 // Makes the window the first in the order of the process' windows.
 - (void) bumpOrder;
 // Whether the UI layer ordered the window in: shown, or held back from the compositor.
@@ -268,6 +318,14 @@ typedef enum {
 - (BOOL) continueSubsurfaceDragToPoint: (CGPoint) point onSurface: (struct wl_proxy *) surface;
 - (void) endSubsurfaceDrag;
 // The window whose title strip the surface is, for the pointer that is over it (nil when it is no title strip).
+- (CGFloat) titleStripHeight;
+- (CGSWindowWayland *) subsurfaceRoot;
+// Hit testing of the windows attached to this one, for the pointer (see CGSWindowWayland.m).
+- (void) commitSubsurfaceParent;
+// The pointer came into the window or one attached to it, or a button was pressed there.
+- (void) pointerEnteredSurfaceTree;
+- (CGPoint) offsetInSubsurfaceRoot;
+- (struct wl_proxy *) surfaceAtPoint: (CGPoint) point localPoint: (CGPoint *) local depth: (int) depth;
 - (BOOL) isTitleStripSurface: (struct wl_proxy *) surface;
 // The press or release of the left button on the title strip: the close box acts, the rest takes hold of the window.
 - (void) titleStripButtonPressed: (BOOL) pressed atPoint: (CGPoint) point;
@@ -291,6 +349,8 @@ typedef enum {
 
 // The role the window has, CGSWaylandRoleNone before it is first used.
 - (CGSWaylandRole) role;
+// Whether a surface made for the window (-createSurface) is a subsurface of its wl_surface
+- (BOOL) takesSubsurfaces;
 - (BOOL) isShown;
 - (BOOL) isActivated;
 // Whether the window is a display overlay (see -becomeDisplayOverlay:). Its input is the process' own but
@@ -325,7 +385,16 @@ typedef enum {
 - (struct wl_proxy *) xdgSurfaceProxy;
 - (struct wl_proxy *) toplevelProxy;
 - (struct wl_proxy *) popupProxy;
+// Whether the compositor was given contents of the window since it was shown (the UI layer's backing, or a surface that is
+// drawn by other means, whose frames are not seen here).
+- (BOOL) hasContentsOnSurface;
 - (struct wl_proxy *) layerSurfaceProxy;
+// Whether the frame lies on another output than the one the last kCGSToplevelKindPlaced surface was made for.
+- (BOOL) placedLayerSurfaceLeftOutput;
+// Where the top left corner of a kCGSToplevelKindPlaced surface is, in the display space, for the compositor when it sent
+// the event that is read now. NO for any other window.
+- (BOOL) getPlacedLayerOrigin: (CGPoint *) origin;
+- (void) layerPlaceTaken: (struct wl_proxy *) sync;
 // The pop-up grab: the serial of the input event that entitles the pop-up to a grab, set before the window is shown (0:
 // no grab).
 - (void) setToplevelPopupGrabSerial: (uint32_t) serial;
@@ -334,6 +403,8 @@ typedef enum {
 - (void) setToplevelContentOffset: (CGPoint) offset;
 // Tells the compositor where the window's application menu is, or that there is none (the appmenu manager came or went).
 - (void) applyApplicationMenu;
+// Asks the compositor for a dark frame, or takes the request back (also when the palette manager came or went).
+- (void) applyDarkFrame;
 // Replaces CGSWindow's -setToplevelFrame: for a frame the window system itself reported (the UI layer's window
 // follows it): remembers it without asking the window system for it.
 - (void) noteToplevelFrame: (CGRect) frame;
@@ -348,8 +419,13 @@ typedef enum {
 - (void) alphaModifierAvailable;
 // The opacity the window lists in CGWindowListCopyWindowInfo().
 - (CGFloat) listedAlpha;
+// What the window lists say of the window, in this process and in the others.
+- (CGSWindowListing) listing;
 - (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
 - (void) commitUISurface;
+// Commits what is pending for the surface. NO if another thread is in the middle of a frame: the commit of that one may
+// apply it, or may be out already, so the caller has to come back. Waits for nothing.
+- (BOOL) commitPendingState;
 
 @end
 
@@ -362,6 +438,12 @@ typedef enum {
 - (void) frameCallbackDone: (struct wl_proxy *) callback;
 // Shows the backing if there is one waiting and the window is ready for a frame.
 - (void) presentBackingIfPossible;
+// Where the window takes the mouse (see -setToplevelTakesMouseWhereDrawn: in CGSWindow.h), in points of the surface.
+- (void) setInputRegion: (NSData *) rects;
+- (BOOL) inputRegionContainsPoint: (CGPoint) point;
+- (void) updateInputRegion;
+- (void) frameOfOtherThreadCommitted;
+- (void) forgetDrawnMask;
 // The window is shown (a new role) or hidden (the role is gone, the surface unmapped), or going away.
 - (void) presentSurfaceShown;
 - (void) presentSurfaceHidden;

@@ -33,18 +33,27 @@ static int applicationsAllocated;
 @end
 
 @interface StandInPlaceholder : NSObject <NSCoding>
+{
+	NSString *_className;
+}
 @property (copy) NSString *className;
 @end
 @implementation StandInPlaceholder
+@synthesize className = _className;
 - (void) encodeWithCoder: (NSCoder *) coder { [coder encodeObject: self.className forKey: @"NSClassName"]; }
 - (id) initWithCoder: (NSCoder *) coder { return [self init]; }
 @end
 
 @interface StandInObjectData : NSObject <NSCoding>
+{
+	id _root;
+	NSArray *_objects;
+}
 @property (retain) id root;
 @property (retain) NSArray *objects;
 @end
 @implementation StandInObjectData
+@synthesize root = _root, objects = _objects;
 - (void) encodeWithCoder: (NSCoder *) coder
 {
     NSMutableArray *parents = [NSMutableArray array];

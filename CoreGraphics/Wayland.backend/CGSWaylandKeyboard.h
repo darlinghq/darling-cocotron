@@ -29,6 +29,7 @@
 
 #import <Foundation/NSObject.h>
 #import <CoreFoundation/CFRunLoop.h>
+#import <CoreGraphics/CGEvent.h>
 #include <stdint.h>
 #include <wayland-util.h>
 
@@ -44,12 +45,17 @@ struct wl_proxy;
     CGSWaylandKeymap *_keymap;         // not retained either
     struct wl_proxy *_focus;           // the surface with the keyboard focus, compared by value only
     struct wl_proxy *_unmappedFocus;   // the focused surface the process unmapped itself, compared by value only
+    BOOL _resignedOnLeave;
+    uint64_t _leaveResignTimeNs;
     NSMutableDictionary *_heldKeyIdentities;
     NSMutableDictionary *_heldHotKeys; // keycode -> uids of the hot keys its press selected
     NSMutableSet *_composingKeys;      // keycodes held down whose press went into a dead key or compose sequence
     struct wl_proxy *_modifierSync;
     int _modifierKeycode;
     BOOL _hasModifierKeycode, _syncModifierFlags, _classifyHeldKeys;
+    // The pending modifier key is the return of a posted event (CGSWaylandInputTakeEcho()).
+    BOOL _modifierIsEcho;
+    CGEventRef _modifierPosted;
     int32_t _repeatRate, _repeatDelay;
     uint32_t _repeatKeycode;
     CFRunLoopTimerRef _repeatTimer;
@@ -83,6 +89,8 @@ struct wl_proxy;
 - (void) surfaceUnmapped: (struct wl_proxy *) surface;
 // The window system object is gone: the focus on it ends without a leave event.
 - (void) surfaceDestroyed: (struct wl_proxy *) surface;
+// Returns YES once if a recent wl_keyboard.leave resigned focus before the seat dropped its keyboard.
+- (BOOL) consumeRecentLeaveResign;
 
 // Whether the key with the Carbon virtual key code is down, as far as the seat has told this process: the keys of
 // the keyboard while one of its surfaces has the focus (Wayland tells a client nothing about the keys while another

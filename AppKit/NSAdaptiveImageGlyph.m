@@ -11,6 +11,7 @@
 #ifndef __ppc__
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #endif
+#include "darling-ustring.h"
 
 // GUESS: the coder key is not observable from the Swift API (X28 only shows the Codable keys).
 static NSString *const NSAdaptiveImageGlyphImageContentKey = @"NSAdaptiveImageGlyphImageContent";
@@ -135,7 +136,7 @@ NSAttributedStringKey const NSAdaptiveImageGlyphAttributeName = @"CTAdaptiveImag
 {
     NSMutableDictionary *attrs = [NSMutableDictionary dictionaryWithDictionary:attributes];
     [attrs setObject: adaptiveImageGlyph forKey: NSAdaptiveImageGlyphAttributeName];
-    return [[[self alloc] initWithString:@"￼" attributes:attrs] autorelease];
+    return [[[self alloc] initWithString:DARLING_USTR("￼") attributes:attrs] autorelease];
 }
 
 @end

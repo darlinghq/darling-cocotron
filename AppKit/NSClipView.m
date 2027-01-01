@@ -18,9 +18,11 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSClipView.h>
+#import <QuartzCore/CALayer.h>
 #import <math.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSColor.h>
+#import <AppKit/NSColor_dynamic.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
@@ -60,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
+    [self setClipsToBounds: YES];
 
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
@@ -170,6 +173,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithFrame: (NSRect) frame {
     [super initWithFrame: frame];
+    // A clip view's layer clips its sublayers: the document is drawn by layers too, when the views are layer-backed.
+    [self setClipsToBounds: YES];
     _backgroundColor = [[NSColor controlBackgroundColor] retain];
     NS_EXTRA(NSClipView, self)->_copiesOnScroll = YES;
     NS_EXTRA(NSClipView, self)->_drawsBackground = YES;
@@ -189,7 +194,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return NS_EXTRA(NSClipView, self)->_drawsBackground;
 }
 
-// Stored only: document view layout doesn't apply content insets yet.
+// Applied by the scroll view, -[NSScrollView _updateAutomaticContentInsets].
 - (BOOL) automaticallyAdjustsContentInsets {
     return NS_EXTRA(NSClipView, self)->_automaticallyAdjustsContentInsets;
 }
@@ -353,10 +358,19 @@ static void _syncScrollView(NSClipView *self) {
         return;
 
     [sv reflectScrolledClipView: self];
-    if ([sv autohidesScrollers] &&
-        ([[sv verticalScroller] isHidden] != vHiddenBefore ||
-         [[sv horizontalScroller] isHidden] != hHiddenBefore))
+    // Tiling resizes the clip view, which comes back here, and a document that follows the size of the clip view
+    // can show and hide the scrollers for ever. So only the outermost call tiles, and a few times at most.
+    if (![sv autohidesScrollers] || NS_EXTRA(NSClipView, self)->_syncingScrollView)
+        return;
+    NS_EXTRA(NSClipView, self)->_syncingScrollView = YES;
+    for (int i = 0; i < 4 &&
+                    ([[sv verticalScroller] isHidden] != vHiddenBefore ||
+                     [[sv horizontalScroller] isHidden] != hHiddenBefore); i++) {
+        vHiddenBefore = [[sv verticalScroller] isHidden];
+        hHiddenBefore = [[sv horizontalScroller] isHidden];
         [sv tile];
+    }
+    NS_EXTRA(NSClipView, self)->_syncingScrollView = NO;
 }
 
 - (void) viewBoundsChanged: (NSNotification *) note {

@@ -3,7 +3,8 @@
 
  Licensed under the MIT license, the same as the rest of this project.
 */
-// A program with a window that runs for <seconds> (the first argument), printing READY first. Run through
+// A program with a window that runs for <seconds> (the first argument) and keeps listing the windows of all
+// clients, printing READY first. Run through
 // appkit-x11-active-window-gone.sh, which destroys other clients' focused windows meanwhile and checks that the
 // X server reported no error to this program.
 #import <AppKit/AppKit.h>
@@ -20,7 +21,13 @@ int main(int argc, char **argv) {
         [window orderFront: nil];
         printf("READY\n");
         fflush(stdout);
-        [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: argc > 1 ? atof(argv[1]) : 8]];
+        NSDate *end = [NSDate dateWithTimeIntervalSinceNow: argc > 1 ? atof(argv[1]) : 8];
+        while ([end timeIntervalSinceNow] > 0) {
+            @autoreleasepool {
+                [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.005]];
+                [(NSArray *) CGWindowListCopyWindowInfo(kCGWindowListOptionAll, kCGNullWindowID) release];
+            }
+        }
         printf("DONE\n");
     }
     return 0;

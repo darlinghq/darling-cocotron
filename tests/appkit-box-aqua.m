@@ -11,7 +11,19 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 static void alphaOf(NSBitmapImageRep *rep, int x, int y, int *a) {
-    *a = lround([[rep colorAtX: x y: y] alphaComponent] * 255);
+    NSInteger pw = [rep pixelsWide], ph = [rep pixelsHigh];
+    if (pw <= 0 || ph <= 0) {
+        *a = -1;
+        return;
+    }
+    NSInteger px = (NSInteger) floor(x * ((double) pw / 200.0));
+    NSInteger py = (NSInteger) floor(y * ((double) ph / 100.0));
+    if (px < 0) px = 0;
+    if (px >= pw) px = pw - 1;
+    if (py < 0) py = 0;
+    if (py >= ph) py = ph - 1;
+    NSColor *color = [rep colorAtX: px y: py];
+    *a = color != nil ? (int) lround([color alphaComponent] * 255) : -1;
 }
 
 int main(void)

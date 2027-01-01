@@ -15,10 +15,6 @@ const CFStringRef kCTFontManagerAvailableFontURLsRemovedKey = CFSTR("CTFontManag
 const CFStringRef kCTFontValidationOptionRunDynamic = CFSTR("dynamic"); // probe1:50
 const CFStringRef kCTFontValidationResults = CFSTR("results"); // probe1:51
 
-// The font collection names Font Book imports from CoreText. Cocotron declares them nowhere (its AppKit has only a
-// stub NSFontCollection class), so they live here, where the import binds. Observed on a real Mac (probe1:64-68).
-const CFStringRef NSFontCollectionAllFonts = CFSTR("com.apple.AllFonts");
-const CFStringRef NSFontCollectionUser = CFSTR("com.apple.UserFonts");
-const CFStringRef NSFontCollectionFavorites = CFSTR("com.apple.Favorites");
-const CFStringRef NSFontCollectionRecentlyUsed = CFSTR("com.apple.Recents");
-const CFStringRef NSFontCollectionDidChangeNotification = CFSTR("NSFontCollectionDidChange");
+// Private frame attribute key. GUESS: self-named CFString, not observed on macOS;
+// nothing in Cocotron reads it yet.
+const CFStringRef kCTFrameIntegerLineMetricsAttributeName = CFSTR("CTFrameIntegerLineMetrics");

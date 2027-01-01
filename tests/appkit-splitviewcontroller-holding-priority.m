@@ -16,9 +16,13 @@ static int failures;
 #define CHECK(name, cond) do { if (cond) printf("PASS %s\n", name); else { printf("FAIL %s\n", name); ++failures; } fflush(stdout); } while (0)
 
 @interface FixedInitialVC : NSViewController
+{
+	NSRect _initialFrame;
+}
 @property NSRect initialFrame;
 @end
 @implementation FixedInitialVC
+@synthesize initialFrame = _initialFrame;
 - (void)loadView {
     NSView *v = [[[NSView alloc] initWithFrame:self.initialFrame] autorelease];
     [self setView:v];

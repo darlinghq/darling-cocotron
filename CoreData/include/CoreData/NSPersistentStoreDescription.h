@@ -1,11 +1,14 @@
 #import <Foundation/Foundation.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 
 @interface NSPersistentStoreDescription : NSObject <NSCopying> {
     NSURL *_URL;
     NSString *_type;
     NSString *_configuration;
+    NS_EXTRA_IVARS_BEGIN(NSPersistentStoreDescription)
     NSMutableDictionary *_options;
     BOOL _shouldAddStoreAsynchronously;
+    NS_EXTRA_IVARS_END(NSPersistentStoreDescription)
 }
 
 + (instancetype)persistentStoreDescriptionWithURL:(NSURL *)URL;

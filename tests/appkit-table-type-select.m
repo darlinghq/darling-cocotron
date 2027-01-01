@@ -5,8 +5,7 @@
 // supply the row text (tableView:typeSelectStringForTableColumn:row:) or do the search itself
 // (tableView:nextTypeSelectMatchFromRow:toRow:forString:, the range including the start row
 // and excluding the end row). Modifier shortcuts and allowsTypeSelect NO do not type select.
-// Observed on macOS 26 and Mojave; the program passes on both. The pause that ends a search is
-// not tested.
+// The original table cases were observed on macOS 26 and Mojave.
 #import <AppKit/AppKit.h>
 #include <stdlib.h>
 
@@ -24,7 +23,8 @@ static void expect(BOOL condition, NSString *message)
     NSArray *names;
     NSMutableArray *log;
     BOOL hideString, hideShould, hideNext;
-    BOOL vetoEvents;
+    BOOL vetoEvents, reloadOnSelectionChange;
+    NSUInteger selectionReloads;
     NSInteger nextRow;
 }
 @end
@@ -59,6 +59,73 @@ static void expect(BOOL condition, NSString *message)
     [log addObject:[NSString stringWithFormat:@"next %ld %ld %@", (long)start, (long)end, s]];
     return nextRow;
 }
+- (void)tableViewSelectionDidChange:(NSNotification *)notification
+{
+    if (reloadOnSelectionChange) {
+        ++selectionReloads;
+        [[notification object] reloadData];
+    }
+}
+@end
+
+@interface OutlineSource : NSObject <NSOutlineViewDataSource, NSOutlineViewDelegate> {
+@public
+    BOOL vetoEvents, customMatch, legacyText;
+    NSString *lastSearch;
+    id startItem, endItem, matchItem;
+}
+@end
+
+@implementation OutlineSource
+- (void)dealloc
+{
+    [lastSearch release];
+    [super dealloc];
+}
+- (BOOL)respondsToSelector:(SEL)selector
+{
+    if (selector == @selector(outlineView:nextTypeSelectMatchFromItem:toItem:forString:))
+        return customMatch;
+    if (selector == @selector(outlineView:typeSelectStringForTableColumn:item:))
+        return !legacyText;
+    return [super respondsToSelector:selector];
+}
+- (NSInteger)outlineView:(NSOutlineView *)outline numberOfChildrenOfItem:(id)item
+{
+    return item == nil ? 3 : [item isEqual:@"Branch"] ? 1 : 0;
+}
+- (id)outlineView:(NSOutlineView *)outline child:(NSInteger)index ofItem:(id)item
+{
+    return item != nil ? @"Leaf" : [[NSArray arrayWithObjects:@"Alpha", @"Branch", @"Gamma", nil] objectAtIndex:index];
+}
+- (BOOL)outlineView:(NSOutlineView *)outline isItemExpandable:(id)item
+{
+    return [item isEqual:@"Branch"];
+}
+- (id)outlineView:(NSOutlineView *)outline objectValueForTableColumn:(NSTableColumn *)column byItem:(id)item
+{
+    return item;
+}
+- (NSString *)outlineView:(NSOutlineView *)outline typeSelectStringForTableColumn:(NSTableColumn *)column item:(id)item
+{
+    return [@"x" stringByAppendingString:item];
+}
+- (NSString *)tableView:(NSTableView *)table typeSelectStringForTableColumn:(NSTableColumn *)column row:(NSInteger)row
+{
+    return [@"p" stringByAppendingString:[(NSOutlineView *) table itemAtRow:row]];
+}
+- (BOOL)outlineView:(NSOutlineView *)outline shouldTypeSelectForEvent:(NSEvent *)event withCurrentSearchString:(NSString *)search
+{
+    [lastSearch release];
+    lastSearch = [search copy];
+    return !vetoEvents;
+}
+- (id)outlineView:(NSOutlineView *)outline nextTypeSelectMatchFromItem:(id)start toItem:(id)end forString:(NSString *)search
+{
+    startItem = start;
+    endItem = end;
+    return matchItem;
+}
 @end
 
 static NSWindow *window;
@@ -72,12 +139,18 @@ static void drain(void)
         [NSApp sendEvent:event];
 }
 
-static void key(NSString *characters, unsigned short code, NSUInteger flags)
+static void keyWithTimestamp(NSString *characters, unsigned short code, NSUInteger flags, NSTimeInterval timestamp)
 {
-    [window sendEvent:[NSEvent keyEventWithType:NSKeyDown location:NSZeroPoint modifierFlags:flags timestamp:[[NSProcessInfo processInfo] systemUptime]
+    [window sendEvent:[NSEvent keyEventWithType:NSKeyDown location:NSZeroPoint modifierFlags:flags
+                                     timestamp:timestamp
                                    windowNumber:[window windowNumber] context:nil characters:characters charactersIgnoringModifiers:characters
                                       isARepeat:NO keyCode:code]];
     drain();
+}
+
+static void key(NSString *characters, unsigned short code, NSUInteger flags)
+{
+    keyWithTimestamp(characters, code, flags, [[NSProcessInfo processInfo] systemUptime]);
 }
 
 static Source *setup(BOOL hideString, BOOL hideShould, BOOL hideNext)
@@ -109,6 +182,66 @@ static Source *setup(BOOL hideString, BOOL hideShould, BOOL hideNext)
     drain();
     [source->log removeAllObjects];
     return source;
+}
+
+static void checkOutline(void)
+{
+    [window close];
+    window = [[NSWindow alloc] initWithContentRect:NSMakeRect(100, 100, 300, 250) styleMask:NSBorderlessWindowMask
+                                           backing:NSBackingStoreBuffered defer:NO];
+    [window setReleasedWhenClosed:NO];
+    NSScrollView *scroll = [[[NSScrollView alloc] initWithFrame:NSMakeRect(0, 0, 300, 250)] autorelease];
+    NSOutlineView *outline = [[[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 300, 250)] autorelease];
+    NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier:@"name"] autorelease];
+    [outline addTableColumn:column];
+    [outline setOutlineTableColumn:column];
+    OutlineSource *source = [[[OutlineSource alloc] init] autorelease];
+    [outline setDataSource:source];
+    [outline setDelegate:source];
+    [scroll setDocumentView:outline];
+    [window setContentView:scroll];
+    [window makeKeyAndOrderFront:nil];
+    [window makeFirstResponder:outline];
+    [outline expandItem:@"Branch"];
+    [outline deselectAll:nil];
+
+    source->vetoEvents = YES;
+    key(@"x", 7, 0);
+    expect([outline selectedRow] == -1, @"the outline delegate can veto type select");
+    source->vetoEvents = NO;
+    key(@"x", 7, 0);
+    expect([[outline itemAtRow:[outline selectedRow]] isEqual:@"Alpha"], @"the outline delegate supplies item text");
+    key(@"l", 37, 0);
+    expect([source->lastSearch isEqual:@"x"], @"the outline delegate sees the prefix before the next character");
+    expect([[outline itemAtRow:[outline selectedRow]] isEqual:@"Leaf"], @"an expanded child can match");
+
+    [outline reloadData];
+    [outline expandItem:@"Branch"];
+    [outline selectRowIndexes:[NSIndexSet indexSetWithIndex:[outline rowForItem:@"Branch"]] byExtendingSelection:NO];
+    source->customMatch = YES;
+    source->matchItem = @"Gamma";
+    // A reload keeps the prefix, and this case checks the range of a new search.
+    [outline setAllowsTypeSelect:NO];
+    [outline setAllowsTypeSelect:YES];
+    key(@"q", 12, 0);
+    expect([source->startItem isEqual:@"Leaf"] && [source->endItem isEqual:@"Branch"],
+           @"the outline search range contains items");
+    expect([[outline itemAtRow:[outline selectedRow]] isEqual:@"Gamma"], @"the returned item becomes the selected row");
+    source->matchItem = nil;
+    key(@"z", 6, 0);
+    expect([[outline itemAtRow:[outline selectedRow]] isEqual:@"Gamma"], @"nil means no matching item");
+    [outline setAllowsTypeSelect:NO];
+    source->matchItem = @"Alpha";
+    key(@"a", 0, 0);
+    expect([[outline itemAtRow:[outline selectedRow]] isEqual:@"Gamma"], @"an outline inherits allowsTypeSelect");
+#ifdef DARLING
+    // Existing row-based delegates still supply strings to an outline view.
+    [outline setAllowsTypeSelect:YES];
+    source->legacyText = YES;
+    source->customMatch = NO;
+    key(@"p", 35, 0);
+    expect([[outline itemAtRow:[outline selectedRow]] isEqual:@"Alpha"], @"an outline preserves the old row callback");
+#endif
 }
 
 int main(void)
@@ -170,6 +303,24 @@ int main(void)
         Source *current = [table delegate];
         expect([current->log containsObject:@"next 7 6 c"], @"with row 6 selected a new search runs from 7 to 6");
 
+        setup(YES, YES, YES);
+        [table selectRowIndexes:[NSIndexSet indexSetWithIndex:3] byExtendingSelection:NO];
+        keyWithTimestamp(@"d", 2, 0, 0);
+        keyWithTimestamp(@"e", 14, 0, 0);
+        expect([table selectedRow] == 3, @"a matching row that is already selected starts a prefix");
+        [NSThread sleepForTimeInterval:1.1];
+        keyWithTimestamp(@"z", 6, 0, 0);
+        keyWithTimestamp(@"c", 8, 0, 0);
+        expect([table selectedRow] == 2, @"a miss after a pause cannot revive the expired prefix");
+
+        source = setup(YES, YES, YES);
+        source->reloadOnSelectionChange = YES;
+        keyWithTimestamp(@"d", 2, 0, 0);
+        expect([table selectedRow] == 3 && source->selectionReloads == 1, @"selection reloads the table");
+        keyWithTimestamp(@"e", 14, 0, [NSDate timeIntervalSinceReferenceDate]);
+        expect([table selectedRow] == 3, @"a prefix continues across a reload and unrelated event timestamps");
+
+        checkOutline();
         [window close];
     }
     printf("PASS\n");

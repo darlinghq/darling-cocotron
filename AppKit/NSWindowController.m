@@ -98,7 +98,29 @@ static BOOL windowLoaded(NSWindowController *self) {
 - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
     NS_EXTRA(NSWindowController, self)->_storyboard = [[NSStoryboard _instantiatingStoryboard] retain];
+    if ([coder allowsKeyedCoding]) {
+        // A storyboard window controller archives its window as a template, which decodes as the window itself.
+        NSWindow *window = [coder decodeObjectForKey: @"IBWindowTemplate"];
+        if (window != nil)
+            [self setWindow: window];
+        NS_EXTRA(NSWindowController, self)->_storyboardContentViewController =
+                [[coder decodeObjectForKey: @"IBWindowTemplateContentViewController"] retain];
+    }
     return self;
+}
+
+// The content view controller's outlets are connected once the scene nib has loaded, so it is installed after that,
+// inside the same load hooks a nib-loaded window gets.
+- (void) _installStoryboardContentViewController {
+    [self _performWindowLoadCalling: @selector(_setStoryboardContentViewControllerOnWindow)];
+}
+
+- (void) _setStoryboardContentViewControllerOnWindow {
+    NSViewController *controller = NS_EXTRA(NSWindowController, self)->_storyboardContentViewController;
+    NS_EXTRA(NSWindowController, self)->_storyboardContentViewController = nil;
+    if (controller != nil)
+        [_window setContentViewController: controller];
+    [controller release];
 }
 
 - (void) dealloc {
@@ -112,6 +134,7 @@ static BOOL windowLoaded(NSWindowController *self) {
     [NS_EXTRA(NSWindowController, self)->_nibPath release];
     [_windowFrameAutosaveName release];
     [NS_EXTRA(NSWindowController, self)->_storyboard release];
+    [NS_EXTRA(NSWindowController, self)->_storyboardContentViewController release];
     [_topLevelObjects makeObjectsPerformSelector: @selector(release)];
     [_topLevelObjects release];
     NS_EXTRA_FREE(NSWindowController, self);
@@ -122,19 +145,24 @@ static BOOL windowLoaded(NSWindowController *self) {
     return NS_EXTRA(NSWindowController, self)->_storyboard;
 }
 
+// Takes a selector, not a block: the ppc slice is built by GCC, which has no Blocks.
+- (void) _performWindowLoadCalling: (SEL) load {
+    NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = YES;
+    @try {
+        [self windowWillLoad];
+        [_document windowControllerWillLoadNib: self];
+        [self performSelector: load];
+        [self windowDidLoad];
+        [_document windowControllerDidLoadNib: self];
+    } @finally {
+        NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = NO;
+    }
+}
+
 - (NSWindow *) window {
     if (!windowLoaded(self) && !NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle &&
             !NS_EXTRA(NSWindowController, self)->_loadingWindowNib) {
-        NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = YES;
-        @try {
-            [self windowWillLoad];
-            [_document windowControllerWillLoadNib: self];
-            [self loadWindow];
-            [self windowDidLoad];
-            [_document windowControllerDidLoadNib: self];
-        } @finally {
-            NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = NO;
-        }
+        [self _performWindowLoadCalling: @selector(loadWindow)];
     }
 
     return _window;

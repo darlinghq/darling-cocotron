@@ -19,6 +19,8 @@ add_backend(X11
 		CGSX11Tablet.m
 		CGSWindowX11.m
 		CGSSurfaceX11.m
+		CGSX11ScreenImage.m
+		CGSX11EventInjector.m
 		${X11_BACKEND_KEY_COMPOSE}
 	INFO_PLIST
 		Info.plist
@@ -39,10 +41,18 @@ add_backend(X11
 		xkbfile
 )
 
+# the host's shared memory calls and libXfixes are loaded at run time
+target_include_directories(X11_cgbackend PRIVATE ${CMAKE_SOURCE_DIR}/src/startup/mldr/elfcalls)
+
 if (XKBCOMMON_FOUND)
 	target_include_directories(X11_cgbackend PRIVATE
 		${CMAKE_SOURCE_DIR}/src/startup/mldr/elfcalls
 		${XKBCOMMON_INCLUDE_DIRS}
 	)
 	target_compile_definitions(X11_cgbackend PRIVATE CGS_HAVE_KEY_COMPOSE=1)
+endif ()
+
+# The ppc slice is built and merged from the directory above (darling_ppc_merge()); the link here ends with the merge too
+if (DARLING_PPC AND COMMAND darling_ppc_merge_after_link)
+	darling_ppc_merge_after_link(X11_cgbackend X11_cgbackend)
 endif ()

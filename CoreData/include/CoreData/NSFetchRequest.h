@@ -19,13 +19,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
 #import <CoreData/NSPersistentStoreRequest.h>
 #import <Foundation/NSObjCRuntime.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 
 @class NSEntityDescription, NSPredicate, NSArray, NSManagedObjectContext;
 
 typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
     NSManagedObjectResultType = 0x00,
     NSManagedObjectIDResultType = 0x01,
-    NSDictionaryResultType = 0x02
+    NSDictionaryResultType = 0x02,
+    NSCountResultType = 0x04
 };
 
 // Marks the classes a fetch can return; it is the bound of NSFetchRequest's type parameter.
@@ -53,8 +55,13 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
     BOOL _includesSubentities;
     BOOL _returnsDistinctResults;
     BOOL _returnsObjectsAsFaults;
+    NS_EXTRA_IVARS_BEGIN(NSFetchRequest)
     NSArray *_propertiesToFetch;
     NSArray *_relationshipKeyPathsForPrefetching;
+    NSArray *_propertiesToGroupBy;
+    NSPredicate *_havingPredicate;
+    BOOL _shouldRefreshRefetchedObjects;
+    NS_EXTRA_IVARS_END(NSFetchRequest)
 }
 
 + (instancetype) fetchRequestWithEntityName: (NSString *) entityName;
@@ -102,6 +109,18 @@ typedef NS_ENUM(NSUInteger, NSFetchRequestResultType) {
 - (void) setPropertiesToFetch: (NSArray *) value;
 
 - (void) setRelationshipKeyPathsForPrefetching: (NSArray *) value;
+
+// Both apply to dictionary results.
+- (NSArray *) propertiesToGroupBy;
+- (void) setPropertiesToGroupBy: (NSArray *) value;
+- (NSPredicate *) havingPredicate;
+- (void) setHavingPredicate: (NSPredicate *) value;
+
+- (BOOL) shouldRefreshRefetchedObjects;
+- (void) setShouldRefreshRefetchedObjects: (BOOL) value;
+
+// Fetches with the context whose performBlock: or performBlockAndWait: block is running.
+- (NSArray<ResultType> *) execute: (NSError **) error;
 
 - (NSUInteger) _countInContext: (NSManagedObjectContext *) _context;
 

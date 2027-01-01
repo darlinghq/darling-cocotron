@@ -42,6 +42,11 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
     return _sharedInfoPanel;
 }
 
+- (void) dealloc {
+    [_optionsDictionary release];
+    [super dealloc];
+}
+
 - (void) awakeFromNib {
     [self _resetInfoPanel];
 }
@@ -102,6 +107,8 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
 }
 
 - (IBAction) showInfoPanel: (id) sender {
+    [_optionsDictionary release];
+    _optionsDictionary = nil;
     [self _resetInfoPanel];
     [infoPanel makeKeyAndOrderFront: sender];
 }
@@ -110,6 +117,11 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
         [self showInfoPanel: sender];
         return;
     }
+
+    NSMutableDictionary *optionsCopy = [options mutableCopy];
+    [_optionsDictionary release];
+    _optionsDictionary = optionsCopy;
+    options = optionsCopy;
 
     [self _resetInfoPanel];
 
@@ -139,11 +151,15 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
 
     // construct version string according to docs
     NSString *VerUsed = Version ? Version : CFBundleVersion;
+    if ([VerUsed length] == 0)
+        VerUsed = nil;
     NSString *AppVerUsed =
             ApplicationVersion
-                    ? ApplicationVersion
-                    : [NSString stringWithFormat: @"Version %@",
-                                                  CFBundleShortVersionString];
+                    ? ([ApplicationVersion length] > 0 ? ApplicationVersion : nil)
+                    : ([CFBundleShortVersionString length] > 0
+                               ? [NSString stringWithFormat: @"Version %@",
+                                                             CFBundleShortVersionString]
+                               : nil);
     if (!AppVerUsed) {
         if (VerUsed)
             [versionField
@@ -162,7 +178,8 @@ static NSSystemInfoPanel *_sharedInfoPanel = nil;
     }
 
     // set up copyright
-    [legalTextField setStringValue: Copyright];
+    if (Copyright)
+        [legalTextField setStringValue: Copyright];
 
     // it may be a good idea to inform developer about not supporting Credits
     // being set up here

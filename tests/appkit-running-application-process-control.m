@@ -30,7 +30,9 @@ static BOOL waitUntil(BOOL (^condition)(void), NSTimeInterval seconds) {
     while (!condition()) {
         if ([end timeIntervalSinceNow] <= 0)
             return NO;
+        // NSRunningApplication's changing properties are only updated as the main run loop runs.
         usleep(50 * 1000);
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
     }
     return YES;
 }
@@ -43,10 +45,12 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (runsFromBundle()) {
             // The helper: an application that waits for requests, and gives up after a minute.
+            // It has to run the application's event loop: on macOS the hide and quit requests arrive as events.
             [NSApplication sharedApplication];
-            NSDate *end = [NSDate dateWithTimeIntervalSinceNow: 60];
-            while ([end timeIntervalSinceNow] > 0)
-                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.1, false);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                _exit(3);
+            });
+            [NSApp run];
             return 3;
         }
 
@@ -69,10 +73,11 @@ int main(int argc, char **argv) {
             @"LSUIElement" : @YES,
         } writeToFile: [bundle stringByAppendingPathComponent: @"Contents/Info.plist"] atomically: YES];
 
-        // The current process is not in a bundle: nothing to say about its bundle, a regular application.
+        // The current process is not in a bundle: nothing to say about its bundle, and it is not a regular
+        // application (macOS 10.14.4 and 26.7.3: policy -1 before NSApplication exists, prohibited after).
         NSRunningApplication *self_ = [NSRunningApplication currentApplication];
         expect(self_.bundleURL == nil, "a process outside a bundle has no bundle URL");
-        expect(self_.activationPolicy == NSApplicationActivationPolicyRegular, "its policy is regular");
+        expect(self_.activationPolicy != NSApplicationActivationPolicyRegular, "it is not a regular application");
         expect(!self_.isHidden, "it is not hidden");
 
         pid_t child = fork();
@@ -118,7 +123,7 @@ int main(int argc, char **argv) {
                 kill(child, SIGKILL);
                 waitpid(child, NULL, 0);
             }
-            expect(app.isTerminated, "isTerminated after it ended");
+            expect(waitUntil(^BOOL { return app.isTerminated; }, 10), "isTerminated after it ended");
             expect(![app hide] && ![app unhide] && ![app terminate], "no request reaches a terminated application");
             expect(!app.isHidden, "a terminated application is not hidden");
         } else {

@@ -9,7 +9,7 @@
 # WAYLAND_DISPLAY (an absolute host path) in the command's environment. Scenarios:
 #   plasma         the compositor has KDE's plasma shell: every toplevel is told where its top left corner is, in
 #                  the compositor's layout (the output lies at 1920,-100 in it, so display 200,100 is 2120,0),
-#                  again when the program moves it, and not when it only resizes with its top edge kept
+#                  again when the program moves it, and not when it only resizes with its top or bottom edge kept
 #   no-plasma      a compositor without the plasma shell (a compositor that places windows itself): no position
 #                  is sent and the windows work
 #   plasma-origin  as plasma, with the output at the origin of the layout
@@ -20,6 +20,8 @@
 #                  only toplevel; moving the child sends a new offset
 #   owned-plasma   the same program with the plasma shell: every window is a toplevel told where it is, no subsurface
 #   owned-no-subcompositor  no subcompositor and no placement: the windows are toplevels the compositor places
+#   dark-frame     the command runs tests/appkit-window-dark-frame.m: the window asks for a dark palette of the compositor's
+#                  frame while its appearance is dark, and releases the request when it is light again
 # Needs wayland-scanner, wayland-protocols and a C compiler for wayland-server.
 set -u
 scenario=$1; shift
@@ -46,9 +48,11 @@ wayland-scanner server-header "$protocols/unstable/xdg-decoration/xdg-decoration
 wayland-scanner private-code "$protocols/unstable/xdg-decoration/xdg-decoration-unstable-v1.xml" "$work/xdg-decoration.c"
 wayland-scanner server-header "$xmls/plasma-shell.xml" "$work/plasma-shell-server-protocol.h"
 wayland-scanner private-code "$xmls/plasma-shell.xml" "$work/plasma-shell.c"
+wayland-scanner server-header "$xmls/server-decoration-palette.xml" "$work/server-decoration-palette-server-protocol.h"
+wayland-scanner private-code "$xmls/server-decoration-palette.xml" "$work/server-decoration-palette.c"
 # The request tables use one do-nothing handler for requests of different signatures.
 cc -Wall -Wno-incompatible-pointer-types -I"$work" -o "$work/server" "$here/plasma-position-server.c" \
-    "$work/xdg-shell.c" "$work/xdg-decoration.c" "$work/plasma-shell.c" \
+    "$work/xdg-shell.c" "$work/xdg-decoration.c" "$work/plasma-shell.c" "$work/server-decoration-palette.c" \
     $(pkg-config --cflags --libs wayland-server) || exit 2
 
 server_args=()
@@ -60,6 +64,7 @@ subsurface) mode=owned; server_args=(no-plasma output 1920 -100) ;;
 owned-plasma) mode=owned; server_args=(output 1920 -100) ;;
 owned-no-subcompositor) mode=owned; server_args=(no-plasma no-subcompositor output 1920 -100) ;;
 no-plasma) server_args=(no-plasma output 1920 -100) ;;
+dark-frame) mode=dark-frame ;;
 *) echo "unknown scenario $scenario" >&2; exit 2 ;;
 esac
 mkdir -m 700 "$work/r"
@@ -70,6 +75,21 @@ export XDG_RUNTIME_DIR="$work/r"
 server_pid=$!
 for _ in $(seq 50); do [ -S "$sock" ] && break; sleep 0.1; done
 [ -S "$sock" ] || { echo "FAIL: the compositor did not start"; cat "$server_out"; exit 1; }
+
+if [ "$mode" = dark-frame ]; then
+    # The palette is the path of KDE's dark colour scheme on the host: one of our own is found first.
+    mkdir -p "$work/share/color-schemes"
+    : > "$work/share/color-schemes/BreezeDark.colors"
+    export XDG_DATA_DIRS="$work/share:/usr/share"
+    env DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$sock" "$@" 0.5 > "$guest_out" 2>&1 < /dev/null
+    got=$(grep '^PALETTE' "$server_out" | sed "s,^PALETTE dark-frame-,,;s,$work/share/color-schemes/BreezeDark.colors,BreezeDark," | tr '\n' ';')
+    want='light BreezeDark;dark -;light-again BreezeDark;application-dark -;own-light BreezeDark;hidden -;hidden BreezeDark;'
+    case "$got" in
+    "$want"*'new BreezeDark;'*) echo "PASS: the palettes follow the appearance" ;;
+    *) echo "FAIL: palettes: $got"; cat "$guest_out"; exit 1 ;;
+    esac
+    exit 0
+fi
 
 env DARLING_APPKIT_BACKEND=wayland WAYLAND_DISPLAY="$sock" "$@" "$mode" 12 > "$guest_out" 2>&1 < /dev/null &
 guest_pid=$!
@@ -90,7 +110,7 @@ wait_for "$guest_out" '^SHOWN' || { echo "FAIL: the windows never appeared"; cat
 if [ "$mode" = owned ]; then
     wait_for "$guest_out" '^CROSSED' || fail "the program never got to the crossing"
 else
-    wait_for "$guest_out" '^RESIZED' || fail "the program never got to the resize"
+    wait_for "$guest_out" '^GROWN' || fail "the program never got to the resizes"
 fi
 sleep 1.5
 subsurfaces() { grep '^SUBSURFACE own-a ' "$server_out"; }
@@ -137,7 +157,7 @@ else
     expect "place-a position after the move" "^$mx $my\$" "$(positions place-a | sed -n 2p)"
     expect "place-a position count" '^2$' "$(positions place-a | wc -l)"
     expect "place-b initial position" "^$bx $by\$" "$(positions place-b | sed -n 1p)"
-    expect "place-b is not moved by a resize that keeps its top edge" '^1$' "$(positions place-b | wc -l)"
+    expect "place-b is not moved by resizes that keep its top or bottom edge" '^1$' "$(positions place-b | wc -l)"
 fi
 ;;
 esac

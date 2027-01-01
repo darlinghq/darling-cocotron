@@ -40,4 +40,13 @@
 @property CGFloat initialVelocity; // default 0, in fromValue-to-toValue distances per second
 @property(readonly) CFTimeInterval settlingDuration; // FLT_MAX for an undamped spring
 
+// A spring of mass 1 with the period perceptualDuration (in seconds) when undamped. bounce is 1 for no damping,
+// 0 for critical damping and less than 0, down to -1, for overdamping. Sets duration to settlingDuration.
+- (instancetype) initWithPerceptualDuration: (CFTimeInterval) perceptualDuration
+                                     bounce: (CGFloat) bounce API_AVAILABLE(macos(14.0));
+
+// Both follow from mass, stiffness and damping.
+@property(readonly) CFTimeInterval perceptualDuration API_AVAILABLE(macos(14.0));
+@property(readonly) CGFloat bounce API_AVAILABLE(macos(14.0));
+
 @end

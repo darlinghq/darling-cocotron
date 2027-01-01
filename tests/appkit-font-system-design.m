@@ -2,7 +2,7 @@
 //
 // Build `appkit-font-system-design.m` against AppKit and run it in a Darling guest. Pass the families
 // the host's fontconfig should pick for the serif, monospaced and rounded designs, or `-` for a design
-// with no installed family:
+// with no installed family, which gives the system font:
 //
 // ```sh
 // darling shell appkit-font-system-design "$(fc-match -f '%{family[0]}' serif)" \
@@ -11,8 +11,8 @@
 //
 // Designs apply only to the system font, and each non-default design maps to a CSS generic family in
 // fontconfig (`serif`, `monospace`, `ui-rounded`). Stock fontconfig configurations have no family for
-// `ui-rounded`, so the rounded design is nil there, as on a Mac without a rounded system font. To check
-// the rounded path, point `FONTCONFIG_FILE` at a configuration that gives `ui-rounded` a family:
+// `ui-rounded`, so the system font stands in for the rounded design there. To check the rounded path,
+// point `FONTCONFIG_FILE` at a configuration that gives `ui-rounded` a family:
 //
 // ```xml
 // <fontconfig>
@@ -44,20 +44,15 @@ static NSString *familyOf(NSFontDescriptor *descriptor)
     return [descriptor objectForKey:NSFontFamilyAttribute];
 }
 
-// expected is an installed family name, or "-" when the design has none.
+// expected is a family name, or "-" for the system font, which stands in when fontconfig has no font of its own for the design.
 static void checkDesign(NSFontDescriptor *system, NSFontDescriptorSystemDesign design,
                         const char *expected)
 {
     NSFontDescriptor *result = [system fontDescriptorWithDesign:design];
     NSLog(@"%@ -> %@", design, result ? familyOf(result) : @"nil");
-    if (result == nil)
-    {
-        expect(expected == NULL || strcmp(expected, "-") == 0,
-               [NSString stringWithFormat:@"%@ unexpectedly nil", design]);
-        return;
-    }
+    expect(result != nil, [NSString stringWithFormat:@"%@ gives a descriptor", design]);
     if (expected != NULL)
-        expect([familyOf(result) isEqualToString:@(expected)],
+        expect([familyOf(result) isEqualToString:strcmp(expected, "-") == 0 ? familyOf(system) : @(expected)],
                [NSString stringWithFormat:@"%@ family", design]);
     expect([result objectForKey:NSFontNameAttribute] == nil, @"old font name dropped");
     expect([result pointSize] == [system pointSize], @"point size kept");
@@ -71,7 +66,7 @@ static void checkDesign(NSFontDescriptor *system, NSFontDescriptorSystemDesign d
 }
 
 // Usage: appkit-font-system-design [serif monospaced rounded], each an
-// expected family name or "-" for none.
+// expected family name or "-" for the system font.
 int main(int argc, char **argv)
 {
     @autoreleasepool

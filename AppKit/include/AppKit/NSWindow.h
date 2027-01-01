@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSApplication.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -329,6 +330,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _excludedFromWindowsMenu;
         BOOL _isDeferred;
         BOOL _dynamicDepthLimit;
+        NSWindowDepth _depthLimit;
         BOOL _canStoreColor;
         BOOL _isOneShot;
         BOOL _useOptimizedDrawing;
@@ -338,6 +340,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _closingByUser;
         BOOL _hidesOnDeactivate;
         BOOL _hiddenForDeactivate;
+        // An alert's window, which has the normal level while the application is inactive, and whether it has that now
+        BOOL _normalLevelWhileInactive;
+        BOOL _cancelsWithButton; // in -cancelOperation:
+        BOOL _levelIsLowered;
         BOOL _isActive;
         BOOL _viewsNeedDisplay;
         // Display cycles in a row that ended with a new request made during them; zeroed by a clean cycle and by a cycle
@@ -357,8 +363,11 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _showsResizeIndicator;
         BOOL _showsToolbarButton;
         BOOL _ignoresMouseEvents;
+        BOOL _ignoresMouseEventsSet; // -setIgnoresMouseEvents: was sent
+        int _redrawPending; // -setOpaque: on another thread asked the main thread to draw (atomic)
         BOOL _isMovableByWindowBackground;
         NSWindowAnimationBehavior _animationBehavior;
+        NSWindowSharingType _sharingType;
         BOOL _allowsToolTipsWhenApplicationIsInactive;
         BOOL _defaultButtonCellKeyEquivalentDisabled;
         BOOL _autorecalculatesKeyViewLoop;
@@ -373,6 +382,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 
 
         NSMutableDictionary *_threadToContext;
+        NSUInteger _contextGeneration; // goes up when the contexts in _threadToContext are given up
 
         NSUndoManager *_undoManager;
 
@@ -393,6 +403,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The window-system session name of this window, used when a window is recreated
         // from saved state before its native window exists.
         NSString *_sessionToplevelName;
+        void *_windowRef; // the Carbon WindowRef of -windowRef, made when first asked for
         BOOL _restoringSessionToplevel;
         NSWindowTabbingMode _tabbingMode;
         NSWindowCollectionBehavior _collectionBehavior;
@@ -405,6 +416,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSUInteger _fullScreenTransitionGeneration;
         BOOL _fullScreenSized, _fullScreenUpdatePending;
         NSSize _clampedPlatformFrameSize;
+        BOOL _platformSizeWaitsForLayout;
+        // The last size the content asked for, what the window had before, and how often the window system went back to that.
+        NSSize _fitSize, _fitFromSize;
+        NSUInteger _fitRefusals;
         NSNotificationName _fullScreenNotificationPending; // a constant: not retained
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
@@ -439,6 +454,34 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         NSUInteger _firstResponderChangeDepth;
         // Set by the private -_setIsPerformingRestoration:; NO by default.
         BOOL _isPerformingRestoration;
+        // While -makeFirstResponder: asks the old responder to resign: the responder it switches to. While it asks
+        // the new one to become first responder: the responder it switches from (SPI).
+        NSResponder *_responderAfterResigning;
+        NSResponder *_responderBeforeBecoming;
+        // The inverse of -_needsToResetDragMargins, which is YES by default (SPI).
+        BOOL _dragMarginsReset;
+        NSSize _aspectRatio;
+        NSSize _contentAspectRatio;
+        // The window is made with -initWithContentRect:styleMask:backing:defer:screen: and a screen.
+        BOOL _isPlacedOnGivenScreen;
+        // Set by the private -setInspectorBar:; nil by default.
+        id _inspectorBar;
+        BOOL _titlebarHandlesDoubleClickWhenTransparent;
+        // What the observers of contentLayoutRect and the content view were last told, see NSWindowFullSizeContent.m.
+        NSRect _reportedContentLayoutRect;
+        CGFloat _reportedContentCover;
+        BOOL _answersReportedContentLayoutRect;
+        BOOL _installingFirstContentView;
+        // The scroll views under the title bar or toolbar (weak), and whether content is scrolled under it.
+        NSHashTable *_scrollViewsUnderTitlebar;
+        BOOL _contentIsScrolledUnderTitlebar;
+        BOOL _hasHorizontalAnchorAttribute;
+        BOOL _hasVerticalAnchorAttribute;
+        NSLayoutAttribute _horizontalAnchorAttribute;
+        NSLayoutAttribute _verticalAnchorAttribute;
+        // Set by the private -setTitlebarHeight: / -setStandardWindowButtonGroupOffset: (SPI).
+        CGFloat _titlebarHeight;
+        NSPoint _standardWindowButtonGroupOffset;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
@@ -489,7 +532,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // Setting it makes the controller's view the content view.
 @property (nullable, retain) NSViewController *contentViewController;
 // A titled, closable, miniaturizable, resizable window sized to the
-// controller's preferredContentSize, or else its view, and titled after it.
+// controller's preferredContentSize, or else its view; its title follows the controller's.
 + (instancetype) windowWithContentViewController: (NSViewController *) contentViewController;
 
 @property(nonatomic, copy) NSString *title;
@@ -706,6 +749,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) display;
 - (void) updateConstraintsIfNeeded;
 - (void) layoutIfNeeded;
+- (NSLayoutAttribute) anchorAttributeForOrientation:
+        (NSLayoutConstraintOrientation) orientation;
+- (void) setAnchorAttribute: (NSLayoutAttribute) attr
+             forOrientation: (NSLayoutConstraintOrientation) orientation;
 
 - (void) invalidateShadow;
 
@@ -861,11 +908,6 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) window: (NSWindow *) window willEncodeRestorableState: (NSCoder *) state;
 - (void) window: (NSWindow *) window didDecodeRestorableState: (NSCoder *) state;
 
-- (null_unspecified CGSubWindow *) _createSubWindowWithFrame: (CGRect) frame;
-// Puts the native subwindows of the views (layer-backed views and OpenGL views) in the order of the views, as the
-// window system would draw the views.
-- (void) _restackSubWindows;
-
 @end
 
 @interface NSWindow (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
@@ -934,7 +976,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 @end
 
 @interface NSWindow (Darling)
+// Darling's platform window of the window. Darling's own frameworks call -_platformWindow instead, because an
+// application's subclass may define -platformWindow for a purpose of its own.
 - (null_unspecified CGWindow *) platformWindow;
+- (null_unspecified CGWindow *) _platformWindow;
 @end
 
 // Private AppKit compatibility used by older window subclasses.

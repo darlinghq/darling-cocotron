@@ -147,24 +147,27 @@ NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
             if ([string length] >
                 0) { // FIX THIS IN APPKIT shouldnt get 0 length
 
-                unsigned j, length = [string length];
+                unsigned j, kept = 0, length = [string length];
                 unichar buffer[length];
 
                 [string getCharacters: buffer];
                 for (j = 0; j < length; j++) {
                     unichar check = buffer[j];
 
-                    // Filter non char codes - Apple functions keys and ctrl
-                    // chars
-                    if (check >= NSUpArrowFunctionKey &&
-                        check <= NSModeSwitchFunctionKey)
-                        check = ' ';
-                    else if (check < ' ')
-                        check = ' ';
+                    // Function keys, control characters and DEL are not text.
+                    if (check < ' ' || check == 0x7F ||
+                        (check >= NSUpArrowFunctionKey &&
+                         check <= NSModeSwitchFunctionKey))
+                        continue;
 
-                    buffer[j] = check;
+                    buffer[kept++] = check;
                 }
-                string = [NSString stringWithCharacters: buffer length: length];
+                // Nor is a key with Command, which got here because no key equivalent and no key binding took it.
+                if (kept == 0 || ([event modifierFlags] & NSCommandKeyMask)) {
+                    [self doCommandBySelector: @selector(noop:)];
+                    continue;
+                }
+                string = [NSString stringWithCharacters: buffer length: kept];
                 if ([self respondsToSelector: @selector(insertText:)])
                     [self insertText: string];
                 else
@@ -193,6 +196,13 @@ NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
 // the action by overriding this, for itself only.
 - (id) supplementalTargetForAction: (SEL) action sender: (id) sender {
     return nil;
+}
+
+// SPI: asks a responder to post notifications for the events it handles. WebKit's WebView sends it to its window
+// when it moves into one. Every responder (application, window, view) responds to it and the call returns
+// without raising (black-box observation, macOS 26.7.3; tests/appkit-responder-event-notifications.m).
+// Darling posts no such notifications, so the request has no effect.
+- (void) _setShouldPostEventNotifications: (BOOL) flag {
 }
 
 - (void) noResponderFor: (SEL) action {

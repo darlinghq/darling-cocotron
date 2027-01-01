@@ -46,8 +46,15 @@ extern const NSString *kO2PDFContextCreator;
     size_t _length;
     O2Rect _defaultBoxes[5];
     BOOL _defaultBoxPresent[5];
+    O2Rect _pageBounds; // the media box of the current page, zero outside a page
+    O2Image *_repeatedImage;
+    O2PDFObject *_repeatedName; // its resource name on the current page
+    BOOL _repeatedRefused; // the encoder refused it
     NSMutableDictionary *_destinations;
     NSDictionary *_outline;
+    O2PDFDictionary *_structure; // the Document element, nil until the first tag
+    NSMutableArray *_openTags; // the structure elements of the open tags
+    int _markCount;
 }
 
 - initWithConsumer: (O2DataConsumer *) consumer
@@ -86,5 +93,11 @@ extern const NSString *kO2PDFContextCreator;
 - (void) setURL: (NSURL *) url forRect: (O2Rect) rect;
 - (void) addDestinationWithName: (NSString *) name atPoint: (O2Point) point;
 - (void) setDestinationWithName: (NSString *) name forRect: (O2Rect) rect;
+
+// Tagged content (PDF 1.4, sections 9.5 and 9.6): what is drawn between the two calls belongs to a structure
+// element of that type, a child of the open tag. The text entries (ActualText, Alt, T and Lang) are strings.
+// Outside a page both do nothing; the end of a page ends its open tags.
+- (void) beginTag: (const char *) type textEntries: (NSDictionary *) entries;
+- (void) endTag;
 
 @end

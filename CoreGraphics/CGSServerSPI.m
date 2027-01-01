@@ -14,10 +14,14 @@
  You should have received a copy of the GNU General Public License
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
+#import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSServerSPI.h>
+#import <CoreGraphics/CGSWindow.h>
 #import <CoreGraphics/CGWindowPrivate.h>
 #include <math.h>
 #include <pthread.h>
+#include <stdlib.h>
+#include <string.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 
 static pthread_mutex_t mainConnectionLock = PTHREAD_MUTEX_INITIALIZER;
@@ -66,15 +70,57 @@ void _CGSResetMainConnection(void)
 CGError CGSSetWindowAlpha(CGSConnectionID connection, CGSWindowID windowID,
                           float alpha)
 {
-    // GUESS: the identifier is the window number AppKit reports for the window.
-    CGWindow *window = [CGWindow windowWithWindowNumber: windowID];
-    // GUESS: an unknown window is an illegal argument.
-    if (window == nil)
-        return kCGErrorIllegalArgument;
+    CGS_SCOPED_POOL;
+    // The identifier is a CGS window of the connection, or the window number AppKit reports for one of
+    // its windows.
+    CGSWindow *window = [_CGSConnectionForID(connection) copyWindowForId: windowID];
+    CGWindow *appWindow = [CGWindow windowWithWindowNumber: windowID];
 
     // GUESS: clamp to the NSWindow.alphaValue range (NaN becomes 0).
-    [window setAlphaValue: fmin(fmax(alpha, 0.0), 1.0)];
+    CGFloat clamped = fmin(fmax(alpha, 0.0), 1.0);
+    CGError error = kCGErrorSuccess;
+
+    // AppKit's window keeps its own record of the alpha, so it is told of it. A number AppKit gave a
+    // window that has no CGS window of its own does not hide a CGS window with the same id.
+    if (appWindow != nil &&
+        (window == nil || [appWindow _assignedWindowNumber] == (NSInteger) windowID))
+        [appWindow setAlphaValue: clamped];
+    else if (window != nil)
+        error = [window setToplevelAlpha: clamped];
+    else
+        error = kCGErrorIllegalArgument; // GUESS: an unknown window is an illegal argument.
+
+    [window release];
+    return error;
+}
+
+// Window toolkits set this to blur what is behind a translucent window. Neither backend can ask the window system
+// for that, so the radius is accepted for a window that exists and the window is shown without the blur.
+CGError CGSSetWindowBackgroundBlurRadius(CGSConnectionID connection, CGSWindowID windowID, int radius)
+{
+    CGS_SCOPED_WINDOW window = [_CGSConnectionForID(connection) copyWindowForId: windowID];
+    if (window == nil &&
+        [CGWindow windowWithWindowNumber: windowID] == nil)
+        return kCGErrorIllegalArgument;
     return kCGErrorSuccess;
+}
+
+CGError CGSSetWindowBackgroundBlurRadiusStyle(CGSConnectionID connection, CGSWindowID windowID, int radius, int style)
+{
+    (void)style;
+    return CGSSetWindowBackgroundBlurRadius(connection, windowID, radius);
+}
+
+// SPI. GUESS: opacity-hint variant of CGSSetWindowBackgroundBlurRadius;
+// delegates window-existence validation to CGSSetWindowBackgroundBlurRadius and
+// ignores opacityHint since neither backend composites window-server blur. Not
+// documented; exact type of opacityHint and any range validation have not been
+// measured on real macOS yet.
+// Test: tests/coregraphics-window-blur-opacity-hint.m.
+COREGRAPHICS_EXPORT CGError CGSSetWindowBackgroundBlurRadiusWithOpacityHint(CGSConnectionID connection, CGSWindowID windowID, int radius, double opacityHint)
+{
+    (void) opacityHint;
+    return CGSSetWindowBackgroundBlurRadius(connection, windowID, radius);
 }
 
 #pragma mark - Connection properties
@@ -129,13 +175,80 @@ CGError CGSCopyConnectionProperty(CGSConnectionID cid, CGSConnectionID ownerCid,
 
 #pragma mark - Connection notifications
 
-// The display servers Darling draws through tell nothing of the occlusion or modification of
-// windows, so registered procs are accepted and never called, and enabling these notifications
-// succeeds without effect.
+typedef struct {
+    CGSConnectionID cid;
+    CGSNotifyConnectionProcPtr proc;
+    uint32_t type;
+    void *arg;
+} ConnectionNotifyProc;
+
+static pthread_mutex_t connectionNotifyProcsLock = PTHREAD_MUTEX_INITIALIZER;
+static ConnectionNotifyProc *connectionNotifyProcs;
+static int connectionNotifyProcCount;
+
+// A proc is accepted for every type, and called for the ones CGSRequestNotificationsForWindows() has.
 CGError CGSRegisterConnectionNotifyProc(CGSConnectionID cid, CGSNotifyConnectionProcPtr proc, uint32_t type, void *arg)
 {
-    return kCGErrorSuccess;
+    pthread_mutex_lock(&connectionNotifyProcsLock);
+    ConnectionNotifyProc *procs = realloc(connectionNotifyProcs, (connectionNotifyProcCount + 1) * sizeof(*procs));
+    if (procs != NULL) {
+        connectionNotifyProcs = procs;
+        procs[connectionNotifyProcCount++] = (ConnectionNotifyProc) { cid, proc, type, arg };
+    }
+    pthread_mutex_unlock(&connectionNotifyProcsLock);
+    return procs != NULL ? kCGErrorSuccess : kCGErrorCannotComplete;
 }
+
+CGError CGSRemoveConnectionNotifyProc(CGSConnectionID cid, CGSNotifyConnectionProcPtr proc, uint32_t type, void *arg)
+{
+    CGError result = kCGErrorIllegalArgument;
+
+    pthread_mutex_lock(&connectionNotifyProcsLock);
+    for (int i = 0; i < connectionNotifyProcCount; i++) {
+        ConnectionNotifyProc *entry = &connectionNotifyProcs[i];
+        if (entry->cid != cid || entry->proc != proc || entry->type != type || entry->arg != arg)
+            continue;
+        connectionNotifyProcCount--;
+        memmove(entry, entry + 1, (connectionNotifyProcCount - i) * sizeof(*entry));
+        result = kCGErrorSuccess;
+        break;
+    }
+    pthread_mutex_unlock(&connectionNotifyProcsLock);
+    return result;
+}
+
+CGError CGSRequestNotificationsForWindows(CGSConnectionID cid, const CGSWindowID *windowList, int windowCount)
+{
+    CGSConnection *connection = _CGSConnectionForID(cid);
+
+    if (connection == nil)
+        return kCGErrorInvalidConnection;
+    if (windowCount < 0 || (windowCount > 0 && windowList == NULL))
+        return kCGErrorIllegalArgument;
+    return [connection watchWindows: windowList count: windowCount];
+}
+
+__attribute__((visibility("hidden")))
+void _CGSPostWindowNotification(CGSConnectionID cid, uint32_t type, CGSWindowID window)
+{
+    // Called outside the lock: a proc may register or remove procs.
+    pthread_mutex_lock(&connectionNotifyProcsLock);
+    int count = 0;
+    ConnectionNotifyProc *procs = malloc(connectionNotifyProcCount * sizeof(*procs) + 1);
+    for (int i = 0; procs != NULL && i < connectionNotifyProcCount; i++)
+        if (connectionNotifyProcs[i].cid == cid && connectionNotifyProcs[i].type == type)
+            procs[count++] = connectionNotifyProcs[i];
+    pthread_mutex_unlock(&connectionNotifyProcsLock);
+
+    for (int i = 0; i < count; i++) {
+        uint32_t data = window;
+        procs[i].proc(type, &data, sizeof(data), procs[i].arg, cid);
+    }
+    free(procs);
+}
+
+// The display servers Darling draws through tell nothing of the occlusion or modification of
+// windows, so enabling these notifications succeeds without effect.
 
 // Inference (no evidence of the value for a visible process; macOS gave false to a process with
 // no visible window): the process counts as visible, since occlusion is not tracked.
@@ -152,4 +265,18 @@ CGError CGSPackagesEnableConnectionWindowModificationNotifications(CGSConnection
     if (outConnectionIsCurrentlyIdle != NULL)
         *outConnectionIsCurrentlyIdle = true;
     return kCGErrorSuccess;
+}
+
+// Measured on macOS 26 (cristim/darling Actions run 52128090670), read as bool: false for the calling program, another
+// application, one with a blocked main thread (whether events reached it was not checked), and unknown processes. True was
+// never seen. NULL crashed there. Stub: an application that hangs is not noticed.
+bool CGSEventIsAppUnresponsive(CGSConnectionID cid, const void *processSerialNumber)
+{
+    // No block here: the compiler of the ppc slice has none. A race only logs twice.
+    static bool logged;
+    if (!logged) {
+        logged = true;
+        NSLog(@"STUB: CGSEventIsAppUnresponsive always answers no");
+    }
+    return false;
 }

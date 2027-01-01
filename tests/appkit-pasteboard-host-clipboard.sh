@@ -39,6 +39,8 @@ printf 'host-to-darling-%s' "$$" | xclip -selection clipboard -i
 sleep 1
 timeout -s KILL 30 $DARLING shell env DISPLAY="$DISPLAY" "$HOSTBIN" paste 5 "host-to-darling-$$" </dev/null >"$TMP/p3" 2>&1
 check "a Darling process pastes what the host copied" $?
+! grep -q 'with the type of another' "$TMP/p3"
+check "a normal answer of the host's clipboard owner is not reported as a wrong type" $?
 
 # a process that is already running notices the next host copy
 $DARLING shell env DISPLAY="$DISPLAY" "$HOSTBIN" paste 12 "host-later-$$" </dev/null >"$TMP/p3b" 2>&1 &

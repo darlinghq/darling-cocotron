@@ -5,14 +5,15 @@
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/CoreDataErrors.h>
 #import <dispatch/dispatch.h>
+#import <Foundation/NSLegacyIvarAccess.h>
 
 @implementation NSPersistentContainer
 
 @synthesize name = _name;
 @synthesize managedObjectModel = _managedObjectModel;
 @synthesize persistentStoreCoordinator = _persistentStoreCoordinator;
-@synthesize viewContext = _viewContext;
-@synthesize persistentStoreDescriptions = _persistentStoreDescriptions;
+NS_EXTRA_SYNTHESIZE_READONLY_OBJECT(NSPersistentContainer, viewContext, _viewContext, NSManagedObjectContext *, viewContext)
+NS_EXTRA_SYNTHESIZE_COPY(NSPersistentContainer, persistentStoreDescriptions, _persistentStoreDescriptions, NSArray *, persistentStoreDescriptions, setPersistentStoreDescriptions:)
 
 + (NSURL *)defaultDirectoryURL {
     NSURL *support = [[[NSFileManager defaultManager] URLsForDirectory:NSApplicationSupportDirectory
@@ -71,12 +72,12 @@
         _managedObjectModel = [model retain];
         _persistentStoreCoordinator = [[NSPersistentStoreCoordinator alloc]
             initWithManagedObjectModel:model];
-        _viewContext = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
-        [_viewContext setPersistentStoreCoordinator:_persistentStoreCoordinator];
+        NS_EXTRA(NSPersistentContainer, self)->_viewContext = [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType];
+        [NS_EXTRA(NSPersistentContainer, self)->_viewContext setPersistentStoreCoordinator:_persistentStoreCoordinator];
         NSURL *URL = [[[self class] defaultDirectoryURL]
             URLByAppendingPathComponent:[name stringByAppendingPathExtension:@"sqlite"]];
         NSPersistentStoreDescription *description = [[NSPersistentStoreDescription alloc] initWithURL:URL];
-        _persistentStoreDescriptions = [[NSArray alloc] initWithObjects:description, nil];
+        NS_EXTRA(NSPersistentContainer, self)->_persistentStoreDescriptions = [[NSArray alloc] initWithObjects:description, nil];
         [description release];
     }
     return self;
@@ -105,7 +106,7 @@
     if (!block)
         [NSException raise:NSInvalidArgumentException format:@"A persistent store completion handler is required"];
     block = [[block copy] autorelease];
-    for (NSPersistentStoreDescription *description in [[_persistentStoreDescriptions copy] autorelease]) {
+    for (NSPersistentStoreDescription *description in [[NS_EXTRA(NSPersistentContainer, self)->_persistentStoreDescriptions copy] autorelease]) {
         if (description.shouldAddStoreAsynchronously)
             dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
                 @autoreleasepool {
@@ -139,8 +140,9 @@
     [_name release];
     [_managedObjectModel release];
     [_persistentStoreCoordinator release];
-    [_viewContext release];
-    [_persistentStoreDescriptions release];
+    [NS_EXTRA(NSPersistentContainer, self)->_viewContext release];
+    [NS_EXTRA(NSPersistentContainer, self)->_persistentStoreDescriptions release];
+    NS_EXTRA_FREE(NSPersistentContainer, self);
     [super dealloc];
 }
 

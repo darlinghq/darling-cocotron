@@ -18,11 +18,9 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
 #import <CoreGraphics/CGSSelection.h>
+#import <CoreFoundation/CFRunLoop.h>
 #import "CGSConnectionX11.h"
 #import <X11/Xlib.h>
-#ifdef __BLOCKS__
-#import <dispatch/dispatch.h>
-#endif
 
 @class CGSX11IncrTransfer;
 
@@ -64,12 +62,14 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
     BOOL _readingProperty;
     BOOL _propertyWritten;
 
-#ifdef __BLOCKS__
-    // X sends no event when another client takes a selection over, so the owner is polled.
-    void (^_hostChangeHandler)(void);
-    dispatch_source_t _hostWatcher;
+    CFRunLoopTimerRef _hostWatcher;
+    id _hostChangeTarget;
+    SEL _hostChangeAction;
     Window _watchedOwner;
-#endif
+    Atom _timestampTarget, _timestampProperty;
+    Time _watchedTime;
+    CFAbsoluteTime _timestampRequested;
+    BOOL _hostOwnerChanged;
 }
 
 - (instancetype) initWithConnection: (CGSConnectionX11 *) connection name: (NSString *) name;

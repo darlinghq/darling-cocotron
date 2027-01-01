@@ -10,6 +10,7 @@
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSPathUtilities.h>
+#import <limits.h>
 #import <objc/message.h>
 #import "NSPrintDialogSupport.h"
 
@@ -32,7 +33,8 @@
 - initWithPrintInfo: (NSPrintInfo *) printInfo options: (NSPrintPanelOptions) options {
     NSDictionary *attributes = [printInfo dictionary];
     NSNumber *copies = [attributes objectForKey: NSPrintCopies];
-    NSString *path = [attributes objectForKey: NSPrintSavePath];
+    NSURL *url = [attributes objectForKey: NSPrintJobSavingURL];
+    NSString *path = [url isFileURL] ? [url path] : [attributes objectForKey: NSPrintSavePath];
     BOOL allPages = [attributes objectForKey: NSPrintAllPages] == nil || [[attributes objectForKey: NSPrintAllPages] boolValue];
     NSString *title = [attributes objectForKey: @"_title"];
     NSView *content;
@@ -70,7 +72,13 @@
         _first = NSPrintDialogField([[attributes objectForKey: NSPrintFirstPage] description] ?: @"1", NSMakeRect(247, 97, 50, 24));
         [content addSubview: _first];
         [content addSubview: NSPrintDialogLabel(@"to:", NSMakeRect(305, 99, 25, 22))];
-        _last = NSPrintDialogField([[attributes objectForKey: NSPrintLastPage] description] ?: @"1", NSMakeRect(332, 97, 50, 24));
+        // A print info starts without a limit: then the last page of the view, if it is known
+        NSInteger last = [[attributes objectForKey: NSPrintLastPage] integerValue];
+        if (last == INT_MAX || last == 0) {
+            NSRange pages = [[NSPrintOperation currentOperation] pageRange];
+            last = pages.length == 0 || pages.length == NSIntegerMax ? 1 : NSMaxRange(pages) - 1;
+        }
+        _last = NSPrintDialogField([NSString stringWithFormat: @"%ld", (long) last], NSMakeRect(332, 97, 50, 24));
         [content addSubview: _last];
     }
     NSPrintDialogAddButtons(_window, @"Print", self);
@@ -117,7 +125,9 @@
         }
     }
     [attributes setObject: NSPrintSaveJob forKey: NSPrintJobDisposition];
-    [attributes setObject: [[_path stringValue] stringByExpandingTildeInPath] forKey: NSPrintSavePath];
+    NSString *path = [[_path stringValue] stringByExpandingTildeInPath];
+    [attributes setObject: path forKey: NSPrintSavePath];
+    [attributes setObject: [NSURL fileURLWithPath: path] forKey: NSPrintJobSavingURL];
     [NSApp stopModalWithCode: NSOKButton];
 }
 
@@ -221,3 +231,8 @@ NSString *const NSPrintPanelAccessorySummaryItemNameKey =
         @"NSPrintPanelAccessorySummaryItemName";
 NSString *const NSPrintPanelAccessorySummaryItemDescriptionKey =
         @"NSPrintPanelAccessorySummaryItemDescription";
+
+// The values are what a program run in a Darling guest read from the shared cache of macOS 26.6.2 (25G83).
+NSPrintPanelJobStyleHint const NSPrintPhotoJobStyleHint = @"Photo";
+NSPrintPanelJobStyleHint const NSPrintAllPresetsJobStyleHint = @"All";
+NSPrintPanelJobStyleHint const NSPrintNoPresetsJobStyleHint = @"None";

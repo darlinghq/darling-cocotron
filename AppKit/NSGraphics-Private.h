@@ -16,6 +16,9 @@
 - (void) _setFocusRingPlacement: (NSInteger) placement outerOnly: (BOOL) outerOnly;
 @end
 
+// Private: the blend mode that draws with a compositing operation; Copy for a value that is not one.
+CGBlendMode _NSBlendModeForCompositingOperation(NSCompositingOperation op);
+
 // Private: the fill and stroke functions paint a focus ring around a shape when NSSetFocusRingStyle asked for one.
 BOOL _NSFocusRingBeforePaintingPath(CGContextRef context, CGPathRef path);
 void _NSFocusRingAfterPaintingPath(CGContextRef context, CGPathRef path);

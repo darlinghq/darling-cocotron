@@ -197,6 +197,25 @@ NSString *const _NSColorCoreUICatalogNamePrefix =
     return self;
 }
 
+// Only sRGB is archived so far: NSID 7, as in an archive made on macOS 26.7.3.
+enum { NSColorSpaceArchiveSRGB = 7 };
+
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding] || ![self isEqual: [NSColorSpace sRGBColorSpace]])
+        [NSException raise: NSInvalidArgumentException format: @"%@ cannot be encoded", self];
+    [coder encodeInt: NSColorSpaceArchiveSRGB forKey: @"NSID"];
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    BOOL isSRGB = [coder allowsKeyedCoding] && [coder decodeIntForKey: @"NSID"] == NSColorSpaceArchiveSRGB;
+    [self release];
+    return isSRGB ? [[NSColorSpace sRGBColorSpace] retain] : nil;
+}
+
 - (NSData *) ICCProfileData {
     return [(NSData *) CGColorSpaceCopyICCData(_cgColorSpace) autorelease];
 }

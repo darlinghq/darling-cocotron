@@ -14,6 +14,11 @@ typedef struct CGPDFArray *CGPDFArrayRef;
 #include <CoreGraphics/CGPDFString.h>
 #include <CoreGraphics/CoreGraphicsExport.h>
 
+#ifdef __BLOCKS__
+typedef bool (^CGPDFArrayApplierBlock)(size_t index, CGPDFObjectRef value, void *info);
+COREGRAPHICS_EXPORT void CGPDFArrayApplyBlock(CGPDFArrayRef array, CF_NOESCAPE CGPDFArrayApplierBlock block, void *info);
+#endif
+
 COREGRAPHICS_EXPORT size_t CGPDFArrayGetCount(CGPDFArrayRef array);
 COREGRAPHICS_EXPORT bool CGPDFArrayGetObject(CGPDFArrayRef array, size_t index, CGPDFObjectRef *value);
 COREGRAPHICS_EXPORT bool CGPDFArrayGetNull(CGPDFArrayRef array, size_t index);

@@ -46,8 +46,10 @@ const CGRect CGRectZero = {{0, 0}, {0, 0}};
 const CGRect CGRectNull = {{INFINITY, INFINITY}, {0, 0}};
 const CGPoint CGPointZero = {0, 0};
 const CGSize CGSizeZero = {0, 0};
-// Is this value the same as Apple CG?
-const CGRect CGRectInfinite = {{0, 0}, {INFINITY, INFINITY}};
+// Centred on the origin and as wide as CGFloat goes, so that intersections, unions and containment work on it like on
+// any other rectangle. Values as macOS 10.14.4 and 27 report them (black-box observation).
+// Test: tests/coregraphics-rect-infinite.m
+const CGRect CGRectInfinite = {{-CGFLOAT_MAX / 2, -CGFLOAT_MAX / 2}, {CGFLOAT_MAX, CGFLOAT_MAX}};
 
 /* CGRectIntersection: the rectangles are standardized, and the result is CGRectNull when either is null or they have no point in common.
    QUIRK: rectangles that only touch, and an empty rectangle on or inside the other one, intersect in an empty rectangle at the
@@ -71,7 +73,8 @@ CGRect CGRectIntersection(CGRect rect0, CGRect rect1) {
 }
 
 CGRect CGRectIntegral(CGRect rect) {
-    if (!CGRectIsEmpty(rect)) {
+    rect = CGRectStandardize(rect);
+    if (!CGRectIsNull(rect) && (rect.size.width != 0 || rect.size.height != 0)) {
         CGFloat maxX = ceil(CGRectGetMaxX(rect));
         CGFloat maxY = ceil(CGRectGetMaxY(rect));
         rect.origin.x = floor(rect.origin.x);
@@ -126,14 +129,14 @@ bool CGPointMakeWithDictionaryRepresentation(CFDictionaryRef dict,
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("X"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->x))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Y"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &point->y))
@@ -168,14 +171,14 @@ bool CGSizeMakeWithDictionaryRepresentation(CFDictionaryRef dict, CGSize *size)
     CFNumberRef num;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Width"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->width))
         return NO;
 
     num = (CFNumberRef) CFDictionaryGetValue(dict, CFSTR("Height"));
-    if (CFGetTypeID(num) != CFNumberGetTypeID())
+    if (!num || CFGetTypeID(num) != CFNumberGetTypeID())
         return NO;
 
     if (!CFNumberGetValue(num, kCFNumberCGFloatType, &size->height))
@@ -224,38 +227,39 @@ bool CGSizeEqualToSize(CGSize a, CGSize b) {
     return a.width == b.width && a.height == b.height;
 }
 
+// The edges, the middle and the size are those of the standardized rectangle.
 CGFloat CGRectGetMinX(CGRect rect) {
-    return rect.origin.x;
+    return CGRectStandardize(rect).origin.x;
 }
 
 CGFloat CGRectGetMaxX(CGRect rect) {
+    rect = CGRectStandardize(rect);
     return rect.origin.x + rect.size.width;
 }
 
 CGFloat CGRectGetMidX(CGRect rect) {
-    return CGRectGetMinX(rect) +
-           ((CGRectGetMaxX(rect) - CGRectGetMinX(rect)) / 2.f);
+    return CGRectGetMinX(rect) + CGRectGetWidth(rect) / 2;
 }
 
 CGFloat CGRectGetMinY(CGRect rect) {
-    return rect.origin.y;
+    return CGRectStandardize(rect).origin.y;
 }
 
 CGFloat CGRectGetMaxY(CGRect rect) {
+    rect = CGRectStandardize(rect);
     return rect.origin.y + rect.size.height;
 }
 
 CGFloat CGRectGetMidY(CGRect rect) {
-    return CGRectGetMinY(rect) +
-           ((CGRectGetMaxY(rect) - CGRectGetMinY(rect)) / 2.f);
+    return CGRectGetMinY(rect) + CGRectGetHeight(rect) / 2;
 }
 
 CGFloat CGRectGetWidth(CGRect rect) {
-    return rect.size.width;
+    return fabs(rect.size.width);
 }
 
 CGFloat CGRectGetHeight(CGRect rect) {
-    return rect.size.height;
+    return fabs(rect.size.height);
 }
 
 bool CGRectContainsPoint(CGRect rect, CGPoint point) {
@@ -286,19 +290,25 @@ CGRect CGRectOffset(CGRect rect, CGFloat dx, CGFloat dy) {
 }
 
 bool CGRectIsEmpty(CGRect rect) {
-    return ((rect.size.width == 0) && (rect.size.height == 0)) ? TRUE : FALSE;
+    // the null rectangle, or one without area
+    return CGRectIsNull(rect) || rect.size.width == 0 || rect.size.height == 0;
+}
+
+/* CGRectIntersectsRect: the rectangles are standardized, and the null rectangle intersects nothing.
+   QUIRK: an edge that ends where the other one starts is not shared, so rectangles that only touch do not intersect, although
+   CGRectIntersection gives an empty rectangle there. An empty rectangle intersects one that it is inside of, or whose minimum
+   edge it is on. A coordinate that is not a number keeps nothing apart. Evidence: black-box observation on macOS 26.7.3
+   x86_64 (tier 2).
+   Test: tests/coregraphics-rect-intersects.c */
+static bool spansAreApart(CGFloat minA, CGFloat maxA, CGFloat minB, CGFloat maxB) {
+    return minA != minB && (minA >= maxB || minB >= maxA);
 }
 
 bool CGRectIntersectsRect(CGRect a, CGRect b) {
-    if (b.origin.x > a.origin.x + a.size.width)
+    if (CGRectIsNull(a) || CGRectIsNull(b))
         return false;
-    if (b.origin.y > a.origin.y + a.size.height)
-        return false;
-    if (a.origin.x > b.origin.x + b.size.width)
-        return false;
-    if (a.origin.y > b.origin.y + b.size.height)
-        return false;
-    return true;
+    return !spansAreApart(CGRectGetMinX(a), CGRectGetMaxX(a), CGRectGetMinX(b), CGRectGetMaxX(b)) &&
+           !spansAreApart(CGRectGetMinY(a), CGRectGetMaxY(a), CGRectGetMinY(b), CGRectGetMaxY(b));
 }
 
 bool CGRectEqualToRect(CGRect a, CGRect b) {
@@ -306,9 +316,9 @@ bool CGRectEqualToRect(CGRect a, CGRect b) {
            CGSizeEqualToSize(a.size, b.size);
 }
 
+// Only CGRectInfinite itself: a rectangle with an infinite side is not it (black-box observation on macOS 27).
 bool CGRectIsInfinite(CGRect rect) {
-    return (isinf(rect.origin.x) || isinf(rect.origin.y) ||
-            isinf(rect.size.width) || isinf(rect.size.height));
+    return CGRectEqualToRect(rect, CGRectInfinite);
 }
 
 bool CGRectIsNull(CGRect rect) {

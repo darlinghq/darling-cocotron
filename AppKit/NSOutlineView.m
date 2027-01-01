@@ -71,6 +71,9 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (CGFloat) _effectiveRowHeight;
 - (void) _recycleAllCellViews;
 - (BOOL) delegateShouldSelectRow: (NSInteger) row;
+- (NSString *) _typeSelectStringForColumn: (NSTableColumn *) column row: (NSInteger) row;
+- (BOOL) _shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (NSString *) search;
+- (NSInteger) _typeSelectMatchFromRow: (NSInteger) startRow toRow: (NSInteger) endRow forString: (NSString *) search;
 - (BOOL) _userSelectRowIndexes: (NSIndexSet *) indexes byExtendingSelection: (BOOL) extend;
 - (BOOL) delegateShouldEditTableColumn: (NSTableColumn *) tableColumn
                                    row: (NSInteger) row;
@@ -93,6 +96,7 @@ NSString *const NSOutlineViewShowHideButtonKey =
 @interface NSTableView (NSOutlineViewBindings)
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value;
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
+- (void) _setLastSelectedRow: (NSInteger) row;
 - (void) _establishBindingsWithDestinationIfUnbound: (id) destination;
 - (void) _boundValuesChanged;
 @end
@@ -551,47 +555,34 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     return nil;
 }
 
-- (void) _tightenUpColumn: (NSTableColumn *) column forItem: (id) item {
-    CGFloat minWidth = [column width], width;
-    NSInteger rootLevel = [self levelForItem: item];
-    NSInteger i = [self rowForItem: item] + 1,
-              numberOfRows = [self numberOfRows];
+// With autoresizesOutlineColumn, the outline column follows the indentation of the deepest shown item: each level more
+// or less changes its width by indentationPerLevel, within the column's minimum and maximum width. A width set in
+// between is kept, and the contents of the cells do not count. A reload changes no width, and the column does not get
+// narrower than that again. Observed on macOS 26.7.3 (black-box) for cell-based and view-based outline
+// views; tests/appkit-outline-view-column-indentation.m.
+- (void) _resizeOutlineColumnForLevels {
+    if (!NS_EXTRA(NSOutlineView, self)->_autoresizesOutlineColumn)
+        return;
+    [self numberOfRows]; // loads the rows, which finds the deepest level
 
-    for (; i < numberOfRows; i++) {
-        NSCell *dataCell = [self _dataCellForTableColumn: column row: i fromDelegate: NULL];
-        id item = [self itemAtRow: i];
-        NSInteger level = [self levelForItem: item];
+    NSInteger levels = MAX(NS_EXTRA(NSOutlineView, self)->_deepestLevel, NS_EXTRA(NSOutlineView, self)->_leastOutlineColumnLevels);
+    NSInteger change = levels - NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels;
 
-        if (level <= rootLevel)
-            break;
-
-        id objectValue = [self _objectValueForTableColumn: column byItem: item];
-        if (objectValue != nil)
-            [dataCell setObjectValue: objectValue];
-
-        width = [[dataCell attributedStringValue] size].width +
-                level * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel;
-
-        if (width > minWidth)
-            minWidth = width;
-    }
-    width = [[[column headerCell] attributedStringValue] size].width;
-    if (width > minWidth)
-        minWidth = width;
-
-    [column setMinWidth: minWidth];
-}
-
-- (void) _tightenUpColumn: (NSTableColumn *) column {
-    [self _tightenUpColumn: column forItem: [self itemAtRow: 0]];
+    if (change == 0)
+        return;
+    NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels = levels;
+    [_outlineTableColumn setWidth: [_outlineTableColumn width] + change * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel];
+    [_headerView setNeedsDisplay: YES];
 }
 
 - (void) expandItem: (id) item expandChildren: (BOOL) expandChildren {
     // Expanding only adds rows, so every selected item keeps a row; the selection follows the items to their new rows.
     NSIndexSet *selectedRows = [self selectedRowIndexes];
     NSArray *selectedItems = [selectedRows count] > 0 ? [self _itemsAtRows: selectedRows] : nil;
+    id lastItem = [selectedRows count] > 0 ? [self itemAtRow: [self selectedRow]] : nil;
 
     if ([self _delayResizeButExpandItem: item expandChildren: expandChildren]) {
+        NS_EXTRA(NSOutlineView, self)->_itemsExpandedOrCollapsed = YES;
         [self noteNumberOfRowsChanged];
         if (selectedItems != nil) {
             NSMutableIndexSet *rows = [NSMutableIndexSet indexSet];
@@ -602,13 +593,9 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                 if (row >= 0)
                     [rows addIndex: row];
             }
+            [self _setLastSelectedRow: [self rowForItem: lastItem]];
             if (![rows isEqualToIndexSet: selectedRows])
                 [self _setSelectedRowIndexes: rows announce: NO]; // the same items: no change to post (macOS 26.7.3, 10.14.4)
-        }
-        if (NS_EXTRA(NSOutlineView, self)->_autoresizesOutlineColumn) {
-            [self _tightenUpColumn: _outlineTableColumn forItem: item];
-            if ([_outlineTableColumn width] < [_outlineTableColumn minWidth])
-                [_outlineTableColumn setWidth: [_outlineTableColumn minWidth]];
         }
         [self setNeedsDisplay: YES];
     }
@@ -661,6 +648,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                 lastRow++;
         NSMutableIndexSet *selection = itemRow >= 0 ? [self _selectionAfterCollapsingRow: itemRow subtreeEnd: lastRow] : nil;
         NSIndexSet *previousSelection = [self selectedRowIndexes];
+        NSInteger lastSelectedRow = [self selectedRow];
         BOOL announceSelectionChange = selection != nil && [selection count] < [previousSelection count];
         if (selection != nil && [selection count] == 0 && ![self allowsEmptySelection] && [previousSelection count] > 0 && itemRow >= 0)
             [selection addIndex: (NSUInteger) itemRow];
@@ -672,8 +660,16 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         // Set before the row count is noted: that announces nothing more, as no index is out of range any more. A change
         // is announced only when selected rows went away; rows that only moved keep the same items selected (macOS 26.7.3
         // and Mac OS X 10.14.4 post no selection change then).
-        if (selection != nil && ![selection isEqualToIndexSet: previousSelection])
+        if (selection != nil && ![selection isEqualToIndexSet: previousSelection]) {
+            if (lastSelectedRow > lastRow)
+                [self _setLastSelectedRow: lastSelectedRow - (lastRow - itemRow)];
+            else if (lastSelectedRow > itemRow)
+                // QUIRK: the row is gone, and the first selected row is the last selected one. Not documented. Evidence: black-box
+                // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-table-selected-row.m
+                [self _setLastSelectedRow: [selection count] > 0 ? (NSInteger) [selection firstIndex] : -1];
             [self _setSelectedRowIndexes: selection announce: announceSelectionChange];
+        }
+        NS_EXTRA(NSOutlineView, self)->_itemsExpandedOrCollapsed = YES;
         [self noteNumberOfRowsChanged];
 
         [[NSNotificationCenter defaultCenter]
@@ -693,9 +689,6 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
         }
     }
 
-    if (NS_EXTRA(NSOutlineView, self)->_autoresizesOutlineColumn) {
-        [self _tightenUpColumn: _outlineTableColumn];
-    }
     [self setNeedsDisplay: YES];
 }
 
@@ -718,11 +711,16 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     // per row, so they are made again for the items now there.
     if ([self _delegateMakesCellViews])
         [self _recycleAllCellViews];
+    if (NS_EXTRA(NSOutlineView, self)->_itemsExpandedOrCollapsed) {
+        NS_EXTRA(NSOutlineView, self)->_itemsExpandedOrCollapsed = NO;
+        [self _resizeOutlineColumnForLevels]; // first: the frame is computed from the column widths
+    }
     [super noteNumberOfRowsChanged];
 }
 
 - (void) reloadData {
     NS_EXTRA(NSOutlineView, self)->_reloadForgetsUnseenItems = YES;
+    NS_EXTRA(NSOutlineView, self)->_leastOutlineColumnLevels = NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels;
     [self _resetMapTables];
     [self invalidateRowCache];
     [super reloadData];
@@ -730,6 +728,8 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 
 - (void) reloadItem: (id) item reloadChildren: (BOOL) reloadChildren {
     NS_EXTRA(NSOutlineView, self)->_reloadForgetsUnseenItems = YES;
+    if (item == nil)
+        NS_EXTRA(NSOutlineView, self)->_leastOutlineColumnLevels = NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels;
     [self _resetMapTables];
     [self invalidateRowCache];
     [self noteNumberOfRowsChanged];
@@ -990,6 +990,7 @@ static void loadItemIntoMapTables(NSOutlineView *self, id item,
     for (i = 0; i < numberOfChildren; ++i) {
         id child = childOfItemAtIndex(self, item, i);
 
+        NS_EXTRA(NSOutlineView, self)->_deepestLevel = MAX(NS_EXTRA(NSOutlineView, self)->_deepestLevel, (NSInteger) recursionLevel);
         retainItem(self, child);
         if (child != nil) {
             // The expansion state of an item from an earlier load, which is an equal object when the data source makes
@@ -1053,6 +1054,7 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
 
     [self _resetMapTables];
     NS_EXTRA(NSOutlineView, self)->_numberOfCachedRows = 0;
+    NS_EXTRA(NSOutlineView, self)->_deepestLevel = 0;
 
     NSMapTable *keptExpansionState = createItemKeyedTable(self, NSIntegerMapValueCallBacks);
 
@@ -1560,6 +1562,28 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
 //
 // NSTableColumn delegate override methods
 //
+- (NSString *) _typeSelectStringForColumn: (NSTableColumn *) column row: (NSInteger) row {
+    if ([_delegate respondsToSelector: @selector(outlineView:typeSelectStringForTableColumn:item:)])
+        return [_delegate outlineView: self typeSelectStringForTableColumn: column item: [self itemAtRow: row]];
+    // Keep the row callback available to existing delegates.
+    return [super _typeSelectStringForColumn: column row: row];
+}
+
+- (BOOL) _shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (NSString *) search {
+    if ([_delegate respondsToSelector: @selector(outlineView:shouldTypeSelectForEvent:withCurrentSearchString:)])
+        return [_delegate outlineView: self shouldTypeSelectForEvent: event withCurrentSearchString: search];
+    return [super _shouldTypeSelectForEvent: event withCurrentSearchString: search];
+}
+
+- (NSInteger) _typeSelectMatchFromRow: (NSInteger) startRow toRow: (NSInteger) endRow forString: (NSString *) search {
+    if ([_delegate respondsToSelector: @selector(outlineView:nextTypeSelectMatchFromItem:toItem:forString:)]) {
+        id match = [_delegate outlineView: self nextTypeSelectMatchFromItem: [self itemAtRow: startRow]
+                                    toItem: [self itemAtRow: endRow] forString: search];
+        return match != nil ? [self rowForItem: match] : -1;
+    }
+    return [super _typeSelectMatchFromRow: startRow toRow: endRow forString: search];
+}
+
 - (BOOL) delegateShouldSelectTableColumn: (NSTableColumn *) tableColumn {
     if ([_delegate respondsToSelector: @selector(outlineView:
                                                shouldSelectTableColumn:)])

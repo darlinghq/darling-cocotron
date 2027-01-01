@@ -144,6 +144,7 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
         NSUInteger _bcFlags;
         BOOL _mouseInside;
         BOOL _isRadioType;
+        BOOL _borderedAttribute; // NSCellIsBordered, see -cellAttribute:
     NS_EXTRA_IVARS_END(NSButtonCell)
 }
 

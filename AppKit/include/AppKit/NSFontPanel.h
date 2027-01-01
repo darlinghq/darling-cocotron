@@ -36,6 +36,20 @@ typedef NS_OPTIONS(NSUInteger, NSFontPanelModeMask) {
     NSFontPanelModesMaskAllModes = 0xFFFFFFFF,
 };
 
+enum {
+    NSFontPanelFaceModeMask = NSFontPanelModeMaskFace,
+    NSFontPanelSizeModeMask = NSFontPanelModeMaskSize,
+    NSFontPanelCollectionModeMask = NSFontPanelModeMaskCollection,
+    NSFontPanelUnderlineEffectModeMask = NSFontPanelModeMaskUnderlineEffect,
+    NSFontPanelStrikethroughEffectModeMask = NSFontPanelModeMaskStrikethroughEffect,
+    NSFontPanelTextColorEffectModeMask = NSFontPanelModeMaskTextColorEffect,
+    NSFontPanelDocumentColorEffectModeMask = NSFontPanelModeMaskDocumentColorEffect,
+    NSFontPanelShadowEffectModeMask = NSFontPanelModeMaskShadowEffect,
+    NSFontPanelAllEffectsModeMask = NSFontPanelModeMaskAllEffects,
+    NSFontPanelStandardModesMask = NSFontPanelModesMaskStandardModes,
+    NSFontPanelAllModesMask = NSFontPanelModesMaskAllModes,
+};
+
 @interface NSFontPanel : NSPanel {
     NSTextField *_sampleTextField;
     NSMatrix *_familyMatrix;

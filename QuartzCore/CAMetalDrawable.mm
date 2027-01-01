@@ -243,15 +243,7 @@ static bool glImportsMemoryObjects(const std::shared_ptr<Indium::PrivateDevice>&
 };
 
 bool CAMetalDrawableGLImportsSemaphores() {
-	GLint count = 0;
-	glGetIntegerv(GL_NUM_EXTENSIONS, &count);
-	for (GLint i = 0; i < count; ++i) {
-		const char* name = reinterpret_cast<const char*>(glGetStringi(GL_EXTENSIONS, i));
-		if (name && strcmp(name, "GL_EXT_semaphore_fd") == 0) {
-			return true;
-		}
-	}
-	return false;
+	return _CGLHostHasExtension("GL_EXT_semaphore_fd") > 0;
 };
 
 // Whether the drawable's image is to be shared with GL as a DMA-BUF (see CAMetalZeroCopy.h). Says why not, once, when
@@ -284,6 +276,11 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	_glContext = CGLGetCurrentContext();
 	if (_glContext) {
 		CGLRetainContext(_glContext);
+	} else {
+		// a drawable of a layer in no window is never composited, and the CPU upload is the path that makes no GL objects
+		_usesCPUUpload = true;
+		build();
+		return;
 	}
 	// The probe answers null once any layer turned the path off, which can happen between wantsDMABuf() and here (the
 	// compositor fails a frame on another thread): then this drawable is made for the CPU path like every later one.
@@ -314,6 +311,39 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 	}
 	_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice) || !glImportsMemoryObjects(privateDevice);
 	build();
+};
+
+// The host-visible buffer that the CPU upload reads: the internal image copied tightly packed.
+void CAMetalDrawableTexture::createReadbackBuffer() {
+	VkBufferCreateInfo info {};
+	info.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
+	info.size = static_cast<VkDeviceSize>(_size.width) * static_cast<VkDeviceSize>(_size.height) * 4;
+	info.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+	info.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+	if (DynamicVK::vkCreateBuffer(_device->device(), &info, nullptr, &_readbackBuffer) != VK_SUCCESS) {
+		destroyVulkanObjects();
+		throw std::runtime_error("Failed to create a drawable's readback buffer");
+	}
+
+	VkMemoryRequirements reqs {};
+	DynamicVK::vkGetBufferMemoryRequirements(_device->device(), _readbackBuffer, &reqs);
+	// Shared memory is host-visible and coherent
+	size_t targetIndex = findImageMemory(reqs, _device, Indium::StorageMode::Shared);
+	if (targetIndex == SIZE_MAX) {
+		destroyVulkanObjects();
+		throw std::runtime_error("No suitable memory region found for a drawable's readback buffer");
+	}
+
+	VkMemoryAllocateInfo allocInfo {};
+	allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
+	allocInfo.allocationSize = reqs.size;
+	allocInfo.memoryTypeIndex = targetIndex;
+	if (DynamicVK::vkAllocateMemory(_device->device(), &allocInfo, nullptr, &_readbackMemory) != VK_SUCCESS
+		|| DynamicVK::vkBindBufferMemory(_device->device(), _readbackBuffer, _readbackMemory, 0) != VK_SUCCESS
+		|| DynamicVK::vkMapMemory(_device->device(), _readbackMemory, 0, VK_WHOLE_SIZE, 0, &_mappedReadback) != VK_SUCCESS) {
+		destroyVulkanObjects();
+		throw std::runtime_error("Failed to allocate the memory of a drawable's readback buffer");
+	}
 };
 
 void CAMetalDrawableTexture::build() {
@@ -350,7 +380,7 @@ void CAMetalDrawableTexture::build() {
 		abort();
 	}
 
-	// now create the internal image (with exportable memory, or linear host-visible for CPU readback)
+	// now create the internal image (with exportable memory, or in device memory for the CPU readback's copy)
 	imgInfo.format = VK_FORMAT_R8G8B8A8_UNORM;
 	if ((Indium::pixelFormatIsExtendedRange(_pixelFormat) && Indium::ExtendedRange::isSRGB(_pixelFormat)) || _linearLight) {
 		// The values of the sRGB variants of the extended-range formats are linear, and so are those of a layer whose
@@ -360,7 +390,7 @@ void CAMetalDrawableTexture::build() {
 		imgInfo.usage = VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT;
 	}
 
-	const bool linearTiling = _usesCPUUpload || (!_usesDMABuf && glAcceptsLinearTiling());
+	const bool linearTiling = !_usesCPUUpload && !_usesDMABuf && glAcceptsLinearTiling();
 	imgInfo.tiling = linearTiling ? VK_IMAGE_TILING_LINEAR : VK_IMAGE_TILING_OPTIMAL;
 
 	VkExternalMemoryImageCreateInfo extMemInfo {};
@@ -369,30 +399,13 @@ void CAMetalDrawableTexture::build() {
 		// the image comes from Indium's exportable allocation instead (below); its usage is what the blit and GL need
 		imgInfo.usage = CAMetalZeroCopyImageUsage;
 	} else if (_usesCPUUpload) {
-		imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+		// blitted into, then copied to the readback buffer: not every driver can blit into a linearly tiled image
+		imgInfo.usage = VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
 		imgInfo.pNext = nullptr;
 	} else {
 		extMemInfo.sType = VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO;
 		extMemInfo.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
 		imgInfo.pNext = &extMemInfo;
-	}
-
-	if (_usesCPUUpload) {
-		// The linear image is the destination of a blit (see precommit()), which a driver need not allow for a
-		// linearly tiled format, and linear images may be limited to smaller extents than optimal ones.
-		VkFormatProperties formatProperties {};
-		DynamicVK::vkGetPhysicalDeviceFormatProperties(_device->physicalDevice(), imgInfo.format, &formatProperties);
-		if (!(formatProperties.linearTilingFeatures & VK_FORMAT_FEATURE_BLIT_DST_BIT)) {
-			destroyVulkanObjects();
-			throw std::runtime_error("The device cannot blit into a linearly tiled image, which a drawable needs when OpenGL runs on another GPU");
-		}
-
-		VkImageFormatProperties imageProperties {};
-		if (DynamicVK::vkGetPhysicalDeviceImageFormatProperties(_device->physicalDevice(), imgInfo.format, imgInfo.imageType, imgInfo.tiling, imgInfo.usage, 0, &imageProperties) != VK_SUCCESS ||
-			imgInfo.extent.width > imageProperties.maxExtent.width || imgInfo.extent.height > imageProperties.maxExtent.height) {
-			destroyVulkanObjects();
-			throw std::runtime_error("The device cannot hold a linearly tiled image of the size of a drawable, which a drawable needs when OpenGL runs on another GPU");
-		}
 	}
 
 	if (_usesDMABuf) {
@@ -465,9 +478,8 @@ void CAMetalDrawableTexture::build() {
 	if (!_usesDMABuf) {
 	DynamicVK::vkGetImageMemoryRequirements(_device->device(), _internalImage, &reqs);
 
-	// Only the GPU touches the internal image in the FD-sharing path;
-	// in the CPU-readback path it is host-visible so GL can upload from it.
-	targetIndex = findImageMemory(reqs, _device, _usesCPUUpload ? Indium::StorageMode::Shared : Indium::StorageMode::Private);
+	// Only the GPU touches the internal image.
+	targetIndex = findImageMemory(reqs, _device, Indium::StorageMode::Private);
 
 	if (targetIndex == SIZE_MAX) {
 		destroyVulkanObjects();
@@ -502,19 +514,7 @@ void CAMetalDrawableTexture::build() {
 	DynamicVK::vkBindImageMemory(_device->device(), _internalImage, _internalMemory, 0);
 
 	if (_usesCPUUpload) {
-		VkImageSubresource subres {};
-		subres.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-		subres.mipLevel = 0;
-		subres.arrayLayer = 0;
-		VkSubresourceLayout layout {};
-		DynamicVK::vkGetImageSubresourceLayout(_device->device(), _internalImage, &subres, &layout);
-		_internalOffset = layout.offset;
-		_internalRowPitch = layout.rowPitch;
-
-		if (DynamicVK::vkMapMemory(_device->device(), _internalMemory, 0, reqs.size, 0, &_mappedInternal) != VK_SUCCESS) {
-			destroyVulkanObjects();
-			throw std::runtime_error("Failed to map the memory of a drawable's internal image");
-		}
+		createReadbackBuffer();
 	}
 	}
 
@@ -734,6 +734,12 @@ void CAMetalDrawableTexture::destroyVulkanObjects() {
 		DynamicVK::vkDestroyImage(_device->device(), _internalImage, nullptr);
 		DynamicVK::vkFreeMemory(_device->device(), _internalMemory, nullptr);
 	}
+	DynamicVK::vkDestroyBuffer(_device->device(), _readbackBuffer, nullptr);
+	// freeing the memory unmaps it
+	DynamicVK::vkFreeMemory(_device->device(), _readbackMemory, nullptr);
+	_readbackBuffer = VK_NULL_HANDLE;
+	_readbackMemory = VK_NULL_HANDLE;
+	_mappedReadback = nullptr;
 	_imageView = VK_NULL_HANDLE;
 	_image = VK_NULL_HANDLE;
 	_memory = VK_NULL_HANDLE;
@@ -750,14 +756,13 @@ bool CAMetalDrawableTexture::usesCPUUpload() const {
 };
 
 void CAMetalDrawableTexture::uploadToGL(GLuint texture) {
-	if (!_usesCPUUpload || !_mappedInternal || texture == 0) {
+	if (!_usesCPUUpload || !_mappedReadback || texture == 0) {
 		return;
 	}
 
-	// The upload reads client memory, so no pixel unpack buffer may be bound, and the rows start at the first pixel
-	// of the first row of the mapped image; the state of whoever uses the context is put back afterwards.
+	// The upload reads client memory, so no pixel unpack buffer may be bound; the state of whoever uses the context is put back afterwards.
 	static const GLenum unpackState[] = { GL_UNPACK_ROW_LENGTH, GL_UNPACK_ALIGNMENT, GL_UNPACK_SKIP_PIXELS, GL_UNPACK_SKIP_ROWS };
-	const GLint unpackValues[] = { static_cast<GLint>(_internalRowPitch / 4), 1, 0, 0 };
+	const GLint unpackValues[] = { 0, 1, 0, 0 };
 	GLint previousState[sizeof(unpackState) / sizeof(*unpackState)];
 	GLint previousBuffer = 0;
 	CAMetalDrawableGLClearErrors();
@@ -770,7 +775,7 @@ void CAMetalDrawableTexture::uploadToGL(GLuint texture) {
 	glTextureSubImage2D(texture, 0, 0, 0,
 		static_cast<GLsizei>(_size.width), static_cast<GLsizei>(_size.height),
 		GL_RGBA, GL_UNSIGNED_BYTE,
-		static_cast<const uint8_t*>(_mappedInternal) + _internalOffset);
+		_mappedReadback);
 	for (size_t i = 0; i < sizeof(unpackState) / sizeof(*unpackState); ++i) {
 		glPixelStorei(unpackState[i], previousState[i]);
 	}
@@ -941,7 +946,18 @@ void CAMetalDrawableTexture::precommit(std::shared_ptr<Indium::PrivateCommandBuf
 	DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, sizeof(barriers) / sizeof(*barriers), barriers);
 
 	if (_usesCPUUpload) {
-		// The CPU reads the mapped image once the rendering has completed: make the blit's writes available to the host.
+		// the internal image is in the general layout now
+		VkBufferImageCopy copy {};
+		copy.imageSubresource = region.dstSubresource;
+		copy.imageExtent = { static_cast<uint32_t>(width()), static_cast<uint32_t>(height()), 1 };
+		VkMemoryBarrier imageBarrier {};
+		imageBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+		imageBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+		imageBarrier.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+		DynamicVK::vkCmdPipelineBarrier(cmdbuf->commandBuffer(), VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &imageBarrier, 0, nullptr, 0, nullptr);
+		DynamicVK::vkCmdCopyImageToBuffer(cmdbuf->commandBuffer(), _internalImage, VK_IMAGE_LAYOUT_GENERAL, _readbackBuffer, 1, &copy);
+
+		// The CPU reads the mapped buffer once the rendering has completed: make the copy's writes available to the host.
 		VkMemoryBarrier hostBarrier {};
 		hostBarrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
 		hostBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
@@ -967,7 +983,7 @@ bool CAMetalDrawableTexture::usesDMABuf() const {
 	return _usesDMABuf;
 };
 
-bool CAMetalDrawableTexture::waitForRendering() {
+bool CAMetalDrawableTexture::waitForRendering(uint64_t timeout) {
 	// Every submission that uses the texture signals the next value of its timeline
 	// semaphore, so the current value marks the end of all work submitted so far.
 	VkSemaphore semaphore;
@@ -984,20 +1000,100 @@ bool CAMetalDrawableTexture::waitForRendering() {
 	info.pSemaphores = &semaphore;
 	info.pValues = &value;
 
-	return DynamicVK::vkWaitSemaphores(_device->device(), &info, UINT64_MAX) == VK_SUCCESS;
+	return DynamicVK::vkWaitSemaphores(_device->device(), &info, timeout) == VK_SUCCESS;
 };
 
 //
 // drawable
 //
 
+CAMetalDrawableBase::CAMetalDrawableBase(CAMetalLayerInternal* layer, uint64_t epoch):
+	_presentationEpoch(epoch)
+{
+	objc_storeWeak(&_layer, layer);
+}
+
+CAMetalDrawableBase::~CAMetalDrawableBase()
+{
+	objc_storeWeak(&_layer, nil);
+}
+
+void CAMetalDrawableBase::present()
+{
+	requestPresentation(CAMetalPresentationScheduler::Timing::Immediate, 0, true);
+}
+
+uint64_t CAMetalDrawableBase::requestPresentation(CAMetalPresentationScheduler::Timing timing, CFTimeInterval value, bool ready)
+{
+	if (_presentationRequested.exchange(true)) {
+		return 0;
+	}
+	if (auto callback = std::move(_wantsToPresentCallback)) {
+		callback();
+	}
+	@autoreleasepool {
+		CAMetalLayerInternal* layer = objc_loadWeak(&_layer);
+		const uint64_t token = [layer scheduleDrawable: shared_from_this() timing: timing value: value ready: ready];
+		if (token == 0) {
+			drop();
+		}
+		return token;
+	}
+}
+
+bool CAMetalDrawableBase::finishPresentation(CFTimeInterval time)
+{
+	if (_presentationFinished.exchange(true)) {
+		return false;
+	}
+	@autoreleasepool {
+		CAMetalLayerInternal* layer = objc_loadWeak(&_layer);
+		[layer presentationFinished: presentationToken() time: time];
+	}
+	return true;
+}
+
+void CAMetalDrawableBase::resetPresentationRequest()
+{
+	_wantsToPresentCallback = nullptr;
+	_didPresentCallback = nullptr;
+	_presentationToken = 0;
+	_presentationFinished = false;
+	_presentationRequested = false;
+}
+
+class CAMetalCommandPresentation final : public Indium::Drawable {
+public:
+	CAMetalCommandPresentation(CAMetalLayerInternal* layer, uint64_t token): _layer(layer), _token(token) {}
+
+	~CAMetalCommandPresentation() override {
+		if (!_submitted) {
+			@autoreleasepool {
+				[_layer.get() cancelPresentation: _token];
+			}
+		}
+	}
+
+	void present() override {
+		_submitted = true;
+		@autoreleasepool {
+			[_layer.get() presentationReady: _token];
+		}
+	}
+
+private:
+	ObjcppWeakWrapper<CAMetalLayerInternal*> _layer;
+	const uint64_t _token;
+	bool _submitted = false;
+};
+
 CAMetalDrawableActual::CAMetalDrawableActual(CAMetalLayerInternal* layer, CGSize size, NSUInteger drawableID, Indium::PixelFormat pixelFormat, bool linearLight, std::shared_ptr<Indium::Device> device, CGLContextObj glContext, bool glImportsSemaphores):
+	CAMetalDrawableBase(layer, [layer presentationEpoch]),
 	_drawableID(drawableID),
 	_glContext(CGLRetainContext(glContext)),
 	_glImportsSemaphores(glImportsSemaphores)
 {
 	_texture = std::make_shared<CAMetalDrawableTexture>(size, pixelFormat, linearLight, layer.framebufferOnly, glImportsSemaphores, std::dynamic_pointer_cast<Indium::PrivateDevice>(device));
-	objc_storeWeak(&_layer, layer);
 };
 
 CAMetalDrawableActual::~CAMetalDrawableActual() {
@@ -1008,32 +1104,15 @@ CAMetalDrawableActual::~CAMetalDrawableActual() {
 		glDeleteSemaphoresEXT(1, &_glSemaphore);
 	}
 	_glSemaphore = 0;
-	objc_storeWeak(&_layer, nil);
 	CGLReleaseContext(_glContext);
 };
 
-void CAMetalDrawableActual::present() {
-	if (_queued) {
-		if (_wantsToPresentCallback) {
-			_wantsToPresentCallback();
-			_wantsToPresentCallback = nullptr;
-		}
-		runDidPresentCallback();
-		return;
-	}
-
-	_queued = true;
-
-	if (_wantsToPresentCallback) {
-		_wantsToPresentCallback();
-		_wantsToPresentCallback = nullptr;
-	}
-
+void CAMetalDrawableActual::presentNow() {
 	@autoreleasepool {
 		CAMetalLayerInternal* layer = objc_loadWeak(&_layer);
 
 		if (!layer) {
-			// if we've been disowned, drop all presentation requests
+			// The layer is gone, so there is nowhere to show this frame.
 			didDrop();
 			return;
 		}
@@ -1048,7 +1127,7 @@ void CAMetalDrawableActual::present() {
 		// the compositor holds it.
 		_semaphore = _texture->synchronizePresentation();
 
-		[layer queuePresent: _drawableID];
+		[layer queuePresent: this];
 	}
 }
 
@@ -1068,35 +1147,30 @@ CFTimeInterval CAMetalDrawableActual::presentedTime() const {
 	return _presentedTime;
 };
 
-void CAMetalDrawableActual::setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) {
-	_wantsToPresentCallback = wantsToPresentCallback;
-};
-
-void CAMetalDrawableActual::setDidPresentCallback(std::function<void()> didPresentCallback) {
-	_didPresentCallback = didPresentCallback;
-};
-
-void CAMetalDrawableActual::disown() {
-	objc_storeWeak(&_layer, nil);
-};
-
 void CAMetalDrawableActual::didPresent() {
-	_presentedTime = CACurrentMediaTime();
-
-	runDidPresentCallback();
+	const CFTimeInterval time = CACurrentMediaTime();
+	if (finishPresentation(time)) {
+		_presentedTime = time;
+		runDidPresentCallback();
+	}
 };
 
 void CAMetalDrawableActual::didDrop() {
-	_presentedTime = 0;
+	if (finishPresentation(0)) {
+		_presentedTime = 0;
+		runDidPresentCallback();
+	}
+};
 
-	runDidPresentCallback();
+void CAMetalDrawableActual::drop() {
+	didDrop();
 };
 
 // The callback gives the drawable's slot back to the layer, and from then on another thread may take the slot
 // and install its own callback. It therefore runs from a local copy: running it in place would let that
 // callback overwrite the function object that is still executing (the code after the slot is given back would
 // then work on the other drawable), and clearing the member afterwards would drop the new callback.
-void CAMetalDrawableActual::runDidPresentCallback() {
+void CAMetalDrawableBase::runDidPresentCallback() {
 	std::function<void()> callback = std::move(_didPresentCallback);
 	_didPresentCallback = nullptr;
 
@@ -1105,22 +1179,32 @@ void CAMetalDrawableActual::runDidPresentCallback() {
 	}
 };
 
+void CAMetalDrawableActual::keepSlot() {
+	_keepsSlot = true;
+};
+
+void CAMetalDrawableActual::giveBackSlot() {
+	_keepsSlot = false;
+	release();
+};
+
 void CAMetalDrawableActual::release() {
+	if (_keepsSlot) {
+		return;
+	}
 	@autoreleasepool {
 		CAMetalLayerInternal* layer = objc_loadWeak(&_layer);
-		[layer releaseDrawable: _drawableID];
+		[layer releaseDrawable: this];
 	}
 };
 
 void CAMetalDrawableActual::reset() {
+	resetPresentationRequest();
 	// The GL semaphore of the last present is left alone: this runs on the
 	// thread that asked for the drawable, where the compositor's GL context
 	// is not current. synchronizeRender() replaces it on the next present.
 	_semaphore = nullptr;
-	_wantsToPresentCallback = nullptr;
-	_didPresentCallback = nullptr;
 	_presentedTime = 0;
-	_queued = false;
 };
 
 // Called by the compositor with the layer's GL context current.
@@ -1275,41 +1359,33 @@ bool CAMetalDrawableActual::waitForRenderingOnCPU() {
 // swapchain drawable
 //
 
-CAMetalSwapchainDrawable::CAMetalSwapchainDrawable(CAMetalLayerInternal* layer, std::shared_ptr<IndiumKit::Drawable> drawable, NSUInteger drawableID):
+CAMetalSwapchainDrawable::CAMetalSwapchainDrawable(CAMetalLayerInternal* layer, uint64_t epoch, std::shared_ptr<IndiumKit::Drawable> drawable, NSUInteger drawableID):
+	CAMetalDrawableBase(layer, epoch),
 	_drawable(std::move(drawable)),
 	_drawableID(drawableID)
 {
-	objc_storeWeak(&_layer, layer);
 };
 
-CAMetalSwapchainDrawable::~CAMetalSwapchainDrawable() {
-	objc_storeWeak(&_layer, nil);
-};
+CAMetalSwapchainDrawable::~CAMetalSwapchainDrawable() = default;
 
-void CAMetalSwapchainDrawable::present() {
-	if (_presentRequested.exchange(true)) {
-		return;
-	}
-
-	if (_wantsToPresentCallback) {
-		_wantsToPresentCallback();
-		_wantsToPresentCallback = nullptr;
-	}
-
-	// The presentation engine has the image once the call returns; that is the closest this gets to
-	// the frame being shown, so the presented handlers run then. The callback is invoked on the thread
-	// that presents, with the drawable kept alive until it has run.
+void CAMetalSwapchainDrawable::presentNow() {
 	_drawable->setPresentCallback([this, keepAlive = shared_from_this()](bool presented) {
-		_presentedTime = presented ? CACurrentMediaTime() : 0;
-
-		if (_didPresentCallback) {
-			auto callback = std::move(_didPresentCallback);
-			_didPresentCallback = nullptr;
-			callback();
+		const CFTimeInterval time = presented ? CACurrentMediaTime() : 0;
+		if (finishPresentation(time)) {
+			_presentedTime = time;
+			runDidPresentCallback();
 		}
 	});
-
 	_drawable->present();
+	// WSI owns an accepted image until acquisition, independently of display feedback.
+	release();
+};
+
+void CAMetalSwapchainDrawable::drop() {
+	if (finishPresentation(0)) {
+		_presentedTime = 0;
+		runDidPresentCallback();
+	}
 };
 
 std::shared_ptr<Indium::Texture> CAMetalSwapchainDrawable::indiumTexture() {
@@ -1324,14 +1400,6 @@ CFTimeInterval CAMetalSwapchainDrawable::presentedTime() const {
 	return _presentedTime;
 };
 
-void CAMetalSwapchainDrawable::setWantsToPresentCallback(std::function<void()> wantsToPresentCallback) {
-	_wantsToPresentCallback = wantsToPresentCallback;
-};
-
-void CAMetalSwapchainDrawable::setDidPresentCallback(std::function<void()> didPresentCallback) {
-	_didPresentCallback = didPresentCallback;
-};
-
 void CAMetalSwapchainDrawable::release() {
 	if (_released.exchange(true)) {
 		return;
@@ -1344,10 +1412,8 @@ void CAMetalSwapchainDrawable::release() {
 };
 
 void CAMetalSwapchainDrawable::reset() {
-	_wantsToPresentCallback = nullptr;
-	_didPresentCallback = nullptr;
+	resetPresentationRequest();
 	_presentedTime = 0;
-	_presentRequested = false;
 };
 
 static void glDebugCallback(GLenum source, GLenum type, GLuint id, GLenum severity, GLsizei length, const GLchar* message, const void* context) {
@@ -1367,12 +1433,14 @@ static Class darlingTextureClass(void) {
 	return textureClass;
 }
 
+@interface CAMetalDrawableInternal (PresentationDrawable)
+- (std::shared_ptr<CAMetalDrawableBase>)presentationDrawable;
+@end
+
 @implementation CAMetalDrawableInternal
 
 @synthesize drawableID = _drawableID;
-@synthesize presentedTime = _presentedTime;
 @synthesize texture = _texture;
-@synthesize layer = _layer;
 
 #if 0
 + (void)initialize
@@ -1424,24 +1492,27 @@ static Class darlingTextureClass(void) {
 						// autorelease ourselves
 						[me autorelease];
 
-						me->_presentedTime = me->_drawable->presentedTime();
-
-						// TODO: synchronize/lock this
-						for (MTLDrawablePresentedHandler handler in me->_presentedHandlers) {
-							handler(me);
+						NSArray* handlers;
+						std::shared_ptr<CAMetalDrawableBase> drawable;
+						@synchronized(me) {
+							drawable = std::move(me->_drawable);
+							me->_presentedTime = drawable->presentedTime();
+							me->_presentationFinished = YES;
+							handlers = [[me->_presentedHandlers copy] autorelease];
+							[me->_presentedHandlers removeAllObjects];
 						}
-
-						// release the C++ drawable instance (and allow it to be recycled)
-						me->_drawable->release();
-						me->_drawable = nullptr;
-
-						// XXX: it's not clear whether the texture is still accessible after presentation,
-						//      but it *seems* that it would no longer be accessible. according to the documentation,
-						//      you can safely retain a drawable to query certain properties such as drawableID and presentedTime,
-						//      but no mention of texture is made.
-						// TODO: verify this
-						[me->_texture release];
-						me->_texture = nil;
+						// A handler may ask for the next drawable from this same pool.
+						drawable->release();
+						@try {
+							for (MTLDrawablePresentedHandler handler in handlers) {
+								handler(me);
+							}
+						} @finally {
+							@synchronized(me) {
+								[me->_texture autorelease];
+								me->_texture = nil;
+							}
+						}
 					}
 				});
 			}
@@ -1459,58 +1530,90 @@ static Class darlingTextureClass(void) {
 	}
 
 	[_texture release];
-	[_layer release];
 	[_presentedHandlers release];
+	[_layer release];
 
 	[super dealloc];
 }
 
-- (void)present
+- (CAMetalLayer*)layer
 {
-	_drawable->present();
+	return _layer;
 }
 
-// Metal offers three ways to ask for a present, differing only in when the system
-// is asked to show the frame. This implementation has one clock: -queuePresent: hands
-// the drawable to the render timer, which composites it on the next display tick.
-// There is no timed queue, so a duration or a target time cannot be scheduled. Rather
-// than refuse a call the API treats as an ordinary present, present on that tick and
-// say once that the hint was dropped -- an app that paces itself should know its hint
-// is not being honoured instead of silently getting frames early.
-static void warnUnschedulablePresent(NSString* what, CFTimeInterval value) {
-	static int warned;
-	if (!__sync_lock_test_and_set(&warned, 1)) {
-		NSLog(@"CAMetalDrawable: %@ %.6f cannot be scheduled; presents go out on the next display tick",
-		      what, value);
+- (CFTimeInterval)presentedTime
+{
+	@synchronized(self) {
+		return _presentedTime;
+	}
+}
+
+- (void)present
+{
+	if (auto drawable = self.drawable) {
+		drawable->present();
 	}
 }
 
 - (void)presentAfterMinimumDuration: (CFTimeInterval)duration
 {
-	if (duration > 0) {
-		warnUnschedulablePresent(@"presentAfterMinimumDuration:", duration);
+	if (auto drawable = [self presentationDrawable]) {
+		drawable->requestPresentation(CAMetalPresentationScheduler::Timing::AfterMinimumDuration, duration, true);
 	}
-	[self present];
 }
 
 - (void)presentAtTime: (CFTimeInterval)presentationTime
 {
-	// A time already in the past means "as soon as possible", which is exactly what
-	// the next tick delivers, so only a future time is a dropped hint.
-	if (presentationTime > CACurrentMediaTime()) {
-		warnUnschedulablePresent(@"presentAtTime:", presentationTime);
+	if (auto drawable = [self presentationDrawable]) {
+		drawable->requestPresentation(CAMetalPresentationScheduler::Timing::AtTime, presentationTime, true);
 	}
-	[self present];
+}
+
+- (std::shared_ptr<Indium::Drawable>)_darlingPresentationWithTiming: (MTLDrawablePresentationTiming)timing
+                                                             value: (CFTimeInterval)value
+{
+	auto drawable = [self presentationDrawable];
+	if (!drawable) {
+		return nullptr;
+	}
+	using Timing = CAMetalPresentationScheduler::Timing;
+	Timing request = Timing::Immediate;
+	switch (timing) {
+		case MTLDrawablePresentationTiming::Immediate: break;
+		case MTLDrawablePresentationTiming::AtTime: request = Timing::AtTime; break;
+		case MTLDrawablePresentationTiming::AfterMinimumDuration: request = Timing::AfterMinimumDuration; break;
+	}
+	const uint64_t token = drawable->requestPresentation(request, value, false);
+	return token ? std::make_shared<CAMetalCommandPresentation>(drawable->presentationLayer(), token) : nullptr;
+}
+
+- (std::shared_ptr<Indium::Drawable>)_darlingPresentationWithTime: (CFTimeInterval)time
+                                                 minimumDuration: (CFTimeInterval)duration
+{
+	const auto timing = time != 0 ? MTLDrawablePresentationTiming::AtTime :
+		duration != 0 ? MTLDrawablePresentationTiming::AfterMinimumDuration : MTLDrawablePresentationTiming::Immediate;
+	return [self _darlingPresentationWithTiming: timing value: time != 0 ? time : duration];
 }
 
 - (void)addPresentedHandler: (MTLDrawablePresentedHandler)block
 {
-	[_presentedHandlers addObject: [[block copy] autorelease]];
+	@synchronized(self) {
+		if (!_presentationFinished) {
+			[_presentedHandlers addObject: [[block copy] autorelease]];
+		}
+	}
+}
+
+- (std::shared_ptr<CAMetalDrawableBase>)presentationDrawable
+{
+	@synchronized(self) {
+		return _drawable;
+	}
 }
 
 - (std::shared_ptr<Indium::Drawable>)drawable
 {
-	return _drawable;
+	return [self presentationDrawable];
 }
 
 @end

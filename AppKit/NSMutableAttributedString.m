@@ -19,10 +19,40 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSFont.h>
+#include "../CoreText/KTDefaultIgnorables.h"
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSMutableAttributedString.h>
 #import <AppKit/NSMutableParagraphStyle.h>
+#import <AppKit/NSTextAttachment.h>
+#import <AppKit/UIFont.h>
 #import <CoreText/CoreText.h>
+#include "darling-ustring.h"
+
+// Whether the font lacks a glyph for a composed character sequence. With selectors, one for a variation selector counts
+// (U+FE0E, U+FE0F), which can ask for another font.
+#define LONGEST_SEQUENCE 64
+static BOOL fontLacksGlyphForSequence(NSFont *font, NSString *sequence, BOOL selectors) {
+    NSUInteger length = [sequence length];
+    unichar chars[LONGEST_SEQUENCE];
+    CGGlyph glyphs[LONGEST_SEQUENCE];
+    if (length > LONGEST_SEQUENCE)
+        return NO;
+    [sequence getCharacters: chars range: NSMakeRange(0, length)];
+    if (CTFontGetGlyphsForCharacters((CTFontRef) font, chars, glyphs, length))
+        return NO;
+    for (NSUInteger i = 0; i < length; i++) {
+        BOOL lowSurrogate = i > 0 && CFStringIsSurrogateLowCharacter(chars[i]) &&
+                CFStringIsSurrogateHighCharacter(chars[i - 1]);
+        BOOL selector = chars[i] == 0xFE0E || chars[i] == 0xFE0F;
+        if (glyphs[i] == 0 && !lowSurrogate && (selector ? selectors : !KTIsDefaultIgnorableCharacter(chars[i])))
+            return YES;
+    }
+    return NO;
+}
+
+static BOOL isColorFont(NSFont *font) {
+    return font != nil && (CTFontGetSymbolicTraits((CTFontRef) font) & kCTFontColorGlyphsTrait) != 0;
+}
 
 @implementation NSMutableAttributedString (NSMutableAttributedString_AppKit)
 
@@ -35,14 +65,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (covering == NULL)
         return nil;
     NSString *name = (NSString *) CTFontCopyPostScriptName(covering);
-    NSFont *substitute = name != nil ? [NSFont fontWithName: name size: [font pointSize]] : nil;
+    // UIKit reads the attribute back as a UIFont. On macOS 27 a UIFont is substituted by a UIFont, too.
+    // Test: tests/appkit-fix-font-uifont.m
+    Class fonts = [font isKindOfClass: [UIFont class]] ? [UIFont class] : [NSFont class];
+    NSFont *substitute = name != nil ? [fonts fontWithName: name size: [font pointSize]] : nil;
     [name release];
     CFRelease(covering);
     return substitute;
 }
 
+// A composed character sequence gets one font for all of it, also when the range ends inside it, as observed on macOS 26
+// (black-box). Test: tests/appkit-fix-font-sequences.m
 - (void) fixFontAttributeInRange: (NSRange) range {
     NSString *string = [self string];
+    // A range beyond the text raises in the loop below.
+    if (range.length > 0 && range.location < [string length] && range.length <= [string length] - range.location)
+        range = [string rangeOfComposedCharacterSequencesForRange: range];
     unsigned location = range.location;
     unsigned limit = NSMaxRange(range);
 
@@ -51,8 +89,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSCharacterSet *blankChars =
             [NSCharacterSet whitespaceAndNewlineCharacterSet];
     NSCharacterSet *controlChars = [NSCharacterSet controlCharacterSet];
+    NSUInteger sequenceEnd = 0; // finding a sequence takes time in proportion to its length: once each
     while (location < limit) {
         NSRange effectiveRange;
+        NSUInteger fixed = location;
         NSFont *font = [self attribute: NSFontAttributeName
                                atIndex: location
                         effectiveRange: &effectiveRange];
@@ -65,20 +105,58 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
         if (font) {
             NSCharacterSet *fontCharSet = nil;
-            NSRange testRange = NSIntersectionRange(range, effectiveRange);
+            NSRange testRange = NSIntersectionRange(NSMakeRange(location, limit - location), effectiveRange);
             unichar *chars = malloc(sizeof(unichar) * testRange.length);
             if (chars) {
                 [string getCharacters: chars range: testRange];
                 for (int i = 0; i < testRange.length; ++i) {
                     unichar charToTest = chars[i];
                     NSUInteger units = 1;
+                    NSUInteger position = i + testRange.location;
+                    // Characters below U+0300 do not combine with each other.
+                    BOOL plain = charToTest < 0x0300 && i + 1 < testRange.length && chars[i + 1] < 0x0300;
+                    NSRange sequence = NSMakeRange(position, 1);
+                    if (!plain && position >= sequenceEnd && ![blankChars characterIsMember: charToTest] &&
+                        ![controlChars characterIsMember: charToTest]) {
+                        sequence = [string rangeOfComposedCharacterSequenceAtIndex: position];
+                        sequenceEnd = NSMaxRange(sequence);
+                    }
+                    // An emoji may take a color font even where the font has a glyph for it: CoreText decides.
+                    BOOL emoji = (charToTest >= 0xD83C && charToTest <= 0xD83E) || (charToTest >= 0x2300 && charToTest < 0x2C00);
+                    if (sequence.location == position && (sequence.length > 1 || emoji)) {
+                        NSString *text = [string substringWithRange: sequence];
+                        emoji = emoji || [text rangeOfString: DARLING_USTR("\uFE0F") options: NSLiteralSearch].length > 0;
+                        BOOL lacks = fontLacksGlyphForSequence(font, text, YES);
+                        NSFont *substitute = emoji || lacks ? [self _substituteFontForText: text userFont: font] : nil;
+                        BOOL color = isColorFont(substitute) && !isColorFont(font);
+                        // Without a font for all of it, each character is looked at on its own below.
+                        // A font that lacks only the selector can be its own substitute: the font object stays as it is.
+                        if (substitute != nil && !color &&
+                            (!lacks || [[substitute fontName] isEqualToString: [font fontName]] ||
+                             fontLacksGlyphForSequence(substitute, text, NO)))
+                            // The rest of a sequence that starts in a font for all of it takes that font.
+                            substitute = NSMaxRange(sequence) > NSMaxRange(effectiveRange) && !fontLacksGlyphForSequence(font, text, NO)
+                                    ? font : nil;
+                        if (substitute != nil) {
+                            if (![substitute isEqual: font] || NSMaxRange(sequence) > NSMaxRange(effectiveRange))
+                                [self addAttribute: NSFontAttributeName value: substitute range: sequence];
+                            fixed = NSMaxRange(sequence);
+                            i += sequence.length - 1;
+                            continue;
+                        }
+                    }
                     // A surrogate pair is one character.
                     if (charToTest >= 0xD800 && charToTest <= 0xDBFF && i + 1 < testRange.length &&
                         chars[i + 1] >= 0xDC00 && chars[i + 1] <= 0xDFFF)
                         units = 2;
                     // No need to process blanks
                     if ([blankChars characterIsMember: charToTest] == NO &&
-                        [controlChars characterIsMember: charToTest] == NO) {
+                        [controlChars characterIsMember: charToTest] == NO &&
+                        !KTIsDefaultIgnorableCharacter(charToTest) &&
+                        // An attachment's character has no glyph to look for: it keeps its font.
+                        !(charToTest == NSAttachmentCharacter &&
+                          [self attribute: NSAttachmentAttributeName atIndex: i + testRange.location
+                                  effectiveRange: NULL] != nil)) {
                         if (fontCharSet == nil) {
                             fontCharSet = [font coveredCharacterSet];
                         }
@@ -102,24 +180,43 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                 free(chars);
             }
         }
-        location = NSMaxRange(effectiveRange);
+        location = MAX(NSMaxRange(effectiveRange), fixed);
     }
 }
 
+// Gives each paragraph the style of its first character, or none if that has none. A range that starts inside a
+// paragraph goes on with the style before it, and the last paragraph is fixed to its end (observed on macOS 26).
+// Test: tests/appkit-fix-paragraph-style.m
 - (void) fixParagraphStyleAttributeInRange: (NSRange) range {
-    // TODO :
-    /**
-     Fixes the paragraph style attributes in aRange, assigning the first
-     paragraph style attribute value in each paragraph to all characters of the
-     paragraph. This method extends the range as needed to cover the last
-     paragraph partially contained. A paragraph is delimited by any of these
-     characters, the longest possible sequence being preferred to any shorter:
-     U+000D (\r or CR)
-     U+000A (\n or LF)
-     U+2028 (Unicode line separator)
-     U+2029 (Unicode paragraph separator) \r\n, in that order (also known as
-     CRLF)
-     */
+    NSString *string = [self string];
+    NSUInteger length = [string length], location = range.location;
+    if (location >= length)
+        return;
+    NSUInteger end = location + MIN(range.length, length - location);
+    NSRange paragraph = [string paragraphRangeForRange: NSMakeRange(location, 0)];
+    NSUInteger source = location > paragraph.location ? location - 1 : location;
+
+    while (location < end || source < location) {
+        NSUInteger paragraphEnd = NSMaxRange(paragraph);
+        NSRange run;
+        NSParagraphStyle *style = [self attribute: NSParagraphStyleAttributeName atIndex: source effectiveRange: &run];
+        BOOL same = YES;
+        while (same && NSMaxRange(run) < paragraphEnd) {
+            NSParagraphStyle *other = [self attribute: NSParagraphStyleAttributeName atIndex: NSMaxRange(run) effectiveRange: &run];
+            same = other == style || [other isEqual: style];
+        }
+        // Text that needs no change is not edited, so it is not laid out again.
+        if (!same) {
+            NSRange changed = NSMakeRange(location, paragraphEnd - location);
+            if (style != nil)
+                [self addAttribute: NSParagraphStyleAttributeName value: [[style retain] autorelease] range: changed];
+            else
+                [self removeAttribute: NSParagraphStyleAttributeName range: changed];
+        }
+        source = location = paragraphEnd;
+        if (location < end)
+            paragraph = [string paragraphRangeForRange: NSMakeRange(location, 0)];
+    }
 }
 
 - (void) fixAttributesInRange: (NSRange) range {

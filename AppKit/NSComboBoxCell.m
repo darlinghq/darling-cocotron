@@ -26,6 +26,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableView.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+@interface NSTextView (NSComboBoxEditing)
+- (BOOL) _beginEditing;
+@end
+
 @interface NSComboTableView : NSTableView
 @end
 
@@ -489,6 +493,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _buttonPressed = NO;
 
     if (selectedIndex != NSNotFound && selectedIndex < [items count]) {
+        // GUESS: choosing from the list begins editing, as with the keyboard, so that the delegate can refuse it.
+        NSText *current = [controlView respondsToSelector: @selector(currentEditor)] ? [(NSControl *) controlView currentEditor] : nil;
+        if ([current isKindOfClass: [NSTextView class]] && ![(NSTextView *) current _beginEditing])
+            return YES;
+
         id object = [items objectAtIndex: selectedIndex];
         [self setObjectValue: object];
         [nc postNotificationName: NSComboBoxSelectionDidChangeNotification object: controlView];
@@ -546,8 +555,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSRect) titleRectForBounds: (NSRect) rect {
     // Keep some room for the button
     NSRect buttonFrame = [self buttonRectForBounds: rect];
-    rect.size.width = NSMinX(buttonFrame) - rect.origin.x;
+    rect.size.width = MAX(0.0, NSMinX(buttonFrame) - rect.origin.x);
     rect = [super titleRectForBounds: rect];
+    rect.size.width = MAX(0.0, rect.size.width);
+    rect.size.height = MAX(0.0, rect.size.height);
+
+    return rect;
+}
+
+- (NSRect) drawingRectForBounds: (NSRect) rect {
+    NSRect buttonFrame = [self buttonRectForBounds: rect];
+    rect.size.width = MAX(0.0, NSMinX(buttonFrame) - rect.origin.x);
+    rect = [super drawingRectForBounds: rect];
+    rect.size.width = MAX(0.0, rect.size.width);
+    rect.size.height = MAX(0.0, rect.size.height);
 
     return rect;
 }

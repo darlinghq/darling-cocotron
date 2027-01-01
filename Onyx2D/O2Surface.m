@@ -29,7 +29,10 @@
 #import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Surface.h>
+#include <limits.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include <sys/mman.h>
 
 @implementation O2Surface
@@ -480,18 +483,76 @@ static void O2SurfaceWrite_argb32f_to_argb8u_to_ANY(O2Surface *self, int x,
                                                     int y, O2argb32f *span,
                                                     int length)
 {
-    O2argb8u span8888[length];
-    int i;
+    O2argb8u span8888[256];
 
-    for (i = 0; i < length; i++) {
-        O2argb32f rgba = *span++;
+    while (length > 0) {
+        int chunk = length < 256 ? length : 256;
+        int i;
 
-        span8888[i].r = O2ByteFromFloat(rgba.r);
-        span8888[i].g = O2ByteFromFloat(rgba.g);
-        span8888[i].b = O2ByteFromFloat(rgba.b);
-        span8888[i].a = O2ByteFromFloat(rgba.a);
+        for (i = 0; i < chunk; i++) {
+            O2argb32f rgba = *span++;
+
+            span8888[i].r = O2ByteFromFloat(rgba.r);
+            span8888[i].g = O2ByteFromFloat(rgba.g);
+            span8888[i].b = O2ByteFromFloat(rgba.b);
+            span8888[i].a = O2ByteFromFloat(rgba.a);
+        }
+        self->_writeargb8u(self, x, y, span8888, chunk);
+        length -= chunk;
+        if (length == 0)
+            break;
+        x += chunk;
     }
-    self->_writeargb8u(self, x, y, span8888, length);
+}
+
+// 16-bit integer components, the gray one or R, G, B, A in this order, each big- or little-endian
+static void putComponent16(uint8_t *bytes, O2Float32 value, BOOL little)
+{
+    unsigned word = value > 0 ? (value < 1 ? (unsigned) (value * 65535 + 0.5f) : 65535) : 0;
+
+    bytes[little ? 1 : 0] = word >> 8;
+    bytes[little ? 0 : 1] = word & 0xff;
+}
+
+static void O2SurfaceWrite_argb32f_to_16(O2Surface *self, int x, int y, O2argb32f *span, int length)
+{
+    O2BitmapInfo order = self->_bitmapInfo & kO2BitmapByteOrderMask;
+    BOOL little = order == kO2BitmapByteOrder16Little || order == kO2BitmapByteOrder32Little;
+    uint8_t *scanline = self->_pixelBytes + y * self->_bytesPerRow + x * (self->_bitsPerPixel / 8);
+
+    for (int i = 0; i < length; i++) {
+        O2argb32f c = *span++;
+
+        if (self->_bitsPerPixel == 16) {
+            putComponent16(scanline, premultipliedGray(c.r, c.g, c.b, c.a), little);
+            scanline += 2;
+        } else {
+            putComponent16(scanline, c.r, little);
+            putComponent16(scanline + 2, c.g, little);
+            putComponent16(scanline + 4, c.b, little);
+            putComponent16(scanline + 6,
+                           (self->_bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaNoneSkipLast ? 1 : c.a,
+                           little);
+            scanline += 8;
+        }
+    }
+}
+
+static void O2SurfaceWrite_argb8u_to_16(O2Surface *self, int x, int y, O2argb8u *span, int length)
+{
+    O2argb32f floats[64];
+
+    for (int done = 0; done < length; done += 64) {
+        int chunk = length - done < 64 ? length - done : 64;
+
+        for (int i = 0; i < chunk; i++) {
+            floats[i].r = span[done + i].r / 255.0f;
+            floats[i].g = span[done + i].g / 255.0f;
+            floats[i].b = span[done + i].b / 255.0f;
+            floats[i].a = span[done + i].a / 255.0f;
+        }
+        O2SurfaceWrite_argb32f_to_16(self, x + done, y, floats, chunk);
+    }
 }
 
 static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
@@ -502,6 +563,16 @@ static BOOL initFunctionsForParameters(O2Surface *self, size_t bitsPerComponent,
     self->_writeargb32f = O2SurfaceWrite_argb32f_to_argb8u_to_ANY; // default
 
     switch (bitsPerComponent) {
+
+    case 16:
+        // The formats bitmap contexts have: RGB with the alpha or a skipped component last, gray without alpha
+        if (([colorSpace type] == kO2ColorSpaceModelRGB && bitsPerPixel == 64) ||
+            ([colorSpace type] == kO2ColorSpaceModelMonochrome && bitsPerPixel == 16)) {
+            self->_writeargb32f = O2SurfaceWrite_argb32f_to_16;
+            self->_writeargb8u = O2SurfaceWrite_argb8u_to_16;
+            return YES;
+        }
+        break;
 
     case 32:
         switch (bitsPerPixel) {
@@ -681,6 +752,15 @@ static int bitsPerPixelForParameters(size_t bitsPerComponent,
     if (bitsPerComponent == 8 &&
         (bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaOnly)
         return 8;
+    if (colorSpace != NULL && bitsPerComponent == 16 && (bitmapInfo & kO2BitmapFloatComponents) == 0) {
+        O2BitmapInfo alpha = bitmapInfo & kO2BitmapAlphaInfoMask;
+
+        if ([colorSpace type] == kO2ColorSpaceModelRGB &&
+            (alpha == kO2ImageAlphaPremultipliedLast || alpha == kO2ImageAlphaNoneSkipLast))
+            return 64;
+        if ([colorSpace type] == kO2ColorSpaceModelMonochrome && alpha == kO2ImageAlphaNone)
+            return 16;
+    }
     if (colorSpace != NULL && bitsPerComponent == 8 &&
         [colorSpace type] == kO2ColorSpaceModelMonochrome) {
         switch (bitmapInfo & kO2BitmapAlphaInfoMask) {
@@ -803,8 +883,14 @@ static O2DataProvider *o2SurfaceCreateOwnedProvider(size_t size) {
     [provider release]; // the image keeps it
 
     if (!initFunctionsForParameters(self, bitsPerComponent, _bitsPerPixel,
-                                    colorSpace, bitmapInfo))
+                                    colorSpace, bitmapInfo)) {
         NSLog(@"O2Surface -init error, return");
+        // Nothing could draw into 16-bit components we have no writer for
+        if (bitsPerComponent == 16) {
+            [self release];
+            return nil;
+        }
+    }
 
     _clampExternalPixels = NO; // only set to yes if premultiplied
     return self;
@@ -951,16 +1037,6 @@ void O2SurfaceWriteSpan_largb32f_PRE(O2Surface *self, int x, int y,
                                                                          */
 /*-------------------------------------------------------------------*/
 
-static O2argb32f gaussianReadPixel(int x, int y, int w, int h, O2argb32f *image)
-{
-    if (x < 0 || x >= w || y < 0 || y >= h) { // apply tiling mode
-        return O2argb32fInit(0, 0, 0, 0);
-    } else {
-        RI_ASSERT(x >= 0 && x < w && y >= 0 && y < h);
-        return image[y * w + x];
-    }
-}
-
 typedef struct O2GaussianKernel {
     int refCount;
     int xSize;
@@ -1091,76 +1167,347 @@ static O2argb32f argbFromColor(O2ColorRef color) {
     return O2argb32fInit(1, 0, 0, 1);
 }
 
+static inline O2Float o2GaussianHorizClamped(const O2Float *alphaRow, int srcW,
+                                             int xSize, int xShift,
+                                             const O2Float *xValues, int i)
+{
+    int64_t kiStart = (int64_t) xShift - (int64_t) i;
+    int64_t kiEnd = (int64_t) srcW + (int64_t) xShift - (int64_t) i;
+    if (kiStart < 0)
+        kiStart = 0;
+    if (kiEnd > (int64_t) xSize)
+        kiEnd = (int64_t) xSize;
+
+    O2Float sum = 0.0f;
+    for (int64_t ki = kiStart; ki < kiEnd; ki++) {
+        int64_t x = (int64_t) i + ki - (int64_t) xShift;
+        sum += alphaRow[x] * xValues[ki];
+    }
+    return sum;
+}
+
 void O2SurfaceGaussianBlur(O2Surface *self, O2Image *src,
                            O2GaussianKernel *kernel, O2ColorRef color)
 {
+    if (self == NULL || src == NULL || kernel == NULL || color == NULL ||
+        kernel->xSize <= 0 || kernel->ySize <= 0 || kernel->xValues == NULL ||
+        kernel->yValues == NULL)
+        return;
+
+    if (self->_width == 0 || self->_height == 0 || src->_width == 0 ||
+        src->_height == 0)
+        return;
+
+    if (src->_width > (size_t) INT_MAX || src->_height > (size_t) INT_MAX ||
+        self->_width > (size_t) INT_MAX || self->_height > (size_t) INT_MAX)
+        return;
+
     O2argb32f argbColor = argbFromColor(color);
+    O2Float cr = argbColor.r;
+    O2Float cg = argbColor.g;
+    O2Float cb = argbColor.b;
+    O2Float ca = argbColor.a;
 
-    // the area to be written is an intersection of source and destination image
-    // areas. lower-left corners of the images are aligned.
-    int w = RI_INT_MIN(self->_width, src->_width);
-    int h = RI_INT_MIN(self->_height, src->_height);
-    RI_ASSERT(w > 0 && h > 0);
+    // The area to be written is the intersection of source and destination
+    // images with lower-left corners aligned.
+    int srcW = (int) src->_width;
+    int srcH = (int) src->_height;
+    int w = (int) (self->_width < src->_width ? self->_width : src->_width);
+    int h = (int) (self->_height < src->_height ? self->_height : src->_height);
+    size_t srcW_sz = (size_t) srcW;
+    size_t srcH_sz = (size_t) srcH;
+    size_t w_sz = (size_t) w;
 
-    O2argb32f *tmp =
-            NSZoneMalloc(NULL, src->_width * src->_height * sizeof(O2argb32f));
+    if (w_sz > SIZE_MAX / sizeof(O2argb32f))
+        return;
 
-    // copy source region to tmp and do conversion
-    int i, j;
-    for (j = 0; j < src->_height; j++) {
-        O2argb32f *tmpRow = tmp + j * src->_width;
-        int i, width = src->_width;
-        O2argb32f *direct = O2Image_read_argb32f(src, 0, j, tmpRow, width);
+    // Identity 1x1 kernel (e.g. stdDeviation <= 0): skip convolution passes.
+    if (kernel->xSize == 1 && kernel->ySize == 1 && kernel->xShift == 0 &&
+        kernel->yShift == 0) {
+        O2argb32f *rowBuf = NSZoneMalloc(NULL, w_sz * sizeof(O2argb32f));
+        if (rowBuf == NULL)
+            return;
 
-        if (direct != NULL) {
-            for (i = 0; i < width; i++)
-                tmpRow[i] = direct[i];
-        }
-        for (i = 0; i < width; i++) {
-            tmpRow[i].a = argbColor.a * tmpRow[i].a;
-            tmpRow[i].r = argbColor.r * tmpRow[i].a;
-            tmpRow[i].g = argbColor.g * tmpRow[i].a;
-            tmpRow[i].b = argbColor.b * tmpRow[i].a;
-        }
-    }
-
-    O2argb32f *tmp2 = NSZoneMalloc(NULL, w * src->_height * sizeof(O2argb32f));
-
-    // horizontal pass
-    for (j = 0; j < src->_height; j++) {
-        for (i = 0; i < w; i++) {
-            O2argb32f sum = O2argb32fInit(0, 0, 0, 0);
-            int ki;
-            for (ki = 0; ki < kernel->xSize; ki++) {
-                int x = i + ki - kernel->xShift;
-                sum = O2argb32fAdd(sum,
-                                   O2argb32fMultiplyByFloat(
-                                           gaussianReadPixel(x, j, src->_width,
-                                                             src->_height, tmp),
-                                           kernel->xValues[ki]));
+        O2Float xFactor = kernel->xValues[0] * kernel->xScale;
+        O2Float yFactor = kernel->yValues[0] * kernel->yScale;
+        for (int j = 0; j < h; j++) {
+            O2argb32f *direct = O2Image_read_argb32f(src, 0, j, rowBuf, w);
+            const O2argb32f *srcRow = (direct != NULL) ? direct : rowBuf;
+            for (int i = 0; i < w; i++) {
+                O2Float a = ((ca * srcRow[i].a) * xFactor) * yFactor;
+                rowBuf[i].r = cr * a;
+                rowBuf[i].g = cg * a;
+                rowBuf[i].b = cb * a;
+                rowBuf[i].a = a;
             }
-            tmp2[j * w + i] = O2argb32fMultiplyByFloat(sum, kernel->xScale);
+            O2SurfaceWriteSpan_largb32f_PRE(self, 0, j, rowBuf, w);
+        }
+        NSZoneFree(NULL, rowBuf);
+        return;
+    }
+
+    if (srcW_sz > SIZE_MAX / sizeof(O2argb32f) || w_sz > SIZE_MAX / srcH_sz ||
+        (w_sz * srcH_sz) > SIZE_MAX / sizeof(O2Float))
+        return;
+
+    O2argb32f *srcRow = NULL;
+    O2Float *alphaRow = NULL;
+    O2Float *horizBuf = NULL;
+    uint8_t *rowNonZero = NULL;
+    O2Float *rowAcc = NULL;
+    O2argb32f *outRow = NULL;
+
+    srcRow = NSZoneMalloc(NULL, srcW_sz * sizeof(O2argb32f));
+    alphaRow = NSZoneMalloc(NULL, srcW_sz * sizeof(O2Float));
+    horizBuf = NSZoneMalloc(NULL, w_sz * srcH_sz * sizeof(O2Float));
+    rowNonZero = NSZoneMalloc(NULL, srcH_sz * sizeof(uint8_t));
+    rowAcc = NSZoneMalloc(NULL, w_sz * sizeof(O2Float));
+    outRow = NSZoneMalloc(NULL, w_sz * sizeof(O2argb32f));
+    if (srcRow == NULL || alphaRow == NULL || horizBuf == NULL ||
+        rowNonZero == NULL || rowAcc == NULL || outRow == NULL)
+        goto cleanup;
+
+    int xSize = kernel->xSize;
+    int xShift = kernel->xShift;
+    O2Float xScale = kernel->xScale;
+    const O2Float *xValues = kernel->xValues;
+    int ySize = kernel->ySize;
+    int yShift = kernel->yShift;
+    O2Float yScale = kernel->yScale;
+    const O2Float *yValues = kernel->yValues;
+
+    int64_t yStart64 = -(int64_t) yShift;
+    if (yStart64 < 0)
+        yStart64 = 0;
+    if (yStart64 > (int64_t) srcH)
+        yStart64 = (int64_t) srcH;
+
+    int64_t yEnd64 = (int64_t) h + (int64_t) ySize - 1 - (int64_t) yShift;
+    if (yEnd64 < yStart64)
+        yEnd64 = yStart64;
+    if (yEnd64 > (int64_t) srcH)
+        yEnd64 = (int64_t) srcH;
+
+    int yStart = (int) yStart64;
+    int yEnd = (int) yEnd64;
+    memset(rowNonZero, 0, srcH_sz);
+
+    int64_t innerStart64 = xShift > 0 ? (int64_t) xShift : 0;
+    int innerStart = innerStart64 > (int64_t) w ? w : (int) innerStart64;
+    int64_t innerEnd64 =
+            (int64_t) srcW + (int64_t) xShift - (int64_t) xSize + 1;
+    int innerEnd = innerEnd64 < (int64_t) innerStart
+            ? innerStart
+            : (innerEnd64 > (int64_t) w ? w : (int) innerEnd64);
+
+    // Stage 1: blur only scalar alpha horizontally, skipping all-zero rows.
+    for (int j = yStart; j < yEnd; j++) {
+        O2argb32f *direct = O2Image_read_argb32f(src, 0, j, srcRow, srcW);
+        const O2argb32f *row = (direct != NULL) ? direct : srcRow;
+        uint8_t nonZero = 0;
+
+        for (int i = 0; i < srcW; i++) {
+            O2Float a = ca * row[i].a;
+            alphaRow[i] = a;
+            if (a != 0.0f)
+                nonZero = 1;
+        }
+        if (!nonZero)
+            continue;
+
+        rowNonZero[j] = 1;
+        O2Float *hRow = horizBuf + (size_t) j * w_sz;
+
+        for (int i = 0; i < innerStart; i++) {
+            hRow[i] = o2GaussianHorizClamped(alphaRow, srcW, xSize, xShift,
+                                             xValues, i) *
+                    xScale;
+        }
+        for (int i = innerStart; i < innerEnd; i++) {
+            int64_t offset = (int64_t) i - (int64_t) xShift;
+            const O2Float *srcPtr = alphaRow + (size_t) offset;
+            O2Float sum = 0.0f;
+            for (int ki = 0; ki < xSize; ki++)
+                sum += srcPtr[ki] * xValues[ki];
+            hRow[i] = sum * xScale;
+        }
+        for (int i = innerEnd; i < w; i++) {
+            hRow[i] = o2GaussianHorizClamped(alphaRow, srcW, xSize, xShift,
+                                             xValues, i) *
+                    xScale;
         }
     }
-    // vertical pass
-    for (j = 0; j < h; j++) {
-        for (i = 0; i < w; i++) {
-            O2argb32f sum = O2argb32fInit(0, 0, 0, 0);
-            int kj;
-            for (kj = 0; kj < kernel->ySize; kj++) {
-                int y = j + kj - kernel->yShift;
-                sum = O2argb32fAdd(
-                        sum,
-                        O2argb32fMultiplyByFloat(
-                                gaussianReadPixel(i, y, w, src->_height, tmp2),
-                                kernel->yValues[kj]));
+
+    // Stage 2: row-major vertical blur, one span write per scanline.
+    BOOL outRowIsZero = NO;
+    for (int j = 0; j < h; j++) {
+        int64_t kjStart64 = (int64_t) yShift - (int64_t) j;
+        int64_t kjEnd64 = (int64_t) srcH + (int64_t) yShift - (int64_t) j;
+        if (kjStart64 < 0)
+            kjStart64 = 0;
+        if (kjEnd64 > (int64_t) ySize)
+            kjEnd64 = (int64_t) ySize;
+
+        BOOL anyNonZero = NO;
+        for (int64_t kj = kjStart64; kj < kjEnd64; kj++) {
+            int y = (int) ((int64_t) j + kj - (int64_t) yShift);
+            if (!rowNonZero[y])
+                continue;
+
+            const O2Float *hRow = horizBuf + (size_t) y * w_sz;
+            O2Float wy = yValues[kj];
+            if (!anyNonZero) {
+                for (int i = 0; i < w; i++)
+                    rowAcc[i] = hRow[i] * wy;
+                anyNonZero = YES;
+            } else {
+                for (int i = 0; i < w; i++)
+                    rowAcc[i] += hRow[i] * wy;
             }
-            sum = O2argb32fMultiplyByFloat(sum, kernel->yScale);
-            O2SurfaceWriteSpan_largb32f_PRE(self, i, j, &sum, 1);
         }
+
+        if (!anyNonZero) {
+            if (!outRowIsZero) {
+                memset(outRow, 0, w_sz * sizeof(O2argb32f));
+                outRowIsZero = YES;
+            }
+        } else {
+            for (int i = 0; i < w; i++) {
+                O2Float a = rowAcc[i] * yScale;
+                outRow[i].r = cr * a;
+                outRow[i].g = cg * a;
+                outRow[i].b = cb * a;
+                outRow[i].a = a;
+            }
+            outRowIsZero = NO;
+        }
+        O2SurfaceWriteSpan_largb32f_PRE(self, 0, j, outRow, w);
     }
-    NSZoneFree(NULL, tmp);
-    NSZoneFree(NULL, tmp2);
+
+cleanup:
+    if (srcRow != NULL)
+        NSZoneFree(NULL, srcRow);
+    if (alphaRow != NULL)
+        NSZoneFree(NULL, alphaRow);
+    if (horizBuf != NULL)
+        NSZoneFree(NULL, horizBuf);
+    if (rowNonZero != NULL)
+        NSZoneFree(NULL, rowNonZero);
+    if (rowAcc != NULL)
+        NSZoneFree(NULL, rowAcc);
+    if (outRow != NULL)
+        NSZoneFree(NULL, outRow);
 }
 
 @end
+
+// The weight a pixel gives to the ring over another one, by the distance of their centres.
+static inline O2Float focusRingWeight(O2Float radius, int dx, int dy) {
+    O2Float weight = 0.97f + 1.03f * (radius - sqrtf((float) (dx * dx + dy * dy)));
+
+    return weight < 0 ? 0 : weight > 1 ? 1 : weight;
+}
+
+// Draws the focus ring of the alpha of src into self, an empty surface of the same size: radius pixels wide around what
+// src covers and one pixel into it, proportional to its opacity.
+//
+// QUIRK: the shape of the ring. Not documented. Evidence: black-box observation of HIThemeBeginFocus on macOS 10.14.4
+// and 26.7.3 (tier 2, the same pixels on both) with rectangles, opaque and at half opacity, one and several in a group:
+// the two pixels outside an edge have 97% and 100% of the ring's opacity and the first one inside 100%, the pixels
+// around a corner 74% and 12% at a distance of 2.24 and 2.83 pixels from the corner's pixel, all of them half as much
+// for the shape at half opacity; there is nothing where shapes of a group touch or overlap, and the ring is as wide with
+// a scaled CTM. Test: test_quirk_focus_ring_of_group in tests/coregraphics-focus-ring-group.c
+void O2SurfaceFocusRing(O2Surface *self, O2Image *src, O2Float radius, O2ColorRef color) {
+    if (self == NULL || src == NULL || color == NULL || !(radius > 0))
+        return;
+
+    size_t columns = O2ImageGetWidth(src), rows = O2ImageGetHeight(src);
+
+    if (columns == 0 || rows == 0 || columns > INT_MAX / 2 || rows > INT_MAX / 2 || O2ImageGetWidth(self) != columns ||
+        O2ImageGetHeight(self) != rows)
+        return;
+
+    int width = (int) columns, height = (int) rows;
+    int reach = (int) ceilf(radius < 64 ? radius : 64) + 1; // no ring is wider than that
+    int side = 2 * reach + 1;
+    int left = width, right = -1, top = height, bottom = -1;
+    O2argb32f ring = argbFromColor(color);
+    O2argb32f *row = NSZoneMalloc(NULL, (size_t) width * sizeof(O2argb32f));
+    O2Float *alpha = NSZoneCalloc(NULL, (size_t) width * (size_t) height, sizeof(O2Float));
+    O2Float *weights = NSZoneMalloc(NULL, (size_t) (side * side) * sizeof(O2Float));
+
+    if (row == NULL || alpha == NULL || weights == NULL)
+        goto cleanup;
+
+    for (int y = 0; y < height; y++) {
+        O2argb32f *direct = O2Image_read_argb32f(src, 0, y, row, width);
+        const O2argb32f *pixels = direct != NULL ? direct : row;
+
+        for (int x = 0; x < width; x++) {
+            O2Float a = pixels[x].a;
+
+            if (!(a > 0))
+                continue;
+            alpha[(size_t) y * width + x] = a;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            bottom = y;
+        }
+    }
+    if (right < 0)
+        goto cleanup;
+    for (int dy = -reach; dy <= reach; dy++)
+        for (int dx = -reach; dx <= reach; dx++)
+            weights[(dy + reach) * side + dx + reach] = focusRingWeight(radius, dx, dy);
+
+    left = left > reach ? left - reach : 0;
+    top = top > reach ? top - reach : 0;
+    right = right + reach < width ? right + reach : width - 1;
+    bottom = bottom + reach < height ? bottom + reach : height - 1;
+    for (int y = top; y <= bottom; y++) {
+        for (int x = left; x <= right; x++) {
+            // the least of the pixel and those next to it: what the ring leaves out
+            O2Float inside = alpha[(size_t) y * width + x], outside = 0;
+
+            for (int dy = -1; dy <= 1 && inside > 0; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int px = x + dx, py = y + dy;
+                    O2Float a = px < 0 || py < 0 || px >= width || py >= height ? inside : alpha[(size_t) py * width + px];
+
+                    if (a < inside)
+                        inside = a;
+                }
+            }
+            for (int dy = -reach; dy <= reach && inside < 1 && outside < 1; dy++) {
+                int py = y + dy;
+
+                if (py < 0 || py >= height)
+                    continue;
+                for (int dx = -reach; dx <= reach; dx++) {
+                    int px = x + dx;
+
+                    if (px < 0 || px >= width)
+                        continue;
+                    O2Float a = alpha[(size_t) py * width + px] * weights[(dy + reach) * side + dx + reach];
+
+                    if (a > outside)
+                        outside = a;
+                }
+            }
+
+            O2Float a = outside > inside ? ring.a * (outside - inside) : 0;
+
+            row[x - left].r = ring.r * a;
+            row[x - left].g = ring.g * a;
+            row[x - left].b = ring.b * a;
+            row[x - left].a = a;
+        }
+        O2SurfaceWriteSpan_largb32f_PRE(self, left, y, row, right - left + 1);
+    }
+
+cleanup:
+    NSZoneFree(NULL, row);
+    NSZoneFree(NULL, alpha);
+    NSZoneFree(NULL, weights);
+}

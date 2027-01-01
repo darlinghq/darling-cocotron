@@ -24,21 +24,28 @@ static void spin(NSTimeInterval seconds) {
     [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:seconds]];
 }
 
-@interface Counting : NSView
+@interface Counting : NSView {
+    int _layoutCalls, _updateCalls, _drawCalls;
+}
 @property int layoutCalls, updateCalls, drawCalls;
 @end
 @implementation Counting
+@synthesize layoutCalls = _layoutCalls, updateCalls = _updateCalls, drawCalls = _drawCalls;
 - (void)layout { self.layoutCalls++; [super layout]; }
 - (void)updateConstraints { self.updateCalls++; [super updateConstraints]; }
 - (void)drawRect:(NSRect)rect { self.drawCalls++; }
 @end
 
 // Makes one kind of request on `target` from inside the pass, once: from -layout (a view laid out after the target).
-@interface Requester : NSView
+@interface Requester : NSView {
+    Counting *_target;
+    int _kind;
+}
 @property (assign) Counting *target;
 @property int kind;   // 1 updateConstraints (from -layout), 3 display (from drawRect:)
 @end
 @implementation Requester
+@synthesize target = _target, kind = _kind;
 - (void)layout {
     [super layout];
     if (self.kind == 1) { self.kind = 0; [self.target setNeedsUpdateConstraints:YES]; }
@@ -49,22 +56,30 @@ static void spin(NSTimeInterval seconds) {
 @end
 
 // Asks a layout of `target` from its drawRect:, once.
-@interface Drawer : NSView
+@interface Drawer : NSView {
+    NSView *_target;
+    BOOL _armed;
+}
 @property (assign) NSView *target;
 @property BOOL armed;
 @end
 @implementation Drawer
+@synthesize target = _target, armed = _armed;
 - (void)drawRect:(NSRect)rect {
     if (self.armed) { self.armed = NO; [self.target setNeedsLayout:YES]; }
 }
 @end
 
 // Asks a layout of `target` (laid out earlier in the same pass) from its -layout, once; or throws once.
-@interface Sibling : NSView
+@interface Sibling : NSView {
+    NSView *_target;
+    BOOL _armed, _throwOnce, _throwAlways;
+}
 @property (assign) NSView *target;
 @property BOOL armed, throwOnce, throwAlways;
 @end
 @implementation Sibling
+@synthesize target = _target, armed = _armed, throwOnce = _throwOnce, throwAlways = _throwAlways;
 - (void)layout {
     [super layout];
     if (self.throwAlways) [self setNeedsLayout:YES];   // in-cycle, so the next cycle is a chained one
@@ -75,19 +90,26 @@ static void spin(NSTimeInterval seconds) {
 @end
 
 // Asks a layout of itself in every -layout.
-@interface Forever : NSView
+@interface Forever : NSView {
+    int _layoutCalls;
+    BOOL _stop;
+}
 @property int layoutCalls;
 @property BOOL stop;
 @end
 @implementation Forever
+@synthesize layoutCalls = _layoutCalls, stop = _stop;
 - (void)layout { self.layoutCalls++; [super layout]; if (!self.stop) [self setNeedsLayout:YES]; }
 @end
 
 // Orders its window out from -layout once, to check that drawing is skipped afterwards.
-@interface Hider : NSView
+@interface Hider : NSView {
+    BOOL _armed;
+}
 @property BOOL armed;
 @end
 @implementation Hider
+@synthesize armed = _armed;
 - (void)layout { [super layout]; if (self.armed) { self.armed = NO; [self.window orderOut:nil]; } }
 @end
 

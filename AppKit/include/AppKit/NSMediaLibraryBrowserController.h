@@ -19,6 +19,7 @@
 
 #import <AppKit/AppKitExport.h>
 #import <Foundation/Foundation.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 
 // Names and values as in the public macOS SDK (macOS 10.9 and later).
 typedef NS_OPTIONS(NSUInteger, NSMediaLibrary) {
@@ -29,8 +30,10 @@ typedef NS_OPTIONS(NSUInteger, NSMediaLibrary) {
 
 APPKIT_EXPORT
 @interface NSMediaLibraryBrowserController : NSObject {
+    NS_EXTRA_IVARS_BEGIN(NSMediaLibraryBrowserController)
     NSRect _frame;
     NSMediaLibrary _mediaLibraries;
+    NS_EXTRA_IVARS_END(NSMediaLibraryBrowserController)
 }
 
 + (NSMediaLibraryBrowserController *) sharedMediaLibraryBrowserController;

@@ -87,3 +87,28 @@ NSString *const UIFontSystemFontDesignRounded = @"NSCTFontUIFontDesignRounded";
 NSString *const UIFontSystemFontDesignCompact = @"NSCTFontUIFontDesignCompact";
 NSString *const UIFontSystemFontDesignCondensed = @"NSCTFontUIFontDesignCondensed";
 NSString *const NSFontSystemDesignRounded = @"NSCTFontUIFontDesignRounded";
+
+// The text styles are the strings of the NSFontTextStyle constants, so either name finds the same style.
+APPKIT_EXPORT NSString *const UIFontTextStyleLargeTitle;
+APPKIT_EXPORT NSString *const UIFontTextStyleTitle1;
+APPKIT_EXPORT NSString *const UIFontTextStyleTitle2;
+APPKIT_EXPORT NSString *const UIFontTextStyleTitle3;
+APPKIT_EXPORT NSString *const UIFontTextStyleHeadline;
+APPKIT_EXPORT NSString *const UIFontTextStyleSubheadline;
+APPKIT_EXPORT NSString *const UIFontTextStyleBody;
+APPKIT_EXPORT NSString *const UIFontTextStyleCallout;
+APPKIT_EXPORT NSString *const UIFontTextStyleFootnote;
+APPKIT_EXPORT NSString *const UIFontTextStyleCaption1;
+APPKIT_EXPORT NSString *const UIFontTextStyleCaption2;
+
+NSString *const UIFontTextStyleLargeTitle = @"UICTFontTextStyleTitle0";
+NSString *const UIFontTextStyleTitle1 = @"UICTFontTextStyleTitle1";
+NSString *const UIFontTextStyleTitle2 = @"UICTFontTextStyleTitle2";
+NSString *const UIFontTextStyleTitle3 = @"UICTFontTextStyleTitle3";
+NSString *const UIFontTextStyleHeadline = @"UICTFontTextStyleHeadline";
+NSString *const UIFontTextStyleSubheadline = @"UICTFontTextStyleSubhead";
+NSString *const UIFontTextStyleBody = @"UICTFontTextStyleBody";
+NSString *const UIFontTextStyleCallout = @"UICTFontTextStyleCallout";
+NSString *const UIFontTextStyleFootnote = @"UICTFontTextStyleFootnote";
+NSString *const UIFontTextStyleCaption1 = @"UICTFontTextStyleCaption1";
+NSString *const UIFontTextStyleCaption2 = @"UICTFontTextStyleCaption2";

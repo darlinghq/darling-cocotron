@@ -76,41 +76,30 @@
 }
 
 - (void) appendStringFromRange: (NSRange) range {
-    unichar buffer[range.length];
-    unsigned char *ansi;
-    int i, ansiLength = 0;
+    unichar characters[256];
+    char rtf[256 * 8 + 1]; // the longest is "\\u65535?", and sprintf ends it with a zero
 
-    [_string getCharacters: buffer range: range];
-    for (i = 0; i < range.length; i++) {
-        if (buffer[i] == '\n' || buffer[i] == '\\')
-            ansiLength += 2;
-        else if (buffer[i] > 127)
-            ansiLength += 9; // unicode is encoded as '\uXXXXXX?'
-    }
+    while (range.length > 0) {
+        NSUInteger count = MIN(range.length, sizeof(characters) / sizeof(characters[0]));
+        size_t length = 0;
 
-    ansi = alloca(sizeof(unsigned char) * ansiLength);
-    ansiLength = 0;
-    for (i = 0; i < range.length; i++) {
-        unichar code = buffer[i];
+        [_string getCharacters: characters range: NSMakeRange(range.location, count)];
+        for (NSUInteger i = 0; i < count; i++) {
+            unichar code = characters[i];
 
-        if (code == '\n') {
-            ansi[ansiLength++] = '\\';
-            ansi[ansiLength++] = '\n';
-        } else if (code == '\\') {
-            ansi[ansiLength++] = '\\';
-            ansi[ansiLength++] = '\\';
-        } else if (code > 127) {
-            // "= \u<code>?" where "?" is a substitution char for readers not
-            // supporting
-
-            int len = sprintf((char *) ansi + ansiLength, "\\u%d?", code);
-            ansiLength += len;
-        } else {
-            ansi[ansiLength++] = code;
+            if (code > 127) {
+                // "?" is for readers that do not know \u
+                length += sprintf(rtf + length, "\\u%d?", code);
+                continue;
+            }
+            if (code == '\n' || code == '\\' || code == '{' || code == '}')
+                rtf[length++] = '\\';
+            rtf[length++] = code;
         }
+        [_data appendBytes: rtf length: length];
+        range.location += count;
+        range.length -= count;
     }
-
-    [_data appendBytes: ansi length: ansiLength];
 }
 
 // The name the attachment's file got in the RTFD directory, or nil when it
@@ -186,6 +175,8 @@
                 [attributes objectForKey: NSBackgroundColorAttributeName];
         NSColor *underlineColor =
                 [attributes objectForKey: NSUnderlineColorAttributeName];
+        NSColor *strikeColor = [[attributes objectForKey: NSStrikethroughColorAttributeName]
+                colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
 
         fontColor =
                 [fontColor colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
@@ -216,6 +207,9 @@
         }
         if (underlineColor && [colors containsObject: underlineColor] == NO) {
             [colors addObject: underlineColor];
+        }
+        if (strikeColor && [colors containsObject: strikeColor] == NO) {
+            [colors addObject: strikeColor];
         }
 
         if (effectiveRange.location < location) {
@@ -259,6 +253,10 @@
     NSUInteger currentBackgroundColorIdx = NSNotFound;
     NSUInteger currentUnderlineColorIdx = NSNotFound;
     NSInteger currentUnderlineStyle = NSUnderlineStyleNone;
+    NSInteger currentStrikeStyle = NSUnderlineStyleNone;
+    NSUInteger currentStrikeColorIdx = NSNotFound;
+    int currentLevel = 0;
+    int currentOffset = 0; // half points
 
     // Pass 2 : output the text & attributes
     location = _range.location;
@@ -319,6 +317,47 @@
                 break;
             }
             currentUnderlineStyle = underlineStyle;
+        }
+
+        NSInteger strikeStyle = [[attributes objectForKey: NSStrikethroughStyleAttributeName] integerValue];
+        if ((strikeStyle & 0xFF) == 0) // a pattern without a line
+            strikeStyle = NSUnderlineStyleNone;
+        NSColor *strikeColor = [[attributes objectForKey: NSStrikethroughColorAttributeName]
+                colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+        NSUInteger strikeColorIdx = strikeStyle != NSUnderlineStyleNone && strikeColor != nil
+                ? [colors indexOfObject: strikeColor] : NSNotFound;
+        if (strikeStyle != currentStrikeStyle || strikeColorIdx != currentStrikeColorIdx) {
+            // The end of the style ends its color too.
+            if (currentStrikeStyle != NSUnderlineStyleNone)
+                [self appendCString: "\\strike0 "];
+            if (strikeStyle == NSUnderlineStyleDouble)
+                [self appendCString: "\\striked1 "];
+            else if (strikeStyle != NSUnderlineStyleNone)
+                [self appendCString: "\\strike "]; // RTF has no other style
+            if (strikeColorIdx != NSNotFound)
+                [self appendCString: [[NSString stringWithFormat: @"\\strikec%lu ", (unsigned long) strikeColorIdx] UTF8String]];
+            currentStrikeStyle = strikeStyle;
+            currentStrikeColorIdx = strikeColorIdx;
+        }
+
+        int level = MAX([[attributes objectForKey: NSSuperscriptAttributeName] intValue], -INT_MAX);
+        if (level != currentLevel) {
+            NSString *control = @"\\nosupersub ";
+            if (level == 1 || level == -1)
+                control = level > 0 ? @"\\super " : @"\\sub ";
+            else if (level != 0)
+                control = [NSString stringWithFormat: level > 0 ? @"\\super%d " : @"\\sub%d ", abs(level)];
+            [self appendCString: [control UTF8String]];
+            currentLevel = level;
+        }
+
+        // Rounded down, as observed on macOS 26.
+        CGFloat halfPoints = floor([[attributes objectForKey: NSBaselineOffsetAttributeName] doubleValue] * 2);
+        int offset = fmax(-INT_MAX, fmin(INT_MAX, halfPoints));
+        if (offset != currentOffset) {
+            NSString *control = [NSString stringWithFormat: offset < 0 ? @"\\dn%d " : @"\\up%d ", abs(offset)];
+            [self appendCString: [control UTF8String]];
+            currentOffset = offset;
         }
 
         if (color) {

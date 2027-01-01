@@ -51,3 +51,11 @@ func hostedView(of controller: NSViewController) -> NSView? {
     guard let view = hosted else { return nil }
     return view
 }
+
+// -[NSAttributedString enumerateAttribute:inRange:options:usingBlock:] is Foundation's: AppKit must not declare it again
+// without nullability, which makes the block's stop pointer optional.
+func stopAtFirstLink(in string: NSAttributedString) {
+    string.enumerateAttribute(.link, in: NSRange(location: 0, length: string.length), options: []) { _, _, stop in
+        stop.pointee = true
+    }
+}

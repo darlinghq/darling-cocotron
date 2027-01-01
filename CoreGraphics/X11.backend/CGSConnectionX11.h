@@ -22,10 +22,12 @@
 #import <CoreGraphics/CGSConnection.h>
 #import <X11/Xlib.h>
 #import <CoreFoundation/CFRunLoop.h>
+#include <pthread.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSSet.h>
 #import <CoreFoundation/CFSocket.h>
 #import "X11Monitors.h"
+#include "../CGSInputState.h"
 #import <CoreGraphics/CGSCursorPrivate.h>
 
 @class CGSWindowX11;
@@ -33,11 +35,26 @@
 @class CGSX11Pointer;
 @class CGSX11Drag;
 @class CGSX11InputMethod;
+@class CGSX11EventInjector;
+struct CGSX11ScreenReader;
+struct X11WatchedWindow;
 
 @interface CGSConnectionX11 : CGSConnection <CGSCursorNativeOwner> {
 @public
 	// The X11 display, which the CGS windows and surfaces of this connection draw on.
 	Display *_display;
+
+	// What is known of the pointer, the buttons, the keys and the modifiers (see X11InputState.h).
+	CGSInputState _inputState;
+
+	// The toplevel the process put in front last, the windows that the window manager's stacking list can still show on
+	// top while it has not acted on that, and when it was (see -_frontToplevelForLevel:)
+	Window _frontToplevel;
+	NSMutableArray<NSNumber*>* _frontStale;
+	Time _lastUserTime;     // of the last key or button press
+	BOOL _focusMovedSinceInput;
+	uint32_t _pressedXButtons; // bit n: the server sent a press of button n and no release of it yet
+	CFTimeInterval _frontTime;
 
 @protected
 	// We use CFRunLoop directly, without going through any Foundation wrapper,
@@ -49,6 +66,8 @@
 
 	// RandR reported a layout change that -processPendingEvents has not looked at yet.
 	BOOL _layoutChanged;
+	// The panels of the desktop may have changed (see X11FreeArea.h).
+	BOOL _panelsChanged;
 	// Set while the pending events are handled: a query of the key state then does not handle events itself
 	BOOL _processingEvents;
 
@@ -75,6 +94,29 @@
 	CGSX11Drag* _dragSupport;
 	// The connection's input method (see CGSX11InputMethod.h), made when the first window uses it.
 	CGSX11InputMethod* _inputMethodSupport;
+
+	// Reads the screen for captures, made on the first one (see CGSX11ScreenImage.h). Guarded by @synchronized on
+	// the lock: a capture can wait for the main thread, which takes @synchronized(self), to draw a window.
+	NSObject* _screenReaderLock;
+	struct CGSX11ScreenReader* _screenReader;
+	BOOL _screenReaderTried;
+	BOOL _looksForUnsharedWindows;
+	// Closes the reader some time after the last picture of chosen windows. NULL until the first one.
+	dispatch_source_t _screenReaderTimer;
+	dispatch_queue_t _screenReaderQueue;
+
+	// Gives posted events to the server (see CGSX11EventInjector.h), made on first use.
+	CGSX11EventInjector* _injector;
+	BOOL _injectorTried;
+
+	// The windows the process asked to hear about (see -watchWindows:count:), and the connection to the X server that
+	// tells of them, open while there are any. Guarded by the lock.
+	pthread_mutex_t _watchLock;
+	struct X11WatchedWindow* _watchedWindows;
+	int _watchedWindowCount;
+	Display* _watchDisplay;
+	CFSocketRef _watchSocket;
+	CFRunLoopSourceRef _watchSource;
 
 	// The windows of the menus that are shown (see -[CGSWindow setToplevelHoldsInputForMenu:]), oldest first (not retained
 	// beyond the window's own call to -menuWindowHidden:).
@@ -119,7 +161,6 @@
 	Cursor _appliedCursor;
 	BOOL _appliedUndefine;
 	Window _appliedUnderPointer;
-	BOOL _appliedUnderPointerBelongs;
 }
 
 -(instancetype) initWithConnectionID:(CGSConnectionID)connId;
@@ -129,6 +170,7 @@
 -(BOOL) supportsTranslucentToplevels;
 
 -(void) processPendingEvents;
+-(void) _dispatchEvent:(XEvent*) event observer:(id) observer;
 // The main monitor's rectangle in root coordinates (device pixels).
 -(X11Frame) _primaryRoot;
 // A point in root coordinates (device pixels) in CoreGraphics' global space (points).
@@ -148,6 +190,14 @@
 // selected cursor. Main thread.
 -(void) _applyCursor;
 -(NSArray<NSDictionary*>*) copyWindowDescriptions;
+// The parts of -watchWindows:count:, called with the lock held; the last one takes it.
+-(void) _openWatch;
+-(void) _closeWatch;
+-(void) _findWatchedWindows:(struct X11WatchedWindow*)windows count:(int)count;
+-(void) _readWatchEventsInto:(NSMutableArray<NSNumber*>*)notifications;
+-(void) _postWatchNotifications;
+-(void) _addWindowDescriptionsTo:(NSMutableArray<NSDictionary*>*) result;
+-(BOOL) _foreignWindowIgnoresMouse:(NSInteger) number;
 // The toplevel windows of the UI layer.
 -(NSArray<CGSWindowX11*>*) _toplevelWindows;
 // The toplevel window that has this X window, nil when none.
@@ -158,6 +208,20 @@
 // mapped or given another level (see X11LevelStacking.h): an unmanaged window is above the frames the window
 // manager restacks around it, so the unmanaged windows are moved, never the managed ones.
 -(void) _restackToplevelWindowsForLevelsAround:(CGSWindowX11*)anchor;
+// The topmost shown window in the window manager's stacking list that a window of the level goes in front of: one of
+// the process at that level or below, or another program's that is not kept above. None without one.
+-(Window) _topClientForLevel:(int)level;
+// The window that is in front of a level as far as the process knows: the one of the stacking list, or the one the
+// process put in front a moment ago when the list does not show that yet. None without a stacking list.
+-(Window) _frontToplevelForLevel:(int)level;
+// The process asks the window manager to put this toplevel on top (it is mapped or raised)
+-(void) _noteFrontToplevel:(Window)window level:(int)level;
+
+// Whether the pointer, or the keyboard focus, is in a window of this process.
+-(BOOL) _pointerIsOverOwnWindow;
+-(BOOL) _keyboardFocusIsOwnWindow;
+// A posted event has gone to the server, so what it said about keys and buttons is out of date.
+-(void) _forgetInputState;
 
 +(BOOL) isAvailable;
 // The pointer of the process' connection, nil without one. Not retained for the caller (a test of the pointer's
@@ -173,6 +237,10 @@
 -(void) menuWindowShown:(CGSWindowX11*) window;
 -(void) menuWindowHidden:(CGSWindowX11*) window;
 
+// The timestamp for a request that follows from what the user did last
+-(Time) lastUserTime;
+// The process moved the input focus itself, with CurrentTime
+-(void) noteFocusMoved;
 @end
 
 #endif

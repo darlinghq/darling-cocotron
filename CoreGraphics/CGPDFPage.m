@@ -30,6 +30,11 @@ void CGPDFPageRelease(CGPDFPageRef self) {
     [self release];
 }
 
+// The document is not retained for the caller; NULL for a NULL page.
+CGPDFDocumentRef CGPDFPageGetDocument(CGPDFPageRef page) {
+    return (CGPDFDocumentRef)[(O2PDFPage *)page document];
+}
+
 size_t CGPDFPageGetPageNumber(CGPDFPageRef self) {
     return self ? (size_t)[self pageNumber] + 1 : 0;
 }

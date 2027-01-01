@@ -10,7 +10,8 @@
 // The layout has one keyboard-type entry that serves every type, 128 key codes and nine tables:
 // the eight combinations of Shift, Caps Lock and Option (Option stands for the third level of the
 // keymap, AltGr on most layouts), and a Control table. The modifier byte (the Carbon modifier
-// flags shifted right by 8, 256 values) selects the table; Command does not change it. A dead key
+// flags shifted right by 8, 256 values) selects the table. Command normally does not change it;
+// a source with evidence for different behavior can make it suppress Shift and Caps Lock. A dead key
 // is a state record that enters a state and a state terminator that gives its spacing character;
 // every character that combines with a dead key gets a record with an entry for each such state.
 // Characters that a plain table entry cannot hold (the high bits of a UCKeyOutput are flags, and
@@ -21,6 +22,7 @@
 #ifndef DARLING_UNICODE_KEY_LAYOUT_H
 #define DARLING_UNICODE_KEY_LAYOUT_H
 
+#include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
@@ -47,6 +49,8 @@ typedef struct DarlingKeyLayoutSource {
     // The single character the base followed by the combining character make when composed
     // (canonical composition), 0 if they do not compose to one character.
     uint32_t (*compose)(void *context, uint32_t base, uint32_t combining);
+    // The source has evidence that Command selects the unshifted, non-Caps layer.
+    uint8_t commandIgnoresShiftAndCaps;
 } DarlingKeyLayoutSource;
 
 enum {
@@ -229,6 +233,116 @@ static inline uint16_t DarlingEncodeCharacter(DarlingSequences *sequences, uint3
     return (uint16_t) (kUCKeyOutputSequenceIndexMask | sequences->count++);
 }
 
+static inline size_t DarlingAppendLayoutCharacter(const UCKeyboardLayout *layout, uint32_t length,
+                                                   const UCKeyboardTypeHeader *header, uint16_t value,
+                                                   UniChar *out, size_t max, size_t at) {
+    if (value >= 0xFFFE)
+        return at;
+    if ((value & kUCKeyOutputTestForIndexMask) == 0) {
+        if (at >= max)
+            return SIZE_MAX;
+        out[at] = value;
+        return at + 1;
+    }
+    if ((value & kUCKeyOutputTestForIndexMask) != kUCKeyOutputSequenceIndexMask ||
+            header->keySequenceDataIndexOffset == 0 ||
+            header->keySequenceDataIndexOffset + sizeof(UCKeySequenceDataIndex) > length)
+        return SIZE_MAX;
+
+    const uint8_t *base = (const uint8_t *) layout;
+    const UCKeySequenceDataIndex *sequences =
+            (const UCKeySequenceDataIndex *) (base + header->keySequenceDataIndexOffset);
+    unsigned index = value & kUCKeyOutputGetIndexMask;
+    if (index >= sequences->charSequenceCount ||
+            header->keySequenceDataIndexOffset + offsetof(UCKeySequenceDataIndex, charSequenceOffsets) +
+                    (uint64_t) (sequences->charSequenceCount + 1) * sizeof(uint16_t) > length)
+        return SIZE_MAX;
+
+    uint32_t start = sequences->charSequenceOffsets[index];
+    uint32_t end = sequences->charSequenceOffsets[index + 1];
+    uint64_t sequencesAt = header->keySequenceDataIndexOffset;
+    if (end < start || sequencesAt + end > length || (end - start) % sizeof(UniChar) != 0)
+        return SIZE_MAX;
+    size_t count = (end - start) / sizeof(UniChar);
+    if (count > max - at)
+        return SIZE_MAX;
+    memcpy(out + at, (const uint8_t *) sequences + start, end - start);
+    return at + count;
+}
+
+// Translates one key from a Unicode keyboard layout with dead keys disabled, as
+// UCKeyTranslate(..., kUCKeyTranslateNoDeadKeysMask, ...) does for key-down.
+static inline size_t DarlingUnicodeKeyLayoutNoDeadKeys(const UCKeyboardLayout *layout, uint32_t length,
+                                                       uint16_t key, uint32_t modifierState,
+                                                       UniChar *out, size_t max) {
+    const uint8_t *base = (const uint8_t *) layout;
+    if (layout == NULL || out == NULL || max == 0 || length < sizeof(UCKeyboardLayout) ||
+            layout->keyboardTypeCount == 0 || key >= DarlingKeyLayoutKeyCount)
+        return 0;
+    const UCKeyboardTypeHeader *header = &layout->keyboardTypeList[0];
+    if (header->keyModifiersToTableNumOffset > length || header->keyToCharTableIndexOffset > length ||
+            header->keyModifiersToTableNumOffset + sizeof(UCKeyModifiersToTableNum) > length ||
+            header->keyToCharTableIndexOffset + sizeof(UCKeyToCharTableIndex) > length)
+        return 0;
+
+    const UCKeyModifiersToTableNum *modifiers =
+            (const UCKeyModifiersToTableNum *) (base + header->keyModifiersToTableNumOffset);
+    const UCKeyToCharTableIndex *tables =
+            (const UCKeyToCharTableIndex *) (base + header->keyToCharTableIndexOffset);
+    if (header->keyModifiersToTableNumOffset + offsetof(UCKeyModifiersToTableNum, tableNum) +
+                    modifiers->modifiersCount > length ||
+            header->keyToCharTableIndexOffset + offsetof(UCKeyToCharTableIndex, keyToCharTableOffsets) +
+                    (uint64_t) tables->keyToCharTableCount * sizeof(uint32_t) > length)
+        return 0;
+    unsigned table = modifierState < modifiers->modifiersCount ?
+            modifiers->tableNum[modifierState] : modifiers->defaultTableNum;
+    if (table >= tables->keyToCharTableCount || key >= tables->keyToCharTableSize)
+        return 0;
+    uint64_t tableOffset = tables->keyToCharTableOffsets[table];
+    if (tableOffset + (uint64_t) tables->keyToCharTableSize * sizeof(UCKeyOutput) > length)
+        return 0;
+    uint16_t value = ((const UCKeyOutput *) (base + tableOffset))[key];
+
+    if ((value & kUCKeyOutputTestForIndexMask) != kUCKeyOutputStateIndexMask) {
+        size_t result = DarlingAppendLayoutCharacter(layout, length, header, value, out, max, 0);
+        return result == SIZE_MAX ? 0 : result;
+    }
+
+    if (header->keyStateRecordsIndexOffset == 0 ||
+            header->keyStateRecordsIndexOffset + sizeof(UCKeyStateRecordsIndex) > length)
+        return 0;
+    const UCKeyStateRecordsIndex *records =
+            (const UCKeyStateRecordsIndex *) (base + header->keyStateRecordsIndexOffset);
+    unsigned recordIndex = value & kUCKeyOutputGetIndexMask;
+    if (recordIndex >= records->keyStateRecordCount ||
+            header->keyStateRecordsIndexOffset + offsetof(UCKeyStateRecordsIndex, keyStateRecordOffsets) +
+                    (uint64_t) records->keyStateRecordCount * sizeof(uint32_t) > length)
+        return 0;
+    uint32_t recordOffset = records->keyStateRecordOffsets[recordIndex];
+    if (recordOffset + 4 * sizeof(uint16_t) > length)
+        return 0;
+    const uint16_t *record = (const uint16_t *) (base + recordOffset);
+    size_t result = DarlingAppendLayoutCharacter(layout, length, header, record[0], out, max, 0);
+    if (result == SIZE_MAX)
+        return 0;
+
+    uint16_t nextState = record[1];
+    if (nextState == 0)
+        return result;
+    if (header->keyStateTerminatorsOffset == 0 ||
+            header->keyStateTerminatorsOffset + sizeof(UCKeyStateTerminators) > length)
+        return 0;
+    const UCKeyStateTerminators *terminators =
+            (const UCKeyStateTerminators *) (base + header->keyStateTerminatorsOffset);
+    if (nextState > terminators->keyStateTerminatorCount ||
+            header->keyStateTerminatorsOffset + offsetof(UCKeyStateTerminators, keyStateTerminators) +
+                    (uint64_t) terminators->keyStateTerminatorCount * sizeof(uint16_t) > length)
+        return 0;
+    result = DarlingAppendLayoutCharacter(layout, length, header,
+                                           terminators->keyStateTerminators[nextState - 1], out, max, result);
+    return result == SIZE_MAX ? 0 : result;
+}
+
 // Builds the layout. The result is malloc'ed and its size goes to *byteLength; NULL when out of
 // memory. The caller frees it.
 static inline UCKeyboardLayout *DarlingCreateUnicodeKeyLayout(const DarlingKeyLayoutSource *source,
@@ -346,9 +460,12 @@ static inline UCKeyboardLayout *DarlingCreateUnicodeKeyLayout(const DarlingKeyLa
         unsigned table;
         if (byte & 0x90) // Control, either side
             table = DarlingKeyLayoutControlTable;
-        else
+        else {
             table = ((byte & 0x22) ? DarlingKeyLayerShift : 0) | ((byte & 0x04) ? DarlingKeyLayerCaps : 0) |
                     ((byte & 0x48) ? DarlingKeyLayerOption : 0);
+            if (source->commandIgnoresShiftAndCaps && (byte & 0x01))
+                table &= ~(DarlingKeyLayerShift | DarlingKeyLayerCaps);
+        }
         uint8_t t = (uint8_t) table;
         DarlingLayoutAppend(&out, &t, 1);
     }

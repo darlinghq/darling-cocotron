@@ -36,6 +36,7 @@
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSScrollView.h>
 #import <AppKit/NSTextContainer.h>
+#import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
@@ -52,18 +53,22 @@
 typedef id (*_NSTextViewAttributeChange)(id old, NSFont *font, void *context);
 
 @interface NSTextView ()
+- (NSLayoutManager *) _backingLayoutManager;
+- (BOOL) _usesClientTextKit2Stack; // NSTextKit2.m
 - (void) _changeCharacterAttribute: (NSString *) key with: (_NSTextViewAttributeChange) change context: (void *) context;
 - (void) _addAttributes: (NSDictionary *) attributes range: (NSRange) range;
 - (void) _addAttribute: (NSString *) key value: (id) value range: (NSRange) range;
 - (void) _removeAttribute: (NSString *) key range: (NSRange) range;
 - (void) _registerAttributesUndoForRange: (NSRange) range;
+- (BOOL) _commandShouldChangeTextInRange: (NSRange) range replacementString: (NSString *) string;
+- (BOOL) _commandShouldChangeTextInRanges: (NSArray *) ranges replacementStrings: (NSArray *) strings;
 - (void) _setAlignment: (NSTextAlignment) alignment range: (NSRange) range;
+- (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range;
 - (void) _setTypingBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeBaseWritingDirection: (NSWritingDirection) direction;
 - (void) _makeTextWritingDirection: (NSWritingDirection) direction;
 - (void) _updateTypingAttributes;
-- (NSUInteger) glyphIndexForPoint: (NSPoint) point
-        fractionOfDistanceThroughGlyph: (CGFloat *) fraction;
+- (NSUInteger) _insertionIndexForPoint: (NSPoint) point;
 - (void) _pasteRestrictedToTypes: (NSArray *) types;
 - (void) _applyTypedTextSubstitutionsForRange: (NSRange) typed;
 - (void) _replaceCharactersInRange: (NSRange) range
@@ -110,7 +115,7 @@ static const CGFloat _NSTextViewLargeNumberForText = 1.0e7;
     NSTextStorage *storage = [self textStorage];
 
     if (range.length > 0) {
-        if (![self shouldChangeTextInRanges: ranges replacementStrings: nil])
+        if (![self _commandShouldChangeTextInRanges: ranges replacementStrings: nil])
             return;
 
         // Collect the runs first: changing attributes while walking would
@@ -278,9 +283,17 @@ static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
     NSColor *color = [sender color];
     if (color == nil)
         return;
-    [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
-    if (![self isRichText] && [self isEditable])
-        [self setTextColor: color];
+    if ([self isRichText]) {
+        [self _changeCharacterAttribute: NSForegroundColorAttributeName with: _NSTextViewChangeToValue context: color];
+        return;
+    }
+
+    NSRange all = NSMakeRange(0, [[self textStorage] length]);
+    if (![self _commandShouldChangeTextInRange: all replacementString: nil])
+        return;
+    [self _registerAttributesUndoForRange: all];
+    [self setTextColor: color];
+    [self didChangeText];
 }
 
 // Lets a font manager rewrite the attributes of each run (the Font panel's
@@ -298,7 +311,7 @@ static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
             [self setTypingAttributes: converted];
         return;
     }
-    if (![self shouldChangeTextInRanges: ranges replacementStrings: nil])
+    if (![self _commandShouldChangeTextInRanges: ranges replacementStrings: nil])
         return;
 
     NSMutableArray *runs = [NSMutableArray array];
@@ -390,7 +403,7 @@ static id _NSTextViewToggleOutline(id old, NSFont *font, void *context) {
         return;
     NSRange range = [[ranges objectAtIndex: 0] rangeValue];
     if (range.length > 0) {
-        if (![self shouldChangeTextInRanges: ranges replacementStrings: nil])
+        if (![self _commandShouldChangeTextInRanges: ranges replacementStrings: nil])
             return;
         [self _addAttributes: attributes range: range];
         [self didChangeText];
@@ -504,7 +517,7 @@ static NSInteger _NSTextViewCompareRangeLocations(id a, id b, void *context) {
             [coalescedRanges addObject: rangeValue];
         }
 
-        if (![self shouldChangeTextInRanges: coalescedRanges replacementStrings: nil])
+        if (![self _commandShouldChangeTextInRanges: coalescedRanges replacementStrings: nil])
             return;
 
         [storage beginEditing];
@@ -568,7 +581,7 @@ static NSInteger _NSTextViewCompareRangeLocations(id a, id b, void *context) {
     }
 
     if ([affectedRanges count] > 0) {
-        if (![self shouldChangeTextInRanges: affectedRanges replacementStrings: nil])
+        if (![self _commandShouldChangeTextInRanges: affectedRanges replacementStrings: nil])
             return;
 
         [storage beginEditing];
@@ -881,7 +894,7 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
         }
     }
 
-    if (![self shouldChangeTextInRange: selection replacementString: plain])
+    if (![self _commandShouldChangeTextInRange: selection replacementString: plain])
         return;
     [self _replaceCharactersInRange: selection
                          withString: string
@@ -1203,7 +1216,13 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
     [[self retain] autorelease];
     [[old retain] autorelease];
 
-    NSLayoutManager *layoutManager = [old layoutManager];
+    // A TextKit 2 client's view keeps its text layout manager and gives it the new container (macOS 26.7.3), so the old
+    // container, which may forbid -layoutManager, is not asked.
+    NSLayoutManager *layoutManager = nil;
+    if ([self _usesClientTextKit2Stack])
+        [[self textLayoutManager] setTextContainer: newContainer];
+    else
+        layoutManager = [old layoutManager];
     NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
     BOOL ownsStorage = NS_EXTRA(NSTextView, self)->_ownsTextStorage;
     // setTextContainer: lets go of the storage the view owns; hold it across
@@ -1262,19 +1281,13 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 // below it (and to the right of the last line).
 // Test: appkit-textview-editing-api.m
 - (NSUInteger) characterIndexForInsertionAtPoint: (NSPoint) point {
-    NSTextStorage *storage = [self textStorage];
-    NSUInteger length = [storage length];
+    NSUInteger length = [[self textStorage] length];
     if (length == 0)
         return 0;
 
-    CGFloat fraction = 0;
-    NSUInteger glyph = [self glyphIndexForPoint: point fractionOfDistanceThroughGlyph: &fraction];
-    if (glyph == NSNotFound)
+    NSUInteger index = [self _insertionIndexForPoint: point];
+    if (index == NSNotFound)
         return point.y < 0 ? 0 : length;
-
-    NSUInteger index = [[self layoutManager] characterIndexForGlyphAtIndex: glyph];
-    if (fraction >= 0.5)
-        index++;
     return MIN(index, length);
 }
 
@@ -1290,6 +1303,12 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
 // Alignment of the paragraphs the range touches (an insertion point inside the
 // range changes the typing attributes too).
 - (void) setAlignment: (NSTextAlignment) alignment range: (NSRange) range {
+    NS_EXTRA(NSTextView, self)->_programmaticChange++;
+    [self _changeAlignment: alignment range: range];
+    NS_EXTRA(NSTextView, self)->_programmaticChange--;
+}
+
+- (void) _changeAlignment: (NSTextAlignment) alignment range: (NSRange) range {
     NSTextStorage *storage = [self textStorage];
     if (NSMaxRange(range) > [storage length])
         [NSException raise: NSRangeException
@@ -1298,10 +1317,12 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
                             (unsigned long) [storage length]];
 
     NSRange paragraphs = [[storage string] paragraphRangeForRange: range];
-    if (paragraphs.length > 0 && ![self shouldChangeTextInRange: paragraphs replacementString: nil])
+    // The delegate is neither asked nor told about a change by the program. Evidence and test: see -_beginEditing.
+    BOOL byUser = paragraphs.length > 0 && NS_EXTRA(NSTextView, self)->_programmaticChange == 0;
+    if (byUser && ![self _commandShouldChangeTextInRange: paragraphs replacementString: nil])
         return;
     [self _setAlignment: alignment range: paragraphs];
-    if (paragraphs.length > 0)
+    if (byUser)
         [self didChangeText];
 }
 
@@ -1318,7 +1339,7 @@ static BOOL _NSTextViewSpaceWantedBefore(unichar c) {
                             [self class], NSStringFromSelector(_cmd), NSStringFromRange(range),
                             (unsigned long) [storage length]];
 
-    if (![self shouldChangeTextInRange: range replacementString: [attributedString string]])
+    if (![self _commandShouldChangeTextInRange: range replacementString: [attributedString string]])
         return NO;
 
     NSMutableAttributedString *complete = [[attributedString mutableCopy] autorelease];

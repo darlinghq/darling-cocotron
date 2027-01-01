@@ -13,7 +13,7 @@ int main(void) {
 
         CALayer *mask = [CALayer layer];
         layer.mask = mask;
-        if (layer.mask != mask || mask.superlayer != nil)
+        if (layer.mask != mask || mask.superlayer != layer)
             return 3;
 
         NSMutableArray *inputFilters = [NSMutableArray arrayWithObject:@"filter"];

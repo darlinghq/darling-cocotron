@@ -43,6 +43,75 @@ APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechRateProperty;
 APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechPitchBaseProperty;
 APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechVolumeProperty;
 
+APPKIT_EXPORT NSVoiceGenderName const NSVoiceGenderNeutral;
+
+APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceAge;
+APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceIndividuallySpokenCharacters;
+APPKIT_EXPORT NSVoiceAttributeKey const NSVoiceSupportedCharacters;
+
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechCharacterModeProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechCommandDelimiterProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechCurrentVoiceProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechErrorsProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechInputModeProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechNumberModeProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechOutputToFileURLProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechPhonemeSymbolsProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechPitchModProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechRecentSyncProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechResetProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechStatusProperty;
+APPKIT_EXPORT NSSpeechPropertyKey const NSSpeechSynthesizerInfoProperty;
+
+typedef NSString *NSSpeechMode NS_STRING_ENUM;
+
+APPKIT_EXPORT NSSpeechMode const NSSpeechModeLiteral;
+APPKIT_EXPORT NSSpeechMode const NSSpeechModeNormal;
+APPKIT_EXPORT NSSpeechMode const NSSpeechModePhoneme;
+APPKIT_EXPORT NSSpeechMode const NSSpeechModeText;
+
+typedef NSString *NSSpeechCommandDelimiterKey NS_STRING_ENUM;
+
+APPKIT_EXPORT NSSpeechCommandDelimiterKey const NSSpeechCommandPrefix;
+APPKIT_EXPORT NSSpeechCommandDelimiterKey const NSSpeechCommandSuffix;
+
+typedef NSString *NSSpeechStatusKey NS_STRING_ENUM;
+
+APPKIT_EXPORT NSSpeechStatusKey const NSSpeechStatusNumberOfCharactersLeft;
+APPKIT_EXPORT NSSpeechStatusKey const NSSpeechStatusOutputBusy;
+APPKIT_EXPORT NSSpeechStatusKey const NSSpeechStatusOutputPaused;
+APPKIT_EXPORT NSSpeechStatusKey const NSSpeechStatusPhonemeCode;
+
+typedef NSString *NSSpeechErrorKey NS_STRING_ENUM;
+
+APPKIT_EXPORT NSSpeechErrorKey const NSSpeechErrorCount;
+APPKIT_EXPORT NSSpeechErrorKey const NSSpeechErrorNewestCharacterOffset;
+APPKIT_EXPORT NSSpeechErrorKey const NSSpeechErrorNewestCode;
+APPKIT_EXPORT NSSpeechErrorKey const NSSpeechErrorOldestCharacterOffset;
+APPKIT_EXPORT NSSpeechErrorKey const NSSpeechErrorOldestCode;
+
+typedef NSString *NSSpeechPhonemeInfoKey NS_STRING_ENUM;
+
+APPKIT_EXPORT NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoExample;
+APPKIT_EXPORT NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoHiliteEnd;
+APPKIT_EXPORT NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoHiliteStart;
+APPKIT_EXPORT NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoOpcode;
+APPKIT_EXPORT NSSpeechPhonemeInfoKey const NSSpeechPhonemeInfoSymbol;
+
+typedef NSString *NSSpeechDictionaryKey NS_STRING_ENUM;
+
+APPKIT_EXPORT NSSpeechDictionaryKey const NSSpeechDictionaryAbbreviations;
+APPKIT_EXPORT NSSpeechDictionaryKey const NSSpeechDictionaryEntryPhonemes;
+APPKIT_EXPORT NSSpeechDictionaryKey const NSSpeechDictionaryEntrySpelling;
+APPKIT_EXPORT NSSpeechDictionaryKey const NSSpeechDictionaryLocaleIdentifier;
+APPKIT_EXPORT NSSpeechDictionaryKey const NSSpeechDictionaryModificationDate;
+APPKIT_EXPORT NSSpeechDictionaryKey const NSSpeechDictionaryPronunciations;
+
+typedef NSString *NSSpeechSynthesizerInfoKey NS_STRING_ENUM;
+
+APPKIT_EXPORT NSSpeechSynthesizerInfoKey const NSSpeechSynthesizerInfoIdentifier;
+APPKIT_EXPORT NSSpeechSynthesizerInfoKey const NSSpeechSynthesizerInfoVersion;
+
 @class NSArray, NSDictionary;
 
 @interface NSSpeechSynthesizer : NSObject {

@@ -37,6 +37,11 @@ static BOOL usableCustomClass(Class custom, Class original) {
     return NO;
 }
 
+// NSKeyedUnarchiver and NSUnarchiver have it.
+@interface NSCoder (NSClassSwapper)
+- (void) replaceObject: (id) object withObject: (id) replacement;
+@end
+
 @implementation NSClassSwapper
 
 @synthesize className = _className;

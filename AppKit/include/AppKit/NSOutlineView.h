@@ -70,6 +70,10 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
         CGFloat _indentationPerLevel;
         BOOL _indentationMarkerFollowsCell;
         BOOL _autoresizesOutlineColumn;
+        NSInteger _outlineColumnLevels;     // the levels below the first that the outline column's width has room for
+        NSInteger _deepestLevel;            // of the loaded rows
+        NSInteger _leastOutlineColumnLevels; // _outlineColumnLevels at the last reload
+        BOOL _itemsExpandedOrCollapsed;     // the next noteNumberOfRowsChanged resizes the outline column
         BOOL _autosaveExpandedItems;
         CGFloat _editingCellPadding;
         id _dropItem;                       // the drop being validated, as setDropItem:dropChildIndex: may change it
@@ -168,6 +172,16 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
         shouldEditTableColumn: (nullable NSTableColumn *) tableColumn
                          item: (id) item;
 - (BOOL) outlineView: (NSOutlineView *) outlineView shouldSelectItem: (id) item;
+- (nullable NSString *) outlineView: (NSOutlineView *) outlineView
+        typeSelectStringForTableColumn: (nullable NSTableColumn *) tableColumn
+                                  item: (id) item;
+- (nullable id) outlineView: (NSOutlineView *) outlineView
+        nextTypeSelectMatchFromItem: (id) startItem
+                             toItem: (id) endItem
+                          forString: (NSString *) searchString;
+- (BOOL) outlineView: (NSOutlineView *) outlineView
+        shouldTypeSelectForEvent: (NSEvent *) event
+         withCurrentSearchString: (nullable NSString *) searchString;
 - (BOOL) outlineView: (NSOutlineView *) outlineView
         shouldSelectTableColumn: (nullable NSTableColumn *) tableColumn;
 - (void) outlineView: (NSOutlineView *) outlineView
@@ -190,9 +204,6 @@ enum { NSOutlineViewDropOnItemIndex = -1 };
 - (BOOL) outlineView: (NSOutlineView *) outlineView isGroupItem: (id) item;
 - (BOOL) outlineView: (NSOutlineView *) outlineView shouldShowOutlineCellForItem: (id) item;
 - (CGFloat) outlineView: (NSOutlineView *) outlineView heightOfRowByItem: (id) item;
-@end
-
-@interface NSObject (NSOutlineView_notifications)
 - (void) outlineViewItemWillExpand: (NSNotification *) note;
 - (void) outlineViewItemDidExpand: (NSNotification *) note;
 - (void) outlineViewItemWillCollapse: (NSNotification *) note;

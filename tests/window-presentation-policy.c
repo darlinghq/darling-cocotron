@@ -14,6 +14,7 @@ static int failures;
 #define CHECK(x) do { if (!(x)) { failures++; fprintf(stderr, "line %d: %s\n", __LINE__, #x); } } while (0)
 
 static DarlingWindowPresentation of(DarlingWindowTraits t) { return DarlingWindowPresentationFor(&t); }
+static bool floats(DarlingWindowTraits t) { return DarlingWindowFloatsAboveApplications(&t); }
 
 int main(void) {
     // A window is an application window, titled or not, whatever it answers to
@@ -67,6 +68,27 @@ int main(void) {
           == DarlingWindowPresentationAuxiliary);
     // A panel at a high level is not a pop-up: it has a title bar of its own.
     CHECK(of((DarlingWindowTraits){.isPanel = true, .hasTitlebar = true, .level = 101}) == DarlingWindowPresentationAuxiliary);
+
+    // Above the windows of other applications: at the main menu level and above a window without a title bar that is a
+    // panel or cannot become key ...
+    CHECK(floats((DarlingWindowTraits){.level = DarlingWindowLevelMainMenu}));
+    CHECK(floats((DarlingWindowTraits){.level = 1000, .ignoresMouse = true}));
+    CHECK(floats((DarlingWindowTraits){.level = 101, .isPanel = true, .canBecomeKey = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 1000, .canBecomeKey = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 101, .isPanel = true, .hasTitlebar = true}));
+    // ... below that level a nonactivating panel that stays when the application is not active ...
+    CHECK(floats((DarlingWindowTraits){.level = 3, .isPanel = true, .isNonactivatingPanel = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 3, .isPanel = true, .isNonactivatingPanel = true, .hidesOnDeactivate = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 3, .isPanel = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 3}));
+    CHECK(!floats((DarlingWindowTraits){.level = 0, .isPanel = true, .isNonactivatingPanel = true}));
+    // ... a child window as its parent, whatever its own level ...
+    CHECK(floats((DarlingWindowTraits){.hasParent = true, .parentFloats = true, .canBecomeKey = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 101, .hasParent = true}));
+    // ... and no menu, tool tip or modal window.
+    CHECK(!floats((DarlingWindowTraits){.level = 101, .isMenu = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 101, .isTooltip = true}));
+    CHECK(!floats((DarlingWindowTraits){.level = 101, .isPanel = true, .isModal = true}));
 
     if (failures == 0)
         printf("PASS\n");

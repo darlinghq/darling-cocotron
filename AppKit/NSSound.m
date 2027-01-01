@@ -42,6 +42,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // has played everything and stopped by itself (the queue is told to stop once the last data has been handed
 // to it); the delegate is then told on the main thread.
 
+const NSPasteboardType NSSoundPboardType = @"NSSoundPboardType";
+
 enum { SoundBufferCount = 6 };
 
 @class _NSSoundEngine;

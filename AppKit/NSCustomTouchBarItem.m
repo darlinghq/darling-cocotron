@@ -18,20 +18,36 @@
 */
 
 #import <AppKit/NSCustomTouchBarItem.h>
+#import "NSStubForwarding-Private.h"
 
 @implementation NSCustomTouchBarItem
 
 @synthesize view = _view;
 @synthesize customizationLabel = _customizationLabel;
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+NS_STUB_FORWARDING
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil) {
+        if ([coder allowsKeyedCoding]) {
+            // The keys are those of an archive made by macOS 26.7.3 and 27.3.
+            if ([coder containsValueForKey: @"NSCustomTouchBarItemView"])
+                _view = [[coder decodeObjectForKey: @"NSCustomTouchBarItemView"] retain];
+            if ([coder containsValueForKey: @"NSTouchBarItemCustomizationLabel"])
+                _customizationLabel = [[coder decodeObjectForKey: @"NSTouchBarItemCustomizationLabel"] copy];
+        }
+    }
+    return self;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding]) {
+        if (_view != nil)
+            [coder encodeObject: _view forKey: @"NSCustomTouchBarItemView"];
+        if (_customizationLabel != nil)
+            [coder encodeObject: _customizationLabel forKey: @"NSTouchBarItemCustomizationLabel"];
+    }
 }
 
 - (void) dealloc {
@@ -44,14 +60,6 @@
 
 @implementation NSButtonGroupTouchBarItem
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
-}
-
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end
