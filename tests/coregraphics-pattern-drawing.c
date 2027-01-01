@@ -103,6 +103,11 @@ static void before(void *info, CGContextRef c) {
     fillRect(c, 1, 0, 0, CGRectMake(-1, -1, 1, 1));
 }
 
+// two red units at (-5, -5)
+static void farBefore(void *info, CGContextRef c) {
+    fillRect(c, 1, 0, 0, CGRectMake(-5, -5, 2, 2));
+}
+
 // red all around, then a blue unit 15 units up and right of the origin
 static void coveringTop(void *info, CGContextRef c) {
     fillRect(c, 1, 0, 0, CGRectMake(-32, -32, 64, 64));
@@ -177,6 +182,16 @@ static void uncolored(const char *name, Draw draw, const char *rows) {
     CGPatternRelease(pattern);
     CGColorSpaceRelease(space);
     expect(c, name, rows);
+}
+
+// A shape that touches only what a cell draws before its origin: macOS leaves it out
+static void besideTheCell(void) {
+    CGContextRef c = begin();
+    CGContextSetPatternPhase(c, CGSizeMake(6, 6));
+    setPattern(c, make(farBefore, CGRectMake(0, 0, 2, 2), CGAffineTransformIdentity, 4096, 4096, true), 1);
+    CGContextFillRect(c, CGRectMake(0, 0, 3, 3));
+    expect(c, "large step, a shape beside the cell",
+           "........ ........ ........ ........ ........ ........ ........ ........");
 }
 
 #define CLEAR "........ ........ ........ ........ ........ ........ ........ ........"
@@ -321,6 +336,7 @@ int main(void) {
          "GGBBBBBB GGBBBBBB BBBBBBBB BBBBBBBB BBBBBBBB BBBBBBBB RRRRBBBB RRRRBBBB");
     fill("large step, drawing before the origin", make(before, CGRectMake(0, 0, 2, 2), id, 4096, 4096, true), id,
          CGSizeMake(2, 2), "........ ........ ........ ........ ........ ........ .R...... ........");
+    besideTheCell();
     fill("large step, later steps lie on top", make(covering, CGRectMake(0, 0, 2, 2), id, 4096, 4096, true), id,
          CGSizeMake(2, 2), "RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRRRRRRR RRBRRRRR RRRRRRRR RRRRRRRR");
     fill("large step that is the bounds, nothing is clipped", make(before, CGRectMake(0, 0, 16, 16), id, 16, 16, true),
