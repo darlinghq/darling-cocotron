@@ -135,12 +135,51 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
 - (BOOL) _isGroupRow: (NSInteger) row;
 - (void) _resizeColumnsUniformlyBy: (CGFloat) delta;
+- (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width;
+- (void) _readPersistentTableColumns;
+- (void) _restoreColumnsWithSettingsFor: (NSArray *) restored;
+- (CGFloat) _indentationInWidthOfColumn: (NSTableColumn *) column;
+- (void) _writePersistentTableColumns;
 - (NSInteger) _dropIndicatorRow;
 - (BOOL) _dropIndicatorIsOn;
 - (BOOL) _dataSourceWritesRows;
 - (BOOL) _dataSourceHasPasteboardWriters;
 - (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row;
 @end
+
+// The saved columns are this implementation's own format; Apple does not document
+// its format. A defaults array holds one dictionary per column, in table order.
+// Only string identifiers can be saved.
+static NSString *savedColumnsKey(NSString *name) {
+    return [@"NSTableView Columns " stringByAppendingString: name];
+}
+
+// The saved entries that name a column; the defaults may hold anything.
+static NSArray *savedColumns(NSString *name) {
+    NSMutableArray *entries = [NSMutableArray array];
+
+    for (id entry in [[NSUserDefaults standardUserDefaults] arrayForKey: savedColumnsKey(name)])
+        if ([entry isKindOfClass: [NSDictionary class]] &&
+            [[entry objectForKey: @"identifier"] isKindOfClass: [NSString class]])
+            [entries addObject: entry];
+    return entries;
+}
+
+// Removes and returns the first column with the identifier, so that columns sharing one are matched in order.
+static NSTableColumn *takeColumn(NSMutableArray *columns, NSString *identifier) {
+    NSUInteger i, count = [columns count];
+
+    for (i = 0; i < count; i++) {
+        NSTableColumn *column = [columns objectAtIndex: i];
+
+        if ([[column identifier] isEqual: identifier]) {
+            [[column retain] autorelease];
+            [columns removeObjectAtIndex: i];
+            return column;
+        }
+    }
+    return nil;
+}
 
 @implementation NSTableView
 
@@ -450,6 +489,10 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
     [_headerView release];
     [_cornerView release];
+    // A column the application still holds must not message the freed table
+    for (NSTableColumn *column in _tableColumns)
+        if ([column tableView] == self)
+            [column setTableView: nil];
     [_tableColumns release];
     [_backgroundColor release];
     [_gridColor release];
@@ -1114,11 +1157,15 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     _gridColor = color;
 }
 
-// The name is kept and returned. Saving and restoring the columns under it is not done.
 - (void) setAutosaveName: (NSString *) name {
+    // Documented: nil removes the saved state
+    if (name == nil && [NS_EXTRA(NSTableView, self)->_autosaveName length] > 0)
+        [[NSUserDefaults standardUserDefaults]
+                removeObjectForKey: savedColumnsKey(NS_EXTRA(NSTableView, self)->_autosaveName)];
     name = [name copy];
     [NS_EXTRA(NSTableView, self)->_autosaveName release];
     NS_EXTRA(NSTableView, self)->_autosaveName = name;
+    [self _readPersistentTableColumns];
 }
 
 // deprecated in OS X >= 10.3
@@ -1162,7 +1209,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setAutosaveTableColumns: (BOOL) flag {
+    BOOL old = NS_EXTRA(NSTableView, self)->_autosaveTableColumns;
+
     NS_EXTRA(NSTableView, self)->_autosaveTableColumns = flag;
+    if (!old && flag)
+        [self _readPersistentTableColumns];
 }
 
 // row background and grid attributes for OS X >= 10.3
@@ -1214,6 +1265,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (void) addTableColumn: (NSTableColumn *) column {
     [_tableColumns addObject: column];
     [column setTableView: self];
+    [self _restoreColumnsWithSettingsFor: [NSArray arrayWithObject: column]];
     [self reloadData];
     [_headerView setNeedsDisplay: YES];
 }
@@ -1248,6 +1300,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self _recycleAllCellViews];
     [self setNeedsDisplay: YES];
     [_headerView setNeedsDisplay: YES];
+    [self _writePersistentTableColumns];
     if (notify)
         [self _noteColumnDidMoveFrom: columnIndex to: newIndex];
 }
@@ -2041,7 +2094,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
         // What the others leave goes to the last column, which stops at its minimum width.
         lastWidth += [lastColumn width];
-        [lastColumn setWidth: MAX(lastWidth, [lastColumn minWidth])];
+        [self _resizeColumn: lastColumn toWidth: MAX(lastWidth, [lastColumn minWidth])];
 
         [self setNeedsDisplay: YES];
     }
@@ -2462,7 +2515,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
             NSTableColumn *column = [shown objectAtIndex: fromLast ? count - 1 - i : i];
             CGFloat before = [column width];
 
-            [column setWidth: before + delta];
+            [self _resizeColumn: column toWidth: before + delta];
             delta -= [column width] - before;
         }
     }
@@ -2500,7 +2553,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
             CGFloat before = [column width];
             CGFloat wanted = before + (fabs(share) < fabs(delta) ? share : delta);
 
-            [column setWidth: wanted];
+            [self _resizeColumn: column toWidth: wanted];
             delta -= [column width] - before;
             if ([column width] == wanted)
                 [remaining addObject: column];
@@ -3766,8 +3819,96 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     [self _moveUp: NO extend: YES];
 }
 
-- (void)_writePersistentTableColumns {
-    NSUnimplementedMethod();
+- (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width {
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions++;
+    [column setWidth: width];
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions--;
+}
+
+- (void) _writePersistentTableColumns {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0 ||
+        NS_EXTRA(NSTableView, self)->_columnSavingSuspensions > 0)
+        return;
+
+    NSMutableArray *entries = [NSMutableArray array];
+    NSMutableArray *unsaved = [NSMutableArray arrayWithArray: _tableColumns];
+
+    for (NSTableColumn *column in _tableColumns)
+        if ([[column identifier] isKindOfClass: [NSString class]])
+            [entries addObject: [NSDictionary
+                    dictionaryWithObjectsAndKeys: [column identifier], @"identifier",
+                                                  [NSNumber numberWithDouble:
+                                                          MAX([column width] - [self _indentationInWidthOfColumn: column],
+                                                              [column minWidth])], @"width",
+                                                  [NSNumber numberWithBool: [column isHidden]], @"hidden", nil]];
+
+    // A column that is not in the table now (not added yet, or removed) keeps its entry and place
+    NSArray *old = savedColumns(name);
+    NSUInteger i, count = [old count];
+
+    for (i = 0; i < count; i++) {
+        NSDictionary *entry = [old objectAtIndex: i];
+
+        if (takeColumn(unsaved, [entry objectForKey: @"identifier"]) == nil)
+            [entries insertObject: entry atIndex: MIN(i, [entries count])];
+    }
+
+    if ([entries count] > 0)
+        [[NSUserDefaults standardUserDefaults] setObject: entries forKey: savedColumnsKey(name)];
+}
+
+// An outline view widens its outline column for the expanded levels, which is not saved
+- (CGFloat) _indentationInWidthOfColumn: (NSTableColumn *) column {
+    return 0;
+}
+
+- (void) _readPersistentTableColumns {
+    [self _restoreColumnsWithSettingsFor: _tableColumns];
+}
+
+// Puts the columns in the saved order, and gives the saved width and hidden state to the ones in restored
+- (void) _restoreColumnsWithSettingsFor: (NSArray *) restored {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0)
+        return;
+
+    NSMutableArray *unmatched = [NSMutableArray arrayWithArray: _tableColumns];
+    NSMutableArray *matched = [NSMutableArray array];
+
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions++;
+    for (NSDictionary *entry in savedColumns(name)) {
+        NSTableColumn *column = takeColumn(unmatched, [entry objectForKey: @"identifier"]);
+        id width = [entry objectForKey: @"width"];
+        id hidden = [entry objectForKey: @"hidden"];
+
+        if (column == nil)
+            continue;
+        [matched addObject: column];
+        if ([restored indexOfObjectIdenticalTo: column] == NSNotFound)
+            continue;
+        // The bounds also reject NaN; -setWidth: applies the column's own limits
+        if ([width isKindOfClass: [NSNumber class]] && [width doubleValue] > 0 && [width doubleValue] <= 100000)
+            [column setWidth: [width doubleValue] + [self _indentationInWidthOfColumn: column]];
+        if ([hidden isKindOfClass: [NSNumber class]])
+            [column setHidden: [hidden boolValue]];
+    }
+
+    // The saved columns take their saved order in the places they occupy; the others stay where they are
+    NSMutableArray *order = [NSMutableArray arrayWithArray: _tableColumns];
+    NSUInteger i, next = 0, count = [order count];
+
+    for (i = 0; i < count; i++)
+        if ([unmatched indexOfObjectIdenticalTo: [order objectAtIndex: i]] == NSNotFound)
+            [order replaceObjectAtIndex: i withObject: [matched objectAtIndex: next++]];
+    for (i = 0; i < count; i++)
+        [self _moveColumn: [_tableColumns indexOfObjectIdenticalTo: [order objectAtIndex: i]] toColumn: i notify: NO];
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions--;
+
+    if ([matched count] > 0)
+        [self tile];
 }
 
 - (void) registerNib: (NSNib *) nib forIdentifier: (NSString *) identifier {
@@ -4303,10 +4444,6 @@ static void markSubtreeNeedsDisplay(NSView *view) {
         }
     }
     return nil;
-}
-
-- (void)_readPersistentTableColumns {
-    NSUnimplementedMethod();
 }
 
 @end

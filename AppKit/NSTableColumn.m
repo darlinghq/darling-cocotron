@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSTableView (private)
 - (void) _establishBindingsWithDestinationIfUnbound: (id) dest;
+- (void) _writePersistentTableColumns;
 @end
 
 @implementation NSTableColumn
@@ -187,7 +188,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     else if (width < NS_EXTRA(NSTableColumn, self)->_minWidth)
         width = NS_EXTRA(NSTableColumn, self)->_minWidth;
 
+    if (width == NS_EXTRA(NSTableColumn, self)->_width)
+        return;
     NS_EXTRA(NSTableColumn, self)->_width = width;
+    [NS_EXTRA(NSTableColumn, self)->_tableView _writePersistentTableColumns];
 }
 
 // A hidden column is still in tableColumns and in the count; only the layout of the table and of its header
@@ -201,6 +205,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return;
     NS_EXTRA(NSTableColumn, self)->_hidden = hidden;
     [NS_EXTRA(NSTableColumn, self)->_tableView tile];
+    [NS_EXTRA(NSTableColumn, self)->_tableView _writePersistentTableColumns];
 }
 
 - (void) setMinWidth: (CGFloat) width {
