@@ -1447,6 +1447,11 @@ struct CloseQuestion {
     // A document that autosaves in place and has its file is saved there when it closes, without asking.
     // (+autosavesInPlace is not in the API of a slice without Blocks.)
     if (autosavesInPlace && [self fileURL] != nil && !changedElsewhere) {
+        // What is still being typed belongs in the file.
+        if (![self _commitActiveEditors]) {
+            NSDocumentCanCloseDecided(self, delegate, selector, NO, info);
+            return;
+        }
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
                                    onMainThread(^{
