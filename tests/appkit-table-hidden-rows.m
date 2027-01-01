@@ -26,6 +26,16 @@ static void expectString(int line, NSString *got, NSString *want) {
 }
 @end
 
+// The first row is a group row
+@interface GroupSource : RowSource
+@end
+
+@implementation GroupSource
+- (BOOL) tableView: (NSTableView *) table isGroupRow: (NSInteger) row {
+    return row == 0;
+}
+@end
+
 @implementation RowSource
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) table {
     return rows;
@@ -116,6 +126,20 @@ int main(void) {
     [table unhideRowsAtIndexes: [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(1, 2)] withAnimation: NSTableViewAnimationEffectNone];
     EXPECT(indexes([table hiddenRowIndexes]), @"3");
     CHECK(NSMinY([table rectOfRow: 4]) == before + NSHeight([table rectOfRow: 2]));
+    [table setDataSource: nil];
+    [table setDelegate: nil];
+
+    // beside a group row a hidden row has no height
+    GroupSource *groups = [[[GroupSource alloc] init] autorelease];
+    groups->rows = 4;
+    table = [[[NSTableView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)] autorelease];
+    [table addTableColumn: [[[NSTableColumn alloc] initWithIdentifier: @"a"] autorelease]];
+    [table setDataSource: groups];
+    [table setDelegate: groups];
+    [table reloadData];
+    before = NSMinY([table rectOfRow: 1]);
+    [table hideRowsAtIndexes: [NSIndexSet indexSetWithIndex: 1] withAnimation: NSTableViewAnimationEffectNone];
+    CHECK(NSHeight([table rectOfRow: 1]) == 0 && NSMinY([table rectOfRow: 1]) == before && NSMinY([table rectOfRow: 2]) == before);
     [table setDataSource: nil];
     [table setDelegate: nil];
     [window release];

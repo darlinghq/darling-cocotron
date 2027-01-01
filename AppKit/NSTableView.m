@@ -978,17 +978,6 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         return NSZeroRect;
     }
 
-    // QUIRK: a hidden row has the rectangle of the nearest shown row before it. Not documented. Evidence: black-box observation
-    // on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-table-hidden-rows.m
-    NSIndexSet *hidden = NS_EXTRA(NSTableView, self)->_hiddenRows;
-    if ([hidden containsIndex: row]) {
-        NSInteger shown = row - 1;
-        while (shown >= 0 && [hidden containsIndex: shown])
-            shown--;
-        if (shown >= 0)
-            row = shown;
-    }
-
     rect.origin.x = 0.;
     rect.origin.y = 0.;
     for (i = 0; i < row; i++)
@@ -996,6 +985,20 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     rect.size.width = [self _widthOfRows];
     rect.size.height = rowHeightAtIndex(self, row) + _intercellSpacing.height;
+
+    // QUIRK: where all rows are equally high, a hidden row has the rectangle above the next shown row, which is that of the shown
+    // row before it. In a table with group rows it has no height. Not documented. Evidence: black-box observation on macOS 10.14.4
+    // and 26.7.3 (tier 2); rows with heights of the delegate's are treated like a table with group rows (inference, not
+    // observed). Test: tests/appkit-table-hidden-rows.m
+    if ([NS_EXTRA(NSTableView, self)->_hiddenRows containsIndex: row]) {
+        LOAD_DELEGATE;
+        BOOL varying = [_delegate respondsToSelector: @selector(tableView:heightOfRow:)] ||
+                       [_delegate respondsToSelector: @selector(outlineView:heightOfRowByItem:)] ||
+                       [_delegate respondsToSelector: @selector(tableView:isGroupRow:)] ||
+                       [_delegate respondsToSelector: @selector(outlineView:isGroupItem:)];
+        rect.size.height = varying ? 0. : [self _effectiveRowHeight] + _intercellSpacing.height;
+        rect.origin.y -= rect.size.height;
+    }
 
     return rect;
 }
