@@ -1311,14 +1311,14 @@ static void NSTableHeaderFill(NSRect rect, CGFloat white) {
                           pressed: (BOOL) pressed
 {
     if (NSAquaDrawsDark()) {
-        // white at 25% (12% disabled) with a lighter top row, in thin lines of black, and a chevron of white at 86%
-        // (34% disabled). GUESS: a pressed button is 8% lighter.
+        // over the field's own fill: white at 21% (10% disabled) with a lighter top row, which makes 101 (75), and a
+        // chevron of white at 86% (34% disabled). GUESS: a pressed button is 8% lighter.
         BOOL flipped = [[NSGraphicsContext currentContext] isFlipped];
         CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];
         CGFloat w = NSWidth(rect), h = NSHeight(rect);
 
         NSAquaBeginScreenDown(ctx, rect, flipped);
-        CGContextSetGrayFillColor(ctx, 1, (enabled ? 0.25 : 0.122) + (pressed ? 0.08 : 0));
+        CGContextSetGrayFillColor(ctx, 1, (enabled ? 0.21 : 0.104) + (pressed ? 0.08 : 0));
         CGContextFillRect(ctx, CGRectMake(0, 0, w, h));
         CGContextSetGrayFillColor(ctx, 1, enabled ? 0.095 : 0.03);
         CGContextFillRect(ctx, CGRectMake(0, 0, w, 1));
