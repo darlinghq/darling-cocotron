@@ -912,6 +912,8 @@ static Class _rulerViewClass = nil;
         _verticalScroller = [[NSScroller alloc]
                 initWithFrame: NSMakeRect(0, 0, 1, 2)];
         [_verticalScroller setFrame: [self verticalScrollerFrame]];
+        [_verticalScroller setScrollerStyle: [self scrollerStyle]];
+        [_verticalScroller setKnobStyle: [self scrollerKnobStyle]];
         [_verticalScroller
                 setAutoresizingMask: NSViewMinXMargin | NSViewHeightSizable];
         [_verticalScroller setTarget: self];
@@ -924,6 +926,8 @@ static Class _rulerViewClass = nil;
         _horizontalScroller = [[NSScroller alloc]
                 initWithFrame: NSMakeRect(0, 0, 2, 1)];
         [_horizontalScroller setFrame: [self horizontalScrollerFrame]];
+        [_horizontalScroller setScrollerStyle: [self scrollerStyle]];
+        [_horizontalScroller setKnobStyle: [self scrollerKnobStyle]];
         [_horizontalScroller
                 setAutoresizingMask: NSViewMaxYMargin | NSViewWidthSizable];
         [_horizontalScroller setTarget: self];
