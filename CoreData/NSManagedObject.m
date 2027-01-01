@@ -27,7 +27,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreData/NSAtomicStoreCacheNode.h>
 #import <CoreData/CoreDataErrors.h>
 #import <Foundation/NSException.h>
+#import <Foundation/NSPredicate.h>
 #import <CoreData/NSAttributeDescription.h>
+#import <CoreData/NSFetchedPropertyDescription.h>
 #import <CoreData/NSManagedObject.h>
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
@@ -187,6 +189,9 @@ static BOOL DarlingValidateAllProperties(NSManagedObject *object, NSError **erro
     NSDictionary *properties = [[object entity] propertiesByName];
 
     for (NSString *key in [[properties allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
+        // what a fetched property finds is not a value of the object
+        if ([[properties objectForKey: key] isKindOfClass: [NSFetchedPropertyDescription class]])
+            continue;
         id value = [object valueForKey: key];
         NSError *failure = nil;
 
@@ -223,6 +228,7 @@ struct _NSManagedObjectState {
     NSUInteger takingOldValue;             // key-value observing asks what an ordered relationship holds before a change
     NSMutableDictionary *openChanges;      // of modeled properties: key to a stack, see -_willChangeModeledKey:
     NSMutableDictionary *orderBefore;      // ordered relationships before their last change, for undo
+    NSMutableDictionary *fetched;          // what the fetched properties found, until the object turns into a fault
 };
 
 @implementation NSManagedObject
@@ -339,6 +345,13 @@ struct _NSManagedObjectState {
     return self;
 }
 
+- (void) _dropFetchedValues {
+    NSMutableDictionary *fetched = _state->fetched;
+
+    _state->fetched = nil; // first: what is released may lead back here
+    [fetched release];
+}
+
 - (void) dealloc {
     _state->asCreated = NO; // the context may be gone
     _isFault = NO;
@@ -355,6 +368,7 @@ struct _NSManagedObjectState {
     [_state->unfiredSets release];
     [_state->orderBefore release];
     [self _dropEventValues];
+    [self _dropFetchedValues];
     [_committedValues release];
     free(_state);
     [super dealloc];
@@ -765,6 +779,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     if (unused) { // its relationships are faults again
         [_state->accessedRelationships removeAllObjects];
         _state->asCreated = YES;
+        [self _dropFetchedValues];
     }
 }
 
@@ -905,6 +920,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     [self _setContext: nil];
     _isInserted = _isUpdated = _isDeleted = NO;
     _isFault = YES;
+    [self _dropFetchedValues];
 }
 
 - (void) _setContext: (NSManagedObjectContext *) context {
@@ -985,6 +1001,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     [_changedValues removeAllObjects];
     [self _forgetOpenPairs];
     _isInserted = _isUpdated = _isDeleted = NO;
+    [self _dropFetchedValues];
     for (NSString *key in keys) [self didChangeValueForKey:key];
 }
 
@@ -1011,6 +1028,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     _state->asCreated = NO;
     [self _forgetOpenPairs];
     [self _readValuesAndVersion];
+    [self _dropFetchedValues];
     for (NSString *key in keys) [self didChangeValueForKey:key];
     _isFault = unused;
 }
@@ -1124,6 +1142,38 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 - (void) willSave {
 }
 
+// The objects a fetched property's request finds, fetched at the first use and kept.
+- (id) _fetchedValueForProperty: (NSFetchedPropertyDescription *) property {
+    NSArray *result = [_state->fetched objectForKey: [property name]];
+
+    if (result != nil)
+        return [[result retain] autorelease];
+    // the copy takes the variables and the entity of this context; the model's request stays as it is
+    NSFetchRequest *request = [[[property fetchRequest] copy] autorelease];
+
+    if (request == nil || _context == nil)
+        return nil;
+    if ([request predicate] != nil) {
+        NSDictionary *variables = [NSDictionary dictionaryWithObjectsAndKeys:
+                self, @"FETCH_SOURCE", property, @"FETCHED_PROPERTY", nil];
+
+        [request setPredicate: [[request predicate] predicateWithSubstitutionVariables: variables]];
+    }
+    NSError *error = nil;
+    NSArray *found = [_context executeFetchRequest: request error: &error];
+
+    if (found == nil) {
+        NSLog(@"CoreData: error: the fetched property %@.%@ could not be fetched: %@", [[self entity] name],
+              [property name], error);
+        return nil;
+    }
+    result = [NSArray arrayWithArray: found];
+    if (_state->fetched == nil)
+        _state->fetched = [[NSMutableDictionary alloc] init];
+    [_state->fetched setObject: result forKey: [property name]];
+    return result;
+}
+
 // The stored value of a modeled property, as key-value coding and the generated accessors reach it.
 - (id) _valueForProperty: (NSPropertyDescription *) property {
     NSString *propertyName = [property name];
@@ -1167,6 +1217,14 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
             else
                 result = [_context objectWithID: result];
         }
+
+        [self didAccessValueForKey: propertyName];
+
+        return result;
+    } else if ([property isKindOfClass: [NSFetchedPropertyDescription class]]) {
+        [self willAccessValueForKey: propertyName];
+
+        id result = [self _fetchedValueForProperty: (NSFetchedPropertyDescription *) property];
 
         [self didAccessValueForKey: propertyName];
 
@@ -1366,7 +1424,8 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
 - (void) _willChangeModeledKey: (NSString *) key {
     NSPropertyDescription *property = [[self entity] _propertyNamed: key];
 
-    if (property == nil || _context == nil)
+    // a fetched property never changes, and reading it would fetch
+    if (property == nil || _context == nil || [property isKindOfClass: [NSFetchedPropertyDescription class]])
         return;
     id value = DarlingValueNotRead;
     BOOL toMany = [property isKindOfClass: [NSRelationshipDescription class]]
@@ -1488,7 +1547,8 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
     NSPropertyDescription *property = [[self entity] _propertyForKey: key];
 
     if (![property isKindOfClass: [NSAttributeDescription class]] &&
-        ![property isKindOfClass: [NSRelationshipDescription class]])
+        ![property isKindOfClass: [NSRelationshipDescription class]] &&
+        ![property isKindOfClass: [NSFetchedPropertyDescription class]])
         return [super valueForKey: key];
     NSString *classKey = [[self entity] _classGetterKeyForProperty: property ofClass: [self class]];
     return classKey != nil ? [super valueForKey: classKey] : [self _valueForProperty: property];
@@ -1605,6 +1665,10 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
         return [self _valueWithoutContextForKey: key];
     if (_isFault)
         [self _use: key];
+    NSPropertyDescription *property = [[self entity] _propertyNamed: key];
+
+    if ([property isKindOfClass: [NSFetchedPropertyDescription class]])
+        return [self _fetchedValueForProperty: (NSFetchedPropertyDescription *) property];
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
     if ([relationship isToMany] && [relationship isOrdered])
@@ -1682,6 +1746,11 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
 - (void) setPrimitiveValue: value forKey: (NSString *) key {
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
+    // read-only, as it is through -setValue:forKey:
+    if ([[[self entity] _propertyNamed: key] isKindOfClass: [NSFetchedPropertyDescription class]]) {
+        [self setValue: value forUndefinedKey: key];
+        return;
+    }
     // also for nil: the pair around it takes the object out of the inverse
     if ([_state->openPairs countForObject: key] > 0 && [_state->primitiveBefore objectForKey: key] == nil)
         [_state->primitiveBefore setObject: relatedIDs([self _primitiveIDsForKey: key]) forKey: key];
