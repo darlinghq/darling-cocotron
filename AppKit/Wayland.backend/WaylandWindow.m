@@ -46,6 +46,8 @@
 #import <Onyx2D/O2Context_builtin_FT.h>
 #import <Onyx2D/O2Surface.h>
 #include <errno.h>
+#include <pthread.h>
+#include <sys/time.h>
 #include <elfcalls.h>
 #include <string.h>
 #include <sys/mman.h>
@@ -78,6 +80,119 @@
     return self;
 }
 @end
+
+// How long a thread waits for the main thread to take up a call on a window, and then to be done with it, in milliseconds.
+enum { kMainThreadPickupLimit = 500, kMainThreadWorkLimit = 2000 };
+
+enum { kCallWaiting, kCallTakenByMain, kCallDone, kCallTakenByCaller };
+
+// A call on a window that another thread hands to the main thread. The target is not retained: either the caller waits for
+// the call to be done, or it takes the call over and the request is left with nothing to do.
+@interface WaylandMainThreadCall : NSObject {
+  @public
+    NSInvocation *_invocation;
+    int _state;
+    pthread_mutex_t _mutex;
+    pthread_cond_t _changed;
+}
+- (void) perform;
+@end
+
+// Set when the main thread did not take up a call in time (it waits for the caller, or never runs its run loop), so that
+// further calls do not wait for it; cleared when it runs one. Nothing more is queued for it while it has a call to clear.
+static int mainThreadAway, callsQueued;
+
+// Waits until the call has left the state given, for at most so long. The mutex is held.
+static void waitWhileCallIs(WaylandMainThreadCall *call, int state, int milliseconds) {
+    struct timeval now;
+    gettimeofday(&now, NULL);
+    long long end = (long long) now.tv_sec * 1000 + now.tv_usec / 1000 + milliseconds;
+    struct timespec until = {.tv_sec = end / 1000, .tv_nsec = (end % 1000) * 1000000};
+    while (call->_state == state)
+        if (pthread_cond_timedwait(&call->_changed, &call->_mutex, &until) != 0)
+            break;
+}
+
+@implementation WaylandMainThreadCall
+
+- (void) setState: (int) state {
+    pthread_mutex_lock(&_mutex);
+    _state = state;
+    pthread_cond_broadcast(&_changed);
+    pthread_mutex_unlock(&_mutex);
+}
+
+- (void) perform {
+    __atomic_store_n(&mainThreadAway, 0, __ATOMIC_RELAXED);
+    __sync_fetch_and_sub(&callsQueued, 1);
+    pthread_mutex_lock(&_mutex);
+    BOOL mine = _state == kCallWaiting;
+    if (mine) {
+        _state = kCallTakenByMain;
+        pthread_cond_broadcast(&_changed);
+    }
+    pthread_mutex_unlock(&_mutex);
+    if (!mine)
+        return;
+    id target = [[_invocation target] retain];
+    @try {
+        [_invocation invoke];
+    } @finally {
+        [target release];
+        [self setState: kCallDone];
+    }
+}
+
+- (void) dealloc {
+    [_invocation release];
+    pthread_cond_destroy(&_changed);
+    pthread_mutex_destroy(&_mutex);
+    [super dealloc];
+}
+
+@end
+
+// The role of a window and the events of it belong to the main thread, and so does the state kept here, which the run loop
+// changes too (a deferred unmap, the display pass, events). What another thread orders, closes or changes of the window is
+// therefore done by the main thread, in the order that thread makes its calls, before the call returns. The method may take
+// one argument at most. Returns NO when the caller has to do it itself: it is the main thread, or the main thread did not
+// take the call up.
+static BOOL performOnMainThread(id target, SEL selector, void *argument) {
+    if (pthread_main_np() ||
+        (__atomic_load_n(&mainThreadAway, __ATOMIC_RELAXED) && __atomic_load_n(&callsQueued, __ATOMIC_RELAXED) > 0))
+        return NO;
+
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    WaylandMainThreadCall *call = [WaylandMainThreadCall new];
+    pthread_mutex_init(&call->_mutex, NULL);
+    pthread_cond_init(&call->_changed, NULL);
+    // Neither the target nor the argument is retained, see above.
+    call->_invocation = [[NSInvocation invocationWithMethodSignature: [target methodSignatureForSelector: selector]] retain];
+    [call->_invocation setTarget: target];
+    [call->_invocation setSelector: selector];
+    if (argument != NULL)
+        [call->_invocation setArgument: argument atIndex: 2];
+    __sync_fetch_and_add(&callsQueued, 1);
+    [call performSelectorOnMainThread: @selector(perform)
+                           withObject: nil
+                        waitUntilDone: NO
+                                modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+
+    pthread_mutex_lock(&call->_mutex);
+    if (!__atomic_load_n(&mainThreadAway, __ATOMIC_RELAXED))
+        waitWhileCallIs(call, kCallWaiting, kMainThreadPickupLimit);
+    BOOL byMain = call->_state != kCallWaiting;
+    if (byMain)
+        waitWhileCallIs(call, kCallTakenByMain, kMainThreadWorkLimit);
+    else {
+        call->_state = kCallTakenByCaller;
+        __atomic_store_n(&mainThreadAway, 1, __ATOMIC_RELAXED);
+    }
+    pthread_mutex_unlock(&call->_mutex);
+    [call release];
+    [pool drain];
+    return byMain;
+}
 
 @implementation WaylandWindow
 
@@ -173,6 +288,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) invalidate {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     // Like X11Window, this can run several times.
     if (_invalidated) return;
     _invalidated = YES;
@@ -805,6 +922,8 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 }
 
 - (void) ensureMapped {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     if (!_mapped && !_invalidated && ![self isMenuBar] && [self wantsLayerSurface])
         [_display orderLayerWindow: self above: YES other: nil];
     else
@@ -1103,6 +1222,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) unmap {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     [self unmapUnsynced];
     [self syncHeldBack];
 }
@@ -1173,6 +1294,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) showWindowWithoutActivation {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     if (!_shouldBeMapped)
         _keyboardOffered = clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
     [self ensureMapped];
@@ -1191,6 +1314,8 @@ static BOOL isRecent(uint64_t since) {
 // anew, so the unmap waits for the end of the pass and is dropped if the window is ordered in by then.
 // Windows that are not application toplevels (pop-ups, the menu bar, windows never shown) unmap at once.
 - (void) hideWindow {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     if (!_mapped || (_toplevel == NULL && (_layerSurface == NULL || [self isMenuBar])) || _popup != NULL) {
         [self unmap];
         return;
@@ -1248,6 +1373,8 @@ static BOOL isRecent(uint64_t since) {
 // the application is kept in the order the process knows of its windows (-[NSApplication orderedWindows] and
 // +[NSWindow windowNumbersWithOptions:] list that order), as on the other backends.
 - (void) placeAboveWindow: (NSInteger) otherNumber {
+    if (performOnMainThread(self, _cmd, &otherNumber))
+        return;
     WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
     [self mapOrderedAbove: YES other: other];
     if ([other isKindOfClass: [WaylandWindow class]] && other != self)
@@ -1255,6 +1382,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) placeBelowWindow: (NSInteger) otherNumber {
+    if (performOnMainThread(self, _cmd, &otherNumber))
+        return;
     WaylandWindow *other = otherNumber != 0 ? (WaylandWindow *) [WaylandWindow windowWithWindowNumber: otherNumber] : nil;
     [self mapOrderedAbove: NO other: other];
     if ([other isKindOfClass: [WaylandWindow class]] && other != self)
@@ -1272,6 +1401,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) makeKey {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     // -[NSWindow becomeKeyWindow] asks for this while it answers an activation.
     if (_reportingActivation)
         return;
@@ -1324,10 +1455,14 @@ static BOOL isRecent(uint64_t since) {
 // The window system window asks the compositor to minimize the window, and keeps the state xdg-shell does not tell, and
 // asks for the activation that shows the window again (see -[CGSWindow miniaturizeToplevel]).
 - (void) miniaturize {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     [_cgsWindow miniaturizeToplevel];
 }
 
 - (void) deminiaturize {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     [_cgsWindow deminiaturizeToplevel];
     [self ensureMapped];
 }
@@ -1396,6 +1531,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) setTitlebarKind: (int) kind {
+    if (performOnMainThread(self, _cmd, &kind))
+        return;
     _titlebarKind = kind;
     [self updateDecorationsForStyleMask: _styleMask];
 }
@@ -1403,6 +1540,8 @@ static BOOL isRecent(uint64_t since) {
 // Called when the style mask or the title bar kind of a window change, and when it is shown. On a mapped window
 // the mode is updated and the client-side frame switched on or off right away, keeping the content size.
 - (void) updateDecorationsForStyleMask: (NSUInteger) mask {
+    if (performOnMainThread(self, _cmd, &mask))
+        return;
     BOOL maskChanged = _styleMask != mask;
     _styleMask = mask;
     if (maskChanged && _clientDecorated) {
@@ -1430,6 +1569,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) setStyleMask: (NSUInteger) mask {
+    if (performOnMainThread(self, _cmd, &mask))
+        return;
     [self updateDecorationsForStyleMask: mask];
     [self updateSizeLimits];
     [self updateFullscreen];
@@ -1506,6 +1647,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) setLevel: (int) value {
+    if (performOnMainThread(self, _cmd, &value))
+        return;
     if (value != _level) {
         _level = value;
         [self updateLayerRole];
@@ -1686,6 +1829,8 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) setTitle: (NSString *) title {
+    if (performOnMainThread(self, _cmd, &title))
+        return;
     BOOL changed = (_title != title) && ![_title isEqualToString: title];
     [_title release];
     _title = [title copy];
@@ -1739,6 +1884,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 
 // The NSWindow's minSize, maxSize, contentMinSize or contentMaxSize changed.
 - (void) sizeLimitsChanged {
+    if (performOnMainThread(self, _cmd, NULL))
+        return;
     if (_toplevel == NULL)
         return;
     [self updateSizeLimits];
@@ -1746,6 +1893,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setOpaque: (BOOL) value {
+    if (performOnMainThread(self, _cmd, &value))
+        return;
     if (_isOpaque != value && _context != nil)
         _pendingDamageFull = YES;
     _isOpaque = value;
@@ -1758,6 +1907,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setAlphaValue: (CGFloat) value {
+    if (performOnMainThread(self, _cmd, &value))
+        return;
     BOOL transparent = value <= 0;
     if (transparent != _fullyTransparent) {
         // Without alpha-modifier a fully transparent window is simply not shown (see
@@ -1788,6 +1939,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setHasShadow: (BOOL) value {
+    if (performOnMainThread(self, _cmd, &value))
+        return;
     if (_hasShadow != value && _context != nil)
         _pendingDamageFull = YES;
     _hasShadow = value;
@@ -1813,6 +1966,8 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
 }
 
 - (void) setFrame: (O2Rect) frame {
+    if (performOnMainThread(self, _cmd, &frame))
+        return;
     frame.size.width = MAX(frame.size.width, 1.0);
     frame.size.height = MAX(frame.size.height, 1.0);
 
