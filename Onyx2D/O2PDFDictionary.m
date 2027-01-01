@@ -118,7 +118,7 @@ O2PDFCreateIntegerMapTable(NSMapTableValueCallBacks valueCallBacks) {
 #define O2PDF_NAME_LIMIT 1023
 
 static BOOL O2PDFNameIsTooLong(const char *name) {
-    return strnlen(name, O2PDF_NAME_LIMIT + 1) > O2PDF_NAME_LIMIT;
+    return name != NULL && strnlen(name, O2PDF_NAME_LIMIT + 1) > O2PDF_NAME_LIMIT;
 }
 
 NSUInteger O2PDFHashCString(NSMapTable *table, const void *data) {
