@@ -75,14 +75,21 @@ int main(int argc, char **argv) {
         expect([first count] > 0, "some names");
         expectSorted("each name once, in the order of its characters");
         NSUInteger unusable = 0, mismatched = 0;
-        for (NSString *name in first) {
+        for (NSUInteger i = 0; i < [first count]; i++) {
+            NSString *name = [first objectAtIndex: i];
             if (![name isKindOfClass: [NSString class]] || [name length] == 0 || [name hasPrefix: @"."]) {
                 unusable++;
                 continue;
             }
             CTFontRef font = CTFontCreateWithName((CFStringRef) name, 12, NULL);
+            if (font == NULL) {
+                printf("FAIL: no font for the name at index %lu\n", (unsigned long) i);
+                failures++;
+                continue;
+            }
             NSString *got = [(NSString *) CTFontCopyPostScriptName(font) autorelease];
-            mismatched += ![got isEqualToString: name];
+            // of two names that differ only in case, either font may answer
+            mismatched += got == nil || [got caseInsensitiveCompare: name] != NSOrderedSame;
             CFRelease(font);
         }
         expect(unusable == 0, "no empty name and none starting with a period");

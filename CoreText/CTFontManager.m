@@ -80,8 +80,14 @@ CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
     return (CFArrayRef) [sorted copy];
 }
 
+static NSInteger compareCharacters(id a, id b, void *context)
+{
+    return [a compare: b options: NSLiteralSearch];
+}
+
 // As on macOS 26.7.3: each name once, in the order of its characters (capitals before small letters), without the names
-// that start with a period. Fonts registered from data (CTFontManagerRegisterGraphicsFont) are not listed.
+// that start with a period. Measured there with its own names and three of ours, all ASCII. Fonts registered from data
+// (CTFontManagerRegisterGraphicsFont) are not listed.
 CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void)
 {
     NSMutableSet *names = installedFaceValues(@"postScriptName");
@@ -89,7 +95,7 @@ CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void)
         if ([name hasPrefix: @"."])
             [names removeObject: name];
     }
-    return (CFArrayRef) [[[names allObjects] sortedArrayUsingSelector: @selector(compare:)] copy];
+    return (CFArrayRef) [[[names allObjects] sortedArrayUsingFunction: compareCharacters context: NULL] copy];
 }
 
 // One file URL per installed face, the face named by a "#postscript-name=" fragment (the form macOS 10.14.4 returns,
