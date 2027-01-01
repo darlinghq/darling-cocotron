@@ -29,6 +29,36 @@ enum { _NSFontChangeFamily = 1, _NSFontChangeFace, _NSFontChangeSize, _NSFontCha
 
 static const CGFloat _NSInspectorBarHeight = 30;
 
+// Left, centred, right and justified, in the order of the segments.
+static const NSTextAlignment _NSBarAlignments[] = {NSLeftTextAlignment, NSCenterTextAlignment, NSRightTextAlignment,
+                                                   NSJustifiedTextAlignment};
+
+// Whether two colours look the same; the colour panel can hand a colour back in another colour space.
+static BOOL _NSBarSameColor(NSColor *first, NSColor *second) {
+    NSColor *a = [first colorUsingColorSpaceName: NSDeviceRGBColorSpace];
+    NSColor *b = [second colorUsingColorSpaceName: NSDeviceRGBColorSpace];
+
+    if (a == nil || b == nil)
+        return [first isEqual: second];
+    return fabs([a redComponent] - [b redComponent]) < 0.002 && fabs([a greenComponent] - [b greenComponent]) < 0.002 &&
+           fabs([a blueComponent] - [b blueComponent]) < 0.002 && fabs([a alphaComponent] - [b alphaComponent]) < 0.002;
+}
+
+// Four lines of text, ragged the way the alignment leaves them.
+static NSImage *_NSBarAlignmentImage(int index) {
+    NSImage *image = [[[NSImage alloc] initWithSize: NSMakeSize(14, 12)] autorelease];
+
+    [image lockFocus];
+    [[NSColor blackColor] setFill];
+    for (int line = 0; line < 4; line++) {
+        CGFloat width = (line % 2 != 0 && index != 3) ? 8 : 14;
+        CGFloat x = index == 1 ? (14 - width) / 2 : (index == 2 ? 14 - width : 0);
+        NSRectFill(NSMakeRect(x, 10 - 3 * line, width, 1));
+    }
+    [image unlockFocus];
+    return image;
+}
+
 @implementation _NSTextInspectorBarView
 
 + (CGFloat) barHeight {
@@ -60,6 +90,16 @@ static const CGFloat _NSInspectorBarHeight = 30;
     return button;
 }
 
+- (NSColorWell *) _colorWellAt: (CGFloat) x toolTip: (NSString *) toolTip action: (SEL) action {
+    NSColorWell *well = [[NSColorWell alloc] initWithFrame: NSMakeRect(x, 4, 22, 22)];
+    [well setToolTip: toolTip];
+    [well setTarget: self];
+    [well setAction: action];
+    [self addSubview: well];
+    [well release];
+    return well;
+}
+
 - initWithFrame: (NSRect) frame {
     self = [super initWithFrame: frame];
     if (self == nil)
@@ -71,6 +111,21 @@ static const CGFloat _NSInspectorBarHeight = 30;
     _boldButton = [self _toggleAt: 244 title: @"B" toolTip: @"Bold" action: @selector(_toggleBold:)];
     _italicButton = [self _toggleAt: 266 title: @"I" toolTip: @"Italic" action: @selector(_toggleItalic:)];
     _underlineButton = [self _toggleAt: 288 title: @"U" toolTip: @"Underline" action: @selector(_toggleUnderline:)];
+
+    _textColorWell = [self _colorWellAt: 316 toolTip: @"Text colour" action: @selector(_textColorChosen:)];
+    _backgroundColorWell =
+            [self _colorWellAt: 340 toolTip: @"Highlight colour" action: @selector(_backgroundColorChosen:)];
+    _alignmentControl = [[[NSSegmentedControl alloc] initWithFrame: NSMakeRect(368, 4, 112, 22)] autorelease];
+    [_alignmentControl setSegmentCount: 4];
+    for (int i = 0; i < 4; i++) {
+        [_alignmentControl setImage: _NSBarAlignmentImage(i) forSegment: i];
+        [_alignmentControl setWidth: 26 forSegment: i];
+    }
+    [_alignmentControl setToolTip: @"Alignment"];
+    [_alignmentControl setTarget: self];
+    [_alignmentControl setAction: @selector(_alignmentChosen:)];
+    [_alignmentControl setRefusesFirstResponder: YES];
+    [self addSubview: _alignmentControl];
 
     [_familyPopUp setToolTip: @"Font"];
     [_facePopUp setToolTip: @"Typeface"];
@@ -87,6 +142,8 @@ static const CGFloat _NSInspectorBarHeight = 30;
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_faceFamily release];
     [_textViews release];
+    [_shownTextColor release];
+    [_shownHighlight release];
     [super dealloc];
 }
 
@@ -198,6 +255,17 @@ static const CGFloat _NSInspectorBarHeight = 30;
     [_facePopUp selectItemAtIndex: index];
 }
 
+// An active well hands its colour to the colour panel, whose action would then recolour the new selection.
+- (void) _showColor: (NSColor *) color in: (NSColorWell *) well shown: (NSColor **) shown {
+    [color retain];
+    [*shown release];
+    *shown = color;
+    if ([[well color] isEqual: color])
+        return;
+    [well deactivate];
+    [well setColor: color];
+}
+
 - (void) update {
     if (_client == nil)
         return;
@@ -213,6 +281,23 @@ static const CGFloat _NSInspectorBarHeight = 30;
     [_italicButton setState: (traits & NSItalicFontMask) != 0 ? NSOnState : NSOffState];
     [_underlineButton
             setState: [[attributes objectForKey: NSUnderlineStyleAttributeName] integerValue] != 0 ? NSOnState : NSOffState];
+
+    NSColor *textColor = [attributes objectForKey: NSForegroundColorAttributeName];
+    [self _showColor: textColor != nil ? textColor : [NSColor blackColor] in: _textColorWell shown: &_shownTextColor];
+    NSColor *highlight = [attributes objectForKey: NSBackgroundColorAttributeName];
+    // Without a highlight the well is opaque too: the colour panel would otherwise start with an opacity of zero. White
+    // is no highlight worth picking, so nothing is lost when it counts as no choice.
+    [self _showColor: highlight != nil ? highlight : [NSColor whiteColor]
+                  in: _backgroundColorWell
+               shown: &_shownHighlight];
+
+    NSParagraphStyle *style = [attributes objectForKey: NSParagraphStyleAttributeName];
+    NSTextAlignment alignment = style != nil ? [style alignment] : NSNaturalTextAlignment;
+    NSInteger segment = 0; // natural alignment shows as left
+    for (int i = 1; i < 4; i++)
+        if (alignment == _NSBarAlignments[i])
+            segment = i;
+    [_alignmentControl setSelectedSegment: segment];
 
     BOOL editable = [_client isEditable];
     for (id control in [self subviews])
@@ -276,6 +361,48 @@ static const CGFloat _NSInspectorBarHeight = 30;
 
 - (void) _toggleUnderline: (id) sender {
     [_client underline: self];
+    [self update];
+}
+
+// Opening a well sends its action with the colour it already shows.
+- (void) _textColorChosen: (id) sender {
+    if (_NSBarSameColor([sender color], _shownTextColor))
+        return;
+    [_client changeColor: sender];
+    [self update];
+}
+
+// -changeAttributes: asks its sender for the new attributes of every run.
+- (NSDictionary *) convertAttributes: (NSDictionary *) attributes {
+    NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary: attributes];
+    NSColor *color = [_backgroundColorWell color];
+
+    // A fully transparent colour takes the highlight away.
+    if ([[color colorUsingColorSpaceName: NSDeviceRGBColorSpace] alphaComponent] == 0)
+        [result removeObjectForKey: NSBackgroundColorAttributeName];
+    else
+        [result setObject: color forKey: NSBackgroundColorAttributeName];
+    return result;
+}
+
+- (void) _backgroundColorChosen: (id) sender {
+    if (_NSBarSameColor([sender color], _shownHighlight))
+        return;
+    [_client changeAttributes: self];
+    [self update];
+}
+
+- (void) _alignmentChosen: (id) sender {
+    NSInteger segment = [_alignmentControl selectedSegment];
+
+    if (segment == 0)
+        [_client alignLeft: self];
+    else if (segment == 1)
+        [_client alignCenter: self];
+    else if (segment == 2)
+        [_client alignRight: self];
+    else if (segment == 3)
+        [_client alignJustified: self];
     [self update];
 }
 

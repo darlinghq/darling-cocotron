@@ -51,6 +51,11 @@ static void choose(NSPopUpButton *popUp, NSString *title) {
     [popUp sendAction: [popUp action] to: [popUp target]];
 }
 
+static void segment(NSSegmentedControl *segments, NSInteger index) {
+    [segments setSelectedSegment: index];
+    [segments sendAction: [segments action] to: [segments target]];
+}
+
 static id attribute(NSTextView *view, NSString *name, NSUInteger index) {
     return [[view textStorage] attribute: name atIndex: index effectiveRange: NULL];
 }
@@ -58,6 +63,10 @@ static id attribute(NSTextView *view, NSString *name, NSUInteger index) {
 static BOOL isBold(NSTextView *view, NSUInteger index) {
     return ([[NSFontManager sharedFontManager] traitsOfFont: attribute(view, NSFontAttributeName, index)] &
             NSBoldFontMask) != 0;
+}
+
+static NSInteger alignmentAt(NSTextView *view, NSUInteger index) {
+    return [(NSParagraphStyle *) attribute(view, NSParagraphStyleAttributeName, index) alignment];
 }
 
 static NSTextView *textView(NSString *string) {
@@ -233,6 +242,44 @@ static void testLeavingWindow(void) {
     expect([bold state] == NSOnState, "and one when there is a window again");
 }
 
+// Opening a colour well is no choice of a colour.
+static void testColorWells(void) {
+    NSTextView *view = textView(@"abcdef");
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease];
+    [[view textStorage] addAttribute: NSForegroundColorAttributeName value: [NSColor blueColor]
+                               range: NSMakeRange(0, 2)];
+    [[view textStorage] addAttribute: NSBackgroundColorAttributeName value: [NSColor yellowColor]
+                               range: NSMakeRange(4, 2)];
+    [scrollView setDocumentView: view];
+    [view setUsesInspectorBar: YES];
+    [view setSelectedRange: NSMakeRange(0, 6)];
+    NSColorWell *text = control(barOf(scrollView), @"Text colour");
+    NSColorWell *highlight = control(barOf(scrollView), @"Highlight colour");
+    expect(![text needsPanelToBecomeKey] && ![highlight needsPanelToBecomeKey], "a click on a well keeps the focus");
+    expect([[highlight color] alphaComponent] == 1, "the highlight well is opaque without a highlight");
+
+    id before = attribute(view, NSForegroundColorAttributeName, 3);
+    [text activate: YES];
+    [text deactivate];
+    id after = attribute(view, NSForegroundColorAttributeName, 3);
+    expect(after == before || [after isEqual: before], "opening the text colour well changes nothing");
+    [highlight activate: YES];
+    [highlight deactivate];
+    expect(attribute(view, NSBackgroundColorAttributeName, 0) == nil &&
+                   attribute(view, NSBackgroundColorAttributeName, 4) != nil,
+           "opening the highlight well changes nothing");
+    [[NSColorPanel sharedColorPanel] orderOut: nil];
+
+    [highlight setColor: [NSColor redColor]];
+    [highlight sendAction: [highlight action] to: [highlight target]];
+    expect([attribute(view, NSBackgroundColorAttributeName, 0) isEqual: [NSColor redColor]],
+           "a picked highlight is applied");
+    [text setColor: [NSColor greenColor]];
+    [text sendAction: [text action] to: [text target]];
+    expect([attribute(view, NSForegroundColorAttributeName, 3) isEqual: [NSColor greenColor]],
+           "a picked text colour is applied");
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
@@ -282,6 +329,17 @@ int main(void) {
     choose(control(bar, @"Size"), @"24");
     expect([attribute(view, NSFontAttributeName, 0) pointSize] == 24, "Size changes the selection");
 
+    NSSegmentedControl *alignment = control(bar, @"Alignment");
+    [view setSelectedRange: NSMakeRange(7, 1)];
+    segment(alignment, 1);
+    expect(alignmentAt(view, 6) == NSCenterTextAlignment, "Alignment centres the selected paragraph");
+    expect(attribute(view, NSParagraphStyleAttributeName, 0) == nil || alignmentAt(view, 0) != NSCenterTextAlignment,
+           "and not the other one");
+    [view setSelectedRange: NSMakeRange(1, 1)];
+    expect([alignment selectedSegment] == 0, "Alignment follows the selection");
+    [view setSelectedRange: NSMakeRange(8, 1)];
+    expect([alignment selectedSegment] == 1, "Alignment follows it back");
+
     [view setEditable: NO];
     expect(![bold isEnabled], "the controls are off for a view that cannot be edited");
 
@@ -298,6 +356,7 @@ int main(void) {
     testHandOverOutsideWindow();
     testViewsLeaveWindow();
     testViewGoesFirst();
+    testColorWells();
 
     fprintf(stderr, "%d failures\n", failures);
     [pool drain];
