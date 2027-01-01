@@ -19,34 +19,54 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSPreviewRepresentingActivityItem.h>
 #import <AppKit/NSImage.h>
+#import <Foundation/NSItemProvider.h>
 #import <Foundation/NSString.h>
 
 @implementation NSPreviewRepresentingActivityItem
 
 @synthesize item = _item;
 @synthesize title = _title;
+@synthesize imageProvider = _imageProvider;
+@synthesize iconProvider = _iconProvider;
+
+// QUIRK: there always is a provider, one that provides nothing for a nil image. Documented as optional. Evidence:
+// black-box observation on macOS 26.7.3 and 27.3 (tier 2). Test: test_quirk_preview_item_providers in
+// tests/appkit-controls-properties.m
+static NSItemProvider *providerForImage(NSImage *image) {
+#if __OBJC2__
+    return [(image != nil ? [[NSItemProvider alloc] initWithObject: image] : [[NSItemProvider alloc] init]) autorelease];
+#else
+    return nil; // the class is for the 64-bit runtime only
+#endif
+}
 
 - (instancetype) initWithItem: (id) item
                         title: (NSString *) title
                         image: (NSImage *) image
                          icon: (NSImage *) icon
 {
-    self = [super init];
-    if (self == nil)
-        return nil;
+    return [self initWithItem: item title: title imageProvider: providerForImage(image) iconProvider: providerForImage(icon)];
+}
 
-    _item = [item retain];
-    _title = [title copy];
-    _image = [image retain];
-    _icon = [icon retain];
+- (instancetype) initWithItem: (id) item
+                        title: (NSString *) title
+                imageProvider: (NSItemProvider *) imageProvider
+                 iconProvider: (NSItemProvider *) iconProvider
+{
+    if ((self = [super init]) != nil) {
+        _item = [item retain];
+        _title = [title copy];
+        _imageProvider = [imageProvider retain];
+        _iconProvider = [iconProvider retain];
+    }
     return self;
 }
 
 - (void) dealloc {
+    [_imageProvider release];
+    [_iconProvider release];
     [_item release];
     [_title release];
-    [_image release];
-    [_icon release];
     [super dealloc];
 }
 

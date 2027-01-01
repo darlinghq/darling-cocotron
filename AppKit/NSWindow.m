@@ -64,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
+#import <AppKit/NSWindowTab.h>
 #import "DarlingLayout.h"
 #import "NSViewLayoutInternal.h"
 #import "NSAccessibilityServer.h"
@@ -635,6 +636,12 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 // What a window that has rounded corners of its own (a menu window) answers.
 @protocol NSWindowShapedCorners
 - (CGFloat) _shapedCornerRadius;
+@end
+
+static char windowTabKey;
+
+@interface NSWindowTab (NSWindowOwner)
+- (instancetype) _initWithWindow: (NSWindow *) window;
 @end
 
 @implementation NSWindow
@@ -2649,6 +2656,26 @@ static void observeThreads(void) {
     NS_EXTRA(NSWindow, self)->_canBecomeVisibleWithoutLogin = flag;
 }
 
+- (NSWindowTab *) tab {
+    NSWindowTab *tab = objc_getAssociatedObject(self, &windowTabKey);
+    if (tab == nil) {
+        tab = [[[NSWindowTab alloc] _initWithWindow: self] autorelease];
+        objc_setAssociatedObject(self, &windowTabKey, tab, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return tab;
+}
+
+- (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered {
+    // No window has a tab bar here, so the other one stays a window of its own. GUESS: it is put on the screen behind
+    // this one, which keeps being the selected one; without that it would never be seen.
+    if (window != nil && window != self && ordered != NSWindowOut && [self isVisible] && ![window isVisible])
+        [window orderWindow: NSWindowBelow relativeTo: [self windowNumber]];
+}
+
+- (void) mergeAllWindows: (id) sender {
+    // There is no tabbed presentation into which to merge other windows.
+}
+
 - (NSArray<NSWindow *> *) tabbedWindows {
     // Windows without a tab bar have no tab group. Cocotron does not yet
     // provide native window tabbing.
@@ -2683,11 +2710,6 @@ static void observeThreads(void) {
         return NO;
     return NS_EXTRA(NSWindow, self)->_tabbingIdentifier != nil ||
            mode == NSWindowTabbingModePreferred;
-}
-
-- (id) tab {
-    // A window without a tab group has no tab object.
-    return nil;
 }
 
 - (void) setBottomCornerRounded: (BOOL) rounded {
