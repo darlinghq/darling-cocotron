@@ -101,11 +101,11 @@ focus-modal-report	MacOSWindowEvents.m	(![_delegate isVisible] || [self blockedB
 focus-same	MacOSWindowEvents.m	_delegate == nil || _keyFocus == _focusReported)	_delegate == nil)
 focus-invalidated	MacOSWindowEvents.m	if (_invalidated || _delegate == nil || _keyFocus	if (_delegate == nil || _keyFocus
 focus-pending-kept	MacOSWindowEvents.m	    _focusReportPending = NO;\n    [self reportFocus];	    [self reportFocus];
-focus-swap	MacOSWindowEvents.m	    if (_keyFocus) {\n        [_display hostMadeKey: self];	    if (!_keyFocus) {\n        [_display hostMadeKey: self];
+focus-swap	MacOSWindowEvents.m	    if (_keyFocus) {\n        [_delegate platformWindowActivated	    if (!_keyFocus) {\n        [_delegate platformWindowActivated
 focus-last-state	MacOSWindowEvents.m	    _keyFocus = focused;	    _keyFocus = YES;
 focus-one-pass	MacOSWindowEvents.m	    if (_focusReportPending)\n        return;\n    _focusReportPending = YES;	    _focusReportPending = YES;
 focus-reported	MacOSWindowEvents.m	    _focusReported = _keyFocus;\n    if (_keyFocus) {	    if (_keyFocus) {
-focus-hostmadekey	MacOSWindowEvents.m	        [_display hostMadeKey: self];\n	<empty>
+focus-settled-report	MacOSWindowEvents.m	        [_display hostFocusSettled];\n    } else {	    } else {
 focus-keywin-invalid	MacOSWindowEvents.m	if (_invalidated || _delegate == nil || ![_delegate isVisible])\n        return nil;	if (_delegate == nil || ![_delegate isVisible])\n        return nil;
 focus-keywin-modal	MacOSWindowEvents.m	[self blockedByModalSession] ? [NSApp modalWindow] : _delegate;	_delegate;
 focus-keywin-sheet	MacOSWindowEvents.m	for (NSWindow *sheet = [target attachedSheet];	for (NSWindow *sheet = nil;
@@ -124,3 +124,7 @@ focus-note-clear-hidden	MacOSDisplay.m	key != _programKeyWindow || [_programKeyW
 focus-keys-location	MacOSDisplay.m	*location = [target mouseLocationOutsideOfEventStream];	*location = NSZeroPoint;
 focus-keys-number	MacOSDisplay.m	*windowNumber = [target windowNumber];	*windowNumber = [[NSApp keyWindow] windowNumber];
 focus-keys-match	MacOSDisplay.m	if ([window windowNumber] == number)	if ([window windowNumber] != number)
+focus-settled-arrival	MacOSWindowEvents.m	    if (focused)\n        [_display hostFocusSettled];\n	<empty>
+focus-apply-pending	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported)\n        [self reportFocus];	    if (_focusReportPending && _keyFocus && !_focusReported)\n        [self reportFocus];
+focus-target-program	MacOSDisplay.m	[(_programKeyWindow != nil ? _programKeyWindow : named) keyEventWindow]	[(_programKeyWindow != nil ? nil : named) keyEventWindow]
+focus-settled-key	MacOSDisplay.m	_hostKeyWindow = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;	_hostKeyWindow = nil;

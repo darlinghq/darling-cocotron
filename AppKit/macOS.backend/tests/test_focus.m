@@ -81,7 +81,10 @@ static FakeApp *NSApp;
 - (id) _platformWindow { return platform; }
 - (void) platformWindowActivated: (id) w displayIfNeeded: (BOOL) d {
     [calls addObject: [name stringByAppendingString: @"+"]];
-    NSApp->keyWindow = self;
+    // A window with a sheet leaves the key window alone: NSWindow.m asks the sheet to become key, which does nothing in this
+    // backend (its makeKey is empty).
+    if (sheet == nil)
+        NSApp->keyWindow = self;
 }
 - (void) platformWindowDeactivated: (id) w checkForAppDeactivation: (BOOL) c {
     // The window stays key, as the real -platformWindowDeactivated:checkForAppDeactivation: leaves it (NSWindow.m).
@@ -113,7 +116,7 @@ static FakeApp *NSApp;
     CFMutableArrayRef _windows;
     MacOSWindow *_hostKeyWindow, *_programKeyWindow;
 }
-- (void) hostMadeKey: (MacOSWindow *) window;
+- (void) hostFocusSettled;
 @end
 @implementation MacOSDisplay
 #include "keys.inc"
@@ -252,7 +255,7 @@ int main(void) {
     a = makeWindow(@"A", 11);
     b = makeWindow(@"B", 22);
     NSApp->keyWindow = b->_delegate;
-    CHECK(keyFor(11) == 22 && lastLoc.x == -1); // the display's own answer
+    CHECK(keyFor(11) == 22 && lastLoc.x == 22); // the program's window answers, with its own place
     CHECK(keyFor(22) == 22 && lastLoc.x == 22); // the named window is the one that has it: its own place
     // ... until a report of the host's focus makes a window key: then the named window wins.
     [a hostChangedFocus: YES];
@@ -349,6 +352,65 @@ int main(void) {
     [a hostChangedFocus: YES];
     CHECK(keyFor(11) == 66 && keyFor(66) == 66);
     sh->_delegate->visible = NO;
-    CHECK(keyFor(11) == 11); // a sheet that is not shown is no target: the key window (here A's activation made it A)
+    CHECK(keyFor(11) == 66); // a sheet that is not shown is no target: the key window, which is the sheet (A left it key)
+
+    // F1: B is key, the user clicks A, which has a sheet: the report leaves B key (the sheet is to become key, and cannot
+    // here), which is not the program's choice. The text goes to the sheet.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    sh = makeWindow(@"S", 66);
+    [b hostChangedFocus: YES];
+    runDeferred();
+    a->_delegate->sheet = sh->_delegate;
+    [a hostChangedFocus: YES];
+    runDeferred();
+    CHECK(NSApp->keyWindow == b->_delegate && a->_focusReported);
+    CHECK(keyFor(11) == 66);
+
+    // F2: the user clicks A while a modal session (C) blocks it; the session ends and AppKit makes B key. The host's focus is
+    // on A, and so are its keys: the gain that was left out is applied when the first key comes.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    panel = makeWindow(@"C", 33);
+    [b hostChangedFocus: YES];
+    runDeferred();
+    NSApp->modalWindow = panel->_delegate;
+    [b hostChangedFocus: NO];
+    [panel hostChangedFocus: YES];
+    runDeferred();
+    [panel hostChangedFocus: NO];
+    [a hostChangedFocus: YES];
+    runDeferred();
+    CHECK(!a->_focusReported);
+    NSApp->modalWindow = nil;
+    NSApp->keyWindow = b->_delegate; // AppKit passes the key to the frontmost window
+    CHECK(keyFor(11) == 11 && NSApp->keyWindow == a->_delegate);
+    CHECK(keyFor(11) == 11); // and again
+
+    // F3: the program made B key and a modal session starts: the keys go to the modal window at once, before the host's
+    // focus is there. They are not lost to B, which the session ignores.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    panel = makeWindow(@"C", 33);
+    NSApp->keyWindow = b->_delegate;
+    CHECK(keyFor(11) == 22);
+    NSApp->modalWindow = panel->_delegate;
+    CHECK(keyFor(11) == 33 && keyFor(22) == 33);
+
+    // F5: the program made A key; B gets FOCUS 1, a key and FOCUS 0 in one drain: the key is B's.
+    reset();
+    a = makeWindow(@"A", 11);
+    b = makeWindow(@"B", 22);
+    NSApp->keyWindow = a->_delegate;
+    [b hostChangedFocus: YES];
+    [b hostChangedFocus: NO];
+    CHECK(keyFor(22) == 22);
+    CHECK(keyFor(22) == 22 && NSApp->keyWindow == a->_delegate); // the window that is key does not change
+    // The program's choice made after the host's focus arrived is still the program's.
+    NSApp->keyWindow = b->_delegate;
+    CHECK(keyFor(11) == 22 && lastLoc.x == 22);
     return bad;
 }
