@@ -699,20 +699,6 @@ static NSString *popUpItemTitle(id value) {
     return popUpBindingArray([[binder destination] valueForKeyPath: [binder keyPath]]);
 }
 
-// -_reapplyBoundSelection takes the button's binder where the button and the cell both hold the key; after a change of
-// the content the cell holds, the cell's value is the one shown. Not documented. Evidence: black-box observation on
-// macOS 26 (x86_64, hosted run 53096173495): with the two bindings on two models, a content change showed the value of
-// the side whose content changed, and wrote and announced nothing.
-- (void) _reapplyCellSelection {
-    for (NSString *name in NS_EXTRA(NSPopUpButton, self)->_selectionBindings) {
-        if ([self _popUpBinderForBinding: name] == nil)
-            continue;
-        if ([self _binderForBinding: name] != nil)
-            [[_cell _binderForBinding: name] syncUp];
-        return;
-    }
-}
-
 // After the items are rebuilt the cell selects the first one without telling observers. The selection the
 // model holds is put back through the selection binding that was made first; the binder's own write to its
 // source does not write the value back to the model.
@@ -721,9 +707,17 @@ static NSString *popUpItemTitle(id value) {
 // at once (so the one bound last wins until then). Not documented. Evidence: black-box observation on macOS
 // 26.7.3 and 10.14.4 (tier 2), four disagreeing bindings made in two opposite orders and then a content change.
 // Test: appkit-popup-button-content-bindings (test_quirk_first_bound_selection_wins_on_content_change)
+// QUIRK: where the button and the cell both hold that binding, a change of the content the cell holds applies the
+// cell's, else the button's. Not documented. Evidence: black-box observation on macOS 26 (x86_64, hosted run
+// 53096173495): with the two bindings on two models, a content change showed the value of the side whose content
+// changed, and wrote and announced nothing.
+// Test: appkit-popup-cell-binding-no-echo
 - (void) _reapplyBoundSelection {
     for (NSString *name in NS_EXTRA(NSPopUpButton, self)->_selectionBindings) {
-        id binder = [self _popUpBinderForBinding: name];
+        id binder = NS_EXTRA(NSPopUpButton, self)->_applyingCellContent ? [_cell _binderForBinding: name] : nil;
+
+        if (binder == nil)
+            binder = [self _popUpBinderForBinding: name];
 
         if ([binder respondsToSelector: @selector(syncUp)]) {
             [binder performSelector: @selector(syncUp)];
@@ -853,6 +847,10 @@ static BOOL itemsStandForIndexes(NSPopUpButton *button) {
 
 - (id) _contentValues {
     return [self valueForKeyPath: @"itemArray.title"];
+}
+
+- (void) _setApplyingCellContent: (BOOL) flag {
+    NS_EXTRA(NSPopUpButton, self)->_applyingCellContent = flag;
 }
 
 - (void) _setContentValues: (id) values {
@@ -1182,18 +1180,27 @@ static NSArray *popUpCellBindings(void) {
 
 // What the binder sets on its source (a key with no getter: the cell does not answer -valueForKey: for them).
 - (void) _setContent: (id) content {
-    [[self _popUpButton] _setContent: content];
-    [[self _popUpButton] _reapplyCellSelection];
+    NSPopUpButton *button = [self _popUpButton];
+
+    [button _setApplyingCellContent: YES];
+    [button _setContent: content];
+    [button _setApplyingCellContent: NO];
 }
 
 - (void) _setContentValues: (id) values {
-    [[self _popUpButton] _setContentValues: values];
-    [[self _popUpButton] _reapplyCellSelection];
+    NSPopUpButton *button = [self _popUpButton];
+
+    [button _setApplyingCellContent: YES];
+    [button _setContentValues: values];
+    [button _setApplyingCellContent: NO];
 }
 
 - (void) _setContentObjects: (id) objects {
-    [[self _popUpButton] _setContentObjects: objects];
-    [[self _popUpButton] _reapplyCellSelection];
+    NSPopUpButton *button = [self _popUpButton];
+
+    [button _setApplyingCellContent: YES];
+    [button _setContentObjects: objects];
+    [button _setApplyingCellContent: NO];
 }
 
 // Key-value observing wraps a _setSelected...: setter of the button while anything observes that key of the button, a

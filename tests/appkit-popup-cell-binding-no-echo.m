@@ -121,18 +121,22 @@ static void testBinding(NSString *binding, id first, id second, id third) {
     CHECK([button indexOfSelectedItem] == 2);
     CHECK([model.chosen isEqual: first]);
     CHECK_WRITES(model, 0);
-    [button removeObserver: watcher forKeyPath: binding];
 
-    // a change of one side's content shows that side's value
+    // a change of one side's content shows that side's value; one of the cell's announces nothing
     model->writes = other->writes = 0;
+    watcher->announced = 0;
     other.things = more;
+    CHECK(watcher->announced == 0);
     CHECK([button numberOfItems] == 4 && [button indexOfSelectedItem] == 2);
     model.things = longer;
     CHECK([button indexOfSelectedItem] == 0);
+    watcher->announced = 0;
     other.things = more;
+    CHECK(watcher->announced == 0);
     CHECK([button indexOfSelectedItem] == 2);
     CHECK_WRITES(model, 0);
     CHECK_WRITES(other, 0);
+    [button removeObserver: watcher forKeyPath: binding];
 
     // also with the cell bound first
     button = makeButton();
@@ -141,12 +145,30 @@ static void testBinding(NSString *binding, id first, id second, id third) {
     bindTo([button cell], binding, other);
     bindTo(button, binding, model);
     CHECK([button indexOfSelectedItem] == 0);
+    watcher->announced = 0;
+    [button addObserver: watcher forKeyPath: binding options: 0 context: NULL];
     other.things = more;
+    CHECK(watcher->announced == 0);
     CHECK([button indexOfSelectedItem] == 1);
+    [button removeObserver: watcher forKeyPath: binding];
     model.things = longer;
     CHECK([button indexOfSelectedItem] == 0);
     CHECK_WRITES(model, 0);
     CHECK_WRITES(other, 0);
+
+    // Darling behaviour, not observed on macOS: no item has the tag of the cell's model, so a change of the cell's
+    // content leaves the first item, not the one of the button's model
+    if ([binding isEqualToString: NSSelectedTagBinding]) {
+        button = makeButton();
+        model = makeModel(second);
+        other = makeModel([NSNumber numberWithInteger: 7]);
+        bindTo(button, binding, model);
+        bindTo([button cell], binding, other);
+        other.things = more;
+        CHECK([button indexOfSelectedItem] == 0);
+        CHECK_WRITES(model, 0);
+        CHECK_WRITES(other, 0);
+    }
 }
 
 static NSNumber *num(NSInteger value) {
