@@ -130,7 +130,8 @@ extern CGColorRef CGStyleGetColor(CGStyleRef style);
 
 // Sets the style in the context's graphics state (NULL removes it). A shadow
 // style sets the state's shadow and a focus ring style draws focus rings
-// around filled and stroked paths; the blur and colour matrix styles are kept
+// around filled and stroked paths, or one around a whole transparency layer
+// begun while it is set; the blur and colour matrix styles are kept
 // but not applied, what is drawn is drawn without the effect.
 extern void CGContextSetStyle(CGContextRef context, CGStyleRef style);
 

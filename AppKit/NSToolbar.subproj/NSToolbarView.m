@@ -37,6 +37,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSWindow.h>
+#import "NSToolbarItemView.h"
+#import "../NSWindowFullSizeContent.h"
 
 NSString *const _NSToolbarItemDragType = @"NSToolbarItemDragType";
 NSString *const _NSToolbarItemIdentifierPboardType = @"NSToolbarItemIdentifierPboardType";
@@ -106,6 +108,23 @@ static NSSplitView *verticalSplitView(NSView *view) {
 - (NSView *) _enclosingView;
 - (void) drawInRect: (NSRect) rect;
 @end
+
+@interface NSWindow (NSToolbarViewPrivate)
+- (BOOL) _hasInvisibleTitlebarForStyleMask: (NSUInteger) styleMask;
+@end
+
+@interface NSToolbarView ()
+- (CGFloat) _leftMarginOverContent;
+@end
+
+static BOOL isEmptyItem(NSToolbarItem *item) {
+    NSToolbarItemIdentifier identifier = [item itemIdentifier];
+
+    return [identifier isEqualToString: NSToolbarFlexibleSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarSeparatorItemIdentifier] ||
+           [item isKindOfClass: [NSTrackingSeparatorToolbarItem class]];
+}
 
 @implementation NSToolbarView
 
@@ -360,7 +379,9 @@ static NSSplitView *verticalSplitView(NSView *view) {
     BOOL notSpace[count];
     BOOL visible[count];
     NSSize overflowSize = [self overflowImageSizeWithMargins];
-    CGFloat leftMargin = 5, rightMargin = 5;
+    BOOL overContent = [[self window] _hasFullSizeContentView];
+    CGFloat leftMargin = overContent ? [self _leftMarginOverContent] : 5, rightMargin = 5;
+    CGFloat itemViewHeight = 0;
     CGFloat consumedWidth = leftMargin + rightMargin,
             resultHeight = overflowSize.height;
     NSInteger totalNonSpace = 0, totalVisibleNonSpace = 0;
@@ -383,6 +404,8 @@ static NSSplitView *verticalSplitView(NSView *view) {
         frames[i].origin = NSZeroPoint;
         frames[i].size = size;
         resultHeight = MAX(resultHeight, size.height);
+        if ([item _contentView] != nil)
+            itemViewHeight = MAX(itemViewHeight, [item minSize].height);
 
         if ([identifier
                     isEqualToString: NSToolbarFlexibleSpaceItemIdentifier]) {
@@ -550,6 +573,8 @@ static NSSplitView *verticalSplitView(NSView *view) {
         [self _centerItemsWithFrames: frames isFlexible: isFlexible visible: visible
                            count: count width: desiredWidth leftMargin: leftMargin];
 
+    if (overContent)
+        resultHeight = [[self window] _toolbarHeightWithItemViewsOfHeight: itemViewHeight];
     if (setFrame) {
         NSRect frame = [self frame];
 
@@ -571,6 +596,8 @@ static NSSplitView *verticalSplitView(NSView *view) {
                 x += kToolbarItemSpacing;
             prevVisibleNonFlexible = !isFlexible[i];
             frames[i].origin.x = x;
+            if (overContent)
+                frames[i].size.height = MIN(frames[i].size.height, barHeight);
             // Items lower than the toolbar are centred vertically in it, like their views.
             frames[i].origin.y = floor((barHeight - frames[i].size.height) / 2);
             [item _setItemViewFrame: frames[i]];
@@ -593,7 +620,71 @@ static NSSplitView *verticalSplitView(NSView *view) {
     [self setNeedsDisplay: YES];
 }
 
+// The standard buttons are shown at the left end of a toolbar over the content when there is no other title bar.
+- (CGFloat) _leftMarginOverContent {
+    NSWindow *window = [self window];
+    CGFloat margin = 5;
+
+    if (![window _hasInvisibleTitlebarForStyleMask: [window styleMask]])
+        return margin;
+    for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
+        NSButton *button = [window standardWindowButton: kind];
+
+        if (button != nil && ![button isHidden] && [button superview] == [self superview])
+            margin = MAX(margin, NSMaxX([button frame]) + kToolbarItemSpacing);
+    }
+    return margin;
+}
+
+- (BOOL) _isOverflowPoint: (NSPoint) point {
+    return _overflow && NSPointInRect(point, [self overflowRect]);
+}
+
+// The empty parts of a toolbar over a full-size content view leave the mouse to the content in a window that wants it.
+- (NSView *) hitTest: (NSPoint) point {
+    NSView *hit = [super hitTest: point];
+
+    if (hit == nil || ![[self window] _hasFullSizeContentView] ||
+        ![[self window] _toolbarLeavesEmptyPartsToContent] || [_toolbar customizationPaletteIsRunning])
+        return hit;
+    if (hit == self)
+        return [self _isOverflowPoint: [self convertPoint: point fromView: [self superview]]] ? self : nil;
+    if ([hit isKindOfClass: [NSToolbarItemView class]] && isEmptyItem([(NSToolbarItemView *) hit toolbarItem]))
+        return nil;
+    return hit;
+}
+
+// As the frame view does: a press on the title bar of an inactive window drags it at once.
+- (BOOL) acceptsFirstMouse: (NSEvent *) event {
+    return [[self window] _hasFullSizeContentView] ? YES : [super acceptsFirstMouse: event];
+}
+
+// Content that is scrolled under the toolbar would mix with its items, so it gets a background then, and the separator
+// that titlebarSeparatorStyle asks for. A transparent title bar never has them.
+- (void) _drawBackgroundOverContent {
+    NSWindow *window = [self window];
+
+    if (![window _hasFullSizeContentView] || [window titlebarAppearsTransparent])
+        return;
+
+    BOOL scrolled = [window _hasScrolledContentUnderTitlebar];
+    NSTitlebarSeparatorStyle style = [window titlebarSeparatorStyle];
+    NSRect bounds = [self bounds];
+
+    if (scrolled) {
+        [[NSColor windowBackgroundColor] setFill];
+        NSRectFill(bounds);
+    }
+    if (style == NSTitlebarSeparatorStyleLine || style == NSTitlebarSeparatorStyleShadow ||
+        (style == NSTitlebarSeparatorStyleAutomatic && scrolled)) {
+        [[NSColor separatorColor] setFill];
+        NSRectFillUsingOperation(NSMakeRect(NSMinX(bounds), NSMinY(bounds), NSWidth(bounds), 1),
+                                 NSCompositingOperationSourceOver);
+    }
+}
+
 - (void) drawRect: (NSRect) rect {
+    [self _drawBackgroundOverContent];
     if (_overflow) {
         NSSize imageSize = [[self overflowImage] size];
         NSRect rect = [self overflowRect];
@@ -743,13 +834,12 @@ static NSSplitView *verticalSplitView(NSView *view) {
         return;
     }
 
-    if (!_overflow)
+    if (![self _isOverflowPoint: [self convertPoint: [event locationInWindow] fromView: nil]]) {
+        // The title bar of a window with a full-size content view is where its toolbar is.
+        if ([[self window] _hasFullSizeContentView] && [[self window] isMovable])
+            [[self window] performWindowDragWithEvent: event];
         return;
-
-    if (!NSPointInRect([self convertPoint: [event locationInWindow]
-                                 fromView: nil],
-                       [self overflowRect]))
-        return;
+    }
 
     NSArray *items = [_toolbar items];
     NSString *menuTitle = NSLocalizedStringFromTableInBundle(

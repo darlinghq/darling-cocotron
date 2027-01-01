@@ -150,16 +150,7 @@ static KTTriggerSet *createTriggerSet(CTFontRef font) {
     return set;
 }
 
-static const KTTriggerSet *triggerSet(CTFontRef font) {
-    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
-    static CFMutableDictionaryRef sets; // font name, glyph count and checksum -> KTTriggerSet *
-    const void **slot = KTFontShapingSlot(font);
-    if (slot == NULL)
-        return NULL;
-    const KTTriggerSet *set = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
-    if (set != NULL)
-        return set;
-
+CFStringRef KTFontCopyFaceKey(CTFontRef font) {
     CFStringRef name = CTFontCopyPostScriptName(font);
     CFDataRef head = CTFontCopyTable(font, kCTFontTableHead, kCTFontTableOptionNoOptions);
     uint32_t checksum = 0;
@@ -171,7 +162,20 @@ static const KTTriggerSet *triggerSet(CTFontRef font) {
         CFRelease(head);
     if (name != NULL)
         CFRelease(name);
+    return key;
+}
 
+static const KTTriggerSet *triggerSet(CTFontRef font) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static CFMutableDictionaryRef sets; // font name, glyph count and checksum -> KTTriggerSet *
+    const void **slot = KTFontShapingSlot(font);
+    if (slot == NULL)
+        return NULL;
+    const KTTriggerSet *set = __atomic_load_n(slot, __ATOMIC_ACQUIRE);
+    if (set != NULL)
+        return set;
+
+    CFStringRef key = KTFontCopyFaceKey(font);
     pthread_mutex_lock(&lock);
     if (sets == NULL)
         sets = CFDictionaryCreateMutable(NULL, 0, &kCFTypeDictionaryKeyCallBacks, NULL);
@@ -428,6 +432,37 @@ static hb_font_t *createCachedFont(CTFontRef font) {
     return shapingFont;
 }
 
+// Feature settings as text, in their order: equal settings give equal text. NULL for settings with other values than
+// numbers and strings.
+static CFStringRef copySettingsText(NSArray *settings) {
+    NSMutableString *text = [[NSMutableString alloc] init];
+    for (NSDictionary *setting in settings) {
+        if (![setting isKindOfClass: [NSDictionary class]]) {
+            [text release];
+            return NULL;
+        }
+        NSArray *keys = [[setting allKeys] sortedArrayUsingSelector: @selector(compare:)];
+        for (NSString *key in keys) {
+            id value = [setting objectForKey: key];
+            if (![value isKindOfClass: [NSNumber class]] && ![value isKindOfClass: [NSString class]]) {
+                [text release];
+                return NULL;
+            }
+            [text appendFormat: @"%@=%@,", key, value];
+        }
+        [text appendString: @";"];
+    }
+    return (CFStringRef) text;
+}
+
+// Variation settings as text, by axis. (The description of a dictionary has its address in it.)
+static CFStringRef copyVariationText(NSDictionary *variation) {
+    NSMutableString *text = [[NSMutableString alloc] init];
+    for (NSNumber *axis in [[variation allKeys] sortedArrayUsingSelector: @selector(compare:)])
+        [text appendFormat: @"%u=%.6g,", [axis unsignedIntValue], [[variation objectForKey: axis] doubleValue]];
+    return (CFStringRef) text;
+}
+
 // The HarfBuzz font of a font object, made once; the object keeps a reference until it goes away.
 static hb_font_t *shapingFontOf(CTFontRef font) {
     hb_font_t **slot = (hb_font_t **) KTFontShaperSlot(font);
@@ -439,13 +474,17 @@ static hb_font_t *shapingFontOf(CTFontRef font) {
 
     NSArray *settings = (NSArray *) CTFontCopyFeatureSettings(font);
     CFStringRef key = NULL;
-    if (settings == nil) {
+    CFStringRef settingsText = copySettingsText(settings);
+    if (settingsText != NULL) {
         CFStringRef name = CTFontCopyPostScriptName(font);
         CFDictionaryRef variation = CTFontCopyVariation(font);
+        CFStringRef variationText = copyVariationText((NSDictionary *) variation);
         CGAffineTransform matrix = CTFontGetMatrix(font);
-        key = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@/%p/%g/%@/%g,%g,%g,%g"), name, triggerSet(font),
-                                       (double) CTFontGetSize(font), variation != NULL ? (id) variation : @"",
-                                       (double) matrix.a, (double) matrix.b, (double) matrix.c, (double) matrix.d);
+        key = CFStringCreateWithFormat(NULL, NULL, CFSTR("%@/%p/%g/%@/%g,%g,%g,%g/%@"), name, triggerSet(font),
+                                       (double) CTFontGetSize(font), variationText,
+                                       (double) matrix.a, (double) matrix.b, (double) matrix.c, (double) matrix.d, settingsText);
+        CFRelease(variationText);
+        CFRelease(settingsText);
         if (variation != NULL)
             CFRelease(variation);
         if (name != NULL)

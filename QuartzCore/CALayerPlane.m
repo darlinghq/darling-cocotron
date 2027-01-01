@@ -2,6 +2,7 @@
  * This file is part of Darling.
  *
  * Copyright (C) 2026 Lubos Dolezel
+ * Copyright (C) 2026 Marco Rolappe
  *
  * Darling is free software: you can redistribute it and/or modify
  * it under the terms of the GNU General Public License as published by
@@ -112,7 +113,7 @@ static BOOL subtreeDrawsInRect(CALayer *layer, CALayer *root, CGRect rect) {
 // The layer's own state allows it to stand for itself on a plane.
 static BOOL layerIsPlain(CALayer *layer) {
     return ![layer isHidden] && [layer opacity] >= 1 && CATransform3DIsIdentity([layer transform]) &&
-           ![layer isGeometryFlipped] && [layer zPosition] == 0 && !hasEffects(layer) &&
+           [layer zPosition] == 0 && !hasEffects(layer) &&
            [[layer animationKeys] count] == 0;
 }
 
@@ -120,7 +121,9 @@ BOOL CALayerCanPresentOnOwnPlane(CALayer *layer, CALayer *root) {
     if (layer == nil || root == nil)
         return NO;
 
-    if (!layerIsPlain(layer) || ![layer isOpaque] ||
+    // Flipping the layer's own geometry moves its sublayers, not its drawable, which stays upright.
+    // CALayerPlaneFrameInRoot does not follow a flip, so sublayers or a flipped parent keep it composited.
+    if (!layerIsPlain(layer) || ([layer isGeometryFlipped] && [[layer sublayers] count] > 0) || ![layer isOpaque] ||
         ([layer borderWidth] > 0 && colorIsVisible([layer borderColor])) || [layer shadowOpacity] > 0)
         return NO;
 
@@ -138,7 +141,7 @@ BOOL CALayerCanPresentOnOwnPlane(CALayer *layer, CALayer *root) {
         CALayer *parent = [current superlayer];
         if (parent == nil)
             return NO; // not in root's tree
-        if (!layerIsPlain(parent) || !CATransform3DIsIdentity([parent sublayerTransform]))
+        if (!layerIsPlain(parent) || [parent isGeometryFlipped] || !CATransform3DIsIdentity([parent sublayerTransform]))
             return NO;
 
         // Clipped by the parent's bounds: only a clip that leaves the whole

@@ -57,6 +57,10 @@ typedef bool (*KTShapedSpanHandler)(void *context, const KTShapedSpan *span);
 __attribute__((visibility("hidden")))
 bool KTShapingDefaultsApply(CTFontRef font, const CGGlyph *glyphs, CFIndex count);
 
+// Text that is the same for every font object made from one face of a font file, whatever its size.
+__attribute__((visibility("hidden")))
+CFStringRef KTFontCopyFaceKey(CTFontRef font);
+
 // Releases what KTFontShaperSlot() of a font object holds.
 __attribute__((visibility("hidden")))
 void KTShapingReleaseFont(void *shapingFont);

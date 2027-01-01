@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow-Private.h>
 #import <Foundation/NSSet.h>
+#import "../NSWindowFullSizeContent.h"
 
 NSSize _NSToolbarSizeRegular = {40, 40};
 NSSize _NSToolbarSizeSmall = {32, 32};
@@ -203,6 +204,8 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
 }
 
 - (NSToolbarDisplayMode) displayMode {
+    if ([_window _toolbarShowsIconsOnly])
+        return NSToolbarDisplayModeIconOnly;
     return _displayMode;
 }
 
@@ -355,6 +358,15 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     return result;
 }
 
+// The height of an expanded toolbar over a full-size content view depends on whether there are items and on their views.
+- (void) _itemsChanged {
+    if (NS_EXTRA(NSToolbar, self)->_updatingHeight || ![_window _hasFullSizeContentView])
+        return;
+    NS_EXTRA(NSToolbar, self)->_updatingHeight = YES; // the layout loads the default items
+    [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
+    NS_EXTRA(NSToolbar, self)->_updatingHeight = NO;
+}
+
 - (void) _insertItem: (NSToolbarItem *) item atIndex: (NSInteger) index {
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSToolbarWillAddItemNotification
@@ -364,6 +376,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     [self willChangeValueForKey: @"itemIdentifiers"];
     [_items insertObject: item atIndex: index];
     [_view _insertItem: item atIndex: index];
+    [self _itemsChanged];
     [self didChangeValueForKey: @"itemIdentifiers"];
 }
 
@@ -373,6 +386,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     [self willChangeValueForKey: @"itemIdentifiers"];
     [_items removeObjectAtIndex: index];
     [_view _removeItemAtIndex: index];
+    [self _itemsChanged];
     [self didChangeValueForKey: @"itemIdentifiers"];
 
     [self _postDidRemoveItem: item atIndex: index];
@@ -535,7 +549,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
         return;
 
     _sizeMode = [toolbar sizeMode];
-    _displayMode = [toolbar displayMode];
+    _displayMode = toolbar->_displayMode;
 
     [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
 }
@@ -552,6 +566,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
         return;
     laidOut = YES;
     [_view layoutViews];
+    [self _itemsChanged];
     laidOut = NO;
 }
 

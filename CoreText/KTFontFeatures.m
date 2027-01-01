@@ -8,7 +8,9 @@
 // 'mort') table. The layouts of the tables are those of the TrueType Reference Manual. A font with OpenType tables
 // only has the features of the registry that its layout features stand for. The substitution itself is HarfBuzz's.
 #import "KTFontFeatures.h"
+#import "KTShaper.h"
 #include <hb-ot.h>
+#include <pthread.h>
 #include <string.h>
 
 CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages,
@@ -207,7 +209,7 @@ static hb_face_t *createFace(CTFontRef font) {
 }
 
 // The layout features of the font, with the name code a stylistic set has for itself (0 if none).
-static NSDictionary *layoutTags(CTFontRef font) {
+static NSDictionary *readLayoutTags(CTFontRef font) {
     NSMutableDictionary *tags = [NSMutableDictionary dictionary];
     hb_face_t *face = createFace(font);
     static const hb_tag_t layoutTables[] = { HB_OT_TAG_GSUB, HB_OT_TAG_GPOS };
@@ -235,6 +237,26 @@ static NSDictionary *layoutTags(CTFontRef font) {
     }
     hb_face_destroy(face);
     return tags;
+}
+
+// The same, read once for each face: fonts with feature settings are often made anew for every string.
+static NSDictionary *layoutTags(CTFontRef font) {
+    static pthread_mutex_t lock = PTHREAD_MUTEX_INITIALIZER;
+    static NSMutableDictionary *known;
+    NSString *key = (NSString *) KTFontCopyFaceKey(font);
+    pthread_mutex_lock(&lock);
+    NSDictionary *tags = [[known objectForKey: key] retain];
+    pthread_mutex_unlock(&lock);
+    if (tags == nil) {
+        tags = [readLayoutTags(font) copy];
+        pthread_mutex_lock(&lock);
+        if (known == nil)
+            known = [[NSMutableDictionary alloc] init];
+        [known setObject: tags forKey: key];
+        pthread_mutex_unlock(&lock);
+    }
+    [key release];
+    return [tags autorelease];
 }
 
 static NSMutableDictionary *selectorEntry(uint16_t selector, NSString *name, NSNumber *nameID, BOOL isDefault) {

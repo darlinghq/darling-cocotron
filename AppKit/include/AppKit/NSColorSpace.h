@@ -32,7 +32,7 @@ typedef NS_ENUM(NSInteger, NSColorSpaceModel) {
     NSColorSpaceModelPatterned,
 };
 
-@interface NSColorSpace : NSObject {
+@interface NSColorSpace : NSObject <NSSecureCoding> {
     CGColorSpaceRef _cgColorSpace;
     NS_LEGACY_IVAR_PAD(_NSColorSpaceReserved, 28)
 }

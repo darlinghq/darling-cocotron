@@ -218,6 +218,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         BOOL _flippedOverride;
         // The layout generation at which -invalidateIntrinsicContentSize was last called.
         uint64_t _intrinsicInvalidatedAt;
+        uint64_t _layoutChangedAt, _layoutSubtreeChangedAt;
         // Set by -setFrameTransform:, which is applied to the layer, if the view has one, about the center of the view.
         CGAffineTransform _frameTransform;
         BOOL _hasFrameTransform;

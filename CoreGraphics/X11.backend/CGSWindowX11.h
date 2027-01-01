@@ -75,6 +75,8 @@ BOOL CGSX11DrawWindowFromBacking(Display* display, Window window);
 	Colormap _colormap;          // made with the window; freed with it
 	CGRect _toplevelRoot;        // the window's frame on the root window, in points (y down)
 	CGFloat _toplevelScale;      // device pixels per point the window is sized with
+	CGSize _toplevelAspect;      // the ratio a resize keeps, of the size less _toplevelAspectBase; zero for none
+	CGSize _toplevelAspectBase;
 	BOOL _toplevelShown;
 	BOOL _toplevelAbove; // _NET_WM_STATE_ABOVE was asked for because of the level
 	// The latest request that placed the window (see -_placeToplevel): its sequence number, how many requests of a

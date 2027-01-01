@@ -1576,6 +1576,15 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 
 // ICCCM 4.1.2.3 minimum and maximum sizes, in device pixels. A minimum of zero and a maximum of zero or too
 // large for a window are no limit, and a limit is hinted only when it applies in some dimension.
+-(CGError) setToplevelAspectRatio:(CGSize) ratio baseSize:(CGSize) base
+{
+	if (!_toplevel)
+		return kCGErrorIllegalArgument;
+	_toplevelAspect = ratio;
+	_toplevelAspectBase = base;
+	return kCGErrorSuccess;
+}
+
 -(CGError) setToplevelMinimumSize:(CGSize) minimum maximumSize:(CGSize) maximum
 {
 	if (!_toplevel)
@@ -1604,6 +1613,17 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 		// A maximum below the minimum would make the hints inconsistent.
 		hints->max_width = limitedWidth ? (int) fmax(deviceMaximum.width, hints->min_width) : (int) largest;
 		hints->max_height = limitedHeight ? (int) fmax(deviceMaximum.height, hints->min_height) : (int) largest;
+	}
+
+	// ICCCM 4.1.2.3: the aspect ratios are two fractions of integers, checked against the size less the base size.
+	if (_toplevelAspect.width > 0 && _toplevelAspect.height > 0)
+	{
+		int x = (int) fmin(fmax(round(_toplevelAspect.width / _toplevelAspect.height * 10000), 1), INT_MAX / 2);
+		hints->flags |= PAspect | PBaseSize;
+		hints->min_aspect.x = hints->max_aspect.x = x;
+		hints->min_aspect.y = hints->max_aspect.y = 10000;
+		hints->base_width = (int) toplevelDeviceOrigin(_toplevelAspectBase.width, scale);
+		hints->base_height = (int) toplevelDeviceOrigin(_toplevelAspectBase.height, scale);
 	}
 
 	// The program always gives a window an explicit frame, so every window the window manager manages
@@ -2254,6 +2274,11 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 -(BOOL) toplevelWindowSystemComposites
 {
 	return X11CompositorRunning(_display, DefaultScreen(_display));
+}
+
+-(BOOL) ignoresMouse
+{
+	return _toplevel ? _ignoresMouse : [super ignoresMouse];
 }
 
 -(CGError) setToplevelIgnoresMouseEvents:(BOOL) ignores

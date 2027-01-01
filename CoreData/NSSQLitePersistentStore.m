@@ -1,170 +1,114 @@
+#import "NSSQLitePersistentStore-Private.h"
+#import "NSSQLiteFetch.h"
+#import "NSOrderedRelationship.h"
 #import "NSManagedObjectContext-Private.h"
-#import "NSSQLitePersistentStore.h"
 #import "NSManagedObjectID-Private.h"
 #import "NSManagedObject-Private.h"
 #import "NSEntityDescription-Private.h"
 #import <CoreData/NSMergePolicy.h>
-#import <CoreData/CoreData.h>
 #import <CoreData/CoreDataErrors.h>
-#import <CoreFoundation/CFUUID.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
-#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
-static BOOL storeError(NSError **error, NSInteger code) {
+// The store's database has the tables macOS makes (NSSQLiteSchema.m), as applications use it with SQL of their own.
+// What Darling cannot reproduce is how macOS computes entity version hashes: a store Darling creates has Darling's
+// hashes, and macOS takes it for one of another model.
+
+// Marks the metadata of a store whose version hashes are Darling's, and so can be compared.
+static NSString *const darlingStoreKey = @"_DarlingStore";
+
+BOOL DarlingStoreError(NSError **error, NSInteger code) {
     if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:code userInfo:nil];
     return NO;
 }
 
-// A stored decimal: exponent, length, sign, compactness and the mantissa, least significant digit first, each digit
-// big-endian. Not the bytes of the NSDecimal, whose bit fields and byte order differ between the architectures.
-#define STORED_DECIMAL_SIZE (4 + 2 * NSDecimalMaxSize)
-
-static NSData *dataFromDecimal(NSDecimal decimal) {
-    unsigned char bytes[STORED_DECIMAL_SIZE] = {(unsigned char) decimal._exponent, decimal._length,
-        decimal._isNegative, decimal._isCompact};
-    for (unsigned i = 0; i < decimal._length && i < NSDecimalMaxSize; i++) {
-        bytes[4 + 2 * i] = decimal._mantissa[i] >> 8;
-        bytes[5 + 2 * i] = decimal._mantissa[i];
-    }
-    return [NSData dataWithBytes:bytes length:sizeof(bytes)];
-}
-
-static NSDecimalNumber *decimalFromBytes(const unsigned char *bytes, int length) {
-    if (length != STORED_DECIMAL_SIZE || bytes[1] > NSDecimalMaxSize) return nil;
-    NSDecimal decimal = {0};
-    decimal._exponent = (signed char) bytes[0];
-    decimal._length = bytes[1];
-    decimal._isNegative = bytes[2] != 0;
-    decimal._isCompact = bytes[3] != 0;
-    for (unsigned i = 0; i < decimal._length; i++) decimal._mantissa[i] = bytes[4 + 2 * i] << 8 | bytes[5 + 2 * i];
-    return [NSDecimalNumber decimalNumberWithDecimal:decimal];
-}
-
-static NSString *columnString(sqlite3_stmt *statement, int column) {
+NSString *DarlingColumnString(sqlite3_stmt *statement, int column) {
     const void *bytes = sqlite3_column_blob(statement, column);
     int length = sqlite3_column_bytes(statement, column);
     if (!bytes && length) return nil;
-    return [[[NSString alloc] initWithBytes:(bytes ?: "") length:length encoding:NSUTF8StringEncoding] autorelease];
+    return [[[NSString alloc] initWithBytes:(bytes ? bytes : "") length:length encoding:NSUTF8StringEncoding] autorelease];
 }
 
-static int bindString(sqlite3_stmt *statement, int column, NSString *string) {
+int DarlingBindString(sqlite3_stmt *statement, int column, NSString *string) {
     NSData *data = [string dataUsingEncoding:NSUTF8StringEncoding];
     if (!data || [data length] > INT_MAX) return SQLITE_MISMATCH;
     return sqlite3_bind_text(statement, column, [data length] ? [data bytes] : "", (int)[data length], SQLITE_TRANSIENT);
 }
 
-// Objects are numbered per entity (the number is what shows as p<N> in the object ID URI). The
-// database identifies a row by the entity name and the number, so equal numbers of different
-// entities do not collide.
-static NSString *rowKey(NSString *entityName, NSNumber *number) {
-    return [NSString stringWithFormat:@"%@/%@", entityName, number];
-}
-
-static NSString *rowKeyForObjectID(NSManagedObjectID *objectID) {
-    return rowKey([[objectID entity] name], [objectID referenceObject]);
-}
-
-// The number part of a row identifier of the given entity, or nil if it is not of that form.
-static NSNumber *numberFromRowKey(NSString *key, NSString *entityName) {
-    NSString *prefix = [entityName stringByAppendingString:@"/"];
-    if (![key hasPrefix:prefix] || [key length] == [prefix length] || [key length] - [prefix length] > 18) return nil;
-    long long value = 0;
-    for (NSUInteger index = [prefix length]; index < [key length]; index++) {
-        unichar c = [key characterAtIndex:index];
-        if (c < '0' || c > '9') return nil;
-        value = value * 10 + (c - '0');
-    }
-    return value > 0 ? [NSNumber numberWithLongLong:value] : nil;
-}
-
-// The entity version hashes a store was made for (a table added after the first stores were written: a store
-// without it has no hashes in its metadata).
-static NSDictionary *readVersionHashes(sqlite3 *database) {
-    sqlite3_stmt *statement = NULL;
-    if (sqlite3_prepare_v2(database, "SELECT entity,hash FROM darling_version_hashes", -1, &statement, NULL) != SQLITE_OK) {
-        sqlite3_finalize(statement);
-        return nil;
-    }
-    NSMutableDictionary *hashes = [NSMutableDictionary dictionary];
-    while (sqlite3_step(statement) == SQLITE_ROW) {
-        NSString *entity = columnString(statement, 0);
-        if (entity)
-            [hashes setObject:[NSData dataWithBytes:sqlite3_column_blob(statement, 1) length:sqlite3_column_bytes(statement, 1)] forKey:entity];
-    }
-    sqlite3_finalize(statement);
-    return hashes;
-}
-
-// Metadata keys of the application's own, kept as one property list (a table added later too).
-static NSDictionary *readUserMetadata(sqlite3 *database) {
+// Z_METADATA: the metadata as a property list, and the store's UUID.
+static NSDictionary *readMetadata(sqlite3 *database) {
     sqlite3_stmt *statement = NULL;
     NSDictionary *metadata = nil;
-    if (sqlite3_prepare_v2(database, "SELECT plist FROM darling_user_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW) {
-        NSData *data = [NSData dataWithBytes:sqlite3_column_blob(statement, 0) length:sqlite3_column_bytes(statement, 0)];
-        metadata = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
-        if (![metadata isKindOfClass:[NSDictionary class]]) metadata = nil;
+    if (sqlite3_prepare_v2(database, "SELECT Z_UUID,Z_PLIST FROM Z_METADATA", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW) {
+        NSString *uuid = DarlingColumnString(statement, 0);
+        NSData *data = [NSData dataWithBytes:sqlite3_column_blob(statement, 1) length:sqlite3_column_bytes(statement, 1)];
+        NSDictionary *plist = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+        if ([plist isKindOfClass:[NSDictionary class]] && [uuid length]) {
+            NSMutableDictionary *result = [NSMutableDictionary dictionaryWithDictionary:plist];
+            [result setObject:NSSQLiteStoreType forKey:NSStoreTypeKey];
+            [result setObject:uuid forKey:NSStoreUUIDKey];
+            metadata = result;
+        }
     }
     sqlite3_finalize(statement);
     return metadata;
 }
 
-static BOOL isStoreMetadataKey(NSString *key) {
-    return [key isEqual:NSStoreTypeKey] || [key isEqual:NSStoreUUIDKey] || [key isEqual:NSStoreModelVersionHashesKey];
-}
-
-// Keeps the keys the store doesn't manage itself; inside the caller's transaction.
-static BOOL writeUserMetadata(sqlite3 *database, NSDictionary *metadata) {
-    NSMutableDictionary *user = [NSMutableDictionary dictionary];
-    for (NSString *key in metadata)
-        if (!isStoreMetadataKey(key)) [user setObject:[metadata objectForKey:key] forKey:key];
-    NSData *data = [NSPropertyListSerialization dataWithPropertyList:user format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
-    if (!data || sqlite3_exec(database, "CREATE TABLE IF NOT EXISTS darling_user_metadata(plist BLOB NOT NULL); DELETE FROM darling_user_metadata", NULL, NULL, NULL) != SQLITE_OK)
-        return NO;
+// Writes what differs between the metadata as it was and as it is wanted, and keeps everything else the database has;
+// inside the caller's transaction.
+static BOOL writeMetadata(sqlite3 *database, NSDictionary *was, NSDictionary *wanted) {
+    NSDictionary *stored = readMetadata(database);
+    if (!stored) return NO;
+    NSMutableDictionary *plist = [NSMutableDictionary dictionaryWithDictionary:stored];
+    for (NSString *key in was)
+        if (![wanted objectForKey:key]) [plist removeObjectForKey:key];
+    for (NSString *key in wanted)
+        if (![[wanted objectForKey:key] isEqual:[was objectForKey:key]]) [plist setObject:[wanted objectForKey:key] forKey:key];
+    [plist setObject:NSSQLiteStoreType forKey:NSStoreTypeKey];
+    [plist removeObjectForKey:NSStoreUUIDKey];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:plist format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
     sqlite3_stmt *statement = NULL;
-    BOOL success = sqlite3_prepare_v2(database, "INSERT INTO darling_user_metadata VALUES(?)", -1, &statement, NULL) == SQLITE_OK &&
+    BOOL success = data && sqlite3_prepare_v2(database, "UPDATE Z_METADATA SET Z_PLIST=?", -1, &statement, NULL) == SQLITE_OK &&
         sqlite3_bind_blob(statement, 1, [data bytes], (int)[data length], SQLITE_TRANSIENT) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
     sqlite3_finalize(statement);
     return success;
 }
 
-static NSDictionary *storeMetadata(sqlite3 *database, NSString *uuid) {
+// The metadata a store of the earlier layout keeps.
+static NSDictionary *legacyMetadata(sqlite3 *database) {
     NSMutableDictionary *metadata = [NSMutableDictionary dictionary];
-    NSDictionary *user = readUserMetadata(database);
-    if (user) [metadata addEntriesFromDictionary:user];
-    [metadata setObject:NSSQLiteStoreType forKey:NSStoreTypeKey];
-    [metadata setObject:uuid forKey:NSStoreUUIDKey];
-    NSDictionary *hashes = readVersionHashes(database);
-    if (hashes)
+    sqlite3_stmt *statement = NULL;
+    if (sqlite3_prepare_v2(database, "SELECT plist FROM darling_user_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW) {
+        NSData *data = [NSData dataWithBytes:sqlite3_column_blob(statement, 0) length:sqlite3_column_bytes(statement, 0)];
+        NSDictionary *user = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+        if ([user isKindOfClass:[NSDictionary class]]) [metadata addEntriesFromDictionary:user];
+    }
+    sqlite3_finalize(statement);
+    statement = NULL;
+    NSMutableDictionary *hashes = [NSMutableDictionary dictionary];
+    if (sqlite3_prepare_v2(database, "SELECT entity,hash FROM darling_version_hashes", -1, &statement, NULL) == SQLITE_OK) {
+        while (sqlite3_step(statement) == SQLITE_ROW) {
+            NSString *entity = DarlingColumnString(statement, 0);
+            if (entity)
+                [hashes setObject:[NSData dataWithBytes:sqlite3_column_blob(statement, 1) length:sqlite3_column_bytes(statement, 1)] forKey:entity];
+        }
         [metadata setObject:hashes forKey:NSStoreModelVersionHashesKey];
+    }
+    sqlite3_finalize(statement);
+    statement = NULL;
+    if (sqlite3_prepare_v2(database, "SELECT uuid FROM darling_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW) {
+        NSString *uuid = DarlingColumnString(statement, 0);
+        if (uuid) [metadata setObject:uuid forKey:NSStoreUUIDKey];
+    }
+    sqlite3_finalize(statement);
+    [metadata setObject:NSSQLiteStoreType forKey:NSStoreTypeKey];
     return metadata;
-}
-
-// Transformable attributes are kept as the data their value transformer makes. As documented, without a transformer
-// name the keyed unarchiver is used; it and the other unarchive-from-data transformers turn data into values, so they
-// run in reverse to make the data, while any other transformer turns the value into data.
-static BOOL transformerRunsReversed(NSString *name) {
-    return name == nil || [name isEqual:NSKeyedUnarchiveFromDataTransformerName] ||
-        [name isEqual:NSSecureUnarchiveFromDataTransformerName] || [name isEqual:NSUnarchiveFromDataTransformerName];
-}
-
-static NSData *dataFromTransformed(NSAttributeDescription *attribute, id value) {
-    NSString *name = [attribute valueTransformerName];
-    NSValueTransformer *transformer = [NSValueTransformer valueTransformerForName:name ?: NSKeyedUnarchiveFromDataTransformerName];
-    id data = transformerRunsReversed(name) ? [transformer reverseTransformedValue:value] : [transformer transformedValue:value];
-    return [data isKindOfClass:[NSData class]] ? data : nil;
-}
-
-static id transformedFromData(NSAttributeDescription *attribute, NSData *data) {
-    NSString *name = [attribute valueTransformerName];
-    NSValueTransformer *transformer = [NSValueTransformer valueTransformerForName:name ?: NSKeyedUnarchiveFromDataTransformerName];
-    return transformerRunsReversed(name) ? [transformer transformedValue:data] : [transformer reverseTransformedValue:data];
 }
 
 static const char *immutableURI(const char *path) {
@@ -176,22 +120,43 @@ static const char *recoveryTemplate(void) {
     return [[NSTemporaryDirectory() stringByAppendingPathComponent:@"coredata-recover-XXXXXX"] fileSystemRepresentation];
 }
 
-// The format name in the file at name (a path, or a URI). SQLITE_ERROR: a database, but no store of ours.
-static int readStoreFormat(const char *name, int flags) {
+// Whether the file at name (a path, or a URI) is a store: the format when it is.
+// emptyFormat is a database with no tables (also a file of no bytes): macOS makes a new store of it.
+enum { macFormat = 1, legacyFormat, emptyFormat };
+
+// SQLITE_ERROR: a database, but no store.
+static int readStoreFormat(const char *name, int flags, int *format) {
     sqlite3 *database = NULL;
     sqlite3_stmt *statement = NULL;
     int status = sqlite3_open_v2(name, &database, flags | SQLITE_OPEN_FULLMUTEX, NULL);
     if (status == SQLITE_OK) {
         sqlite3_busy_timeout(database, 5000);
-        status = sqlite3_prepare_v2(database, "SELECT format FROM darling_metadata", -1, &statement, NULL);
-    }
-    if (status == SQLITE_OK) {
-        status = sqlite3_step(statement);
-        if (status == SQLITE_ROW) {
-            const char *format = (const char *)sqlite3_column_text(statement, 0);
-            status = format && strcmp(format, "DarlingCoreData") == 0 ? SQLITE_OK : SQLITE_ERROR;
-        } else if (status == SQLITE_DONE)
-            status = SQLITE_ERROR;
+        status = sqlite3_prepare_v2(database, "SELECT Z_UUID,Z_PLIST,Z_ENT,Z_NAME,Z_MAX FROM Z_METADATA,Z_PRIMARYKEY", -1, &statement, NULL);
+        if (status == SQLITE_OK)
+            *format = macFormat;
+        else if (status == SQLITE_ERROR) {
+            status = sqlite3_prepare_v2(database, "SELECT format FROM darling_metadata", -1, &statement, NULL);
+            if (status == SQLITE_OK) {
+                status = sqlite3_step(statement);
+                if (status == SQLITE_ROW) {
+                    const char *text = (const char *)sqlite3_column_text(statement, 0);
+                    status = text && strcmp(text, "DarlingCoreData") == 0 ? SQLITE_OK : SQLITE_ERROR;
+                    *format = legacyFormat;
+                } else if (status == SQLITE_DONE)
+                    status = SQLITE_ERROR;
+            } else if (status == SQLITE_ERROR) {
+                sqlite3_finalize(statement);
+                statement = NULL;
+                int any = sqlite3_prepare_v2(database, "SELECT 1 FROM sqlite_master LIMIT 1", -1, &statement, NULL);
+                if (any == SQLITE_OK)
+                    any = sqlite3_step(statement);
+                if (any == SQLITE_DONE) {
+                    status = SQLITE_OK;
+                    *format = emptyFormat;
+                } else if (any != SQLITE_ROW)
+                    status = any;
+            }
+        }
     }
     sqlite3_finalize(statement);
     sqlite3_close(database);
@@ -211,7 +176,7 @@ static BOOL copyFile(const char *from, const char *to) {
 }
 
 // The format after SQLite has rolled the journal back into a private copy; the original is only read.
-static int recoveredStoreFormat(const char *path, const char *journal) {
+static int recoveredStoreFormat(const char *path, const char *journal, int *format) {
     char directory[PATH_MAX], copy[PATH_MAX], copiedJournal[PATH_MAX];
     if (snprintf(directory, sizeof(directory), "%s", recoveryTemplate()) >= (int)sizeof(directory) || !mkdtemp(directory))
         return SQLITE_CANTOPEN;
@@ -219,16 +184,16 @@ static int recoveredStoreFormat(const char *path, const char *journal) {
     snprintf(copiedJournal, sizeof(copiedJournal), "%s/store-journal", directory);
     // the journal first: if another process recovers meanwhile, applying it to the recovered file changes nothing
     int status = copyFile(journal, copiedJournal) && copyFile(path, copy) && access(journal, F_OK) == 0
-        ? readStoreFormat(copy, SQLITE_OPEN_READWRITE) : SQLITE_CANTOPEN;
+        ? readStoreFormat(copy, SQLITE_OPEN_READWRITE, format) : SQLITE_CANTOPEN;
     unlink(copy);
     unlink(copiedJournal);
     rmdir(directory);
     return status;
 }
 
-// SQLITE_OK for a store of ours, the only file that may be opened read-write: another program's journal or log would be
+// SQLITE_OK for a store, the only file that may be opened read-write: another program's journal or log would be
 // applied to it on open or close. SQLITE_ERROR only when the file is surely not ours; apps delete a store for that.
-static int storeFormatStatus(const char *fileSystemPath) {
+static int storeFormatStatus(const char *fileSystemPath, int *format) {
     // SQLite names the journal and log after the file a link points to
     char resolved[PATH_MAX], journal[PATH_MAX], log[PATH_MAX];
     const char *path = realpath(fileSystemPath, resolved) ? resolved : fileSystemPath;
@@ -237,67 +202,68 @@ static int storeFormatStatus(const char *fileSystemPath) {
     BOOL journaled = access(journal, F_OK) == 0;
     // without either the file is the whole database, and reading it as immutable leaves no -wal or -shm behind
     if (!journaled && access(log, F_OK) != 0)
-        return readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI);
+        return readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, format);
     struct stat file;
     // a store another process is only now creating
     if (journaled && stat(path, &file) == 0 && file.st_size == 0)
         return SQLITE_BUSY;
-    int status = readStoreFormat(path, SQLITE_OPEN_READONLY);
+    int status = readStoreFormat(path, SQLITE_OPEN_READONLY, format);
     if (status == SQLITE_OK || status == SQLITE_ERROR)
         return status;
     // a hot journal or a lock stops an ordinary look; the file by itself may still name its owner
-    if (readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI) == SQLITE_OK)
+    if (readStoreFormat(immutableURI(path), SQLITE_OPEN_READONLY | SQLITE_OPEN_URI, format) == SQLITE_OK && *format != emptyFormat)
         return SQLITE_OK;
     // half written by an interrupted commit: only the recovered state tells
-    return journaled && status == SQLITE_READONLY ? recoveredStoreFormat(path, journal) : status;
+    return journaled && status == SQLITE_READONLY ? recoveredStoreFormat(path, journal, format) : status;
 }
-
-@interface NSPropertyDescription (DarlingOptionalDefault)
-- (BOOL) _optionalWasSet;
-@end
 
 @implementation NSSQLitePersistentStore
 
 + (NSDictionary *)metadataForPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
     sqlite3 *database = NULL;
-    sqlite3_stmt *statement = NULL;
     NSDictionary *metadata = nil;
-    NSString *uuid = nil;
-    if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation]) == SQLITE_OK &&
-        sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
-        sqlite3_prepare_v2(database, "SELECT format,version,uuid FROM darling_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW &&
-        [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1 && [columnString(statement, 2) length])
-        uuid = columnString(statement, 2);
-    sqlite3_finalize(statement);
-    if (uuid)
-        metadata = storeMetadata(database, uuid);
+    int format = 0;
+    if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation], &format) == SQLITE_OK &&
+        format != emptyFormat && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK) {
+        sqlite3_busy_timeout(database, 5000);
+        metadata = format == macFormat ? readMetadata(database) : legacyMetadata(database);
+    }
     sqlite3_close(database);
-    if (!metadata) storeError(error, NSPersistentStoreOpenError);
+    if (!metadata) DarlingStoreError(error, NSPersistentStoreOpenError);
     return metadata;
 }
 
 + (BOOL)setMetadata:(NSDictionary *)metadata forPersistentStoreWithURL:(NSURL *)url error:(NSError **)error {
     sqlite3 *database = NULL;
-    sqlite3_stmt *statement = NULL;
-    if ([url isFileURL] && storeFormatStatus([[url path] fileSystemRepresentation]) != SQLITE_OK)
-        return storeError(error, NSPersistentStoreOperationError);
-    BOOL success = [url isFileURL] && sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
+    int format = 0;
+    if (![url isFileURL] || storeFormatStatus([[url path] fileSystemRepresentation], &format) != SQLITE_OK || format == emptyFormat)
+        return DarlingStoreError(error, NSPersistentStoreOperationError);
+    BOOL success = sqlite3_open_v2([[url path] fileSystemRepresentation], &database, SQLITE_OPEN_READWRITE | SQLITE_OPEN_FULLMUTEX, NULL) == SQLITE_OK &&
         sqlite3_busy_timeout(database, 5000) == SQLITE_OK &&
-        sqlite3_exec(database, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK &&
-        sqlite3_prepare_v2(database, "SELECT format,version FROM darling_metadata", -1, &statement, NULL) == SQLITE_OK && sqlite3_step(statement) == SQLITE_ROW &&
-        [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1;
-    sqlite3_finalize(statement);
-    success = success && writeUserMetadata(database, metadata) && sqlite3_exec(database, "COMMIT", NULL, NULL, NULL) == SQLITE_OK;
+        sqlite3_exec(database, "BEGIN IMMEDIATE", NULL, NULL, NULL) == SQLITE_OK;
+    if (success && format == macFormat)
+        success = writeMetadata(database, readMetadata(database), metadata);
+    else if (success) {
+        NSMutableDictionary *user = [NSMutableDictionary dictionaryWithDictionary:metadata];
+        [user removeObjectsForKeys:[NSArray arrayWithObjects:NSStoreTypeKey, NSStoreUUIDKey, NSStoreModelVersionHashesKey, nil]];
+        NSData *data = [NSPropertyListSerialization dataWithPropertyList:user format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+        sqlite3_stmt *statement = NULL;
+        success = data && sqlite3_exec(database, "CREATE TABLE IF NOT EXISTS darling_user_metadata(plist BLOB NOT NULL); DELETE FROM darling_user_metadata", NULL, NULL, NULL) == SQLITE_OK &&
+            sqlite3_prepare_v2(database, "INSERT INTO darling_user_metadata VALUES(?)", -1, &statement, NULL) == SQLITE_OK &&
+            sqlite3_bind_blob(statement, 1, [data bytes], (int)[data length], SQLITE_TRANSIENT) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
+        sqlite3_finalize(statement);
+    }
+    success = success && sqlite3_exec(database, "COMMIT", NULL, NULL, NULL) == SQLITE_OK;
     if (!success && database) sqlite3_exec(database, "ROLLBACK", NULL, NULL, NULL);
     sqlite3_close(database);
-    return success ? YES : storeError(error, NSPersistentStoreOperationError);
+    return success ? YES : DarlingStoreError(error, NSPersistentStoreOperationError);
 }
 
 static BOOL openAndValidateSQLiteSource(const char *srcPath, sqlite3 **outDb, NSError **error) {
     sqlite3 *db = NULL;
     if (sqlite3_open_v2(srcPath, &db, SQLITE_OPEN_READONLY | SQLITE_OPEN_FULLMUTEX, NULL) != SQLITE_OK) {
         if (db) sqlite3_close(db);
-        return storeError(error, NSPersistentStoreOpenError);
+        return DarlingStoreError(error, NSPersistentStoreOpenError);
     }
     sqlite3_busy_timeout(db, 5000);
     sqlite3_stmt *stmt = NULL;
@@ -306,7 +272,7 @@ static BOOL openAndValidateSQLiteSource(const char *srcPath, sqlite3 **outDb, NS
     sqlite3_finalize(stmt);
     if (prepRc != SQLITE_OK || (stepRc != SQLITE_ROW && stepRc != SQLITE_DONE)) {
         sqlite3_close(db);
-        return storeError(error, NSPersistentStoreOpenError);
+        return DarlingStoreError(error, NSPersistentStoreOpenError);
     }
     *outDb = db;
     return YES;
@@ -372,26 +338,26 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
                                error:(NSError **)error {
     (void)sourceOptions;
     if ([[destinationOptions objectForKey:NSReadOnlyPersistentStoreOption] boolValue])
-        return storeError(error, NSPersistentStoreOperationError);
+        return DarlingStoreError(error, NSPersistentStoreOperationError);
 
     const char *srcPath = [[sourceURL path] fileSystemRepresentation];
     const char *rawDstPath = [[destinationURL path] fileSystemRepresentation];
-    if (!srcPath || !rawDstPath) return storeError(error, NSPersistentStoreOperationError);
+    if (!srcPath || !rawDstPath) return DarlingStoreError(error, NSPersistentStoreOperationError);
 
     struct stat srcSt;
     if (stat(srcPath, &srcSt) != 0 || !S_ISREG(srcSt.st_mode) || srcSt.st_size == 0)
-        return storeError(error, NSPersistentStoreOpenError);
+        return DarlingStoreError(error, NSPersistentStoreOpenError);
 
     char *resolvedDst = NULL;
     const char *dstPath = NULL;
     if (!resolveDestinationPath(rawDstPath, &resolvedDst, &dstPath))
-        return storeError(error, NSPersistentStoreOperationError);
+        return DarlingStoreError(error, NSPersistentStoreOperationError);
 
     struct stat dstSt;
     BOOL dstExists = (stat(dstPath, &dstSt) == 0);
     if (dstExists && !S_ISREG(dstSt.st_mode)) {
         free(resolvedDst);
-        return storeError(error, NSPersistentStoreOperationError);
+        return DarlingStoreError(error, NSPersistentStoreOperationError);
     }
 
     sqlite3 *srcDb = NULL;
@@ -412,7 +378,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     if (!tmpPath) {
         sqlite3_close(srcDb);
         free(resolvedDst);
-        return storeError(error, NSPersistentStoreOperationError);
+        return DarlingStoreError(error, NSPersistentStoreOperationError);
     }
     snprintf(tmpPath, tmpCap, "%s.rplXXXXXX", dstPath);
 
@@ -421,7 +387,7 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         free(tmpPath);
         sqlite3_close(srcDb);
         free(resolvedDst);
-        return storeError(error, NSPersistentStoreOperationError);
+        return DarlingStoreError(error, NSPersistentStoreOperationError);
     }
     close(tmpFd);
 
@@ -442,143 +408,22 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
         BOOL sidecarsOk = unlinkSQLiteSidecars(dstPath, NO);
         free(tmpPath);
         free(resolvedDst);
-        return sidecarsOk ? YES : storeError(error, NSPersistentStoreOperationError);
+        return sidecarsOk ? YES : DarlingStoreError(error, NSPersistentStoreOperationError);
     }
 
     unlinkSQLiteSidecars(tmpPath, YES);
     unlink(tmpPath);
     free(tmpPath);
     free(resolvedDst);
-    return storeError(error, NSPersistentStoreOperationError);
-}
-
-- (BOOL)_replaceDatabaseFromURL:(NSURL *)sourceURL
-                  sourceOptions:(NSDictionary *)sourceOptions
-                          error:(NSError **)error {
-    (void)sourceOptions;
-    const char *srcPath = [[sourceURL path] fileSystemRepresentation];
-    const char *dstPath = [[[self URL] path] fileSystemRepresentation];
-    if (!srcPath || !dstPath) return storeError(error, NSPersistentStoreOperationError);
-
-    @synchronized(self) {
-        if (_isReadOnly) return storeError(error, NSPersistentStoreOperationError);
-
-        struct stat srcSt;
-        if (stat(srcPath, &srcSt) != 0 || !S_ISREG(srcSt.st_mode) || srcSt.st_size == 0)
-            return storeError(error, NSPersistentStoreOpenError);
-
-        sqlite3 *srcDb = NULL;
-        if (!openAndValidateSQLiteSource(srcPath, &srcDb, error))
-            return NO;
-
-        struct stat dstSt;
-        if (stat(dstPath, &dstSt) == 0 && srcSt.st_dev == dstSt.st_dev && srcSt.st_ino == dstSt.st_ino) {
-            sqlite3_close(srcDb);
-            return YES;
-        }
-
-        sqlite3_stmt *metaStmt = NULL;
-        BOOL validMeta = (sqlite3_prepare_v2(srcDb, "SELECT format,version,uuid,model,revision FROM darling_metadata", -1, &metaStmt, NULL) == SQLITE_OK &&
-                          sqlite3_step(metaStmt) == SQLITE_ROW &&
-                          [columnString(metaStmt, 0) isEqual:@"DarlingCoreData"] &&
-                          sqlite3_column_int(metaStmt, 1) == 1);
-        NSString *uuid = validMeta ? [[columnString(metaStmt, 2) copy] autorelease] : nil;
-        const void *blob = validMeta ? sqlite3_column_blob(metaStmt, 3) : NULL;
-        int blobLen = validMeta ? sqlite3_column_bytes(metaStmt, 3) : 0;
-        NSData *desc = (validMeta && (blob || blobLen == 0)) ? [NSData dataWithBytes:(blob ?: "") length:blobLen] : nil;
-        long long rev = validMeta ? sqlite3_column_int64(metaStmt, 4) : 0;
-        validMeta = validMeta && [uuid length] && [desc isEqual:_modelDescription] && sqlite3_step(metaStmt) == SQLITE_DONE;
-        sqlite3_finalize(metaStmt);
-        if (!validMeta) {
-            sqlite3_close(srcDb);
-            return storeError(error, NSPersistentStoreIncompatibleSchemaError);
-        }
-
-        NSMutableDictionary *newCounters = [[NSMutableDictionary alloc] init];
-        sqlite3_stmt *counters = NULL;
-        int cStatus = sqlite3_prepare_v2(srcDb, "SELECT entity,last FROM darling_counters", -1, &counters, NULL);
-        if (cStatus == SQLITE_OK) {
-            while ((cStatus = sqlite3_step(counters)) == SQLITE_ROW) {
-                NSString *entityName = columnString(counters, 0);
-                if (entityName) [newCounters setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(counters, 1)] forKey:entityName];
-            }
-        }
-        sqlite3_finalize(counters);
-        if (cStatus != SQLITE_DONE) {
-            [newCounters release];
-            sqlite3_close(srcDb);
-            return storeError(error, NSPersistentStoreOpenError);
-        }
-
-        // Validate rows against srcDb with a fresh objectID table before overwriting _database.
-        sqlite3 *savedDb = _database;
-        NSMutableDictionary *savedOIDTable = _objectIDTable;
-        NSMutableDictionary *savedLastNumbers = _lastNumbers;
-        NSString *savedId = [[self identifier] copy];
-        NSDictionary *savedMeta = [[self metadata] copy];
-        NSMutableDictionary *newOIDTable = [[NSMutableDictionary alloc] init];
-        _database = srcDb;
-        _objectIDTable = newOIDTable;
-        _lastNumbers = newCounters;
-        [self setIdentifier:uuid];
-        NSDictionary *nodes = nil;
-        BOOL threw = YES;
-        @try {
-            nodes = [self _readNodes:error];
-            threw = NO;
-        } @finally {
-            _database = savedDb;
-            if (threw) {
-                sqlite3_close(srcDb);
-                _objectIDTable = savedOIDTable;
-                _lastNumbers = savedLastNumbers;
-                [self setIdentifier:savedId];
-                [self setMetadata:savedMeta];
-                [savedId release];
-                [savedMeta release];
-                [newOIDTable release];
-                [newCounters release];
-            }
-        }
-
-        BOOL ok = (nodes != nil) && performSQLiteBackup(srcDb, _database);
-        sqlite3_close(srcDb);
-        if (!ok) {
-            _objectIDTable = savedOIDTable;
-            _lastNumbers = savedLastNumbers;
-            [self setIdentifier:savedId];
-            [self setMetadata:savedMeta];
-            [savedId release];
-            [savedMeta release];
-            [newOIDTable release];
-            [newCounters release];
-            return (nodes == nil) ? NO : storeError(error, NSPersistentStoreOperationError);
-        }
-
-        _revision = rev;
-        [self setMetadata:storeMetadata(_database, uuid)];
-        [self _installNodes:nodes];
-        [savedOIDTable release];
-        [savedLastNumbers release];
-        [savedId release];
-        [savedMeta release];
-        return YES;
-    }
-}
-
-- (NSString *)type { return NSSQLiteStoreType; }
-
-- (void)dealloc {
-    sqlite3_close(_database);
-    [_modelDescription release];
-    [_oldModelDescription release];
-    [_selectedEntities release];
-    [_lastNumbers release];
-    [super dealloc];
+    return DarlingStoreError(error, NSPersistentStoreOperationError);
 }
 
 - (BOOL)_execute:(const char *)sql {
     return sqlite3_exec(_database, sql, NULL, NULL, NULL) == SQLITE_OK;
+}
+
+- (BOOL)_run:(NSString *)sql {
+    return [self _execute:[sql UTF8String]];
 }
 
 - (sqlite3_stmt *)_prepare:(const char *)sql {
@@ -590,256 +435,463 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     return statement;
 }
 
-- (BOOL)_describeModel:(NSError **)error {
+- (long long)_integer:(NSString *)sql otherwise:(long long)value {
+    sqlite3_stmt *statement = [self _prepare:[sql UTF8String]];
+    if (statement && sqlite3_step(statement) == SQLITE_ROW)
+        value = sqlite3_column_int64(statement, 0);
+    sqlite3_finalize(statement);
+    return value;
+}
+
+// The model's entities for this store; NO when it asks for something a store cannot hold.
+- (BOOL)_describeSchema:(NSError **)error {
     NSManagedObjectModel *model = [[self persistentStoreCoordinator] managedObjectModel];
     NSArray *entities = [model entitiesForConfiguration:[self configurationName]];
-    if (!entities || ![entities count]) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
-    _selectedEntities = [entities copy];
-    NSMutableArray *description = [NSMutableArray array], *oldDescription = [NSMutableArray array];
-    NSArray *names = [[[NSDictionary dictionaryWithObjects:entities forKeys:[entities valueForKey:@"name"]] allKeys] sortedArrayUsingSelector:@selector(compare:)];
-    struct stat metadata;
-    BOOL existing = [[self URL] isFileURL] && stat([[[self URL] path] fileSystemRepresentation], &metadata) == 0;
-    for (NSString *name in names) {
-        NSEntityDescription *entity = [[model entitiesByName] objectForKey:name];
-        NSMutableArray *properties = [NSMutableArray array], *oldProperties = [NSMutableArray array];
-        // Inherited properties are described with their own entity only, so a store written before sub-entities had
-        // copies of them still opens. A new store also checks them, as the configuration may lack the parent. An
-        // existing one is not refused for them: saving an object fails if it sets what the store cannot hold.
-        NSDictionary *own = [entity _ownPropertiesByName];
-        NSDictionary *checked = existing ? own : [entity propertiesByName];
-        for (NSString *key in [[checked allKeys] sortedArrayUsingSelector:@selector(compare:)]) {
-            NSPropertyDescription *property = [checked objectForKey:key];
-            NSMutableArray *item = [NSMutableArray arrayWithObjects:key, [NSNumber numberWithBool:[property isOptional]], [NSNumber numberWithBool:[property isTransient]], nil];
+    if (![entities count]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
+    // An existing store is not refused for what a sub-entity inherits (a configuration may lack the parent):
+    // saving an object fails if it sets what the store cannot hold.
+    struct stat file;
+    BOOL exists = [[self URL] isFileURL] && stat([[[self URL] path] fileSystemRepresentation], &file) == 0;
+    for (NSEntityDescription *entity in entities) {
+        NSDictionary *checked = exists ? [entity _ownPropertiesByName] : [entity propertiesByName];
+        for (NSPropertyDescription *property in [checked allValues]) {
             if ([property isKindOfClass:[NSAttributeDescription class]]) {
-                NSAttributeType type = [(NSAttributeDescription *)property attributeType];
-                switch (type) {
+                switch ([(NSAttributeDescription *)property attributeType]) {
                     case NSStringAttributeType: case NSInteger16AttributeType: case NSInteger32AttributeType: case NSInteger64AttributeType:
                     case NSBooleanAttributeType: case NSFloatAttributeType: case NSDoubleAttributeType: case NSDateAttributeType:
                     case NSBinaryDataAttributeType: case NSURIAttributeType: case NSTransformableAttributeType: case NSDecimalAttributeType:
                     case NSUUIDAttributeType: break;
-                    default: return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+                    default:
+                        if (![property isTransient]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
                 }
-                [item addObject:@"attribute"];
-                [item addObject:[NSNumber numberWithUnsignedInteger:type]];
-                id defaultValue = [(NSAttributeDescription *)property defaultValue];
-                if ([defaultValue isKindOfClass:[NSURL class]]) defaultValue = [defaultValue absoluteString];
-                if ([defaultValue isKindOfClass:[NSUUID class]]) defaultValue = [defaultValue UUIDString];
-                // A property list would hold a decimal as a double.
-                if (type == NSDecimalAttributeType && defaultValue) {
-                    NSDecimal decimal = [defaultValue decimalValue];
-                    defaultValue = NSDecimalString(&decimal, nil);
-                }
-                // The default of a transformable attribute need not be a property list: its transformer stands for it.
-                if (type == NSTransformableAttributeType) defaultValue = [(NSAttributeDescription *)property valueTransformerName];
-                [item addObject:defaultValue ?: [NSArray array]];
             } else if ([property isKindOfClass:[NSRelationshipDescription class]]) {
-                NSRelationshipDescription *relationship = (NSRelationshipDescription *)property;
-                NSRelationshipDescription *inverse = [relationship inverseRelationship];
-                // Each object keeps the edges of its own side, so relationships without an inverse and many-to-many
-                // ones are stored alike. Optionality, counts and delete rules are the context's to enforce.
-                if ([property isTransient] || ![entities containsObject:[relationship destinationEntity]])
-                    return storeError(error, NSPersistentStoreIncompatibleSchemaError);
-                [item addObjectsFromArray:[NSArray arrayWithObjects: @"relationship", [[relationship destinationEntity] name], [inverse name] ?: @"", [NSNumber numberWithUnsignedInteger:[relationship maxCount]], nil]];
-            } else return storeError(error, NSPersistentStoreIncompatibleSchemaError);
-            if (![own objectForKey:key]) continue;
-            [properties addObject:item];
-            if ([property isKindOfClass:[NSRelationshipDescription class]] && ![property _optionalWasSet]) {
-                NSMutableArray *oldItem = [NSMutableArray arrayWithArray:item];
-                [oldItem replaceObjectAtIndex:1 withObject:[NSNumber numberWithBool:NO]];
-                [oldProperties addObject:oldItem];
-            } else
-                [oldProperties addObject:item];
+                if ([property isTransient] || ![entities containsObject:[(NSRelationshipDescription *)property destinationEntity]])
+                    return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
+            }
         }
-        [description addObject:[NSArray arrayWithObjects: name, [entity managedObjectClassName], properties, nil]];
-        [oldDescription addObject:[NSArray arrayWithObjects: name, [entity managedObjectClassName], oldProperties, nil]];
     }
-    _modelDescription = [[NSPropertyListSerialization dataWithPropertyList:description format:NSPropertyListBinaryFormat_v1_0 options:0 error:error] retain];
-    _oldModelDescription = [[NSPropertyListSerialization dataWithPropertyList:oldDescription format:NSPropertyListBinaryFormat_v1_0 options:0 error:error] retain];
-    return _modelDescription != nil && _oldModelDescription != nil;
+    [_selectedEntities release];
+    _selectedEntities = [entities copy];
+    [_schema release];
+    _schema = [[DarlingSQLSchema alloc] initWithModel:model selected:_selectedEntities];
+    return YES;
 }
 
-- (NSDictionary *)_readNodes:(NSError **)error {
-    NSMutableDictionary *nodes = [NSMutableDictionary dictionary];
-    NSMutableDictionary *caches = [NSMutableDictionary dictionary];
+- (NSSet *)_names:(const char *)sql {
+    NSMutableSet *names = [NSMutableSet set];
+    sqlite3_stmt *statement = [self _prepare:sql];
+    while (statement && sqlite3_step(statement) == SQLITE_ROW) {
+        NSString *name = DarlingColumnString(statement, 0);
+        if (name) [names addObject:[name uppercaseString]];
+    }
+    sqlite3_finalize(statement);
+    return names;
+}
+
+// Whether the database's tables are those of the model: the entities with their numbers, the columns and join tables.
+// The statement that drops the keys of a relationship that is ordered no more, so that they do not come back should it
+// be ordered again; nothing for a column without keys.
+- (void)_dropKeys:(NSString *)column of:(NSString *)table into:(NSMutableArray *)statements {
+    NSString *name = DarlingSQLQuote(column), *from = DarlingSQLQuote(table);
+
+    if ([self _integer:[NSString stringWithFormat:@"SELECT EXISTS(SELECT 1 FROM %@ WHERE %@ IS NOT NULL)", from, name]
+             otherwise:0])
+        [statements addObject:[NSString stringWithFormat:@"UPDATE %@ SET %@=NULL", from, name]];
+}
+
+// The statements that add the columns the database lacks; nil when it is not this model's otherwise: the entities with
+// their numbers and the join tables have to be there, and no column too many but the keys of an order.
+- (NSArray *)_missingColumnsAndOrderColumns:(NSMutableArray *)orderColumns {
+    NSMutableSet *expected = [NSMutableSet set];
+    for (DarlingSQLEntity *entity in [_schema entities])
+        [expected addObject:[NSString stringWithFormat:@"%d %@", entity->number, [[entity->entity name] uppercaseString]]];
+    if (![[self _names:"SELECT Z_ENT || ' ' || Z_NAME FROM Z_PRIMARYKEY"] isEqual:expected]) return nil;
+    NSSet *tables = [self _names:"SELECT name FROM sqlite_master WHERE type='table'"];
+    NSMutableArray *missing = [NSMutableArray array];
+    for (DarlingSQLEntity *root in [_schema roots]) {
+        NSString *sql = [NSString stringWithFormat:@"SELECT name FROM pragma_table_info('%@')",
+            [root->table stringByReplacingOccurrencesOfString:@"'" withString:@"''"]];
+        NSMutableSet *columns = [NSMutableSet setWithSet:[self _names:[sql UTF8String]]];
+        for (NSString *name in [NSArray arrayWithObjects:@"Z_PK", @"Z_ENT", @"Z_OPT", nil]) {
+            if (![columns containsObject:name]) return nil;
+            [columns removeObject:name];
+        }
+        for (DarlingSQLColumn *column in root->columns) {
+            NSString *name = [column->name uppercaseString];
+            if ([columns containsObject:name])
+                [columns removeObject:name];
+            else
+                [missing addObject:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ %s",
+                    DarlingSQLQuote(root->table), DarlingSQLQuote(column->name), column->type]];
+        }
+        for (NSString *name in columns) {
+            if (![name hasPrefix:@"Z_FOK_"]) return nil;
+            [self _dropKeys:name of:root->table into:missing];
+        }
+    }
+    NSMutableDictionary *joins = [NSMutableDictionary dictionary]; // table to the order columns it should have
+    for (DarlingSQLRelation *relation in [_schema relations]) {
+        if (relation->kind != DarlingSQLJoin) continue;
+        if (![tables containsObject:[relation->table uppercaseString]]) return nil;
+        NSMutableSet *orders = [joins objectForKey:relation->table];
+        if (!orders)
+            [joins setObject:(orders = [NSMutableSet set]) forKey:relation->table];
+        if (relation->orderColumn)
+            [orders addObject:[relation->orderColumn uppercaseString]];
+    }
+    for (NSString *table in joins) {
+        NSString *sql = [NSString stringWithFormat:@"SELECT name FROM pragma_table_info('%@')",
+            [table stringByReplacingOccurrencesOfString:@"'" withString:@"''"]];
+        NSSet *columns = [self _names:[sql UTF8String]], *orders = [joins objectForKey:table];
+        for (NSString *name in orders)
+            if (![columns containsObject:name])
+                [orderColumns addObject:[NSString stringWithFormat:@"ALTER TABLE %@ ADD COLUMN %@ INTEGER",
+                    DarlingSQLQuote(table), DarlingSQLQuote(name)]];
+        for (NSString *name in columns)
+            if ([name hasPrefix:@"Z_FOK_"] && ![orders containsObject:name])
+                [self _dropKeys:name of:table into:missing];
+    }
+    return missing;
+}
+
+// Whether a database of macOS's layout is a store of this model. macOS's version hashes cannot be computed, so the
+// tables decide. Columns the model adds are added when the options ask for an inferred migration.
+- (BOOL)_isCompatible {
+    [_schema adoptJoinTables:[self _names:"SELECT name FROM sqlite_master WHERE type='table'"]];
+    // the keys' column of a join table holds nothing the store has to have yet, so it is added without being asked for
+    NSMutableArray *statements = [NSMutableArray array];
+    NSArray *missing = [self _missingColumnsAndOrderColumns:statements];
+    if (!missing) return NO;
+    if ([missing count] && (![[[self options] objectForKey:NSMigratePersistentStoresAutomaticallyOption] boolValue] ||
+        ![[[self options] objectForKey:NSInferMappingModelAutomaticallyOption] boolValue]))
+        return NO;
+    [statements addObjectsFromArray:missing];
+    if (![statements count]) return YES;
+    if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"])
+        return NO;
+    for (NSString *statement in statements)
+        if (![self _run:statement]) {
+            [self _execute:"ROLLBACK"];
+            return NO;
+        }
+    return [self _execute:"COMMIT"];
+}
+
+// Whether a database of the earlier layout was written for this model.
+- (BOOL)_isCompatibleLegacy {
+    sqlite3_stmt *statement = [self _prepare:"SELECT format,version,uuid,model FROM darling_metadata"];
+    BOOL valid = statement && [self _describeModel:NULL] && sqlite3_step(statement) == SQLITE_ROW &&
+        [DarlingColumnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1 &&
+        [DarlingColumnString(statement, 2) length];
+    NSData *description = valid ? [NSData dataWithBytes:sqlite3_column_blob(statement, 3) length:sqlite3_column_bytes(statement, 3)] : nil;
+    valid = valid && ([description isEqual:_modelDescription] || [description isEqual:_oldModelDescription]) && sqlite3_step(statement) == SQLITE_DONE;
+    sqlite3_finalize(statement);
+    return valid;
+}
+
+- (NSDictionary *)_newMetadata {
     NSManagedObjectModel *model = [[self persistentStoreCoordinator] managedObjectModel];
-    sqlite3_stmt *statement = [self _prepare:"SELECT identifier,entity FROM darling_objects"];
-    if (!statement) { storeError(error, NSPersistentStoreOpenError); return nil; }
-    int status;
-    while ((status = sqlite3_step(statement)) == SQLITE_ROW) {
-        NSString *reference = columnString(statement, 0);
-        NSEntityDescription *entity = [[model entitiesByName] objectForKey:columnString(statement, 1)];
-        NSNumber *number = [_selectedEntities containsObject:entity] ? numberFromRowKey(reference, [entity name]) : nil;
-        if (!number) { status = SQLITE_CORRUPT; break; }
-        NSNumber *last = [_lastNumbers objectForKey:[entity name]];
-        if (!last || [last longLongValue] < [number longLongValue]) [_lastNumbers setObject:number forKey:[entity name]];
-        NSManagedObjectID *objectID = [self objectIDForEntity:entity referenceObject:number];
-        NSAtomicStoreCacheNode *node = [[[NSAtomicStoreCacheNode alloc] initWithObjectID:objectID] autorelease];
-        [nodes setObject:node forKey:reference];
-        [caches setObject:[NSMutableDictionary dictionary] forKey:reference];
-    }
+    NSMutableDictionary *hashes = [NSMutableDictionary dictionary];
+    for (NSEntityDescription *entity in _selectedEntities)
+        [hashes setObject:[entity versionHash] forKey:[entity name]];
+    NSArray *identifiers = [[model versionIdentifiers] allObjects];
+    return [NSDictionary dictionaryWithObjectsAndKeys:NSSQLiteStoreType, NSStoreTypeKey, hashes, NSStoreModelVersionHashesKey,
+        identifiers ? identifiers : [NSArray array], @"NSStoreModelVersionIdentifiers", @"2", @"_NSAutoVacuumLevel", nil];
+}
+
+// Makes the tables and Z_METADATA of an empty store; inside the caller's transaction.
+- (BOOL)_createStore:(NSString *)uuid metadata:(NSDictionary *)user {
+    if (![self _createTables]) return NO;
+    NSMutableDictionary *metadata = [NSMutableDictionary dictionaryWithDictionary:user ? user : [NSDictionary dictionary]];
+    [metadata addEntriesFromDictionary:[self _newMetadata]];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:metadata format:NSPropertyListBinaryFormat_v1_0 options:0 error:NULL];
+    sqlite3_stmt *statement = [self _prepare:"INSERT INTO Z_METADATA VALUES(1,?,?)"];
+    BOOL success = data && statement && DarlingBindString(statement, 1, uuid) == SQLITE_OK &&
+        sqlite3_bind_blob(statement, 2, [data bytes], (int)[data length], SQLITE_TRANSIENT) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
     sqlite3_finalize(statement);
-    if (status != SQLITE_DONE) { storeError(error, NSPersistentStoreOpenError); return nil; }
-    statement = [self _prepare:"SELECT object,key,kind,integer_value,real_value,bytes_value FROM darling_values"];
-    if (!statement) { storeError(error, NSPersistentStoreOpenError); return nil; }
-    while ((status = sqlite3_step(statement)) == SQLITE_ROW) {
-        NSString *reference = columnString(statement, 0), *key = columnString(statement, 1);
-        NSAtomicStoreCacheNode *node = [nodes objectForKey:reference];
-        NSAttributeDescription *attribute = [[[[node objectID] entity] attributesByName] objectForKey:key];
-        NSAttributeType type = sqlite3_column_int(statement, 2);
-        id value = nil;
-        if (!attribute || [attribute attributeType] != type || [attribute isTransient]) { status = SQLITE_CORRUPT; break; }
-        switch (type) {
-            case NSInteger16AttributeType: case NSInteger32AttributeType: case NSInteger64AttributeType:
-                value = [NSNumber numberWithLongLong:sqlite3_column_int64(statement, 3)]; break;
-            case NSBooleanAttributeType: value = [NSNumber numberWithBool:sqlite3_column_int64(statement, 3) != 0]; break;
-            case NSFloatAttributeType: value = [NSNumber numberWithFloat:sqlite3_column_double(statement, 4)]; break;
-            case NSDoubleAttributeType: value = [NSNumber numberWithDouble:sqlite3_column_double(statement, 4)]; break;
-            case NSDateAttributeType: value = [NSDate dateWithTimeIntervalSinceReferenceDate:sqlite3_column_double(statement, 4)]; break;
-            case NSBinaryDataAttributeType: value = [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]; break;
-            case NSStringAttributeType: value = columnString(statement, 5); break;
-            case NSDecimalAttributeType:
-                value = decimalFromBytes(sqlite3_column_blob(statement, 5), sqlite3_column_bytes(statement, 5));
-                break;
-            case NSURIAttributeType: value = [NSURL URLWithString:columnString(statement, 5)]; break;
-            case NSUUIDAttributeType: {
-                const unsigned char *uuid = sqlite3_column_blob(statement, 5);
-                if (sqlite3_column_bytes(statement, 5) == sizeof(uuid_t))
-                    value = [[[NSUUID alloc] initWithUUIDBytes:uuid] autorelease];
-                break;
+    return success;
+}
+
+// Rewrites a store of the earlier layout into macOS's, in one transaction: an interrupted conversion leaves the old
+// tables as they were.
+- (BOOL)_convertLegacyStore:(NSError **)error {
+    if (![self _execute:"PRAGMA foreign_keys=OFF"] || ![self _execute:"BEGIN IMMEDIATE"])
+        return DarlingStoreError(error, NSPersistentStoreOpenError);
+    NSMutableArray *newFiles = [NSMutableArray array];
+    NSDictionary *old = legacyMetadata(_database);
+    NSMutableDictionary *user = [NSMutableDictionary dictionaryWithDictionary:old];
+    [user removeObjectsForKeys:[NSArray arrayWithObjects:NSStoreTypeKey, NSStoreUUIDKey, NSStoreModelVersionHashesKey, nil]];
+    NSDictionary *nodes = [self _readLegacyNodes:error];
+    NSMutableDictionary *versions = [NSMutableDictionary dictionary], *counters = [NSMutableDictionary dictionary];
+    sqlite3_stmt *statement = [self _prepare:"SELECT identifier,revision FROM darling_objects"];
+    while (statement && sqlite3_step(statement) == SQLITE_ROW)
+        [versions setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(statement, 1)] forKey:DarlingColumnString(statement, 0)];
+    sqlite3_finalize(statement);
+    statement = [self _prepare:"SELECT entity,last FROM darling_counters"];
+    while (statement && sqlite3_step(statement) == SQLITE_ROW)
+        [counters setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(statement, 1)] forKey:DarlingColumnString(statement, 0)];
+    sqlite3_finalize(statement);
+    BOOL success = nodes != nil && [self _createStore:[old objectForKey:NSStoreUUIDKey] metadata:user];
+
+    // Entities of one hierarchy share a table now: a number taken already is replaced.
+    NSArray *identifiers = [[nodes allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    NSMutableDictionary *used = [NSMutableDictionary dictionary], *highest = [NSMutableDictionary dictionary];
+    for (NSString *entityName in counters) {
+        DarlingSQLEntity *entity = [_schema entityNamed:entityName];
+        if (entity && [[highest objectForKey:entity->table] longLongValue] < [[counters objectForKey:entityName] longLongValue])
+            [highest setObject:[counters objectForKey:entityName] forKey:entity->table];
+    }
+    for (NSString *identifier in identifiers) {
+        NSNumber *number = [[[nodes objectForKey:identifier] objectID] referenceObject];
+        NSString *table = [_schema entityNamed:[[[[nodes objectForKey:identifier] objectID] entity] name]]->table;
+        if ([[highest objectForKey:table] longLongValue] < [number longLongValue])
+            [highest setObject:number forKey:table];
+    }
+    for (NSString *identifier in identifiers) {
+        NSManagedObjectID *objectID = [[nodes objectForKey:identifier] objectID];
+        NSString *table = [_schema entityNamed:[[objectID entity] name]]->table;
+        NSMutableSet *taken = [used objectForKey:table];
+        if (!taken) {
+            taken = [NSMutableSet set];
+            [used setObject:taken forKey:table];
+        }
+        if ([taken containsObject:[objectID referenceObject]]) {
+            NSNumber *number = [NSNumber numberWithLongLong:[[highest objectForKey:table] longLongValue] + 1];
+            [highest setObject:number forKey:table];
+            [objectID setReferenceObject:number];
+        }
+        [taken addObject:[objectID referenceObject]];
+    }
+
+    // all rows first, then what refers to other rows
+    for (int pass = 0; pass < 2; pass++) {
+        for (NSString *identifier in identifiers) {
+            if (!success) break;
+            NSAtomicStoreCacheNode *node = [nodes objectForKey:identifier];
+            DarlingSQLEntity *entity = [_schema entityNamed:[[[node objectID] entity] name]];
+            NSMutableDictionary *values = [NSMutableDictionary dictionary];
+            for (NSString *key in [node propertyCache]) {
+                id value = [[node propertyCache] objectForKey:key];
+                if ([value isKindOfClass:[NSAtomicStoreCacheNode class]])
+                    value = [value objectID];
+                else if ([value isKindOfClass:[NSSet class]] && [entity->relations objectForKey:key]) {
+                    NSMutableSet *targets = DarlingMembers([value isKindOfClass:[DarlingOrderedMembers class]]);
+                    for (NSAtomicStoreCacheNode *target in value)
+                        [targets addObject:[target objectID]];
+                    value = targets;
+                }
+                [values setObject:value forKey:key];
             }
-            case NSTransformableAttributeType:
-                value = transformedFromData(attribute, [NSData dataWithBytes:sqlite3_column_blob(statement, 5) length:sqlite3_column_bytes(statement, 5)]);
-                break;
-            default: break;
-        }
-        // A transformer may refuse data it can't turn into a value (a class that isn't allowed): the value is nil then.
-        if (!value && type == NSTransformableAttributeType) continue;
-        if (!value) { status = SQLITE_CORRUPT; break; }
-        [[caches objectForKey:reference] setObject:value forKey:key];
-    }
-    sqlite3_finalize(statement);
-    if (status != SQLITE_DONE) { storeError(error, NSPersistentStoreOpenError); return nil; }
-    statement = [self _prepare:"SELECT source,key,target FROM darling_edges"];
-    if (!statement) { storeError(error, NSPersistentStoreOpenError); return nil; }
-    while ((status = sqlite3_step(statement)) == SQLITE_ROW) {
-        NSString *source = columnString(statement, 0), *key = columnString(statement, 1);
-        NSAtomicStoreCacheNode *node = [nodes objectForKey:source], *target = [nodes objectForKey:columnString(statement, 2)];
-        NSRelationshipDescription *relationship = [[[[node objectID] entity] relationshipsByName] objectForKey:key];
-        if (!node || !target || !relationship || ![[[target objectID] entity] _isKindOfEntity:[relationship destinationEntity]]) { status = SQLITE_CORRUPT; break; }
-        NSMutableDictionary *cache = [caches objectForKey:source];
-        if ([relationship isToMany]) {
-            NSMutableSet *set = [cache objectForKey:key];
-            if (!set) { set = [NSMutableSet set]; [cache setObject:set forKey:key]; }
-            [set addObject:target];
-        } else {
-            if ([cache objectForKey:key]) { status = SQLITE_CORRUPT; break; }
-            [cache setObject:target forKey:key];
+            long long number = [[[node objectID] referenceObject] longLongValue];
+            if (pass == 0) {
+                long long version = [[versions objectForKey:identifier] longLongValue];
+                success = [self _writeRow:entity number:number version:version > 0 ? version : 1 values:values keys:[values allKeys]
+                                 inserted:YES newFiles:newFiles oldFiles:nil conflicts:""];
+            } else
+                success = [self _writeRelations:entity number:number values:values keys:[values allKeys]];
         }
     }
-    sqlite3_finalize(statement);
-    if (status != SQLITE_DONE) { storeError(error, NSPersistentStoreOpenError); return nil; }
-    for (NSString *reference in nodes) [[nodes objectForKey:reference] setPropertyCache:[caches objectForKey:reference]];
-    return nodes;
+    for (NSString *table in highest)
+        for (DarlingSQLEntity *root in [_schema roots])
+            if (success && [root->table isEqual:table])
+                success = [self _run:[NSString stringWithFormat:@"UPDATE Z_PRIMARYKEY SET Z_MAX=%lld WHERE Z_ENT=%d",
+                                          [[highest objectForKey:table] longLongValue], root->number]];
+    success = success && [self _execute:"DROP TABLE darling_edges; DROP TABLE darling_values; DROP TABLE darling_objects;"
+                                        "DROP TABLE IF EXISTS darling_counters; DROP TABLE IF EXISTS darling_version_hashes;"
+                                        "DROP TABLE IF EXISTS darling_user_metadata; DROP TABLE darling_metadata"] &&
+        [self _execute:"COMMIT"];
+    // the object IDs made for the old numbers are no one's yet
+    [_objectIDTable removeAllObjects];
+    if (success) return YES;
+    [self _execute:"ROLLBACK"];
+    for (NSString *file in newFiles)
+        [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
+    return DarlingStoreError(error, NSPersistentStoreOpenError);
+}
+
+// NSSQLitePragmasOption; a store that may be written uses a write-ahead log unless it says otherwise, as on macOS.
+- (void)_applyPragmas {
+    NSDictionary *pragmas = [[self options] objectForKey:@"NSSQLitePragmasOption"];
+    if (![pragmas objectForKey:@"journal_mode"])
+        [self _execute:"PRAGMA journal_mode=WAL"];
+    NSCharacterSet *other = [[NSCharacterSet alphanumericCharacterSet] invertedSet];
+    for (NSString *name in pragmas) {
+        NSString *value = [[pragmas objectForKey:name] description];
+        if ([[name stringByReplacingOccurrencesOfString:@"_" withString:@""] rangeOfCharacterFromSet:other].location == NSNotFound &&
+            [value rangeOfCharacterFromSet:other].location == NSNotFound)
+            [self _run:[NSString stringWithFormat:@"PRAGMA %@=%@", name, value]];
+    }
+}
+
+- (int)_readDataVersion {
+    return (int)[self _integer:@"PRAGMA data_version" otherwise:0];
 }
 
 - (void)_installNodes:(NSDictionary *)nodes {
+    [self _unloadAll];
+    // a node left out must not ask this store for values later
+    for (NSAtomicStoreCacheNode *node in _cacheNodes)
+        if ([node isKindOfClass:[DarlingSQLNode class]] && [nodes objectForKey:[node objectID]] != node)
+            [(DarlingSQLNode *)node _leaveStore];
     [_cacheNodes removeAllObjects];
     [_objectIDToCacheNode removeAllObjects];
     [self addCacheNodes:[NSSet setWithArray:[nodes allValues]]];
 }
 
-- (BOOL)_readCache:(NSError **)error {
-    NSDictionary *nodes = [self _readNodes:error];
-    if (!nodes) return NO;
+// Reads the rows again when another connection, the application's own for one, has written since.
+- (void)_refresh {
+    @synchronized(self) {
+        if (!_database || !sqlite3_get_autocommit(_database)) return;
+        int version = [self _readDataVersion];
+        if (version == _dataVersion) return;
+        NSDictionary *nodes = [self _readNodes:NULL];
+        if (!nodes) return;
+        _dataVersion = version;
+        [self _installNodes:nodes];
+    }
+}
+
+- (NSSet *)cacheNodes {
+    [self _refresh];
+    return [super cacheNodes];
+}
+
+// Without looking for what other connections wrote: for following the relationships of rows just read.
+- (NSAtomicStoreCacheNode *)_currentNodeForObjectID:(NSManagedObjectID *)objectID {
+    return [super cacheNodeForObjectID:objectID];
+}
+
+- (NSAtomicStoreCacheNode *)cacheNodeForObjectID:(NSManagedObjectID *)objectID {
+    [self _refresh];
+    return [super cacheNodeForObjectID:objectID];
+}
+
+- (void)setMetadata:(NSDictionary *)metadata {
+    [super setMetadata:metadata];
+    _metadataChanged = YES;
+}
+
+// macOS writes metadata set on the store with the next save, also one with no changed object.
+- (BOOL)_hasUnsavedMetadata {
+    return _metadataChanged;
+}
+
+// Takes what the database holds as this store's: identifier, metadata and objects.
+- (void)_adopt:(NSDictionary *)metadata nodes:(NSDictionary *)nodes {
+    [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];
+    [self setMetadata:metadata];
+    [_openedMetadata release];
+    _openedMetadata = [metadata copy];
+    _metadataChanged = NO;
+    [_numbers removeAllObjects];
+    _dataVersion = [self _readDataVersion];
     [self _installNodes:nodes];
-    return YES;
 }
 
 - (BOOL)load:(NSError **)error {
-    if (![self _describeModel:error]) return NO;
-    if (![[self URL] isFileURL]) return storeError(error, NSPersistentStoreOpenError);
+    if (![self _describeSchema:error]) return NO;
+    if (![[self URL] isFileURL]) return DarlingStoreError(error, NSPersistentStoreOpenError);
     _isReadOnly = [[[self options] objectForKey:NSReadOnlyPersistentStoreOption] boolValue];
     NSString *path = [[self URL] path];
-    struct stat metadata;
-    BOOL exists = stat([path fileSystemRepresentation], &metadata) == 0;
+    struct stat file;
+    BOOL exists = stat([path fileSystemRepresentation], &file) == 0;
     if (_isReadOnly && !exists) {
         if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileReadNoSuchFileError userInfo:nil];
         return NO;
     }
-    if (exists && !S_ISREG(metadata.st_mode)) return storeError(error, NSPersistentStoreOpenError);
+    if (exists && !S_ISREG(file.st_mode)) return DarlingStoreError(error, NSPersistentStoreOpenError);
+    int format = macFormat;
     if (exists) {
-        int status = storeFormatStatus([path fileSystemRepresentation]);
+        int status = storeFormatStatus([path fileSystemRepresentation], &format);
         if (status != SQLITE_OK)
-            return storeError(error, status == SQLITE_ERROR ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOpenError);
+            return DarlingStoreError(error, status == SQLITE_ERROR ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOpenError);
     }
     int flags = (_isReadOnly ? SQLITE_OPEN_READONLY : SQLITE_OPEN_READWRITE | SQLITE_OPEN_CREATE) | SQLITE_OPEN_FULLMUTEX;
-    if (sqlite3_open_v2([path fileSystemRepresentation], &_database, flags, NULL) != SQLITE_OK) return storeError(error, NSPersistentStoreOpenError);
-    if (![self _execute:"PRAGMA foreign_keys=ON"]) return storeError(error, NSPersistentStoreOpenError);
-    [_lastNumbers release];
-    _lastNumbers = [[NSMutableDictionary alloc] init];
-    if (!exists) {
-        if (![self _execute:"BEGIN IMMEDIATE"] ||
-            ![self _execute:"CREATE TABLE darling_metadata(format TEXT NOT NULL,version INTEGER NOT NULL,uuid TEXT NOT NULL,model BLOB NOT NULL,revision INTEGER NOT NULL); CREATE TABLE darling_objects(identifier TEXT PRIMARY KEY,entity TEXT NOT NULL,revision INTEGER NOT NULL); CREATE TABLE darling_values(object TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NULL,kind INTEGER NOT NULL,integer_value INTEGER,real_value REAL,bytes_value BLOB,PRIMARY KEY(object,key)); CREATE TABLE darling_edges(source TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,key TEXT NOT NULL,target TEXT NOT NULL REFERENCES darling_objects(identifier) ON DELETE CASCADE,PRIMARY KEY(source,key,target)); CREATE TABLE darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"]) {
-            [self _execute:"ROLLBACK"]; return storeError(error, NSPersistentStoreOpenError);
+    if (sqlite3_open_v2([path fileSystemRepresentation], &_database, flags, NULL) != SQLITE_OK) return DarlingStoreError(error, NSPersistentStoreOpenError);
+    sqlite3_busy_timeout(_database, 5000);
+    [_numbers release];
+    _numbers = [[NSMutableDictionary alloc] init];
+    if (_loadedNodes == nil)
+        _loadedNodes = [[NSMutableArray alloc] init];
+    if (!exists || format == emptyFormat) {
+        if (_isReadOnly) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
+        [self _execute:"PRAGMA auto_vacuum=2"];
+        [self _applyPragmas];
+        if (![self _execute:"BEGIN IMMEDIATE"] || ![self _createStore:[[NSUUID UUID] UUIDString] metadata:nil] || ![self _execute:"COMMIT"]) {
+            [self _execute:"ROLLBACK"];
+            return DarlingStoreError(error, NSPersistentStoreOpenError);
         }
-        sqlite3_stmt *statement = [self _prepare:"INSERT INTO darling_metadata VALUES('DarlingCoreData',1,?,?,0)"];
-        BOOL success = statement && bindString(statement, 1, [self identifier]) == SQLITE_OK &&
-            sqlite3_bind_blob(statement, 2, [_modelDescription bytes], (int)[_modelDescription length], SQLITE_TRANSIENT) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-        sqlite3_finalize(statement);
-        NSDictionary *hashes = [[[self persistentStoreCoordinator] managedObjectModel] entityVersionHashesByName];
-        success = success && [self _execute:"CREATE TABLE darling_version_hashes(entity TEXT PRIMARY KEY,hash BLOB NOT NULL)"];
-        for (NSEntityDescription *entity in _selectedEntities) {
-            sqlite3_stmt *insert = success ? [self _prepare:"INSERT INTO darling_version_hashes VALUES(?,?)"] : NULL;
-            NSData *hash = [hashes objectForKey:[entity name]];
-            success = insert && bindString(insert, 1, [entity name]) == SQLITE_OK &&
-                sqlite3_bind_blob(insert, 2, [hash bytes], (int)[hash length], SQLITE_TRANSIENT) == SQLITE_OK && sqlite3_step(insert) == SQLITE_DONE;
-            sqlite3_finalize(insert);
+    } else if (format == legacyFormat) {
+        if (![self _isCompatibleLegacy]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
+        if (_isReadOnly) {
+            [self setIdentifier:[legacyMetadata(_database) objectForKey:NSStoreUUIDKey]];
+            NSDictionary *nodes = [self _readLegacyNodes:error];
+            if (!nodes) return NO;
+            [self _adopt:legacyMetadata(_database) nodes:nodes];
+            return YES;
         }
-        NSDictionary *nodes = success ? [self _readNodes:error] : nil;
-        if (!nodes || ![self _execute:"COMMIT"]) { [self _execute:"ROLLBACK"]; return storeError(error, NSPersistentStoreOpenError); }
+        if (![self _convertLegacyStore:error]) return NO;
     }
-    sqlite3_stmt *statement = [self _prepare:"SELECT format,version,uuid,model,revision FROM darling_metadata"];
-    // a file that is no database at all cannot be opened
-    if (!statement) return storeError(error, sqlite3_errcode(_database) == SQLITE_ERROR
-                                                     ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOpenError);
-    BOOL valid = sqlite3_step(statement) == SQLITE_ROW && [columnString(statement, 0) isEqual:@"DarlingCoreData"] && sqlite3_column_int(statement, 1) == 1;
-    NSString *uuid = valid ? [[columnString(statement, 2) copy] autorelease] : nil;
-    NSData *description = valid ? [NSData dataWithBytes:sqlite3_column_blob(statement, 3) length:sqlite3_column_bytes(statement, 3)] : nil;
-    _revision = valid ? sqlite3_column_int64(statement, 4) : 0;
-    valid = valid && [uuid length] && ([description isEqual:_modelDescription] || [description isEqual:_oldModelDescription]) && sqlite3_step(statement) == SQLITE_DONE;
-    sqlite3_finalize(statement);
-    if (!valid) return storeError(error, NSPersistentStoreIncompatibleSchemaError);
+    NSDictionary *metadata = readMetadata(_database);
+    if (!metadata) return DarlingStoreError(error, NSPersistentStoreOpenError);
+    if (![self _isCompatible]) return DarlingStoreError(error, NSPersistentStoreIncompatibleSchemaError);
     // only now is the file known to be a store of this model, and may be written
-    if (!_isReadOnly && ![self _execute:"CREATE TABLE IF NOT EXISTS darling_counters(entity TEXT PRIMARY KEY,last INTEGER NOT NULL)"])
-        return storeError(error, NSPersistentStoreOpenError);
-    // Numbers of deleted objects are not handed out again, so the highest number ever used is kept.
-    sqlite3_stmt *counters = [self _prepare:"SELECT entity,last FROM darling_counters"];
-    while (counters && sqlite3_step(counters) == SQLITE_ROW) {
-        NSString *entityName = columnString(counters, 0);
-        if (entityName) [_lastNumbers setObject:[NSNumber numberWithLongLong:sqlite3_column_int64(counters, 1)] forKey:entityName];
+    if (exists && !_isReadOnly) [self _applyPragmas];
+    [self _prepareForFetches];
+    // the object IDs carry it
+    [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];
+    NSDictionary *nodes = [self _readNodes:error];
+    if (!nodes) return NO;
+    [self _adopt:metadata nodes:nodes];
+    return YES;
+}
+
+- (void)_reserveReferenceObjectsForObjects:(NSArray *)objects {
+    @synchronized(self) {
+        NSCountedSet *roots = [NSCountedSet set];
+        for (NSManagedObject *object in objects)
+            if ([[object objectID] isTemporaryID] && [[object objectID] persistentStore] == self)
+                [roots addObject:[_schema entityNamed:[[object entity] name]]->table];
+        if (_isReadOnly) return;
+        for (DarlingSQLEntity *root in [_schema roots]) {
+            long long count = [roots countForObject:root->table];
+            if (!count) continue;
+            long long first = [self _reserve:count numbersOf:root];
+            if (first)
+                [_numbers setObject:[NSMutableArray arrayWithObjects:[NSNumber numberWithLongLong:first],
+                                        [NSNumber numberWithLongLong:first + count - 1], nil] forKey:root->table];
+        }
     }
-    sqlite3_finalize(counters);
-    [self setIdentifier:uuid];
-    [self setMetadata:storeMetadata(_database, uuid)];
-    return [self _readCache:error];
 }
 
 - newReferenceObjectForManagedObject:(NSManagedObject *)object {
-    NSString *name = [[object entity] name];
-    // a commit of another queue reads the counters
+    // a commit of another queue reads the numbers
     @synchronized(self) {
-        long long next = [[_lastNumbers objectForKey:name] longLongValue] + 1;
-        NSNumber *number = [NSNumber numberWithLongLong:next];
-        [_lastNumbers setObject:number forKey:name];
-        return [number retain];
+        DarlingSQLEntity *root = [_schema entityNamed:[[object entity] name]]->root;
+        NSMutableArray *range = [_numbers objectForKey:root->table];
+        long long next = [[range objectAtIndex:0] longLongValue];
+        if (!range || next > [[range objectAtIndex:1] longLongValue]) {
+            next = _isReadOnly ? 0 : [self _reserve:1 numbersOf:root];
+            if (!next) {
+                // nothing can be written: a number no row has, so that the object has an identity
+                long long last = [self _integer:[NSString stringWithFormat:@"SELECT max(Z_PK) FROM %@", DarlingSQLQuote(root->table)] otherwise:0];
+                next = MAX(last, range ? [[range objectAtIndex:1] longLongValue] : 0) + 1;
+            }
+            range = [NSMutableArray arrayWithObjects:[NSNumber numberWithLongLong:next], [NSNumber numberWithLongLong:next], nil];
+            [_numbers setObject:range forKey:root->table];
+        }
+        [range replaceObjectAtIndex:0 withObject:[NSNumber numberWithLongLong:next + 1]];
+        return [[NSNumber alloc] initWithLongLong:next];
     }
 }
 
 - (long long)_versionForObjectID:(NSManagedObjectID *)objectID {
     @synchronized(self) {
-        sqlite3_stmt *statement = [self _prepare:"SELECT revision FROM darling_objects WHERE identifier=?"];
+        DarlingSQLEntity *entity = [_schema entityNamed:[[objectID entity] name]];
+        sqlite3_stmt *statement = [self _prepare:[[NSString stringWithFormat:@"SELECT ifnull(Z_OPT,1) FROM %@ WHERE Z_PK=? AND Z_ENT=%d",
+            DarlingSQLQuote(entity->table), entity->number] UTF8String]];
         long long version = DarlingVersionUnread;
-        if (statement && bindString(statement, 1, rowKeyForObjectID(objectID)) == SQLITE_OK) {
+        if (statement && sqlite3_bind_int64(statement, 1, [[objectID referenceObject] longLongValue]) == SQLITE_OK) {
             int status = sqlite3_step(statement);
             // only a read that succeeded can tell that there is no row
             if (status == SQLITE_ROW)
@@ -852,160 +904,208 @@ static BOOL resolveDestinationPath(const char *dstPath, char **outOwned, const c
     }
 }
 
-- (BOOL)_bindValue:(id)value attribute:(NSAttributeDescription *)attribute statement:(sqlite3_stmt *)statement {
-    NSAttributeType type = [attribute attributeType];
-    sqlite3_bind_int(statement, 3, type);
-    if (!value) return [attribute isOptional];
-    long long integer;
-    double real;
-    NSData *bytes = nil;
-    switch (type) {
-        case NSInteger16AttributeType: case NSInteger32AttributeType: case NSInteger64AttributeType: case NSBooleanAttributeType:
-            if (![value isKindOfClass:[NSNumber class]]) return NO;
-            integer = [value longLongValue];
-            if ((type == NSInteger16AttributeType && (integer < INT16_MIN || integer > INT16_MAX)) ||
-                (type == NSInteger32AttributeType && (integer < INT32_MIN || integer > INT32_MAX)) ||
-                (type == NSBooleanAttributeType && integer != 0 && integer != 1)) return NO;
-            return sqlite3_bind_int64(statement, 4, integer) == SQLITE_OK;
-        case NSFloatAttributeType: case NSDoubleAttributeType:
-            if (![value isKindOfClass:[NSNumber class]]) return NO;
-            real = type == NSFloatAttributeType ? [value floatValue] : [value doubleValue];
-            if (!isfinite(real)) return NO;
-            return sqlite3_bind_double(statement, 5, real) == SQLITE_OK;
-        case NSDateAttributeType:
-            if (![value isKindOfClass:[NSDate class]] || !isfinite(real = [value timeIntervalSinceReferenceDate])) return NO;
-            return sqlite3_bind_double(statement, 5, real) == SQLITE_OK;
-        case NSStringAttributeType:
-            if (![value isKindOfClass:[NSString class]]) return NO;
-            bytes = [value dataUsingEncoding:NSUTF8StringEncoding]; break;
-        case NSDecimalAttributeType: {
-            // The NSDecimal itself: neither column type of a number holds all its digits.
-            if (![value isKindOfClass:[NSNumber class]]) return NO;
-            NSDecimal decimal = [value decimalValue];
-            if (NSDecimalIsNotANumber(&decimal)) return NO;
-            // -decimalValue of a plain number cuts what is beyond the range of a decimal.
-            if (![value isKindOfClass:[NSDecimalNumber class]]) {
-                real = [value doubleValue];
-                if (!isfinite(real) || !(fabs([[NSDecimalNumber decimalNumberWithDecimal:decimal] doubleValue] - real) <= fabs(real) * 1e-12)) return NO;
-            }
-            bytes = dataFromDecimal(decimal); break;
-        }
-        case NSURIAttributeType:
-            if (![value isKindOfClass:[NSURL class]] || ![[value scheme] length]) return NO;
-            bytes = [[value absoluteString] dataUsingEncoding:NSUTF8StringEncoding]; break;
-        case NSUUIDAttributeType: {
-            if (![value isKindOfClass:[NSUUID class]]) return NO;
-            uuid_t uuid;
-            [value getUUIDBytes:uuid];
-            bytes = [NSData dataWithBytes:uuid length:sizeof(uuid)]; break;
-        }
-        case NSBinaryDataAttributeType:
-            if (![value isKindOfClass:[NSData class]]) return NO;
-            bytes = value; break;
-        case NSTransformableAttributeType:
-            bytes = dataFromTransformed(attribute, value); break;
-        default: return NO;
+// The names of the properties to write, and their values.
+- (NSArray *)_keysOf:(NSManagedObject *)object all:(BOOL)all values:(NSMutableDictionary *)values {
+    DarlingSQLEntity *entity = [_schema entityNamed:[[object entity] name]];
+    NSArray *names = all ? [[entity->attributes allKeys] arrayByAddingObjectsFromArray:[entity->relations allKeys]]
+                         : [[object changedValues] allKeys];
+    NSMutableArray *keys = [NSMutableArray array];
+    for (NSString *name in names) {
+        id value = nil;
+        if ([entity->attributes objectForKey:name])
+            value = [object primitiveValueForKey:name];
+        else if ([entity->relations objectForKey:name])
+            value = [[object managedObjectContext] _storableIDs:[object _primitiveIDsForKey:name]];
+        else
+            continue;
+        if (value) [values setObject:value forKey:name];
+        [keys addObject:name];
     }
-    return bytes && [bytes length] <= INT_MAX && sqlite3_bind_blob(statement, 6, [bytes length] ? [bytes bytes] : "", (int)[bytes length], SQLITE_TRANSIENT) == SQLITE_OK;
+    return keys;
 }
 
-- (BOOL)_writeObject:(NSManagedObject *)object inserted:(BOOL)inserted {
-    NSString *reference = rowKeyForObjectID([object objectID]);
-    sqlite3_stmt *statement = [self _prepare:inserted ? "INSERT INTO darling_objects VALUES(?,?,?)" : "SELECT entity,revision FROM darling_objects WHERE identifier=?"];
-    BOOL success = statement && bindString(statement, 1, reference) == SQLITE_OK;
-    if (inserted) success = success && bindString(statement, 2, [[object entity] name]) == SQLITE_OK && sqlite3_bind_int64(statement, 3, _revision + 1) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-    else success = success && sqlite3_step(statement) == SQLITE_ROW && [columnString(statement, 0) isEqual:[[object entity] name]];
-    // The context has settled conflicts before; this catches a row written since.
-    if (success && !inserted && sqlite3_column_int64(statement, 1) != [object _storeVersion]) success = NO;
-    sqlite3_finalize(statement);
-    if (!success) return NO;
-    if (!inserted) {
-        statement = [self _prepare:"UPDATE darling_objects SET revision=? WHERE identifier=?"];
-        success = statement && sqlite3_bind_int64(statement, 1, _revision + 1) == SQLITE_OK && bindString(statement, 2, reference) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-        sqlite3_finalize(statement);
-        if (!success) return NO;
+// What an object with the unique values of a row there is does with that row, as the context's merge policy has it.
+static const char *conflictClause(NSManagedObject *object) {
+    id policy = [[object managedObjectContext] mergePolicy];
+    if (![policy isKindOfClass:[NSMergePolicy class]]) return "";
+    switch ([policy mergeType]) {
+        case NSMergeByPropertyObjectTrumpMergePolicyType: case NSOverwriteMergePolicyType: return "OR REPLACE ";
+        case NSMergeByPropertyStoreTrumpMergePolicyType: case NSRollbackMergePolicyType: return "OR IGNORE ";
+        default: return "";
     }
-    const char *deletions[] = {"DELETE FROM darling_values WHERE object=?", "DELETE FROM darling_edges WHERE source=?"};
-    for (NSUInteger index = 0; index < 2; index++) {
-        statement = [self _prepare:deletions[index]];
-        success = statement && bindString(statement, 1, reference) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-        sqlite3_finalize(statement);
-        if (!success) return NO;
-    }
-    for (NSAttributeDescription *attribute in [[[object entity] attributesByName] allValues]) {
-        if ([attribute isTransient]) continue;
-        NSString *key = [attribute name];
-        id value = [object primitiveValueForKey:key];
-        if (!value && [attribute isOptional]) continue;
-        statement = [self _prepare:"INSERT INTO darling_values VALUES(?,?,?,?,?,?)"];
-        success = statement && bindString(statement, 1, reference) == SQLITE_OK && bindString(statement, 2, [attribute name]) == SQLITE_OK && [self _bindValue:value attribute:attribute statement:statement] && sqlite3_step(statement) == SQLITE_DONE;
-        sqlite3_finalize(statement);
-        if (!success) return NO;
-    }
-    for (NSRelationshipDescription *relationship in [[[object entity] relationshipsByName] allValues]) {
-        NSString *key = [relationship name];
-        id value = [object _primitiveIDsForKey:key];
-        value = [[object managedObjectContext] _storableIDs:value];
-        NSSet *targets = [relationship isToMany] ? value : (value ? [NSSet setWithObject:value] : [NSSet set]);
-        for (NSManagedObjectID *target in targets) {
-            if ([target isTemporaryID] || [target persistentStore] != self || ![[target entity] _isKindOfEntity:[relationship destinationEntity]]) return NO;
-            statement = [self _prepare:"INSERT INTO darling_edges VALUES(?,?,?)"];
-            success = statement && bindString(statement, 1, reference) == SQLITE_OK && bindString(statement, 2, [relationship name]) == SQLITE_OK && bindString(statement, 3, rowKeyForObjectID(target)) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-            sqlite3_finalize(statement);
-            if (!success) return NO;
-        }
-    }
-    return YES;
 }
 
 - (BOOL)_commitInserted:(NSSet *)inserted updated:(NSSet *)updated deleted:(NSSet *)deleted error:(NSError **)error {
     @synchronized(self) {
-        if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return storeError(error, NSPersistentStoreSaveError);
-        sqlite3_stmt *statement = [self _prepare:"UPDATE darling_metadata SET revision=revision+1 WHERE revision=?"];
-        BOOL success = statement && sqlite3_bind_int64(statement, 1, _revision) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE && sqlite3_changes(_database) == 1;
-        sqlite3_finalize(statement);
-        // All new IDs must exist before inserting references between new objects.
-        if (success) [self _execute:"PRAGMA defer_foreign_keys=ON"];
-        for (NSManagedObject *object in inserted) {
-            if ([deleted containsObject:object]) continue;
-            if (success) success = [self _writeObject:object inserted:YES];
-        }
-        for (NSManagedObject *object in updated) {
-            if ([inserted containsObject:object] || [deleted containsObject:object]) continue;
-            if (success) success = [self _writeObject:object inserted:NO];
-        }
-        for (NSManagedObject *object in deleted) {
-            if ([inserted containsObject:object]) continue;
-            statement = success ? [self _prepare:"DELETE FROM darling_objects WHERE identifier=? AND revision=?"] : NULL;
-            if (success) success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_bind_int64(statement, 2, [object _storeVersion]) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-            BOOL missed = success && sqlite3_changes(_database) != 1;
-            sqlite3_finalize(statement);
-            // A row that is gone already is what was asked for; one with another revision is a conflict.
-            if (missed) {
-                statement = [self _prepare:"SELECT 1 FROM darling_objects WHERE identifier=?"];
-                success = statement && bindString(statement, 1, rowKeyForObjectID([object objectID])) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-                sqlite3_finalize(statement);
+        _transformerRefused = NO;
+        if (_isReadOnly || ![self _execute:"BEGIN IMMEDIATE"]) return DarlingStoreError(error, NSPersistentStoreSaveError);
+        NSMutableArray *newFiles = [NSMutableArray array], *oldFiles = [NSMutableArray array], *written = [NSMutableArray array];
+        BOOL success = YES;
+        // The rows the save changes are noted before it writes; all of them if another connection wrote since they were read.
+        NSArray *saved = [[[inserted setByAddingObjectsFromSet:updated] setByAddingObjectsFromSet:deleted] allObjects];
+        NSMutableDictionary *rows = [self _readDataVersion] == _dataVersion && ![self _savingMayChangeAnyRow:saved]
+            ? [NSMutableDictionary dictionary] : nil;
+        if (rows != nil)
+            for (NSManagedObject *object in saved) {
+                NSMutableDictionary *values = [NSMutableDictionary dictionary];
+                if (![deleted containsObject:object])
+                    [self _keysOf:object all:[inserted containsObject:object] values:values];
+                [self _addRowsChangedBy:object values:values to:rows];
+            }
+        for (int pass = 0; pass < 2; pass++) {
+            NSSet *objects = pass == 0 ? inserted : updated;
+            for (NSManagedObject *object in objects) {
+                if (!success) break;
+                if ([deleted containsObject:object] || (pass == 1 && [inserted containsObject:object])) continue;
+                NSMutableDictionary *values = [NSMutableDictionary dictionary];
+                NSArray *keys = [self _keysOf:object all:pass == 0 values:values];
+                DarlingSQLEntity *entity = [_schema entityNamed:[[object entity] name]];
+                long long number = [[[object objectID] referenceObject] longLongValue];
+                success = [self _writeRow:entity number:number version:pass == 0 ? 1 : [object _storeVersion] values:values keys:keys
+                                 inserted:pass == 0 newFiles:newFiles oldFiles:oldFiles conflicts:conflictClause(object)];
+                [written addObject:[NSArray arrayWithObjects:entity, [[object objectID] referenceObject], values, keys, nil]];
             }
         }
-        // Metadata set on the store since it was opened is saved with the objects.
-        if (success) success = writeUserMetadata(_database, [self metadata]);
-        for (NSString *name in [_lastNumbers allKeys]) {
+        for (NSArray *item in written) {
             if (!success) break;
-            statement = [self _prepare:"INSERT OR REPLACE INTO darling_counters VALUES(?,?)"];
-            success = statement && bindString(statement, 1, name) == SQLITE_OK &&
-                sqlite3_bind_int64(statement, 2, [[_lastNumbers objectForKey:name] longLongValue]) == SQLITE_OK && sqlite3_step(statement) == SQLITE_DONE;
-            sqlite3_finalize(statement);
+            success = [self _writeRelations:[item objectAtIndex:0] number:[[item objectAtIndex:1] longLongValue]
+                                     values:[item objectAtIndex:2] keys:[item objectAtIndex:3]];
         }
-        NSDictionary *nodes = success ? [self _readNodes:error] : nil;
+        for (NSManagedObject *object in deleted) {
+            if (!success) break;
+            if ([inserted containsObject:object]) continue;
+            success = [self _deleteRow:[_schema entityNamed:[[object entity] name]]
+                                number:[[[object objectID] referenceObject] longLongValue] version:[object _storeVersion]
+                              oldFiles:oldFiles];
+        }
+        int code = success ? SQLITE_OK : sqlite3_errcode(_database);
+        // Metadata set on the store since it was opened is saved with the objects.
+        if (success && _metadataChanged) success = writeMetadata(_database, _openedMetadata, [self metadata]);
+        NSDictionary *nodes = !success ? nil : rows != nil ? [NSDictionary dictionary] : [self _readNodes:error];
         if (!nodes || ![self _execute:"COMMIT"]) {
             [self _execute:"ROLLBACK"];
-            return storeError(error, NSPersistentStoreSaveError);
+            for (NSString *file in newFiles)
+                [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
+            // NSManagedObjectConstraintMergeError
+            // NSCoreDataError for a value its transformer refused
+            return DarlingStoreError(error, _transformerRefused ? 134060
+                    : code == SQLITE_CONSTRAINT ? 133021 : NSPersistentStoreSaveError);
         }
-        _revision++;
-        [self _installNodes:nodes];
+        for (NSString *file in oldFiles)
+            [[NSFileManager defaultManager] removeItemAtPath:file error:NULL];
+        if (_metadataChanged) {
+            [_openedMetadata release];
+            _openedMetadata = [[self metadata] copy];
+            _metadataChanged = NO;
+        }
+        if (rows != nil) {
+            [self _updateNodesOfRows:rows inserted:inserted deleted:deleted];
+        } else {
+            _dataVersion = [self _readDataVersion];
+            [self _installNodes:nodes];
+        }
         return YES;
     }
 }
 
-- (BOOL)save:(NSError **)error { return storeError(error, NSPersistentStoreOperationError); }
+- (BOOL)save:(NSError **)error { return DarlingStoreError(error, NSPersistentStoreOperationError); }
+
+- (BOOL)_replaceDatabaseFromURL:(NSURL *)sourceURL
+                  sourceOptions:(NSDictionary *)sourceOptions
+                          error:(NSError **)error {
+    (void)sourceOptions;
+    const char *srcPath = [[sourceURL path] fileSystemRepresentation];
+    const char *dstPath = [[[self URL] path] fileSystemRepresentation];
+    if (!srcPath || !dstPath) return DarlingStoreError(error, NSPersistentStoreOperationError);
+
+    @synchronized(self) {
+        if (_isReadOnly) return DarlingStoreError(error, NSPersistentStoreOperationError);
+
+        struct stat srcSt;
+        if (stat(srcPath, &srcSt) != 0 || !S_ISREG(srcSt.st_mode) || srcSt.st_size == 0)
+            return DarlingStoreError(error, NSPersistentStoreOpenError);
+
+        sqlite3 *srcDb = NULL;
+        if (!openAndValidateSQLiteSource(srcPath, &srcDb, error))
+            return NO;
+
+        struct stat dstSt;
+        if (stat(dstPath, &dstSt) == 0 && srcSt.st_dev == dstSt.st_dev && srcSt.st_ino == dstSt.st_ino) {
+            sqlite3_close(srcDb);
+            return YES;
+        }
+
+        // Everything is read from the source before this store's database is overwritten.
+        sqlite3 *savedDb = _database;
+        NSMutableDictionary *savedTable = _objectIDTable;
+        NSString *savedIdentifier = [[[self identifier] copy] autorelease];
+        NSMutableDictionary *newTable = [[NSMutableDictionary alloc] init];
+        _database = srcDb;
+        _objectIDTable = newTable;
+        NSDictionary *metadata = readMetadata(srcDb);
+        BOOL legacy = metadata == nil;
+        BOOL compatible = legacy ? [self _isCompatibleLegacy] : [self _isCompatible];
+        if (compatible) {
+            if (legacy) metadata = legacyMetadata(srcDb);
+            [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];
+        }
+        NSDictionary *nodes = nil;
+        @try {
+            if (compatible)
+                nodes = legacy ? [self _readLegacyNodes:error] : [self _readNodes:error];
+        } @finally {
+            _database = savedDb;
+            _objectIDTable = savedTable;
+        }
+        BOOL ok = nodes != nil && performSQLiteBackup(srcDb, _database);
+        sqlite3_close(srcDb);
+        [newTable release];
+        if (ok && legacy) ok = [self _convertLegacyStore:error];
+        if (ok) {
+            [_objectIDTable removeAllObjects];
+            metadata = readMetadata(_database);
+            ok = metadata != nil;
+        }
+        if (ok) {
+            [self setIdentifier:[metadata objectForKey:NSStoreUUIDKey]];
+            nodes = [self _readNodes:error];
+            ok = nodes != nil;
+        }
+        if (!ok) {
+            [self setIdentifier:savedIdentifier];
+            return DarlingStoreError(error, !compatible ? NSPersistentStoreIncompatibleSchemaError : NSPersistentStoreOperationError);
+        }
+        [self _adopt:metadata nodes:nodes];
+        return YES;
+    }
+}
+
+- (NSString *)type { return NSSQLiteStoreType; }
+
+// A removed store holds its files no longer, so the program may delete or move them. The store object, which
+// contexts and object IDs may still keep, goes on with the nodes it has read.
+- (void)willRemoveFromPersistentStoreCoordinator:(NSPersistentStoreCoordinator *)coordinator {
+    [super willRemoveFromPersistentStoreCoordinator:coordinator];
+    @synchronized(self) {
+        sqlite3_close(_database);
+        _database = NULL;
+    }
+}
+
+- (void)dealloc {
+    sqlite3_close(_database);
+    [_modelDescription release];
+    [_oldModelDescription release];
+    [_selectedEntities release];
+    for (NSAtomicStoreCacheNode *node in _cacheNodes)
+        if ([node isKindOfClass:[DarlingSQLNode class]])
+            [(DarlingSQLNode *)node _leaveStore];
+    [self _unloadAll]; // loaded nodes refer to each other
+    [_loadedNodes release];
+    [_numbers release];
+    [_schema release];
+    [_openedMetadata release];
+    [super dealloc];
+}
+
 @end

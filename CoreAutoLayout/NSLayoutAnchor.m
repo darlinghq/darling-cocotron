@@ -20,6 +20,7 @@
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import "NSLayoutConstraintInternal.h"
+#include <math.h>
 
 @implementation NSLayoutAnchor
 
@@ -104,6 +105,41 @@
 // Mac Catalyst process on macOS 27.3).
 static const CGFloat systemSpacing = 8;
 
+// What an item knows of its text: the height of a line and how far it reaches below the baseline.
+// NO for an item without text.
+@interface NSObject (NSLayoutTextMetrics)
+- (BOOL) _layoutLineHeight: (CGFloat *) height depth: (CGFloat *) depth lastLine: (BOOL) last;
+@end
+
+static BOOL isBaseline(NSLayoutAnchor *anchor) {
+    NSLayoutAttribute attribute = [anchor attribute];
+    return attribute == NSLayoutAttributeLastBaseline || attribute == NSLayoutAttributeFirstBaseline;
+}
+
+static CGFloat systemSpacingBelow(NSLayoutAnchor *above, NSLayoutAnchor *below, CGFloat multiplier) {
+    CGFloat heightAbove = 0, depthAbove = 0, heightBelow = 0, depthBelow = 0;
+    if (!isBaseline(above) && !isBaseline(below))
+        return systemSpacing * multiplier;
+    id itemAbove = [above item], itemBelow = [below item];
+    BOOL textAbove = [itemAbove respondsToSelector: @selector(_layoutLineHeight:depth:lastLine:)] &&
+                     [itemAbove _layoutLineHeight: &heightAbove depth: &depthAbove lastLine: YES];
+    BOOL textBelow = [itemBelow respondsToSelector: @selector(_layoutLineHeight:depth:lastLine:)] &&
+                     [itemBelow _layoutLineHeight: &heightBelow depth: &depthBelow lastLine: NO];
+    // QUIRK: with a baseline at either end the distance follows from the fonts, whatever the attribute of the
+    // other end: from text to text the depth of the upper font and what the lower one's line has above its
+    // baseline, from text to something else half a line, and from something else to text 1.1 lines, in whole
+    // points after the multiplication. Only that it depends on the fonts is documented. Evidence: black-box
+    // observation on macOS 26.7.3 (Mac Catalyst, tier 2), 9 to 40 points; below text of 9 and 13 points it is
+    // up to half a point more there. Test: tests/src/uikit_system_spacing.m
+    if (textAbove && textBelow)
+        return ceil(multiplier * (depthAbove + heightBelow - depthBelow) - 0.001);
+    if (textAbove)
+        return ceil(multiplier * heightAbove / 2 + 0.001);
+    if (textBelow)
+        return ceil(multiplier * heightBelow * 1.1 - 0.001);
+    return systemSpacing * multiplier;
+}
+
 /* The distance between two anchors of one axis, as a dimension: constraining it
  * to a constant relates the other anchor to this one. It has no item or attribute of its own. */
 @interface _NSLayoutOffsetDimension : NSLayoutDimension {
@@ -181,15 +217,15 @@ static const CGFloat systemSpacing = 8;
 }
 
 - (NSLayoutConstraint *) constraintEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
-    return [self _constraintWithRelation: NSLayoutRelationEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+    return [self _constraintWithRelation: NSLayoutRelationEqual anchor: anchor multiplier: 1 constant: systemSpacingBelow(anchor, self, m)];
 }
 
 - (NSLayoutConstraint *) constraintGreaterThanOrEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
-    return [self _constraintWithRelation: NSLayoutRelationGreaterThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+    return [self _constraintWithRelation: NSLayoutRelationGreaterThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacingBelow(anchor, self, m)];
 }
 
 - (NSLayoutConstraint *) constraintLessThanOrEqualToSystemSpacingBelowAnchor: (NSLayoutYAxisAnchor *) anchor multiplier: (CGFloat) m {
-    return [self _constraintWithRelation: NSLayoutRelationLessThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacing * m];
+    return [self _constraintWithRelation: NSLayoutRelationLessThanOrEqual anchor: anchor multiplier: 1 constant: systemSpacingBelow(anchor, self, m)];
 }
 
 @end

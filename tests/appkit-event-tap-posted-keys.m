@@ -2,11 +2,12 @@
 //
 // Keys that a program posts pass each of its event taps once, also when the window of another process gets them: that
 // process asks each tap about the keys that arrive, and those of the poster have seen them already. The same goes for the
-// taps of a third process. What the user types in between reaches the taps as input of the user.
+// taps of a third process. What the user types in between reaches the taps as input of the user. A posted scroll of several
+// steps, which the window system sends as one event for each step, passes each tap once as well.
 //
 // The test starts itself again for each process. The keys of the user have to come from the window system:
 // appkit-event-tap-other-process.sh runs the test and types what it asks for. On Wayland the desktop has to let the test
-// post keys, before the first one.
+// post keys and use the pointer, before the first one.
 //
 // Build: clang -arch x86_64 -framework AppKit -framework Carbon -o appkit-event-tap-posted-keys appkit-event-tap-posted-keys.m
 #import <AppKit/AppKit.h>
@@ -26,9 +27,13 @@ static NSMutableString *received, *tapped[2];
 static int tapCount;
 static NSWindow *window;
 
-// The letter and + or -, S for the shift key, with ! when the event is not a posted one.
+// The letter and + or -, S for the shift key, or scroll, with ! when the event is not a posted one.
 static void append(NSMutableString *log, CGEventRef event) {
     CGEventType type = CGEventGetType(event);
+    if (type == kCGEventScrollWheel) {
+        [log appendString: CGEventGetIntegerValueField(event, kCGEventSourceUnixProcessID) == 0 ? @"scroll! " : @"scroll "];
+        return;
+    }
     UniChar character = 'S';
     UniCharCount length = 0;
     BOOL down = type == kCGEventKeyDown;
@@ -43,7 +48,7 @@ static void append(NSMutableString *log, CGEventRef event) {
 static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *info) {
     if (type == kCGEventTapDisabledByTimeout)
         [(id) info appendString: @"timeout "];
-    else if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged)
+    else if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged || type == kCGEventScrollWheel)
         append(info, event);
     return event;
 }
@@ -88,6 +93,8 @@ static void *postKeys(void *info) {
 - (void) sendEvent: (NSEvent *) event {
     if ([event type] == NSEventTypeKeyDown || [event type] == NSEventTypeKeyUp)
         [received appendFormat: @"%@%c ", [event characters], [event type] == NSEventTypeKeyDown ? '+' : '-'];
+    if ([event type] == NSEventTypeScrollWheel)
+        [received appendString: @"scroll "];
     [super sendEvent: event];
 }
 
@@ -102,8 +109,9 @@ static void *postKeys(void *info) {
         [window makeKeyAndOrderFront: nil];
         [self activateIgnoringOtherApps: YES];
     }
-    if ([command isEqual: @"tap"]) { // <listen or active> <types besides those of the keyboard>
-        CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) | CGEventMaskBit(kCGEventFlagsChanged);
+    if ([command isEqual: @"tap"]) { // <listen or active> <types besides those of the keyboard and the wheel>
+        CGEventMask mask = CGEventMaskBit(kCGEventKeyDown) | CGEventMaskBit(kCGEventKeyUp) | CGEventMaskBit(kCGEventFlagsChanged)
+            | CGEventMaskBit(kCGEventScrollWheel);
         tapped[tapCount] = [NSMutableString new];
         CFMachPortRef tap = CGEventTapCreate(kCGAnnotatedSessionEventTap, kCGHeadInsertEventTap,
             [[words objectAtIndex: 1] isEqual: @"listen"] ? kCGEventTapOptionListenOnly : kCGEventTapOptionDefault,
@@ -116,6 +124,15 @@ static void *postKeys(void *info) {
     if ([command isEqual: @"post"]) {
         pthread_t thread;
         pthread_create(&thread, NULL, postKeys, [words retain]);
+    }
+    if ([command isEqual: @"scroll"]) { // <steps>, in the middle of the windows
+        CGPoint middle = CGPointMake(250, NSMaxY([[NSScreen mainScreen] frame]) - 200);
+        CGEventRef move = CGEventCreateMouseEvent(NULL, kCGEventMouseMoved, middle, 0);
+        CGEventRef scroll = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, [[words objectAtIndex: 1] intValue]);
+        CGEventPost(kCGHIDEventTap, move);
+        CGEventPost(kCGHIDEventTap, scroll);
+        CFRelease(move);
+        CFRelease(scroll);
     }
     if ([command isEqual: @"received"] || [command isEqual: @"tapped"]) {
         NSMutableString *log = [command isEqual: @"received"] ? received : tapped[[[words objectAtIndex: 1] intValue]];
@@ -280,6 +297,14 @@ static void run(Process front, Process poster, Process third) {
     usleep(300000);
     printf("TYPE u\n");
     arrived(front, poster, third, @"abcdefabcdefabcdefabcdefabcdefabcdefabcdefabcdef", @"u", "a key of the user in between");
+    tell(poster, @"scroll 3");
+    sleep(1);
+    printf("a scroll of three steps\n");
+    expect([tell(front, @"received") hasPrefix: @"scroll "] ? @"yes" : @"no", @"yes", "  the window gets it");
+    expect(tell(poster, @"tapped 0"), @"scroll ", "  the first tap of the poster");
+    expect(tell(poster, @"tapped 1"), @"scroll ", "  the second one");
+    expect(tell(third, @"tapped 0"), @"scroll ", "  the first tap of a third process");
+    expect(tell(third, @"tapped 1"), @"scroll ", "  the second one");
 }
 
 int main(int argc, char **argv) {

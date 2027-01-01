@@ -301,22 +301,23 @@ static char compositionSelectionKey;
 
 - (NSRect) candidateRectOnScreen {
     if (![_client respondsToSelector:
-            @selector(firstRectForCharacterRange:actualRange:)])
+            @selector(firstRectForCharacterRange:actualRange:)] ||
+        ![_client respondsToSelector: @selector(hasMarkedText)] ||
+        ![_client hasMarkedText] ||
+        ![_client respondsToSelector: @selector(markedRange)])
         return NSZeroRect;
 
-    NSRange range;
-    if ([_client respondsToSelector: @selector(hasMarkedText)] &&
-        [_client hasMarkedText]) {
-        range = [_client markedRange];
-        range = NSMakeRange(range.location + [self compositionSelection].location, 0);
-    } else if ([_client respondsToSelector: @selector(selectedRange)]) {
-        range = [_client selectedRange];
-        range.length = 0;
-    } else
+    NSRange range = [_client markedRange];
+    if (range.location >= NSNotFound)
         return NSZeroRect;
-    if (range.location == NSNotFound)
+    NSUInteger caretOffset = [self compositionSelection].location;
+    if (caretOffset > range.length)
+        caretOffset = range.length;
+    if (caretOffset >= NSNotFound - range.location)
         return NSZeroRect;
-    return [_client firstRectForCharacterRange: range actualRange: NULL];
+    range = NSMakeRange(range.location + caretOffset, 0);
+    NSRange actual = NSMakeRange(NSNotFound, 0);
+    return [_client firstRectForCharacterRange: range actualRange: &actual];
 }
 
 @end

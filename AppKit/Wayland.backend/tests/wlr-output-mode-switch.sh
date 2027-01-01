@@ -70,4 +70,9 @@ run exit "" "$@" exit || fail=1
 grep -q '^switched' "$work/exit.out" || fail=1
 grep -q '^FINAL 1280x720@60000' "$work/exit.log" || { echo "FAIL: exit: mode not restored at exit"; fail=1; }
 
+# A thread switches the mode and back, with the main thread in its run loop and with the main thread waiting for it.
+run thread "" "$@" thread || fail=1
+[ "$(grep -c '^APPLIED 1024x768@' "$work/thread.log")" -eq 2 ] || { echo "FAIL: thread: no switch"; fail=1; }
+[ "$(grep -c '^APPLIED 1280x720@60000' "$work/thread.log")" -eq 2 ] || { echo "FAIL: thread: no switch back"; fail=1; }
+
 [ $fail = 0 ] && echo PASS || { echo FAIL; exit 1; }

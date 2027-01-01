@@ -41,6 +41,12 @@ typedef MockString *CFAttributedStringRef;
 typedef struct MockLine {
     double advance;
 } MockLine;
+// The host width model does not reorder text or allocate a bidi paragraph.
+typedef struct { void *bidi; } KTBidiParagraph;
+static void KTCoreTextClearBidiParagraph(KTBidiParagraph *paragraph) {
+    if (paragraph->bidi != NULL) abort();
+}
+
 typedef MockLine *CTLineRef;
 typedef void *CTTypesetterRef;
 

@@ -330,6 +330,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _excludedFromWindowsMenu;
         BOOL _isDeferred;
         BOOL _dynamicDepthLimit;
+        NSWindowDepth _depthLimit;
         BOOL _canStoreColor;
         BOOL _isOneShot;
         BOOL _useOptimizedDrawing;
@@ -362,6 +363,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _showsResizeIndicator;
         BOOL _showsToolbarButton;
         BOOL _ignoresMouseEvents;
+        BOOL _ignoresMouseEventsSet; // -setIgnoresMouseEvents: was sent
         BOOL _isMovableByWindowBackground;
         NSWindowAnimationBehavior _animationBehavior;
         NSWindowSharingType _sharingType;
@@ -379,6 +381,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 
 
         NSMutableDictionary *_threadToContext;
+        NSUInteger _contextGeneration; // goes up when the contexts in _threadToContext are given up
 
         NSUndoManager *_undoManager;
 
@@ -463,6 +466,14 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // Set by the private -setInspectorBar:; nil by default.
         id _inspectorBar;
         BOOL _titlebarHandlesDoubleClickWhenTransparent;
+        // What the observers of contentLayoutRect and the content view were last told, see NSWindowFullSizeContent.m.
+        NSRect _reportedContentLayoutRect;
+        CGFloat _reportedContentCover;
+        BOOL _answersReportedContentLayoutRect;
+        BOOL _installingFirstContentView;
+        // The scroll views under the title bar or toolbar (weak), and whether content is scrolled under it.
+        NSHashTable *_scrollViewsUnderTitlebar;
+        BOOL _contentIsScrolledUnderTitlebar;
         BOOL _hasHorizontalAnchorAttribute;
         BOOL _hasVerticalAnchorAttribute;
         NSLayoutAttribute _horizontalAnchorAttribute;

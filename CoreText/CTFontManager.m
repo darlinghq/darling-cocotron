@@ -148,6 +148,54 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
     return true;
 }
 
+bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef * errors)
+{
+    CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
+    NSMutableArray *errList = [NSMutableArray array];
+    NSMutableArray *added = [NSMutableArray array];
+    bool failed = false;
+    for (CFIndex i = 0; i < count; i++) {
+        CFURLRef url = (CFURLRef) CFArrayGetValueAtIndex(fontURLs, i);
+        CFErrorRef err = NULL;
+        if (registerFontsForURL(url, scope, errors != NULL ? &err : NULL)) {
+            if (url != NULL)
+                [added addObject: (NSURL *) url];
+        } else {
+            failed = true;
+            if (err != NULL) {
+                [errList addObject: (NSError *) err];
+                CFRelease(err);
+            }
+        }
+    }
+    if ([added count] > 0)
+        postFontsChanged(kCTFontManagerAvailableFontURLsAddedKey, added);
+    if (errors != NULL)
+        *errors = [errList count] > 0 ? (CFArrayRef) [errList copy] : NULL;
+    return !failed;
+}
+
+bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef * errors)
+{
+    CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
+    NSMutableArray *errList = [NSMutableArray array];
+    bool failed = false;
+    for (CFIndex i = 0; i < count; i++) {
+        CFURLRef url = (CFURLRef) CFArrayGetValueAtIndex(fontURLs, i);
+        CFErrorRef err = NULL;
+        if (!CTFontManagerUnregisterFontsForURL(url, scope, errors != NULL ? &err : NULL)) {
+            failed = true;
+            if (err != NULL) {
+                [errList addObject: (NSError *) err];
+                CFRelease(err);
+            }
+        }
+    }
+    if (errors != NULL)
+        *errors = [errList count] > 0 ? (CFArrayRef) [errList copy] : NULL;
+    return !failed;
+}
+
 // The codes are those of macOS 26.7.3, except that macOS also answers NotRegistered for a scope other than that of the
 // registration (ignored here, as CTFontManagerRegisterFontsForURL does) and for a registered file that was deleted,
 // and another code for a NULL URL.

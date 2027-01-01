@@ -366,6 +366,11 @@ CGError _CGSActivateProcess(pid_t pid, uint32_t options)
 	return giveFocus(pid) ? kCGErrorSuccess : requestActivation(pid, options);
 }
 
+void _CGSGiveFocusToProcess(pid_t pid)
+{
+	(void) giveFocus(pid);
+}
+
 #define kCGSProcessHiddenNotificationPrefix "org.darlinghq.process-hidden."
 
 CGError _CGSSendProcessCommand(pid_t pid, uint32_t command)
@@ -1155,6 +1160,38 @@ BOOL _CGSMenuBarUsesWindows(void)
 BOOL _CGSMenuStripOnMainWindowOnly(void)
 {
 	return _CGSMenuBarStyle() != kCGSMenuBarStyleWindow;
+}
+
+// NSApplicationPresentationAutoHideMenuBar and NSApplicationPresentationHideMenuBar
+static const unsigned long kCGSPresentationHidesMenuBar = (1 << 2) | (1 << 3);
+
+static unsigned long g_presentationOptions;
+
+unsigned long _CGSPresentationOptions(void)
+{
+	return __atomic_load_n(&g_presentationOptions, __ATOMIC_RELAXED);
+}
+
+void _CGSSetPresentationOptions(unsigned long options)
+{
+	__atomic_store_n(&g_presentationOptions, options, __ATOMIC_RELAXED);
+	CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
+bool _CGSMenuBarHidden(void)
+{
+	if (_CGSPresentationOptions() & kCGSPresentationHidesMenuBar)
+		return YES;
+
+	uint32_t count = 0;
+	CGDirectDisplayID displays[16];
+
+	if (CGGetActiveDisplayList(16, displays, &count) != kCGErrorSuccess)
+		return NO;
+	for (uint32_t i = 0; i < count; i++)
+		if (CGDisplayIsCaptured(displays[i]))
+			return YES;
+	return NO;
 }
 
 static NSMutableSet* g_menuBarWindowOwners;

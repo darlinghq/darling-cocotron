@@ -92,7 +92,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // The number of samples per pixel (3: RGB, 1: gray) when the directory holds 8 bit
 // chunky samples without an alpha or other extra sample, else 0. Such an image is
 // decoded without an alpha channel.
-- (unsigned) opaqueSamplesPerPixel;
+- (unsigned char *) copyNativePixelsFromData: (NSData *) data
+                                      depth: (unsigned *) depth
+                                   channels: (unsigned *) channels
+                                      alpha: (unsigned *) alpha
+                                photometric: (unsigned *) photometric;
 
 - (BOOL) getRGBAImageBytes: (unsigned char *) bytes data: (NSData *) data;
 

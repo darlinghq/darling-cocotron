@@ -34,6 +34,22 @@
 // A message of the protocol is at most 4000 bytes long, and the surrounding text goes in one.
 static const NSUInteger kMaxSurroundingBytes = 4000;
 
+// One event of the zwp_text_input_v3, kept until the dispatch is over (see -textInputEvent:arguments:).
+@interface CGSWaylandInputMethodEvent : NSObject {
+@public
+    uint32_t _opcode, _window;
+    NSString *_text;
+    int32_t _first, _second;
+}
+@end
+
+@implementation CGSWaylandInputMethodEvent
+- (void) dealloc {
+    [_text release];
+    [super dealloc];
+}
+@end
+
 @implementation CGSWaylandInputMethod
 
 - (instancetype) initWithConnection: (CGSConnectionWayland *) connection {
@@ -79,7 +95,6 @@ static const NSUInteger kMaxSurroundingBytes = 4000;
 - (void) detach {
     if (_textInput == NULL)
         return;
-    [self left: YES];
     WaylandMarshal(_textInput, WP_TEXT_INPUT_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     _textInput = NULL;
 }
@@ -101,6 +116,7 @@ static const NSUInteger kMaxSurroundingBytes = 4000;
 - (void) managerRemoved {
     if (_manager == NULL)
         return;
+    [self textInputEvent: WP_TEXT_INPUT_EV_LEAVE arguments: NULL];
     [self detach];
     WaylandMarshal(_manager, WP_TEXT_INPUT_MANAGER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     _manager = NULL;
@@ -109,12 +125,14 @@ static const NSUInteger kMaxSurroundingBytes = 4000;
 
 - (void) seatRemoved {
     // The text input is made from the seat, and goes with it.
+    [self textInputEvent: WP_TEXT_INPUT_EV_LEAVE arguments: NULL];
     [self detach];
     _seat = NULL;
     _seatName = 0;
 }
 
 - (void) stop {
+    [self left: YES];
     [self detach];
     if (_manager != NULL) {
         WaylandMarshal(_manager, WP_TEXT_INPUT_MANAGER_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
@@ -371,11 +389,40 @@ static NSUInteger utf16OffsetOfUTF8Offset(NSString *text, int byteOffset) {
     postEvent(window, kCGSToplevelEventInputMethodPreedit, preedit, CFRangeMake(begin, end - begin));
 }
 
+// The window's program changes its text for these events, so they are applied after the dispatch, in their order: the
+// program can be what made the process read them, by asking for the state of the keys in the middle of anything (see
+// -[CGSConnectionWayland refreshHardwareState]).
 - (void) textInputEvent: (uint32_t) opcode arguments: (union wl_argument *) args {
+    CGSWaylandInputMethodEvent *event = [[CGSWaylandInputMethodEvent alloc] init];
+
+    event->_opcode = opcode;
     switch (opcode) {
     case WP_TEXT_INPUT_EV_ENTER:
+        event->_window = [_connection windowIDForSurface: (struct wl_proxy *) args[0].o];
+        break;
+
+    case WP_TEXT_INPUT_EV_PREEDIT_STRING:
+        event->_first = args[1].i;
+        event->_second = args[2].i;
+        // fall through
+    case WP_TEXT_INPUT_EV_COMMIT_STRING:
+        event->_text = args[0].s != NULL ? [[NSString alloc] initWithUTF8String: args[0].s] : nil;
+        break;
+
+    case WP_TEXT_INPUT_EV_DELETE_SURROUNDING_TEXT:
+        event->_first = args[0].i;
+        event->_second = args[1].i;
+        break;
+    }
+    [_connection performAfterDispatchTarget: self action: @selector(applyEvent:) object: event other: nil];
+    [event release];
+}
+
+- (void) applyEvent: (CGSWaylandInputMethodEvent *) event {
+    switch (event->_opcode) {
+    case WP_TEXT_INPUT_EV_ENTER:
         [self left: YES];
-        _entered = [_connection windowIDForSurface: (struct wl_proxy *) args[0].o];
+        _entered = event->_window;
         [self sync];
         break;
 
@@ -385,19 +432,19 @@ static NSUInteger utf16OffsetOfUTF8Offset(NSString *text, int byteOffset) {
 
     case WP_TEXT_INPUT_EV_PREEDIT_STRING:
         [_pendingPreedit release];
-        _pendingPreedit = args[0].s != NULL ? [[NSString alloc] initWithUTF8String: args[0].s] : nil;
-        _pendingCursorBegin = args[1].i;
-        _pendingCursorEnd = args[2].i;
+        _pendingPreedit = [event->_text retain];
+        _pendingCursorBegin = event->_first;
+        _pendingCursorEnd = event->_second;
         break;
 
     case WP_TEXT_INPUT_EV_COMMIT_STRING:
         [_pendingCommit release];
-        _pendingCommit = args[0].s != NULL ? [[NSString alloc] initWithUTF8String: args[0].s] : nil;
+        _pendingCommit = [event->_text retain];
         break;
 
     case WP_TEXT_INPUT_EV_DELETE_SURROUNDING_TEXT:
-        _pendingDeleteBefore = args[0].u;
-        _pendingDeleteAfter = args[1].u;
+        _pendingDeleteBefore = (uint32_t) event->_first;
+        _pendingDeleteAfter = (uint32_t) event->_second;
         break;
 
     case WP_TEXT_INPUT_EV_DONE:

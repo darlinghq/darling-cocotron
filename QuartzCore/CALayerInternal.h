@@ -101,6 +101,8 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // layer's own coordinates. A CALayerHost draws the hosted context's frame
 // instead, at that frame's size, where the hosted tree lies.
 - (id) _contentsForRendering: (CGRect *) rect;
+// -contents with a reference for the caller, for code that is not part of a frame. AppKit uses it too.
+- (id) _copyContents;
 // The rectangle, in the layer's own coordinates, that -display fills with content
 // and CARenderer draws it over. The default is the bounds. A shape layer is not
 // clipped to its bounds, so its extent is where its path lies.
@@ -188,6 +190,8 @@ __attribute__((visibility("hidden"))) BOOL CALayerSetRectComponent(CGRect *rect,
 // While set, -render draws the tree as it is: it neither lays out the layers nor has them
 // display, so no delegate or layer subclass code runs in the pass.
 - (void) _setCompositesOnly: (BOOL) value;
+// As -nextFrameTime, but an animation that jumps from value to value only counts with its next jump.
+- (CFTimeInterval) _nextStepTime;
 // The time -render draws the layers at: the one the frame began with, or now outside a frame.
 - (CFTimeInterval) _renderTime;
 // The area -render draws the tree into at the given time, in the coordinates

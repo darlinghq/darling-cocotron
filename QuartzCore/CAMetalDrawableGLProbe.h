@@ -2,7 +2,7 @@
 // current OpenGL context. Included after the OpenGL headers, by CAMetalDrawable.mm,
 // by tests/quartzcore-metal-drawable-gl-host.c, which runs them on a host context
 // without Darling, and by tests/quartzcore-metal-drawable-gl-legacy-host.c, which
-// runs them against fake GL calls of a legacy 2.1 context.
+// runs the extension check against a fake host.
 
 #ifndef CA_METAL_DRAWABLE_GL_PROBE_H
 #define CA_METAL_DRAWABLE_GL_PROBE_H
@@ -70,74 +70,33 @@ static inline bool CAMetalDrawableGLHasDeviceUUID(const uint8_t* metalUUID) {
 static const char* const CAMetalDrawableGLMemoryObjectExtensions[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd" };
 #define CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT 2
 
-// The first of the `requiredCount` extensions in `required` that the `haveCount` names in `have` lack, or NULL when
-// it has them all.
-static inline const char* CAMetalDrawableGLFirstMissingExtension(const char* const* have, size_t haveCount, const char* const* required, size_t requiredCount) {
-	for (size_t r = 0; r < requiredCount; ++r) {
-		bool found = false;
-		for (size_t h = 0; h < haveCount && !found; ++h) {
-			found = have[h] && strcmp(have[h], required[r]) == 0;
-		}
-		if (!found) {
-			return required[r];
-		}
-	}
-	return NULL;
-}
+// What the host's OpenGL under the current context has (private, of our OpenGL framework): 1 or 0, and -1 when no
+// context is current. Sharing objects with Vulkan asks this, not the context's extension strings, which are those of
+// its profile as on macOS and name none of the sharing extensions.
+#ifdef __cplusplus
+extern "C"
+#endif
+int _CGLHostHasExtension(const char* name);
 
-// The same for the space-separated extension string of glGetString(GL_EXTENSIONS). A name matches only as a whole
-// token, so GL_EXT_memory_object is not found inside GL_EXT_memory_object_fd.
-static inline const char* CAMetalDrawableGLFirstMissingExtensionInList(const char* list, const char* const* required, size_t requiredCount) {
-	for (size_t r = 0; r < requiredCount; ++r) {
-		size_t length = strlen(required[r]);
-		bool found = false;
-		for (const char* at = list; length > 0 && !found && (at = strstr(at, required[r])) != NULL; at += length) {
-			found = (at == list || at[-1] == ' ') && (at[length] == ' ' || at[length] == '\0');
-		}
-		if (!found) {
-			return required[r];
-		}
-	}
-	return NULL;
-}
-
-// The first extension of `required` that the current context lacks, or NULL when it has them all. A context that
-// lists no extensions at all (none is current) has nothing to say, sets `*queried` to false and returns NULL.
+// The first extension of `required` that the host lacks, or NULL when it has them all. With no current context there
+// is nothing to ask: sets `*queried` to false and returns NULL.
 static inline const char* CAMetalDrawableGLMissingExtension(const char* const* required, size_t requiredCount, bool* queried) {
 	if (queried) {
 		*queried = false;
 	}
-	CAMetalDrawableGLClearErrors();
-
-	GLint count = 0;
-	glGetIntegerv(GL_NUM_EXTENSIONS, &count);
-	if (glGetError() != GL_NO_ERROR || count <= 0) {
-		CAMetalDrawableGLClearErrors();
-		// A legacy 2.1 context has no GL_NUM_EXTENSIONS or glGetStringi (GL 3.0), only the old extension string.
-		const char* list = (const char*)glGetString(GL_EXTENSIONS);
-		CAMetalDrawableGLClearErrors();
-		if (!list) {
+	for (size_t i = 0; i < requiredCount; ++i) {
+		int has = _CGLHostHasExtension(required[i]);
+		if (has < 0) {
 			return NULL;
 		}
 		if (queried) {
 			*queried = true;
 		}
-		return CAMetalDrawableGLFirstMissingExtensionInList(list, required, requiredCount);
+		if (!has) {
+			return required[i];
+		}
 	}
-	const char** have = (const char**)malloc((size_t)count * sizeof(*have));
-	if (!have) {
-		return NULL;
-	}
-	for (GLint i = 0; i < count; ++i) {
-		have[i] = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i);
-	}
-	if (queried) {
-		*queried = true;
-	}
-	const char* missing = CAMetalDrawableGLFirstMissingExtension(have, (size_t)count, required, requiredCount);
-	free(have);
-	CAMetalDrawableGLClearErrors();
-	return missing;
+	return NULL;
 }
 
 #endif
