@@ -1057,7 +1057,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 
 // What may not be written is refused before any writer runs. Saving over the
 // document's own file needs write permission on it, as on macOS; another file
-// that is overwritten does not (hosted run 53089321108). A folder that is not a
+// that is overwritten does not (hosted run 53089321108). A locked file
+// (chflags) is never replaced; Darling stores the flag without enforcing it,
+// and access() does not look at it. A folder that is not a
 // package or the document's own is never replaced: everything in it would be
 // removed. macOS replaces it (same run); we differ.
 - (BOOL) _mayWriteFile: (NSString *) path
@@ -1069,8 +1071,13 @@ static BOOL writesACopy(NSSaveOperationType operation) {
             resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path])];
     int failure = 0;
 
+    struct stat info;
+
     if (![self _isOwnItem: target] && isPlainFolder(target))
         failure = EISDIR;
+    else if (stat([target fileSystemRepresentation], &info) == 0 &&
+             (info.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE)) != 0)
+        failure = EPERM;
     else if (own &&
              (operation == NSSaveOperation ||
               operation == NSAutosaveInPlaceOperation) &&
