@@ -461,7 +461,8 @@ private:
             NSEdgeInsets insets = g.reads.alignmentInsets;
             // The epsilon is the solver's rounding error; any less than the natural width may wrap. 0 is unwrapped.
             bool narrower = natural == noIntrinsicMetric || width - insets.left - insets.right < natural - 1e-6;
-            CGFloat wrap = narrower ? width : 0;
+            // A width solved to 0 stands for unwrapped too, and can come out as 1e-13: text does not wrap at that.
+            CGFloat wrap = narrower && width > 1e-6 ? width : 0;
             CGFloat &used = wrapWidths[view];
             if (wrap != used && [view _intrinsicContentSizeForLayoutWidth:wrap].height !=
                                         [view _intrinsicContentSizeForLayoutWidth:used].height)
