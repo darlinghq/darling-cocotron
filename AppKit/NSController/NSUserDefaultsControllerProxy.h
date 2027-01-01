@@ -26,6 +26,7 @@
 - (void) invalidate;
 - (void) _setInitialValues: (NSDictionary *) values;
 - (void) _setAppliesImmediately: (BOOL) flag;
+- (void) _writeEditedKeys;
 - (void) save;
 - (void) revert;
 - (void) revertToInitialValues;

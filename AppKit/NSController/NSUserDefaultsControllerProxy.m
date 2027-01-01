@@ -103,6 +103,11 @@ static BOOL valuesEqual(id a, id b) {
     if (!_invalidated)
         _appliesImmediately = flag;
     [_lock unlock];
+
+    // Guess: Apple does not document what becomes of unsaved edits here. They
+    // are written, so that nothing the user entered is lost or stuck.
+    if (flag)
+        [self _writeEditedKeys];
 }
 
 // Call with _lock held. The old value is autoreleased, so that its dealloc
@@ -266,14 +271,16 @@ static BOOL valuesEqual(id a, id b) {
     }
 }
 
-- (void) save {
+- (void) _writeEditedKeys {
     id sentinel = deletedSentinel();
-    [[self retain] autorelease];
+    NSArray *keys = nil;
     NSDictionary *snapshot = nil;
     NSUserDefaults *defaults = nil;
+    [[self retain] autorelease];
 
     [_lock lock];
     if (!_invalidated) {
+        keys = [_editedKeys allObjects];
         snapshot = [[_cachedValues copy] autorelease];
         defaults = [[_defaults retain] autorelease];
     }
@@ -281,7 +288,7 @@ static BOOL valuesEqual(id a, id b) {
 
     if (defaults == nil)
         return;
-    for (NSString *key in snapshot) {
+    for (NSString *key in keys) {
         id val = [snapshot objectForKey: key];
         if (val == sentinel)
             [defaults removeObjectForKey: key];
@@ -299,27 +306,26 @@ static BOOL valuesEqual(id a, id b) {
     }
 }
 
+- (void) save {
+    [_lock lock];
+    BOOL appliesImmediately = _appliesImmediately;
+    [_lock unlock];
+
+    if (!appliesImmediately)
+        [self _writeEditedKeys];
+}
+
 - (void) revertToInitialValues {
     [[self retain] autorelease];
     [_lock lock];
-    NSArray *keys = [_cachedValues allKeys];
     NSDictionary *initial = [[_initialValues retain] autorelease];
     [_lock unlock];
 
-    for (NSString *key in keys) {
-        [self willChangeValueForKey: key];
-        id val = [initial objectForKey: key];
-        [_lock lock];
-        if (!_invalidated) {
-            if (val != nil && !_appliesImmediately)
-                [_editedKeys addObject: key];
-            else
-                [_editedKeys removeObject: key];
-            [self _setCachedValue: val forKey: key];
-        }
-        [_lock unlock];
-        [self didChangeValueForKey: key];
-    }
+    if (initial == nil)
+        return;
+    [self revert];
+    for (NSString *key in initial)
+        [self setValue: [initial objectForKey: key] forKey: key];
 }
 
 - (void) userDefaultsDidChange: (id) notification {
@@ -344,41 +350,9 @@ static BOOL valuesEqual(id a, id b) {
 }
 
 - (BOOL) hasUnappliedChanges {
-    id sentinel = deletedSentinel();
-    NSDictionary *snapshot = nil;
-    NSUserDefaults *defaults = nil;
-    NSDictionary *initialValues = nil;
-
     [_lock lock];
-    if (!_invalidated) {
-        snapshot = [_cachedValues copy];
-        defaults = [_defaults retain];
-        initialValues = [_initialValues retain];
-    }
+    BOOL changed = !_invalidated && [_editedKeys count] > 0;
     [_lock unlock];
-
-    BOOL changed = NO;
-    if (defaults != nil) {
-        for (NSString *key in snapshot) {
-            id cached = [snapshot objectForKey: key];
-            id defVal = [defaults objectForKey: key];
-            if (cached == sentinel) {
-                if (defVal != nil) {
-                    changed = YES;
-                    break;
-                }
-            } else {
-                id effectiveDef = (defVal != nil) ? defVal : [initialValues objectForKey: key];
-                if (!valuesEqual(cached, effectiveDef)) {
-                    changed = YES;
-                    break;
-                }
-            }
-        }
-    }
-    [snapshot release];
-    [defaults release];
-    [initialValues release];
     return changed;
 }
 
