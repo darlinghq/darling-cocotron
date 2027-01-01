@@ -10,6 +10,6 @@ for start in 'const void \*scanlineAtY(' 'int smallGrayAtColumn(' 'O2argb8u \*re
     'uint8_t \*readSmallGray_A8('; do
     sed -n "/^ONYX2D_STATIC[A-Z_]* $start.*{\$/,/^}\$/p" "$tests/../Onyx2D/O2Image.m"
 done >"$out/readers.inc"
-clang -g -O2 -Wall -fsanitize=address,undefined -fno-sanitize-recover=all -I"$out" -o "$out/test" \
+clang -g -O2 -Wall -I"$tests/../Onyx2D" -fsanitize=address,undefined -fno-sanitize-recover=all -I"$out" -o "$out/test" \
     "$tests/onyx2d-image-small-gray-readers.c"
 "$out/test"

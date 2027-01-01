@@ -530,7 +530,9 @@ static void O2SurfaceWrite_argb32f_to_16(O2Surface *self, int x, int y, O2argb32
             putComponent16(scanline, c.r, little);
             putComponent16(scanline + 2, c.g, little);
             putComponent16(scanline + 4, c.b, little);
-            putComponent16(scanline + 6, c.a, little);
+            putComponent16(scanline + 6,
+                           (self->_bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaNoneSkipLast ? 1 : c.a,
+                           little);
             scanline += 8;
         }
     }

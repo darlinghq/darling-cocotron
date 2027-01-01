@@ -2129,11 +2129,60 @@ static void logSkippedContents(id object, const char *site) {
     NSLog(@"CARenderer: %s draws nothing for an object of class %@, which is not a CGImage or an IOSurface and gives no CGImage", site, name);
 }
 
+// Draws an image into a new bitmap of premultiplied RGBA8 pixels in the space of the screen, which any image can be
+// uploaded from. NULL when there is no memory for it.
+static CGImageRef createRGBAImage(CGImageRef image) {
+    size_t width = CGImageGetWidth(image), height = CGImageGetHeight(image);
+
+    if (width == 0 || height == 0 || width > INT_MAX / 4 || height > INT_MAX || height > SIZE_MAX / (width * 4))
+        return NULL;
+
+    CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
+    CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, width * 4, space,
+                                                 kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGImageRef result = NULL;
+
+    CGColorSpaceRelease(space);
+    if (context != NULL) {
+        CGContextSetInterpolationQuality(context, kCGInterpolationNone);
+        CGContextSetBlendMode(context, kCGBlendModeCopy);
+        CGContextDrawImage(context, CGRectMake(0, 0, width, height), image);
+        result = CGBitmapContextCreateImage(context);
+        CGContextRelease(context);
+    }
+    return result;
+}
+
+// Whether an image has to be drawn into such a bitmap before CATexImage2DCGImage can upload it: gray, CMYK and
+// indexed images, and samples of other than 8 bits. RGB with 8 bits a sample and masks are uploaded as they are.
+static BOOL needsRGBAImage(CGImageRef image) {
+    CGBitmapInfo info = CGImageGetBitmapInfo(image);
+    CGColorSpaceRef space = CGImageGetColorSpace(image);
+
+    if ((info & kCGBitmapAlphaInfoMask) == kCGImageAlphaOnly || space == NULL ||
+        (info & kCGImagePixelFormatMask) != kCGImagePixelFormatPacked)
+        return NO;
+    return CGColorSpaceGetModel(space) != kCGColorSpaceModelRGB || CGImageGetBitsPerComponent(image) != 8;
+}
+
+static void uploadPixels(CGImageRef image);
+
 void CATexImage2DCGImage(CGImageRef image) {
     if (image != NULL && !isCGImage((id) image)) {
         logSkippedContents((id) image, "CATexImage2DCGImage");
         image = NULL;
     }
+    if (image != NULL && needsRGBAImage(image)) {
+        CGImageRef converted = createRGBAImage(image);
+
+        uploadPixels(converted);
+        CGImageRelease(converted);
+        return;
+    }
+    uploadPixels(image);
+}
+
+static void uploadPixels(CGImageRef image) {
     CGDataProviderRef provider = image ? CGImageGetDataProvider(image) : NULL;
     CFDataRef data = provider ? CGDataProviderCopyData(provider) : NULL;
     const uint8_t *pixelBytes = data ? CFDataGetBytePtr(data) : NULL;

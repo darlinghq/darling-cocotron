@@ -30,6 +30,7 @@ static O2Image *makeImage(const Layout *l, size_t length) {
     image->_bitsPerPixel = l->bitsPerPixel;
     image->_bytesPerRow = l->bytesPerRow;
     image->_bitmapInfo = l->info;
+    image->_read_argb8u = image;
     if (l->components != 0) {
         image->_colorSpace = (O2ColorSpace *) class_createInstance([O2ColorSpace class], 0);
         image->_colorSpace->components = l->components;
@@ -87,16 +88,20 @@ static int checkGrayAlpha(const Layout *l, size_t length) {
     O2Image *image = makeImage(l, length);
     [image encodeReferenceWithContext: (O2PDFContext *) class_createInstance([O2PDFContext class], 0)];
 
-    if (inflated(&streams[0], actual, sizeof(actual)) != l->width * l->height) {
+    size_t pixels = l->width * l->height;
+    if (inflated(&streams[0], actual, sizeof(actual)) != pixels ||
+        inflated(&streams[1], actual + pixels, sizeof(actual) - pixels) != pixels) {
         printf("FAIL: %s: wrong sample count\n", l->name);
         return 1;
     }
     for (size_t i = 0; i < l->width * l->height; i++) {
         size_t row = i / l->width * l->bytesPerRow;
-        uint8_t expected = row + rowBytes(l) <= length ? image->_directBytes[row + i % l->width * 2] : 0;
-        if (actual[i] != expected) {
-            printf("FAIL: %s, %zu bytes of data: sample %zu is %d, expected %d\n", l->name, length, i, actual[i],
-                   expected);
+        BOOL hasRow = row + rowBytes(l) <= length;
+        uint8_t expected = hasRow ? image->_directBytes[row + i % l->width * 2] : 0;
+        uint8_t alpha = hasRow ? image->_directBytes[row + i % l->width * 2 + 1] : 0;
+        if (actual[i] != expected || actual[pixels + i] != alpha) {
+            printf("FAIL: %s, %zu bytes of data: sample %zu color/alpha %u/%u, expected %u/%u\n",
+                   l->name, length, i, actual[i], actual[pixels + i], expected, alpha);
             return 1;
         }
     }
@@ -121,7 +126,9 @@ static int checkRGB(const Layout *l, size_t length) {
             continue;
         for (size_t x = 0; x < row; x++) {
             size_t offset = y * l->bytesPerRow + x / 3 * (l->bitsPerPixel / 8) + l->channel[x % 3];
-            uint8_t expected = there ? image->_directBytes[offset] : 0;
+            unsigned expected = there ? image->_directBytes[offset] : 0;
+            if (there && (l->info & kO2BitmapAlphaInfoMask) == kO2ImageAlphaPremultipliedLast)
+                expected = O2UnpremultiplySample(expected, image->_directBytes[offset - l->channel[x % 3] + 3], 255);
             if (actual[y * row + x] != expected) {
                 printf("FAIL: %s, %zu bytes of data: row %zu byte %zu is %d, expected %d\n", l->name, length, y, x,
                        actual[y * row + x], expected);
@@ -225,6 +232,8 @@ int main(void) {
         {"gray 8 bit", 5, 3, 8, 8, 8, 1, kO2ImageAlphaNone},
         {"gray 16 bit", 5, 3, 16, 16, 12, 1, kO2ImageAlphaNone},
         {"gray 16 bit little-endian", 5, 3, 16, 16, 12, 1, kO2ImageAlphaNone | kO2BitmapByteOrder16Little},
+        {"RGB 16 bit", 5, 3, 16, 48, 32, 3, kO2ImageAlphaNone},
+        {"RGB 16 bit little-endian", 5, 3, 16, 48, 32, 3, kO2ImageAlphaNone | kO2BitmapByteOrder16Little},
         {"gray 1 bit, large", 3000, 200, 1, 1, 376, 1, kO2ImageAlphaNone},
         {"gray 8 bit, large", 500, 300, 8, 8, 500, 1, kO2ImageAlphaNone},
     };
@@ -239,7 +248,6 @@ int main(void) {
         {"RGBA 8 bit", 5, 3, 8, 32, 24, 3, kO2ImageAlphaPremultipliedLast, 1, {0, 1, 2}},
         {"BGRA 8 bit", 5, 3, 8, 32, 24, 3, kO2ImageAlphaFirst | kO2BitmapByteOrder32Little, 1, {2, 1, 0}},
         {"ABGR 8 bit", 5, 3, 8, 32, 24, 3, kO2ImageAlphaLast | kO2BitmapByteOrder32Little, 1, {3, 2, 1}},
-        {"RGB 16 bit", 5, 3, 16, 48, 32, 3, kO2ImageAlphaNone},
         {"alpha only 8 bit", 5, 3, 8, 8, 8, 0, kO2ImageAlphaOnly},
     };
     static const Layout grayAlpha = {"gray and alpha 8 bit", 5, 3, 8, 16, 12, 1, kO2ImageAlphaLast};
