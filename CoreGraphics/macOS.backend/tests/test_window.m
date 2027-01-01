@@ -1,0 +1,254 @@
+/*
+ Copyright (C) 2026 Darling Developers
+
+ Licensed under the MIT license, the same as the rest of this project.
+*/
+// SPDX-License-Identifier: GPL-3.0-only
+
+// What a window does with the events of the host: -hostEvent:, -postAction:, -releaseHeldKeys, -hostWindowGone,
+// -releaseHeldButtons, -invalidate and -recreateWithWidth:... of CGSWindowMacOS.m (window.inc, cut out by run.sh),
+// compiled against stand-ins for the connection (which records what is posted, in order), the host window and the UI layer.
+
+#import <Foundation/Foundation.h>
+#include <stdint.h>
+#include <string.h>
+#include "CGSMacOSEvent.h"
+#pragma clang diagnostic ignored "-Wunused-function"
+
+const CGRect CGRectNull = {{INFINITY, INFINITY}, {0, 0}};
+typedef uint32_t CGSWindowID;
+typedef int CGError;
+enum { kCGSToplevelEventCloseRequested, kCGSToplevelEventBackingScaleChanged, kCGSToplevelEventFrameChanged,
+       kCGSToplevelEventFocusGained, kCGSToplevelEventFocusLost };
+typedef struct {
+    int kind;
+    CGRect rect;
+    double oldScale;
+} CGSToplevelEvent;
+typedef struct { int handle; } cgs_hwin;
+typedef struct { int unused; } CGSMacOSDoorbell;
+enum { kCGSOrderOut };
+static id kCGSWindowTitle;
+
+// What happened, in order: a letter for each call.
+static char trace[512];
+static unsigned ntrace;
+static cgs_action keys[CGS_KEY_CODE_MAX * 4];
+static unsigned nkeys, nmouse, nscroll;
+static cgs_action mouse[40];
+static cgs_action scrolls[4];
+static int toplevel[16];
+static unsigned ntoplevel;
+static int destroyed, hostMade;
+static void note(char c) { trace[ntrace++] = c; trace[ntrace] = 0; }
+
+@interface CGSConnectionMacOS : NSObject
+- (void) postMouseAction: (const cgs_action *) a forWindow: (id) w;
+- (void) postScrollAction: (const cgs_action *) a forWindow: (id) w;
+- (void) postKeyAction: (const cgs_action *) a forWindow: (id) w;
+- (void) removeDoorbell: (CGSMacOSDoorbell *) d;
+- (void) handleLoss;
+- (void) orderWindowID: (uint32_t) i mode: (int) m relativeTo: (uint32_t) r;
+@end
+@implementation CGSConnectionMacOS
+- (void) postMouseAction: (const cgs_action *) a forWindow: (id) w { note('m'); mouse[nmouse++] = *a; }
+- (void) postScrollAction: (const cgs_action *) a forWindow: (id) w { note('s'); scrolls[nscroll++] = *a; }
+- (void) postKeyAction: (const cgs_action *) a forWindow: (id) w { note('k'); keys[nkeys++] = *a; }
+- (void) removeDoorbell: (CGSMacOSDoorbell *) d { note('d'); }
+- (void) handleLoss { note('l'); }
+- (void) orderWindowID: (uint32_t) i mode: (int) m relativeTo: (uint32_t) r { note('o'); }
+@end
+
+static void cgs_hwin_destroy(cgs_hwin *h) { destroyed++; note('D'); }
+
+@interface CGSWindow : NSObject
+- (void) invalidate;
+@end
+@implementation CGSWindow
+- (void) invalidate { note('I'); }
+@end
+
+@interface CGSWindowMacOS : CGSWindow {
+@public
+    cgs_hwin *_hwin;
+    cgs_evwin _ev;
+    NSString *_title;
+    uint32_t _scalePct, _windowId;
+    BOOL _invalidated, _lostClosePosted;
+    NSMutableArray<NSValue *> *_retired;
+    CGSMacOSDoorbell *_doorbell;
+    CGSConnectionMacOS *conn;
+}
+- (void) releaseHeldKeys;
+- (void) releaseHeldButtons;
+- (void) hostEvent: (const dh_event *) event;
+- (void) postAction: (const cgs_action *) action;
+- (void) hostWindowGone;
+- (void) invalidateHost;
+@end
+
+static uint32_t sLoggedWindowEventTypes;
+
+@implementation CGSWindowMacOS
+- (CGSConnectionMacOS *) macConnection { return conn; }
+- (void) postToplevelEvent: (CGSToplevelEvent *) e { note('T'); toplevel[ntoplevel++] = e->kind; }
+- (void) cancelRetryTimer { note('c'); }
+- (void) invalidateHost { note('H'); }
+- (void) setProperty: (id) k value: (id) v { note('P'); }
+- (cgs_hwin *) makeHostWindowWidth: (uint32_t) w height: (uint32_t) h maxW: (uint32_t) mw maxH: (uint32_t) mh doorbell: (CGSMacOSDoorbell **) d {
+    hostMade++;
+    *d = calloc(1, sizeof **d);
+    return calloc(1, sizeof(cgs_hwin));
+}
+#include "window.inc"
+@end
+
+static int bad;
+#define CHECK(c) do { if (!(c)) { fprintf(stderr, "%s:%d: check failed: %s\n", __FILE__, __LINE__, #c); bad = 1; } } while (0)
+
+static CGSWindowMacOS *fresh(void) {
+    memset(trace, 0, sizeof trace);
+    ntrace = nkeys = nmouse = nscroll = ntoplevel = 0;
+    destroyed = hostMade = 0;
+    CGSWindowMacOS *w = [CGSWindowMacOS new];
+    w->conn = [CGSConnectionMacOS new];
+    w->_windowId = 5;
+    w->_ev.frame = (cgs_rect){100, 300, 256, 192};
+    w->_ev.main_max_y = 900;
+    w->_ev.scale_pct = 200;
+    w->_ev.max_w = 1024;
+    w->_ev.max_h = 768;
+    w->_hwin = calloc(1, sizeof(cgs_hwin));
+    return w;
+}
+
+static dh_event ev(uint32_t type, uint32_t code, uint32_t x, uint32_t y, uint32_t mods) {
+    dh_event e;
+    memset(&e, 0, sizeof e);
+    e.type = type;
+    e.code = code;
+    e.x = x;
+    e.y = y;
+    e.mods = mods;
+    return e;
+}
+
+int main(void) {
+    CGSWindowMacOS *w = fresh();
+
+    // The host's events reach the connection: a key, a text, a scroll and a button, each once.
+    dh_event e = ev(DH_EV_KEY_DOWN, 0, 'a', 'a', 0);
+    [w hostEvent: &e];
+    CHECK(strcmp(trace, "k") == 0 && keys[0].kind == CGS_ACTION_KEY && keys[0].key_code == 0 && keys[0].chars[0] == 'a');
+    e = ev(DH_EV_KEY_UP, 0, 0, 0, 0);
+    [w hostEvent: &e];
+    CHECK(strcmp(trace, "kk") == 0 && !keys[1].down && keys[1].chars[0] == 'a');
+    e = ev(DH_EV_TEXT, 'x', 0, 0, 0);
+    [w hostEvent: &e];
+    CHECK(strcmp(trace, "kkk") == 0 && keys[2].text_only);
+    e = ev(DH_EV_SCROLL, DH_SCROLL_CODE(2, -3), 0, 0, 0);
+    [w hostEvent: &e];
+    CHECK(strcmp(trace, "kkks") == 0 && scrolls[0].scroll_dx == 2 && scrolls[0].scroll_dy == -3);
+    e = ev(DH_EV_FOCUS, 0, 0, 0, 0);
+    e.flags = 0;
+    [w hostEvent: &e];
+    CHECK(ntoplevel == 1 && toplevel[0] == kCGSToplevelEventFocusLost);
+    e.code = 1;
+    e.x = 1;
+    [w hostEvent: &e];
+    CHECK(ntoplevel == 2 && strchr(trace, 'T') != NULL);
+
+    // Everything held is released when the window is gone: the keys by code, then the buttons, then the close, once.
+    w = fresh();
+    e = ev(DH_EV_KEY_DOWN, 56, 0, 0, DH_MOD_SHIFT);
+    [w hostEvent: &e];
+    e = ev(DH_EV_KEY_DOWN, 0, 'A', 'a', DH_MOD_SHIFT);
+    [w hostEvent: &e];
+    e = ev(DH_EV_KEY_DOWN, 123, 0, 0, DH_MOD_SHIFT);
+    [w hostEvent: &e];
+    e = ev(DH_EV_MOUSE_DOWN, 0, 10, 10, 0);
+    [w hostEvent: &e];
+    nkeys = 0;
+    ntrace = 0;
+    trace[0] = 0;
+    [w hostWindowGone];
+    CHECK(nkeys == 3 && keys[0].key_code == 0 && keys[1].key_code == 56 && keys[2].key_code == 123);
+    CHECK(!keys[0].down && !keys[1].down && !keys[2].down && keys[0].chars[0] == 'A');
+    CHECK(strcmp(trace, "kkkmT") == 0 && nmouse >= 1 && toplevel[ntoplevel - 1] == kCGSToplevelEventCloseRequested);
+    [w hostWindowGone];
+    CHECK(strcmp(trace, "kkkmT") == 0); // once
+    [w releaseHeldKeys];
+    CHECK(nkeys == 3); // nothing is held any more
+
+    // All 128 key codes held: all 128 are released.
+    w = fresh();
+    for (uint32_t k = 0; k <= CGS_KEY_CODE_MAX; k++) {
+        e = ev(DH_EV_KEY_DOWN, k, 'a', 'a', 0);
+        [w hostEvent: &e];
+    }
+    nkeys = 0;
+    [w releaseHeldKeys];
+    CHECK(nkeys == CGS_KEY_CODE_MAX + 1 && keys[CGS_KEY_CODE_MAX].key_code == CGS_KEY_CODE_MAX);
+
+    // A window that is destroyed by the program (closed with a key down) lets go of the keys and buttons before the host.
+    w = fresh();
+    e = ev(DH_EV_KEY_DOWN, 13, 'w', 'w', DH_MOD_CMD);
+    [w hostEvent: &e];
+    e = ev(DH_EV_MOUSE_DOWN, 0, 10, 10, 0);
+    [w hostEvent: &e];
+    ntrace = 0;
+    trace[0] = 0;
+    [w invalidate];
+    CHECK(strcmp(trace, "kmHoI") == 0);
+    CHECK(w->_invalidated);
+    ntrace = 0;
+    trace[0] = 0;
+    [w invalidate]; // a second time does nothing of it, and only passes on
+    CHECK(strcmp(trace, "I") == 0);
+
+    // A window made again (it was enlarged) loses its queue: the keys and buttons of the old one are released.
+    w = fresh();
+    e = ev(DH_EV_KEY_DOWN, 0, 'a', 'a', 0);
+    [w hostEvent: &e];
+    e = ev(DH_EV_MOUSE_DOWN, 0, 10, 10, 0);
+    [w hostEvent: &e];
+    nkeys = nmouse = 0;
+    CHECK([w recreateWithWidth: 400 height: 300 maxW: 2048 maxH: 2048]);
+    CHECK(hostMade == 1 && destroyed == 1 && nkeys == 1 && !keys[0].down && nmouse >= 1 && w->_ev.max_w == 2048);
+    CHECK(strchr(trace, 'k') != NULL && strchr(trace, 'm') != NULL && strchr(trace, 'k') < strchr(trace, 'm'));
+    nkeys = 0;
+    [w releaseHeldKeys];
+    CHECK(nkeys == 0);
+
+    // The action kinds each reach their call; a scale is remembered; a log line and an unknown kind reach none.
+    w = fresh();
+    cgs_action a;
+    memset(&a, 0, sizeof a);
+    a.kind = CGS_ACTION_MOUSE;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_SCROLL;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_KEY;
+    [w postAction: &a];
+    CHECK(strcmp(trace, "msk") == 0);
+    a.kind = CGS_ACTION_CLOSE;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_FOCUS;
+    a.focused = 1;
+    [w postAction: &a];
+    a.focused = 0;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_SCALE;
+    a.scale_pct = 150;
+    a.old_scale_pct = 200;
+    [w postAction: &a];
+    CHECK(ntoplevel == 4 && toplevel[0] == kCGSToplevelEventCloseRequested && toplevel[1] == kCGSToplevelEventFocusGained &&
+          toplevel[2] == kCGSToplevelEventFocusLost && toplevel[3] == kCGSToplevelEventBackingScaleChanged && w->_scalePct == 150);
+    a.kind = CGS_ACTION_LOG;
+    a.log_type = 99;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_NONE;
+    [w postAction: &a];
+    CHECK(ntoplevel == 4 && strcmp(trace, "mskTTTT") == 0);
+    return bad;
+}
