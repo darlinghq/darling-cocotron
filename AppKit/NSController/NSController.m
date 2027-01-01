@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSController.h>
 #import <AppKit/NSKeyValueBinding.h>
 #import <AppKit/NSRaise.h>
+#import <Foundation/NSCoder.h>
 
 // These globals are the NSBindingSelectionMarker singletons, assigned in +[NSBindingSelectionMarker load]
 // (NSKeyValueBinding.h:36-38 deprecates them in favor of the class properties).
@@ -85,13 +86,23 @@ BOOL NSIsControllerMarker(id object) {
     if ([_editors count] == 0)
         return YES;
 
-    NSEnumerator *e = [_editors objectEnumerator];
+    NSEnumerator *e = [[[_editors copy] autorelease] objectEnumerator];
     id editor;
     while ((editor = [e nextObject]))
         if ([editor commitEditing] == NO)
             return NO;
 
     return YES;
+}
+
+- (void) commitEditingWithDelegate: (id) delegate
+                 didCommitSelector: (SEL) selector
+                       contextInfo: (void *) contextInfo {
+    BOOL committed = [self commitEditing];
+    if (delegate != nil && selector != NULL) {
+        IMP callback = [delegate methodForSelector: selector];
+        ((void (*)(id, SEL, id, BOOL, void *)) callback)(delegate, selector, self, committed, contextInfo);
+    }
 }
 
 - (void) discardEditing {
