@@ -48,6 +48,16 @@
 #define CGS_KEY_CODE_MAX 127u
 // The key code of the key event that carries a TEXT (no key has it): above every code the host sends.
 #define CGS_KEY_CODE_TEXT 0xFFFFu
+// The bits of the modifier keys by side (NX_DEVICE*KEYMASK of IOLLEvent.h, which the Objective-C side asserts), and fn.
+#define CGS_DEVICE_LCTL 0x00000001ull
+#define CGS_DEVICE_LSHIFT 0x00000002ull
+#define CGS_DEVICE_RSHIFT 0x00000004ull
+#define CGS_DEVICE_LCMD 0x00000008ull
+#define CGS_DEVICE_RCMD 0x00000010ull
+#define CGS_DEVICE_LALT 0x00000020ull
+#define CGS_DEVICE_RALT 0x00000040ull
+#define CGS_DEVICE_RCTL 0x00002000ull
+#define CGS_FLAG_SECONDARY_FN 0x00800000ull
 // CGEventFlags bits.
 #define CGS_FLAG_CAPS 0x00010000ull
 #define CGS_FLAG_SHIFT 0x00020000ull
@@ -108,6 +118,9 @@ typedef struct cgs_action {
     // CGS_KEY_CODE_TEXT with the characters.
     uint32_t key_code;
     int repeat, down, no_chars, text_only;
+    // A modifier key event: the keys down after it (bit n: code n), which the state of CoreGraphics is synchronised with.
+    int sync_keys;
+    uint32_t held[4];
     uint16_t chars[2], unmod[2];
     unsigned chars_len, unmod_len;
     // CGS_ACTION_SCROLL: whole lines, signs as NSEvent deltaX and deltaY.

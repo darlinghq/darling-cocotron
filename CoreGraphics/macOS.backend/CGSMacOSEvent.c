@@ -62,9 +62,9 @@ static void fill_mouse(uint32_t host_type, uint32_t button, double x, double y, 
 }
 
 int cgs_key_never_text(uint32_t code) {
-    // Modifiers and fn (54-63), F1-F20, help, home, page up and down, end, forward delete, the arrows.
+    // Modifiers and fn (54-63), F1-F20, help, home, page up and down, end, forward delete, the arrows and keypad Clear (71).
     static const uint8_t codes[] = {54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 122, 120, 99, 118, 96, 97, 98, 100, 101, 109,
-                                    103, 111, 105, 107, 113, 106, 64, 79, 80, 90, 114, 115, 116, 117, 119, 121, 123,
+                                    103, 111, 105, 107, 113, 106, 64, 79, 80, 90, 71, 114, 115, 116, 117, 119, 121, 123,
                                     124, 125, 126};
     for (unsigned i = 0; i < sizeof codes; i++)
         if (codes[i] == code)
@@ -104,6 +104,26 @@ static void fill_key(uint32_t code, int down, uint32_t mods, int repeat, uint64_
     out->repeat = repeat;
     out->time_ns = time_ns;
     out->down = down;
+}
+
+static int is_held(const cgs_evwin *win, uint32_t code) {
+    return (win->keys_held[code >> 5] >> (code & 31)) & 1;
+}
+
+// The flags of the modifier keys that are down, which CGEvent gives a key event: the bit of each side (left Shift is
+// 0x20002), and fn, which has a key code but no bit in mods. In the state after the event that is being decoded.
+static uint64_t held_flags(const cgs_evwin *win) {
+    static const struct {
+        uint32_t code;
+        uint64_t flag;
+    } sides[] = {{59, CGS_DEVICE_LCTL}, {56, CGS_DEVICE_LSHIFT}, {60, CGS_DEVICE_RSHIFT}, {55, CGS_DEVICE_LCMD},
+                 {54, CGS_DEVICE_RCMD}, {58, CGS_DEVICE_LALT}, {61, CGS_DEVICE_RALT}, {62, CGS_DEVICE_RCTL},
+                 {63, CGS_FLAG_SECONDARY_FN}};
+    uint64_t flags = 0;
+    for (unsigned i = 0; i < sizeof sides / sizeof sides[0]; i++)
+        if (is_held(win, sides[i].code))
+            flags |= sides[i].flag;
+    return flags;
 }
 
 static void key_held(cgs_evwin *win, uint32_t code, int down) {
@@ -212,13 +232,32 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
             out->log_type = ev->type;
             break;
         }
+        // A key up belongs to a key down that was sent; one that was not is dropped, so that nothing stays down.
+        if (!down && !is_held(win, ev->code))
+            break;
         key_held(win, ev->code, down);
         fill_key(ev->code, down, ev->mods, down && (ev->flags & DH_EVF_REPEAT) != 0, dh_u64(ev->time_lo, ev->time_hi), out);
+        out->flags |= held_flags(win);
+        if (is_modifier_key(ev->code)) {
+            // CGEventSource reads a modifier key as down while its flag is set, and the other side may still hold the flag.
+            out->sync_keys = 1;
+            memcpy(out->held, win->keys_held, sizeof out->held);
+        }
         if (down) {
             // x: the character, y: the one without modifiers. A key that could carry text and has no x is a dead key or
-            // one whose TEXT follows: its event is to have no characters, which CoreGraphics cannot say, see the action.
+            // one whose TEXT follows: its event is to have no characters, which _CGEventKeyboardSetNoCharacters says.
             out->chars_len = fill_chars((uint32_t) ev->x, out->chars);
             out->unmod_len = fill_chars((uint32_t) ev->y, out->unmod);
+            // Control with Space or '@' makes U+0000, which x cannot say (0 is none): the text says that a client makes it
+            // from mods and y.
+            if (out->chars_len == 0 && (ev->mods & DH_MOD_CTRL) && (ev->y == ' ' || ev->y == '@')) {
+                out->chars[0] = 0;
+                out->chars_len = 1;
+            }
+            // A character of control (below U+0020 or U+007F) is not what the key makes without modifiers; a host that
+            // gives one is not following the text, so it counts as none rather than as a character of the key.
+            if (ev->x == 0 && ev->y != 0 && (ev->y < 0x20 || ev->y == 0x7F))
+                out->unmod_len = 0;
             out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);
             remember_chars(win, ev->code, out);
         } else {
@@ -232,7 +271,8 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
         out->chars_len = fill_chars(ev->code, out->chars);
         if (out->chars_len == 0)
             break;
-        fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods, 0, dh_u64(ev->time_lo, ev->time_hi), out);
+        // With Command or Control held the text would be tried as a shortcut or dropped: it is inserted text, so neither.
+        fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), (ev->flags & DH_EVF_REPEAT) != 0, dh_u64(ev->time_lo, ev->time_hi), out);
         out->chars_len = fill_chars(ev->code, out->chars);
         out->text_only = 1;
         break;
