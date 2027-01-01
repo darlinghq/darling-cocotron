@@ -75,10 +75,16 @@ static void expectWired(FixtureViewController *controller, const char *what) {
     FixtureHolder *holder = [controller representedObject];
 
     expect([controller isMemberOfClass: [FixtureViewController class]] && [[controller title] isEqual: @"Scene"], what);
+    // Without it a connection failed, and the checks below would read through nil.
+    if (holder == nil) {
+        expect(NO, "the controller's representedObject");
+        return;
+    }
     expect(controller->child != nil && controller->child->parent == controller, "reference from inside the controller");
     expect(holder->controller == controller, "outlet to the controller");
     expect(holder->target == controller, "action target");
-    expect(holder->other != controller && ((FixtureViewController *) holder->other)->dependency == 0,
+    expect(holder->other != nil && holder->other != controller &&
+                   ((FixtureViewController *) holder->other)->dependency == 0,
            "the other controller of the scene does not get the block");
 }
 
@@ -146,13 +152,17 @@ int main(int argc, char **argv) {
 
         calls = 0;
         __block FixtureViewController *nested = nil;
+        __block BOOL nestedHasDefault = NO;
         controller = [storyboard instantiateControllerWithIdentifier: @"Scene" creator: ^id(NSCoder *coder) {
             calls++;
+            // The nested scene is only autoreleased, and the decoder that runs this block drains its own pool: check
+            // the scene here, not after the outer one has loaded.
             nested = [storyboard instantiateControllerWithIdentifier: @"Scene"];
+            nestedHasDefault = nested != nil && nested->dependency == 0;
+            expectWired(nested, "nested scene");
             return creator(coder);
         }];
-        expect(calls == 2 && nested != controller && nested->dependency == 0, "a nested scene does not get the block");
-        expectWired(nested, "nested scene");
+        expect(calls == 2 && nested != controller && nestedHasDefault, "a nested scene does not get the block");
         expectWired(controller, "outer scene");
 
         expect([raisedName(^{
