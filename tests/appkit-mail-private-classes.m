@@ -18,6 +18,8 @@ int main(void) {
             NSArray *identifiers = [NSArray arrayWithObject: @"a@example.org"];
             id remembered = [[history alloc] performSelector: initializer withObject: identifiers withObject: [NSArray array]];
             CHECK([remembered isMemberOfClass: history]);
+            // Forwarded: it must not raise.
+            [remembered performSelector: NSSelectorFromString(@"updateRecipientNames:") withObject: identifiers];
             [remembered release];
         }
 
