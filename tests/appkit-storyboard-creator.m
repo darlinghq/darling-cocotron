@@ -22,8 +22,7 @@ static NSString *raisedName(void (^block)(void))
 
 // A storyboard with one scene whose nib file is missing: instantiating it raises NSInternalInconsistencyException
 // after the identifier is found, which tells the plain path from the rejection of a creator.
-// GUESS (not in the public documentation, not observed): a nil creator is the plain method; a creator block raises
-// NSInvalidArgumentException and is never called. The GUESS EXPECT messages are those.
+// GUESS (not in the public documentation, not observed): a nil creator is the plain method.
 int main(void)
 {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
@@ -52,19 +51,6 @@ int main(void)
     expect([raisedName(^{ [storyboard instantiateInitialControllerWithCreator:nil]; })
                isEqual:NSInternalInconsistencyException],
            @"GUESS: the initial controller with a nil creator is the plain method");
-
-    __block int called = 0;
-    NSStoryboardControllerCreator creator = ^id(NSCoder *coder) {
-        called++;
-        return nil;
-    };
-    expect([raisedName(^{ [storyboard instantiateControllerWithIdentifier:@"Scene" creator:creator]; })
-               isEqual:NSInvalidArgumentException],
-           @"GUESS: a creator block raises NSInvalidArgumentException");
-    expect([raisedName(^{ [storyboard instantiateInitialControllerWithCreator:creator]; })
-               isEqual:NSInvalidArgumentException],
-           @"GUESS: a creator block on the initial controller raises NSInvalidArgumentException");
-    expect(called == 0, @"GUESS: the creator block is never called");
 
     [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
     [pool drain];
