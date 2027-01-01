@@ -365,6 +365,10 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
         }
     }
     [undoManager removeAllActions];
+    // Where -removeAllActions ends an undo that an exception left unfinished, that undo never
+    // reports that it is done, and the next one is to count.
+    if (![undoManager isUndoing] && ![undoManager isRedoing])
+        [self _setRevertedInUndoManager: nil];
 }
 
 // The manager that was undoing or redoing at a revert, and the observers that
