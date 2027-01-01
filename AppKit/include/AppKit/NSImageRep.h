@@ -68,6 +68,8 @@ typedef NS_ENUM(NSInteger, NSImageLayoutDirection) {
 + (BOOL) canInitWithData: (NSData *) data;
 + (BOOL) canInitWithPasteboard: (NSPasteboard *) pasteboard;
 
++ (nullable Class) imageRepClassForType: (NSString *) type API_AVAILABLE(macos(10.6));
+@property NSImageLayoutDirection layoutDirection API_AVAILABLE(macos(10.12));
 + (nullable Class) imageRepClassForData: (NSData *) data;
 + (nullable Class) imageRepClassForFileType: (NSString *) type;
 + (nullable Class) imageRepClassForPasteboardType: (null_unspecified NSString *) type;

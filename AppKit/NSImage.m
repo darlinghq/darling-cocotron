@@ -547,7 +547,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
 // archived as a TIFF of all its representations.
 - (void) encodeWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
-        if (_name != nil && [NSImage imageNamed: _name] != nil) {
+        if (NS_EXTRA(NSImage, self)->_locale == nil && _name != nil && [NSImage imageNamed: _name] != nil) {
             [coder encodeObject: _name forKey: @"NSName"];
             return;
         }
@@ -561,6 +561,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         // Private key (ours, not an Apple archive key): keeps -_isSymbolImage across a round trip.
         if (NS_EXTRA(NSImage, self)->_symbolName != nil)
             [coder encodeObject: NS_EXTRA(NSImage, self)->_symbolName forKey: @"DarlingSymbolName"];
+        if (NS_EXTRA(NSImage, self)->_locale != nil)
+            [coder encodeObject: NS_EXTRA(NSImage, self)->_locale forKey: @"DarlingImageLocale"];
         return;
     }
     NSUnimplementedMethod();
@@ -605,6 +607,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
             _size = [keyed decodeSizeForKey: @"NSImageExplicitSize"];
         if ([keyed containsValueForKey: @"DarlingSymbolName"])
             NS_EXTRA(NSImage, self)->_symbolName = [[keyed decodeObjectOfClass: [NSString class] forKey: @"DarlingSymbolName"] copy];
+        NS_EXTRA(NSImage, self)->_locale = [[keyed decodeObjectOfClass: [NSLocale class] forKey: @"DarlingImageLocale"] copy];
     } else {
         NSInteger version = [coder versionForClassName: @"NSImage"];
 
@@ -1027,6 +1030,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     [NS_EXTRA(NSImage, self)->_backgroundColor release];
     [NS_EXTRA(NSImage, self)->_representations release];
     [NS_EXTRA(NSImage, self)->_accessibilityDescription release];
+    [NS_EXTRA(NSImage, self)->_locale release];
     [NS_EXTRA(NSImage, self)->_symbolConfiguration release];
     [NS_EXTRA(NSImage, self)->_symbolName release];
     [NS_EXTRA(NSImage, self)->_catalogSymbolSource release];
@@ -1042,6 +1046,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     NS_EXTRA_COPY(NSImage, result, self);
 
     result->_name = [_name copy];
+    NS_EXTRA(NSImage, result)->_locale = [NS_EXTRA(NSImage, self)->_locale copy];
     NS_EXTRA(NSImage, result)->_backgroundColor = [NS_EXTRA(NSImage, self)->_backgroundColor copy];
     NS_EXTRA(NSImage, result)->_representations = [NS_EXTRA(NSImage, self)->_representations mutableCopy];
     NS_EXTRA(NSImage, result)->_accessibilityDescription = [NS_EXTRA(NSImage, self)->_accessibilityDescription copy];
@@ -1052,6 +1057,21 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     NS_EXTRA(NSImage, result)->_drawingHandlerRepCache = nil;
 
     return result;
+}
+
+// Only a symbol image can look different in another language, so any other is returned as it is. The catalog reader has no
+// renditions for a language: the locale is kept, and the picture stays the same.
+- (NSImage *) imageWithLocale: (NSLocale *) locale {
+    if (NS_EXTRA(NSImage, self)->_symbolName == nil)
+        return self;
+    NSImage *result = [[self copy] autorelease];
+    [NS_EXTRA(NSImage, result)->_locale release];
+    NS_EXTRA(NSImage, result)->_locale = [locale copy];
+    return result;
+}
+
+- (NSLocale *) locale {
+    return NS_EXTRA(NSImage, self)->_locale;
 }
 
 - (NSString *) name {
@@ -2915,7 +2935,28 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 
 @end
 
+static char symbolColorRenderingModeKey, symbolVariableValueModeKey;
+
 @implementation NSImageSymbolConfiguration
+
+// The catalog renderer does not supply gradient layers or variable-draw geometry.
++ (instancetype) configurationWithColorRenderingMode: (NSImageSymbolColorRenderingMode) mode {
+    if (mode != NSImageSymbolColorRenderingModeFlat && mode != NSImageSymbolColorRenderingModeGradient)
+        mode = NSImageSymbolColorRenderingModeAutomatic;
+    NSImageSymbolConfiguration *result = [[[self alloc] init] autorelease];
+    objc_setAssociatedObject(result, &symbolColorRenderingModeKey,
+        [NSNumber numberWithInteger: mode], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
+
++ (instancetype) configurationWithVariableValueMode: (NSImageSymbolVariableValueMode) mode {
+    if (mode != NSImageSymbolVariableValueModeColor && mode != NSImageSymbolVariableValueModeDraw)
+        mode = NSImageSymbolVariableValueModeAutomatic;
+    NSImageSymbolConfiguration *result = [[[self alloc] init] autorelease];
+    objc_setAssociatedObject(result, &symbolVariableValueModeKey,
+        [NSNumber numberWithInteger: mode], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
 
 - (void) dealloc {
     [_paletteColors release];
@@ -3050,6 +3091,14 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     result->_paletteColors = [paletteColors copy];
     result->_hierarchicalColor = [hierarchicalColor retain];
     result->_textStyle = [textStyle copy];
+    const void *modeKeys[] = {&symbolColorRenderingModeKey, &symbolVariableValueModeKey};
+    for (size_t i = 0; i < sizeof modeKeys / sizeof modeKeys[0]; i++) {
+        id mode = objc_getAssociatedObject(configuration, modeKeys[i]);
+        if (mode == nil)
+            mode = objc_getAssociatedObject(self, modeKeys[i]);
+        if (mode != nil)
+            objc_setAssociatedObject(result, modeKeys[i], mode, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     return result;
 }
 
@@ -3068,6 +3117,10 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     _pointSize = [coder decodeDoubleForKey: @"NSPointSize"];
     _weight = [coder decodeDoubleForKey: @"NSFontWeight"];
     _scale = (NSImageSymbolScale) [coder decodeIntegerForKey: @"NSSymbolScale"];
+    objc_setAssociatedObject(self, &symbolColorRenderingModeKey,
+        [coder decodeObjectOfClass: [NSNumber class] forKey: @"DarlingSymbolColorRenderingMode"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &symbolVariableValueModeKey,
+        [coder decodeObjectOfClass: [NSNumber class] forKey: @"DarlingSymbolVariableValueMode"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return self;
 }
 
@@ -3075,6 +3128,12 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     [coder encodeDouble: _pointSize forKey: @"NSPointSize"];
     [coder encodeDouble: _weight forKey: @"NSFontWeight"];
     [coder encodeInteger: _scale forKey: @"NSSymbolScale"];
+    id rendering = objc_getAssociatedObject(self, &symbolColorRenderingModeKey);
+    id variable = objc_getAssociatedObject(self, &symbolVariableValueModeKey);
+    if (rendering != nil)
+        [coder encodeObject: rendering forKey: @"DarlingSymbolColorRenderingMode"];
+    if (variable != nil)
+        [coder encodeObject: variable forKey: @"DarlingSymbolVariableValueMode"];
 }
 
 - (BOOL) isEqual: (id) other {
@@ -3083,6 +3142,13 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     if (![other isKindOfClass: [NSImageSymbolConfiguration class]])
         return NO;
     NSImageSymbolConfiguration *o = other;
+    const void *modeKeys[] = {&symbolColorRenderingModeKey, &symbolVariableValueModeKey};
+    for (size_t i = 0; i < sizeof modeKeys / sizeof modeKeys[0]; i++) {
+        id a = objc_getAssociatedObject(self, modeKeys[i]);
+        id b = objc_getAssociatedObject(o, modeKeys[i]);
+        if (a != b && ![a isEqual: b])
+            return NO;
+    }
     return o->_pointSize == _pointSize && o->_weight == _weight &&
            o->_scale == _scale &&
            o->_prefersMulticolor == _prefersMulticolor &&
