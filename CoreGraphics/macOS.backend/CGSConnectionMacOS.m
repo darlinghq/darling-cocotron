@@ -521,6 +521,16 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     cgs_event_decode(NULL, event, &action);
     if (action.kind == CGS_ACTION_SCREENS) {
         [self screensChanged];
+    } else if (action.kind == CGS_ACTION_MENU) {
+        // A choice from a menu that was replaced meanwhile names an item that may be another one now.
+        id observer = [CGSConnection nativeObserver];
+        if (action.menu_serial == _menuSerial && _menuSerial != 0 &&
+            [observer respondsToSelector: @selector(nativeConnectionHostMenuItemChosen:)])
+            [observer nativeConnectionHostMenuItemChosen: action.menu_number];
+    } else if (action.kind == CGS_ACTION_QUIT) {
+        id observer = [CGSConnection nativeObserver];
+        if ([observer respondsToSelector: @selector(nativeConnectionQuitRequested)])
+            [observer nativeConnectionQuitRequested];
     } else if (action.kind == CGS_ACTION_LOG && cgs_event_first_of_type(&_loggedEventTypes, action.log_type)) {
         NSLog(@"macOS.backend: the host's event type %u of the connection is ignored", action.log_type);
     }
@@ -572,6 +582,27 @@ static int connectionEvent(const dh_event *event, void *context) {
                                withObject: nil
                             waitUntilDone: NO
                                     modes: [NSArray arrayWithObject: NSRunLoopCommonModes]];
+}
+
+- (BOOL) setHostMenuItems: (const dh_menu_item *) items
+                    count: (uint32_t) count
+                     text: (const void *) text
+                   length: (uint32_t) length
+{
+    uint32_t serial = 0;
+    if (_host == NULL)
+        return NO;
+    int32_t status = cgs_host_menu(_host, items, count, text, length, &serial);
+    if (status == DH_OK)
+        _menuSerial = serial;
+    else if (status != DH_E_UNSUPPORTED && status != DH_E_LIMIT) // no menu bar for us, or another process of the program has it
+        [self noteStatus: status call: "dh_menu_set"];
+    return status == DH_OK;
+}
+
+- (void) answerQuitAsking: (BOOL) asking {
+    if (_host != NULL)
+        [self noteStatus: cgs_host_quit_answer(_host, asking) call: "dh_quit_answer"];
 }
 
 - (BOOL) lost {

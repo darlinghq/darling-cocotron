@@ -48,6 +48,9 @@ typedef struct cgs_host_api {
     int32_t (*screen_info)(uint32_t, uint32_t, dh_screen_info_t *);
     int32_t (*present)(uint32_t, uint32_t, const dh_present_desc *, const void *, uint32_t, const dh_rect *, uint32_t);
     int32_t (*next_event)(uint32_t, uint32_t, dh_event *, uint32_t);
+    // NULL in an older library: then the host has no menu bar for us.
+    int32_t (*menu_set)(uint32_t, const dh_menu_item *, uint32_t, const void *, uint32_t, uint32_t *);
+    int32_t (*quit_answer)(uint32_t, uint32_t);
 } cgs_host_api;
 
 // Fills the table from the library at path. 0, or -1 with the name of the first symbol that is missing (the library
@@ -78,6 +81,10 @@ int cgs_host_lost(cgs_host *host);
 // 1 once after the first loss: the caller runs the connection-lost steps.
 int cgs_host_take_loss(cgs_host *host);
 
+// dh_menu_set and dh_quit_answer; DH_E_UNSUPPORTED when the library has none.
+int32_t cgs_host_menu(cgs_host *host, const dh_menu_item *items, uint32_t count, const void *text, uint32_t text_len,
+                      uint32_t *serial);
+int32_t cgs_host_quit_answer(cgs_host *host, int asking);
 int32_t cgs_host_screen_info(cgs_host *host, uint32_t index, dh_screen_info_t *out);
 int32_t cgs_host_doorbell(cgs_host *host, uint32_t channel, uint32_t *port);
 

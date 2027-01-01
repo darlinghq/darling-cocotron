@@ -52,6 +52,11 @@ int cgs_host_api_load(cgs_host_api *api, const char *path, const char **missing)
         }
         memcpy((char *) api + symbols[i].offset, &symbol, sizeof symbol);
     }
+    void *menu = dlsym(lib, "dh_menu_set"), *answer = dlsym(lib, "dh_quit_answer");
+    if (menu != NULL && answer != NULL) {
+        memcpy(&api->menu_set, &menu, sizeof menu);
+        memcpy(&api->quit_answer, &answer, sizeof answer);
+    }
     return 0;
 }
 
@@ -142,6 +147,23 @@ cgs_hwin *cgs_hwin_create(cgs_host *host, const dh_window_desc *desc, int32_t *s
     pthread_mutex_init(&win->lock, NULL);
     pthread_mutex_init(&win->state, NULL);
     return win;
+}
+
+int32_t cgs_host_menu(cgs_host *host, const dh_menu_item *items, uint32_t count, const void *text, uint32_t text_len,
+                      uint32_t *serial) {
+    if (host->api.menu_set == NULL)
+        return DH_E_UNSUPPORTED;
+    if (cgs_host_lost(host))
+        return DH_E_DISCONNECTED;
+    return cgs_host_note(host, host->api.menu_set(host->conn, items, count, text, text_len, serial));
+}
+
+int32_t cgs_host_quit_answer(cgs_host *host, int asking) {
+    if (host->api.quit_answer == NULL)
+        return DH_E_UNSUPPORTED;
+    if (cgs_host_lost(host))
+        return DH_E_DISCONNECTED;
+    return cgs_host_note(host, host->api.quit_answer(host->conn, asking != 0));
 }
 
 int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *d, const void *utf8, uint32_t bytes) {

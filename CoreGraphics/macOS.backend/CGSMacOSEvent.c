@@ -160,7 +160,14 @@ void cgs_event_decode(cgs_evwin *win, const dh_event *ev, cgs_action *out) {
     memset(out, 0, sizeof *out);
     out->kind = CGS_ACTION_NONE;
     if (win == NULL) {
-        out->kind = ev->type == DH_EV_SCREEN_CHANGED ? CGS_ACTION_SCREENS : CGS_ACTION_NONE;
+        out->kind = ev->type == DH_EV_SCREEN_CHANGED ? CGS_ACTION_SCREENS
+                    : ev->type == DH_EV_MENU         ? CGS_ACTION_MENU
+                    : ev->type == DH_EV_QUIT         ? CGS_ACTION_QUIT
+                                                     : CGS_ACTION_NONE;
+        if (ev->type == DH_EV_MENU) {
+            out->menu_number = ev->code;
+            out->menu_serial = (uint32_t) ev->x;
+        }
         if (ev->type == DH_EV_APP_ACTIVATE) {
             out->kind = CGS_ACTION_LOG;
             out->log_type = ev->type;

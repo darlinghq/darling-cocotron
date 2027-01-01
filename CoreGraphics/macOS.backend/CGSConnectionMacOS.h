@@ -65,6 +65,7 @@ extern void CGSMacOSLogStatus(const char *call, int32_t status);
     double _mainMaxY;
     uint32_t _loggedEventTypes;
     BOOL _lostHandled;
+    uint32_t _menuSerial; // of the newest menu the host took; main thread
     BOOL _dying; // -dealloc is running: no loss step may walk the table of windows
 }
 
@@ -89,6 +90,14 @@ extern void CGSMacOSLogStatus(const char *call, int32_t status);
 // Drains the queue of the connection: a provider that is gone is found by the call, and what the queue holds is
 // dispatched.
 - (void) pingProvider;
+// The application's menu for the menu bar of the host, whole (see dh_menu_set). NO: the host shows none for us, and the
+// menu before this one, if there was one, stays. Main thread.
+- (BOOL) setHostMenuItems: (const dh_menu_item *) items
+                    count: (uint32_t) count
+                     text: (const void *) text
+                   length: (uint32_t) length;
+// The answer to -nativeConnectionQuitRequested: the application asks the user, or it does not quit.
+- (void) answerQuitAsking: (BOOL) asking;
 - (BOOL) lost;
 @end
 

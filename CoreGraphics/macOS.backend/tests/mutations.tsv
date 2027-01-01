@@ -208,3 +208,6 @@ event-size-zero	CGSMacOSEvent.c	 || ev->x < 1 || ev->y < 1
 window-size-top	CGSWindowMacOS.m	_frame.origin.y = top - _frame.size.height;	_frame.origin.y = top;
 event-move-y	CGSMacOSEvent.c	out->move_y = ev->y;	out->move_y = ev->x;
 window-move-height	CGSWindowMacOS.m	_ev.main_max_y - action.move_y - _frame.size.height;	_ev.main_max_y - action.move_y;
+event-menu-number	CGSMacOSEvent.c	out->menu_number = ev->code;	out->menu_number = ev->code + 1;
+event-menu-serial	CGSMacOSEvent.c	out->menu_serial = (uint32_t) ev->x;	out->menu_serial = (uint32_t) ev->y;
+event-quit	CGSMacOSEvent.c	? CGS_ACTION_QUIT	? CGS_ACTION_NONE

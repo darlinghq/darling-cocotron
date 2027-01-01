@@ -128,6 +128,15 @@ int main(void) {
     CHECK(a.kind == CGS_ACTION_SCREENS);
     cgs_event_decode(NULL, &(dh_event){.type = DH_EV_APP_ACTIVATE}, &a);
     CHECK(a.kind == CGS_ACTION_LOG && a.log_type == DH_EV_APP_ACTIVATE);
+    cgs_event_decode(NULL, &(dh_event){.type = DH_EV_MENU, .code = 7, .x = -2}, &a);
+    CHECK(a.kind == CGS_ACTION_MENU && a.menu_number == 7 && a.menu_serial == 0xFFFFFFFEu);
+    cgs_event_decode(NULL, &(dh_event){.type = DH_EV_QUIT}, &a);
+    CHECK(a.kind == CGS_ACTION_QUIT);
+    // A window's queue has neither.
+    cgs_event_decode(&w, &(dh_event){.type = DH_EV_MENU, .code = 7}, &a);
+    CHECK(a.kind == CGS_ACTION_NONE);
+    cgs_event_decode(&w, &(dh_event){.type = DH_EV_QUIT}, &a);
+    CHECK(a.kind == CGS_ACTION_NONE);
 
     CHECK(cgs_flags_from_mods(DH_MOD_CTRL | DH_MOD_ALT | DH_MOD_CAPS) == 0x40000ull + 0x80000ull + 0x10000ull);
     CHECK(cgs_flags_from_mods(0) == 0);

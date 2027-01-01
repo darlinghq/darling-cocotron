@@ -97,7 +97,9 @@ typedef enum {
     CGS_ACTION_SCALE,        // the window's scale became scale_pct (it was old_scale_pct)
     CGS_ACTION_SIZE,         // the user made the window size_w x size_h pixels large
     CGS_ACTION_MOVE,         // the user moved the window: move_x, move_y
-    CGS_ACTION_SCREENS       // the connection queue: the displays changed
+    CGS_ACTION_SCREENS,      // the connection queue: the displays changed
+    CGS_ACTION_MENU,         // the connection queue: an item of the host's menu bar was chosen (menu_number, menu_serial)
+    CGS_ACTION_QUIT          // the connection queue: the user wants the application to quit
 } cgs_action_kind;
 
 typedef struct cgs_action {
@@ -130,6 +132,7 @@ typedef struct cgs_action {
     unsigned chars_len, unmod_len;
     // CGS_ACTION_SCROLL: whole lines, signs as NSEvent deltaX and deltaY.
     int scroll_dx, scroll_dy;
+    uint32_t menu_number, menu_serial;
 } cgs_action;
 
 uint64_t cgs_flags_from_mods(uint32_t mods);
