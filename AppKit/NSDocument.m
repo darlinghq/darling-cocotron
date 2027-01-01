@@ -673,6 +673,30 @@ static BOOL writesACopy(NSSaveOperationType operation) {
         [self _updateFileModificationDate];
 }
 
+// Whether a save to the path writes the document's own file while nobody else
+// has changed it, and which item that file is before the write.
+- (BOOL) _isWriteOfUnchangedFile: (NSString *) path info: (struct stat *) info {
+    NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
+
+    return isSameFile(path, own) && ![self _isFileChangedByAnotherProcess] &&
+           stat([own fileSystemRepresentation], info) == 0;
+}
+
+// A writer that fails half way can have written into that file. The date it then
+// has is the document's doing and must not stop the next save. Another program
+// that replaced the file meanwhile is still noticed, by the new item; one that
+// wrote into the same item during the failed write cannot be told apart.
+- (void) _recordDateOfFailedWrite: (const struct stat *) before {
+    struct stat after;
+    NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
+
+    if (stat([own fileSystemRepresentation], &after) != 0 ||
+        after.st_dev != before->st_dev || after.st_ino != before->st_ino)
+        return;
+    [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
+    NS_EXTRA(NSDocument, self)->_recordedFileDate = [[self _dateOfFile] copy];
+}
+
 - (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation {
     (void) saveOperation;
     return [NSNumber numberWithInt: NS_EXTRA(NSDocument, self)->_changeCount];
@@ -1145,10 +1169,16 @@ static BOOL writesACopy(NSSaveOperationType operation) {
             *error = [self _changedByAnotherProcessError];
         return NO;
     } else {
+        struct stat before;
+        BOOL unchanged = [self _isWriteOfUnchangedFile: [url path]
+                                                  info: &before];
         BOOL success = [self writeSafelyToURL: url
                                        ofType: type
                              forSaveOperation: operation
                                         error: error];
+
+        if (!success && unchanged)
+            [self _recordDateOfFailedWrite: &before];
 
         // AppKit release notes: a successful autosave elsewhere is reported
         // as NSChangeAutosaved.
@@ -1714,9 +1744,14 @@ struct CloseQuestion {
             NSLog(@"%@: %@", [self displayName],
                   [[self _changedByAnotherProcessError] localizedDescription]);
         } else {
+            struct stat before;
+            BOOL unchanged = [self _isWriteOfUnchangedFile: path info: &before];
+
             success = [self writeWithBackupToFile: path
                                            ofType: NS_EXTRA(NSDocument, self)->_fileType
                                     saveOperation: operation];
+            if (!success && unchanged)
+                [self _recordDateOfFailedWrite: &before];
         }
 
         if (success && operation == NSAutosaveElsewhereOperation)
