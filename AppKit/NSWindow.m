@@ -4197,10 +4197,61 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [(_backgroundView != nil ? _backgroundView : _contentView) updateConstraintsForSubtreeIfNeeded];
 }
 
+// GUESS: Leading and Top defaults; Apple documents none (not probed on macOS).
+- (NSLayoutAttribute) anchorAttributeForOrientation:
+        (NSLayoutConstraintOrientation) orientation
+{
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        if (!NS_EXTRA(NSWindow, self)->_hasHorizontalAnchorAttribute)
+            return NSLayoutAttributeLeading;
+        return NS_EXTRA(NSWindow, self)->_horizontalAnchorAttribute;
+    }
+    if (orientation == NSLayoutConstraintOrientationVertical) {
+        if (!NS_EXTRA(NSWindow, self)->_hasVerticalAnchorAttribute)
+            return NSLayoutAttributeTop;
+        return NS_EXTRA(NSWindow, self)->_verticalAnchorAttribute;
+    }
+    return NSLayoutAttributeNotAnAttribute;
+}
+
+// GUESS: cross-axis/invalid attributes are ignored rather than raising (not probed on macOS).
+- (void) setAnchorAttribute: (NSLayoutAttribute) attr
+             forOrientation: (NSLayoutConstraintOrientation) orientation
+{
+    if (orientation == NSLayoutConstraintOrientationHorizontal) {
+        switch (attr) {
+            case NSLayoutAttributeLeft:
+            case NSLayoutAttributeRight:
+            case NSLayoutAttributeLeading:
+            case NSLayoutAttributeTrailing:
+            case NSLayoutAttributeCenterX:
+            case NSLayoutAttributeNotAnAttribute:
+                NS_EXTRA(NSWindow, self)->_horizontalAnchorAttribute = attr;
+                NS_EXTRA(NSWindow, self)->_hasHorizontalAnchorAttribute = YES;
+                break;
+            default:
+                break;
+        }
+    } else if (orientation == NSLayoutConstraintOrientationVertical) {
+        switch (attr) {
+            case NSLayoutAttributeTop:
+            case NSLayoutAttributeBottom:
+            case NSLayoutAttributeCenterY:
+            case NSLayoutAttributeNotAnAttribute:
+                NS_EXTRA(NSWindow, self)->_verticalAnchorAttribute = attr;
+                NS_EXTRA(NSWindow, self)->_hasVerticalAnchorAttribute = YES;
+                break;
+            default:
+                break;
+        }
+    }
+}
+
 /* Resizes the window to the size its content view's constraints ask for. The window resists
    resizing at NSLayoutPriorityWindowSizeStayPut, so constraints of a higher priority (including
-   required ones) win, even over the minimum and maximum content sizes. The top left corner stays
-   where it is. Nothing is done when no layout input changed since the last fit, nor when all that changed
+   required ones) win, even over the minimum and maximum content sizes. The frame edges anchored by
+   -anchorAttributeForOrientation: stay fixed (leading and top by default).
+   Nothing is done when no layout input changed since the last fit, nor when all that changed
    is an intrinsic size that was invalidated and is the same when read again.
    A full screen window keeps the size of the screen (macOS shows a smaller window there; with X11 it would leave full
    screen), and a window whose size the window system refused to change is not asked for the same change again. */
@@ -4239,7 +4290,28 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_fitFromSize = content.size;
     content.size = size;
     NSRect frame = [self frameRectForContentRect: content];
-    frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
+    // GUESS: NSLayoutAttributeNotAnAttribute falls back to physical minX/maxY (not probed on macOS RTL).
+    NSLayoutAttribute horiz = [self anchorAttributeForOrientation: NSLayoutConstraintOrientationHorizontal];
+    BOOL rtl = ([self windowTitlebarLayoutDirection] == NSUserInterfaceLayoutDirectionRightToLeft);
+    if (horiz == NSLayoutAttributeRight ||
+        (horiz == NSLayoutAttributeTrailing && !rtl) ||
+        (horiz == NSLayoutAttributeLeading && rtl)) {
+        frame.origin.x = NSMaxX(_frame) - NSWidth(frame);
+    } else if (horiz == NSLayoutAttributeCenterX) {
+        // Flooring each half makes successive resizes add up to the same origin whatever the path.
+        frame.origin.x = NSMinX(_frame) + floor(NSWidth(_frame) * 0.5) - floor(NSWidth(frame) * 0.5);
+    } else {
+        frame.origin.x = NSMinX(_frame);
+    }
+
+    NSLayoutAttribute vert = [self anchorAttributeForOrientation: NSLayoutConstraintOrientationVertical];
+    if (vert == NSLayoutAttributeBottom) {
+        frame.origin.y = NSMinY(_frame);
+    } else if (vert == NSLayoutAttributeCenterY) {
+        frame.origin.y = NSMinY(_frame) + floor(NSHeight(_frame) * 0.5) - floor(NSHeight(frame) * 0.5);
+    } else {
+        frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
+    }
     [self setFrame: frame display: YES];
     // The window now has the size the constraints ask for, so the frame changes that follow
     // from it do not call for another fit; they are still new input for the layout pass.
@@ -6226,6 +6298,24 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) setTitlebarHandlesDoubleClickWhenTransparent: (BOOL) handles {
     NS_EXTRA(NSWindow, self)->_titlebarHandlesDoubleClickWhenTransparent = handles != NO;
+}
+
+// SPI. GUESS: private AppKit selectors (not in public headers; defaults not verified on macOS; stored only).
+// Test: tests/appkit-window-titlebar-height-and-button-offset.m
+- (CGFloat) titlebarHeight {
+    return NS_EXTRA(NSWindow, self)->_titlebarHeight;
+}
+
+- (void) setTitlebarHeight: (CGFloat) height {
+    NS_EXTRA(NSWindow, self)->_titlebarHeight = height;
+}
+
+- (NSPoint) standardWindowButtonGroupOffset {
+    return NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset;
+}
+
+- (void) setStandardWindowButtonGroupOffset: (NSPoint) offset {
+    NS_EXTRA(NSWindow, self)->_standardWindowButtonGroupOffset = offset;
 }
 
 // QUIRK: the three appearance queries below are private AppKit selectors that SwiftUI's NSHostingView sends while it
