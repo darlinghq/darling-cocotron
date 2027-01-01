@@ -58,6 +58,8 @@ static BOOL validSubWindowFrame(CGRect frame) {
     // The application paints every pixel of a subwindow, so the server must not
     // clear it to a background first.
     XSetWindowBackgroundPixmap(_display, _window, None);
+    // Nor does it keep what was presented where another window covers this one (see -[X11Display postXEvent:]).
+    XSelectInput(_display, _window, ExposureMask);
 
     [[NSNotificationCenter defaultCenter] addObserver: self
                                              selector: @selector(parentBackingDidFlush:)
@@ -65,6 +67,10 @@ static BOOL validSubWindowFrame(CGRect frame) {
                                                object: parent];
     [self show];
     return self;
+}
+
+- (void) windowSystemDidExpose {
+    [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowContentsWereLostNotification object: self];
 }
 
 - (void) parentBackingDidFlush: (NSNotification *) note {
@@ -106,19 +112,83 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     return !CGRectIsNull(overlap) && !CGRectIsEmpty(overlap);
 }
 
+// Where two pictures of the same size with 32 bits per pixel differ: from the top left, CGRectNull if nowhere.
+static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t *b, size_t bBytesPerRow,
+                            size_t width, size_t height)
+{
+    size_t left = width, right = 0, top = height, bottom = 0;
+    for (size_t y = 0; y < height; y++, a += aBytesPerRow, b += bBytesPerRow) {
+        if (memcmp(a, b, width * 4) == 0)
+            continue;
+        if (top == height)
+            top = y;
+        bottom = y + 1;
+        size_t x = 0;
+        while (x < left && memcmp(a + x * 4, b + x * 4, 4) == 0)
+            x++;
+        left = x;
+        x = width;
+        while (x > right && memcmp(a + x * 4 - 4, b + x * 4 - 4, 4) == 0)
+            x--;
+        right = x;
+    }
+    return top == height ? CGRectNull : CGRectMake(left, top, right - left, bottom - top);
+}
+
+- (CGRect) backdropImageDamage {
+    return _backdropImageDamage;
+}
+
+// Compares pixels with those of the last image. Makes that the image to use again when they are the same.
+- (BOOL) backdropImageHasPixels: (const uint8_t *) pixels bytesPerRow: (size_t) bytesPerRow
+                          width: (size_t) width height: (size_t) height {
+    _backdropImageDamage = CGRectInfinite;
+    if (_backdropImage == NULL || _backdropImagePixels == NULL || width != CGImageGetWidth(_backdropImage) ||
+        height != CGImageGetHeight(_backdropImage) || CGImageGetBitsPerPixel(_backdropImage) != 32 ||
+        (size_t) CFDataGetLength(_backdropImagePixels) < CGImageGetBytesPerRow(_backdropImage) * height)
+        return NO;
+    _backdropImageDamage = changedPixels(pixels, bytesPerRow, CFDataGetBytePtr(_backdropImagePixels),
+                                         CGImageGetBytesPerRow(_backdropImage), width, height);
+    return CGRectIsNull(_backdropImageDamage);
+}
+
+// The image is the last one now.
+- (CGImageRef) keepBackdropImage: (CGImageRef) image {
+    CGImageRelease(_backdropImage);
+    if (_backdropImagePixels != NULL)
+        CFRelease(_backdropImagePixels);
+    _backdropImage = CGImageRetain(image);
+    _backdropImagePixels = image != NULL ? CGDataProviderCopyData(CGImageGetDataProvider(image)) : NULL;
+    return image;
+}
+
 // The pixels beneath the subwindow. A child window is a plain opaque X window, which the server neither blends with
 // its parent nor with the other child windows beneath it, so the layer tree blends against these itself: the parent's
 // drawn pixels, with what the subwindows below this one show over them (an application's controls in front of a
 // layer-backed view, for one). A subwindow below that has not drawn the part it is asked for yet is asked to draw.
 - (CGImageRef) createBackdropImage {
     CGRect mine = [self deviceFrame];
-    CGImageRef backing = (CGImageRef) [_parent createBackingImageInDeviceRect: NSRectFromCGRect(mine)];
     NSMutableArray *below = [NSMutableArray array];
     for (X11SubWindow *other in [self siblingsAbove: NO])
         if (rectsOverlap(mine, [other shownDeviceFrame]))
             [below addObject: other];
-    if ([below count] == 0)
-        return backing;
+    // Not composed of the pixels of subwindows below, and compared without a copy
+    BOOL plain = [below count] == 0;
+    if (plain) {
+        size_t bytesPerRow, columns, rows;
+        const uint8_t *pixels = [_parent backingPixelsInDeviceRect: NSRectFromCGRect(mine) bytesPerRow: &bytesPerRow
+                                                             width: &columns height: &rows];
+        if (pixels != NULL && _backdropImageIsPlain &&
+            [self backdropImageHasPixels: pixels bytesPerRow: bytesPerRow width: columns height: rows])
+            return CGImageRetain(_backdropImage);
+        if (pixels == NULL || !_backdropImageIsPlain)
+            _backdropImageDamage = CGRectInfinite;
+    }
+    CGImageRef backing = (CGImageRef) [_parent createBackingImageInDeviceRect: NSRectFromCGRect(mine)];
+    if (plain) {
+        _backdropImageIsPlain = YES;
+        return [self keepBackdropImage: backing];
+    }
 
     size_t width = (size_t) mine.size.width, height = (size_t) mine.size.height;
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
@@ -127,7 +197,9 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
                                            : NULL;
     if (context == NULL) {
         CGColorSpaceRelease(space);
-        return backing;
+        _backdropImageDamage = CGRectInfinite;
+        _backdropImageIsPlain = NO;
+        return [self keepBackdropImage: backing];
     }
     // Rectangles below are in device pixels from the parent's top-left corner; the context's origin is at the bottom
     // left of the subwindow.
@@ -165,10 +237,20 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
         CGImageRelease(image);
     }
 #undef CONTEXT_RECT
+    CGColorSpaceRelease(space);
+    BOOL composed = !_backdropImageIsPlain;
+    _backdropImageIsPlain = NO;
+    if ([self backdropImageHasPixels: CGBitmapContextGetData(context) bytesPerRow: CGBitmapContextGetBytesPerRow(context)
+                               width: width height: height] && composed) {
+        CGContextRelease(context);
+        return CGImageRetain(_backdropImage);
+    }
+    // The pixels of the two kinds have different layouts
+    if (!composed)
+        _backdropImageDamage = CGRectInfinite;
     CGImageRef result = CGBitmapContextCreateImage(context);
     CGContextRelease(context);
-    CGColorSpaceRelease(space);
-    return result;
+    return [self keepBackdropImage: result];
 }
 
 // The part of the drawable that the subwindows above this one cover.
@@ -222,6 +304,7 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
         [self tellParentOfChange];
     }
     [_backdropPixels release];
+    [self keepBackdropImage: NULL];
     free(_drawnRects);
     [_parent forgetSubWindow: self];
     [_parent release];
