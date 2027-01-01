@@ -194,6 +194,8 @@ static void testUnderTitleBar(void) {
                                                       backing: NSBackingStoreBuffered
                                                         defer: YES] autorelease];
     [window setReleasedWhenClosed: NO];
+    // Darling leaves an opaque title bar to the window manager, outside the frame, where it covers nothing.
+    [window setTitlebarAppearsTransparent: YES];
     NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 260, 600, 40)] autorelease];
     [[window contentView] addSubview: scrollView];
     NSTextView *view = [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 600, 40)] autorelease];
@@ -203,6 +205,7 @@ static void testUnderTitleBar(void) {
 
     CGFloat covered = [scrollView safeAreaInsets].top;
     NSRect frame = [barOf(scrollView) frame];
+    fprintf(stderr, "low bar: covered %g, bar y %g height %g\n", covered, NSMinY(frame), NSHeight(frame));
     expect(covered > 0 && NSMinY(frame) >= covered && NSMaxY(frame) <= 40, "a low bar stays below the title bar");
 }
 
