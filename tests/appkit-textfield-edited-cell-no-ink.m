@@ -137,8 +137,7 @@ static void printDifference(NSView *view, NSData *was, NSData *now)
            (long) right, (long) top, (long) bottom, (long) width, (long) height);
 }
 
-// The clear insertion point is not invisible: filling with it copies it over the pixels. So a comparison
-// across a change of the blink state needs the caret off.
+// A comparison across a change of the blink state needs the caret off.
 static NSData *renderWithoutCaret(NSView *view, NSTextView *editor)
 {
     if ([editor respondsToSelector: @selector(_displayInsertionPointWithState:)])
@@ -279,6 +278,12 @@ static void checkCaretInTransparentView(NSWindow *window)
                "the caret's whole line is invalidated when it goes off");
         expect([render(back) isEqual: before], "transparent view", "the caret leaves no background behind");
     }
+
+    [view setInsertionPointColor: [NSColor clearColor]];
+    [view _displayInsertionPointWithState: YES];
+    expect([render(back) isEqual: before], "transparent view", "a clear caret changes no pixel");
+    [view _displayInsertionPointWithState: NO];
+    [view setInsertionPointColor: [NSColor blackColor]];
 
     [window displayIfNeeded];
     [window makeFirstResponder: nil];
