@@ -695,6 +695,14 @@ static NSView *copyToolbarItemView(NSView *view) {
     }
 }
 
+// The item keeps the height a label would need, so a later label fits; until then its content is centred in it.
+- (BOOL) _hasNoLabelToShow {
+    NSToolbarDisplayMode mode = [NS_EXTRA(NSToolbarItem, self)->_toolbar displayMode];
+
+    return mode != NSToolbarDisplayModeIconOnly && mode != NSToolbarDisplayModeLabelOnly &&
+           [self _labelSize].width == 0;
+}
+
 - (NSSize) sizeForSizeMode: (NSToolbarSizeMode) sizeMode
                displayMode: (NSToolbarDisplayMode) displayMode
                    minSize: (NSSize) minSize
@@ -838,6 +846,8 @@ static NSView *copyToolbarItemView(NSView *view) {
                 imageRect.size = _NSToolbarIconSizeRegular;
 
             imageRect.origin.y = bounds.origin.y + labelHeight;
+            if ([self _hasNoLabelToShow])
+                imageRect.origin.y = bounds.origin.y + floor((bounds.size.height - imageRect.size.height) / 2);
             imageRect.origin.x =
                     bounds.origin.x +
                     floor((bounds.size.width - imageRect.size.width) / 2);
