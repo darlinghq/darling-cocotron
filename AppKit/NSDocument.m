@@ -234,6 +234,20 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     [self presentError: error];
 }
 
+// For a revert that failed without saying why.
+- (NSError *) _revertFailedError {
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be reverted.", nil,
+            [NSBundle bundleForClass: [NSDocument class]], @"");
+
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: NSFileReadUnknownError
+                   userInfo: [NSDictionary
+                                     dictionaryWithObject: reason
+                                                   forKey: NSLocalizedDescriptionKey]];
+}
+
 // For a save that failed without saying why.
 - (NSError *) _saveFailedError {
     NSString *reason = NSLocalizedStringFromTableInBundle(
@@ -1589,7 +1603,19 @@ struct CloseQuestion {
     if (result == NSAlertDefaultReturn) {
         for (id editor in [[NS_EXTRA(NSDocument, self)->_activeEditors copy] autorelease])
             [editor discardEditing];
-        [self revertToSavedFromFile: [self fileName] ofType: [self fileType]];
+        // The documented method, which reads with the reader the document has.
+        // An override of the old one is still used.
+        NSError *error = nil;
+        BOOL reverted =
+                [self _isSelectorOverridden: @selector(revertToSavedFromFile:
+                                                                      ofType:)]
+                        ? [self revertToSavedFromFile: [self fileName]
+                                               ofType: [self fileType]]
+                        : [self revertToContentsOfURL: [self fileURL]
+                                               ofType: [self fileType]
+                                                error: &error];
+        if (!reverted)
+            [self presentError: error != nil ? error : [self _revertFailedError]];
     }
 }
 
@@ -1796,7 +1822,11 @@ struct CloseQuestion {
 }
 
 - (BOOL) revertToSavedFromFile: (NSString *) path ofType: (NSString *) type {
-    if ([self readFromFile: path ofType: type]) {
+    // Reads with -readFromFile:ofType: where that is overridden, and with the
+    // reader the document has otherwise.
+    if ([self readFromURL: [NSURL fileURLWithPath: path]
+                   ofType: type
+                    error: NULL]) {
         [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
@@ -1806,7 +1836,9 @@ struct CloseQuestion {
 }
 
 - (BOOL) revertToSavedFromURL: (NSURL *) url ofType: (NSString *) type {
-    if ([self readFromURL: url ofType: type]) {
+    if ([self _isSelectorOverridden: @selector(readFromURL:ofType:)]
+                ? [self readFromURL: url ofType: type]
+                : [self readFromURL: url ofType: type error: NULL]) {
         [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
