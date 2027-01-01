@@ -29,6 +29,7 @@
         _items = [NSMutableArray new];
         _reloadedSections = [NSMutableArray new];
         _reloadedItems = [NSMutableArray new];
+        _allItemIdentifiers = [NSMutableSet new];
     }
     return self;
 }
@@ -38,6 +39,7 @@
     [_items release];
     [_reloadedSections release];
     [_reloadedItems release];
+    [_allItemIdentifiers release];
     [super dealloc];
 }
 
@@ -51,6 +53,7 @@
     }
     [copy->_reloadedSections addObjectsFromArray: _reloadedSections];
     [copy->_reloadedItems addObjectsFromArray: _reloadedItems];
+    [copy->_allItemIdentifiers unionSet: _allItemIdentifiers];
     return copy;
 }
 
@@ -120,9 +123,9 @@
 
 // New identifiers must be unique among themselves and absent from the snapshot.
 - (void) checkNewSections: (NSArray *) identifiers {
-    NSMutableArray *seen = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet setWithArray: _sections];
     for (id identifier in identifiers) {
-        if ([_sections containsObject: identifier] || [seen containsObject: identifier]) {
+        if ([seen containsObject: identifier]) {
             [self raiseNotUnique: [NSString stringWithFormat: @"section identifier %@ is already in the snapshot", identifier]];
         }
         [seen addObject: identifier];
@@ -130,9 +133,9 @@
 }
 
 - (void) checkNewItems: (NSArray *) identifiers {
-    NSMutableArray *seen = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet setWithCapacity: [identifiers count]];
     for (id identifier in identifiers) {
-        if ([self sectionIndexOfItem: identifier position: NULL] != NSNotFound || [seen containsObject: identifier]) {
+        if ([_allItemIdentifiers containsObject: identifier] || [seen containsObject: identifier]) {
             [self raiseNotUnique: [NSString stringWithFormat: @"item identifier %@ is already in the snapshot", identifier]];
         }
         [seen addObject: identifier];
@@ -210,7 +213,10 @@
         if (index == NSNotFound) {
             continue;
         }
-        [_reloadedItems removeObjectsInArray: [_items objectAtIndex: index]];
+        NSArray *items = [_items objectAtIndex: index];
+        [_reloadedItems removeObjectsInArray: items];
+        for (id item in items)
+            [_allItemIdentifiers removeObject: item];
         [_sections removeObjectAtIndex: index];
         [_items removeObjectAtIndex: index];
         [_reloadedSections removeObject: identifier];
@@ -257,12 +263,14 @@
     }
     [self checkNewItems: identifiers];
     [[_items lastObject] addObjectsFromArray: identifiers];
+    [_allItemIdentifiers addObjectsFromArray: identifiers];
 }
 
 - (void) appendItemsWithIdentifiers: (NSArray *) identifiers intoSectionWithIdentifier: (id) sectionIdentifier {
     NSUInteger section = [self existingSectionIndex: sectionIdentifier];
     [self checkNewItems: identifiers];
     [[_items objectAtIndex: section] addObjectsFromArray: identifiers];
+    [_allItemIdentifiers addObjectsFromArray: identifiers];
 }
 
 - (void) insertItems: (NSArray *) identifiers relativeTo: (id) anchor offset: (NSUInteger) offset {
@@ -271,6 +279,7 @@
     [self checkNewItems: identifiers];
     NSIndexSet *at = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(position + offset, [identifiers count])];
     [[_items objectAtIndex: section] insertObjects: identifiers atIndexes: at];
+    [_allItemIdentifiers addObjectsFromArray: identifiers];
 }
 
 - (void) insertItemsWithIdentifiers: (NSArray *) identifiers beforeItemWithIdentifier: (id) anchor {
@@ -293,6 +302,7 @@
         }
         [[_items objectAtIndex: section] removeObjectAtIndex: position];
         [_reloadedItems removeObject: identifier];
+        [_allItemIdentifiers removeObject: identifier];
     }
 }
 
@@ -302,6 +312,7 @@
         [items removeAllObjects];
     }
     [_reloadedItems removeAllObjects];
+    [_allItemIdentifiers removeAllObjects];
 }
 
 - (void) moveItem: (id) identifier to: (id) anchor offset: (NSUInteger) offset {
@@ -343,6 +354,15 @@
 
 - (NSArray *) reloadedItemIdentifiers {
     return [[_reloadedItems copy] autorelease];
+}
+
+- (NSArray *) _itemsInSectionAtIndex: (NSUInteger) index {
+    return [_items objectAtIndex: index];
+}
+
+- (void) _clearReloadMarks {
+    [_reloadedSections removeAllObjects];
+    [_reloadedItems removeAllObjects];
 }
 
 @end

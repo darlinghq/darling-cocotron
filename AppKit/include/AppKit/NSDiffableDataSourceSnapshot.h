@@ -33,6 +33,7 @@ NS_SWIFT_NAME(NSDiffableDataSourceSnapshotReference)
     NSMutableArray *_items;
     NSMutableArray *_reloadedSections;
     NSMutableArray *_reloadedItems;
+    NSMutableSet *_allItemIdentifiers;
 }
 
 @property(readonly) NSInteger numberOfItems;
