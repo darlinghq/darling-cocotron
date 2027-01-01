@@ -1307,7 +1307,8 @@ static BOOL isRecent(uint64_t since) {
 
 - (void) activationDeferred {
     NSWindow *delegate = _delegate;
-    if (_invalidated || delegate == nil || [delegate isKeyWindow])
+    // A window that was ordered out since must not become key now.
+    if (_invalidated || !_shouldBeMapped || delegate == nil || [delegate isKeyWindow])
         return;
     if (!_fullyTransparent && !_activated)
         return;
@@ -2799,6 +2800,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     } @finally {
         [self sizeReported: mask serial: serial];
     }
+    // The window was ordered out since: the focus it had went away with it, and must not make it key now.
+    if (activationChanged && activated && !_shouldBeMapped)
+        return;
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)
