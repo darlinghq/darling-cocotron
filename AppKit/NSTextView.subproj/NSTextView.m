@@ -3749,7 +3749,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         NSNotification *note = [NSNotification
                 notificationWithName: NSTextDidEndEditingNotification
                               object: self
-                            userInfo: nil];
+                            userInfo: [NSDictionary
+                                              dictionaryWithObject: [NSNumber numberWithInt: 0]
+                                                            forKey: @"NSTextMovement"]];
 
         [[NSNotificationCenter defaultCenter] postNotification: note];
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;
