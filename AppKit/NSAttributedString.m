@@ -736,16 +736,31 @@ static NSSet *fontAttributeKeys(void) {
     return url;
 }
 
-// A letter or digit, or a full stop or apostrophe between two of them ("a.b", "don't"), as on macOS 26.
-static BOOL isWordCharacter(NSString *string, NSUInteger index)
+// A surrogate half is judged by the character of its pair, so that letters outside the basic plane are letters.
+static BOOL isAlphanumericAt(NSString *string, NSUInteger index)
 {
     NSCharacterSet *alphanumeric = [NSCharacterSet alphanumericCharacterSet];
     unichar character = [string characterAtIndex: index];
-    if ([alphanumeric characterIsMember: character])
+    if (CFStringIsSurrogateHighCharacter(character) && index + 1 < [string length]) {
+        unichar low = [string characterAtIndex: index + 1];
+        if (CFStringIsSurrogateLowCharacter(low))
+            return [alphanumeric longCharacterIsMember: CFStringGetLongCharacterForSurrogatePair(character, low)];
+    } else if (CFStringIsSurrogateLowCharacter(character) && index > 0) {
+        unichar high = [string characterAtIndex: index - 1];
+        if (CFStringIsSurrogateHighCharacter(high))
+            return [alphanumeric longCharacterIsMember: CFStringGetLongCharacterForSurrogatePair(high, character)];
+    }
+    return [alphanumeric characterIsMember: character];
+}
+
+// A letter or digit, or a full stop or apostrophe between two of them ("a.b", "don't"), as on macOS 26.
+static BOOL isWordCharacter(NSString *string, NSUInteger index)
+{
+    unichar character = [string characterAtIndex: index];
+    if (isAlphanumericAt(string, index))
         return YES;
     return (character == '.' || character == '\'' || character == 0x2019) && index > 0 && index + 1 < [string length] &&
-           [alphanumeric characterIsMember: [string characterAtIndex: index - 1]] &&
-           [alphanumeric characterIsMember: [string characterAtIndex: index + 1]];
+           isAlphanumericAt(string, index - 1) && isAlphanumericAt(string, index + 1);
 }
 
 // The end of the word at the index or after it, or the start of the word before it.

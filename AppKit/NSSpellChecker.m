@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSSpellCheckerTagData.h"
 #import "NSSpellingViewController.h"
 #import <AppKit/AKSpellEngines.h>
+#import <AppKit/NSAttributedString.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPanel.h>
@@ -77,6 +78,27 @@ NSString *const NSTextCompletionAttributeName = @"NSTextCompletion";
 static BOOL automaticSettingEnabled(NSString *key) {
     id value = [[NSUserDefaults standardUserDefaults] objectForKey: key];
     return value ? [value boolValue] : NO;
+}
+
+// Whether there is a letter or digit in the range. The marks that the alphanumeric set also holds, a variation
+// selector for one, are neither.
+static BOOL hasLetterOrDigit(NSString *string, NSRange range) {
+    NSCharacterSet *alphanumeric = [NSCharacterSet alphanumericCharacterSet];
+    NSCharacterSet *marks = [NSCharacterSet nonBaseCharacterSet];
+
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+        UTF32Char character = [string characterAtIndex: i];
+        if (CFStringIsSurrogateHighCharacter(character) && i + 1 < NSMaxRange(range)) {
+            unichar low = [string characterAtIndex: i + 1];
+            if (CFStringIsSurrogateLowCharacter(low)) {
+                character = CFStringGetLongCharacterForSurrogatePair(character, low);
+                i++;
+            }
+        }
+        if ([alphanumeric longCharacterIsMember: character] && ![marks longCharacterIsMember: character])
+            return YES;
+    }
+    return NO;
 }
 
 @implementation NSSpellChecker
@@ -261,8 +283,23 @@ static NSSpellChecker *shared = nil;
 - (NSInteger) countWordsInString: (NSString *) string
                         language: (NSString *) language
 {
-    NSUnimplementedMethod();
-    return 0;
+    // The words are those of the text views, which do not depend on the
+    // language.
+    NSAttributedString *text = [[[NSAttributedString alloc]
+            initWithString: string ? string : @""] autorelease];
+    NSUInteger end = 0, length = [text length];
+    NSInteger count = 0;
+
+    while (end < length) {
+        NSUInteger start = end;
+        end = [text nextWordFromIndex: end forward: YES];
+        // Without a further word the end is that of the text, and what is
+        // before it has no letter or digit.
+        if (hasLetterOrDigit(string, NSMakeRange(start, end - start)))
+            count++;
+    }
+
+    return count;
 }
 
 - (NSRange) checkSpellingOfString: (NSString *) string
