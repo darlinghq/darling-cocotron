@@ -128,3 +128,5 @@ focus-apply-pending	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported)\n 
 focus-target-program	MacOSDisplay.m	[(_programKeyWindow != nil ? _programKeyWindow : named) keyEventWindow]	[(_programKeyWindow != nil ? nil : named) keyEventWindow]
 focus-settled-key	MacOSDisplay.m	_hostKeyWindow = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;	(void) keyPlatform;\n    _hostKeyWindow = nil;
 focus-activated-third	MacOSDisplay.m	    if (key == window || key == before) {	    if ((key == window || key == before) || 1) {
+focus-registered	MacOSDisplay.m	platform == nil || CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, CFArrayGetCount(_windows)), platform) < 0	platform == nil
+focus-before-registered	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWindowOf: before];	    _hostKeyWindow = (MacOSWindow *) [before _platformWindow];

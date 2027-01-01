@@ -91,9 +91,18 @@
 
 #pragma mark - Keys
 
+// The platform window of an NSWindow if it is one of this display's (a window that was closed has left the list and is no
+// longer a window to remember, whatever the NSWindow still says), else nil.
+- (MacOSWindow *) registeredPlatformWindowOf: (NSWindow *) window {
+    // Looked up by address, before anything is sent to it: a closed window's platform window may be gone.
+    id platform = [window _platformWindow];
+    if (platform == nil || CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, CFArrayGetCount(_windows)), platform) < 0)
+        return nil;
+    return [platform isKindOfClass: [MacOSWindow class]] ? platform : nil;
+}
+
 - (void) hostFocusSettled {
-    id keyPlatform = [[NSApp keyWindow] _platformWindow];
-    _hostKeyWindow = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;
+    _hostKeyWindow = [self registeredPlatformWindowOf: [NSApp keyWindow]];
     _programKeyWindow = nil;
 }
 
@@ -105,8 +114,7 @@
     }
     // A third window became key while the report ran (the program's windowDidBecomeKey): the host's focus found the window
     // that was key before, and the third one keeps the mark.
-    id beforePlatform = [before _platformWindow];
-    _hostKeyWindow = [beforePlatform isKindOfClass: [MacOSWindow class]] ? beforePlatform : nil;
+    _hostKeyWindow = [self registeredPlatformWindowOf: before];
     _programKeyWindow = nil;
 }
 
@@ -114,8 +122,7 @@
 // sheet, a modal session or a hidden window can leave that one key, so "the host did not make it key" is not enough), and it is
 // still shown. The mark is kept until the host's focus arrives again, or the window stops being key, closes or is hidden.
 - (void) noteKeyWindow {
-    id keyPlatform = [[NSApp keyWindow] _platformWindow];
-    MacOSWindow *key = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;
+    MacOSWindow *key = [self registeredPlatformWindowOf: [NSApp keyWindow]];
     if (key != nil && key != _hostKeyWindow && [key keyEventWindow] != nil)
         _programKeyWindow = key;
     else if (key != _programKeyWindow || [_programKeyWindow keyEventWindow] == nil)
@@ -139,6 +146,8 @@
         if ([window windowNumber] == number)
             named = window;
     }
+    // The report of a gain can close the window it is applied to: it is held while it is used.
+    [[named retain] autorelease];
     [named applyPendingFocusGain];
     [self noteKeyWindow];
     // The program's key window keeps the keys (and where a modal session blocks it they go to the modal window).
