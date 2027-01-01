@@ -132,9 +132,6 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     size_t bitsPerPixel = 32;
     O2rgba8u_BE *pixels = NSZoneMalloc(NULL, bytesPerRow * height);
     O2rgba8u_BE *scanline = pixels;
-    BOOL interlace = gifImage->ImageDesc.Interlace;
-    int interlacePass = 1;
-    int interlaceDelta = 8;
     NSData *bitmap = [[NSData alloc] initWithBytesNoCopy: pixels
                                                   length: bytesPerRow * height];
 
@@ -144,6 +141,7 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
 
     size_t r, c;
 
+    // DGifSlurp() has already put the rows of an interlaced frame in order.
     for (r = 0; r < height; r++) {
 
         for (c = 0; c < width; c++) {
@@ -171,28 +169,6 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
             }
             scanline++;
             gifRaster++;
-        }
-
-        if (interlace) {
-            scanline += (interlaceDelta - 1) * width;
-            if (scanline >= pixels + width * height) {
-                interlacePass++;
-
-                switch (interlacePass) {
-                case 2:
-                    scanline = pixels + width * 4;
-                    interlaceDelta = 8;
-                    break;
-                case 3:
-                    scanline = pixels + width * 2;
-                    interlaceDelta = 4;
-                    break;
-                case 4:
-                    scanline = pixels + width * 1;
-                    interlaceDelta = 2;
-                    break;
-                }
-            }
         }
     }
 
