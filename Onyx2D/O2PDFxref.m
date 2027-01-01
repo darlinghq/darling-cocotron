@@ -35,15 +35,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initWithData: (NSData *) data {
     _data = [data retain];
     _previous = nil;
-    // A value is an entry or an array of entries; the map is all that holds the array.
-    _numberToEntries = NSCreateMapTable(
-            NSIntegerMapKeyCallBacks, NSObjectMapValueCallBacks, 0);
+    _numberToEntries =
+            O2PDFCreateIntegerMapTable(NSNonRetainedObjectMapValueCallBacks);
+    _entries = NSCreateMapTable(NSNonRetainedObjectMapKeyCallBacks,
+                                NSNonRetainedObjectMapValueCallBacks, 0);
     _entryToObject = NSCreateMapTable(NSNonRetainedObjectMapKeyCallBacks,
                                       NSObjectMapValueCallBacks, 0);
     _entriesInOrder = [NSMutableArray new];
     _trailer = nil;
-    _objectStreams = NSCreateMapTable(NSIntegerMapKeyCallBacks,
-                                      NSObjectMapValueCallBacks, 0);
+    _objectStreams = O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
+    _objectStreamOffsets =
+            O2PDFCreateIntegerMapTable(NSObjectMapValueCallBacks);
+    _objectStreamParsed =
+            O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
     return self;
 }
 
@@ -51,10 +55,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_data release];
     [_previous release];
     NSFreeMapTable(_numberToEntries);
+    NSFreeMapTable(_entries);
     NSFreeMapTable(_entryToObject);
     [_entriesInOrder release];
     [_trailer release];
     NSFreeMapTable(_objectStreams);
+    NSFreeMapTable(_objectStreamOffsets);
+    NSFreeMapTable(_objectStreamParsed);
     [_security release];
     [_replacedObjects release];
     [super dealloc];
@@ -75,28 +82,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number
                           generation: (O2PDFInteger) generation
 {
-    void *key = (void *) number;
-    id check = NSMapGet(_numberToEntries, key);
+    O2PDFxrefEntry *name =
+            [[O2PDFxrefEntry alloc] initWithPosition: 0
+                                              number: number
+                                          generation: generation];
+    O2PDFxrefEntry *entry = NSMapGet(_entries, name);
 
-    if (check == nil)
-        return [_previous entryWithNumber: number generation: generation];
+    [name release];
+    if (entry != nil)
+        return entry;
 
-    if ([check isKindOfClass: [NSArray class]]) {
-        NSArray *array = check;
-        int i, count = [check count];
-
-        for (i = 0; i < count; i++) {
-            O2PDFxrefEntry *entry = [array objectAtIndex: i];
-
-            if ([entry generation] == generation)
-                return entry;
-        }
+    // A reference with another generation is to an undefined object (ISO
+    // 32000-1 7.3.10). Answering it with an entry of this number would keep the
+    // null it reads as for the entry's own generation too.
+    if (_merged || NSMapGet(_numberToEntries, (void *) number) != nil)
         return nil;
-    }
-
-    // A reference with another generation is to an undefined object (ISO 32000-1 7.3.10). Answering it with this entry
-    // would keep the null it reads as for the entry's own generation too.
-    return [(O2PDFxrefEntry *) check generation] == generation ? check : nil;
+    return [_previous entryWithNumber: number generation: generation];
 }
 
 - (O2PDFObject *) objectAtNumber: (O2PDFInteger) number
@@ -139,47 +140,83 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Object `number` stored in the object stream `streamNumber` (PDF 7.5.7): the
 // stream's data begins with N pairs "number offset", offsets counted from
 // First. Returns nil if it is not there.
+// An object stream is not held in an object stream (ISO 32000-1 7.5.7), and
+// nothing needed to read one is looked up in one: this limits the work.
 - (O2PDFObject *) objectNumber: (O2PDFInteger) number
                 inObjectStream: (O2PDFInteger) streamNumber
 {
     O2PDFStream *stream;
     O2PDFInteger count, first, i, position = 0;
 
-    if (![[self objectAtNumber: streamNumber generation: 0]
+    NSData *decoded = nil;
+
+    if (_readingObjectStream)
+        return nil;
+    _readingObjectStream = YES;
+    if ([[self objectAtNumber: streamNumber generation: 0]
                 checkForType: kO2PDFObjectTypeStream
-                       value: &stream])
-        return nil;
-    if (![[stream dictionary] getIntegerForKey: "N" value: &count] ||
-        ![[stream dictionary] getIntegerForKey: "First" value: &first])
-        return nil;
-
-    NSData *decoded = NSMapGet(_objectStreams, (void *) streamNumber);
-
-    if (decoded == nil) {
-        if ((decoded = [stream data]) == nil)
-            return nil;
-        NSMapInsert(_objectStreams, (void *) streamNumber, decoded);
+                       value: &stream] &&
+        [[stream dictionary] getIntegerForKey: "N" value: &count] &&
+        [[stream dictionary] getIntegerForKey: "First" value: &first]) {
+        decoded = NSMapGet(_objectStreams, (void *) streamNumber);
+        if (decoded == nil) {
+            // Limits the work per document.
+            if ((decoded = [stream data]) == nil)
+                decoded = [NSData data];
+            NSMapInsert(_objectStreams, (void *) streamNumber, decoded);
+        }
     }
+    _readingObjectStream = NO;
+    if (decoded == nil)
+        return nil;
 
     const char *bytes = [decoded bytes];
     unsigned length = [decoded length];
+    // Limits the work per document.
+    NSMapTable *offsets = NSMapGet(_objectStreamOffsets, (void *) streamNumber);
 
-    for (i = 0; i < count; i++) {
-        O2PDFInteger objectNumber, offset;
-        O2PDFObject *object;
-        O2PDFInteger end;
+    if (offsets == NULL) {
+        offsets = O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
+        for (i = 0; i < count; i++) {
+            O2PDFInteger objectNumber, offset;
 
-        if (!O2PDFScanInteger(bytes, length, position, &position, &objectNumber) ||
-            !O2PDFScanInteger(bytes, length, position, &position, &offset))
-            return nil;
-        if (objectNumber != number)
-            continue;
-        if (first + offset >= length ||
-            !O2PDFParseObject(bytes, length, first + offset, &end, &object, self))
-            return nil;
-        return object;
+            if (!O2PDFScanInteger(bytes, length, position, &position,
+                                  &objectNumber) ||
+                !O2PDFScanInteger(bytes, length, position, &position, &offset))
+                break;
+            // The first listing of a number counts. The map cannot hold its
+            // marker of a missing key.
+            if ((const void *) objectNumber != NSNotAnIntMapKey)
+                NSMapInsertIfAbsent(offsets, (void *) objectNumber,
+                                    (void *) offset);
+        }
+        NSMapInsert(_objectStreamOffsets, (void *) streamNumber, offsets);
+        NSFreeMapTable(offsets);
     }
-    return nil;
+
+    O2PDFObject *object;
+    O2PDFInteger end;
+    void *offset;
+
+    if (!NSMapMember(offsets, (void *) number, NULL, &offset))
+        return nil;
+    if (first < 0 || (O2PDFInteger) offset < 0 || first >= length ||
+        (O2PDFInteger) offset >= length - first)
+        return nil;
+    position = first + (O2PDFInteger) offset;
+
+    // Limits the work per document.
+    O2PDFInteger parsed = (O2PDFInteger) NSMapGet(_objectStreamParsed,
+                                                  (void *) streamNumber);
+
+    if (parsed / 4 >= length)
+        return nil;
+
+    BOOL found = O2PDFParseObject(bytes, length, position, &end, &object, self);
+
+    parsed += (found ? end : length) - position;
+    NSMapInsert(_objectStreamParsed, (void *) streamNumber, (void *) parsed);
+    return found ? object : nil;
 }
 
 - (O2PDFDictionary *) trailer {
@@ -191,19 +228,34 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _previous = [table retain];
 }
 
+// Limits the work per document: call once all sections are read.
+- (void) mergePreviousTables {
+    for (O2PDFxref *table = _previous; table != nil; table = table->_previous) {
+        NSUInteger i, count = [table->_entriesInOrder count];
+
+        for (i = 0; i < count; i++) {
+            O2PDFxrefEntry *entry = [table->_entriesInOrder objectAtIndex: i];
+            void *key = (void *) [entry number];
+            O2PDFxrefEntry *listed = NSMapGet(_numberToEntries, key);
+
+            // A number that a newer section lists hides every entry of it here.
+            if (listed == nil)
+                NSMapInsert(_numberToEntries, key, entry);
+            else if (listed != NSMapGet(table->_numberToEntries, key))
+                continue;
+            NSMapInsertIfAbsent(_entries, entry, entry);
+        }
+    }
+    _merged = YES;
+}
+
 - (void) addEntry: (O2PDFxrefEntry *) entry {
-    void *key = (void *) [entry number];
-    id check = NSMapGet(_numberToEntries, key);
-
+    // The map cannot hold its marker of a missing key.
+    if ((const void *) [entry number] == NSNotAnIntMapKey)
+        return;
     [_entriesInOrder addObject: entry];
-
-    if (check == nil)
-        NSMapInsert(_numberToEntries, key, entry);
-    if ([check isKindOfClass: [NSMutableArray class]])
-        [check addObject: entry];
-    else if ([check isKindOfClass: [O2PDFxrefEntry class]])
-        NSMapInsert(_numberToEntries, key,
-                    [NSMutableArray arrayWithObjects: check, entry, nil]);
+    NSMapInsertIfAbsent(_numberToEntries, (void *) [entry number], entry);
+    NSMapInsertIfAbsent(_entries, entry, entry);
 }
 
 - (void) addEntry: (O2PDFxrefEntry *) entry object: (O2PDFObject *) object {
@@ -223,6 +275,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_replacedObjects addObjectsFromArray: NSAllMapTableValues(_entryToObject)];
     NSResetMapTable(_entryToObject);
     NSResetMapTable(_objectStreams);
+    NSResetMapTable(_objectStreamOffsets);
+    NSResetMapTable(_objectStreamParsed);
 
     [_previous setSecurity: security skippingObject: number];
 }

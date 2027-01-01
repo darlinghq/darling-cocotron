@@ -29,13 +29,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface O2PDFxref : NSObject {
     NSData *_data;
     O2PDFxref *_previous;
+    // The first entry listed for each object number, and for each number and
+    // generation.
     NSMapTable *_numberToEntries;
+    NSMapTable *_entries;
+    // Set once those two list the earlier sections too.
+    BOOL _merged;
     NSMapTable *_entryToObject;
     NSMutableArray *_entriesInOrder;
     O2PDFDictionary *_trailer;
     // Decoded data of the object streams read so far, by object number. The
     // objects parsed from one may point into its bytes, so it stays alive.
     NSMapTable *_objectStreams;
+    // For each of those streams, where each object it holds begins.
+    NSMapTable *_objectStreamOffsets;
+    // For each of those streams, how many bytes of it were parsed.
+    NSMapTable *_objectStreamParsed;
+    BOOL _readingObjectStream;
     O2PDFSecurity *_security;
     O2PDFInteger _encryptObjectNumber;
     NSMutableArray *_replacedObjects;
@@ -53,6 +63,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (O2PDFDictionary *) trailer;
 
 - (void) setPreviousTable: (O2PDFxref *) table;
+// Call when all sections are read.
+- (void) mergePreviousTables;
 - (void) addEntry: (O2PDFxrefEntry *) entry;
 - (void) addEntry: (O2PDFxrefEntry *) entry object: (O2PDFObject *) object;
 - (void) setTrailer: (O2PDFDictionary *) trailer;

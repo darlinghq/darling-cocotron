@@ -146,6 +146,9 @@ static void debugTracev(const char *bytes, unsigned length,
                         O2PDFInteger position, NSString *format,
                         va_list arguments)
 {
+    if (position < 0 || position > length)
+        position = length;
+
     NSString *dump = [[[NSString alloc]
             initWithBytes: bytes + position
                    length: MIN(80, (length - position))
@@ -382,6 +385,11 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
     debugTrace(bytes, length, position, @"O2PDFScanObject");
 
     *objectp = NULL;
+
+    if (position < 0) {
+        *lastPosition = position;
+        return NO;
+    }
 
     for (; position < length; position++) {
         unsigned char code = bytes[position];
@@ -941,6 +949,9 @@ BOOL O2PDFParseDictionary(const char *bytes, unsigned length,
     return [object checkForType: kO2PDFObjectTypeDictionary value: dictionaryp];
 }
 
+// Limits the work per document: the entries of all its sections together.
+#define O2PDF_ENTRY_LIMIT (4 * 1024 * 1024)
+
 // Reads a big-endian field of `width` bytes; a width of 0 gives `missing`.
 static O2PDFInteger xrefStreamField(const uint8_t *bytes, O2PDFInteger width,
                                     O2PDFInteger missing)
@@ -960,7 +971,8 @@ static O2PDFInteger xrefStreamField(const uint8_t *bytes, O2PDFInteger width,
 // and index for type 2), Index the object numbers they cover. Its dictionary
 // is the trailer.
 static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
-                                            O2PDFxref **xrefp)
+                                            O2PDFxref **xrefp,
+                                            O2PDFInteger *entriesLeft)
 {
     const char *bytes = [data bytes];
     unsigned length = [data length];
@@ -996,6 +1008,15 @@ static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
     const uint8_t *entry = [entries bytes];
     const uint8_t *end = entry + [entries length];
     O2PDFInteger entryLength = w[0] + w[1] + w[2];
+
+    // Limits the work per document.
+    O2PDFInteger held = [entries length] / MAX(entryLength, 1);
+
+    if (held > *entriesLeft) {
+        *entriesLeft = -1;
+        return debugError(bytes, length, position, @"Too many cross-reference entries");
+    }
+    *entriesLeft -= held;
 
     if (![dictionary getArrayForKey: "Index" value: &index])
         index = nil;
@@ -1035,7 +1056,7 @@ static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
 }
 
 BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
-                               O2PDFxref **xrefp)
+                               O2PDFxref **xrefp, O2PDFInteger *entriesLeft)
 {
     const char *bytes = [data bytes];
     unsigned length = [data length];
@@ -1048,7 +1069,7 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
     // No xref keyword: a cross-reference stream (PDF 1.5) starts there.
     if (!O2PDFScanIdentifier(bytes, length, position, &afterKeyword, &identifier) ||
         [identifier identifier] != O2PDFIdentifier_xref)
-        return O2PDFParse_xrefStreamAtPosition(data, position, xrefp);
+        return O2PDFParse_xrefStreamAtPosition(data, position, xrefp, entriesLeft);
 
     if (!O2PDFScanIdentifier(bytes, length, position, &position, &identifier))
         return debugError(bytes, length, position, @"Expecting xref identifier",
@@ -1096,6 +1117,10 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
         for (; --count >= 0; number++) {
             O2PDFInteger fieldOne, fieldTwo;
 
+            if (--*entriesLeft < 0)
+                return debugError(bytes, length, position,
+                                  @"Too many cross-reference entries");
+
             if (!O2PDFScanInteger(bytes, length, position, &position,
                                   &fieldOne))
                 return debugError(bytes, length, position,
@@ -1128,6 +1153,13 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
     } while (YES);
 }
 
+static void O2PDFMarkPosition(NSMapTable *positions, O2PDFInteger position) {
+    // The map cannot hold its marker of a missing key, and no section starts
+    // there in a file that can be read.
+    if ((const void *) position != NSNotAnIntMapKey)
+        NSMapInsert(positions, (void *) position, (void *) 1);
+}
+
 BOOL O2PDFParse_xref(NSData *data, O2PDFxref **xrefp) {
     const char *bytes = [data bytes];
     unsigned length = [data length];
@@ -1154,14 +1186,26 @@ BOOL O2PDFParse_xref(NSData *data, O2PDFxref **xrefp) {
     if (!O2PDFScanInteger(bytes, length, position, &ignore, &position))
         return debugError(bytes, length, position, @"Expecting integer");
 
-    // Each section links to the one before through Prev; a bound on their
-    // number keeps a Prev loop in a damaged file from running forever.
+    // Each section links to the one before through Prev; the work per document
+    // is limited for a damaged file.
+    // Where a section was read, and where an XRefStm was. Prev may lead to the
+    // latter, which is then read again for its own Prev.
+    NSMapTable *readPositions =
+            O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
+    NSMapTable *streamPositions =
+            O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
+    O2PDFInteger entriesLeft = O2PDF_ENTRY_LIMIT;
+    BOOL result = YES;
+
     for (int sections = 0; sections < 4096; sections++) {
         O2PDFxref *table;
         O2PDFInteger streamPosition;
 
-        if (!O2PDFParse_xrefAtPosition(data, position, &table))
-            return NO;
+        O2PDFMarkPosition(readPositions, position);
+        if (!O2PDFParse_xrefAtPosition(data, position, &table, &entriesLeft)) {
+            result = NO;
+            break;
+        }
 
         if (lastTable == nil)
             *xrefp = table;
@@ -1173,20 +1217,33 @@ BOOL O2PDFParse_xref(NSData *data, O2PDFxref **xrefp) {
         // Hybrid file (7.5.8.4): the objects a PDF 1.5 reader finds in object
         // streams are listed in the cross-reference stream at XRefStm, looked
         // up after this section and before the previous one.
-        if ([[table trailer] getIntegerForKey: "XRefStm" value: &streamPosition]) {
+        if ([[table trailer] getIntegerForKey: "XRefStm"
+                                         value: &streamPosition] &&
+            NSMapGet(readPositions, (void *) streamPosition) == NULL &&
+            NSMapGet(streamPositions, (void *) streamPosition) == NULL) {
             O2PDFxref *streamTable;
 
-            if (O2PDFParse_xrefStreamAtPosition(data, streamPosition, &streamTable)) {
+            O2PDFMarkPosition(streamPositions, streamPosition);
+            if (O2PDFParse_xrefStreamAtPosition(data, streamPosition, &streamTable,
+                                                &entriesLeft)) {
                 [lastTable setPreviousTable: streamTable];
                 lastTable = streamTable;
+            } else if (entriesLeft < 0) {
+                result = NO;
+                break;
             }
         }
 
-        if (![[table trailer] getIntegerForKey: "Prev" value: &position])
+        if (![[table trailer] getIntegerForKey: "Prev" value: &position] ||
+            NSMapGet(readPositions, (void *) position) != NULL)
             break;
     }
 
-    return YES;
+    NSFreeMapTable(readPositions);
+    NSFreeMapTable(streamPositions);
+    if (result)
+        [*xrefp mergePreviousTables];
+    return result;
 }
 
 BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
