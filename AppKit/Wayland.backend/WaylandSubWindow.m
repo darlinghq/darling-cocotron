@@ -189,6 +189,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     }
     [surfaces release];
     [_edrLayers release];
+    free(_drawnRects);
     [self destroyColorObjects];
     [_parent removeSubwindow: self];
     if (_eglWindow) WL.wl_egl_window_destroy(_eglWindow);
@@ -353,6 +354,20 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
                        floor([_parent frame].size.height - CGRectGetMaxY(inParent) + offset.y));
 }
 
+- (BOOL) wantsDrawnMask { return [_parent takesMouseWhereDrawn]; }
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows {
+    // One of a drawable that has another size by now says nothing.
+    if (mask != NULL && !CGSizeEqualToSize(size, _drawablePixelSize))
+        return;
+    free(_drawnRects);
+    _drawnRects = NULL;
+    _drawnRectsSize = size;
+    if (mask != NULL)
+        _drawnRects = CGSDrawnMaskCopyRects(mask, ((size_t) size.width + cell - 1) / cell, ((size_t) size.height + cell - 1) / cell,
+                                            (double) cell * _fullRect.size.width / size.width, &_drawnRectCount);
+    if (!swapFollows)
+        [_parent commitDrawnRects];
+}
 static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
     if (CGRectIsEmpty(rect))
         return;
@@ -360,9 +375,15 @@ static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
     [rects appendBytes: &drawn length: sizeof(drawn)];
 }
 - (void) appendDrawnRectsTo: (NSMutableData *) rects {
-    // What the surfaces show is not known here: all of them counts.
-    if (_subsurface != NULL)
+    const BOOL known = _drawnRects != NULL && CGSizeEqualToSize(_drawnRectsSize, _drawablePixelSize);
+    if (_subsurface != NULL && !known)
         appendDrawnRect(rects, _presentedRect);
+    for (size_t i = 0; _subsurface != NULL && known && i < _drawnRectCount; i++) {
+        CGSDrawnRect *drawn = &_drawnRects[i];
+        appendDrawnRect(rects, CGRectIntersection(_presentedRect, CGRectMake(_fullRect.origin.x + drawn->x,
+            _fullRect.origin.y + drawn->y, drawn->width, drawn->height)));
+    }
+    // What a Metal layer's surface shows is not known here: all of it counts.
     for (WaylandMetalSurface *metal in [self metalSurfaces]) {
         CGPoint origin = [self placeOfMetalSurface: metal];
         if (metal->subsurface != NULL)

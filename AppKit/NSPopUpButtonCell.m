@@ -871,10 +871,7 @@ static void texturedPopUpTitleInsets(BOOL pullsDown, NSControlSize size, CGFloat
             return;
 
         NSRect arrowFrame = [self _arrowRectForRect: frame];
-        [[controlView graphicsStyle] drawButtonImage: arrowImage
-                                              inRect: arrowFrame
-                                             enabled: YES
-                                               mixed: YES];
+        [[controlView graphicsStyle] drawPopUpArrowImage: arrowImage inRect: arrowFrame enabled: [self isEnabled]];
     }
 }
 

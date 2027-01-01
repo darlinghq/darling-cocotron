@@ -266,6 +266,41 @@ static NSMutableArray *_cursorStack = nil;
     return shared;
 }
 
+// macOS 15: the cursors for moving a divider between columns or rows. The one for both directions of a column is
+// the left-right resize cursor, as observed on macOS 26.7.3, and no direction gives nil (same observation).
+// GUESS (not observed): the one-direction cursors and the row cursors are the matching arrow cursors.
++ (NSCursor *) columnResizeCursor {
+    return [self resizeLeftRightCursor];
+}
+
++ (NSCursor *) rowResizeCursor {
+    return [self resizeUpDownCursor];
+}
+
++ (NSCursor *) columnResizeCursorInDirections: (NSHorizontalDirections) directions {
+    switch (directions & NSHorizontalDirectionsAll) {
+    case NSHorizontalDirectionsLeft:
+        return [self resizeLeftCursor];
+    case NSHorizontalDirectionsRight:
+        return [self resizeRightCursor];
+    case NSHorizontalDirectionsAll:
+        return [self columnResizeCursor];
+    }
+    return nil;
+}
+
++ (NSCursor *) rowResizeCursorInDirections: (NSVerticalDirections) directions {
+    switch (directions & NSVerticalDirectionsAll) {
+    case NSVerticalDirectionsUp:
+        return [self resizeUpCursor];
+    case NSVerticalDirectionsDown:
+        return [self resizeDownCursor];
+    case NSVerticalDirectionsAll:
+        return [self rowResizeCursor];
+    }
+    return nil;
+}
+
 // A corner's cursor is one of six diagonal arrows, shared like the named ones and looked up by these private names by
 // every backend (-initWithName:); a backend that does not know a name draws the arrow cursor.
 + (NSCursor *) _diagonalFrameResizeCursorNamed: (NSString *) name {
