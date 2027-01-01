@@ -136,10 +136,14 @@
 
 @implementation CGSWaylandOutputManager
 
-- (instancetype) initWithConnection: (CGSConnectionWayland *) connection manager: (struct wl_proxy *) manager {
+- (instancetype) initWithConnection: (CGSConnectionWayland *) connection
+                            manager: (struct wl_proxy *) manager
+                              queue: (struct wl_event_queue *) queue
+{
     if ((self = [super init])) {
         _connection = connection; // Not retained: the connection owns the manager.
         _proxy = manager;
+        _queue = queue;
         _heads = [NSMutableArray new];
     }
     return self;
@@ -242,6 +246,18 @@
     return modes;
 }
 
+// The answer comes with the next events; the compositor may take a few round trips.
+- (void) awaitConfiguration: (CGSWaylandOutputConfiguration *) configuration {
+    for (int i = 0; i < 400 && configuration->_result == 0; i++) {
+        if ([_connection roundtripOnQueue: _queue] < 0)
+            break;
+        if (configuration->_result == 0) {
+            struct timespec pause = {0, 5 * 1000 * 1000};
+            nanosleep(&pause, NULL);
+        }
+    }
+}
+
 // Describes every head, with `mode` for `target`, in a new configuration and
 // sends request (test or apply). Returns the configuration's outcome:
 // 1 succeeded, 2 failed, 3 cancelled (state changed), 0 no answer.
@@ -278,15 +294,7 @@
     }
     WaylandMarshal(configProxy, request, NULL, 0, NULL);
 
-    // The answer comes with the next events; the compositor may take a few round trips.
-    for (int i = 0; i < 400 && configuration->_result == 0; i++) {
-        if (WL.wl_display_roundtrip(_connection->_wlDisplay) < 0)
-            break;
-        if (configuration->_result == 0) {
-            struct timespec pause = {0, 5 * 1000 * 1000};
-            nanosleep(&pause, NULL);
-        }
-    }
+    [self awaitConfiguration: configuration];
     int result = configuration->_result;
     WaylandMarshal(configProxy, WP_WLR_CONFIGURATION_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
     for (NSValue *value in headConfigs)
@@ -302,7 +310,7 @@
     // A cancelled configuration means the state moved on while it was built:
     // the events that say so are dispatched meanwhile, so try again with them.
     for (int attempt = 0; attempt < 4; attempt++) {
-        WL.wl_display_roundtrip(_connection->_wlDisplay);
+        [_connection roundtripOnQueue: _queue];
         CGSWaylandOutputHead *head = [self headAtX: x y: y width: currentWidth height: currentHeight];
         if (head == nil)
             return NO;
@@ -331,7 +339,7 @@
             return NO;
         // The new state arrives as head and output events.
         for (int i = 0; i < 400 && head->_current != wanted; i++) {
-            if (WL.wl_display_roundtrip(_connection->_wlDisplay) < 0)
+            if ([_connection roundtripOnQueue: _queue] < 0)
                 break;
             if (head->_current != wanted) {
                 struct timespec pause = {0, 5 * 1000 * 1000};
@@ -341,6 +349,255 @@
         return head->_current == wanted;
     }
     return NO;
+}
+
+@end
+
+@interface CGSWaylandKDEOutputMode : CGSWaylandOutputHeadMode {
+@public
+    CGSWaylandOutputHead *_head; // Not retained: the head owns the mode.
+}
+@end
+
+@interface CGSWaylandKDEOutput : CGSWaylandOutputHead {
+@public
+    uint32_t _global; // 0 when the registry object announced it
+}
+- (void) modeRemoved: (CGSWaylandKDEOutputMode *) mode;
+@end
+
+@interface CGSWaylandKDEOutputManager ()
+- (void) outputsChanged;
+@end
+
+@implementation CGSWaylandKDEOutputMode
+- (void) handleEvent: (uint32_t) opcode kind: (CGSWaylandObjectKind) kind
+               proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args
+{
+    switch (opcode) {
+    case WP_KDE_MODE_EV_SIZE:
+        _width = args[0].i;
+        _height = args[1].i;
+        break;
+    case WP_KDE_MODE_EV_REFRESH:
+        _refresh = args[0].i;
+        break;
+    case WP_KDE_MODE_EV_REMOVED:
+        [(CGSWaylandKDEOutput *) _head modeRemoved: self];
+        break;
+    default:
+        break;
+    }
+}
+@end
+
+@implementation CGSWaylandKDEOutput
+
+- (void) modeRemoved: (CGSWaylandKDEOutputMode *) mode {
+    if (_current == mode)
+        _current = nil;
+    WL.wl_proxy_destroy(mode->_proxy);
+    [_modes removeObject: mode];
+}
+
+- (void) handleEvent: (uint32_t) opcode kind: (CGSWaylandObjectKind) kind
+               proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args
+{
+    switch (opcode) {
+    case WP_KDE_DEVICE_EV_GEOMETRY:
+        _x = args[0].i;
+        _y = args[1].i;
+        break;
+    case WP_KDE_DEVICE_EV_CURRENT_MODE:
+        _current = args[0].o ? (CGSWaylandOutputHeadMode *) WL.wl_proxy_get_user_data((struct wl_proxy *) args[0].o) : nil;
+        break;
+    case WP_KDE_DEVICE_EV_MODE: {
+        CGSWaylandKDEOutputMode *mode = [[CGSWaylandKDEOutputMode new] autorelease];
+        mode->_proxy = (struct wl_proxy *) args[0].o;
+        mode->_head = self;
+        [_manager attachDispatcherTo: mode->_proxy kind: CGSWaylandObjectOutputHeadMode object: mode];
+        [_modes addObject: mode];
+        break;
+    }
+    case WP_KDE_DEVICE_EV_ENABLED:
+        _enabled = args[0].i != 0;
+        break;
+    case WP_KDE_DEVICE_EV_DONE:
+        [(CGSWaylandKDEOutputManager *) _manager outputsChanged];
+        break;
+    case WP_KDE_DEVICE_EV_REMOVED:
+        [_manager headFinished: self];
+        break;
+    default:
+        break;
+    }
+}
+
+@end
+
+@interface CGSWaylandKDEOutputConfiguration : CGSWaylandOutputConfiguration
+@end
+
+@implementation CGSWaylandKDEOutputConfiguration
+- (void) handleEvent: (uint32_t) opcode kind: (CGSWaylandObjectKind) kind
+               proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args
+{
+    if (opcode == WP_KDE_CONFIGURATION_EV_APPLIED)
+        _result = 1;
+    else if (opcode == WP_KDE_CONFIGURATION_EV_FAILED)
+        _result = 2;
+}
+@end
+
+@implementation CGSWaylandKDEOutputManager
+
+- (instancetype) initWithConnection: (CGSConnectionWayland *) connection {
+    if ((self = [super initWithConnection: connection manager: NULL queue: NULL]))
+        _globals = [NSMutableDictionary new];
+    return self;
+}
+
+- (void) dealloc {
+    [self stop];
+    [_globals release];
+    [super dealloc];
+}
+
+- (void) headFinished: (CGSWaylandOutputHead *) head {
+    // The registry comes with version 21, which is the first that can release an output.
+    if (((CGSWaylandKDEOutput *) head)->_global == 0)
+        WaylandMarshal(head->_proxy, WP_KDE_DEVICE_RELEASE, NULL, 0, NULL);
+    [super headFinished: head];
+}
+
+- (void) stop {
+    while ([_heads count] > 0)
+        [self headFinished: [_heads lastObject]];
+    if (_registry != NULL) {
+        WaylandMarshal(_registry, WP_KDE_REGISTRY_STOP, NULL, 0, NULL);
+        WL.wl_proxy_destroy(_registry);
+    }
+    if (_proxy != NULL)
+        WL.wl_proxy_destroy(_proxy);
+    _registry = _proxy = NULL;
+}
+
+- (void) outputsChanged {
+    // The manager of the main thread hears of the change too, and the displays are described with that one.
+    if (_queue == NULL)
+        [_connection invalidateScreens];
+}
+
+// A global of the protocols, with its events on the queue of the manager. What it announces inherits the queue.
+- (struct wl_proxy *) bindGlobal: (uint32_t) name interface: (const struct wl_interface *) interface version: (uint32_t) version
+                            kind: (CGSWaylandObjectKind) kind object: (id) object
+{
+    struct wl_proxy *proxy = [_connection bindGlobal: name interface: interface version: version kind: kind object: object];
+    if (proxy != NULL && _queue != NULL)
+        WL.wl_proxy_set_queue(proxy, _queue);
+    return proxy;
+}
+
+- (void) addOutput: (struct wl_proxy *) proxy global: (uint32_t) name {
+    CGSWaylandKDEOutput *output = [[CGSWaylandKDEOutput new] autorelease];
+    output->_manager = self;
+    output->_proxy = proxy;
+    output->_global = name;
+    [self attachDispatcherTo: proxy kind: CGSWaylandObjectOutputHead object: output];
+    [_heads addObject: output];
+}
+
+- (BOOL) globalAdded: (uint32_t) name interface: (const char *) interface version: (uint32_t) version {
+    if (strcmp(interface, "kde_output_device_registry_v2") == 0) {
+        // Version 21 is the first of the registry.
+        if (_registry == NULL && version >= 21)
+            _registry = [self bindGlobal: name interface: &kde_output_device_registry_v2_interface
+                                        version: 21 kind: CGSWaylandObjectOutputManager object: self];
+    } else if (strcmp(interface, "kde_output_device_v2") == 0) {
+        struct wl_proxy *proxy = [self bindGlobal: name interface: &kde_output_device_v2_interface
+                                                 version: 1 kind: CGSWaylandObjectNone object: nil];
+        if (proxy != NULL)
+            [self addOutput: proxy global: name];
+    } else if (strcmp(interface, "kde_output_management_v2") == 0) {
+        if (_proxy == NULL)
+            _proxy = [self bindGlobal: name interface: &kde_output_management_v2_interface
+                                     version: 1 kind: CGSWaylandObjectNone object: nil];
+    } else {
+        return NO;
+    }
+    @synchronized (_globals) {
+        [_globals setObject: [NSArray arrayWithObjects: [NSString stringWithUTF8String: interface],
+                                                        [NSNumber numberWithUnsignedInt: version], nil]
+                     forKey: [NSNumber numberWithUnsignedInt: name]];
+    }
+    return YES;
+}
+
+- (void) globalRemoved: (uint32_t) name {
+    NSNumber *key = [NSNumber numberWithUnsignedInt: name];
+    NSString *interface = [[_globals objectForKey: key] objectAtIndex: 0];
+    if ([interface isEqualToString: @"kde_output_management_v2"] && _proxy != NULL) {
+        WL.wl_proxy_destroy(_proxy);
+        _proxy = NULL;
+    } else if ([interface isEqualToString: @"kde_output_device_v2"]) {
+        for (CGSWaylandKDEOutput *output in [[_heads copy] autorelease])
+            if (output->_global == name)
+                [self headFinished: output];
+    }
+    @synchronized (_globals) {
+        [_globals removeObjectForKey: key];
+    }
+}
+
+- (CGSWaylandKDEOutputManager *) newManagerOnQueue: (struct wl_event_queue *) queue {
+    NSDictionary *globals;
+    @synchronized (_globals) {
+        globals = [[_globals copy] autorelease];
+    }
+    // No thread reads events before the queue is set.
+    if (WL.wl_display_prepare_read_queue(_connection->_wlDisplay, queue) != 0)
+        return nil;
+    CGSWaylandKDEOutputManager *manager = [[CGSWaylandKDEOutputManager alloc] initWithConnection: _connection];
+    manager->_queue = queue;
+    for (NSNumber *name in globals) {
+        NSArray *global = [globals objectForKey: name];
+        [manager globalAdded: [name unsignedIntValue] interface: [[global objectAtIndex: 0] UTF8String]
+                     version: [[global objectAtIndex: 1] unsignedIntValue]];
+    }
+    WL.wl_display_cancel_read(_connection->_wlDisplay);
+    return manager;
+}
+
+- (void) handleEvent: (uint32_t) opcode kind: (CGSWaylandObjectKind) kind
+               proxy: (struct wl_proxy *) proxy arguments: (union wl_argument *) args
+{
+    if (opcode == WP_KDE_REGISTRY_EV_OUTPUT)
+        [self addOutput: (struct wl_proxy *) args[0].o global: 0];
+}
+
+// A configuration names only what changes. There is no request to test one.
+- (int) configureHead: (CGSWaylandOutputHead *) target mode: (CGSWaylandOutputHeadMode *) mode request: (uint32_t) request {
+    if (_proxy == NULL)
+        return 2;
+    if (request == WP_WLR_CONFIGURATION_TEST)
+        return 1;
+    CGSWaylandKDEOutputConfiguration *configuration = [[CGSWaylandKDEOutputConfiguration new] autorelease];
+    union wl_argument createArgs[] = {{.o = NULL}};
+    struct wl_proxy *configProxy = [_connection createObject: _proxy
+                                                      opcode: WP_KDE_MANAGEMENT_CREATE_CONFIGURATION
+                                                   interface: &kde_output_configuration_v2_interface
+                                                   arguments: createArgs
+                                                        kind: CGSWaylandObjectOutputConfiguration
+                                                      object: configuration];
+    union wl_argument modeArgs[] = {{.o = (struct wl_object *) target->_proxy}, {.o = (struct wl_object *) mode->_proxy}};
+    WaylandMarshal(configProxy, WP_KDE_CONFIGURATION_MODE, NULL, 0, modeArgs);
+    WaylandMarshal(configProxy, WP_KDE_CONFIGURATION_APPLY, NULL, 0, NULL);
+    [self awaitConfiguration: configuration];
+    // The state of the outputs is complete only after the answer: taken in here, it is one change with this one.
+    if (configuration->_result == 1)
+        [_connection roundtripOnQueue: _queue];
+    WaylandMarshal(configProxy, WP_KDE_CONFIGURATION_DESTROY, NULL, WL_MARSHAL_FLAG_DESTROY, NULL);
+    return configuration->_result;
 }
 
 @end

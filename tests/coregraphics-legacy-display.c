@@ -71,6 +71,12 @@ int main(void) {
         // programs hand the value to CFBooleanGetValue without looking
         CFTypeRef usable = CFDictionaryGetValue(mode, kCGDisplayModeUsableForDesktopGUI);
         CHECK(63, usable != NULL && CFGetTypeID(usable) == CFBooleanGetTypeID());
+        // A program that takes only modes safe for the hardware reads it as a number (observed on macOS 10.14.4: a
+        // CFBoolean, true).
+        int safe = 0;
+        CFNumberRef safeValue = (CFNumberRef) CFDictionaryGetValue(mode, kCGDisplayModeIsSafeForHardware);
+        CHECK(64, safeValue != NULL && CFNumberGetValue(safeValue, kCFNumberIntType, &safe) && safe == 1);
+        CHECK(65, CFDictionaryGetValue(mode, kCGDisplayModeIsSafeForHardware) == kCFBooleanTrue);
     }
 
     // Best mode: a request for the current mode is an exact match.

@@ -1106,12 +1106,14 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     color = [color retain];
     [_backgroundColor release];
     _backgroundColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setGridColor: (NSColor *) color {
     color = [color retain];
     [_gridColor release];
     _gridColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 // The name is kept and returned. Saving and restoring the columns under it is not done.
@@ -1129,6 +1131,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                          NSTableViewSolidHorizontalGridLineMask;
     else
         NS_EXTRA(NSTableView, self)->_gridStyleMask = NSTableViewGridNone;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setAllowsColumnReordering: (BOOL) flag {
@@ -1168,6 +1171,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 // row background and grid attributes for OS X >= 10.3
 - (void) setUsesAlternatingRowBackgroundColors: (BOOL) flag {
     NS_EXTRA(NSTableView, self)->_alternatingRowBackground = flag;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setGridStyleMask: (NSTableViewGridLineStyle) gridStyle {
@@ -2063,8 +2067,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (NSColor *) _selectionHighlightColor {
-    return [self _selectionIsEmphasized] ? [NSColor alternateSelectedControlColor]
-                                         : [NSColor secondarySelectedControlColor];
+    return _NSTableSelectionColor([self selectionHighlightStyle], [self _selectionIsEmphasized]);
 }
 
 - (void) _keyStateChanged: (NSNotification *) note {
@@ -2208,10 +2211,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
             highlightStyle != NSTableViewSelectionHighlightStyleNone &&
             !customRowSelection) {
             BOOL emphasized = rowView != nil ? [rowView isEmphasized] : [self _selectionIsEmphasized];
-            NSColor *highlightColor = emphasized
-                    ? [NSColor alternateSelectedControlColor]
-                    : [NSColor secondarySelectedControlColor];
-            [highlightColor setFill];
+            [_NSTableSelectionColor(highlightStyle, emphasized) setFill];
             NSRectFill([self rectOfRow: row]);
         }
 

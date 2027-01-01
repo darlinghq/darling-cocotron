@@ -54,6 +54,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #endif
 
 // TIFF Reader from NSData memory
+#include "O2TIFFDecode.h"
+
 @interface O2TIFFReader : NSObject {
     NSData *_data;
     toff_t _currentOffset;
@@ -71,28 +73,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (int) close;
 
 @end
-
-// libtiff is a native (Linux) library: Onyx2D reaches it through the stubs
-// generated for the ELF boundary (libelfloader / elfcalls), which pass the
-// arguments of a call on unchanged and do not translate variadic calls: the
-// calling convention of the caller is what libtiff sees. TIFFGetField() and
-// TIFFGetFieldDefaulted() are variadic. On x86 the Darwin and Linux variadic conventions agree, but on
-// arm64 Darwin passes variadic arguments on the stack while Linux reads them
-// from registers, so libtiff would dereference whatever was in x2. Calling
-// through a prototype with fixed arguments puts the pointer in x2 on arm64.
-// The X11 backend does the same for XCreateIC().
-#if defined(DARLING) && defined(__arm64__)
-static int O2TIFFGetUInt32Field(TIFF *tif, uint32 tag, uint32 *value) {
-    return ((int (*)(TIFF *, uint32, uint32 *)) TIFFGetField)(tif, tag, value);
-}
-
-static int O2TIFFGetDefaultedUInt16Field(TIFF *tif, uint32 tag, uint16_t *value) {
-    return ((int (*)(TIFF *, uint32, uint16_t *)) TIFFGetFieldDefaulted)(tif, tag, value);
-}
-#else
-#define O2TIFFGetUInt32Field(tif, tag, value) TIFFGetField(tif, tag, value)
-#define O2TIFFGetDefaultedUInt16Field(tif, tag, value) TIFFGetFieldDefaulted(tif, tag, value)
-#endif
 
 // The callbacks below take and return libtiff's own tmsize_t, which the libtiff
 // reached through the host bridge has at the width of the host's: 64 bits, also
@@ -136,6 +116,12 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
 }
 
 @implementation O2TIFFReader
+// libtiff has one handler per process and warns about every tag it does not know.
++ (void) initialize {
+    if (self == [O2TIFFReader class])
+        TIFFSetWarningHandler(NULL);
+}
+
 - (id) initWithData: (NSData *) data {
     if ((self = [super init])) {
         _data = [data retain];
@@ -204,45 +190,60 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
     return 0;
 }
 
+- (TIFF *) openTIFF {
+    return TIFFClientOpen("TIFF", "r", self,
+                          (TIFFReadWriteProc) ELFCALLS_STRIP(sTIFFReadProc),
+                          (TIFFReadWriteProc) ELFCALLS_STRIP(sTIFFWriteProc),
+                          ELFCALLS_STRIP(sTIFFSeekProc),
+                          ELFCALLS_STRIP(sTIFFCloseProc),
+                          ELFCALLS_STRIP(sTIFFSizeProc),
+                          ELFCALLS_STRIP(sTIFFMapFileProc),
+                          ELFCALLS_STRIP(sTIFFUnmapFileProc));
+}
+
+- (BOOL) readNativeImage: (O2TIFFDecoded *) pixels
+               directory: (int) directory
+                   width: (int) expectedWidth
+                  height: (int) expectedHeight
+{
+    TIFF *tif = [self openTIFF];
+    if (tif == NULL)
+        return NO;
+    uint32_t width, height;
+    BOOL decoded = TIFFSetDirectory(tif, directory) &&
+                   O2TIFFGetLong(tif, TIFFTAG_IMAGEWIDTH, &width) &&
+                   O2TIFFGetLong(tif, TIFFTAG_IMAGELENGTH, &height) &&
+                   width == (uint32_t) expectedWidth && height == (uint32_t) expectedHeight &&
+                   O2TIFFReadNative(tif, width, height, pixels);
+    TIFFClose(tif);
+    return decoded;
+}
+
 // NO when pixelBytes, sized for expectedWidth by expectedHeight RGBA pixels, was not completely decoded.
 - (BOOL) readImage: (void *) pixelBytes
          directory: (int) directory
              width: (int) expectedWidth
             height: (int) expectedHeight
 {
-    const char *data = [_data bytes];
-
-    // Temporary disable warnings - we're getting too many at app launch
-    // and with a lot of tiff files
-    TIFFErrorHandler prevHandler = TIFFSetWarningHandler(NULL);
-    TIFF *tif = TIFFClientOpen([NSStringFromClass([self class]) UTF8String],
-                               "r", self,
-                               (TIFFReadWriteProc) ELFCALLS_STRIP(sTIFFReadProc),
-                               (TIFFReadWriteProc) ELFCALLS_STRIP(sTIFFWriteProc),
-                               ELFCALLS_STRIP(sTIFFSeekProc),
-                               ELFCALLS_STRIP(sTIFFCloseProc),
-                               ELFCALLS_STRIP(sTIFFSizeProc),
-                               ELFCALLS_STRIP(sTIFFMapFileProc),
-                               ELFCALLS_STRIP(sTIFFUnmapFileProc));
+    TIFF *tif = [self openTIFF];
 
     if (tif == NULL) {
         // not a TIFF that libtiff can open: nothing to read
         NSLog(@"Couldn't not open TIFF Image at index %d", directory);
-        TIFFSetWarningHandler(prevHandler);
         return NO;
     }
 
     BOOL decoded = NO;
 
-    uint32 width = 0;
-    uint32 height = 0;
+    uint32_t width = 0;
+    uint32_t height = 0;
     if (TIFFSetDirectory(tif, directory) == 0) {
         NSLog(@"Couldn't read TIFF Image directory at index %d", directory);
-    } else if (O2TIFFGetUInt32Field(tif, TIFFTAG_IMAGEWIDTH, &width) == 0 ||
-               O2TIFFGetUInt32Field(tif, TIFFTAG_IMAGELENGTH, &height) == 0) {
+    } else if (O2TIFFGetLong(tif, TIFFTAG_IMAGEWIDTH, &width) == 0 ||
+               O2TIFFGetLong(tif, TIFFTAG_IMAGELENGTH, &height) == 0) {
         NSLog(@"Couldn't not read TIFF Image dimensions at index %d",
               directory);
-    } else if (width != (uint32) expectedWidth || height != (uint32) expectedHeight) {
+    } else if (width != (uint32_t) expectedWidth || height != (uint32_t) expectedHeight) {
         // libtiff writes width * height pixels as it reads the tags, so its reading has to match the buffer.
         NSLog(@"TIFF Image dimensions at index %d differ from its directory", directory);
     } else {
@@ -253,12 +254,15 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
         // (kCGImagePropertyOrientation) and applied by whoever asks for it, e.g.
         // CGImageSourceCreateThumbnailAtIndex with ...WithTransform.
         uint16_t storedOrientation = ORIENTATION_TOPLEFT;
-        O2TIFFGetDefaultedUInt16Field(tif, TIFFTAG_ORIENTATION, &storedOrientation);
+        O2TIFFDefaultShort(tif, TIFFTAG_ORIENTATION, &storedOrientation);
         if (storedOrientation < ORIENTATION_TOPLEFT || storedOrientation > ORIENTATION_LEFTBOT)
             storedOrientation = ORIENTATION_TOPLEFT;
-        if (TIFFReadRGBAImageOriented(tif, width, height, pixelBytes,
-                                      storedOrientation, 1) == 0) {
-            NSLog(@"Couldn't not decode TIFF Image at index %d", directory);
+        // The layouts libtiff makes no RGBA raster of go first: it prints an error for each.
+        if (O2TIFFReadFallback(tif, width, height, pixelBytes)) {
+            decoded = YES;
+        } else if (TIFFReadRGBAImageOriented(tif, width, height, pixelBytes,
+                                             storedOrientation, 1) == 0) {
+            NSLog(@"Couldn't decode TIFF Image at index %d", directory);
         } else {
             decoded = YES;
 #ifdef __BIG_ENDIAN__
@@ -279,7 +283,6 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
     }
     TIFFClose(tif);
 
-    TIFFSetWarningHandler(prevHandler);
     return decoded;
 }
 @end
@@ -290,6 +293,11 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
 
 - initWithTIFFReader: (O2Decoder_TIFF *) reader {
     unsigned i, numberOfEntries = O2DecoderNextUnsigned16_TIFF(reader);
+    size_t available = [[reader data] length] - [reader currentOffset];
+    if (available < 4 || numberOfEntries > (available - 4) / 12) {
+        [NSException raise: NSInvalidArgumentException format: @"Truncated TIFF directory"];
+        return nil;
+    }
 
 #if LIBTIFF_PRESENT
     // Save the index for the current directory object
@@ -559,26 +567,26 @@ static void sTIFFUnmapFileProc(thandle_t userData, tdata_t data, toff_t size) {
     return _imageWidth;
 }
 
-- (unsigned) opaqueSamplesPerPixel {
-    unsigned i;
-
-    if (_sizeOfExtraSamples != 0 || _bitsPerSample == NULL || _sizeOfBitsPerSample != _samplesPerPixel)
-        return 0;
-    if (_planarConfiguration > 1)
-        return 0;
-    for (i = 0; i < _sizeOfBitsPerSample; i++)
-        if (_bitsPerSample[i] != 8)
-            return 0;
-    if (_sampleFormats != NULL)
-        for (i = 0; i < _sizeOfSampleFormats; i++)
-            if (_sampleFormats[i] != NSTIFFSampleFormat_UINT)
-                return 0;
-    // photometric interpretation: 0 and 1 are gray, 2 is RGB
-    if (_samplesPerPixel == 3 && _photometricInterpretation == 2)
-        return 3;
-    if (_samplesPerPixel == 1 && (_photometricInterpretation == 0 || _photometricInterpretation == 1))
-        return 1;
-    return 0;
+- (unsigned char *) copyNativePixelsFromData: (NSData *) data
+                                      depth: (unsigned *) depth
+                                   channels: (unsigned *) channels
+                                      alpha: (unsigned *) alpha
+                                photometric: (unsigned *) photometric
+{
+#if LIBTIFF_PRESENT
+    O2TIFFDecoded pixels;
+    O2TIFFReader *reader = [[O2TIFFReader alloc] initWithData: data];
+    BOOL decoded = [reader readNativeImage: &pixels directory: _idx width: _imageWidth height: _imageLength];
+    [reader release];
+    if (decoded) {
+        *depth = pixels.depth;
+        *channels = pixels.channels;
+        *alpha = pixels.alpha;
+        *photometric = pixels.photometric;
+        return pixels.pixels;
+    }
+#endif
+    return NULL;
 }
 
 #if !LIBTIFF_PRESENT
@@ -835,7 +843,20 @@ void depredict_R8G8B8A8(uint8_t *pixelBytes, unsigned bytesPerRow,
                    forKey: kO2ImagePropertyOrientation];
     }
 
-    return result;
+    unsigned depth = _sizeOfBitsPerSample ? _bitsPerSample[0] : 1;
+    NSString *model = @"RGB";
+    if (_photometricInterpretation == 0 || _photometricInterpretation == 1) {
+        model = @"Gray";
+    } else if (_photometricInterpretation == 5) {
+        model = @"CMYK";
+    }
+    [result setObject: model forKey: @"ColorModel"];
+    [result setObject: [NSNumber numberWithUnsignedInt: depth] forKey: @"Depth"];
+    if (_sizeOfExtraSamples > 0 &&
+        (_photometricInterpretation <= 1 || _photometricInterpretation == 2))
+        [result setObject: [NSNumber numberWithBool: YES] forKey: @"HasAlpha"];
+
+    return [result autorelease];
 }
 
 @end

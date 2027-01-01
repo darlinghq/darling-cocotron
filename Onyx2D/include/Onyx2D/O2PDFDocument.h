@@ -48,6 +48,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) unlockWithPassword: (const char *) password;
 - (BOOL) allowsCopying;
 - (BOOL) allowsPrinting;
+- (uint32_t) accessPermissions;
 
 - (int) pageCount;
 - (O2PDFPage *) pageAtNumber: (int) pageNumber;

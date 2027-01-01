@@ -121,28 +121,6 @@ static unsigned nextUnsigned32(O2Decoder_TIFF *self) {
     return nextUnsigned32(self);
 }
 
-static unsigned nextUnsigned8AtOffset(O2Decoder_TIFF *self, unsigned *offset) {
-    unsigned result;
-    unsigned save = currentThenSeekToOffset(self, *offset);
-
-    result = nextUnsigned8(self);
-
-    *offset = currentThenSeekToOffset(self, save);
-
-    return result;
-}
-
-static unsigned nextUnsigned16AtOffset(O2Decoder_TIFF *self, unsigned *offset) {
-    unsigned result;
-    unsigned save = currentThenSeekToOffset(self, *offset);
-
-    result = nextUnsigned16(self);
-
-    *offset = currentThenSeekToOffset(self, save);
-
-    return result;
-}
-
 static unsigned nextUnsigned32AtOffset(O2Decoder_TIFF *self, unsigned *offset) {
     unsigned result;
     unsigned save = currentThenSeekToOffset(self, *offset);
@@ -216,79 +194,62 @@ static unsigned nextUnsigned32AtOffset(O2Decoder_TIFF *self, unsigned *offset) {
     return numerator / denominator;
 }
 
+// Validate the full inline or pointed-to value before allocating or decoding it.
+static unsigned arrayOffset(O2Decoder_TIFF *self, unsigned count, unsigned step) {
+    unsigned offset = self->_position;
+    if (count > 4 / step)
+        offset = nextUnsigned32(self);
+    if (offset > self->_length || count > (self->_length - offset) / step ||
+        count > SIZE_MAX / sizeof(unsigned)) {
+        [NSException raise: NSInvalidArgumentException format: @"Invalid TIFF array"];
+        return 0;
+    }
+    return offset;
+}
+
 - (void) _decodeArrayOfUnsigned8: (unsigned char **) valuesp
                            count: (unsigned *) countp
 {
-    unsigned numberOfValues = nextUnsigned32(self);
-    unsigned char *values;
-
-    values = NSZoneMalloc([self zone], numberOfValues * sizeof(unsigned));
-
-    if (numberOfValues == 1)
-        values[0] = nextUnsigned8(self);
-    else if (numberOfValues == 2) {
-        values[0] = nextUnsigned8(self);
-        values[1] = nextUnsigned8(self);
-    } else {
-        unsigned i, offset = nextUnsigned32(self);
-
-        for (i = 0; i < numberOfValues; i++)
-            values[i] = nextUnsigned8AtOffset(self, &offset);
+    unsigned count = nextUnsigned32(self);
+    unsigned offset = arrayOffset(self, count, 1);
+    unsigned char *values = count == 0 ? NULL : NSZoneMalloc([self zone], count);
+    if (values == NULL && count != 0) {
+        [NSException raise: NSMallocException format: @"Cannot allocate TIFF array"];
+        return;
     }
-
-    *countp = numberOfValues;
+    if (count != 0)
+        memcpy(values, _bytes + offset, count);
+    NSZoneFree([self zone], *valuesp);
+    *countp = count;
     *valuesp = values;
 }
 
-static void _decodeArrayOfUnsigned16(O2Decoder_TIFF *self, unsigned **valuesp,
-                                     unsigned *countp)
+static void decodeUnsignedArray(O2Decoder_TIFF *self, unsigned **valuesp,
+                                 unsigned *countp, unsigned step)
 {
-    unsigned numberOfValues = nextUnsigned32(self);
-    unsigned *values;
-
-    values = NSZoneMalloc([self zone], numberOfValues * sizeof(unsigned));
-
-    if (numberOfValues == 1)
-        values[0] = nextUnsigned16(self);
-    else if (numberOfValues == 2) {
-        values[0] = nextUnsigned16(self);
-        values[1] = nextUnsigned16(self);
-    } else {
-        unsigned i, offset = nextUnsigned32(self);
-
-        for (i = 0; i < numberOfValues; i++)
-            values[i] = nextUnsigned16AtOffset(self, &offset);
+    unsigned count = nextUnsigned32(self);
+    unsigned offset = arrayOffset(self, count, step);
+    unsigned *values = count == 0 ? NULL : NSZoneMalloc([self zone], (size_t) count * sizeof(*values));
+    if (values == NULL && count != 0) {
+        [NSException raise: NSMallocException format: @"Cannot allocate TIFF array"];
+        return;
     }
-
-    *countp = numberOfValues;
-    *valuesp = values;
-}
-
-static void _decodeArrayOfUnsigned32(O2Decoder_TIFF *self, unsigned **valuesp,
-                                     unsigned *countp)
-{
-    unsigned numberOfValues = nextUnsigned32(self);
-    unsigned *values;
-
-    values = NSZoneMalloc([self zone], numberOfValues * sizeof(unsigned));
-
-    if (numberOfValues == 1)
-        values[0] = nextUnsigned32(self);
-    else {
-        unsigned i, offset = nextUnsigned32(self);
-
-        for (i = 0; i < numberOfValues; i++)
-            values[i] = nextUnsigned32AtOffset(self, &offset);
+    const uint8_t *bytes = self->_bytes + offset;
+    for (unsigned i = 0; i < count; i++, bytes += step) {
+        unsigned value = 0;
+        for (unsigned c = 0; c < step; c++)
+            value = (value << 8) | bytes[self->_bigEndian ? c : step - c - 1];
+        values[i] = value;
     }
-
-    *countp = numberOfValues;
+    NSZoneFree([self zone], *valuesp);
+    *countp = count;
     *valuesp = values;
 }
 
 - (NSString *) expectASCII {
     unsigned type = nextUnsigned16(self);
     unsigned count;
-    unsigned char *ascii;
+    unsigned char *ascii = NULL;
 
     if (type != NSTIFFTypeASCII) {
         NSLog(@"TIFF parse error, expecting ASCII, got %d", type);
@@ -302,10 +263,11 @@ static void _decodeArrayOfUnsigned32(O2Decoder_TIFF *self, unsigned **valuesp,
         return nil;
     }
 
-    return [[[NSString alloc] initWithBytes: ascii
-                                     length: count - 1
-                                   encoding: NSISOLatin1StringEncoding]
-            autorelease];
+    NSString *value = [[[NSString alloc] initWithBytes: ascii
+                                               length: count - 1
+                                             encoding: NSISOLatin1StringEncoding] autorelease];
+    NSZoneFree([self zone], ascii);
+    return value;
 }
 
 - (unsigned) expectUnsigned16OrUnsigned32 {
@@ -351,7 +313,7 @@ static void _decodeArrayOfUnsigned32(O2Decoder_TIFF *self, unsigned **valuesp,
         return;
     }
 
-    _decodeArrayOfUnsigned16(self, valuesp, countp);
+    decodeUnsignedArray(self, valuesp, countp, 2);
 }
 
 - (void) expectArrayOfUnsigned16OrUnsigned32: (unsigned **) valuesp
@@ -360,9 +322,9 @@ static void _decodeArrayOfUnsigned32(O2Decoder_TIFF *self, unsigned **valuesp,
     unsigned type = nextUnsigned16(self);
 
     if (type == NSTIFFTypeSHORT)
-        _decodeArrayOfUnsigned16(self, valuesp, countp);
+        decodeUnsignedArray(self, valuesp, countp, 2);
     else if (type == NSTIFFTypeLONG)
-        _decodeArrayOfUnsigned32(self, valuesp, countp);
+        decodeUnsignedArray(self, valuesp, countp, 4);
     else
         NSLog(@"TIFF parse error, expecting unsigned16");
 }
@@ -372,10 +334,11 @@ static void _decodeArrayOfUnsigned32(O2Decoder_TIFF *self, unsigned **valuesp,
 
     seekToOffset(self, offset);
 
-    imageFileDirectory = [[[O2TIFFImageDirectory alloc]
-            initWithTIFFReader: self] autorelease];
+    imageFileDirectory = [[O2TIFFImageDirectory alloc] autorelease];
+    imageFileDirectory = [imageFileDirectory initWithTIFFReader: self];
 
-    [_directory addObject: imageFileDirectory];
+    if (imageFileDirectory != nil)
+        [_directory addObject: imageFileDirectory];
 
     return nextUnsigned32(self);
 }
@@ -406,9 +369,16 @@ static void _decodeArrayOfUnsigned32(O2Decoder_TIFF *self, unsigned **valuesp,
         return NO;
     }
 
-    while ((nextEntryOffset = [self
-                    parseImageFileDirectoryAtOffset: nextEntryOffset]) != 0)
-        ;
+    NSMutableSet *seen = [NSMutableSet set];
+    while (nextEntryOffset != 0) {
+        NSNumber *offset = [NSNumber numberWithUnsignedInt: nextEntryOffset];
+        if ([seen containsObject: offset]) {
+            result = NO;
+            break;
+        }
+        [seen addObject: offset];
+        nextEntryOffset = [self parseImageFileDirectoryAtOffset: nextEntryOffset];
+    }
 
     NS_HANDLER
     result = NO;
@@ -418,6 +388,10 @@ static void _decodeArrayOfUnsigned32(O2Decoder_TIFF *self, unsigned **valuesp,
 }
 
 - initWithData: (NSData *) data {
+    if ([data length] > UINT_MAX) {
+        [self release];
+        return nil;
+    }
     _data = [data copy];
     _bytes = [_data bytes];
     _length = [_data length];

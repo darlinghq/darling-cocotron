@@ -36,7 +36,7 @@ static int check(const char *name) {
 }
 
 int main(void) {
-    static const char *names[] = { "CGBitmapContextCreateWithDictionary", "CGSCopySpaces", "CGSDisableUpdateToken", "CGSReenableUpdateToken", "CGPSContextCreate", "CGPSConverterConvertFromURLToURL",
+    static const char *names[] = { "CGBitmapContextCreateWithDictionary", "CGSCopySpaces", "CGPSContextCreate", "CGPSConverterConvertFromURLToURL",
         "CGColorConversionInfoIterateFunctionsWithCallbacks", "CGColorMatrixGetMatrix",
         "CGColorTRCGetFunction", "CGColorTRCGetGammaID",
         "CGColorTransformConvertData", "CGImageGetImageProvider",

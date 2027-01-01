@@ -1,4 +1,4 @@
-// Three private AppKit classes that Mail links. Also passes on macOS 26.7.3.
+// Three private AppKit classes that Mail links. Also passes on macOS 26.7.3 (the initializer case was not run there).
 // Prints PASS, or the failures with a non-zero exit status.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -12,6 +12,16 @@ int main(void) {
         Class history = NSClassFromString(@"NSInputContextHistory");
         CHECK(history != Nil && [history superclass] == [NSObject class]);
         CHECK([[[history new] autorelease] isMemberOfClass: history]);
+        SEL initializer = NSSelectorFromString(@"initWithRecipientIdentifiers:senderIdentifiers:");
+        CHECK([history instancesRespondToSelector: initializer]);
+        if ([history instancesRespondToSelector: initializer]) {
+            NSArray *identifiers = [NSArray arrayWithObject: @"a@example.org"];
+            id remembered = [[history alloc] performSelector: initializer withObject: identifiers withObject: [NSArray array]];
+            CHECK([remembered isMemberOfClass: history]);
+            // Forwarded: it must not raise.
+            [remembered performSelector: NSSelectorFromString(@"updateRecipientNames:") withObject: identifiers];
+            [remembered release];
+        }
 
         NSView *overlay = [[[NSClassFromString(@"NSTextIndicatorOverlay") alloc] initWithFrame: NSMakeRect(1, 2, 30, 40)] autorelease];
         CHECK([overlay superclass] == [NSView class] && NSEqualRects([overlay frame], NSMakeRect(1, 2, 30, 40)));

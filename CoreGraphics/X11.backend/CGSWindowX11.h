@@ -96,8 +96,18 @@ BOOL CGSX11DrawWindowFromBacking(Display* display, Window window);
 	BOOL _roundedShapeSet;       // the bounding shape has rounded corners
 	BOOL _shapeEmpty;
 	BOOL _ignoresMouse;
+	// Where the window takes the mouse (see -setToplevelTakesMouseWhereDrawn: in CGSWindow.h), all guarded by a lock of
+	// CGSWindowX11.m: any thread can present.
+	BOOL _mouseWhereDrawn;
+	uint8_t* _drawnMask;         // of the backing that was presented last; NULL without one
+	size_t _drawnPixelsWide, _drawnPixelsHigh, _drawnCell;
+	CGSDrawnRect* _drawnRects;   // of that mask, in device pixels
+	size_t _drawnRectCount;
+	NSData* _drawnChildRects;    // what the UI layer gave, in points
+	NSData* _inputRegion;        // XRectangles that the window has as its input region; nil: all of it takes the mouse
 	BOOL _skipsTaskList;
 	CGSToplevelTitlebarKind _titlebarKind;
+	BOOL _darkFrame; // see -setToplevelDarkFrame:
 
 	BOOL _holdsMenuInput;        // see -setToplevelHoldsInputForMenu:
 	NSString* _menuService;      // see -setToplevelApplicationMenuServiceName:objectPath:

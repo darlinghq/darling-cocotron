@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "../private-include/AppKit/DarlingDisplay.h"
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDisplay.h>
@@ -975,6 +976,13 @@ void NSColorInitializeDynamicSystemColors(void) {
                                                        constantRGB(0.196, 0.196, 0.196, 1.0));
     registerDynamicSystemColor(@"unemphasizedSelectedContentBackgroundColor", [NSColor colorWithSRGBRed: 0.862745f green: 0.862745f blue: 0.862745f alpha: 1.0f],
                                                                              [NSColor colorWithSRGBRed: 0.274510f green: 0.274510f blue: 0.274510f alpha: 1.0f]);
+    // The same colours under their older names, and the unemphasized selection of a source list (see NSTableRowView.m).
+    registerDynamicSystemColor(@"secondarySelectedControlColor", [NSColor colorWithSRGBRed: 0.862745f green: 0.862745f blue: 0.862745f alpha: 1.0f],
+                                                                [NSColor colorWithSRGBRed: 0.274510f green: 0.274510f blue: 0.274510f alpha: 1.0f]);
+    registerDynamicSystemColor(@"alternateSelectedControlColor", [NSColor colorWithSRGBRed: 0.0f green: 0.388235f blue: 0.882353f alpha: 1.0f],
+                                                                [NSColor colorWithSRGBRed: 0.0f green: 0.345098f blue: 0.815686f alpha: 1.0f]);
+    registerDynamicSystemColor(@"_sourceListUnemphasizedSelectionColor", [NSColor colorWithSRGBRed: 0.862745f green: 0.862745f blue: 0.862745f alpha: 1.0f],
+                                                                        [NSColor colorWithSRGBRed: 0.317647f green: 0.317647f blue: 0.317647f alpha: 1.0f]);
     registerDynamicSystemColor(@"unemphasizedSelectedTextColor", constantWhite(0.0, 1.0), constantWhite(1.0, 1.0));
     registerDynamicSystemColor(@"unemphasizedSelectedTextBackgroundColor", [NSColor colorWithSRGBRed: 0.863f green: 0.863f blue: 0.863f alpha: 1.0f],
                                                                           [NSColor colorWithSRGBRed: 0.275f green: 0.275f blue: 0.275f alpha: 1.0f]);
@@ -1009,7 +1017,8 @@ void NSColorInitializeDynamicSystemColors(void) {
 static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
     NSColorInitializeDynamicSystemColors();
     if (NSColorGetCatalogColor(@"System", name) == nil) {
-        NSColor *color = [[NSDisplay currentDisplay] colorWithName: name];
+        NSDisplay *display = [NSDisplay currentDisplay];
+        NSColor *color = display != nil ? [display colorWithName: name] : [DarlingDisplay systemColorWithName: name];
         NSColorSetCatalogColor(@"System", name, color ? color : fallback);
     }
     return [NSColor colorWithCatalogName: @"System" colorName: name];

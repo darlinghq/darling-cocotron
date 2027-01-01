@@ -210,6 +210,9 @@ NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSStrin
  * for every other name, including installed families and unknown names. The caller owns the
  * returned string. */
 NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family);
+/* Whether the file of an installed font is fixed-pitch: its 'post' table says so, or it stands in for a fixed-pitch font of
+ * macOS and its characters have one width. NO for a font made from data. */
+BOOL O2FontFileIsFixedPitch(O2FontRef font);
 /* Whether a font name has a face: that of an installed or registered font with this PostScript or full name, or the one
  * that stands in for a font every macOS has. Any other name still gives a font, fontconfig's closest match. */
 BOOL O2FontHasFaceForName(NSString *name);

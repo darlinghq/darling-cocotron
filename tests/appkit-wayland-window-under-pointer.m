@@ -131,6 +131,21 @@ int main(void) {
     sDown = nil;
     step(&sDown);
     expect([sDown isEqual: @"B"], "a press without motion goes to the window shown again");
+    run(0.5);
+
+    // Hidden and shown again with nothing from the pointer in between: wlroots keeps the pointer on the surface all the time
+    // and sends no enter. The motion is to near the left edge of the window, and the next one to the left of it.
+    [b orderOut: nil];
+    run(0.5);
+    [b makeKeyAndOrderFront: nil];
+    run(2);
+    sDown = nil;
+    step(&sDown);
+    expect([sDown isEqual: @"B"], "a press after a motion goes to the window shown again");
+    run(0.5);
+    sDown = nil;
+    step(&sDown);
+    expect([sDown isEqual: @"A"], "a press beside the window shown again goes to the one below");
 
     printf("%s\n", sFailures == 0 ? "OK" : "FAILED");
     fflush(stdout);

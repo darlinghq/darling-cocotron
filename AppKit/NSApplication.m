@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "private-include/AppKit/NSMenuBarController.h"
 #import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
@@ -83,6 +84,7 @@ extern void _CGLEndUnpacedFlushes(void);
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
 - (NSAppearance *) _deriveSystemAppearance;
+- (NSAppearance *) _interfaceStyleAppearance;
 - (void) _userDefaultsDidChangeForAppearance: (NSNotification *) note;
 - (void) _captureSystemAppearanceState;
 @end
@@ -165,6 +167,10 @@ NSString *const NSApplicationLaunchUserNotificationKey =
 const NSAppKitVersion NSAppKitVersionNumber = 1504; // macOS 10.12
 
 NSApplication *NSApp = nil;
+
+// Preview imports this variable. Measured on macOS 26.7.3: nil before +sharedApplication, an NSRecursiveLock
+// afterwards (cristim/darling Actions run 53083045395). AppKit itself does not use the lock.
+NSRecursiveLock *_NSAppKitGlobalLock = nil;
 
 @interface NSDocumentController (forward)
 - (void) _updateRecentDocumentsMenu;
@@ -617,6 +623,8 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    if (_NSAppKitGlobalLock == nil)
+        _NSAppKitGlobalLock = [[NSRecursiveLock alloc] init];
     // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
     // sent before this process listens is lost.
     observeProcessCommands(self);
@@ -633,6 +641,7 @@ static void registerApplicationBundle(void) {
     NS_EXTRA(NSApplication, self)->_servicesMenu = nil;
     NS_EXTRA(NSApplication, self)->_appleMenu = nil;
     NS_EXTRA(NSApplication, self)->_helpMenu = nil;
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = nil;
 
     NS_EXTRA(NSApplication, self)->_dockTile = [[NSDockTile alloc] initWithOwner: self];
     NS_EXTRA(NSApplication, self)->_modalStack = [NSMutableArray new];
@@ -1368,21 +1377,6 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
     return [NSSet setWithObject: @"appearance"];
 }
 
-// Observers of a window's effectiveAppearance are told when the application's
-// appearance changes, because a window without an appearance of its own
-// follows the application's.
-static void _propagateAppearanceChangeToView(NSView *view) {
-    if (view == nil)
-        return;
-    if ([view appearance] != nil)
-        return; // View has an explicit appearance; its effectiveAppearance did not change.
-    [view viewDidChangeEffectiveAppearance];
-    [view setNeedsDisplay: YES];
-    for (NSView *subview in [view subviews]) {
-        _propagateAppearanceChangeToView(subview);
-    }
-}
-
 // Deriving the system appearance reads defaults and the Info.plist and runs for every dynamic colour, so it is
 // kept until an input may have changed; the generation keeps a derivation racing an invalidation from being stored.
 // A change that posts nothing (a write by another process, which NSUserDefaults only picks up on its 30 s
@@ -1418,7 +1412,7 @@ static void invalidateSystemAppearance(void) {
     for (NSWindow *window in windows) {
         [window didChangeValueForKey: @"effectiveAppearance"];
         if ([window appearance] == nil)
-            _propagateAppearanceChangeToView([window contentView]);
+            [window _effectiveAppearanceDidChange];
     }
     [windows release];
 }
@@ -1441,6 +1435,8 @@ static void invalidateSystemAppearance(void) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
     [[NSUserDefaults standardUserDefaults] synchronize];
     invalidateSystemAppearance();
+
+    [NSMenuBarController systemAppearanceDidChange];
 
     BOOL contrast = NSAccessibilityDisplayShouldIncreaseContrast();
     BOOL contrastChanged = (contrast != s_lastIncreaseContrast);
@@ -1489,14 +1485,10 @@ static void invalidateSystemAppearance(void) {
                 [window willChangeValueForKey: @"effectiveAppearance"];
                 [window didChangeValueForKey: @"effectiveAppearance"];
             }
-            NSView *contentView = [window contentView];
-            if (contentView != nil) {
-                if (appAppearanceChanged && !windowHasExplicitAppearance) {
-                    _propagateAppearanceChangeToView(contentView);
-                } else {
-                    [contentView setNeedsDisplay: YES];
-                }
-            }
+            if (appAppearanceChanged && !windowHasExplicitAppearance)
+                [window _effectiveAppearanceDidChange];
+            else
+                [[window contentView] setNeedsDisplay: YES];
         }
         [windows release];
     }
@@ -1565,6 +1557,11 @@ static void invalidateSystemAppearance(void) {
         return [NSAppearance appearanceNamed: NSAppearanceNameAqua];
     }
 
+    return [self _interfaceStyleAppearance];
+}
+
+// The appearance the user chose for the system, whatever the application supports.
+- (NSAppearance *) _interfaceStyleAppearance {
     // QUIRK: AppleInterfaceStyle in the global domain is "Dark" in dark mode and absent in light mode.
     // Evidence: widely reported (tier 4), for example `defaults read -g AppleInterfaceStyle` in
     // https://gist.github.com/jerblack/869a303d1a604171bf8f00bbbefa59c2 and
@@ -3470,6 +3467,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) arrangeInFront: sender {
+    if ([[NSScreen screens] count] == 0)
+        return;
 #define CASCADE_DELTA 20 // ? isn't there a call for this?
     NSMutableArray *visibleWindows = [NSMutableArray new];
     NSRect rect = [[[NSScreen screens] objectAtIndex: 0] frame], winRect;
@@ -3542,6 +3541,20 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     [menu _setMenuName: @"_NSHelpMenu"];
 
     NS_EXTRA(NSApplication, self)->_helpMenu = [menu retain];
+}
+
+// Interface Builder connects NSApplication's dockMenu outlet via KVC.
+- (NSMenu *) _dockMenu {
+    return NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+}
+
+- (void) _setDockMenu: (NSMenu *) menu {
+    NSMenu *old = NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+    if (old == menu) {
+        return;
+    }
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = [menu retain];
+    [old release];
 }
 
 - servicesProvider {

@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "../private-include/AppKit/DarlingDisplay.h"
 #import <AppKit/NSColor_CGColor.h>
 #import <Foundation/NSLock.h>
 #import <Foundation/NSNull.h>
@@ -138,7 +139,9 @@ static NSColor *sharedSystemCatalogColor(NSColorName colorName, NSColor *color, 
 
     // The display's own colors come first, then the ones registered through
     // +colorWithCatalogName:colorName:color:. A name in neither has no color.
-    NSColor *color = [[NSDisplay currentDisplay] colorWithName: colorName];
+    NSDisplay *display = [NSDisplay currentDisplay];
+    NSColor *color =
+            display != nil ? [display colorWithName: colorName] : [DarlingDisplay systemColorWithName: colorName];
     BOOL fromDisplay = color != nil;
 
     if (color == nil)

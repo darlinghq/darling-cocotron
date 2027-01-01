@@ -28,8 +28,8 @@ typedef NS_ENUM(NSInteger, NSGlassEffectViewStyle) {
     NSGlassEffectViewStyleClear = 1,
 };
 
-// A view that embeds its content view in a glass effect. The glass is not rendered; the view
-// holds its content as a subview that fills it.
+// A view that embeds its content view in a glass effect. The effect is not rendered: the view
+// draws a plain backing and holds its content as a subview that fills it.
 
 APPKIT_EXPORT
 @interface NSGlassEffectView : NSView {
