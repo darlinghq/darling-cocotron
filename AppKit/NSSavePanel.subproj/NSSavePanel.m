@@ -835,6 +835,7 @@ static NSString *extensionForAllowedType(NSString *type) {
             _message = [message copy];
         }
     }
+    [[_NSSavePanelNavigation navigationForPanel: self] messageDidChange];
 }
 
 - (NSString *) message; {
