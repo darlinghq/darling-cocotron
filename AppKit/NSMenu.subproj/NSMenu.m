@@ -127,14 +127,6 @@ static BOOL modalGateTarget(NSMenuItem *item, id *target) {
     return YES;
 }
 
-@interface NSMenu (ContextMenuTracking)
-- (NSMenuItem *) _trackPositioningItem: (NSMenuItem *) item
-                         atScreenPoint: (NSPoint) screenPoint
-                            cellHeight: (CGFloat) cellHeight
-                                inView: (NSView *) view
-                          contextEvent: (NSEvent *) event;
-@end
-
 @implementation NSMenu
 
 // Every item property can change in a -menuNeedsUpdate: callback. macOS reports more bits than these six; they are
@@ -262,7 +254,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                                      atScreenPoint: point
                                         cellHeight: 0
                                             inView: view
-                                      contextEvent: event];
+                                       contextMenu: YES
+                                             event: event];
 
     if (item != nil) {
         NSMenu *owner = [item menu] != nil ? [item menu] : menu;
@@ -317,17 +310,22 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                          atScreenPoint: screenPoint
                             cellHeight: cellHeight
                                 inView: view
-                          contextEvent: nil];
+                           contextMenu: NO
+                                 event: nil];
 }
 
-// The same, for a context menu when `event` is not nil: the view is told when the menu opens and when it has
-// closed, and tracking starts from that event.
+// The same. For a context menu the view is told when the menu opens and when it has closed, and tracking starts
+// from `event`.
 - (NSMenuItem *) _trackPositioningItem: (NSMenuItem *) item
                          atScreenPoint: (NSPoint) screenPoint
                             cellHeight: (CGFloat) cellHeight
                                 inView: (NSView *) view
-                          contextEvent: (NSEvent *) event
+                           contextMenu: (BOOL) contextMenu
+                                 event: (NSEvent *) event
 {
+    // A delegate may replace the view's menu, and with that release this one, while it is being opened.
+    [[self retain] autorelease];
+
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 
     // As on macOS: the begin notification, then -menuNeedsUpdate:, then
@@ -354,8 +352,10 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     }
 
     // Before the window is sized: the view may still change the items.
-    if (event != nil)
+    if (contextMenu) {
         [view willOpenMenu: self withEvent: event];
+        [self _validateItems];
+    }
 
     NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: self];
     NSMenuView *menuView = [menuWindow menuView];
@@ -389,10 +389,13 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
         setPresentingView(self, nil);
         [menuWindow release];
         _NSMenuTrackingEnd(session);
+        // A context menu closes what it opened; a pop-up menu cancelled here sends no -menuDidClose:.
+        if (contextMenu && [delegate respondsToSelector: @selector(menuDidClose:)])
+            [delegate menuDidClose: self];
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSMenuDidEndTrackingNotification
                               object: self];
-        if (event != nil)
+        if (contextMenu)
             [view didCloseMenu: self withEvent: event];
         return nil;
     }
@@ -433,7 +436,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 
     [menuWindow close];
     setPresentingView(self, nil);
-    if (event != nil)
+    if (contextMenu)
         [view didCloseMenu: self withEvent: event];
     return chosen;
 }

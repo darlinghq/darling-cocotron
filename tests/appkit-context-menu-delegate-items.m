@@ -17,8 +17,9 @@ static void expect(BOOL condition, const char *what) {
 }
 
 static NSWindow *window;
-static int asked, opened, closed;
+static int asked, opened, closed, delegateClosed;
 static CGFloat shownHeight;
+static BOOL addsInWillOpen, cancelsInWillOpen, addedWasDisabled;
 
 @interface Filler : NSObject <NSMenuDelegate> {
 @public
@@ -31,6 +32,13 @@ static CGFloat shownHeight;
     [menu removeAllItems];
     for (int i = 0; i < count; i++)
         [menu addItemWithTitle: [NSString stringWithFormat: @"Item %d", i] action: NULL keyEquivalent: @""];
+}
+- (void) menuWillOpen: (NSMenu *) menu {
+    if (cancelsInWillOpen)
+        [menu cancelTracking];
+}
+- (void) menuDidClose: (NSMenu *) menu {
+    delegateClosed++;
 }
 @end
 
@@ -45,7 +53,14 @@ static void later(NSTimeInterval delay, void (^block)(void)) {
 @implementation Host
 - (void) willOpenMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
     opened++;
+    NSMenuItem *added = nil;
+    if (addsInWillOpen) {
+        added = [menu addItemWithTitle: @"Refused" action: @selector(refused:) keyEquivalent: @""];
+        [added setTarget: self];
+    }
     later(0.5, ^{
+        if (added != nil)
+            addedWasDisabled = ![added isEnabled];
         for (NSWindow *each in [NSApp windows])
             if (each != window && [each isVisible] && [each level] > NSNormalWindowLevel)
                 shownHeight = NSHeight([each frame]);
@@ -55,10 +70,15 @@ static void later(NSTimeInterval delay, void (^block)(void)) {
 - (void) didCloseMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
     closed++;
 }
+- (void) refused: (id) sender {
+}
+- (BOOL) validateMenuItem: (NSMenuItem *) item {
+    return [item action] != @selector(refused:);
+}
 @end
 
 static void popUp(NSMenu *menu, NSView *view) {
-    asked = opened = closed = 0;
+    asked = opened = closed = delegateClosed = 0;
     shownHeight = 0;
     [NSMenu popUpContextMenu: menu
                    withEvent: [NSEvent mouseEventWithType: NSRightMouseDown
@@ -111,6 +131,26 @@ int main(void) {
         popUp(menu, view);
         expect(asked == 1, "the delegate is asked once for the next opening");
         expect(shownHeight == heightFor(8), "the menu is as high as its eight items, not the four it had");
+
+        // Items of its own before the delegate adds more
+        NSMenu *grown = [[NSMenu alloc] initWithTitle: @"Grown"];
+        for (int i = 0; i < 4; i++)
+            [grown addItemWithTitle: [NSString stringWithFormat: @"Item %d", i] action: NULL keyEquivalent: @""];
+        [grown setDelegate: filler];
+        popUp(grown, view);
+        expect(asked == 1 && shownHeight == heightFor(8), "a menu of four items grown to eight is as high as eight");
+
+        addsInWillOpen = YES;
+        popUp(grown, view);
+        expect(addedWasDisabled, "an item added in willOpenMenu: is validated");
+        addsInWillOpen = NO;
+
+        cancelsInWillOpen = YES;
+        popUp(grown, view);
+        expect(delegateClosed == 1 && closed == 1, "cancelled from menuWillOpen:, the delegate and the view are told it closed");
+        cancelsInWillOpen = NO;
+        [grown setDelegate: nil];
+        [grown release];
 
         filler->count = 0;
         popUp(menu, view);
