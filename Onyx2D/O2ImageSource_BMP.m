@@ -27,6 +27,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_BMP.h>
 #import <assert.h>
+#import <limits.h>
 
 typedef unsigned char uint8;
 typedef unsigned short uint16;
@@ -49,7 +50,7 @@ static int32 img_x, img_y;
 static int img_n, img_out_n;
 
 static uint8 *out;
-static const uint8 *img_buffer, *img_buffer_end;
+static const uint8 *img_buffer, *img_buffer_start, *img_buffer_end;
 
 static char *failure_reason;
 static int e(char *str) {
@@ -62,7 +63,7 @@ static int e(char *str) {
 #define ep(x, y) (e(x, y), NULL)
 
 static void start_mem(const uint8 *buffer, int len) {
-    img_buffer = buffer;
+    img_buffer = img_buffer_start = buffer;
     img_buffer_end = buffer + len;
 }
 
@@ -82,8 +83,9 @@ static uint32 get32le(void) {
     return z + (get16le() << 16);
 }
 
+// Moves on, but never behind the end.
 static void skip(int n) {
-    img_buffer += n;
+    img_buffer += MIN(n, img_buffer_end - img_buffer);
 }
 
 static uint8 compute_y(int r, int g, int b) {
@@ -231,11 +233,22 @@ static int shiftsigned(int v, int shift, int bits) {
     return result;
 }
 
+// A row that is not completely in the file is black, as on macOS.
+static int missing_row(uint8 *row, int target) {
+    int length = img_x * target;
+    memset(row, 0, length);
+    for (int i = 3; target == 4 && i < length; i += 4)
+        row[i] = 255;
+    img_buffer = img_buffer_end;
+    return length;
+}
+
 static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
     unsigned int mr = 0, mg = 0, mb = 0, ma = 0;
     stbi_uc pal[256][4];
     int psize = 0, i, j, compress = 0, width;
-    int bpp, flip_vertically, pad, target, offset, hsz;
+    int bpp, flip_vertically, pad, target, hsz;
+    uint32 offset;
     if (get8() != 'B' || get8() != 'M')
         return ep("not BMP", "Corrupt BMP");
     get32le(); // discard filesize
@@ -258,11 +271,18 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
     bpp = get16le();
     if (bpp == 1)
         return ep("monochrome", "BMP type not supported: 1-bit");
+    if (bpp != 4 && bpp != 8 && bpp != 16 && bpp != 24 && bpp != 32)
+        return ep("bad bpp", "Corrupt BMP");
+    if (img_x <= 0 || img_y == 0 || img_y == INT_MIN)
+        return ep("bad size", "Corrupt BMP");
+    // The pixels start behind the header and inside the file.
+    if (offset < 14 + (uint32) hsz || offset >= img_buffer_end - img_buffer_start)
+        return ep("bad offset", "Corrupt BMP");
     flip_vertically = img_y > 0;
     img_y = abs(img_y);
     if (hsz == 12) {
         if (bpp < 24)
-            psize = (offset - 14 - 24) / 3;
+            psize = (offset - 14 - 12) / 3;
     } else {
         compress = get32le();
         if (compress == 1 || compress == 2)
@@ -327,13 +347,24 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
         target = req_comp;
     else
         target = img_n; // if they want monochrome, we'll post-convert
+    if (bpp < 16 && (psize <= 0 || psize > 256))
+        return ep("invalid", "Corrupt BMP");
+    if ((bpp == 16 || bpp == 32) && (!mr || !mg || !mb))
+        return ep("bad masks", "Corrupt BMP");
+
+    // The bytes of a row in the file, filled up to a multiple of four.
+    uint64_t row_bytes = ((uint64_t) img_x * bpp + 31) / 32 * 4;
+    uint64_t pixels = (uint64_t) img_x * img_y;
+    // The counters below are int. A short file may not ask for a huge picture
+    // either: a few bytes would fill the memory.
+    if (pixels > INT_MAX / target ||
+        (pixels > 100000000 && row_bytes * img_y > (uint64_t) (img_buffer_end - img_buffer_start)))
+        return ep("too large", "Corrupt BMP");
     out = (stbi_uc *) NSZoneMalloc(NULL, target * img_x * img_y);
     if (!out)
         return ep("outofmem", "Out of memory");
     if (bpp < 16) {
         int z = 0;
-        if (psize == 0 || psize > 256)
-            return ep("invalid", "Corrupt BMP");
         for (i = 0; i < psize; ++i) {
             pal[i][2] = get8();
             pal[i][1] = get8();
@@ -342,15 +373,20 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
                 get8();
             pal[i][3] = 255;
         }
-        skip(offset - 14 - hsz - psize * (hsz == 12 ? 3 : 4));
+        // A pixel that names a color behind the table gets the first one, as on macOS.
+        for (; i < 256; ++i)
+            memcpy(pal[i], pal[0], 4);
+        img_buffer = img_buffer_start + offset;
         if (bpp == 4)
             width = (img_x + 1) >> 1;
-        else if (bpp == 8)
-            width = img_x;
         else
-            return ep("bad bpp", "Corrupt BMP");
+            width = img_x;
         pad = (-width) & 3;
         for (j = 0; j < (int) img_y; ++j) {
+            if ((uint64_t) (img_buffer_end - img_buffer) < row_bytes) {
+                z += missing_row(out + z, target);
+                continue;
+            }
             for (i = 0; i < (int) img_x; i += 2) {
                 int v = get8(), v2 = 0;
                 if (bpp == 4) {
@@ -378,7 +414,7 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
             gcount = 0, bcount = 0, acount = 0;
         int z = 0;
         int easy = 0;
-        skip(offset - 14 - hsz);
+        img_buffer = img_buffer_start + offset;
         if (bpp == 24)
             width = 3 * img_x;
         else if (bpp == 16)
@@ -394,8 +430,6 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
                 easy = 2;
         }
         if (!easy) {
-            if (!mr || !mg || !mb)
-                return ep("bad masks", "Corrupt BMP");
             // right shift amt to put high bit in position #7
             rshift = high_bit(mr) - 7;
             rcount = bitcount(mr);
@@ -407,6 +441,10 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
             acount = bitcount(ma);
         }
         for (j = 0; j < (int) img_y; ++j) {
+            if ((uint64_t) (img_buffer_end - img_buffer) < row_bytes) {
+                z += missing_row(out + z, target);
+                continue;
+            }
             if (easy) {
                 for (i = 0; i < (int) img_x; ++i) {
                     int a;
@@ -435,7 +473,8 @@ static stbi_uc *bmp_load(int *x, int *y, int *comp, int req_comp) {
     }
     if (flip_vertically) {
         stbi_uc t;
-        for (j = 0; j<img_y; ++j) {
+        // each step swaps two rows, all rows would swap them back
+        for (j = 0; j < img_y / 2; ++j) {
             stbi_uc *p1 = out + j * img_x * target;
             stbi_uc *p2 = out + (img_y - 1 - j) * img_x * target;
             for (i = 0; i < (int) img_x * target; ++i) {
