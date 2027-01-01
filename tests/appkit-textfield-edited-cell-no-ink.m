@@ -10,6 +10,12 @@
 // CFLAGS: -framework Foundation -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
+#include <string.h>
+
+@interface NSTextView (Private)
+- (void) _displayInsertionPointWithState: (BOOL) on;
+- (NSRect) _viewRectForCharacterRange: (NSRange) range;
+@end
 
 static int failures;
 
@@ -59,6 +65,53 @@ static void expectEditing(NSTextField *field, NSTextView *editor, const char *ki
     expect(editor != nil && [field currentEditor] == editor, kind, "still edited by the same editor");
 }
 
+// For a failure report: the editor, and where it lays its text out.
+static NSString *editorState(NSTextField *field, NSTextView *editor)
+{
+    return [NSString stringWithFormat: @"current editor %d, length %lu, selection %@, frame %@, superview %@, "
+                                       @"container origin %@, container size %@, extra line %@, caret %@",
+            [field currentEditor] == editor, (unsigned long) [[editor string] length],
+            NSStringFromRange([editor selectedRange]), NSStringFromRect([editor frame]),
+            NSStringFromClass([[editor superview] class]), NSStringFromPoint([editor textContainerOrigin]),
+            NSStringFromSize([[editor textContainer] containerSize]),
+            NSStringFromRect([[editor layoutManager] extraLineFragmentUsedRect]),
+            NSStringFromRect([editor _viewRectForCharacterRange: [editor selectedRange]])];
+}
+
+// The pixels in which two renderings of the view differ; y counts from the top.
+static void printDifference(NSView *view, NSData *was, NSData *now)
+{
+    NSBitmapImageRep *rep = [view bitmapImageRepForCachingDisplayInRect: [view bounds]];
+    NSInteger width = [rep pixelsWide], height = [rep pixelsHigh];
+    NSInteger row = [rep bytesPerRow], pixel = [rep bitsPerPixel] / 8;
+    if ([was length] != [now length] || [now length] != (NSUInteger) (row * height)) {
+        printf("  sizes differ: %lu, %lu bytes\n", (unsigned long) [was length], (unsigned long) [now length]);
+        return;
+    }
+    const unsigned char *a = [was bytes], *b = [now bytes];
+    NSInteger count = 0, left = width, right = -1, top = height, bottom = -1;
+    for (NSInteger y = 0; y < height; y++)
+        for (NSInteger x = 0; x < width; x++)
+            if (memcmp(a + y * row + x * pixel, b + y * row + x * pixel, pixel) != 0) {
+                count++;
+                left = MIN(left, x);
+                right = MAX(right, x);
+                top = MIN(top, y);
+                bottom = MAX(bottom, y);
+            }
+    printf("  %ld pixels differ, x %ld to %ld, y %ld to %ld, of %ld x %ld\n", (long) count, (long) left,
+           (long) right, (long) top, (long) bottom, (long) width, (long) height);
+}
+
+// The clear insertion point is not invisible: filling with it copies it over the pixels. So a comparison
+// across a change of the blink state needs the caret off.
+static NSData *renderWithoutCaret(NSView *view, NSTextView *editor)
+{
+    if ([editor respondsToSelector: @selector(_displayInsertionPointWithState:)])
+        [editor _displayInsertionPointWithState: NO];
+    return render(view);
+}
+
 static void checkField(NSWindow *window, NSTextField *field, NSTextField *other, const char *kind)
 {
     [[window contentView] addSubview: field];
@@ -71,24 +124,39 @@ static void checkField(NSWindow *window, NSTextField *field, NSTextField *other,
     expect([renderCell(field, editor) isEqual: cellWith], kind, "the cell draws no placeholder under the field editor");
 
     expectEditing(field, editor, kind);
-    NSData *none = render(field);
+    NSData *none = renderWithoutCaret(field, editor);
     [[field cell] setPlaceholderString: @"Search"];
-    NSData *first = render(field);
+    NSData *first = renderWithoutCaret(field, editor);
     expect(![first isEqual: none], kind, "the field editor shows a placeholder set during editing");
 
     expectEditing(field, editor, kind);
     [field setPlaceholderString: @"Filter"];
-    NSData *changed = render(field);
+    NSData *changed = renderWithoutCaret(field, editor);
     expect(![changed isEqual: first], kind, "a placeholder changed during editing is shown");
     [window makeFirstResponder: other];
     editor = edit(window, field);
-    expect([render(field) isEqual: changed], kind, "the changed placeholder appears once");
+    expect([renderWithoutCaret(field, editor) isEqual: changed], kind, "the changed placeholder appears once");
 
+    NSString *untyped = editorState(field, editor);
+    NSData *once = renderWithoutCaret(field, editor);
     [editor insertText: @"abc" replacementRange: [editor selectedRange]];
     [editor setSelectedRange: NSMakeRange(0, [[editor string] length])];
     [editor delete: nil];
     spin(0.3);
-    expect([render(field) isEqual: changed], kind, "typing and deleting leaves one placeholder");
+    NSData *deleted = renderWithoutCaret(field, editor);
+    // Also the cell under the editor: one drawn there before and after would not show in the comparison.
+    NSData *cellNow = renderCell(field, editor);
+    [field setPlaceholderString: nil];
+    BOOL cellBlank = [renderCell(field, editor) isEqual: cellNow];
+    [field setPlaceholderString: @"Filter"];
+    BOOL one = cellBlank && [deleted isEqual: once];
+    expect(one, kind, "typing and deleting leaves one placeholder");
+    if (!one) {
+        printf("  the cell under the editor draws %s\n", cellBlank ? "nothing" : "its placeholder");
+        printf("  before typing: %s\n", [untyped UTF8String]);
+        printf("  after deleting: %s\n", [editorState(field, editor) UTF8String]);
+        printDifference(field, once, deleted);
+    }
 
     [window makeFirstResponder: other];
     spin(0.3);
