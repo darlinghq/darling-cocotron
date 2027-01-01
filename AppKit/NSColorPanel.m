@@ -251,7 +251,8 @@ static const char sizeLimitsKey;
 
 - (void) setColor: (NSColor *) color {
     // macOS announces no change for the color it has (hosted run 53091982784).
-    BOOL changed = ![[colorWell color] isEqual: color];
+    NSColor *old = [colorWell color];
+    BOOL changed = old != color && ![old isEqual: color];
 
     [colorWell setColor: color];
     [self setColorButtonClicked: nil];
