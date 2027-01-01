@@ -17,7 +17,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSBinder.h"
+#import "NSKVOBinder.h"
 #import "NSObject+BindingSupport.h"
+#import <AppKit/NSCell.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSController.h>
 #import <AppKit/NSKeyValueBinding.h>
 #import <Foundation/NSArray.h>
@@ -309,6 +312,27 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
     [self startObservingChanges];
 }
 
+// A control and its cell can be bound to the same key path of the same object.
+// A change of the cell's value reaches both binders, and macOS writes it once
+// (hosted run 53091982784), so the control's binder does. Not decided by
+// comparing values: a model can report the new value before its setter ran.
+- (BOOL) _isWrittenByControl {
+    // Only a change of objectValue is announced for the control too.
+    if (![_source isKindOfClass: [NSCell class]] ||
+        ![_bindingPath isEqualToString: @"objectValue"])
+        return NO;
+    NSView *view = [(NSCell *) _source controlView];
+    if (![view isKindOfClass: [NSControl class]] || [(NSControl *) view cell] != _source)
+        return NO;
+    _NSBinder *other = [view _binderForBinding: _binding];
+    // A caching binder, as a text field's, does not observe its control.
+    return [other isKindOfClass: [_NSKVOBinder class]] &&
+           [other destination] == _destination &&
+           [[other keyPath] isEqualToString: _keyPath] &&
+           [[other bindingPath] isEqualToString: _bindingPath] &&
+           [other allowsReverseTransformation];
+}
+
 - (void) observeValueForKeyPath: (NSString *) kp
                        ofObject: (id) object
                          change: (NSDictionary *) change
@@ -322,6 +346,9 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
     if ([self allowsReverseTransformation]) {
 
         if (context == &NSBinderChangeContext) {
+            if ([self _isWrittenByControl])
+                return;
+
             [self stopObservingChanges];
 
             NSBindingDebugLog(kNSBindingDebugLogLevel2,
