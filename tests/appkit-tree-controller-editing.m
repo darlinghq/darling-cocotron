@@ -173,6 +173,33 @@ static void testActions(void) {
     [flagged release];
 }
 
+// A column bound to the tree: the rows are the tree's, and the text begins after the disclosure triangle.
+static void testBoundOutline(void) {
+    NSTreeController *controller = [[NSTreeController alloc] init];
+    [controller setChildrenKeyPath: @"kids"];
+    [controller setContent: [NSMutableArray arrayWithObject: object(@"a", [NSArray arrayWithObject: object(@"1", nil)])]];
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200) styleMask: NSTitledWindowMask
+                                                     backing: NSBackingStoreBuffered defer: NO];
+    NSOutlineView *outline = [[[NSOutlineView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)] autorelease];
+    NSTableColumn *column = [[[NSTableColumn alloc] initWithIdentifier: @"name"] autorelease];
+    [column setWidth: 200];
+    [outline addTableColumn: column];
+    [outline setOutlineTableColumn: column];
+    [[window contentView] addSubview: outline];
+    [column bind: @"value" toObject: controller withKeyPath: @"arrangedObjects.name" options: nil];
+    runFor();
+    CHECK([outline numberOfRows] == 1);
+    [outline expandItem: nil expandChildren: YES];
+    CHECK([outline numberOfRows] == 2);
+    CGFloat top = NSMinX([outline frameOfCellAtColumn: 0 row: 0]);
+    CHECK(top >= 16);
+    CHECK(NSMinX([outline frameOfCellAtColumn: 0 row: 1]) == top + [outline indentationPerLevel]);
+    [column unbind: @"value"];
+    [outline removeFromSuperview];
+    [window release];
+    [controller release];
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
@@ -180,6 +207,7 @@ int main(void) {
     testInsertAndRemove();
     testMoves();
     testActions();
+    testBoundOutline();
     [pool drain];
     if (failures == 0)
         printf("OK\n");

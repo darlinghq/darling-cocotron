@@ -1275,8 +1275,8 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
                 [self _objectValueForTableColumn: tableColumn
                                           byItem: [self itemAtRow: row]];
 
-        // A cell view is indented whatever its object value.
-        if (objectValue != nil || [self _delegateMakesCellViews])
+        // A cell view is indented whatever its object value, and so is a cell whose value is bound.
+        if (objectValue != nil || [self _delegateMakesCellViews] || [tableColumn _binderForBinding: @"value"] != nil)
             return [self _adjustedFrameOfCellAtColumn: column
                                                   row: row
                                           objectValue: objectValue];
@@ -1294,7 +1294,7 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     NSTableColumn *tableColumn = column >= 0 && column < (NSInteger) [_tableColumns count] ? [_tableColumns objectAtIndex: column] : nil;
 
     if (tableColumn != nil && tableColumn == _outlineTableColumn && !NSIsEmptyRect(frame) &&
-        ([self _delegateMakesCellViews] ||
+        ([self _delegateMakesCellViews] || [tableColumn _binderForBinding: @"value"] != nil ||
          [self _objectValueForTableColumn: tableColumn byItem: [self itemAtRow: row]] != nil)) {
         CGFloat inset = 16 + [self levelForRow: row] * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel;
 
