@@ -4142,6 +4142,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [(_backgroundView != nil ? _backgroundView : _contentView) updateConstraintsForSubtreeIfNeeded];
 }
 
+// GUESS: Leading and Top defaults; Apple documents none (not probed on macOS).
 - (NSLayoutAttribute) anchorAttributeForOrientation:
         (NSLayoutConstraintOrientation) orientation
 {
@@ -4194,7 +4195,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 /* Resizes the window to the size its content view's constraints ask for. The window resists
    resizing at NSLayoutPriorityWindowSizeStayPut, so constraints of a higher priority (including
    required ones) win, even over the minimum and maximum content sizes. The frame edges anchored by
-   -anchorAttributeForOrientation: stay fixed (leading and top by default). Nothing is done when no layout input changed since the last fit, nor when all that changed
+   -anchorAttributeForOrientation: stay fixed (leading and top by default).
+   Nothing is done when no layout input changed since the last fit, nor when all that changed
    is an intrinsic size that was invalidated and is the same when read again.
    A full screen window keeps the size of the screen (macOS shows a smaller window there; with X11 it would leave full
    screen), and a window whose size the window system refused to change is not asked for the same change again. */
@@ -4241,7 +4243,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         (horiz == NSLayoutAttributeLeading && rtl)) {
         frame.origin.x = NSMaxX(_frame) - NSWidth(frame);
     } else if (horiz == NSLayoutAttributeCenterX) {
-        frame.origin.x = round(NSMidX(_frame) - NSWidth(frame) * 0.5);
+        // Rounding the delta, not the origin, lets a resize and its reverse cancel.
+        frame.origin.x = NSMinX(_frame) + round((NSWidth(_frame) - NSWidth(frame)) * 0.5);
     } else {
         frame.origin.x = NSMinX(_frame);
     }
@@ -4250,7 +4253,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (vert == NSLayoutAttributeBottom) {
         frame.origin.y = NSMinY(_frame);
     } else if (vert == NSLayoutAttributeCenterY) {
-        frame.origin.y = round(NSMidY(_frame) - NSHeight(frame) * 0.5);
+        frame.origin.y = NSMinY(_frame) + round((NSHeight(_frame) - NSHeight(frame)) * 0.5);
     } else {
         frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
     }

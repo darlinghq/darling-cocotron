@@ -203,6 +203,25 @@ int main(void) {
                fabs((double)(NSMidY(afterC) - NSMidY(beforeC))) <= 0.5,
                "CenterX+CenterY keeps window center within 0.5 pt on odd delta");
 
+        // Resizing by an odd amount and back again must not drift, whichever way it goes first.
+        CGFloat baseW = [cw constant], baseH = [ch constant];
+        NSRect start = [fitWin frame];
+        CGFloat steps[] = {5, -5};
+        for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); i++) {
+            for (int cycle = 0; cycle < 4; cycle++) {
+                [cw setConstant: baseW + steps[i]];
+                [ch setConstant: baseH + steps[i]];
+                [fitWin layoutIfNeeded];
+                [cw setConstant: baseW];
+                [ch setConstant: baseH];
+                [fitWin layoutIfNeeded];
+            }
+            NSRect end = [fitWin frame];
+            report(exact(NSMinX(end), NSMinX(start)) && exact(NSMinY(end), NSMinY(start)),
+                   steps[i] > 0 ? "center anchors: odd grow and back keeps the origin"
+                                : "center anchors: odd shrink and back keeps the origin");
+        }
+
         // 7. Explicit Left + Top and NotAnAttribute + NotAnAttribute resize cleanly.
         NSRect beforeLT = [fitWin frame];
         [fitWin setAnchorAttribute: NSLayoutAttributeLeft forOrientation: NSLayoutConstraintOrientationHorizontal];
