@@ -44,6 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSEdgeInsets) _roundedPushAlignmentInsets;
 - (int) _stockToggleKind;
 - (NSEdgeInsets) _toggleAlignmentInsets;
+- (BOOL) _hasStockTexturedRoundedBezel;
 @end
 
 @interface NSButtonCell (NSButtonLayoutPriorities)
@@ -246,6 +247,8 @@ static char bezelColorKey;
     if ([cell isKindOfClass: [NSButtonCell class]] && [cell _stockToggleKind] != 0 &&
         ([cell imagePosition] == NSImageLeft || [cell imagePosition] == NSImageOnly))
         return [cell _toggleAlignmentInsets];
+    if ([cell isKindOfClass: [NSButtonCell class]] && [cell _hasStockTexturedRoundedBezel])
+        return NSEdgeInsetsMake(0, 0, 1, 0);
     return [super alignmentRectInsets];
 }
 
