@@ -550,6 +550,16 @@ static int untitled_document_number = 0;
     }
 }
 
+// Save To exports a copy and autosaving elsewhere writes a side file: neither
+// saves the document, so its file, its modification date and its unsaved
+// changes stay as they are.
+// https://developer.apple.com/documentation/appkit/nsdocument/saveoperationtype
+static BOOL writesACopy(NSSaveOperationType operation) {
+    return operation == NSSaveToOperation ||
+           operation == NSAutosaveElsewhereOperation ||
+           operation == NSAutosaveOperation;
+}
+
 - (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation {
     (void) saveOperation;
     return [NSNumber numberWithInt: NS_EXTRA(NSDocument, self)->_changeCount];
@@ -558,13 +568,11 @@ static int untitled_document_number = 0;
 - (void) updateChangeCountWithToken: (id) changeCountToken
                    forSaveOperation: (NSSaveOperationType) saveOperation
 {
-    if (saveOperation == NSSaveToOperation)
+    if (writesACopy(saveOperation))
         return;
 
     if (saveOperation == NSAutosaveInPlaceOperation ||
-        saveOperation == NSAutosaveElsewhereOperation ||
-        saveOperation == NSAutosaveAsOperation ||
-        saveOperation == NSAutosaveOperation) {
+        saveOperation == NSAutosaveAsOperation) {
         [self _updateFileModificationDate];
         return;
     }
@@ -1011,13 +1019,15 @@ static int untitled_document_number = 0;
                              forSaveOperation: operation
                                         error: error];
 
-        if (success) {
-            if (operation != NSSaveToOperation) {
-                [self setFileURL: url];
-                [self setFileType: type];
-                [self setFileModificationDate: [NSDate date]];
-            }
-            [self updateChangeCount: NSChangeCleared];
+        if (success && !writesACopy(operation)) {
+            [self setFileURL: url];
+            [self setFileType: type];
+            [self _updateFileModificationDate];
+            // Autosave As moves the document without saving it for the user,
+            // so it stays edited (AppKit release notes, OS X 10.8:
+            // https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/)
+            if (operation != NSAutosaveAsOperation)
+                [self updateChangeCount: NSChangeCleared];
             // A document saved under a new name is a recent document, however
             // a subclass writes its contents.
             if (operation == NSSaveAsOperation)
@@ -1561,9 +1571,8 @@ struct CloseQuestion {
                                             ofType: NS_EXTRA(NSDocument, self)->_fileType
                                      saveOperation: operation];
 
-        if (success) {
-            if (operation != NSSaveToOperation)
-                [self setFileName: path];
+        if (success && !writesACopy(operation)) {
+            [self setFileName: path];
             [self updateChangeCount: NSChangeCleared];
         }
 
