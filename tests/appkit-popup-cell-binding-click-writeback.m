@@ -13,7 +13,6 @@
 #include <unistd.h>
 
 static int failures, menus;
-#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s (%s)\n", __LINE__, #c, [what UTF8String]); failures++; } } while (0)
 
 // A write to chosen is counted, and can select another item or unbind a binding while it is made.
 @interface Model : NSObject {
@@ -40,6 +39,10 @@ static int failures, menus;
     [unbindHolder unbind: unbindName];
 }
 @end
+
+static Model *earlier, *latest; // the last two models made, for the counts a failed check prints
+#define CHECK(c) do { if (!(c)) { printf("FAIL line %d: %s [writes %d, %d] (%s)\n", __LINE__, #c, \
+    earlier != nil ? earlier->writes : -1, latest != nil ? latest->writes : -1, [what UTF8String]); failures++; } } while (0)
 
 // The model holds the index plus ten.
 @interface PlusTen : NSValueTransformer
@@ -111,6 +114,8 @@ static Model *makeModel(id chosen) {
     model.things = [NSArray arrayWithObjects: @"Alpha", @"Beta", @"Gamma", nil];
     model.chosen = chosen;
     model->writes = 0;
+    earlier = latest;
+    latest = model;
     return model;
 }
 
@@ -196,6 +201,7 @@ static void testBinding(NSString *binding, id first, id second) {
     model = makeModel(first);
     bindTo(button, binding, model);
     bindTo([button cell], binding, model);
+    model->writes = 0; // binding is not counted here: see appkit-popup-cell-binding-no-echo
     click(button, 1, @"\r", 36);
     CHECK([model.chosen isEqual: second]);
     CHECK(model->writes == 1);
@@ -206,6 +212,7 @@ static void testBinding(NSString *binding, id first, id second) {
     other = makeModel(first);
     bindTo(button, binding, model);
     bindTo([button cell], binding, other);
+    model->writes = other->writes = 0;
     click(button, 1, @"\r", 36);
     CHECK([model.chosen isEqual: second] && model->writes == 1);
     CHECK([other.chosen isEqual: second] && other->writes == 1);
