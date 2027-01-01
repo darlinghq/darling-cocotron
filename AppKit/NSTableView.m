@@ -2613,11 +2613,14 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if ([self selectionHighlightStyle] == NSTableViewSelectionHighlightStyleNone)
         return;
 
+    // Integral: rowsInRect: skips a sliver under 1 pt, which painting must still cover
+    NSRange rows = [self rowsInRect: NSIntegralRect(rect)];
+    NSInteger end = MIN(numberOfRows, (NSInteger) NSMaxRange(rows));
     for (column = 0; column < [_tableColumns count]; ++column) {
         if ([[_tableColumns objectAtIndex: column] isHidden])
             continue;
         NSRect colRect = [self rectOfColumn: column];
-        for (row = 0; row < numberOfRows; ++row) {
+        for (row = rows.location; row < end; ++row) {
             if ([self isColumnSelected: column] || [self isRowSelected: row]) {
                 if (!(row == _editedRow && column == _editedColumn)) {
                     NSRect cellHighlight = NSIntersectionRect(colRect, [self rectOfRow: row]);
