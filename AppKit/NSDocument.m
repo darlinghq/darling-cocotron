@@ -343,13 +343,60 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 // macOS empties the stack, groups still open included (hosted run 53104916576);
 // -removeAllActions keeps those here, so they are closed first, without counting
 // as changes: an old revert method may already have cleared the count.
+//
+// Reverting from inside an undo or redo action leaves the groups to the manager,
+// which closes its own when the action returns. What the action registers until
+// then is removed once the manager has finished.
 - (void) _discardUndoActions {
     NSUndoManager *undoManager = [self undoManager];
-    NS_EXTRA(NSDocument, self)->_discardingUndoActions = YES;
-    while ([undoManager groupingLevel] > 0)
-        [undoManager endUndoGrouping];
-    NS_EXTRA(NSDocument, self)->_discardingUndoActions = NO;
+    if ([undoManager isUndoing] || [undoManager isRedoing]) {
+        // The document's own manager is observed already.
+        if (undoManager != NS_EXTRA(NSDocument, self)->_undoManager &&
+            undoManager != NS_EXTRA(NSDocument, self)->_revertedInUndo) {
+            NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+            [center addObserver: self
+                       selector: @selector(_undoManagerDidUndoChange:)
+                           name: NSUndoManagerDidUndoChangeNotification
+                         object: undoManager];
+            [center addObserver: self
+                       selector: @selector(_undoManagerDidRedoChange:)
+                           name: NSUndoManagerDidRedoChangeNotification
+                         object: undoManager];
+        }
+        NS_EXTRA(NSDocument, self)->_revertedInUndo = undoManager;
+    } else {
+        // No more rounds than there are groups now: an observer can open a new
+        // one each time one closes.
+        NSInteger rounds = [undoManager groupingLevel];
+        NS_EXTRA(NSDocument, self)->_discardingUndoActions = YES;
+        @try {
+            while (rounds-- > 0 && [undoManager groupingLevel] > 0)
+                [undoManager endUndoGrouping];
+        } @finally {
+            NS_EXTRA(NSDocument, self)->_discardingUndoActions = NO;
+        }
+    }
     [undoManager removeAllActions];
+}
+
+// The end of an undo or redo during which the document was reverted: nothing of
+// it is kept, and it does not count as a change.
+- (BOOL) _finishRevertInUndoManager: (NSUndoManager *) undoManager {
+    if (undoManager != NS_EXTRA(NSDocument, self)->_revertedInUndo)
+        return NO;
+
+    NS_EXTRA(NSDocument, self)->_revertedInUndo = nil;
+    if (undoManager != NS_EXTRA(NSDocument, self)->_undoManager) {
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        [center removeObserver: self
+                          name: NSUndoManagerDidUndoChangeNotification
+                        object: undoManager];
+        [center removeObserver: self
+                          name: NSUndoManagerDidRedoChangeNotification
+                        object: undoManager];
+    }
+    [undoManager removeAllActions];
+    return YES;
 }
 
 // For a revert that failed without saying why.
@@ -2409,11 +2456,13 @@ struct CloseQuestion {
 }
 
 - (void) _undoManagerDidUndoChange: (NSNotification *) note {
-    [self updateChangeCount: NSChangeUndone];
+    if (![self _finishRevertInUndoManager: [note object]])
+        [self updateChangeCount: NSChangeUndone];
 }
 
 - (void) _undoManagerDidRedoChange: (NSNotification *) note {
-    [self updateChangeCount: NSChangeDone];
+    if (![self _finishRevertInUndoManager: [note object]])
+        [self updateChangeCount: NSChangeDone];
 }
 
 - (void) _undoManagerDidCloseGroup: (NSNotification *) note {
