@@ -35,6 +35,17 @@ NSString *const NSTextInsertionUndoableAttributeName = @"NSTextInsertionUndoable
 @end
 
 @implementation NSInputContextHistory
+
+// Sent by a cache-free start of stock Mail (Darling's own "missing message" log, 2027-01-01). GUESS: both types.
+- (instancetype) initWithRecipientIdentifiers: (NSArray *) recipients senderIdentifiers: (NSArray *) senders {
+    static BOOL logged;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"-[NSInputContextHistory initWithRecipientIdentifiers:senderIdentifiers:] is a stub");
+    }
+    return [super init];
+}
+
 @end
 
 @implementation NSTextInputContext
