@@ -30,8 +30,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setObjectArray: (NSArray *) objects;
 - (void) setFont: (NSFont *) font;
-- (void) setSelectedIndex: (int) index;
+- (void) setSelectedIndex: (NSInteger) index;
 
-- (int) runTrackingWithEvent: (NSEvent *) event;
+- (void) layoutListWithVisibleItems: (NSInteger) visibleItems scroller: (BOOL) hasScroller;
+- (void) scrollItemAtIndex: (NSInteger) index toTop: (BOOL) toTop;
+
+- (NSInteger) runTrackingWithEvent: (NSEvent *) event;
 
 @end
