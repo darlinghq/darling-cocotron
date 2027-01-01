@@ -525,7 +525,8 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     [NS_EXTRA(NSDocument, self)->_lastComponentOfFileName release];
     [NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL release];
     [NS_EXTRA(NSDocument, self)->_printInfo release];
-    [NS_EXTRA(NSDocument, self)->_undoManager release];
+    // An undo action of its own can free the document, as above.
+    [NS_EXTRA(NSDocument, self)->_undoManager autorelease];
     [NS_EXTRA(NSDocument, self)->_activeEditors release];
     [NS_EXTRA(NSDocument, self)->_displayName release];
     [NS_EXTRA(NSDocument, self)->_duplicateBaseName release];
