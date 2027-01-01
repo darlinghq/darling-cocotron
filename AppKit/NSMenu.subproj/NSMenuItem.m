@@ -278,6 +278,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
 - copyWithZone: (NSZone *) zone {
     NSMenuItem *copy = NSCopyObject(self, 0, zone);
     NS_EXTRA_COPY(NSMenuItem, copy, self);
+    NS_EXTRA(NSMenuItem, copy)->_highlighted = NO;
     // The copied weak slot is not registered with the runtime yet.
     NS_EXTRA(NSMenuItem, copy)->_target = nil;
     objc_storeWeak(&NS_EXTRA(NSMenuItem, copy)->_target, [self target]);
@@ -389,7 +390,17 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     return nil;
 }
 
+- (BOOL) isHighlighted {
+    return NS_EXTRA(NSMenuItem, self)->_highlighted;
+}
+
+- (void) _setHighlighted: (BOOL) highlighted {
+    NS_EXTRA(NSMenuItem, self)->_highlighted = highlighted;
+}
+
 - (void) _setMenu: (NSMenu *) menu {
+    if (menu == nil)
+        NS_EXTRA(NSMenuItem, self)->_highlighted = NO;
     _menu = menu;
     NS_EXTRA(NSMenuItem, self)->_submenu.supermenu = menu;
 }

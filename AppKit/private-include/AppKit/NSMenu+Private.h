@@ -75,6 +75,9 @@ NSMenu *_NSMenuCopyWithoutItemViews(NSMenu *menu);
 
 @interface NSMenuItem (Private)
 
+// Set by the menu view that tracks the item.
+- (void) _setHighlighted: (BOOL) highlighted;
+
 // Sent by SwiftUI to its NSMenuItem subclass while it sizes a Picker pop-up. GUESS (not confirmed on a Mac): marks the
 // item as an alternate even when its key equivalent modifiers differ from those of the item it alternates with.
 // The flag is stored (NO until set); menus here do not swap alternates by modifiers, so nothing reads it.

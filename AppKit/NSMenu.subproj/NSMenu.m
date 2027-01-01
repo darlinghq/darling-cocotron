@@ -440,13 +440,16 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                                       clickCount: 1
                                         pressure: 0];
 
-    NSMenuItem *chosen = [menuView _trackForEvent: event != nil ? event : start
-                                          session: session
-                                      contextView: contextMenu ? view : nil
-                                            event: event];
-
-    [menuWindow close];
-    setPresentingView(self, nil);
+    NSMenuItem *chosen = nil;
+    @try {
+        chosen = [menuView _trackForEvent: event != nil ? event : start
+                                  session: session
+                              contextView: contextMenu ? view : nil
+                                    event: event];
+    } @finally {
+        [menuWindow close];
+        setPresentingView(self, nil);
+    }
     return chosen;
 }
 
