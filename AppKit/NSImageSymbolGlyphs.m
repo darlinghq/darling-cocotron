@@ -1305,6 +1305,7 @@ static void drawMusicNote(NSRect box, CGFloat line) {
 }
 
 // Four arrows from the centre, one to each side.
+// a cross with four arrow heads; Example (#bybylang): fn arrows4() { vline(); hline(); for side in 4 { head(side) } }
 static void drawArrowsFourWays(NSRect box, CGFloat line) {
     strokeLine(box, line, 0.5, 0.02, 0.5, 0.98);
     strokeLine(box, line, 0.02, 0.5, 0.98, 0.5);
@@ -1315,6 +1316,7 @@ static void drawArrowsFourWays(NSRect box, CGFloat line) {
 }
 
 // A magnifying glass with an arrow to the upper left and one to the lower right in its lens.
+// a lens and handle with a diagonal double arrow; Example (#bybylang): fn magnifier() { oval(); handle(); diagonal_arrow() }
 static void drawMagnifierDiagonal(NSRect box, CGFloat line) {
     NSRect sq = squareOf(box);
     static const CGFloat upper[3][2] = {{0.21, 0.6}, {0.21, 0.79}, {0.4, 0.79}};
@@ -1327,6 +1329,7 @@ static void drawMagnifierDiagonal(NSRect box, CGFloat line) {
 }
 
 // A square with the looped square of the Command key in it.
+// a box, the grid of the Command key and its four loops; Example (#bybylang): fn command() { box(); for i in 2 { vline(i); hline(i) }; for corner in loops { oval(corner) } }
 static void drawCommandSquare(NSRect box, CGFloat line) {
     NSRect sq = squareOf(box);
     static const CGFloat loops[4][2] = {{0.22, 0.22}, {0.6, 0.22}, {0.22, 0.6}, {0.6, 0.6}};
@@ -1341,12 +1344,14 @@ static void drawCommandSquare(NSRect box, CGFloat line) {
 }
 
 // The arrow of the mouse pointer, with its tip at the centre of box.
+// fills the seven-point arrow; Example (#bybylang): fn pointer() { fill polygon(points) }
 static void drawPointer(NSRect box, CGFloat line) {
     static const CGFloat pointer[7][2] = {{0.42, 0.58}, {0.42, 0.06}, {0.55, 0.18}, {0.64, 0}, {0.74, 0.05}, {0.66, 0.22}, {0.83, 0.22}};
     [polyline(box, line, pointer, 7, YES) fill];
 }
 
 // The pointer with rays around its tip.
+// pointer plus five rays; Example (#bybylang): fn rays() { pointer(); for r in rays { line(r) } }
 static void drawPointerRays(NSRect box, CGFloat line) {
     static const CGFloat rays[5][4] = {{0.42, 0.78, 0.42, 1}, {0.26, 0.74, 0.11, 0.89}, {0.2, 0.58, 0, 0.58}, {0.26, 0.42, 0.11, 0.27}, {0.58, 0.74, 0.73, 0.89}};
     drawPointer(box, line);
@@ -1355,6 +1360,7 @@ static void drawPointerRays(NSRect box, CGFloat line) {
 }
 
 // The pointer with two arcs around its tip.
+// pointer plus two arcs; Example (#bybylang): fn click() { pointer(); for radius in [0.22, 0.4] { arc(radius, 10..250) } }
 static void drawPointerClick(NSRect box, CGFloat line) {
     NSRect sq = squareOf(box);
     drawPointer(box, line);
@@ -1369,6 +1375,7 @@ static void drawPointerClick(NSRect box, CGFloat line) {
 }
 
 // A circle with a dot at its centre and a triangle that points outwards on each side.
+// circle, centre dot and a triangle towards each side; Example (#bybylang): fn compass() { circle(); dot(); for (dx, dy) in sides { fill triangle(dx, dy) } }
 static void drawCircleDotTriangles(NSRect box, CGFloat line) {
     NSRect sq = squareOf(box);
     strokeOval(sq, line);
@@ -1384,6 +1391,7 @@ static void drawCircleDotTriangles(NSRect box, CGFloat line) {
 }
 
 // Two mountains, the lower one behind the other.
+// front triangle and the visible part of the back one; Example (#bybylang): fn mountains() { polygon(front); polyline(back); base() }
 static void drawTwoMountains(NSRect box, CGFloat line) {
     static const CGFloat front[3][2] = {{0, 0.12}, {0.38, 0.86}, {0.76, 0.12}};
     static const CGFloat back[3][2] = {{0.59, 0.45}, {0.7, 0.64}, {1, 0.12}};
@@ -1393,6 +1401,7 @@ static void drawTwoMountains(NSRect box, CGFloat line) {
 }
 
 // Two crossed orbits, each with an arrow head at one of its ends.
+// two ovals with an arrow head each; Example (#bybylang): fn orbits() { oval(wide); oval(tall); head(); head() }
 static void drawRotateOrbits(NSRect box, CGFloat line) {
     NSRect sq = squareOf(box);
     strokeOval(part(sq, 0.08, 0.32, 0.86, 0.68), line);
