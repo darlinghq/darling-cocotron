@@ -132,21 +132,33 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
         atLocations: (const CGFloat *) locations
          colorSpace: (NSColorSpace *) colorSpace
 {
-    _colorSpace = [[NSColorSpace deviceRGBColorSpace] retain];
-    _numberOfColors = [colors count];
-    _numberOfComponents = 4;
+    if (colorSpace == nil)
+        colorSpace = [NSColorSpace deviceRGBColorSpace];
+
+    // nil for a color that cannot be converted, which includes every space
+    // that is not gray, RGB or CMYK.
+    NSMutableArray *converted = [NSMutableArray array];
+    for (NSColor *color in colors) {
+        NSColor *result = [color colorUsingColorSpace: colorSpace];
+        if (result == nil) {
+            [self release];
+            return nil;
+        }
+        [converted addObject: result];
+    }
+
+    _colorSpace = [colorSpace retain];
+    _numberOfColors = [converted count];
+    _numberOfComponents = [colorSpace numberOfColorComponents] + 1;
     _components = NSZoneMalloc(NULL, sizeof(CGFloat *) * _numberOfColors);
     _locations = NSZoneMalloc(NULL, sizeof(CGFloat) * _numberOfColors);
 
     NSInteger i;
 
     for (i = 0; i < _numberOfColors; i++) {
-        NSColor *color = [colors objectAtIndex: i];
-
-        color = [color colorUsingColorSpaceName: NSDeviceRGBColorSpace];
         _components[i] =
                 NSZoneMalloc(NULL, sizeof(CGFloat) * _numberOfComponents);
-        [color getComponents: _components[i]];
+        [[converted objectAtIndex: i] getComponents: _components[i]];
 
         _locations[i] = locations[i];
     }
@@ -168,17 +180,23 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
     [super dealloc];
 }
 
+- (CGFunctionRef) _newShadingFunction {
+    CGFunctionCallbacks callbacks = {0, evaluate, NULL};
+
+    return CGFunctionCreate(self, 1, NULL, _numberOfComponents, NULL,
+                            &callbacks);
+}
+
 - (void) drawFromPoint: (NSPoint) startingPoint
                toPoint: (NSPoint) endingPoint
                options: (NSGradientDrawingOptions) options
 {
     CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
-    CGFunctionCallbacks callbacks = {0, evaluate, NULL};
-    CGFunctionRef function = CGFunctionCreate(
-            self, 1, NULL, _numberOfComponents, NULL, &callbacks);
-    CGColorSpaceRef colorSpace = [_colorSpace CGColorSpace];
-    CGShadingRef shading = CGShadingCreateAxial(colorSpace, startingPoint,
-                                                endingPoint, function, NO, NO);
+    CGFunctionRef function = [self _newShadingFunction];
+    CGShadingRef shading = CGShadingCreateAxial(
+            [_colorSpace CGColorSpace], startingPoint, endingPoint, function,
+            (options & NSGradientDrawsBeforeStartingLocation) != 0,
+            (options & NSGradientDrawsAfterEndingLocation) != 0);
 
     CGContextDrawShading(context, shading);
 
@@ -192,11 +210,22 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
                  radius: (CGFloat) endRadius
                 options: (NSGradientDrawingOptions) options
 {
-    NSUnimplementedMethod();
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    CGFunctionRef function = [self _newShadingFunction];
+    CGShadingRef shading = CGShadingCreateRadial(
+            [_colorSpace CGColorSpace], startCenter, startRadius, endCenter,
+            endRadius, function,
+            (options & NSGradientDrawsBeforeStartingLocation) != 0,
+            (options & NSGradientDrawsAfterEndingLocation) != 0);
+
+    CGContextDrawShading(context, shading);
+
+    CGFunctionRelease(function);
+    CGShadingRelease(shading);
 }
 
 - (void) drawInRect: (NSRect) rect angle: (CGFloat) angle {
-    if (_numberOfColors < 2 || 0 == rect.size.width)
+    if (_numberOfColors < 2 || NSIsEmptyRect(rect))
         return;
 
     CGPoint start; // start coordinate of gradient
@@ -206,6 +235,8 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
     CGPoint tanSize;
 
     angle = (CGFloat) fmod(angle, 360);
+    if (angle < 0)
+        angle += 360;
 
     if (angle < 90) {
         start = CGPointMake(rect.origin.x, rect.origin.y);
@@ -243,6 +274,9 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
 }
 
 - (void) drawInBezierPath: (NSBezierPath *) path angle: (CGFloat) angle {
+    if ([NSGraphicsContext currentContext] == nil || [path isEmpty])
+        return;
+
     NSRect rect = [path bounds];
     [NSGraphicsContext saveGraphicsState];
 
@@ -253,13 +287,39 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
 }
 
 - (void) drawInRect: (NSRect) rect relativeCenterPosition: (NSPoint) center {
-    NSUnimplementedMethod();
+    if (_numberOfColors < 2 || NSIsEmptyRect(rect))
+        return;
+
+    // Documented: a point at the middle of the rectangle grows into the
+    // smallest circle around the relative center that covers the rectangle.
+    NSPoint middle = NSMakePoint(NSMidX(rect), NSMidY(rect));
+    CGFloat dx = center.x * rect.size.width / 2;
+    CGFloat dy = center.y * rect.size.height / 2;
+    CGFloat radius = hypot(rect.size.width / 2 + fabs(dx),
+                           rect.size.height / 2 + fabs(dy));
+
+    CGContextRef context = [[NSGraphicsContext currentContext] graphicsPort];
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, rect);
+    // Partly covered edge pixels can have their centers past the end circle
+    [self drawFromCenter: middle
+                  radius: 0
+                toCenter: NSMakePoint(middle.x + dx, middle.y + dy)
+                  radius: radius
+                 options: NSGradientDrawsAfterEndingLocation];
+    CGContextRestoreGState(context);
 }
 
 - (void) drawInBezierPath: (NSBezierPath *) path
         relativeCenterPosition: (NSPoint) center
 {
-    NSUnimplementedMethod();
+    if ([NSGraphicsContext currentContext] == nil || [path isEmpty])
+        return;
+
+    [NSGraphicsContext saveGraphicsState];
+    [path addClip];
+    [self drawInRect: [path bounds] relativeCenterPosition: center];
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 - (NSColorSpace *) colorSpace {
@@ -274,26 +334,30 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
          location: (CGFloat *) location
           atIndex: (NSInteger) index
 {
+    if (index < 0 || index >= _numberOfColors)
+        [NSException raise: NSRangeException
+                    format: @"-[NSGradient getColor:location:atIndex:]: "
+                            @"no color stop %ld", (long) index];
+
     if (location)
         *location = _locations[index];
 
     if (color)
-        *color = [NSColor colorWithCalibratedRed: _components[index][0]
-                                           green: _components[index][1]
-                                            blue: _components[index][2]
-                                           alpha: _components[index][3]];
+        *color = [NSColor colorWithColorSpace: _colorSpace
+                                   components: _components[index]
+                                        count: _numberOfComponents];
 }
 
 - (NSColor *) interpolatedColorAtLocation: (CGFloat) location {
     CGFloat input[1] = {location};
-    CGFloat output[4];
+    // room for CMYK and alpha
+    CGFloat output[5];
 
     evaluate(self, input, output);
 
-    return [NSColor colorWithCalibratedRed: output[0]
-                                     green: output[1]
-                                      blue: output[2]
-                                     alpha: output[3]];
+    return [NSColor colorWithColorSpace: _colorSpace
+                             components: output
+                                  count: _numberOfComponents];
 }
 
 - (instancetype) copyWithZone: (NSZone *) zone {
