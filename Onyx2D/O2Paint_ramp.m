@@ -257,11 +257,12 @@ O2argb32f O2PaintColorRamp(O2Paint_ramp *self, O2Float gradient, O2Float rho,
                         // the first and the last stop, which doesn't look good)
     O2Float gmax = gradient + rho * 0.5f;
 
-    if (gmin < 0.0f && !self->_extendStart) {
+    // A pixel whose center is on the gradient is painted; rho only softens it.
+    if (gradient < 0.0f && !self->_extendStart) {
         *skip = 1;
         return c;
     }
-    if (gmax > 1.0f && !self->_extendEnd) {
+    if (gradient > 1.0f && !self->_extendEnd) {
         *skip = 1;
         return c;
     }
@@ -299,9 +300,9 @@ O2argb32f O2PaintColorRamp(O2Paint_ramp *self, O2Float gradient, O2Float rho,
                                      (RI_MIN(gmax, 0.0f) - gmin));
     }
     if (gmax > 1.0f) {
-        c = O2argb32fMultiplyByFloat(
+        c = O2argb32fAdd(c, O2argb32fMultiplyByFloat(
                 readStopColor(self->_colorStops, self->_numberOfColorStops - 1),
-                (gmax - RI_MAX(gmin, 1.0f)));
+                (gmax - RI_MAX(gmin, 1.0f))));
     }
 
     gmin = RI_CLAMP(gmin, 0.0f, 1.0f);
