@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import "private-include/AppKit/DarlingDisplay.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDisplay.h>
@@ -369,7 +370,8 @@ NS_EXTRA_DEALLOC(NSScroller)
 }
 
 + (CGFloat) scrollerWidth {
-    return [[NSDisplay currentDisplay] scrollerWidth];
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display scrollerWidth] : [DarlingDisplay systemScrollerWidth];
 }
 
 + (NSScrollerStyle) preferredScrollerStyle {
