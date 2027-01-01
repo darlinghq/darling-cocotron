@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
 
+#import <AppKit/AppKitErrors.h>
 #import <AppKit/NSATSTypesetter.h>
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAdaptiveImageGlyph.h>
@@ -85,6 +86,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMediaLibraryBrowserController.h>
 #import <AppKit/NSDrawer.h>
 #import <AppKit/NSEPSImageRep.h>
+#import <AppKit/NSErrors.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSFileWrapperExtensions.h>
 #import <AppKit/NSFont.h>
@@ -272,6 +274,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSUserInterfaceItemSearching.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSViewLayoutRegion.h>
 #import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowController.h>

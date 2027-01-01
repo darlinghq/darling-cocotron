@@ -19,6 +19,12 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/DarlingWindowPresenter.h>
+#if __BLOCKS__
+#import <dispatch/dispatch.h>
+#endif
+#import <Foundation/FoundationErrors.h>
+#import <Foundation/NSScriptCommand.h>
+#import <AppKit/NSDraggingItem.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSBezierPath.h>
@@ -36,6 +42,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSMainMenuView.h>
+#import "NSViewLayoutInternal.h"
 #import "private-include/AppKit/NSMenuBarController.h"
 #import <AppKit/NSGlobalMenu+Private.h>
 #import <AppKit/NSMenu.h>
@@ -635,6 +642,101 @@ static void runPendingSourcesDuringDrag(NSTimeInterval budget) {
 // What a window that has rounded corners of its own (a menu window) answers.
 @protocol NSWindowShapedCorners
 - (CGFloat) _shapedCornerRadius;
+@end
+
+@interface _NSWindowConstraintVisualization : NSView {
+    NSArray *_visualizedConstraints;
+    NSArray *_items;
+    uint64_t _layoutGeneration;
+}
+- (void) setVisualizedConstraints: (NSArray *) constraints;
+- (void) updateIfLayoutChanged;
+@end
+
+@implementation _NSWindowConstraintVisualization
+
+- (void) dealloc {
+    [_visualizedConstraints release];
+    [_items release];
+    [super dealloc];
+}
+
+- (NSView *) hitTest: (NSPoint) point {
+    return nil;
+}
+
+- (void) setVisualizedConstraints: (NSArray *) constraints {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSLayoutConstraint *constraint in constraints) {
+        if ([constraint firstItem])
+            [items addObject: [constraint firstItem]];
+        if ([constraint secondItem])
+            [items addObject: [constraint secondItem]];
+    }
+    [_items release];
+    _items = [items copy];
+    NSArray *copy = [constraints copy];
+    [_visualizedConstraints release];
+    _visualizedConstraints = copy;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) updateIfLayoutChanged {
+    uint64_t generation = DarlingLayoutGeneration();
+    if (generation != _layoutGeneration) {
+        _layoutGeneration = generation;
+        [self setNeedsDisplay: YES];
+    }
+}
+
+- (BOOL) getVisualizationRect: (NSRect *) rect forItem: (id) item {
+    NSView *view;
+    if ([item isKindOfClass: [NSLayoutGuide class]]) {
+        view = [item owningView];
+        *rect = [item frame];
+    } else if ([item isKindOfClass: [NSView class]]) {
+        view = item;
+        *rect = [view bounds];
+    } else {
+        return NO;
+    }
+    if (!view || [view window] != [self window])
+        return NO;
+    *rect = [view convertRect: *rect toView: self];
+    return YES;
+}
+
+static NSPoint visualizationPoint(NSRect rect, NSLayoutAttribute attribute) {
+    NSPoint point = NSMakePoint(NSMidX(rect), NSMidY(rect));
+    switch (attribute) {
+    case NSLayoutAttributeLeft:
+    case NSLayoutAttributeLeading: point.x = NSMinX(rect); break;
+    case NSLayoutAttributeRight:
+    case NSLayoutAttributeTrailing: point.x = NSMaxX(rect); break;
+    case NSLayoutAttributeBottom:
+    case NSLayoutAttributeLastBaseline: point.y = NSMinY(rect); break;
+    case NSLayoutAttributeTop:
+    case NSLayoutAttributeFirstBaseline: point.y = NSMaxY(rect); break;
+    default: break;
+    }
+    return point;
+}
+
+- (void) drawRect: (NSRect) dirtyRect {
+    [[NSColor systemOrangeColor] setStroke];
+    for (NSLayoutConstraint *constraint in _visualizedConstraints) {
+        NSRect first, second;
+        if (![self getVisualizationRect: &first forItem: [constraint firstItem]])
+            continue;
+        [NSBezierPath strokeRect: first];
+        if ([self getVisualizationRect: &second forItem: [constraint secondItem]]) {
+            [NSBezierPath strokeRect: second];
+            [NSBezierPath strokeLineFromPoint: visualizationPoint(first, [constraint firstAttribute])
+                                     toPoint: visualizationPoint(second, [constraint secondAttribute])];
+        }
+    }
+}
+
 @end
 
 @implementation NSWindow
@@ -1471,6 +1573,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_undoManager release];
     [NS_EXTRA(NSWindow, self)->_identifier release];
     [NS_EXTRA(NSWindow, self)->_colorSpace release];
+    [NS_EXTRA(NSWindow, self)->_constraintVisualization release];
     [NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers release];
     [NS_EXTRA(NSWindow, self)->_inspectorBar release];
     // A weak slot has to be unregistered before the memory holding it goes.
@@ -2435,10 +2538,11 @@ static void observeThreads(void) {
     if (_contentView != nil)
         [view setFrame: [_contentView frame]];
 
-    [_contentView removeFromSuperview];
-    [_contentView release];
-
+    NSView *previous = _contentView;
+    [previous removeFromSuperview];
     _contentView = view;
+    [previous _updateLayoutMarginsGuide];
+    [previous release];
 
     // The window places its content view by frame, whatever the view asked for before (macOS 10.14.4 and 26.7.3 report
     // YES after -setContentView:); a view that is to be constraint based again is switched back by the program.
@@ -2446,6 +2550,7 @@ static void observeThreads(void) {
     [_contentView setTranslatesAutoresizingMaskIntoConstraints: YES];
 
     [_backgroundView addSubview: _contentView];
+    [_contentView _updateLayoutMarginsGuide];
     // A split view that arrives after the toolbar may not report a resize.
     [(NSView *) [_toolbar _view] _layoutForTrackingSeparators];
     [self _contentLayoutRectMayHaveChanged];
@@ -3064,6 +3169,82 @@ static void observeThreads(void) {
     NSParameterAssert(type <= NSWindowSharingReadWrite);
     NS_EXTRA(NSWindow, self)->_sharingType = type;
     [[_platformWindow cgsWindow] setSharingType: (CGWindowSharingType) type];
+}
+
+// There is no window sharing here: a request ends as if the user had turned it down, and no window has a session to hand
+// on. Both are what macOS 26.7.3 and 27.3 answer where no conferencing program shares windows (observed).
+// Test: tests/appkit-layout-controls-api.m
+- (BOOL) hasActiveWindowSharingSession {
+    return NO;
+}
+
+#if __BLOCKS__
+static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *)) {
+    if (completionHandler == nil)
+        return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        completionHandler([NSError errorWithDomain: NSCocoaErrorDomain code: NSUserCancelledError userInfo: nil]);
+    });
+}
+
+- (void) requestSharingOfWindow: (NSWindow *) window completionHandler: (void (^)(NSError *)) completionHandler {
+    finishUnavailableWindowSharing(completionHandler);
+}
+
+- (void) requestSharingOfWindowUsingPreview: (NSImage *) preview title: (NSString *) title
+                          completionHandler: (void (^)(NSError *)) completionHandler {
+    finishUnavailableWindowSharing(completionHandler);
+}
+
+- (void) transferWindowSharingToWindow: (NSWindow *) window completionHandler: (void (^)(NSError *)) completionHandler {
+    if (completionHandler != nil)
+        completionHandler([NSError errorWithDomain: NSCocoaErrorDomain code: NSWindowSharingRequestNoEligibleSession userInfo: nil]);
+}
+#endif
+
+- (BOOL) isFloatingPanel {
+    return NO;
+}
+
+- (BOOL) isModalPanel {
+    return [NSApp modalWindow] == self;
+}
+
+// QUIRK: a window that cannot be minimized is not zoomable either. Not documented. Evidence: black-box observation on macOS
+// 10.14.4, 26.7.3 and 27.3 (tier 2), all combinations of the style mask. Test: tests/appkit-layout-controls-api.m
+- (BOOL) isZoomable {
+    NSUInteger needed = NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable;
+    return ([self styleMask] & needed) == needed && [[self standardWindowButton: NSWindowZoomButton] isEnabled];
+}
+
+- (void) setIsZoomed: (BOOL) zoomed {
+    if ([self isZoomable] && [self isZoomed] != zoomed)
+        [self zoom: nil];
+}
+
+// The index counts from one, as the "index" property of a window in AppleScript does.
+- (NSInteger) orderedIndex {
+    NSUInteger index = [[NSApp orderedWindows] indexOfObjectIdenticalTo: self];
+    return index == NSNotFound ? NSNotFound : (NSInteger) index + 1;
+}
+
+- (void) setOrderedIndex: (NSInteger) index {
+    NSMutableArray *others = [NSMutableArray array];
+    for (NSWindow *window in [NSApp orderedWindows])
+        if (window != self && [window isVisible])
+            [others addObject: window];
+    NSInteger count = [others count], windowsInFront = MIN(MAX(index - 1, 0), count);
+    if (count == 0)
+        [self orderFront: nil];
+    else if (windowsInFront == 0)
+        [self orderWindow: NSWindowAbove relativeTo: [[others objectAtIndex: 0] windowNumber]];
+    else
+        [self orderWindow: NSWindowBelow relativeTo: [[others objectAtIndex: windowsInFront - 1] windowNumber]];
+}
+
+- (NSDraggingSession *) beginDraggingSessionWithItems: (NSArray *) items event: (NSEvent *) event
+                                               source: (id<NSDraggingSource>) source {
+    return [_backgroundView beginDraggingSessionWithItems: items event: event source: source];
 }
 
 - (BOOL) isDocumentEdited {
@@ -4025,7 +4206,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (NSText *) fieldEditor: (BOOL) create forObject: (id) object {
     NSTextView *newFieldEditor = nil;
     id<NSWindowDelegate> delegate = [self delegate];
-    if ([delegate respondsToSelector: @selector(windowWillReturnFieldEditor:
+    // A cell that has an editor of its own comes before the delegate (documented).
+    if ([object isKindOfClass: [NSControl class]] && [[object cell] respondsToSelector: @selector(fieldEditorForView:)])
+        newFieldEditor = [[(NSControl *) object cell] fieldEditorForView: object];
+    if (newFieldEditor == nil && [delegate respondsToSelector: @selector(windowWillReturnFieldEditor:
                                                                     toObject:)])
         newFieldEditor = [delegate windowWillReturnFieldEditor: self
                                                        toObject: object];
@@ -4421,6 +4605,24 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     }
 }
 
+- (void) visualizeConstraints: (NSArray *) constraints {
+    _NSWindowConstraintVisualization *overlay = (_NSWindowConstraintVisualization *)
+            NS_EXTRA(NSWindow, self)->_constraintVisualization;
+    if ([constraints count] == 0) {
+        [overlay removeFromSuperview];
+        [overlay release];
+        NS_EXTRA(NSWindow, self)->_constraintVisualization = nil;
+        return;
+    }
+    if (overlay == nil) {
+        overlay = [[_NSWindowConstraintVisualization alloc] initWithFrame: [_backgroundView bounds]];
+        NS_EXTRA(NSWindow, self)->_constraintVisualization = overlay;
+        [overlay setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [_backgroundView addSubview: overlay positioned: NSWindowAbove relativeTo: nil];
+    }
+    [overlay setVisualizedConstraints: constraints];
+}
+
 // Lays out the entire window view tree (including titlebar/toolbar views under _backgroundView,
 // as observed on macOS 26.1 in Mac probe X39). Constraint updates run via _fitContentSizeToConstraints
 // (or directly when _contentView is nil or the window is miniaturized) and layoutSubtreeIfNeeded only
@@ -4434,6 +4636,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         [self updateConstraintsIfNeeded];
     }
     [root layoutSubtreeIfNeeded];
+    [(_NSWindowConstraintVisualization *)NS_EXTRA(NSWindow, self)->_constraintVisualization updateIfLayoutChanged];
     // Views may have come under the title bar or left it.
     [self _updateAutomaticScrollViewInsets];
 }
@@ -5727,6 +5930,34 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self _askToCloseByUser];
 }
 
+- (id) handleCloseScriptCommand: (NSScriptCommand *) command {
+    id document = [[self windowController] document];
+    if ([document respondsToSelector: _cmd])
+        return [document performSelector: _cmd withObject: command];
+    if (document == nil && [self _allowsCloseByUser])
+        [self close];
+    else
+        [command setScriptErrorNumber: errAEEventNotHandled];
+    return nil;
+}
+
+- (id) handlePrintScriptCommand: (NSScriptCommand *) command {
+    id document = [[self windowController] document];
+    if ([document respondsToSelector: _cmd])
+        return [document performSelector: _cmd withObject: command];
+    // There is no scriptable print target for a window without a document.
+    [command setScriptErrorNumber: errAEEventNotHandled];
+    return nil;
+}
+
+- (id) handleSaveScriptCommand: (NSScriptCommand *) command {
+    id document = [[self windowController] document];
+    if ([document respondsToSelector: _cmd])
+        return [document performSelector: _cmd withObject: command];
+    [command setScriptErrorNumber: errAEEventNotHandled];
+    return nil;
+}
+
 // QUIRK: -_close: is the action of a window's own close button, also sent by applications that draw their own close
 // widget. It asks the delegate and closes like -performClose:, but does not go through -performClose: and needs no
 // closable style. Evidence: black-box observation on macOS 26.7.3 (tier 2): the close button's action, and sending the
@@ -6541,6 +6772,13 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
         origin.y++;
     }
 
+    id<NSWindowDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(window:willPositionSheet:usingRect:)]) {
+        NSRect attachment = NSMakeRect(0, origin.y - NSMinY(frame) + NSHeight(sheetFrame), NSWidth(frame), 0);
+        attachment = [delegate window: self willPositionSheet: sheet usingRect: attachment];
+        origin.x = NSMinX(frame) + floor(NSMidX(attachment) - NSWidth(sheetFrame) / 2);
+        origin.y = NSMinY(frame) + NSMaxY(attachment) - NSHeight(sheetFrame);
+    }
     [sheet setFrameOrigin: origin];
 }
 
