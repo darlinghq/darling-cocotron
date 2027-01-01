@@ -75,6 +75,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         BOOL _savedForClosing;
         NSError *_oldWriterError; // from the default old writing methods
         NSDate *_recordedFileDate; // the file's date at the last load or save, or failed write of ours
+        BOOL _wroteAside; // the last save wrote beside the file, not into it
         NSDate *_agreedFileDate; // the date of the version the user agreed to overwrite
     NS_EXTRA_IVARS_END(NSDocument)
 }

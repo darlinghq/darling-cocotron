@@ -830,6 +830,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 - (BOOL) _isWriteOfUnchangedFile: (NSString *) path info: (struct stat *) info {
     NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
 
+    NS_EXTRA(NSDocument, self)->_wroteAside = NO;
     return isSameFile(path, own) && ![self _isFileChangedByAnotherProcess] &&
            stat([own fileSystemRepresentation], info) == 0;
 }
@@ -842,7 +843,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     struct stat after;
     NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
 
-    if (stat([own fileSystemRepresentation], &after) != 0 ||
+    // A save that wrote beside the file left it alone: the date is not ours.
+    if (NS_EXTRA(NSDocument, self)->_wroteAside ||
+        stat([own fileSystemRepresentation], &after) != 0 ||
         after.st_dev != before->st_dev || after.st_ino != before->st_ino)
         return;
     [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
@@ -1097,6 +1100,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                 originalContentsURL: url
                               error: error];
 
+    NS_EXTRA(NSDocument, self)->_wroteAside = YES;
     NSFileManager *fileManager = [NSFileManager defaultManager];
     NSString *target = resolvedPath([url path]);
     NSString *original = resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path]);
