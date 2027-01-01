@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSEntityDescription-Private.h"
+#import "NSOrderedRelationship.h"
 #import <CoreData/NSAttributeDescription.h>
 #import <CoreData/NSFetchIndexDescription.h>
 #import <CoreData/NSFetchedPropertyDescription.h>
@@ -123,9 +124,45 @@ static void setValue(id self, SEL selector, id newValue) {
     [self _setValue: newValue forProperty: property];
 }
 
+// The view an ordered relationship's accessors change it through, or nil for an unordered one.
+static NSManagedObjectOrderedSet *orderedValue(id self, NSPropertyDescription *property) {
+    if (![(NSRelationshipDescription *) property isOrdered])
+        return nil;
+    return (NSManagedObjectOrderedSet *)[self mutableOrderedSetValueForKey: [property name]];
+}
+
+static void insertAtIndex(id self, SEL selector, id value, NSUInteger index) {
+    [orderedValue(self, [[self entity] _propertyForSelector: selector]) insertObject: value atIndex: index];
+}
+
+static void removeFromAtIndex(id self, SEL selector, NSUInteger index) {
+    [orderedValue(self, [[self entity] _propertyForSelector: selector]) removeObjectAtIndex: index];
+}
+
+static void replaceAtIndex(id self, SEL selector, NSUInteger index, id value) {
+    [orderedValue(self, [[self entity] _propertyForSelector: selector]) replaceObjectAtIndex: index withObject: value];
+}
+
+static void insertAtIndexes(id self, SEL selector, NSArray *values, NSIndexSet *indexes) {
+    [orderedValue(self, [[self entity] _propertyForSelector: selector]) darling_insertObjects: values atIndexes: indexes];
+}
+
+static void removeAtIndexes(id self, SEL selector, NSIndexSet *indexes) {
+    [orderedValue(self, [[self entity] _propertyForSelector: selector]) darling_removeObjectsAtIndexes: indexes];
+}
+
+static void replaceAtIndexes(id self, SEL selector, NSIndexSet *indexes, NSArray *values) {
+    [orderedValue(self, [[self entity] _propertyForSelector: selector]) darling_replaceObjectsAtIndexes: indexes
+                                                                                           withObjects: values];
+}
+
 static void addObject(id self, SEL selector, id value) {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: selector];
+    if (orderedValue(self, property)) {
+        [orderedValue(self, property) darling_addObjects: [NSArray arrayWithObject: value]];
+        return;
+    }
     NSMutableSet *set = [self mutableSetValueForKey: [property name]];
 
     [set addObject: value];
@@ -134,6 +171,10 @@ static void addObject(id self, SEL selector, id value) {
 static void removeObject(id self, SEL selector, id value) {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: selector];
+    if (orderedValue(self, property)) {
+        [orderedValue(self, property) darling_removeObjects: [NSArray arrayWithObject: value]];
+        return;
+    }
     NSMutableSet *set = [self mutableSetValueForKey: [property name]];
     [set removeObject: value];
 }
@@ -141,6 +182,10 @@ static void removeObject(id self, SEL selector, id value) {
 static void addObjectSet(id self, SEL selector, NSSet *values) {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: selector];
+    if (orderedValue(self, property)) {
+        [orderedValue(self, property) darling_addObjects: values];
+        return;
+    }
     NSMutableSet *set = [self mutableSetValueForKey: [property name]];
     [set unionSet: values];
 }
@@ -148,6 +193,10 @@ static void addObjectSet(id self, SEL selector, NSSet *values) {
 static void removeObjectSet(id self, SEL selector, NSSet *values) {
     NSPropertyDescription *property =
             [[self entity] _propertyForSelector: selector];
+    if (orderedValue(self, property)) {
+        [orderedValue(self, property) darling_removeObjects: values];
+        return;
+    }
     NSMutableSet *set = [self mutableSetValueForKey: [property name]];
     [set minusSet: values];
 }
@@ -216,6 +265,8 @@ static BOOL isGeneratedManagedAccessor(IMP implementation) {
     const IMP generated[] = {
         (IMP)getValue, (IMP)setValue, (IMP)addObject, (IMP)removeObject,
         (IMP)addObjectSet, (IMP)removeObjectSet, (IMP)getPrimitive, (IMP)setPrimitive,
+        (IMP)insertAtIndex, (IMP)removeFromAtIndex, (IMP)replaceAtIndex,
+        (IMP)insertAtIndexes, (IMP)removeAtIndexes, (IMP)replaceAtIndexes,
         (IMP)getChar, (IMP)setChar, (IMP)getBool, (IMP)setBool,
         (IMP)getShort, (IMP)setShort, (IMP)getInt, (IMP)setInt,
         (IMP)getLong, (IMP)setLong, (IMP)getLongLong, (IMP)setLongLong,
@@ -341,18 +392,14 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
                           [self name], name, NSStringFromClass(managedClass), typeEncoding, missing);
             }
             SEL selector;
-            // The primitive accessors are generated for objects, as their declaration says if there is one: a scalar
-            // property may have an object primitive.
-            NSString *primitiveGetter = [@"primitive" stringByAppendingString:upper];
-            objc_property_t primitive = class_getProperty(managedClass, [primitiveGetter UTF8String]);
-            if (primitive ? strncmp(property_getAttributes(primitive), "T@", 2) == 0 : type == '@') {
-                SEL primitiveSelector = NSSelectorFromString(primitiveGetter);
-                SEL primitiveSetter = NSSelectorFromString([NSString stringWithFormat:@"setPrimitive%@:", upper]);
-                if (!class_getInstanceMethod(managedClass, primitiveSelector))
-                    class_addMethod(managedClass, primitiveSelector, (IMP)getPrimitive, "@@:");
-                if (!class_getInstanceMethod(managedClass, primitiveSetter))
-                    class_addMethod(managedClass, primitiveSetter, (IMP)setPrimitive, "v@:@");
-            }
+            // The primitive accessors are for objects, also of a scalar property and whatever type the class
+            // declares for them.
+            SEL primitiveSelector = NSSelectorFromString([@"primitive" stringByAppendingString:upper]);
+            SEL primitiveSetter = NSSelectorFromString([NSString stringWithFormat:@"setPrimitive%@:", upper]);
+            if (!class_getInstanceMethod(managedClass, primitiveSelector))
+                class_addMethod(managedClass, primitiveSelector, (IMP)getPrimitive, "@@:");
+            if (!class_getInstanceMethod(managedClass, primitiveSetter))
+                class_addMethod(managedClass, primitiveSetter, (IMP)setPrimitive, "v@:@");
             appendMethodToList(managedClass, getter, get, [getTypes UTF8String], &selector);
             [self _mapSelector:selector toProperty:property];
             // As on macOS, also for a property the class declares readonly or with another setter name, and never for a
@@ -371,6 +418,25 @@ static BOOL isClassWritten(Class managedClass, NSString *selectorName) {
                 for (NSUInteger index = 0; index < [selectors count]; index++) {
                     appendMethodToList(managedClass, [selectors objectAtIndex:index], implementations[index], "v@:@", &selector);
                     [self _mapSelector:selector toProperty:property];
+                }
+                if ([(NSRelationshipDescription *)property isOrdered]) {
+                    NSString *number = [NSString stringWithUTF8String:@encode(NSUInteger)];
+                    NSArray *indexed = [NSArray arrayWithObjects:
+                        [NSString stringWithFormat:@"insertObject:in%@AtIndex:", upper],
+                        [NSString stringWithFormat:@"removeObjectFrom%@AtIndex:", upper],
+                        [NSString stringWithFormat:@"replaceObjectIn%@AtIndex:withObject:", upper],
+                        [NSString stringWithFormat:@"insert%@:atIndexes:", upper],
+                        [NSString stringWithFormat:@"remove%@AtIndexes:", upper],
+                        [NSString stringWithFormat:@"replace%@AtIndexes:with%@:", upper, upper], nil];
+                    NSString *types[] = {[@"v@:@" stringByAppendingString:number], [@"v@:" stringByAppendingString:number],
+                        [NSString stringWithFormat:@"v@:%@@", number], @"v@:@@", @"v@:@", @"v@:@@"};
+                    IMP changes[] = {(IMP)insertAtIndex, (IMP)removeFromAtIndex, (IMP)replaceAtIndex,
+                        (IMP)insertAtIndexes, (IMP)removeAtIndexes, (IMP)replaceAtIndexes};
+                    for (NSUInteger index = 0; index < [indexed count]; index++) {
+                        appendMethodToList(managedClass, [indexed objectAtIndex:index], changes[index],
+                                           [types[index] UTF8String], &selector);
+                        [self _mapSelector:selector toProperty:property];
+                    }
                 }
             }
         }

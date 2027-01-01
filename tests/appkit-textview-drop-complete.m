@@ -37,7 +37,13 @@ static BOOL answer;
 @end
 
 // Only what a text view asks for.
-@interface Drag : NSObject
+@interface Drag : NSObject {
+    NSPasteboard *draggingPasteboard;
+    NSWindow *draggingDestinationWindow;
+    NSPoint draggingLocation;
+    BOOL animatesToDestination;
+    NSInteger draggingFormation, numberOfValidItemsForDrop;
+}
 @property (retain) NSPasteboard *draggingPasteboard;
 @property (assign) NSWindow *draggingDestinationWindow;
 @property NSPoint draggingLocation;

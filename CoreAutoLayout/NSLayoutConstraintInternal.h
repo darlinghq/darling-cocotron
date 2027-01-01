@@ -66,6 +66,9 @@
 // equally good layouts without moving one of weight 1. Not archived.
 - (double) _tierWeight;
 - (void) _setTierWeight: (double) weight;
+// Another number after each change of the constant, the priority, the weight and whether the constraint is active, and never
+// one that another constraint had. The items, attributes, relation and multiplier of a constraint do not change.
+- (uint64_t) _layoutRevision;
 @end
 
 @interface NSLayoutAnchor (NSLayoutAnchorInternal)
@@ -81,3 +84,6 @@
 // The constraints the owner lists; one it owns but does not list is held privately (NSView -_layoutEngineConstraints).
 - (NSArray *) constraints;
 @end
+// The largest constant a constraint takes, and the largest size the root of a layout has in it.
+#define DarlingLayoutConstantLimit 1e10
+

@@ -159,9 +159,10 @@ static void sharedWorkspaceInit(void) {
     return colors;
 }
 
-// The front application and the menu bar owning application, as last seen by this process, and
+// The front application and the menu bar owning application, as last reported by this process, and
 // whether a refresh is under way (key-value observing reads the old value through the getter,
-// which must not start another one). All are guarded by @synchronized([NSWorkspace class]).
+// which must not start another one). Only the main thread uses them once the workspace is made, and
+// only it reports changes: observers may wait for it, so it must not wait for a thread that reports.
 static NSRunningApplication *frontApplication;
 static NSRunningApplication *menuBarOwner;
 static BOOL refreshingFrontApplication;
@@ -193,27 +194,27 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
 // deactivation of the old and the activation of the new application. Without notify, only the
 // stored values are brought up to date.
 - (void) _refreshFrontApplicationPosting: (BOOL) post {
-    @synchronized([NSWorkspace class]) {
-        if (refreshingFrontApplication)
-            return;
-        NSRunningApplication *now = QueryFrontApplication();
-        NSRunningApplication *old = frontApplication;
-        NSRunningApplication *ownerNow = QueryMenuBarOwner();
-        NSRunningApplication *ownerOld = menuBarOwner;
-        BOOL frontChanged = !SameApplication(now, old);
-        BOOL ownerChanged = !SameApplication(ownerNow, ownerOld);
-        if (!frontChanged && !ownerChanged)
-            return;
+    if (refreshingFrontApplication)
+        return;
+    NSRunningApplication *now = QueryFrontApplication();
+    NSRunningApplication *old = frontApplication;
+    NSRunningApplication *ownerNow = QueryMenuBarOwner();
+    NSRunningApplication *ownerOld = menuBarOwner;
+    BOOL frontChanged = !SameApplication(now, old);
+    BOOL ownerChanged = !SameApplication(ownerNow, ownerOld);
+    if (!frontChanged && !ownerChanged)
+        return;
 
-        if (!post) {
-            frontApplication = [now retain];
-            menuBarOwner = [ownerNow retain];
-            [old release];
-            [ownerOld release];
-            return;
-        }
+    if (!post) {
+        frontApplication = [now retain];
+        menuBarOwner = [ownerNow retain];
+        [old release];
+        [ownerOld release];
+        return;
+    }
 
-        refreshingFrontApplication = YES;
+    refreshingFrontApplication = YES;
+    @try {
         if (frontChanged)
             [self willChangeValueForKey: @"frontmostApplication"];
         if (ownerChanged)
@@ -224,28 +225,60 @@ static BOOL SameApplication(NSRunningApplication *a, NSRunningApplication *b) {
             [self didChangeValueForKey: @"menuBarOwningApplication"];
         if (frontChanged)
             [self didChangeValueForKey: @"frontmostApplication"];
-        refreshingFrontApplication = NO;
-
-        // The activation comes before the deactivation of the old front application, as on macOS.
-        if (frontChanged && now != nil)
-            [_notificationCenter postNotificationName: NSWorkspaceDidActivateApplicationNotification
-                                               object: self
-                                             userInfo: [NSDictionary dictionaryWithObject: now forKey: NSWorkspaceApplicationKey]];
-        if (frontChanged && old != nil)
-            [_notificationCenter postNotificationName: NSWorkspaceDidDeactivateApplicationNotification
-                                               object: self
-                                             userInfo: [NSDictionary dictionaryWithObject: old forKey: NSWorkspaceApplicationKey]];
-        [old release];
-        [ownerOld release];
+    } @finally {
+        refreshingFrontApplication = NO; // also when an observer raises: later changes are still reported
     }
+
+    // The activation comes before the deactivation of the old front application, as on macOS.
+    if (frontChanged && now != nil)
+        [_notificationCenter postNotificationName: NSWorkspaceDidActivateApplicationNotification
+                                           object: self
+                                         userInfo: [NSDictionary dictionaryWithObject: now forKey: NSWorkspaceApplicationKey]];
+    if (frontChanged && old != nil)
+        [_notificationCenter postNotificationName: NSWorkspaceDidDeactivateApplicationNotification
+                                           object: self
+                                         userInfo: [NSDictionary dictionaryWithObject: old forKey: NSWorkspaceApplicationKey]];
+    [old release];
+    [ownerOld release];
 }
 
 #if __BLOCKS__
+// Exceptions of observers, until the run loop raises them again. Only the main thread uses these.
+static NSMutableArray *exceptions;
+static CFRunLoopSourceRef exceptionSource;
+
+static void raiseAgain(void *info) {
+    id exception = [[[exceptions objectAtIndex: 0] retain] autorelease];
+
+    [exceptions removeObjectAtIndex: 0];
+    if ([exceptions count] != 0)
+        CFRunLoopSourceSignal(exceptionSource);
+    @throw exception;
+}
+
+// For an exception in a block of the main queue: libdispatch ends the process for one that leaves the block. The caller
+// of the run loop gets it instead (NSApplication reports it and goes on).
+static void raiseFromRunLoop(id exception) {
+    if (exceptionSource == NULL) {
+        CFRunLoopSourceContext context = {.version = 0, .perform = raiseAgain};
+        exceptions = [NSMutableArray new];
+        exceptionSource = CFRunLoopSourceCreate(NULL, 0, &context);
+        CFRunLoopAddSource(CFRunLoopGetMain(), exceptionSource, kCFRunLoopCommonModes);
+    }
+    [exceptions addObject: exception];
+    CFRunLoopSourceSignal(exceptionSource);
+    CFRunLoopWakeUp(CFRunLoopGetMain());
+}
+
 static void watchFrontProcess(void) {
     int token;
     notify_register_dispatch(kCGSFrontProcessNotificationName, &token, dispatch_get_main_queue(),
         ^(int unused) {
-            [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+            @try {
+                [[NSWorkspace sharedWorkspace] _refreshFrontApplicationPosting: YES];
+            } @catch (id exception) {
+                raiseFromRunLoop(exception);
+            }
         });
 }
 #else
@@ -269,20 +302,20 @@ static pthread_once_t frontProcessWatchOnce = PTHREAD_ONCE_INIT;
 }
 
 - (NSRunningApplication *) frontmostApplication {
+    if (![NSThread isMainThread])
+        return QueryFrontApplication();
     [self _refreshFrontApplicationPosting: YES];
-    @synchronized([NSWorkspace class]) {
-        return [[frontApplication retain] autorelease];
-    }
+    return [[frontApplication retain] autorelease];
 }
 
 // The menu bar belongs to the last regular application that became active, which an application
 // that is not regular (an agent) taking the focus does not change, as long as a Darling
 // application has the focus (see _CGSGetMenuBarOwnerProcess).
 - (NSRunningApplication *) menuBarOwningApplication {
+    if (![NSThread isMainThread])
+        return QueryMenuBarOwner();
     [self _refreshFrontApplicationPosting: YES];
-    @synchronized([NSWorkspace class]) {
-        return [[menuBarOwner retain] autorelease];
-    }
+    return [[menuBarOwner retain] autorelease];
 }
 
 // The array -runningApplications returns: replaced, not changed, and only on the main thread once it was made.
@@ -371,20 +404,23 @@ static void applicationsExited(CFSocketRef socket, CFSocketCallBackType type, CF
 
     // Another thread may still be making the array: an exit taken from the queue before that would be lost
     pthread_once(&runningApplicationsOnce, startRunningApplications);
-    while (kevent(exitQueue, NULL, 0, &event, 1, &now) > 0) {
-        for (NSUInteger i = 0; i < [runningApplications count]; i++) {
-            NSRunningApplication *application = [[[runningApplications objectAtIndex: i] retain] autorelease];
-            if ([application processIdentifier] != (pid_t) event.ident)
-                continue;
+    @try {
+        while (kevent(exitQueue, NULL, 0, &event, 1, &now) > 0) {
+            for (NSUInteger i = 0; i < [runningApplications count]; i++) {
+                NSRunningApplication *application = [[[runningApplications objectAtIndex: i] retain] autorelease];
+                if ([application processIdentifier] != (pid_t) event.ident)
+                    continue;
 
-            NSMutableArray *left = [NSMutableArray arrayWithArray: runningApplications];
-            [left removeObjectAtIndex: i];
-            changeRunningApplications(NSKeyValueChangeRemoval, [NSIndexSet indexSetWithIndex: i], left);
-            postIfRegular(NSWorkspaceDidTerminateApplicationNotification, application);
-            break;
+                NSMutableArray *left = [NSMutableArray arrayWithArray: runningApplications];
+                [left removeObjectAtIndex: i];
+                changeRunningApplications(NSKeyValueChangeRemoval, [NSIndexSet indexSetWithIndex: i], left);
+                postIfRegular(NSWorkspaceDidTerminateApplicationNotification, application);
+                break;
+            }
         }
+    } @finally {
+        CFSocketEnableCallBacks(socket, kCFSocketReadCallBack); // also when an observer raises
     }
-    CFSocketEnableCallBacks(socket, kCFSocketReadCallBack);
     [pool drain];
 }
 
@@ -404,7 +440,11 @@ static void startRunningApplications(void) {
     int token;
     notify_register_dispatch(kCGSProcessConnectionsNotificationName, &token, dispatch_get_main_queue(),
         ^(int unused) {
-            applicationsConnected(NULL);
+            @try {
+                applicationsConnected(NULL);
+            } @catch (id exception) {
+                raiseFromRunLoop(exception);
+            }
         });
 #else
     _NSObserveNotifyNameOnMainRunLoop(kCGSProcessConnectionsNotificationName, applicationsConnected, NULL, NULL);

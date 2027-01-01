@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSObject.h>
 #import <Foundation/NSString.h>
 
-@class NSManagedObjectModel, NSPersistentStore, NSManagedObjectID;
+@class NSManagedObjectModel, NSPersistentStore, NSManagedObjectID, NSManagedObjectContext, NSPersistentStoreRequest;
 
 COREDATA_EXPORT NSString *const NSStoreTypeKey;
 COREDATA_EXPORT NSString *const NSStoreUUIDKey;
@@ -66,6 +66,9 @@ COREDATA_EXPORT NSString *const NSStoreModelVersionIdentifiersKey;
 - initWithManagedObjectModel: (NSManagedObjectModel *) model;
 
 - (NSManagedObjectModel *) managedObjectModel;
+- (id) executeRequest: (NSPersistentStoreRequest *) request
+          withContext: (NSManagedObjectContext *) context
+                error: (NSError **) error;
 
 - (NSPersistentStore *) addPersistentStoreWithType: (NSString *) storeType
                                      configuration: (NSString *) configuration

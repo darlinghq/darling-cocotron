@@ -36,13 +36,17 @@
     CGSConnectionWayland *_connection;
     struct wl_proxy *_proxy;
     NSMutableArray *_heads;
+    struct wl_event_queue *_queue;
     uint32_t _serial;
     BOOL _stopped;
 }
 
 // manager is the bound zwlr_output_manager_v1. The connection routes its events
-// (the output management kinds) to -handleEvent:.
-- (instancetype) initWithConnection: (CGSConnectionWayland *) connection manager: (struct wl_proxy *) manager;
+// (the output management kinds) to -handleEvent:. They come on the queue (see -newQueueOfThread), and only the thread that
+// dispatches it uses the manager.
+- (instancetype) initWithConnection: (CGSConnectionWayland *) connection
+                            manager: (struct wl_proxy *) manager
+                              queue: (struct wl_event_queue *) queue;
 
 // The modes of the head that drives the wl_output at x, y with the given
 // current size, as dictionaries with Width and Height in device pixels and

@@ -530,7 +530,9 @@ static void O2SurfaceWrite_argb32f_to_16(O2Surface *self, int x, int y, O2argb32
             putComponent16(scanline, c.r, little);
             putComponent16(scanline + 2, c.g, little);
             putComponent16(scanline + 4, c.b, little);
-            putComponent16(scanline + 6, c.a, little);
+            putComponent16(scanline + 6,
+                           (self->_bitmapInfo & kO2BitmapAlphaInfoMask) == kO2ImageAlphaNoneSkipLast ? 1 : c.a,
+                           little);
             scanline += 8;
         }
     }
@@ -1393,3 +1395,114 @@ cleanup:
 }
 
 @end
+
+// The weight a pixel gives to the ring over another one, by the distance of their centres.
+static inline O2Float focusRingWeight(O2Float radius, int dx, int dy) {
+    O2Float weight = 0.97f + 1.03f * (radius - sqrtf((float) (dx * dx + dy * dy)));
+
+    return weight < 0 ? 0 : weight > 1 ? 1 : weight;
+}
+
+// Draws the focus ring of the alpha of src into self, an empty surface of the same size: radius pixels wide around what
+// src covers and one pixel into it, proportional to its opacity.
+//
+// QUIRK: the shape of the ring. Not documented. Evidence: black-box observation of HIThemeBeginFocus on macOS 10.14.4
+// and 26.7.3 (tier 2, the same pixels on both) with rectangles, opaque and at half opacity, one and several in a group:
+// the two pixels outside an edge have 97% and 100% of the ring's opacity and the first one inside 100%, the pixels
+// around a corner 74% and 12% at a distance of 2.24 and 2.83 pixels from the corner's pixel, all of them half as much
+// for the shape at half opacity; there is nothing where shapes of a group touch or overlap, and the ring is as wide with
+// a scaled CTM. Test: test_quirk_focus_ring_of_group in tests/coregraphics-focus-ring-group.c
+void O2SurfaceFocusRing(O2Surface *self, O2Image *src, O2Float radius, O2ColorRef color) {
+    if (self == NULL || src == NULL || color == NULL || !(radius > 0))
+        return;
+
+    size_t columns = O2ImageGetWidth(src), rows = O2ImageGetHeight(src);
+
+    if (columns == 0 || rows == 0 || columns > INT_MAX / 2 || rows > INT_MAX / 2 || O2ImageGetWidth(self) != columns ||
+        O2ImageGetHeight(self) != rows)
+        return;
+
+    int width = (int) columns, height = (int) rows;
+    int reach = (int) ceilf(radius < 64 ? radius : 64) + 1; // no ring is wider than that
+    int side = 2 * reach + 1;
+    int left = width, right = -1, top = height, bottom = -1;
+    O2argb32f ring = argbFromColor(color);
+    O2argb32f *row = NSZoneMalloc(NULL, (size_t) width * sizeof(O2argb32f));
+    O2Float *alpha = NSZoneCalloc(NULL, (size_t) width * (size_t) height, sizeof(O2Float));
+    O2Float *weights = NSZoneMalloc(NULL, (size_t) (side * side) * sizeof(O2Float));
+
+    if (row == NULL || alpha == NULL || weights == NULL)
+        goto cleanup;
+
+    for (int y = 0; y < height; y++) {
+        O2argb32f *direct = O2Image_read_argb32f(src, 0, y, row, width);
+        const O2argb32f *pixels = direct != NULL ? direct : row;
+
+        for (int x = 0; x < width; x++) {
+            O2Float a = pixels[x].a;
+
+            if (!(a > 0))
+                continue;
+            alpha[(size_t) y * width + x] = a;
+            if (x < left) left = x;
+            if (x > right) right = x;
+            if (y < top) top = y;
+            bottom = y;
+        }
+    }
+    if (right < 0)
+        goto cleanup;
+    for (int dy = -reach; dy <= reach; dy++)
+        for (int dx = -reach; dx <= reach; dx++)
+            weights[(dy + reach) * side + dx + reach] = focusRingWeight(radius, dx, dy);
+
+    left = left > reach ? left - reach : 0;
+    top = top > reach ? top - reach : 0;
+    right = right + reach < width ? right + reach : width - 1;
+    bottom = bottom + reach < height ? bottom + reach : height - 1;
+    for (int y = top; y <= bottom; y++) {
+        for (int x = left; x <= right; x++) {
+            // the least of the pixel and those next to it: what the ring leaves out
+            O2Float inside = alpha[(size_t) y * width + x], outside = 0;
+
+            for (int dy = -1; dy <= 1 && inside > 0; dy++) {
+                for (int dx = -1; dx <= 1; dx++) {
+                    int px = x + dx, py = y + dy;
+                    O2Float a = px < 0 || py < 0 || px >= width || py >= height ? inside : alpha[(size_t) py * width + px];
+
+                    if (a < inside)
+                        inside = a;
+                }
+            }
+            for (int dy = -reach; dy <= reach && inside < 1 && outside < 1; dy++) {
+                int py = y + dy;
+
+                if (py < 0 || py >= height)
+                    continue;
+                for (int dx = -reach; dx <= reach; dx++) {
+                    int px = x + dx;
+
+                    if (px < 0 || px >= width)
+                        continue;
+                    O2Float a = alpha[(size_t) py * width + px] * weights[(dy + reach) * side + dx + reach];
+
+                    if (a > outside)
+                        outside = a;
+                }
+            }
+
+            O2Float a = outside > inside ? ring.a * (outside - inside) : 0;
+
+            row[x - left].r = ring.r * a;
+            row[x - left].g = ring.g * a;
+            row[x - left].b = ring.b * a;
+            row[x - left].a = a;
+        }
+        O2SurfaceWriteSpan_largb32f_PRE(self, left, y, row, right - left + 1);
+    }
+
+cleanup:
+    NSZoneFree(NULL, row);
+    NSZoneFree(NULL, alpha);
+    NSZoneFree(NULL, weights);
+}

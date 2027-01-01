@@ -21,14 +21,14 @@
 struct mode {
     int width, height, refresh;
     int preferred;
-    struct wl_resource *resource; // the mode object of the (single) bound manager's head
+    struct wl_resource *resources[8]; // the mode object of each manager's head
 };
 
 static struct mode modes[] = {
-    {1280, 720, 60000, 1, NULL},
-    {1024, 768, 60000, 0, NULL},
-    {1024, 768, 75000, 0, NULL},
-    {800, 600, 60000, 0, NULL},
+    {1280, 720, 60000, 1, {NULL}},
+    {1024, 768, 60000, 0, {NULL}},
+    {1024, 768, 75000, 0, {NULL}},
+    {800, 600, 60000, 0, {NULL}},
 };
 #define MODE_COUNT (sizeof modes / sizeof modes[0])
 
@@ -83,7 +83,7 @@ static void announce_head(struct wl_client *client, struct wl_resource *manager)
         struct wl_resource *mode = wl_resource_create(client, &zwlr_output_mode_v1_interface,
                                                       wl_resource_get_version(manager), 0);
         wl_resource_set_implementation(mode, &mode_impl, NULL, NULL);
-        modes[i].resource = mode;
+        modes[i].resources[manager_count - 1] = mode;
         zwlr_output_head_v1_send_mode(head, mode);
         zwlr_output_mode_v1_send_size(mode, modes[i].width, modes[i].height);
         zwlr_output_mode_v1_send_refresh(mode, modes[i].refresh);
@@ -91,7 +91,7 @@ static void announce_head(struct wl_client *client, struct wl_resource *manager)
             zwlr_output_mode_v1_send_preferred(mode);
     }
     zwlr_output_head_v1_send_enabled(head, 1);
-    zwlr_output_head_v1_send_current_mode(head, current->resource);
+    zwlr_output_head_v1_send_current_mode(head, current->resources[manager_count - 1]);
     zwlr_output_head_v1_send_position(head, 0, 0);
     zwlr_output_head_v1_send_transform(head, WL_OUTPUT_TRANSFORM_NORMAL);
     zwlr_output_head_v1_send_scale(head, wl_fixed_from_int(1));
@@ -103,8 +103,9 @@ static void config_head_set_mode(struct wl_client *client, struct wl_resource *r
                                  struct wl_resource *mode) {
     struct configuration *configuration = wl_resource_get_user_data(resource);
     for (size_t i = 0; i < MODE_COUNT; i++)
-        if (modes[i].resource == mode)
-            configuration->mode = &modes[i];
+        for (int j = 0; j < manager_count; j++)
+            if (modes[i].resources[j] == mode)
+                configuration->mode = &modes[i];
 }
 static void config_head_set_custom_mode(struct wl_client *c, struct wl_resource *r, int32_t w, int32_t h,
                                         int32_t refresh) {}
@@ -156,7 +157,8 @@ static void configuration_finish(struct wl_resource *resource, int apply) {
         serial++;
         zwlr_output_configuration_v1_send_cancelled(resource);
         for (int i = 0; i < manager_count; i++)
-            zwlr_output_manager_v1_send_done(managers[i], serial);
+            if (managers[i] != NULL)
+                zwlr_output_manager_v1_send_done(managers[i], serial);
         puts("CANCELLED");
         fflush(stdout);
         return;
@@ -167,7 +169,9 @@ static void configuration_finish(struct wl_resource *resource, int apply) {
         current = mode;
         serial++;
         for (int i = 0; i < manager_count; i++) {
-            zwlr_output_head_v1_send_current_mode(heads[i], current->resource);
+            if (managers[i] == NULL)
+                continue;
+            zwlr_output_head_v1_send_current_mode(heads[i], current->resources[i]);
             zwlr_output_manager_v1_send_done(managers[i], serial);
         }
         for (int i = 0; i < output_count; i++)
@@ -209,9 +213,14 @@ static void manager_stop(struct wl_client *client, struct wl_resource *resource)
 static const struct zwlr_output_manager_v1_interface manager_impl = {
     manager_create_configuration, manager_stop,
 };
+static void manager_destroyed(struct wl_resource *resource) {
+    for (int i = 0; i < manager_count; i++)
+        if (managers[i] == resource)
+            managers[i] = NULL;
+}
 static void bind_manager(struct wl_client *client, void *data, uint32_t version, uint32_t id) {
     struct wl_resource *resource = wl_resource_create(client, &zwlr_output_manager_v1_interface, version, id);
-    wl_resource_set_implementation(resource, &manager_impl, NULL, NULL);
+    wl_resource_set_implementation(resource, &manager_impl, NULL, manager_destroyed);
     managers[manager_count++] = resource;
     announce_head(client, resource);
 }

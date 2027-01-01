@@ -139,6 +139,9 @@ enum {
 	kCGSWindowStyleUnmanaged = 1 << 8,    // the window system neither places nor decorates it
 };
 extern CGError _CGSWindowSetStyle(CGSConnectionID cid, CGSWindowID wid, uint32_t styleFlags);
+// Whether the window, of any process, takes a press of the mouse at the point, from the upper left corner of the window's
+// frame. Otherwise the press goes to what is below it.
+extern bool _CGSWindowTakesMouse(CGSConnectionID cid, CGSWindowID wid, CGPoint point);
 // Names the window that owns the window (0 for none; see -[CGSWindow setOwnerWindow:]). Takes effect when the window is next
 // ordered in, or at once for a window that is shown and can be attached to the new owner.
 extern CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner);
@@ -375,6 +378,10 @@ extern CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display);
 // caller) that never connected to the window system, see _CGSProcessHasConnection().
 #define kCGSActivateProcessFrontWindowOnly 1
 CGError _CGSActivateProcess(pid_t pid, uint32_t options);
+// For a process that was made to come to the front in another way than _CGSActivateProcess(), by a message of its own: hands
+// it the input focus, where only the process that has the focus can give it away (Wayland). Does nothing on other window
+// systems, or when this process does not have the focus.
+void _CGSGiveFocusToProcess(pid_t pid);
 // Whether the process with this pid is a live process that has connected to the window system,
 // as every process does that creates a connection (CGSNewConnection, CGSMainConnectionID; AppKit
 // does so when NSApplication is created). Processes that never did, such as command line tools
@@ -644,6 +651,17 @@ COREGRAPHICS_EXPORT void _CGDisplaySetBlankFramebufferShown(CGDirectDisplayID di
 // screen's size. kCGErrorIllegalArgument without a screen window on the display, kCGErrorRangeCheck for a scale out of range or
 // one at which the screen is larger than the display.
 COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scale);
+// The same with a scale of its own in each direction, for a screen whose pixels were not square: each pixel is a rectangle of
+// across by down pixels of the window.
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t across, uint32_t down);
+// The layer above makes the rows that the screen window shows, for a screen whose hardware showed its memory in another way than
+// through one palette (a palette or a pixel size of its own for each line). The converter gets the row y of the block, as it was when
+// it was compared, and fills in count pixels (in memory blue, green, red and an alpha of 0xFF), which is the width of the screen times
+// its scale across. It is called on the thread of the main run loop, for each row that changed, and must not call back into this
+// framework. A change of what it looks at besides the row (its palettes) needs this call again, with the same converter: the screen is
+// then shown again as a whole. NULL removes it. kCGErrorNoneAvailable for a program without a live block.
+typedef void (*CGSFramebufferRowConverter)(void *info, const void *row, uint32_t y, uint32_t *pixels, uint32_t count);
+COREGRAPHICS_EXPORT CGError _CGSDisplaySetFramebufferRowConverter(CGDirectDisplayID display, CGSFramebufferRowConverter converter, void *info);
 
 // Gives this process a display of its own size, as a screen smaller than the real one: the active displays are that display alone,
 // of `size` points at (0, 0) of the global space, with one mode of that size, a framebuffer block (CGDisplayBaseAddress, whatever SDK
@@ -693,6 +711,8 @@ extern void _CGSEventStreamBeginEcho(CGEventRef posted, CGEventType type);
 extern void _CGSEventStreamEndEcho(void);
 // Whether the string of a keyboard event was set by a client, not derived from its key code.
 extern bool _CGSEventHasSetString(CGEventRef event);
+// Whether the event was given its location, which else is that of the pointer when it was first asked for.
+extern bool _CGSEventHasGivenLocation(CGEventRef event);
 // For the window system: the keys it knows to be down now, as a bitmap of 256 bits (bit n of the map, from the lowest
 // bit of the first byte, is the key code n). A key that _CGSEventStreamPost() reported as pressed and that is not in the
 // map has been released without the process hearing of it (the keyboard focus was elsewhere), and goes up in the

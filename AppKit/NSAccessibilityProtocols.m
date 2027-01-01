@@ -32,6 +32,7 @@
 
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAccessibilityConstants.h>
+#import <AppKit/NSAccessibilityElement.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSButtonCell.h>
@@ -58,9 +59,24 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow.h>
 #import <objc/runtime.h>
+#import "NSAccessibilityServer.h"
 #import "NSAccessibilityStorage.h"
 
 static char storedValuesKey;
+
+// Holds a value that the element does not own.
+@interface _NSAccessibilityWeakValue : NSObject {
+  @public
+    id _value;
+}
+@end
+
+@implementation _NSAccessibilityWeakValue
+- (void) dealloc {
+    objc_storeWeak(&_value, nil);
+    [super dealloc];
+}
+@end
 
 BOOL _NSAccessibilityStoredValue(id element, NSString *key, id *value) {
     NSDictionary *values = objc_getAssociatedObject(element, &storedValuesKey);
@@ -68,6 +84,8 @@ BOOL _NSAccessibilityStoredValue(id element, NSString *key, id *value) {
 
     if (stored == nil)
         return NO;
+    if ([stored isKindOfClass: [_NSAccessibilityWeakValue class]])
+        stored = objc_loadWeak(&((_NSAccessibilityWeakValue *) stored)->_value);
     *value = (stored == [NSNull null]) ? nil : stored;
     return YES;
 }
@@ -79,6 +97,14 @@ void _NSAccessibilitySetStoredValue(id element, NSString *key, id value) {
         values = [NSMutableDictionary dictionary];
         objc_setAssociatedObject(element, &storedValuesKey, values,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    // The parent of an NSAccessibilityElement is a weak property (NSAccessibilityElement.h): the parent commonly owns the
+    // element. Test: tests/appkit-segmented-cell-accessibility-children.m
+    if (value != nil && [element isKindOfClass: [NSAccessibilityElement class]] &&
+        [key isEqualToString: NSAccessibilityParentAttribute]) {
+        _NSAccessibilityWeakValue *weak = [[[_NSAccessibilityWeakValue alloc] init] autorelease];
+        objc_storeWeak(&weak->_value, value);
+        value = weak;
     }
     [values setObject: value ? value : [NSNull null] forKey: key];
 }
@@ -328,6 +354,19 @@ void _NSAccessibilityLegacySetAttributeValue(id element, NSString *attribute, id
         [element setAccessibilitySelectedChildren: value];
     else if (setter == @selector(setAccessibilityExpanded:))
         [element setAccessibilityExpanded: [value boolValue]];
+    else
+        _NSAccessibilitySetIgnored = YES;
+}
+
+// QUIRK: setting a value of another class than the element takes does nothing and raises nothing. A text does not take an
+// attributed string, nor a slider a string. Only a client in another process is told (kAXErrorIllegalArgument). Not
+// documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Tests: tests/appkit-accessibility-value-types.m,
+// tests/appkit-accessibility-server.m
+static BOOL hasClass(id value, Class class) {
+    if ([value isKindOfClass: class])
+        return YES;
+    _NSAccessibilitySetIgnored = YES;
+    return NO;
 }
 
 // The children of a view: its shown subviews, each ignored one replaced by its own
@@ -555,15 +594,13 @@ ACCESSIBILITY_COMMON_METHODS
 }
 
 // Replaces the text as an application does for its user: the delegate can refuse it, and it can be undone.
-// QUIRK: anything but a string, also an attributed string, is ignored without an error. Not documented. Evidence: black-box
-// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-responder-accessibility-actions.m
 - (void) setAccessibilityValue: (id) value {
     if (![self isEditable]) {
         [super setAccessibilityValue: value];
         return;
     }
     NSRange range = NSMakeRange(0, [[self string] length]);
-    if (![value isKindOfClass: [NSString class]] || ![self shouldChangeTextInRange: range replacementString: value])
+    if (!hasClass(value, [NSString class]) || ![self shouldChangeTextInRange: range replacementString: value])
         return;
     _NSAccessibilityRemoveStoredValue(self, NSAccessibilityValueAttribute);
     [self replaceCharactersInRange: range withString: value];
@@ -785,9 +822,7 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
         _NSAccessibilitySetStoredValue(self, NSAccessibilityValueAttribute, value);
         return;
     }
-    // QUIRK: anything but a string, also an attributed string, is ignored without an error. Not documented. Evidence:
-    // black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
-    if (![value isKindOfClass: [NSString class]])
+    if (!hasClass(value, [NSString class]))
         return;
     _NSAccessibilityRemoveStoredValue(self, NSAccessibilityValueAttribute);
 
@@ -977,9 +1012,7 @@ static BOOL imageIsNamed(NSImage *image, NSString *name, NSString *highlightedNa
 // QUIRK: that the action is sent is not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test:
 // tests/appkit-accessibility-value-types.m
 - (void) setAccessibilityValue: (id) value {
-    // QUIRK: anything but a number, also a string, is ignored without an error. Not documented. Evidence: black-box
-    // observation on macOS 26.7.3 (tier 2). Test: tests/appkit-accessibility-value-types.m
-    if (![self isEnabled] || ![value isKindOfClass: [NSNumber class]])
+    if (![self isEnabled] || !hasClass(value, [NSNumber class]))
         return;
 
     NSControl *control = (NSControl *) viewOfElement(self);

@@ -1,6 +1,7 @@
 #import <CoreGraphics/CGGeometry.h>
 #import <Foundation/NSObject.h>
 #import <OpenGL/OpenGL.h>
+#include <pthread.h>
 #import <CoreGraphics/CGSubWindow.h>
 
 @class CARenderer, CALayer, CGLPixelSurface, NSTimer, NSMutableArray, NSNumber;
@@ -22,11 +23,13 @@
     void* _cglWindow;
     BOOL _ownsCglWindow;
     BOOL _renderRequested;
+    BOOL _timerWaits;
     BOOL _hidden;
     uint32_t _hiddenMetalRefreshRate;
     // The swap interval last set for the Metal layers in the tree, or -1.
     GLint _swapInterval;
-    BOOL _renderInProgress;
+    pthread_t _passThread; // atomic: the thread in a pass, NULL without one, see -_beginPassThatDraws:
+    BOOL _passDraws, _drawnSinceSwap; // belong to the pass
 }
 
 @property(readonly) CGLContextObj glContext;

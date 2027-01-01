@@ -6,12 +6,14 @@
 // to the centre of its window every frame, whether or not the mouse moved: it reads the location, takes the distance from
 // the centre as the motion of the frame, and warps. The total has to be the motion the driver made (a motion that falls
 // between the read and the warp of its frame is lost on every window system, so a tenth may be missing), and the pointer
-// has to stay at the centre once the mouse rests. Driven by appkit-warp-recentre.sh.
+// has to stay at the centre once the mouse rests. And a warp of another thread, which the main thread waits for.
+// Driven by appkit-warp-recentre.sh.
 // Usage: appkit-warp-recentre [window|capture]
 // capture: the display is captured and the window covers it (set CAPTURE=1 for the driver).
 // Prints the measured values, then PASS/FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
 #import <ApplicationServices/ApplicationServices.h>
+#import <CoreGraphics/CoreGraphicsPrivate.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -84,6 +86,33 @@ int main(int argc, char **argv) {
         NSRect frame = [window frame];
         CGPoint center = CGPointMake(floor(NSMidX(frame)), floor(primaryHeight - NSMidY(frame)));
 
+        // 0. a warp of another thread, while this one waits for that thread
+        CGPoint corner = CGPointMake(center.x - 100, center.y - 80);
+        dispatch_semaphore_t warped = dispatch_semaphore_create(0);
+        __block CGPoint seenThere = CGPointZero;
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            CGWarpMouseCursorPosition(corner);
+            seenThere = location();
+            dispatch_semaphore_signal(warped);
+        });
+        BOOL returned = dispatch_semaphore_wait(warped, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC)) == 0;
+        CGPoint seen = location();
+        fprintf(stderr, "warp of another thread: %s, corner (%.0f, %.0f), location (%.1f, %.1f)\n",
+                returned ? "returned" : "still waits", corner.x, corner.y, seen.x, seen.y);
+        expect(returned, "a warp of another thread does not wait for the main thread");
+        // The X11 backend moves the pointer in the next turn of the run loop.
+        const char *backend = getenv("DARLING_APPKIT_BACKEND");
+        if (backend != NULL && strcmp(backend, "x11") == 0)
+            fprintf(stderr, "SKIP the main thread sees the target of a warp of another thread at once (X11)\n");
+        else {
+            expect(fabs(seenThere.x - corner.x) < 1.5 && fabs(seenThere.y - corner.y) < 1.5, "a thread that warps sees the target at once");
+            expect(fabs(seen.x - corner.x) < 1.5 && fabs(seen.y - corner.y) < 1.5,
+                   "the main thread sees the target of a warp of another thread at once");
+        }
+        pump(0.6);
+        seen = location();
+        expect(fabs(seen.x - corner.x) < 1.5 && fabs(seen.y - corner.y) < 1.5, "the pointer stays there");
+
         // 1. one warp, then one motion of the mouse
         CGError err = CGWarpMouseCursorPosition(center);
         CGPoint at = location();
@@ -138,6 +167,49 @@ int main(int argc, char **argv) {
         expect(totalX > 179 && totalX < 202 && fabs(totalY) < 2, "the loop saw the motion of the mouse, once");
         expect(fabs(at.x - center.x) < 1.5 && fabs(at.y - center.y) < 1.5, "the pointer rests at the centre");
         expect(abs(lastDX - 200) <= 2 && abs(lastDY) <= 2, "CGGetLastMouseDelta adds up to the motion");
+
+        // 3. two warps with no events read between them: the motion of the mouse between them counts, the way of a warp does not
+        CGWarpMouseCursorPosition(corner);
+        pump(0.6);
+        CGGetLastMouseDelta(&dx, &dy);
+        CGWarpMouseCursorPosition(center);
+        fprintf(stderr, "STEP 3\n");
+        usleep(800000);
+        CGWarpMouseCursorPosition(center);
+        pump(0.6);
+        CGGetLastMouseDelta(&dx, &dy);
+        fprintf(stderr, "two warps: CGGetLastMouseDelta (%d, %d)\n", dx, dy);
+        expect(abs(dx - 10) <= 1 && abs(dy) <= 1, "the deltas after two warps are the motion between them");
+
+        // 4. warps while another thread shows and hides a window, which takes the window system's events in that thread: the
+        // program must survive it
+        CGSConnectionID connection = CGSMainConnectionID();
+        CGSWindowID other = 0;
+        CGSRegionRef region = NULL;
+        CGRect rect = CGRectMake(900, 700, 60, 60);
+        CGSNewRegionWithRect(&rect, &region);
+        CGError made = CGSNewWindow(connection, 0, 0, 0, region, &other);
+        __block _Atomic BOOL stop = NO;
+        dispatch_semaphore_t stopped = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(0, 0), ^{
+            while (!stop) {
+                CGSOrderWindow(connection, other, kCGSOrderAbove, 0);
+                CGSOrderWindow(connection, other, kCGSOrderOut, 0);
+            }
+            dispatch_semaphore_signal(stopped);
+        });
+        int warps = 0;
+        for (end = [NSDate dateWithTimeIntervalSinceNow: 5]; [end timeIntervalSinceNow] > 0; warps++) {
+            CGWarpMouseCursorPosition(CGPointMake(center.x + warps % 7, center.y));
+            if (warps % 5 == 0)
+                pump(0);
+        }
+        stop = YES;
+        // Whether the other thread comes back from its last call is not the subject here.
+        for (int i = 0; i < 20 && dispatch_semaphore_wait(stopped, DISPATCH_TIME_NOW) != 0; i++)
+            pump(0.1);
+        fprintf(stderr, "%d warps while another thread orders a window\n", warps);
+        expect(made == kCGErrorSuccess && warps > 0, "the program survives warps while another thread orders a window");
 
         if (failures)
             fprintf(stderr, "FAILED %d\n", failures);

@@ -20,8 +20,8 @@
 - (void) cancelComposition;
 // Final text from the input method; it replaces the marked text if there is any.
 - (void) commitComposition: (NSString *) text;
-// The rectangle of the composition's caret (or, without a composition, the insertion point) in
-// screen coordinates, as the client's firstRectForCharacterRange:actualRange: reports it;
-// NSZeroRect when the client cannot say.
+// The rectangle of the composition's caret in screen coordinates, as the client's
+// firstRectForCharacterRange:actualRange: reports it while the client has marked text;
+// NSZeroRect when there is no active composition or the client cannot say.
 - (NSRect) candidateRectOnScreen;
 @end

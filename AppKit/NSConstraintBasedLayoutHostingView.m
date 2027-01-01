@@ -99,10 +99,6 @@
     [self invalidateIntrinsicContentSize];
 }
 
-- (void) _intrinsicContentSizeInvalidatedForChildView: (id) view {
-    [self invalidateIntrinsicContentSize];
-}
-
 - (void) _setFrameWithAlignmentRect: (NSRect) rect {
     [self setFrame: [self frameForAlignmentRect: rect]];
 }

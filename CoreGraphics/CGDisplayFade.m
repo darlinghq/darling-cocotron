@@ -33,6 +33,17 @@ typedef struct {
 #define FADE_MAGIC 0x43474644u
 #define FADE_PATH "/var/tmp/.CGDisplayFadeReservation"
 
+// Processes of every architecture share the file, so its numbers are little endian. Converts between that and the byte
+// order of the process, in either direction.
+static FadeRecord swapRecord(FadeRecord record) {
+    record.magic = CFSwapInt32HostToLittle(record.magic);
+    record.lastIssued = CFSwapInt32HostToLittle(record.lastIssued);
+    record.heldToken = CFSwapInt32HostToLittle(record.heldToken);
+    record.owner = (int32_t) CFSwapInt32HostToLittle((uint32_t) record.owner);
+    record.expiry = (int64_t) CFSwapInt64HostToLittle((uint64_t) record.expiry);
+    return record;
+}
+
 static int64_t nowNanoseconds(void) {
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
@@ -55,7 +66,12 @@ static int lockRecord(FadeRecord *record) {
         close(fd);
         return -1;
     }
-    if (pread(fd, record, sizeof *record, 0) != (ssize_t) sizeof *record || record->magic != FADE_MAGIC) {
+    FadeRecord stored;
+    if (pread(fd, &stored, sizeof stored, 0) == (ssize_t) sizeof stored)
+        *record = swapRecord(stored);
+    else
+        memset(record, 0, sizeof *record);
+    if (record->magic != FADE_MAGIC) {
         memset(record, 0, sizeof *record);
         record->magic = FADE_MAGIC;
     }
@@ -65,7 +81,8 @@ static int lockRecord(FadeRecord *record) {
 }
 
 static void unlockRecord(int fd, const FadeRecord *record) {
-    pwrite(fd, record, sizeof *record, 0);
+    FadeRecord stored = swapRecord(*record);
+    pwrite(fd, &stored, sizeof stored, 0);
     flock(fd, LOCK_UN);
     close(fd);
 }

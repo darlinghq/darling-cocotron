@@ -2,10 +2,11 @@
 //
 // Licensed under the MIT license, the same as the rest of this project.
 //
-// A PipeWire video source of one colour, which stands for a shared monitor: source WIDTH HEIGHT RRGGBB [COUNT]. Prints its
-// node. Without COUNT its upper left quarter is black, so that a picture of a part is noticed. With COUNT it sends so
+// A PipeWire video source of one colour, which stands for a shared monitor: source WIDTH HEIGHT RRGGBB [COUNT
+// [X Y WIDTH HEIGHT RRGGBB]...]. Prints its node. Without COUNT its upper left quarter is black, so that a picture of a part is noticed. With COUNT it sends so
 // many pictures of one colour each, each with the next colour and the last two 10 ms apart from the one before, and
-// then is still. It starts again for every stream.
+// then is still. It starts again for every stream. X Y WIDTH HEIGHT RRGGBB after a COUNT of 0 is a monitor in the picture of a
+// whole desktop, and there may be more of them.
 #include <pipewire/pipewire.h>
 #include <spa/param/video/format-utils.h>
 #include <stdio.h>
@@ -13,6 +14,7 @@
 
 static struct pw_stream *stream;
 static uint32_t width, height, colour, count, pictures;
+static char **monitors;
 static struct pw_loop *timers;
 static struct spa_source *timer;
 
@@ -23,6 +25,12 @@ static void process(void *data) {
     struct spa_data *plane = &buffer->buffer->datas[0];
     for (uint32_t i = 0; plane->data != NULL && i < width * height; i++)
         ((uint32_t *) plane->data)[i] = pictures == 0 && i % width < width / 2 && i / width < height / 2 ? 0 : colour;
+    for (char **monitor = monitors; plane->data != NULL && *monitor != NULL; monitor += 5) {
+        uint32_t left = atoi(monitor[0]), top = atoi(monitor[1]), wide = atoi(monitor[2]), high = atoi(monitor[3]);
+        for (uint32_t i = 0; i < wide * high; i++)
+            ((uint32_t *) plane->data)[(top + i / wide) * width + left + i % wide] =
+                i % wide < wide / 2 && i / wide < high / 2 ? 0 : strtoul(monitor[4], NULL, 16);
+    }
     plane->chunk->offset = 0;
     plane->chunk->stride = width * 4;
     plane->chunk->size = width * height * 4;
@@ -77,6 +85,7 @@ int main(int argc, char **argv) {
     height = atoi(argv[2]);
     colour = strtoul(argv[3], NULL, 16);
     count = pictures = argc > 4 ? atoi(argv[4]) : 0;
+    monitors = argv + (argc > 5 ? 5 : argc);
     pw_init(NULL, NULL);
     struct pw_main_loop *loop = pw_main_loop_new(NULL);
     stream = pw_stream_new_simple(pw_main_loop_get_loop(loop), "monitor",

@@ -18,9 +18,13 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef void (*GlyphDrawer)(NSRect box, CGFloat line);
+
+// Declared here because composed symbols draw other symbols.
+void NSImageSymbolDrawGlyph(NSString *name, NSRect rect);
 
 // A point at fractions (x, y) of the box, y up.
 static NSPoint at(NSRect box, CGFloat x, CGFloat y) {
@@ -136,6 +140,58 @@ static void drawColumns(NSRect box, CGFloat line) {
     }
     [path moveToPoint: at(box, 0.05, 0.17)];
     [path lineToPoint: at(box, 0.95, 0.17)];
+    [path stroke];
+}
+
+// The classical building, filled.
+static void drawColumnsFill(NSRect box, CGFloat line) {
+    NSBezierPath *path = [NSBezierPath bezierPath];
+    [path moveToPoint: at(box, 0.0, 0.7)];
+    [path lineToPoint: at(box, 0.5, 1.0)];
+    [path lineToPoint: at(box, 1.0, 0.7)];
+    [path closePath];
+    [path fill];
+    for (int column = 0; column < 4; column++) {
+        CGFloat x = 0.09 + 0.233 * column;
+        [NSBezierPath fillRect: NSMakeRect(NSMinX(box) + x * NSWidth(box), NSMinY(box) + 0.23 * NSHeight(box),
+                                           0.12 * NSWidth(box), 0.4 * NSHeight(box))];
+    }
+    [NSBezierPath fillRect: NSMakeRect(NSMinX(box), NSMinY(box), NSWidth(box), 0.16 * NSHeight(box))];
+}
+
+static NSBezierPath *polyline(NSRect box, CGFloat line, const CGFloat (*points)[2], int count, BOOL close);
+
+// A filled house with its doorway left out.
+static void drawHouseFill(NSRect box, CGFloat line) {
+    static const CGFloat house[9][2] = {{0.5, 1}, {1, 0.56}, {1, 0}, {0.62, 0}, {0.62, 0.34},
+                                        {0.38, 0.34}, {0.38, 0}, {0, 0}, {0, 0.56}};
+    NSBezierPath *path = polyline(box, line, house, 9, YES);
+    [path fill];
+}
+
+// A filled shopping bag with a handle above it.
+static void drawBagFill(NSRect box, CGFloat line) {
+    static const CGFloat body[4][2] = {{0.16, 0.7}, {0.84, 0.7}, {0.96, 0}, {0.04, 0}};
+    [polyline(box, line, body, 4, YES) fill];
+    NSBezierPath *handle = strokePath(line);
+    [handle moveToPoint: at(box, 0.31, 0.6)];
+    [handle lineToPoint: at(box, 0.31, 0.79)];
+    [handle appendBezierPathWithArcWithCenter: at(box, 0.5, 0.79) radius: 0.19 * NSWidth(box) startAngle: 180
+                                     endAngle: 0 clockwise: YES];
+    [handle lineToPoint: at(box, 0.69, 0.6)];
+    [handle stroke];
+}
+
+// The outline of a loudspeaker without sound waves.
+static void drawSpeaker(NSRect box, CGFloat line) {
+    NSBezierPath *path = strokePath(line);
+    [path moveToPoint: at(box, 0.14, 0.34)];
+    [path lineToPoint: at(box, 0.4, 0.34)];
+    [path lineToPoint: at(box, 0.8, 0.02)];
+    [path lineToPoint: at(box, 0.8, 0.98)];
+    [path lineToPoint: at(box, 0.4, 0.66)];
+    [path lineToPoint: at(box, 0.14, 0.66)];
+    [path closePath];
     [path stroke];
 }
 
@@ -490,12 +546,6 @@ static void drawArchiveBox(NSRect box, CGFloat line) {
     [path stroke];
 }
 
-// A lightning bolt, filled.
-static void drawBolt(NSRect box, CGFloat line) {
-    static const CGFloat bolt[6][2] = {{0.58, 0.97}, {0.18, 0.48}, {0.46, 0.48}, {0.38, 0.03}, {0.82, 0.57}, {0.54, 0.57}};
-    [polyline(box, line, bolt, 6, YES) fill];
-}
-
 // A payment card: a rounded outline with a stripe and a short line under it.
 static void drawCreditCard(NSRect box, CGFloat line) {
     strokeBox(part(box, 0, 0.15, 1, 0.85), line);
@@ -561,6 +611,102 @@ static void fillSparkle(NSRect box, CGFloat line, CGFloat x, CGFloat y, CGFloat 
     const CGFloat star[8][2] = {{x, y + r}, {x + k, y + k}, {x + r, y}, {x + k, y - k},
                                 {x, y - r}, {x - k, y - k}, {x - r, y}, {x - k, y + k}};
     [polyline(box, line, star, 8, YES) fill];
+}
+
+// A circle outline or filled disc.
+static void drawCircle(NSRect box, CGFloat line) {
+    strokeOval(squareOf(box), line);
+}
+
+static void drawCircleFill(NSRect box, CGFloat line) {
+    (void) line;
+    [[NSBezierPath bezierPathWithOvalInRect: squareOf(box)] fill];
+}
+
+// A filled clock face: the two hands are cut out of the disc.
+static void drawClockFill(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    NSBezierPath *face = [NSBezierPath bezierPathWithOvalInRect: sq];
+    static const CGFloat hands[6][2] = {{0.45, 0.8}, {0.55, 0.8}, {0.55, 0.55}, {0.74, 0.55}, {0.74, 0.45}, {0.45, 0.45}};
+    [face appendBezierPath: polyline(sq, line, hands, 6, YES)];
+    [face setWindingRule: NSEvenOddWindingRule];
+    [face fill];
+}
+
+// A circle with a plus over a minus.
+static void drawPlusMinusCircle(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(sq, line);
+    strokeLine(sq, line, 0.33, 0.62, 0.67, 0.62);
+    strokeLine(sq, line, 0.5, 0.45, 0.5, 0.79);
+    strokeLine(sq, line, 0.33, 0.3, 0.67, 0.3);
+}
+
+// The same, filled: the plus and the minus are cut out of the disc.
+static void drawPlusMinusCircleFill(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    NSBezierPath *disc = [NSBezierPath bezierPathWithOvalInRect: sq];
+    static const CGFloat plus[12][2] = {{0.46, 0.81}, {0.54, 0.81}, {0.54, 0.66}, {0.69, 0.66}, {0.69, 0.58}, {0.54, 0.58},
+                                        {0.54, 0.43}, {0.46, 0.43}, {0.46, 0.58}, {0.31, 0.58}, {0.31, 0.66}, {0.46, 0.66}};
+    [disc appendBezierPath: polyline(sq, line, plus, 12, YES)];
+    [disc appendBezierPathWithRect: part(sq, 0.31, 0.26, 0.69, 0.34)];
+    [disc setWindingRule: NSEvenOddWindingRule];
+    [disc fill];
+}
+
+// An octagon with flat sides at the top, bottom, left and right.
+static const CGFloat kOctagon[8][2] = {{0.29, 1}, {0.71, 1}, {1, 0.71}, {1, 0.29}, {0.71, 0}, {0.29, 0}, {0, 0.29}, {0, 0.71}};
+
+// An octagon with an exclamation mark in it.
+static void drawExclamationOctagon(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    [polyline(sq, line, kOctagon, 8, YES) stroke];
+    strokeLine(sq, line, 0.5, 0.78, 0.5, 0.44);
+    [[NSBezierPath bezierPathWithOvalInRect: part(sq, 0.43, 0.19, 0.57, 0.33)] fill];
+}
+
+// The same, filled: the mark is cut out of the octagon.
+static void drawExclamationOctagonFill(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    static const CGFloat mark[4][2] = {{0.42, 0.82}, {0.58, 0.82}, {0.56, 0.42}, {0.44, 0.42}};
+    NSBezierPath *path = polyline(sq, line, kOctagon, 8, YES);
+    [path appendBezierPath: polyline(sq, line, mark, 4, YES)];
+    [path appendBezierPathWithOvalInRect: part(sq, 0.42, 0.17, 0.58, 0.33)];
+    [path setWindingRule: NSEvenOddWindingRule];
+    [path fill];
+}
+
+// A star with twelve short points.
+static NSBezierPath *burstPath(NSRect box, CGFloat line) {
+    CGFloat points[24][2];
+    for (int i = 0; i < 24; i++) {
+        CGFloat radius = i % 2 == 0 ? 0.5 : 0.36, angle = M_PI / 2 + i * M_PI / 12;
+        points[i][0] = 0.5 + radius * cos(angle);
+        points[i][1] = 0.5 + radius * sin(angle);
+    }
+    return polyline(squareOf(box), line, points, 24, YES);
+}
+
+static void drawBurst(NSRect box, CGFloat line) { [burstPath(box, line) stroke]; }
+static void drawBurstFill(NSRect box, CGFloat line) { [burstPath(box, line) fill]; }
+
+// A picture with a hill in it, in front of a second one that is tilted.
+static void drawPhotoAngled(NSRect box, CGFloat line) {
+    static const CGFloat back[4][2] = {{0.12, 0.5}, {0.2, 0.92}, {0.86, 0.8}, {0.83, 0.68}};
+    static const CGFloat hill[4][2] = {{0.2, 0.16}, {0.48, 0.42}, {0.64, 0.28}, {0.94, 0.52}};
+    [polyline(box, line, back, 4, NO) stroke];
+    strokeBox(part(box, 0.2, 0.1, 1, 0.66), line);
+    [polyline(box, line, hill, 4, NO) stroke];
+}
+
+// A filled tile seen from above at an angle, with the edges of two more below it.
+static void drawTileStackFill(NSRect box, CGFloat line) {
+    static const CGFloat tile[4][2] = {{0.5, 0.98}, {1, 0.72}, {0.5, 0.46}, {0, 0.72}};
+    static const CGFloat middle[3][2] = {{0, 0.5}, {0.5, 0.24}, {1, 0.5}};
+    static const CGFloat bottom[3][2] = {{0, 0.28}, {0.5, 0.02}, {1, 0.28}};
+    [polyline(box, line, tile, 4, YES) fill];
+    [polyline(box, line, middle, 3, NO) stroke];
+    [polyline(box, line, bottom, 3, NO) stroke];
 }
 
 // A circle with its right half filled.
@@ -694,7 +840,7 @@ static void drawSwitches(NSRect box, CGFloat line) {
     [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.06, 0.08, 0.34, 0.36)] fill];
 }
 
-// drawBolt turned on its side: the same points with x and y swapped.
+// A lightning bolt on its side, filled.
 static void drawBoltHorizontal(NSRect box, CGFloat line) {
     static const CGFloat bolt[6][2] = {{0.97, 0.58}, {0.48, 0.18}, {0.48, 0.46}, {0.03, 0.38}, {0.57, 0.82}, {0.57, 0.54}};
     [polyline(box, line, bolt, 6, YES) fill];
@@ -1019,22 +1165,6 @@ static void drawEnvelopeArrows(NSRect box, CGFloat line) {
     }
 }
 
-// A bell with a line across it.
-static void drawBellSlash(NSRect box, CGFloat line) {
-    NSBezierPath *bell = strokePath(line);
-    [bell moveToPoint: at(box, 0.1, 0.2)];
-    [bell lineToPoint: at(box, 0.22, 0.36)];
-    [bell lineToPoint: at(box, 0.22, 0.58)];
-    [bell curveToPoint: at(box, 0.5, 0.96) controlPoint1: at(box, 0.22, 0.82) controlPoint2: at(box, 0.34, 0.96)];
-    [bell curveToPoint: at(box, 0.78, 0.58) controlPoint1: at(box, 0.66, 0.96) controlPoint2: at(box, 0.78, 0.82)];
-    [bell lineToPoint: at(box, 0.78, 0.36)];
-    [bell lineToPoint: at(box, 0.9, 0.2)];
-    [bell closePath];
-    [bell stroke];
-    [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.39, -0.03, 0.61, 0.13)] fill];
-    strokeLine(box, line, 0, 1, 1, 0);
-}
-
 static void appendCrescent(NSBezierPath *path, NSRect sq) {
     [path moveToPoint: at(sq, 0.46, 0.8)];
     [path curveToPoint: at(sq, 0.52, 0.2) controlPoint1: at(sq, 0.1, 0.68) controlPoint2: at(sq, 0.14, 0.2)];
@@ -1106,16 +1236,6 @@ static void drawHeartFill(NSRect box, CGFloat line) {
     [path fill];
 }
 
-// A filled key that points down, with a hole in its head.
-static void drawKeyFill(NSRect box, CGFloat line) {
-    static const CGFloat blade[8][2] = {{0.41, 0.56}, {0.41, 0.1}, {0.5, 0}, {0.7, 0.13}, {0.59, 0.21}, {0.7, 0.3},
-                                        {0.59, 0.39}, {0.59, 0.56}};
-    NSBezierPath *head = discPath(part(box, 0.24, 0.48, 0.76, 1));
-    [head appendBezierPathWithOvalInRect: part(box, 0.42, 0.73, 0.58, 0.89)];
-    [head fill];
-    [polyline(box, line, blade, 8, YES) fill];
-}
-
 // A filled padlock; the shackle of an open one ends above the body on the right.
 static void drawPadlockFill(NSRect box, CGFloat line, BOOL open) {
     box = squareOf(box);
@@ -1156,11 +1276,40 @@ static void drawSpeedometer(NSRect box, CGFloat line) {
     strokeLine(sq, line, 0.5, 0.42, 0.72, 0.72);
 }
 
+// The letter i with its serifs.
+static void drawInfo(NSRect box, CGFloat line) {
+    [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.4, 0.8, 0.6, 1)] fill];
+    [NSBezierPath fillRect: part(box, 0.42, 0, 0.6, 0.66)];
+    [NSBezierPath fillRect: part(box, 0.3, 0.56, 0.6, 0.66)];
+    [NSBezierPath fillRect: part(box, 0.28, 0, 0.74, 0.1)];
+}
+
+// A single note: a head, a stem and a flag.
+static void drawMusicNote(NSRect box, CGFloat line) {
+    [[NSBezierPath bezierPathWithOvalInRect: part(box, 0.18, 0, 0.6, 0.32)] fill];
+    [NSBezierPath fillRect: part(box, 0.48, 0.16, 0.6, 1)];
+    NSBezierPath *flag = [NSBezierPath bezierPath];
+    [flag moveToPoint: at(box, 0.56, 1)];
+    [flag curveToPoint: at(box, 0.84, 0.54) controlPoint1: at(box, 0.62, 0.8) controlPoint2: at(box, 0.92, 0.76)];
+    [flag curveToPoint: at(box, 0.56, 0.76) controlPoint1: at(box, 0.8, 0.68) controlPoint2: at(box, 0.68, 0.72)];
+    [flag closePath];
+    [flag fill];
+}
+
 static const struct {
     const char *name;
     GlyphDrawer draw;
 } glyphs[] = {
     { "1.magnifyingglass", drawOneMagnifier },
+    { "clock.fill", drawClockFill },
+    { "plusminus.circle", drawPlusMinusCircle },
+    { "plusminus.circle.fill", drawPlusMinusCircleFill },
+    { "burst", drawBurst },
+    { "burst.fill", drawBurstFill },
+    { "exclamationmark.octagon", drawExclamationOctagon },
+    { "exclamationmark.octagon.fill", drawExclamationOctagonFill },
+    { "photo.on.rectangle.angled", drawPhotoAngled },
+    { "square.stack.3d.up.fill", drawTileStackFill },
     { "align.horizontal.left", drawAlignHorizontalLeft },
     { "appearance", drawAppearance },
     { "applewatch", drawWatch },
@@ -1180,11 +1329,11 @@ static const struct {
     { "arrowshape.turn.up.backward", drawArrowTurnedBack },
     { "arrowshape.turn.up.backward.2", drawArrowsTurnedBack },
     { "arrowshape.turn.up.forward", drawArrowTurnedForward },
-    { "bell.slash", drawBellSlash },
-    { "bolt", drawBolt },
+    { "bag.fill", drawBagFill },
     { "bolt.horizontal", drawBoltHorizontal },
     { "bubbles.and.sparkles", drawBubbleSparkles },
     { "building.columns", drawColumns },
+    { "building.columns.fill", drawColumnsFill },
     { "camera.viewfinder", drawViewfinder },
     { "car", drawCar },
     { "character.textbox", drawCharacterTextbox },
@@ -1192,6 +1341,8 @@ static const struct {
     { "checklist", drawChecklist },
     { "checkmark.diamond", drawCheckDiamond },
     { "checkmark.seal", drawCheckSeal },
+    { "circle", drawCircle },
+    { "circle.fill", drawCircleFill },
     { "circle.rectangle.dashed", drawCircleRectDashed },
     { "circle.rectangle.filled.pattern.diagonalline", drawHatchedShapes },
     { "command.square.fill", drawCommandSquareFill },
@@ -1214,13 +1365,14 @@ static const struct {
     { "globe", drawNetwork },
     { "heart.fill", drawHeartFill },
     { "highlighter", drawBrush },
+    { "house.fill", drawHouseFill },
+    { "info", drawInfo },
     { "inset.filled.bottomhalf.rectangle", drawPanelBottom },
     { "inset.filled.bottomthird.square", drawPanelBottomThird },
     { "inset.filled.lefthalf.topright.bottomright.rectangle", drawPanelLeftSplit },
     { "inset.filled.rectangle", drawInsetFilledRect },
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "ipad.landscape.and.iphone", drawIpadAndIphone },
-    { "key.fill", drawKeyFill },
     { "laptopcomputer", drawLaptop },
     { "list.triangle", drawListTriangle },
     { "location", drawLocation },
@@ -1233,6 +1385,7 @@ static const struct {
     { "minus.forwardslash.plus", drawMinusSlashPlus },
     { "moon.circle", drawMoonCircle },
     { "moon.circle.fill", drawMoonCircleFill },
+    { "music.note", drawMusicNote },
     { "network", drawNetwork },
     { "number", drawNumber },
     { "paintbrush", drawBrush },
@@ -1258,6 +1411,7 @@ static const struct {
     { "safari", drawCompass },
     { "slider.horizontal.below.square.fill.and.square", drawSliderSquares },
     { "slider.horizontal.below.square.filled.and.square", drawSliderSquares },
+    { "speaker", drawSpeaker },
     { "speedometer", drawSpeedometer },
     { "square.dashed", drawSquareDashed },
     { "square.resize", drawSquareResize },
@@ -1296,6 +1450,7 @@ static const struct {
     const char *symbol;
     const char *svg;
 } adwaitaSymbols[] = {
+    { "alarm", "alarm-symbolic" },
     { "antenna.radiowaves.left.and.right", "network-wireless-signal-excellent-symbolic" },
     { "apple.intelligence", "star-new-symbolic" },
     { "apple.terminal", "utilities-terminal-symbolic" },
@@ -1305,30 +1460,31 @@ static const struct {
     { "arrow.counterclockwise", "edit-undo-symbolic" },
     { "arrow.down.left.and.arrow.up.right", "view-fullscreen-symbolic" },
     { "arrow.right.to.line.compact", "go-last-symbolic" },
-    { "arrow.trianglehead.2.clockwise.rotate.90", "view-refresh-symbolic" },
     { "arrow.up.and.down.text.horizontal", "view-sort-descending-symbolic" },
     { "arrow.up.forward.app", "focus-windows-symbolic" },
     { "arrow.up.forward.app.fill", "focus-windows-symbolic" },
     { "arrow.up.forward.square", "focus-windows-symbolic" },
-    { "arrow.up.right", "go-next-symbolic" },
     { "arrow.up.right.square", "focus-windows-symbolic" },
     { "arrow.up.to.line", "go-top-symbolic" },
     { "arrow.uturn.backward", "edit-undo-symbolic" },
+    { "backward.end", "media-skip-backward-symbolic" },
+    { "backward.end.fill", "media-skip-backward-symbolic" },
+    { "backward.fill", "media-seek-backward-symbolic" },
     { "backward.frame", "media-skip-backward-symbolic" },
+    { "backward.frame.fill", "media-skip-backward-symbolic" },
+    { "bell", "preferences-system-notifications-symbolic" },
+    { "bell.slash", "notifications-disabled-symbolic" },
     { "bold", "format-text-bold-symbolic" },
     { "bold.italic.underline", "format-text-bold-symbolic" },
     { "book", "user-bookmarks-symbolic" },
     { "book.closed", "user-bookmarks-symbolic" },
-    { "book.closed.fill", "user-bookmarks-symbolic" },
     { "bookmark", "user-bookmarks-symbolic" },
-    { "bookmark.fill", "user-bookmarks-symbolic" },
     { "bubble.left.and.bubble.right", "chat-message-new-symbolic" },
     { "calendar", "x-office-calendar-symbolic" },
     { "camera", "camera-photo-symbolic" },
     { "camera.on.rectangle", "camera-photo-symbolic" },
-    { "checkmark", "checkbox-checked-symbolic" },
-    { "checkmark.circle", "checkbox-checked-symbolic" },
     { "checkmark.square", "checkbox-checked-symbolic" },
+    { "checkmark.square.fill", "checkbox-checked-symbolic" },
     { "chevron.backward", "go-previous-symbolic" },
     { "chevron.compact.right", "go-next-symbolic" },
     { "chevron.down", "go-down-symbolic" },
@@ -1338,8 +1494,11 @@ static const struct {
     { "chevron.right.2", "go-next-symbolic" },
     { "chevron.up", "go-up-symbolic" },
     { "clock", "preferences-system-time-symbolic" },
+    { "cloud", "weather-overcast-symbolic" },
     { "decrease.indent", "format-indent-less-symbolic" },
     { "delete.left", "edit-clear-symbolic" },
+    { "desktopcomputer", "computer-symbolic" },
+    { "display", "video-display-symbolic" },
     { "doc", "text-x-generic-symbolic" },
     { "doc.badge.gearshape", "preferences-system-symbolic" },
     { "doc.badge.gearshape.fill", "preferences-system-symbolic" },
@@ -1349,31 +1508,38 @@ static const struct {
     { "document.on.clipboard", "edit-paste-symbolic" },
     { "document.on.document", "edit-copy-symbolic" },
     { "ellipsis", "view-more-horizontal-symbolic" },
-    { "ellipsis.circle", "view-more-horizontal-symbolic" },
-    { "ellipsis.circle.fill", "view-more-horizontal-symbolic" },
     { "ellipsis.rectangle", "view-more-horizontal-symbolic" },
     { "ellipsis.rectangle.fill", "view-more-horizontal-symbolic" },
     { "envelope", "mail-unread-symbolic" },
+    { "envelope.fill", "mail-unread-symbolic" },
     { "envelope.open", "mail-read-symbolic" },
     { "exclamationmark.triangle", "dialog-warning-symbolic" },
     { "eye", "view-reveal-symbolic" },
     { "eye.slash", "view-conceal-symbolic" },
     { "eyeglasses", "view-reveal-symbolic" },
+    { "face.smiling", "face-smile-symbolic" },
     { "finder", "system-file-manager-symbolic" },
     { "flag", "emoji-flags-symbolic" },
+    { "flag.fill", "emoji-flags-symbolic" },
     { "folder.badge.plus", "folder-new-symbolic" },
+    { "forward.end", "media-skip-forward-symbolic" },
+    { "forward.end.fill", "media-skip-forward-symbolic" },
+    { "forward.fill", "media-seek-forward-symbolic" },
     { "forward.frame", "media-skip-forward-symbolic" },
-    { "gear", "preferences-system-symbolic" },
-    { "gearshape", "preferences-system-symbolic" },
-    { "gearshape.2", "preferences-system-symbolic" },
-    { "gearshape.fill", "preferences-system-symbolic" },
+    { "forward.frame.fill", "media-skip-forward-symbolic" },
+    { "gamecontroller", "input-gaming-symbolic" },
+    { "gear", "emblem-system-symbolic" },
+    { "gearshape", "emblem-system-symbolic" },
+    { "gearshape.2", "emblem-system-symbolic" },
+    { "gearshape.fill", "emblem-system-symbolic" },
     { "headphones", "audio-headphones-symbolic" },
     { "house", "go-home-symbolic" },
     { "increase.indent", "format-indent-more-symbolic" },
-    { "info", "dialog-information-symbolic" },
-    { "info.circle", "dialog-information-symbolic" },
-    { "info.circle.fill", "dialog-information-symbolic" },
+    { "ipad", "computer-apple-ipad-symbolic" },
+    { "iphone", "phone-apple-iphone-symbolic" },
     { "italic", "format-text-italic-symbolic" },
+    { "keyboard", "input-keyboard-symbolic" },
+    { "lightbulb", "dialog-information-symbolic" },
     { "line.3.horizontal", "view-list-symbolic" },
     { "link", "insert-link-symbolic" },
     { "link.badge.plus", "insert-link-symbolic" },
@@ -1389,39 +1555,61 @@ static const struct {
     { "magnifyingglass", "system-search-symbolic" },
     // The search glass without the enclosure.
     { "magnifyingglass.circle", "system-search-symbolic" },
+    { "mappin", "mark-location-symbolic" },
+    { "mic", "audio-input-microphone-symbolic" },
+    { "mic.fill", "audio-input-microphone-symbolic" },
+    { "mic.slash", "microphone-disabled-symbolic" },
+    { "mic.slash.fill", "microphone-disabled-symbolic" },
+    { "microphone", "audio-input-microphone-symbolic" },
+    { "microphone.fill", "audio-input-microphone-symbolic" },
+    { "microphone.slash", "microphone-disabled-symbolic" },
+    { "microphone.slash.fill", "microphone-disabled-symbolic" },
     { "minus", "list-remove-symbolic" },
-    { "minus.circle", "list-remove-symbolic" },
     { "minus.magnifyingglass", "zoom-out-symbolic" },
+    { "moon", "weather-clear-night-symbolic" },
     { "paperclip", "mail-attachment-symbolic" },
     { "pause", "media-playback-pause-symbolic" },
     { "pause.fill", "media-playback-pause-symbolic" },
     { "pencil", "document-edit-symbolic" },
-    { "person.2", "avatar-default-symbolic" },
+    { "person", "avatar-default-symbolic" },
+    { "person.2", "system-users-symbolic" },
+    { "person.2.fill", "system-users-symbolic" },
+    { "person.badge.plus", "contact-new-symbolic" },
     { "person.crop.circle.fill", "avatar-default-symbolic" },
+    { "person.fill", "avatar-default-symbolic" },
     { "person.wave.2", "avatar-default-symbolic" },
+    { "phone", "call-start-symbolic" },
+    { "phone.down", "call-stop-symbolic" },
+    { "phone.down.fill", "call-stop-symbolic" },
+    { "phone.fill", "call-start-symbolic" },
     { "photo", "image-x-generic-symbolic" },
     { "photo.on.rectangle", "image-x-generic-symbolic" },
     { "pin", "view-pin-symbolic" },
+    { "pin.fill", "view-pin-symbolic" },
     { "play", "media-playback-start-symbolic" },
     { "play.fill", "media-playback-start-symbolic" },
     { "plus", "list-add-symbolic" },
     { "plus.bubble", "chat-message-new-symbolic" },
-    { "plus.circle", "list-add-symbolic" },
     { "plus.magnifyingglass", "zoom-in-symbolic" },
     { "plus.rectangle", "list-add-symbolic" },
     { "plus.square.dashed", "list-add-symbolic" },
     { "point.3.connected.trianglepath.dotted", "network-workgroup-symbolic" },
+    { "power", "system-shutdown-symbolic" },
     { "printer", "document-print-symbolic" },
     { "puzzlepiece.extension", "application-x-addon-symbolic" },
     { "questionmark.circle", "system-help-symbolic" },
     { "questionmark.diamond", "system-help-symbolic" },
     { "record", "media-record-symbolic" },
     { "record.circle", "media-record-symbolic" },
+    { "record.circle.fill", "media-record-symbolic" },
     { "rectangle.righthalf.filled", "sidebar-show-right-symbolic" },
     { "rectangle.split.2x1", "view-dual-symbolic" },
     { "rectangle.split.3x1", "view-dual-symbolic" },
+    { "repeat", "media-playlist-repeat-symbolic" },
+    { "repeat.1", "media-playlist-repeat-song-symbolic" },
     { "rotate.left", "object-rotate-left-symbolic" },
     { "rotate.right", "object-rotate-right-symbolic" },
+    { "scissors", "edit-cut-symbolic" },
     { "share", "document-send-symbolic" },
     { "shippingbox", "package-x-generic-symbolic" },
     { "shuffle", "media-playlist-shuffle-symbolic" },
@@ -1431,16 +1619,20 @@ static const struct {
     { "sidebar.right", "sidebar-show-right-symbolic" },
     { "sidebar.trailing", "sidebar-show-right-symbolic" },
     { "sparkles", "star-new-symbolic" },
+    { "speaker.slash", "audio-volume-muted-symbolic" },
+    { "speaker.slash.fill", "audio-volume-muted-symbolic" },
+    { "speaker.wave.1", "audio-volume-low-symbolic" },
+    { "speaker.wave.1.fill", "audio-volume-low-symbolic" },
     { "square.and.arrow.down", "folder-download-symbolic" },
     { "square.and.arrow.up", "document-send-symbolic" },
     { "square.and.pencil", "document-edit-symbolic" },
     { "square.grid.2x2", "view-grid-symbolic" },
     { "square.grid.3x2", "view-grid-symbolic" },
     { "square.grid.3x3", "view-app-grid-symbolic" },
-    { "star", "starred-symbolic" },
-    { "star.fill", "starred-symbolic" },
     { "stop", "media-playback-stop-symbolic" },
     { "stop.fill", "media-playback-stop-symbolic" },
+    { "sun.max", "weather-clear-symbolic" },
+    { "sun.max.fill", "display-brightness-symbolic" },
     { "tag", "bookmark-new-symbolic" },
     { "target", "find-location-symbolic" },
     { "terminal", "utilities-terminal-symbolic" },
@@ -1454,31 +1646,613 @@ static const struct {
     { "textformat.alt", "format-text-rich-symbolic" },
     { "textformat.size", "format-text-rich-symbolic" },
     { "trash", "user-trash-symbolic" },
-    { "trash.fill", "user-trash-symbolic" },
     { "tray.and.arrow.down", "folder-download-symbolic" },
+    { "tv", "tv-symbolic" },
     { "uiwindow.split.2x1", "view-dual-symbolic" },
     { "underline", "format-text-underline-symbolic" },
+    { "wifi", "network-wireless-signal-excellent-symbolic" },
+    { "wifi.slash", "network-wireless-disabled-symbolic" },
     { "wrench.and.screwdriver", "preferences-other-symbolic" },
     { "xmark", "window-close-symbolic" },
-    { "xmark.circle", "window-close-symbolic" },
     { "xmark.octagon", "dialog-error-symbolic" },
+    { "accessibility.fill", "preferences-desktop-accessibility-symbolic" },
+    { "airplane", "airplane-mode-symbolic" },
+    { "arrow.2.squarepath", "media-playlist-repeat-symbolic" },
+    { "arrow.turn.up.left", "mail-reply-sender-symbolic" },
+    { "arrow.turn.up.right", "mail-forward-symbolic" },
+    { "arrow.up.right.and.arrow.down.left", "view-restore-symbolic" },
+    { "arrow.uturn.forward", "edit-redo-symbolic" },
+    { "arrow.uturn.left", "edit-undo-symbolic" },
+    { "arrow.uturn.right", "edit-redo-symbolic" },
+    { "eye.fill", "view-reveal-symbolic" },
+    { "faceid", "auth-face-symbolic" },
+    { "fork.knife", "emoji-food-symbolic" },
+    { "icloud", "weather-overcast-symbolic" },
+    { "line.horizontal.3", "view-list-symbolic" },
+    { "list.number", "view-list-ordered-symbolic" },
+    { "macwindow.on.rectangle", "view-paged-symbolic" },
+    { "pencil.line", "document-edit-symbolic" },
+    { "person.badge.plus.fill", "contact-new-symbolic" },
+    { "person.fill.badge.plus", "contact-new-symbolic" },
+    { "phone.arrow.down.left", "call-incoming-symbolic" },
+    { "phone.arrow.down.left.fill", "call-incoming-symbolic" },
+    { "phone.arrow.up.right", "call-outgoing-symbolic" },
+    { "phone.arrow.up.right.fill", "call-outgoing-symbolic" },
+    { "photo.on.rectangle.fill", "image-x-generic-symbolic" },
+    { "scanner", "scanner-symbolic" },
+    { "scanner.fill", "scanner-symbolic" },
+    { "speaker.wave.2", "audio-volume-medium-symbolic" },
+    { "speaker.wave.2.fill", "audio-volume-medium-symbolic" },
+    { "speaker.wave.3", "audio-volume-high-symbolic" },
+    { "speaker.wave.3.fill", "audio-volume-high-symbolic" },
+    { "square.grid.2x2.fill", "view-grid-symbolic" },
+    { "star.fill", "starred-symbolic" },
+    { "star.leadinghalf.filled", "semi-starred-symbolic" },
+    { "strikethrough", "format-text-strikethrough-symbolic" },
+    { "text.aligncenter", "format-justify-center-symbolic" },
+    { "text.alignright", "format-justify-right-symbolic" },
+    { "touchid", "auth-fingerprint-symbolic" },
+    { "tray.and.arrow.up", "send-to-symbolic" },
+    { "checkmark", "object-select-symbolic" },
+    { "info.circle", "help-about-symbolic" },
 };
 
 static const struct {
     const char *symbol;
     const char *svg;
 } tablerSymbols[] = {
+    { "arrow.down", "tabler-arrow-down" },
+    { "arrow.left", "tabler-arrow-left" },
+    { "arrow.right", "tabler-arrow-right" },
+    { "arrow.up", "tabler-arrow-up" },
+    { "arrowshape.down", "tabler-arrow-big-down" },
+    { "arrowshape.down.fill", "tabler-arrow-big-down-filled" },
+    { "arrowshape.up", "tabler-arrow-big-up" },
+    { "arrowshape.up.fill", "tabler-arrow-big-up-filled" },
+    { "at", "tabler-at" },
     { "atom", "tabler-atom" },
+    { "battery.0", "tabler-battery" },
+    { "bell.fill", "tabler-bell-filled" },
+    { "cart", "tabler-shopping-cart" },
+    { "cart.fill", "tabler-shopping-cart-filled" },
+    { "cloud.fill", "tabler-cloud-filled" },
+    { "exclamationmark.circle", "tabler-alert-circle" },
+    { "flame", "tabler-flame" },
+    { "flame.fill", "tabler-flame-filled" },
+    { "gift", "tabler-gift" },
+    { "gift.fill", "tabler-gift-filled" },
+    { "hand.raised", "tabler-hand-stop" },
+    { "hand.thumbsdown", "tabler-thumb-down" },
+    { "hand.thumbsdown.fill", "tabler-thumb-down-filled" },
+    { "hand.thumbsup", "tabler-thumb-up" },
+    { "hand.thumbsup.fill", "tabler-thumb-up-filled" },
+    { "heart", "tabler-heart" },
+    { "leaf", "tabler-leaf" },
     { "line.3.horizontal.decrease", "tabler-filter" },
     // The enclosure is not drawn, as for the other circle names.
     { "line.3.horizontal.decrease.circle", "tabler-filter" },
     // Another order of the same words, probably for Mail's message filter button; the fill is not drawn either.
     { "line.horizontal.3.decrease.circle", "tabler-filter" },
     { "line.horizontal.3.decrease.circle.fill", "tabler-filter" },
+    { "location.fill", "tabler-location-filled" },
+    { "map", "tabler-map" },
+    { "map.fill", "tabler-map-filled" },
+    { "moon.fill", "tabler-moon-filled" },
+    { "paperplane", "tabler-send" },
+    { "paperplane.fill", "tabler-send-filled" },
+    { "person.3", "tabler-users-group" },
+    { "person.3.fill", "tabler-users-group" },
+    { "photo.stack", "tabler-library-photo" },
+    { "photo.stack.fill", "tabler-library-photo-filled" },
+    { "pin.slash", "tabler-pinned-off" },
+    { "qrcode", "tabler-qrcode" },
+    { "questionmark", "tabler-question-mark" },
     { "ruler", "tabler-ruler-2" },
     { "square.stack.3d.up", "tabler-stack-2" },
     { "text.viewfinder", "tabler-text-scan-2" },
+    { "trash.slash", "tabler-trash-off" },
+    { "video.slash", "tabler-video-off" },
+    { "accessibility", "tabler-accessible" },
+    { "airplane.arrival", "tabler-plane-arrival-filled" },
+    { "airplane.departure", "tabler-plane-departure-filled" },
+    { "ant", "tabler-bug" },
+    { "ant.fill", "tabler-bug-filled" },
+    { "app", "tabler-square-rounded" },
+    { "app.fill", "tabler-square-rounded-filled" },
+    { "archivebox.fill", "tabler-archive-filled" },
+    { "arrow.backward", "tabler-arrow-left" },
+    { "arrow.forward", "tabler-arrow-right" },
+    { "arrow.left.and.right", "tabler-arrows-horizontal" },
+    { "arrow.triangle.turn.up.right.diamond", "tabler-direction-sign" },
+    { "arrow.triangle.turn.up.right.diamond.fill", "tabler-direction-sign-filled" },
+    { "arrow.up.and.down", "tabler-arrows-vertical" },
+    { "arrow.up.forward", "tabler-arrow-up-right" },
+    { "backward", "tabler-player-track-prev" },
+    { "bag", "tabler-shopping-bag" },
+    { "battery.0percent", "tabler-battery" },
+    { "bicycle", "tabler-bike" },
+    { "bolt", "tabler-bolt" },
+    { "bolt.fill", "tabler-bolt-filled" },
+    { "bolt.slash", "tabler-bolt-off" },
+    { "brain", "tabler-brain" },
+    { "briefcase", "tabler-briefcase" },
+    { "briefcase.fill", "tabler-briefcase-filled" },
+    { "bubble", "tabler-message-circle" },
+    { "bubble.fill", "tabler-message-circle-filled" },
+    { "bubble.left", "tabler-message-circle" },
+    { "bubble.left.and.text.bubble.right", "tabler-messages" },
+    { "bubble.left.fill", "tabler-message-circle-filled" },
+    { "building", "tabler-building" },
+    { "bus", "tabler-bus" },
+    { "bus.fill", "tabler-bus-filled" },
+    { "character", "tabler-typography" },
+    { "chart.bar.doc.horizontal", "tabler-report-analytics" },
+    { "chart.line.downtrend.xyaxis", "tabler-trending-down" },
+    { "chart.line.uptrend.xyaxis", "tabler-trending-up" },
+    { "chart.xyaxis.line", "tabler-chart-line" },
+    { "checkmark.seal.fill", "tabler-rosette-discount-check-filled" },
+    { "checkmark.shield", "tabler-shield-check" },
+    { "checkmark.shield.fill", "tabler-shield-check-filled" },
+    { "chevron.compact.down", "tabler-chevron-compact-down" },
+    { "chevron.compact.left", "tabler-chevron-compact-left" },
+    { "chevron.compact.up", "tabler-chevron-compact-up" },
+    { "chevron.left.forwardslash.chevron.right", "tabler-code" },
+    { "chevron.left.slash.chevron.right", "tabler-code" },
+    { "chevron.up.chevron.down", "tabler-selector" },
+    { "circle.grid.3x3", "tabler-grid-dots" },
+    { "circle.grid.3x3.fill", "tabler-grid-dots" },
+    { "clock.arrow.circlepath", "tabler-history" },
+    { "clock.arrow.trianglehead.counterclockwise.rotate.90", "tabler-history" },
+    { "cpu", "tabler-cpu" },
+    { "crop", "tabler-crop" },
+    { "cross", "tabler-cross" },
+    { "cross.fill", "tabler-cross-filled" },
+    { "crown", "tabler-crown" },
+    { "crown.fill", "tabler-crown-filled" },
+    { "doc.fill", "tabler-file-filled" },
+    { "doc.plaintext.fill", "tabler-file-text-filled" },
+    { "doc.text.fill", "tabler-file-text-filled" },
+    { "document.fill", "tabler-file-filled" },
+    { "dollarsign", "tabler-currency-dollar" },
+    { "dot.radiowaves.left.and.right", "tabler-access-point" },
+    { "drop", "tabler-droplet" },
+    { "drop.fill", "tabler-droplet-filled" },
+    { "ear", "tabler-ear" },
+    { "envelope.open.fill", "tabler-mail-opened-filled" },
+    { "exclamationmark.circle.fill", "tabler-alert-circle-filled" },
+    { "exclamationmark.shield", "tabler-shield-exclamation" },
+    { "face.smiling.fill", "tabler-mood-smile-filled" },
+    { "face.smiling.inverse", "tabler-mood-smile-filled" },
+    { "figure.american.football", "tabler-ball-american-football" },
+    { "figure.martial.arts", "tabler-karate" },
+    { "figure.outdoor.cycle", "tabler-bike" },
+    { "figure.pool.swim", "tabler-swimming" },
+    { "figure.skiing.downhill", "tabler-ski-jumping" },
+    { "figure.snowboarding", "tabler-snowboarding" },
+    { "figure.strengthtraining.traditional", "tabler-barbell" },
+    { "figure.table.tennis", "tabler-ping-pong" },
+    { "film", "tabler-movie" },
+    { "film.fill", "tabler-movie-filled" },
+    { "forward", "tabler-player-track-next" },
+    { "function", "tabler-math-function" },
+    { "globe.americas", "tabler-world" },
+    { "globe.europe.africa", "tabler-world" },
+    { "graduationcap", "tabler-school" },
+    { "graduationcap.fill", "tabler-school-filled" },
+    { "hand.point.up.left", "tabler-hand-finger" },
+    { "hand.raised.slash", "tabler-hand-off" },
+    { "hand.wave", "tabler-hand-move" },
+    { "heart.slash", "tabler-heart-off" },
+    { "hourglass", "tabler-hourglass" },
+    { "hourglass.bottomhalf.filled", "tabler-hourglass-low" },
+    { "icloud.and.arrow.down", "tabler-cloud-download" },
+    { "icloud.and.arrow.up", "tabler-cloud-upload" },
+    { "icloud.fill", "tabler-cloud-filled" },
+    { "infinity", "tabler-infinity" },
+    { "iphone.radiowaves.left.and.right", "tabler-device-mobile-vibration" },
+    { "key", "tabler-key" },
+    { "key.slash", "tabler-key-off" },
+    { "ladybug", "tabler-bug" },
+    { "ladybug.fill", "tabler-bug-filled" },
+    { "laptopcomputer.and.iphone", "tabler-devices" },
+    { "lasso", "tabler-lasso" },
+    { "list.bullet.clipboard", "tabler-clipboard-list" },
+    { "list.bullet.clipboard.fill", "tabler-clipboard-list-filled" },
+    { "location.north", "tabler-navigation" },
+    { "location.north.fill", "tabler-navigation-filled" },
+    { "location.north.line", "tabler-navigation" },
+    { "location.north.line.fill", "tabler-navigation-filled" },
+    { "megaphone", "tabler-speakerphone" },
+    { "message", "tabler-message-circle" },
+    { "message.fill", "tabler-message-circle-filled" },
+    { "mug", "tabler-mug" },
+    { "mug.fill", "tabler-mug-filled" },
+    { "nosign", "tabler-ban" },
+    { "paintpalette", "tabler-palette" },
+    { "paintpalette.fill", "tabler-palette-filled" },
+    { "percent", "tabler-percentage" },
+    { "person.crop.square", "tabler-user-square" },
+    { "person.crop.square.fill", "tabler-user-square-filled" },
+    { "person.text.rectangle", "tabler-id" },
+    { "person.text.rectangle.fill", "tabler-id-filled" },
+    { "pills", "tabler-pills" },
+    { "pills.fill", "tabler-pills-filled" },
+    { "pip", "tabler-picture-in-picture" },
+    { "plus.forwardslash.minus", "tabler-plus-minus" },
+    { "questionmark.circle.fill", "tabler-help-circle-filled" },
+    { "quote.opening", "tabler-quote-filled" },
+    { "rectangle.on.rectangle", "tabler-squares" },
+    { "rectangle.on.rectangle.angled", "tabler-cards" },
+    { "rectangle.portrait.and.arrow.forward", "tabler-logout" },
+    { "rectangle.portrait.and.arrow.forward.fill", "tabler-logout" },
+    { "rectangle.portrait.and.arrow.right", "tabler-logout" },
+    { "rectangle.portrait.and.arrow.right.fill", "tabler-logout" },
+    { "rectangle.ratio.16.to.9", "tabler-crop-16-9" },
+    { "rosette", "tabler-rosette" },
+    { "seal", "tabler-rosette" },
+    { "seal.fill", "tabler-rosette-filled" },
+    { "shield", "tabler-shield" },
+    { "shield.checkered", "tabler-shield-checkered" },
+    { "shield.fill", "tabler-shield-filled" },
+    { "shield.lefthalf.filled", "tabler-shield-half" },
+    { "shield.pattern.checkered", "tabler-shield-checkered" },
+    { "shield.slash", "tabler-shield-off" },
+    { "signature", "tabler-signature" },
+    { "slider.horizontal.3", "tabler-adjustments-horizontal" },
+    { "sparkle", "tabler-sparkle" },
+    { "sparkle.fill", "tabler-sparkle-filled" },
+    { "speaker.fill", "tabler-volume-4-filled" },
+    { "square", "tabler-square" },
+    { "square.2.layers.3d", "tabler-stack" },
+    { "square.2.layers.3d.fill", "tabler-stack-filled" },
+    { "square.and.arrow.down.on.square", "tabler-stack-push" },
+    { "square.and.arrow.up.on.square", "tabler-stack-pop" },
+    { "square.fill", "tabler-square-filled" },
+    { "square.on.square", "tabler-squares" },
+    { "stopwatch", "tabler-stopwatch" },
+    { "storefront", "tabler-building-store" },
+    { "tag.fill", "tabler-tag-filled" },
+    { "text.bubble", "tabler-message" },
+    { "text.bubble.fill", "tabler-message-filled" },
+    { "text.document.fill", "tabler-file-text-filled" },
+    { "text.magnifyingglass", "tabler-list-search" },
+    { "text.page.fill", "tabler-file-text-filled" },
+    { "theatermasks", "tabler-masks-theater" },
+    { "thermometer", "tabler-temperature" },
+    { "thermometer.medium", "tabler-temperature" },
+    { "ticket", "tabler-ticket" },
+    { "ticket.fill", "tabler-ticket-filled" },
+    { "timer", "tabler-stopwatch" },
+    { "tram", "tabler-train" },
+    { "tram.fill", "tabler-train-filled" },
+    { "tram.fill.tunnel", "tabler-train-filled" },
+    { "translate", "tabler-language" },
+    { "trophy", "tabler-trophy" },
+    { "trophy.fill", "tabler-trophy-filled" },
+    { "umbrella", "tabler-umbrella" },
+    { "umbrella.fill", "tabler-umbrella-filled" },
+    { "wand.and.rays", "tabler-wand" },
+    { "waveform.path.ecg", "tabler-activity" },
+    { "xmark.square", "tabler-square-x" },
+    { "xmark.square.fill", "tabler-square-x-filled" },
+    { "arrow.up.right", "tabler-arrow-up-right" },
+    { "arrow.up.left", "tabler-arrow-up-left" },
+    { "arrow.down.right", "tabler-arrow-down-right" },
+    { "arrow.down.left", "tabler-arrow-down-left" },
+    { "key.fill", "tabler-key-filled" },
 };
+
+// What is done to the base icon of a composed symbol, in this order. The base is an SVG icon or, when its name has no
+// '-' in it, another symbol.
+enum {
+    kMirror = 1, // mirrored left to right
+    kTurnRight = 2, // turned by 90 degrees clockwise
+    kTurnLeft = 4, // turned by 90 degrees anticlockwise
+    kOpaque = 8, // the translucent parts of an Adwaita icon drawn solid
+    kFill = 16, // the outline filled, with the details inside it cut out
+    kRing = 32, // the icon inside a circle
+    kDisc = 64, // the icon cut out of a filled circle
+    kWide = 128, // the icon at its full size inside the circle of kDisc
+    kDot = 256, // a dot on the top right corner
+    kCentre = 512, // the second icon in the middle instead of the bottom right corner
+    kCentreLow = 1024, // the same, a little lower
+    kLens = 2048, // the second icon in the lens of the Adwaita search glass
+    kCut = 4096, // the second icon cut out of the base
+    kSlash = 8192, // struck through from the top left to the bottom right
+};
+
+static const struct {
+    const char *symbol;
+    const char *base;
+    int flags;
+    const char *badge; // a second icon, or NULL
+} composedSymbols[] = {
+    { "airplane.circle", "airplane-mode-symbolic", kRing, NULL },
+    { "airplane.circle.fill", "airplane-mode-symbolic", kDisc, NULL },
+    { "antenna.radiowaves.left.and.right.slash", "network-wireless-signal-excellent-symbolic", kSlash, NULL },
+    { "app.background.dotted", "square.dashed", kCentre, "tabler-square-rounded" },
+    { "app.badge", "tabler-square-rounded", kDot, NULL },
+    { "app.badge.checkmark", "tabler-square-rounded", 0, "object-select-symbolic" },
+    { "app.badge.checkmark.fill", "tabler-square-rounded-filled", 0, "object-select-symbolic" },
+    { "app.badge.fill", "tabler-square-rounded-filled", kDot, NULL },
+    { "arrow.2.circlepath", "tabler-refresh", kMirror, NULL },
+    { "arrow.2.circlepath.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.2.circlepath.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
+    { "arrow.backward.circle", "tabler-arrow-left", kRing, NULL },
+    { "arrow.backward.circle.fill", "tabler-arrow-left", kDisc, NULL },
+    { "arrow.clockwise.circle", "view-refresh-symbolic", kRing, NULL },
+    { "arrow.clockwise.circle.fill", "view-refresh-symbolic", kDisc, NULL },
+    { "arrow.clockwise.icloud", "weather-overcast-symbolic", 0, "view-refresh-symbolic" },
+    { "arrow.counterclockwise.circle", "edit-undo-symbolic", kRing, NULL },
+    { "arrow.counterclockwise.circle.fill", "edit-undo-symbolic", kDisc, NULL },
+    { "arrow.down.circle.fill", "tabler-arrow-down", kDisc, NULL },
+    { "arrow.down.right.and.arrow.up.left", "view-restore-symbolic", kMirror, NULL },
+    { "arrow.forward.circle", "tabler-arrow-right", kRing, NULL },
+    { "arrow.forward.circle.fill", "tabler-arrow-right", kDisc, NULL },
+    { "arrow.left.circle", "tabler-arrow-left", kRing, NULL },
+    { "arrow.left.circle.fill", "tabler-arrow-left", kDisc, NULL },
+    { "arrow.right.circle", "tabler-arrow-right", kRing, NULL },
+    { "arrow.right.circle.fill", "tabler-arrow-right", kDisc, NULL },
+    { "arrow.triangle.2.circlepath", "tabler-refresh", kMirror, NULL },
+    { "arrow.triangle.2.circlepath.camera", "camera-photo-symbolic", 0, "arrow.2.circlepath" },
+    { "arrow.triangle.2.circlepath.camera.fill", "camera-photo-symbolic", kFill, "arrow.2.circlepath" },
+    { "arrow.triangle.2.circlepath.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.triangle.2.circlepath.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
+    { "arrow.triangle.2.circlepath.icloud", "weather-overcast-symbolic", 0, "arrow.2.circlepath" },
+    { "arrow.triangle.turn.up.right.circle", "tabler-arrow-forward-up", kRing, NULL },
+    { "arrow.triangle.turn.up.right.circle.fill", "tabler-arrow-forward-up", kDisc, NULL },
+    { "arrow.trianglehead.2.clockwise", "tabler-refresh", kMirror, NULL },
+    { "arrow.trianglehead.2.clockwise.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.trianglehead.2.clockwise.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
+    { "arrow.trianglehead.2.clockwise.rotate.90", "tabler-refresh", kMirror, NULL },
+    { "arrow.trianglehead.2.clockwise.rotate.90.circle", "tabler-refresh", kMirror | kRing, NULL },
+    { "arrow.trianglehead.2.clockwise.rotate.90.circle.fill", "tabler-refresh", kMirror | kDisc, NULL },
+    { "arrow.up.arrow.down.circle", "tabler-arrows-down-up", kRing, NULL },
+    { "arrow.up.arrow.down.circle.fill", "tabler-arrows-down-up", kDisc, NULL },
+    { "arrow.up.backward.and.arrow.down.forward", "view-fullscreen-symbolic", kMirror, NULL },
+    { "arrow.up.forward.square.fill", "tabler-square-filled", kCentre | kCut, "tabler-arrow-up-right" },
+    { "arrow.up.left.and.arrow.down.right", "view-fullscreen-symbolic", kMirror, NULL },
+    { "arrow.uturn.down", "edit-undo-symbolic", kTurnLeft, NULL },
+    { "arrowshape.down.circle", "tabler-arrow-big-down", kRing, NULL },
+    { "arrowshape.down.circle.fill", "tabler-arrow-big-down-filled", kDisc, NULL },
+    { "arrowshape.up.circle", "tabler-arrow-big-up", kRing, NULL },
+    { "arrowshape.up.circle.fill", "tabler-arrow-big-up-filled", kDisc, NULL },
+    { "at.circle", "tabler-at", kRing, NULL },
+    { "at.circle.fill", "tabler-at", kDisc, NULL },
+    { "backward.circle", "media-seek-backward-symbolic", kRing, NULL },
+    { "backward.circle.fill", "media-seek-backward-symbolic", kDisc, NULL },
+    { "bag.circle", "tabler-shopping-bag", kRing, NULL },
+    { "bag.circle.fill", "tabler-shopping-bag", kDisc, NULL },
+    { "battery.100", "battery-level-100-symbolic", kTurnRight, NULL },
+    { "battery.100.bolt", "battery-level-100-symbolic", kTurnRight | kCentre | kCut, "tabler-bolt-filled" },
+    { "battery.100percent", "battery-level-100-symbolic", kTurnRight, NULL },
+    { "battery.100percent.bolt", "battery-level-100-symbolic", kTurnRight | kCentre | kCut, "tabler-bolt-filled" },
+    { "battery.25", "battery-level-30-symbolic", kTurnRight, NULL },
+    { "battery.25percent", "battery-level-30-symbolic", kTurnRight, NULL },
+    { "battery.50", "battery-level-50-symbolic", kTurnRight, NULL },
+    { "battery.50percent", "battery-level-50-symbolic", kTurnRight, NULL },
+    { "battery.75", "battery-level-80-symbolic", kTurnRight, NULL },
+    { "battery.75percent", "battery-level-80-symbolic", kTurnRight, NULL },
+    { "bell.circle", "preferences-system-notifications-symbolic", kRing, NULL },
+    { "bell.circle.fill", "preferences-system-notifications-symbolic", kDisc, NULL },
+    { "bell.slash.fill", "preferences-system-notifications-symbolic", kFill | kSlash, NULL },
+    { "bolt.badge.a", "tabler-bolt", 0, "tabler-circle-letter-a" },
+    { "bolt.badge.a.fill", "tabler-bolt-filled", 0, "tabler-circle-letter-a-filled" },
+    { "bolt.circle", "tabler-bolt", kRing, NULL },
+    { "bolt.circle.fill", "tabler-bolt-filled", kDisc, NULL },
+    { "bolt.slash.fill", "tabler-bolt-filled", kSlash, NULL },
+    { "book.closed.fill", "user-bookmarks-symbolic", kFill, NULL },
+    { "bookmark.circle", "user-bookmarks-symbolic", kRing, NULL },
+    { "bookmark.circle.fill", "user-bookmarks-symbolic", kDisc, NULL },
+    { "bookmark.fill", "user-bookmarks-symbolic", kFill, NULL },
+    { "bookmark.slash", "user-bookmarks-symbolic", kSlash, NULL },
+    { "bookmark.slash.fill", "user-bookmarks-symbolic", kFill | kSlash, NULL },
+    { "briefcase.circle", "tabler-briefcase", kRing, NULL },
+    { "briefcase.circle.fill", "tabler-briefcase-filled", kDisc, NULL },
+    { "bubble.left.and.text.bubble.right.fill", "tabler-messages", kFill, NULL },
+    { "bubble.right", "tabler-message-circle", kMirror, NULL },
+    { "bubble.right.fill", "tabler-message-circle-filled", kMirror, NULL },
+    { "calendar.badge.checkmark", "x-office-calendar-symbolic", 0, "object-select-symbolic" },
+    { "calendar.badge.clock", "x-office-calendar-symbolic", 0, "preferences-system-time-symbolic" },
+    { "calendar.badge.exclamationmark", "x-office-calendar-symbolic", 0, "tabler-alert-circle-filled" },
+    { "calendar.badge.minus", "x-office-calendar-symbolic", 0, "list-remove-symbolic" },
+    { "calendar.badge.plus", "x-office-calendar-symbolic", 0, "list-add-symbolic" },
+    { "calendar.circle", "x-office-calendar-symbolic", kRing, NULL },
+    { "calendar.circle.fill", "x-office-calendar-symbolic", kDisc, NULL },
+    { "camera.fill", "camera-photo-symbolic", kFill, NULL },
+    { "character.bubble", "tabler-message-circle", kCentre, "tabler-typography" },
+    { "character.bubble.fill", "tabler-message-circle-filled", kCentre | kCut, "tabler-typography" },
+    { "character.cursor.ibeam", "tabler-typography", 0, "tabler-cursor-text" },
+    { "checkmark.bubble", "tabler-message-circle", kCentre, "object-select-symbolic" },
+    { "checkmark.bubble.fill", "tabler-message-circle-filled", kCentre | kCut, "object-select-symbolic" },
+    { "checkmark.circle", "object-select-symbolic", kRing, NULL },
+    { "checkmark.circle.badge.questionmark", "checkmark.circle", 0, "tabler-question-mark" },
+    { "checkmark.circle.badge.xmark", "checkmark.circle", 0, "window-close-symbolic" },
+    { "checkmark.circle.fill", "object-select-symbolic", kDisc, NULL },
+    { "checkmark.message", "tabler-message-circle", kCentre, "object-select-symbolic" },
+    { "checkmark.message.fill", "tabler-message-circle-filled", kCentre | kCut, "object-select-symbolic" },
+    { "chevron.backward.circle", "go-previous-symbolic", kRing, NULL },
+    { "chevron.backward.circle.fill", "go-previous-symbolic", kDisc, NULL },
+    { "chevron.down.circle", "go-down-symbolic", kRing, NULL },
+    { "chevron.down.circle.fill", "go-down-symbolic", kDisc, NULL },
+    { "chevron.forward.circle", "go-next-symbolic", kRing, NULL },
+    { "chevron.forward.circle.fill", "go-next-symbolic", kDisc, NULL },
+    { "chevron.left.circle", "go-previous-symbolic", kRing, NULL },
+    { "chevron.left.circle.fill", "go-previous-symbolic", kDisc, NULL },
+    { "chevron.right.circle", "go-next-symbolic", kRing, NULL },
+    { "chevron.right.circle.fill", "go-next-symbolic", kDisc, NULL },
+    { "chevron.up.circle", "go-up-symbolic", kRing, NULL },
+    { "chevron.up.circle.fill", "go-up-symbolic", kDisc, NULL },
+    { "clock.badge.checkmark", "preferences-system-time-symbolic", 0, "object-select-symbolic" },
+    { "cross.circle", "tabler-cross", kRing, NULL },
+    { "cross.circle.fill", "tabler-cross-filled", kDisc, NULL },
+    { "doc.badge.ellipsis", "text-x-generic-symbolic", 0, "view-more-horizontal-symbolic" },
+    { "dollarsign.arrow.circlepath", "view-refresh-symbolic", kCentre, "tabler-currency-dollar" },
+    { "dollarsign.circle", "tabler-currency-dollar", kRing, NULL },
+    { "dollarsign.circle.fill", "tabler-currency-dollar", kDisc, NULL },
+    { "dot.radiowaves.right", "network-wireless-signal-excellent-symbolic", kTurnRight, NULL },
+    { "ellipsis.bubble", "tabler-message-circle", kCentre, "view-more-horizontal-symbolic" },
+    { "ellipsis.bubble.fill", "tabler-message-circle-filled", kCentre | kCut, "view-more-horizontal-symbolic" },
+    { "ellipsis.circle", "view-more-horizontal-symbolic", kRing, NULL },
+    { "ellipsis.circle.fill", "view-more-horizontal-symbolic", kDisc, NULL },
+    { "ellipsis.message", "tabler-message-circle", kCentre, "view-more-horizontal-symbolic" },
+    { "ellipsis.message.fill", "tabler-message-circle-filled", kCentre | kCut, "view-more-horizontal-symbolic" },
+    { "envelope.circle", "mail-unread-symbolic", kRing, NULL },
+    { "envelope.circle.fill", "mail-unread-symbolic", kDisc, NULL },
+    { "exclamationmark.bubble", "tabler-message-circle", kCentre, "tabler-exclamation-mark" },
+    { "exclamationmark.bubble.fill", "tabler-message-circle-filled", kCentre | kCut, "tabler-exclamation-mark" },
+    { "exclamationmark.message", "tabler-message-circle", kCentre, "tabler-exclamation-mark" },
+    { "exclamationmark.message.fill", "tabler-message-circle-filled", kCentre | kCut, "tabler-exclamation-mark" },
+    { "exclamationmark.shield.fill", "tabler-shield-filled", kCentre | kCut, "tabler-exclamation-mark" },
+    { "eye.circle", "view-reveal-symbolic", kRing, NULL },
+    { "eye.circle.fill", "view-reveal-symbolic", kDisc, NULL },
+    { "figure.child.and.lock", "preferences-system-parental-controls-symbolic", 0, "system-lock-screen-symbolic" },
+    { "fork.knife.circle", "emoji-food-symbolic", kRing, NULL },
+    { "fork.knife.circle.fill", "emoji-food-symbolic", kDisc, NULL },
+    { "forward.circle", "media-seek-forward-symbolic", kRing, NULL },
+    { "forward.circle.fill", "media-seek-forward-symbolic", kDisc, NULL },
+    { "gear.badge", "emblem-system-symbolic", kDot, NULL },
+    { "globe.americas.fill", "tabler-world", kDisc | kWide, NULL },
+    { "globe.europe.africa.fill", "tabler-world", kDisc | kWide, NULL },
+    { "hand.point.up.left.fill", "tabler-hand-finger", kFill, NULL },
+    { "hand.raised.circle", "tabler-hand-stop", kRing, NULL },
+    { "hand.raised.circle.fill", "tabler-hand-stop", kDisc, NULL },
+    { "hand.raised.fill", "tabler-hand-stop", kFill, NULL },
+    { "hand.raised.slash.fill", "tabler-hand-stop", kFill | kSlash, NULL },
+    { "hand.wave.fill", "tabler-hand-move", kFill, NULL },
+    { "heart.circle", "tabler-heart", kRing, NULL },
+    { "heart.circle.fill", "emote-love-symbolic", kDisc, NULL },
+    { "heart.slash.fill", "heart.fill", kSlash, NULL },
+    { "heart.text.square", "tabler-square", kCentre, "tabler-heart" },
+    { "icloud.and.arrow.down.fill", "tabler-cloud-filled", kCentre | kCut, "tabler-arrow-down" },
+    { "icloud.and.arrow.up.fill", "tabler-cloud-filled", kCentre | kCut, "tabler-arrow-up" },
+    { "icloud.slash", "weather-overcast-symbolic", kSlash, NULL },
+    { "icloud.slash.fill", "tabler-cloud-filled", kSlash, NULL },
+    { "info.circle.fill", "help-about-symbolic", kFill, NULL },
+    { "inset.filled.rectangle.and.person.filled", "inset.filled.rectangle", 0, "avatar-default-symbolic" },
+    { "inset.filled.rectangle.and.person.filled.slash", "inset.filled.rectangle", kSlash, "avatar-default-symbolic" },
+    { "ipad.and.arrow.forward", "computer-apple-ipad-symbolic", 0, "tabler-arrow-right" },
+    { "iphone.and.arrow.forward", "phone-apple-iphone-symbolic", 0, "tabler-arrow-right" },
+    { "iphone.and.arrow.forward.inward", "phone-apple-iphone-symbolic", 0, "tabler-arrow-left" },
+    { "iphone.and.arrow.forward.outward", "phone-apple-iphone-symbolic", 0, "tabler-arrow-right" },
+    { "iphone.gen1.and.arrow.left", "phone-apple-iphone-symbolic", 0, "tabler-arrow-left" },
+    { "key.circle", "tabler-key", kRing, NULL },
+    { "key.circle.fill", "tabler-key", kDisc, NULL },
+    { "line.3.horizontal.decrease.circle.fill", "tabler-filter", kDisc, NULL },
+    { "link.circle", "insert-link-symbolic", kRing, NULL },
+    { "link.circle.fill", "insert-link-symbolic", kDisc, NULL },
+    { "location.circle", "tabler-location", kRing, NULL },
+    { "location.circle.fill", "tabler-location-filled", kDisc, NULL },
+    { "location.north.circle", "tabler-navigation", kRing, NULL },
+    { "location.north.circle.fill", "tabler-navigation-filled", kDisc, NULL },
+    { "location.viewfinder", "tabler-maximize", kCentre, "tabler-location" },
+    { "megaphone.fill", "tabler-speakerphone", kFill, NULL },
+    { "message.badge", "tabler-message-circle", kDot, NULL },
+    { "message.badge.fill", "tabler-message-circle-filled", kDot, NULL },
+    { "message.badge.filled.fill", "tabler-message-circle-filled", kDot, NULL },
+    { "message.circle", "tabler-message-circle", kRing, NULL },
+    { "message.circle.fill", "tabler-message-circle-filled", kDisc, NULL },
+    { "mic.circle", "audio-input-microphone-symbolic", kRing, NULL },
+    { "mic.circle.fill", "audio-input-microphone-symbolic", kDisc, NULL },
+    { "microphone.circle", "audio-input-microphone-symbolic", kRing, NULL },
+    { "microphone.circle.fill", "audio-input-microphone-symbolic", kDisc, NULL },
+    { "minus.circle", "list-remove-symbolic", kRing, NULL },
+    { "minus.circle.fill", "list-remove-symbolic", kDisc, NULL },
+    { "music.note.circle", "music.note", kRing, NULL },
+    { "music.note.circle.fill", "music.note", kDisc, NULL },
+    { "person.2.badge.plus", "system-users-symbolic", 0, "list-add-symbolic" },
+    { "person.2.badge.plus.fill", "system-users-symbolic", 0, "list-add-symbolic" },
+    { "person.2.crop.square.stack", "tabler-square-rounded", kCentre, "system-users-symbolic" },
+    { "person.and.background.dotted", "tabler-circle-dashed", kCentre, "avatar-default-symbolic" },
+    { "person.badge.clock", "avatar-default-symbolic", 0, "preferences-system-time-symbolic" },
+    { "person.badge.key", "avatar-default-symbolic", 0, "dialog-password-symbolic" },
+    { "person.badge.minus", "avatar-default-symbolic", 0, "list-remove-symbolic" },
+    { "person.badge.shield.checkmark", "avatar-default-symbolic", 0, "tabler-shield-check-filled" },
+    { "person.circle", "avatar-default-symbolic", kRing, NULL },
+    { "person.circle.fill", "avatar-default-symbolic", kDisc, NULL },
+    { "person.crop.circle.badge.checkmark", "avatar-default-symbolic", kRing, "object-select-symbolic" },
+    { "person.crop.circle.badge.clock", "avatar-default-symbolic", kRing, "preferences-system-time-symbolic" },
+    { "person.crop.circle.badge.exclamationmark", "avatar-default-symbolic", kRing, "tabler-alert-circle-filled" },
+    { "person.crop.circle.badge.minus", "avatar-default-symbolic", kRing, "list-remove-symbolic" },
+    { "person.crop.circle.badge.plus", "avatar-default-symbolic", kRing, "list-add-symbolic" },
+    { "person.crop.circle.badge.xmark", "avatar-default-symbolic", kRing, "window-close-symbolic" },
+    { "person.crop.rectangle", "tabler-rectangle", kCentre, "avatar-default-symbolic" },
+    { "person.crop.rectangle.fill", "tabler-rectangle-filled", kCentre | kCut, "avatar-default-symbolic" },
+    { "person.crop.rectangle.stack", "rectangle.stack", kCentreLow, "avatar-default-symbolic" },
+    { "person.fill.badge.minus", "avatar-default-symbolic", 0, "list-remove-symbolic" },
+    { "person.fill.checkmark", "avatar-default-symbolic", 0, "object-select-symbolic" },
+    { "person.fill.questionmark", "avatar-default-symbolic", 0, "tabler-question-mark" },
+    { "person.fill.viewfinder", "tabler-maximize", kCentre, "avatar-default-symbolic" },
+    { "person.fill.xmark", "avatar-default-symbolic", 0, "window-close-symbolic" },
+    { "person.slash", "avatar-default-symbolic", kSlash, NULL },
+    { "person.slash.fill", "avatar-default-symbolic", kSlash, NULL },
+    { "phone.bubble", "tabler-message-circle", kCentre, "call-start-symbolic" },
+    { "phone.bubble.fill", "tabler-message-circle-filled", kCentre | kCut, "call-start-symbolic" },
+    { "phone.bubble.left", "tabler-message-circle", kCentre, "call-start-symbolic" },
+    { "phone.bubble.left.fill", "tabler-message-circle-filled", kCentre | kCut, "call-start-symbolic" },
+    { "phone.circle", "call-start-symbolic", kRing, NULL },
+    { "phone.circle.fill", "call-start-symbolic", kDisc, NULL },
+    { "phone.down.circle", "call-stop-symbolic", kRing, NULL },
+    { "phone.down.circle.fill", "call-stop-symbolic", kDisc, NULL },
+    { "photo.badge.plus", "image-x-generic-symbolic", 0, "list-add-symbolic" },
+    { "photo.fill", "image-x-generic-symbolic", kFill, NULL },
+    { "pin.slash.fill", "view-pin-symbolic", kSlash, NULL },
+    { "play.circle", "media-playback-start-symbolic", kRing, NULL },
+    { "play.circle.fill", "media-playback-start-symbolic", kDisc, NULL },
+    { "play.square.stack", "rectangle.stack", kCentreLow, "media-playback-start-symbolic" },
+    { "plus.circle", "list-add-symbolic", kRing, NULL },
+    { "plus.circle.fill", "list-add-symbolic", kDisc, NULL },
+    { "qrcode.viewfinder", "tabler-maximize", kCentre, "tabler-qrcode" },
+    { "questionmark.bubble", "tabler-message-circle", kCentre, "tabler-question-mark" },
+    { "questionmark.bubble.fill", "tabler-message-circle-filled", kCentre | kCut, "tabler-question-mark" },
+    { "questionmark.message", "tabler-message-circle", kCentre, "tabler-question-mark" },
+    { "questionmark.message.fill", "tabler-message-circle-filled", kCentre | kCut, "tabler-question-mark" },
+    { "rectangle.and.text.magnifyingglass", "tabler-rectangle", kCentre, "tabler-list-search" },
+    { "rectangle.inset.filled.and.person.filled", "inset.filled.rectangle", 0, "avatar-default-symbolic" },
+    { "rectangle.on.rectangle.fill", "tabler-squares", kFill, NULL },
+    { "rectangle.ratio.9.to.16", "tabler-crop-16-9", kTurnRight, NULL },
+    { "rectangle.stack", "tabler-versions", kTurnRight, NULL },
+    { "rectangle.stack.fill", "tabler-versions", kTurnRight | kFill, NULL },
+    { "rectangle.stack.person.crop", "rectangle.stack", kCentreLow, "avatar-default-symbolic" },
+    { "shield.slash.fill", "tabler-shield-filled", kSlash, NULL },
+    { "sparkle.magnifyingglass", "system-search-symbolic", kLens, "tabler-sparkle-filled" },
+    { "speaker.circle", "speaker", kRing, NULL },
+    { "speaker.circle.fill", "tabler-volume-4-filled", kDisc, NULL },
+    { "speaker.wave.2.circle", "audio-volume-medium-symbolic", kRing, NULL },
+    { "speaker.wave.2.circle.fill", "audio-volume-medium-symbolic", kDisc, NULL },
+    { "square.fill.on.square.fill", "tabler-squares", kFill, NULL },
+    { "star", "non-starred-symbolic", kOpaque, NULL },
+    { "star.circle", "star", kRing, NULL },
+    { "star.circle.fill", "starred-symbolic", kDisc, NULL },
+    { "star.slash", "star", kSlash, NULL },
+    { "star.slash.fill", "starred-symbolic", kSlash, NULL },
+    { "stopwatch.fill", "tabler-stopwatch", kDisc | kWide, NULL },
+    { "theatermasks.fill", "tabler-masks-theater", kFill, NULL },
+    { "timer.circle", "tabler-stopwatch", kRing, NULL },
+    { "timer.circle.fill", "tabler-stopwatch", kDisc, NULL },
+    { "trash.fill", "user-trash-symbolic", kFill, NULL },
+    { "tray.and.arrow.up.fill", "send-to-symbolic", kFill, NULL },
+    { "video", "camera-video-symbolic", kMirror, NULL },
+    { "video.badge.plus", "camera-video-symbolic", kMirror, "list-add-symbolic" },
+    { "video.circle", "camera-video-symbolic", kMirror | kRing, NULL },
+    { "video.circle.fill", "camera-video-symbolic", kMirror | kDisc, NULL },
+    { "video.fill", "camera-video-symbolic", kMirror | kFill, NULL },
+    { "video.fill.badge.plus", "camera-video-symbolic", kMirror | kFill, "list-add-symbolic" },
+    { "video.slash.fill", "camera-video-symbolic", kMirror | kFill | kSlash, NULL },
+    { "waveform.badge.exclamationmark", "waveform", 0, "tabler-alert-circle-filled" },
+    { "wifi.exclamationmark", "network-wireless-signal-excellent-symbolic", 0, "tabler-alert-circle-filled" },
+    { "xmark.circle", "window-close-symbolic", kRing, NULL },
+};
+
+static int composedIndexForName(NSString *name) {
+    const char *string = [name UTF8String];
+    if (string == NULL)
+        return -1;
+    for (size_t i = 0; i < sizeof(composedSymbols) / sizeof(composedSymbols[0]); i++)
+        if (strcmp(composedSymbols[i].symbol, string) == 0)
+            return (int) i;
+    return -1;
+}
 
 static const char *svgNameForSymbol(NSString *name) {
     const char *string = [name UTF8String];
@@ -1526,8 +2300,270 @@ static NSBitmapImageRep *renderedRepForSymbol(const char *svgName, NSSize size) 
     }
 }
 
+// How much of the pixel at distance d from the centre of a circle of radius r
+// the circle covers.
+static CGFloat coverage(CGFloat r, CGFloat d) {
+    CGFloat c = r - d + 0.5;
+    return c < 0 ? 0 : c > 1 ? 1 : c;
+}
+
+static NSBitmapImageRep *blankRep(NSInteger width, NSInteger height) {
+    return [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL
+                                                    pixelsWide: width
+                                                    pixelsHigh: height
+                                                 bitsPerSample: 8
+                                               samplesPerPixel: 4
+                                                      hasAlpha: YES
+                                                      isPlanar: NO
+                                                colorSpaceName: NSDeviceRGBColorSpace
+                                                   bytesPerRow: width * 4
+                                                  bitsPerPixel: 32] autorelease];
+}
+
+// The coverage (0 to 1, row 0 on top) of an SVG icon or symbol drawn into frame, a rectangle in pixels with the origin
+// bottom left, of a width x height bitmap.
+static BOOL renderCoverage(const char *name, NSRect frame, NSInteger width, NSInteger height, float *out) {
+    NSBitmapImageRep *icon = nil;
+    if (strchr(name, '-') != NULL) {
+        icon = renderedRepForSymbol(name, NSMakeSize(frame.size.width / 2, frame.size.height / 2));
+        if (icon == nil)
+            return NO;
+    }
+    NSBitmapImageRep *rep = blankRep(width, height);
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithBitmapImageRep: rep]];
+    if (icon != nil) {
+        [icon drawInRect: frame];
+    } else {
+        [[NSColor blackColor] set];
+        NSImageSymbolDrawGlyph([NSString stringWithUTF8String: name], frame);
+    }
+    [NSGraphicsContext restoreGraphicsState];
+    unsigned char *data = [rep bitmapData];
+    for (NSInteger y = 0; y < height; y++)
+        for (NSInteger x = 0; x < width; x++)
+            out[y * width + x] = data[y * [rep bytesPerRow] + x * 4 + 3] / 255.0f;
+    return YES;
+}
+
+// Mirrors the coverage or turns it by 90 degrees about the middle.
+static void transformCoverage(float *a, NSInteger width, NSInteger height, int flags) {
+    float *source = malloc(width * height * sizeof(float));
+    memcpy(source, a, width * height * sizeof(float));
+    CGFloat cx = (width - 1) / 2.0, cy = (height - 1) / 2.0;
+    for (NSInteger y = 0; y < height; y++) {
+        for (NSInteger x = 0; x < width; x++) {
+            NSInteger sx = x, sy = y;
+            if (flags & kMirror) {
+                sx = width - 1 - x;
+            } else {
+                CGFloat turn = (flags & kTurnRight) ? 1 : -1;
+                sx = lround(cx + turn * (y - cy));
+                sy = lround(cy - turn * (x - cx));
+            }
+            BOOL inside = sx >= 0 && sx < width && sy >= 0 && sy < height;
+            a[y * width + x] = inside ? source[sy * width + sx] : 0;
+        }
+    }
+    free(source);
+}
+
+// Marks in region every pixel connected to start that has the same inkness, and reports whether one of them lies on the
+// border or beside a pixel marked in beside.
+static BOOL floodRegion(const unsigned char *ink, NSInteger width, NSInteger height, NSInteger start, int *region,
+                        int mark, const unsigned char *beside, NSInteger *stack) {
+    BOOL touches = NO;
+    NSInteger top = 0;
+    region[start] = mark;
+    stack[top++] = start;
+    while (top > 0) {
+        NSInteger p = stack[--top], x = p % width, y = p / width;
+        if (x == 0 || y == 0 || x == width - 1 || y == height - 1)
+            touches = YES;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                // Ink is joined diagonally, the space between it is not.
+                if (!ink[start] && dx != 0 && dy != 0)
+                    continue;
+                NSInteger nx = x + dx, ny = y + dy, n = ny * width + nx;
+                if (nx < 0 || ny < 0 || nx >= width || ny >= height)
+                    continue;
+                if (beside != NULL && beside[n])
+                    touches = YES;
+                if (ink[n] == ink[start] && region[n] == 0) {
+                    region[n] = mark;
+                    stack[top++] = n;
+                }
+            }
+        }
+    }
+    return touches;
+}
+
+// Fills what the outline of an icon encloses. Ink that does not reach the space round the icon (a lens, a picture in a
+// frame) is cut out of the filled shape.
+static void fillOutline(float *a, NSInteger width, NSInteger height) {
+    NSInteger count = width * height;
+    unsigned char *ink = calloc(count, 1), *outside = calloc(count, 1), *inner = calloc(count, 1);
+    int *region = calloc(count, sizeof(int));
+    NSInteger *stack = malloc(count * sizeof(NSInteger));
+    for (NSInteger p = 0; p < count; p++)
+        ink[p] = a[p] >= 0.5f;
+    for (NSInteger p = 0; p < count; p++) {
+        NSInteger x = p % width, y = p / width;
+        if (!ink[p] && region[p] == 0 && (x == 0 || y == 0 || x == width - 1 || y == height - 1))
+            floodRegion(ink, width, height, p, region, 1, NULL, stack);
+    }
+    for (NSInteger p = 0; p < count; p++)
+        outside[p] = !ink[p] && region[p] == 1;
+    int mark = 1;
+    for (NSInteger p = 0; p < count; p++) {
+        if (!ink[p] || region[p] != 0)
+            continue;
+        if (!floodRegion(ink, width, height, p, region, ++mark, outside, stack))
+            for (NSInteger q = 0; q < count; q++)
+                if (region[q] == mark)
+                    inner[q] = 1;
+    }
+    for (NSInteger p = 0; p < count; p++) {
+        if (outside[p] || (ink[p] && !inner[p])) {
+            if (ink[p])
+                a[p] = 1;
+            continue;
+        }
+        BOOL nearInner = NO;
+        for (int dy = -1; dy <= 1; dy++) {
+            for (int dx = -1; dx <= 1; dx++) {
+                NSInteger nx = p % width + dx, ny = p / width + dy;
+                if (nx >= 0 && ny >= 0 && nx < width && ny < height && inner[ny * width + nx])
+                    nearInner = YES;
+            }
+        }
+        region[p] = nearInner ? -1 : 0;
+    }
+    // A second pass, so that the coverage read above stays unchanged while the regions are told apart.
+    for (NSInteger p = 0; p < count; p++)
+        if (!outside[p] && !(ink[p] && !inner[p]))
+            a[p] = region[p] == -1 ? 1 - a[p] : 1;
+    free(ink);
+    free(outside);
+    free(inner);
+    free(region);
+    free(stack);
+}
+
+// A bitmap of twice size with the composed symbol. The shapes are combined pixel
+// by pixel, so that cutting one out of another does not depend on what is
+// already in the destination the symbol is drawn into.
+static NSBitmapImageRep *composedRepForSymbol(int index, NSSize size) {
+    static NSMutableDictionary *repCache = nil;
+    @synchronized([NSImage class]) {
+        if (repCache == nil)
+            repCache = [[NSMutableDictionary alloc] init];
+        NSString *key = [NSString stringWithFormat: @"%d:%.0fx%.0f", index, size.width, size.height];
+        NSBitmapImageRep *rep = [repCache objectForKey: key];
+        if (rep != nil)
+            return rep;
+
+        int flags = composedSymbols[index].flags;
+        const char *badge = composedSymbols[index].badge;
+        NSInteger width = (NSInteger) ceil(size.width * 2), height = (NSInteger) ceil(size.height * 2);
+        if (width <= 0 || height <= 0)
+            return nil;
+        CGFloat factor = (flags & (kRing | kDisc)) && !(flags & kWide) ? 0.6 : 1.0;
+        float *a = calloc(width * height, sizeof(float)), *second = calloc(width * height, sizeof(float));
+        NSRect frame = NSMakeRect(width * (1 - factor) / 2, height * (1 - factor) / 2, width * factor, height * factor);
+        if (!renderCoverage(composedSymbols[index].base, frame, width, height, a)) {
+            free(a);
+            free(second);
+            return nil;
+        }
+        if (flags & kMirror)
+            transformCoverage(a, width, height, kMirror);
+        if (flags & (kTurnRight | kTurnLeft))
+            transformCoverage(a, width, height, flags & (kTurnRight | kTurnLeft));
+        if (flags & kOpaque)
+            for (NSInteger p = 0; p < width * height; p++)
+                a[p] = MIN(1.0f, a[p] / 0.349f); // the opacity Adwaita uses for them
+        if (flags & kFill)
+            fillOutline(a, width, height);
+
+        CGFloat side = MIN(width, height);
+        CGFloat radius = side * 0.47, ring = MAX(2.0, side / 12);
+        CGFloat dot = side * 0.19, gap = side * 0.08;
+        // Where the second icon goes, y down.
+        CGFloat badgeSide = side * 0.52, badgeX = width - side * 0.27, badgeY = height - side * 0.27;
+        if (flags & (kCentre | kCentreLow)) {
+            badgeSide = side * 0.44;
+            badgeX = width / 2.0;
+            badgeY = height * ((flags & kCentreLow) ? 0.62 : 0.5);
+        } else if (flags & kLens) {
+            badgeSide = side * 0.36;
+            badgeX = width * 0.44;
+            badgeY = height * 0.44;
+        }
+        BOOL corner = !(flags & (kCentre | kCentreLow | kLens));
+        if (badge != NULL) {
+            NSRect place = NSMakeRect(badgeX - badgeSide / 2, height - badgeY - badgeSide / 2, badgeSide, badgeSide);
+            renderCoverage(badge, place, width, height, second);
+        }
+        for (NSInteger y = 0; y < height; y++) {
+            for (NSInteger x = 0; x < width; x++) {
+                CGFloat alpha = a[y * width + x];
+                CGFloat dx = x + 0.5 - width / 2.0, dy = y + 0.5 - height / 2.0;
+                CGFloat d = sqrt(dx * dx + dy * dy);
+                if (flags & kRing) {
+                    CGFloat circle = coverage(radius, d) - coverage(radius - ring, d);
+                    alpha = MAX(alpha, circle);
+                } else if (flags & kDisc) {
+                    alpha = coverage(radius, d) * (1 - alpha);
+                }
+                if (flags & kDot) {
+                    CGFloat bx = x + 0.5 - (width - dot), by = y + 0.5 - dot;
+                    CGFloat away = sqrt(bx * bx + by * by);
+                    alpha = alpha * (1 - coverage(dot + gap, away));
+                    alpha = MAX(alpha, coverage(dot, away));
+                }
+                if (badge != NULL) {
+                    CGFloat mark = second[y * width + x];
+                    if (flags & kCut) {
+                        alpha *= 1 - mark;
+                    } else {
+                        if (corner)
+                            alpha *= 1 - coverage(side * 0.3, hypot(x + 0.5 - badgeX, y + 0.5 - badgeY));
+                        alpha = MAX(alpha, mark);
+                    }
+                }
+                if (flags & kSlash) {
+                    // The distance from the diagonal of the middle four fifths.
+                    CGFloat along = MAX(-0.4 * side, MIN(0.4 * side, (dx + dy) / 2));
+                    CGFloat away = hypot(dx - along, dy - along);
+                    alpha *= 1 - coverage(side / 8, away);
+                    alpha = MAX(alpha, coverage(side / 24, away));
+                }
+                a[y * width + x] = alpha;
+            }
+        }
+
+        rep = blankRep(width, height);
+        unsigned char *data = [rep bitmapData];
+        for (NSInteger y = 0; y < height; y++) {
+            for (NSInteger x = 0; x < width; x++) {
+                unsigned char *pixel = data + y * [rep bytesPerRow] + x * 4;
+                pixel[0] = pixel[1] = pixel[2] = 0;
+                pixel[3] = (unsigned char) (a[y * width + x] * 255 + 0.5);
+            }
+        }
+        free(a);
+        free(second);
+        [rep setSize: size];
+        [repCache setObject: rep forKey: key];
+        return rep;
+    }
+}
+
 BOOL NSImageSymbolHasGlyph(NSString *name) {
-    return drawerForName(name) != NULL || svgNameForSymbol(name) != NULL;
+    return drawerForName(name) != NULL || svgNameForSymbol(name) != NULL || composedIndexForName(name) >= 0;
 }
 
 // Draws the symbol in black into rect; the image is a template, so drawing
@@ -1544,6 +2580,14 @@ void NSImageSymbolDrawGlyph(NSString *name, NSRect rect) {
     const char *svgName = svgNameForSymbol(name);
     if (svgName != NULL) {
         NSBitmapImageRep *rep = renderedRepForSymbol(svgName, rect.size);
+        if (rep != nil) {
+            [rep drawInRect: rect];
+            return;
+        }
+    }
+    int composed = composedIndexForName(name);
+    if (composed >= 0) {
+        NSBitmapImageRep *rep = composedRepForSymbol(composed, rect.size);
         if (rep != nil) {
             [rep drawInRect: rect];
             return;

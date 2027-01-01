@@ -57,6 +57,9 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
     O2Glyph _asciiGlyphs[128];
     int _asciiGlyphsReady;
     BOOL _hasKerning;
+    // The colour emoji font that stands in for Apple Color Emoji: the PostScript name of Apple's it was asked for
+    // with, nil for any other font.
+    NSString *_emojiName;
     // A face of the bundled system font: its PostScript name, nil for any other font.
     NSString *_systemFaceName;
     double _opticalSize;
@@ -75,6 +78,10 @@ typedef struct O2FreeTypeGlyphCache O2FreeTypeGlyphCache;
                             faceIndex: (int) faceIndex;
 
 - (FT_Face) face;
+/* Whether both draw the same glyphs under the same name: the same face of the same file or data, with the same settings. */
+- (BOOL) isSameFaceAs: (O2Font_freetype *) other;
+/* The same for fonts that are the same face. */
+- (NSUInteger) faceHash;
 /* The glyph of a character, the tabular figure for a digit where the font asks for digits of one width. */
 - (FT_UInt) glyphForCodePoint: (FT_ULong) code;
 /* An owned font of the bundled system font with the optical size of this point size, or nil when this font is not of
@@ -203,10 +210,20 @@ NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSStrin
  * for every other name, including installed families and unknown names. The caller owns the
  * returned string. */
 NSString *O2FontCopyInstalledFamilyForStandardFamily(NSString *family);
+/* Whether the file of an installed font is fixed-pitch: its 'post' table says so, or it stands in for a fixed-pitch font of
+ * macOS and its characters have one width. NO for a font made from data. */
+BOOL O2FontFileIsFixedPitch(O2FontRef font);
 /* Whether a font name has a face: that of an installed or registered font with this PostScript or full name, or the one
  * that stands in for a font every macOS has. Any other name still gives a font, fontconfig's closest match. */
 BOOL O2FontHasFaceForName(NSString *name);
 NSArray *O2FontCopyStandardFamilyNamesWithStandIn(void);
+
+/* Where no font of Apple's names is installed, the installed colour emoji font is Apple Color Emoji: opened by
+ * that name (or by that of its UI variant, .AppleColorEmojiUI) it reports Apple's names. */
+BOOL O2FontIsEmojiStandIn(O2FontRef font);
+/* That font, as an owned object, when it has a glyph for every code point; NULL when it does not or there is no
+ * stand-in. With ui it is the UI variant. */
+O2FontRef O2FontCreateEmojiStandInCovering(const uint32_t *codePoints, size_t count, BOOL ui);
 
 // Returns an owned font covering all supplied Unicode scalar values, or nil. The language (a
 // BCP 47 tag such as "zh-Hant-TW", or NULL) is passed on to fontconfig, whose configuration

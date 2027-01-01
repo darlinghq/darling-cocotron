@@ -17,11 +17,15 @@ static int failures;
 #define CHECK(cond) do { if (!(cond)) { printf("FAIL %d: %s\n", __LINE__, #cond); failures++; } } while (0)
 
 @interface ActionCounter : NSObject
+{
+	int _count;
+}
 @property int count;
 - (void) fired: (id) sender;
 @end
 
 @implementation ActionCounter
+@synthesize count = _count;
 - (void) fired: (id) sender {
     self.count++;
 }

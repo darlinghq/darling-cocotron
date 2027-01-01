@@ -7,7 +7,7 @@
 // the lines on the standard input say.
 //   switch KIND RRGGBB X Y W H TAG    KIND: window, or panel (floating and nonactivating, in an accessory application)
 //   ask HOW PID    asks for the application PID to come to the front, HOW: running (NSRunningApplication), cps, manager
-//                  (the Process Manager)
+//                  (the Process Manager), give (_CGSGiveFocusToProcess), frontmost (the accessibility attribute AXFrontmost)
 //   key HOW PID    the same when the next key arrives, before it is handled
 //   thread PID     the same with NSRunningApplication on another thread
 //   state, pid
@@ -49,6 +49,18 @@ static int ask(const char *how, pid_t pid) {
     if (strcmp(how, "running") == 0)
         return [[NSRunningApplication runningApplicationWithProcessIdentifier: pid]
                 activateWithOptions: NSApplicationActivateIgnoringOtherApps];
+    if (strcmp(how, "give") == 0) {
+        void (*give)(pid_t) = dlsym(RTLD_DEFAULT, "_CGSGiveFocusToProcess");
+        if (give != NULL)
+            give(pid);
+        return give != NULL ? 0 : -1;
+    }
+    if (strcmp(how, "frontmost") == 0) {
+        CFTypeRef application = AXUIElementCreateApplication(pid);
+        int error = AXUIElementSetAttributeValue(application, CFSTR("AXFrontmost"), kCFBooleanTrue);
+        CFRelease(application);
+        return error;
+    }
     ProcessSerialNumber psn = {0, 0};
     OSStatus status = GetProcessForPID(pid, &psn);
     if (status != noErr)

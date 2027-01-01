@@ -275,7 +275,9 @@ static NSInteger pointerWindowNumberAtPoint(NSPoint point) {
         NSWindow *window = [NSApp windowWithWindowNumber: [number integerValue]];
 
         if ([window isVisible] && ![window isMiniaturized] && ![window _isHiddenForDeactivation] &&
-            ![window ignoresMouseEvents] && [window alphaValue] > 0 && NSMouseInRect(point, [window frame], NO))
+            [window alphaValue] > 0 && NSMouseInRect(point, [window frame], NO) &&
+            _CGSWindowTakesMouse(CGSMainConnectionID(), (CGSWindowID) [number integerValue],
+                                 CGPointMake(point.x - NSMinX([window frame]), NSMaxY([window frame]) - point.y)))
             return [number integerValue];
     }
     return 0;

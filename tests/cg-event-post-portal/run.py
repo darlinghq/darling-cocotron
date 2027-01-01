@@ -9,8 +9,8 @@
 #   run.py [-m MODE] GUEST-BINARY [RUNNER...]
 #
 # RUNNER starts a program in Darling, `darling shell` by default. The mode "silent" takes two minutes and only runs
-# when it is named. Needs sway, dbus-daemon, wayland-scanner, and a C compiler with the headers of dbus-1,
-# wayland-client and xkbcommon. TMPDIR must be a short path.
+# when it is named. Needs sway, dbus-daemon, wayland-scanner, wlr-protocols (or $WLR_PROTOCOLS, a copy of it), and a C
+# compiler with the headers of dbus-1, wayland-client and xkbcommon. TMPDIR must be a short path.
 import os
 import shutil
 import signal
@@ -35,12 +35,15 @@ failures = 0
 
 flags = subprocess.run(["pkg-config", "--cflags", "--libs", "dbus-1", "wayland-client", "xkbcommon"],
                        stdout=subprocess.PIPE, text=True, check=True).stdout.split()
-protocol = os.path.join(here, "..", "wayland-virtual-keyboard.xml")
-for kind, name in (("client-header", "virtual-keyboard-client.h"), ("private-code", "virtual-keyboard.c")):
-    subprocess.run(["wayland-scanner", kind, protocol, os.path.join(work, name)], check=True)
+wlr = os.environ.get("WLR_PROTOCOLS") or subprocess.run(["pkg-config", "--variable=pkgdatadir", "wlr-protocols"],
+                                                       stdout=subprocess.PIPE, text=True, check=True).stdout.strip()
+for device, protocol in (("keyboard", os.path.join(here, "..", "wayland-virtual-keyboard.xml")),
+                         ("pointer", os.path.join(wlr, "unstable", "wlr-virtual-pointer-unstable-v1.xml"))):
+    for kind, name in (("client-header", "virtual-%s-client.h"), ("private-code", "virtual-%s.c")):
+        subprocess.run(["wayland-scanner", kind, protocol, os.path.join(work, name % device)], check=True)
 portal = os.path.join(work, "portal")
 subprocess.run(["cc", "-I", work, "-o", portal, os.path.join(here, "portal.c"),
-                os.path.join(work, "virtual-keyboard.c")] + flags, check=True)
+                os.path.join(work, "virtual-keyboard.c"), os.path.join(work, "virtual-pointer.c")] + flags, check=True)
 
 
 def wait(condition):
@@ -57,17 +60,25 @@ def text(path):
     return open(path).read() if os.path.exists(path) else ""
 
 
-def run(mode, program, seconds):
+ONE = (["resolution 1280x720"], "1280x720", ["1,0,0,1280,720,0"])
+
+
+def run(mode, program, seconds, desktop):
     """The output of the program and what the portal (None: there is none) was asked."""
+    outputs, size, streams = desktop
     # Short, and without the characters that a bus address would need escaped.
     directory = tempfile.mkdtemp(dir=work)
     config = os.path.join(directory, "sway.conf")
     with open(config, "w") as f:
-        f.write("output * resolution 1280x720\ndefault_floating_border none\nfor_window [shell=\".*\"] floating enable\n")
+        for number, output in enumerate(outputs, 1):
+            f.write("output HEADLESS-%d %s\n" % (number, output))
+        # Where the test believes its window to be.
+        f.write("default_floating_border none\n"
+                "for_window [title=\"^portal$\"] floating enable, move absolute position 100 420\n")
     environment = {k: v for k, v in os.environ.items() if k not in ("DISPLAY", "WAYLAND_DISPLAY", "SWAYSOCK", "I3SOCK")}
     address = "unix:path=" + os.path.join(directory, "bus")
     environment.update(XDG_RUNTIME_DIR=directory, DBUS_SESSION_BUS_ADDRESS=address, WLR_BACKENDS="headless",
-                       WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1")
+                       WLR_RENDERER="pixman", WLR_LIBINPUT_NO_DEVICES="1", WLR_HEADLESS_OUTPUTS=str(len(outputs)))
     started = []
     log = os.path.join(directory, "portal.log")
     try:
@@ -80,7 +91,7 @@ def run(mode, program, seconds):
             sys.exit("FAIL: no compositor or no session bus, see " + directory)
         environment["WAYLAND_DISPLAY"] = os.path.join(directory, socket[0])
         if mode is not None:
-            started.append(subprocess.Popen([portal, log, mode], env=environment))
+            started.append(subprocess.Popen([portal, log, mode, size] + streams, env=environment))
             if not wait(lambda: "READY" in text(log)):
                 sys.exit("FAIL: the portal did not start")
         guest = runner + ["env", "DBUS_SESSION_BUS_ADDRESS=" + address, "DARLING_APPKIT_BACKEND=wayland",
@@ -92,15 +103,17 @@ def run(mode, program, seconds):
         for process in reversed(started):
             process.terminate()
             process.wait()
-    return output, text(log).split("\n")[1:-1]
+    # AppKit may read the desktop's appearance from the same bus at any time.
+    calls = text(log).split("\n")[1:-1]
+    return output, [call for call in calls if not call.startswith("unexpected org.freedesktop.portal.Settings.")]
 
 
-def case(name, mode, program, expected):
+def case(name, mode, program, expected, desktop=ONE):
     """`expected` checks the calls the portal got."""
     global failures
     if only not in (None, name) or (only is None and name == "silent"):
         return
-    output, calls = run(mode, program, 170 if name == "silent" else 60)
+    output, calls = run(mode, program, 170 if name == "silent" else 60, desktop)
     ok = "PASSED " + program[0] in output and "FAIL" not in output and expected(calls)
     failures += not ok
     print("%s: %s" % ("PASS" if ok else "FAIL", name))
@@ -109,7 +122,8 @@ def case(name, mode, program, expected):
     sys.stdout.flush()
 
 
-asked = ["Get", "CreateSession", "SelectDevices", "OPTION types 1", "Start"]
+asked = ["Get", "CreateSession", "SelectDevices", "OPTION types 3", "SelectSources", "OPTION types 1", "OPTION multiple 1",
+         "Start"]
 
 
 def keys(calls):
@@ -118,20 +132,105 @@ def keys(calls):
 
 a, s, shift, command = 30, 31, 42, 125
 other = [(a, 1), (a, 0), (shift, 1), (a, 1), (shift, 0), (shift, 1), (a, 0), (shift, 0),
-         (command, 1), (s, 1), (s, 0), (command, 0), (shift, 1), (shift, 0)]
+         (command, 1), (s, 1), (s, 0), (command, 0), (a, 1), (a, 0),
+         (command, 1), (s, 1), (command, 0), (command, 1), (s, 0), (command, 0), (command, 1), (command, 0),
+         (shift, 1), (shift, 0)]
+
+
+def symbols(calls):
+    return [call.split()[1] for call in calls if call.startswith("SYMBOL")]
+
+
+# Each pressed and released, whether the layout has it or not.
+typed = [symbol for symbol in ("0x51", "0xe9", "0x1006f22", "0x101f600", "0xff0d") for _ in range(2)]
+
+
+def pointer(calls):
+    return [call for call in calls if call.split()[0] in ("MOVE", "BUTTON", "WHEEL", "AXIS")]
+
+
+left, right, side = "BUTTON 0x110 ", "BUTTON 0x111 ", "BUTTON 0x113 "
+corner = "MOVE 1 10 20"
+clicks = ["MOVE 1 200 100", "MOVE 1 210.5 110", left + "1", "MOVE 1 220 120", "MOVE 1 220 120", left + "0",
+          corner, right + "1", corner, right + "0", corner, side + "1", corner, side + "0",
+          corner, "WHEEL 0 -1", "WHEEL 0 -1", "WHEEL 1 1", corner, "AXIS 0 25", "MOVE 1 30 40", left + "1", left + "0"]
 
 case("preflight", "allow", ["preflight", "1"], lambda calls: calls == ["Get"])
 case("no portal", None, ["preflight", "0"], lambda calls: True)
 case("no keyboard to be had", "pointer", ["preflight", "0"], lambda calls: calls == ["Get"])
-case("other programs", "allow", ["other"], lambda calls: calls[:5] == asked and keys(calls) == other)
+case("keyboard only, preflight", "keyboard", ["preflight", "1"], lambda calls: calls == ["Get"])
+# Without a pointer no mouse event is posted, so neither is the Command key that one of them is posted with.
+case("keyboard only", "keyboard", ["other"],
+     lambda calls: keys(calls) == other[:20] + other[22:] and pointer(calls) == [] and symbols(calls) == typed)
+case("other programs", "allow", ["other"],
+     lambda calls: calls[:8] == asked and keys(calls) == other and pointer(calls) == clicks and symbols(calls) == typed)
+case("nothing overtakes a key", "allow", ["order"],
+     lambda calls: len(keys(calls)) == 16 and len(symbols(calls)) == 8 and "OVERTAKES A KEY" not in calls)
+case("small letters", "allow", ["fast"], lambda calls: len(keys(calls)) == 200 and len(symbols(calls)) == 200)
 # The keys went out and came back: the program got them from the compositor.
-case("own window", "allow", ["own"], lambda calls: calls[:5] == asked and len(keys(calls)) == 14)
+case("own window", "allow", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)
+case("keys with an older time", "stale", ["own"], lambda calls: calls[:8] == asked and len(keys(calls)) == 14)
+case("strings", "allow", ["strings"], lambda calls: len(symbols(calls)) == 28)
 case("a key refused", "picky", ["picky"], lambda calls: len(keys(calls)) == 4)
 case("read late", "allow", ["late"], lambda calls: len(keys(calls)) == 60)
 case("refused", "deny", ["ended"], lambda calls: calls == asked)
-case("keyboard not given", "nokeys", ["ended"], lambda calls: calls == asked)
+# The pointer can be used all the same.
+case("keyboard not given", "nokeys", ["ended"],
+     lambda calls: calls == asked + ["MOVE 1 200 500", left + "1", "MOVE 1 200 500", left + "0"])
 case("session closed", "closes", ["ended"], lambda calls: calls == asked + ["KEY 30 1"])
 case("portal gone", "leaves", ["ended"], lambda calls: calls == asked + ["KEY 30 1"])
+case("own window, mouse", "allow", ["mouse"],
+     lambda calls: sum(not call.startswith("MOVE") for call in pointer(calls)) == 10)
+
+case("a warp does not ask", "allow", ["warp", "0"], lambda calls: calls == [])
+warped = "MOVE 1 300 200"
+case("warps", "allow", ["warp", "1"],
+     lambda calls: calls[:8] == asked and pointer(calls) == [warped, warped, left + "1", warped, left + "0", warped,
+                                                             "WHEEL 0 -1", "MOVE 1 310 210", "MOVE 1 200 500",
+                                                             "MOVE 1 600 300", "MOVE 1 210 510"])
+within, click = "MOVE 1 200 500", ["MOVE 1 600 300", left + "1", "MOVE 1 600 300", left + "0"]
+case("clicks and warps right after a warp", "allow", ["warpclick"],
+     lambda calls: pointer(calls) == [within] + click + [within] + click + [within, "MOVE 1 240 540", "WHEEL 0 -1"] +
+     20 * [within, "MOVE 1 400 400", "MOVE 1 450 375", "MOVE 1 500 350", "MOVE 1 550 325", "MOVE 1 600 300"])
+case("the portal takes its time", "slow", ["slow"], lambda calls: pointer(calls)[-1] == "MOVE 1 1000 100")
+case("thousands to another program", "allow", ["many"], lambda calls: len(pointer(calls)) == 9108)
+case("the user clicks there too", "user", ["user"], lambda calls: len(pointer(calls)) == 4)
+
+
+def places(name, mode, outputs, size, streams, points, moves, multiple=True):
+    """Where the pointer goes on the streams for places in CoreGraphics' space, whose origin is the main display's. At a
+    place that is not certain there is no click and no scrolling either; the first of the points is there or none is."""
+    moves = ["MOVE " + move for move in moves]
+    at_first = moves[:1] + [left + "1"] + moves[:1] + [left + "0"] + moves[:1] + ["WHEEL 0 -1"] if moves else []
+    case(name, mode, ["points"] + [str(n) for point in points for n in point],
+         lambda calls: ("OPTION multiple 1" in calls) == multiple and pointer(calls) == moves + at_first + ["WHEEL 0 1"],
+         (outputs, size, streams))
+
+
+hd = "mode --custom 1920x1080 "
+places("scale 2", "allow", ["resolution 1280x720 scale 2"], "640x360", ["1,0,0,640,360,0"],
+       [(600, 300), (639.5, 359.5), (700, 300), (100, 400)], ["1 600 300", "1 639.5 359.5"])
+# A stream in pixels is not the display in points, nor a part of it.
+places("scale 2, size in pixels", "allow", ["resolution 1280x720 scale 2"], "640x360", ["1,0,0,1280,720,0"],
+       [(600, 300)], [])
+# The last output is the first that sway announces, and so the main display.
+rotated = [hd + "transform 90 position 0 0", hd + "position 1080 0"]
+points = [(10, 20), (-1000, 1500), (1919, 1079), (10, 1200), (-1081, 5)]
+places("a rotated display to the left", "allow", rotated, "3000x1920", ["1,1080,0,1920,1080,0", "2,0,0,1080,1920,0"],
+       points, ["1 10 20", "2 80 1500", "1 1919 1079"])
+places("the same with positions", "allow", rotated, "3000x1920", ["1,1080,0,1920,1080,1", "2,0,0,1080,1920,1"],
+       points, ["1 10 20", "2 80 1500", "1 1919 1079"])
+alike = [hd + "position 0 0", hd + "position 0 1080"]
+places("two displays of a size, one stream", "allow", alike, "1920x2160",
+       ["1,0,1080,1920,1080,0", "2,0,0,1920,1080,0"],
+       [(10, 20), (30, -1000)], ["99 10 1100", "99 30 80"], False)
+places("two displays of a size, with positions", "one", alike, "1920x2160",
+       ["1,0,1080,1920,1080,1", "2,0,0,1920,1080,1"],
+       [(10, 20), (30, -1000)], ["1 10 20"], False)
+# Which of the two it is cannot be known: only what names no place is posted.
+places("two displays of a size, one of them shared", "one", alike, "1920x2160",
+       ["1,0,1080,1920,1080,0", "2,0,0,1920,1080,0"], [(10, 20), (30, -1000)], [], False)
+
 case("silent", "silent", ["silent"], lambda calls: calls == asked)
 
 if failures:

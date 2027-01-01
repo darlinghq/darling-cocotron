@@ -29,6 +29,7 @@
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindow.h>
 #import "../NSWindow-Private.h"
+#import "../NSWindowOutline.h"
 #import "../DarlingWindowPresentation.h"
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSException.h>
@@ -487,6 +488,11 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     } else {
         minimum = maximum = _frame.size;
     }
+    // The window manager resizes the window, so it is told the aspect ratio to keep.
+    NSSize border = NSZeroSize, ratio = NSZeroSize;
+    if ((mask & NSWindowStyleMaskResizable) && _delegate != nil)
+        ratio = [_delegate _resizeAspectRatioWithBorder: &border];
+    [_cgsWindow setToplevelAspectRatio: NSSizeToCGSize(ratio) baseSize: NSSizeToCGSize(border)];
     [_cgsWindow setToplevelMinimumSize: NSSizeToCGSize(minimum) maximumSize: NSSizeToCGSize(maximum)];
 }
 
@@ -643,40 +649,19 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 
 // The outline of a window without a frame: one device pixel along the rounded edge, drawn over the content
 // every time the window is flushed. The window's backing keeps what is drawn on it, so drawing it again must
-// change nothing: every pixel is either the opaque outline colour or untouched. The straight sides are
-// pixel-aligned rectangles, because a stroked outline is not exact along its whole length (its side drifts by a
-// fraction of a pixel, and from some row on it colours the pixel beside the edge too, which showed as a second
-// line along part of the left edge). The corners are quarter arcs drawn without antialiasing, so that their
-// partial coverage cannot accumulate over repeated flushes.
+// change nothing (NSDrawWindowOutline).
 - (void) drawChromelessOutline {
     if (!_chromeless || _context == nil || _invisibleWithoutCompositor)
         return;
-    CGFloat width = _frame.size.width, height = _frame.size.height, radius = X11ChromelessCornerRadius;
-    CGFloat line = 1.0 / [self backingScaleFactor];
-    CGFloat inset = line / 2;
-    if (width < 2 * radius + 2 || height < 2 * radius + 2)
+    CGFloat radius = X11ChromelessCornerRadius;
+    if (_frame.size.width < 2 * radius + 2 || _frame.size.height < 2 * radius + 2)
         return;
     O2ContextRef context = _context;
     O2ContextSaveGState(context);
     O2Float color[4] = {0.45, 0.45, 0.45, 1.0};
     O2ContextSetFillColor(context, color);
-    O2ContextSetStrokeColor(context, color);
     O2ContextSetShouldAntialias(context, NO);
-    O2ContextFillRect(context, O2RectMake(radius, 0, width - 2 * radius, line));
-    O2ContextFillRect(context, O2RectMake(radius, height - line, width - 2 * radius, line));
-    O2ContextFillRect(context, O2RectMake(0, radius, line, height - 2 * radius));
-    O2ContextFillRect(context, O2RectMake(width - line, radius, line, height - 2 * radius));
-    O2ContextSetLineWidth(context, line);
-    O2ContextBeginPath(context);
-    O2ContextMoveToPoint(context, inset, inset + radius);
-    O2ContextAddArcToPoint(context, inset, inset, inset + radius, inset, radius);
-    O2ContextMoveToPoint(context, width - inset - radius, inset);
-    O2ContextAddArcToPoint(context, width - inset, inset, width - inset, inset + radius, radius);
-    O2ContextMoveToPoint(context, width - inset, height - inset - radius);
-    O2ContextAddArcToPoint(context, width - inset, height - inset, width - inset - radius, height - inset, radius);
-    O2ContextMoveToPoint(context, inset + radius, height - inset);
-    O2ContextAddArcToPoint(context, inset, height - inset, inset, height - inset - radius, radius);
-    O2ContextStrokePath(context);
+    NSDrawWindowOutline(context, NSSizeToCGSize(_frame.size), [self backingScaleFactor], radius, NO);
     O2ContextRestoreGState(context);
 }
 
@@ -914,8 +899,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // This is essentially dealloc; we release our contexts
     // and windows, but unlike dealloc, this method can be called
     // several times, so set everything to nil/NULL/0.
-    [_context release];
-    _context = nil;
+    [self dropCGContext];
     [_cgsWindow discardPresentedBacking];
 
     // The window system's window is not heard any more.
@@ -970,6 +954,17 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     return _window;
 }
 
+// Another thread may be taking the context to draw into it (-cgContext).
+- (void) dropCGContext {
+    O2Context *old;
+
+    @synchronized(self) {
+        old = _context;
+        _context = nil;
+    }
+    [old release];
+}
+
 - (O2Context *) createCGContextIfNeeded {
     if (_context == nil) {
         // The backing surface has the device size, rounded as the X window is,
@@ -992,6 +987,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                       bitmapInfo: kO2ImageAlphaPremultipliedFirst |
                                   kO2BitmapByteOrder32Little];
         O2ColorSpaceRelease(colorSpace);
+        [surface directBytes]; // made when first needed, which two threads must not do at once
         _context = [[X11DrawingContext alloc] initWithSurface: surface
                                                   logicalSize: _frame.size];
         [surface release];
@@ -1000,7 +996,14 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 }
 
 - (O2Context *) cgContext {
-    return [self createCGContextIfNeeded];
+    @synchronized(self) {
+        O2Context *context = [self createCGContextIfNeeded];
+        // The state of a context (its clip, its path) is for one thread, so another thread gets its own on the same pixels.
+        if (context != nil && ![NSThread isMainThread])
+            return [[[X11DrawingContext alloc] initWithSurface: [context surface]
+                                                   logicalSize: _frame.size] autorelease];
+        return [[context retain] autorelease];
+    }
 }
 
 - (void) invalidateContextWithNewSize: (NSSize) size
@@ -1009,8 +1012,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     if (!NSEqualSizes(_frame.size, size) || forceRebuild) {
         _frame.size = size;
         if (![_context resizeWithNewSize: size]) {
-            [_context release];
-            _context = nil;
+            [self dropCGContext];
             [_cgsWindow discardPresentedBacking];
             [_delegate platformWindowDidInvalidateCGContext: self];
         }
@@ -1444,8 +1446,7 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     case kCGSToplevelEventBackingScaleChanged:
         // The window kept its size in points, and so its frame, at the new scale: the backing surface is rebuilt
         // at the new device size, and the window and its views are told before they redraw.
-        [_context release];
-        _context = nil;
+        [self dropCGContext];
         [_cgsWindow discardPresentedBacking];
         [_delegate platformWindowDidInvalidateCGContext: self];
         if ([_delegate respondsToSelector: @selector(platformWindow:didChangeBackingScaleFrom:)])

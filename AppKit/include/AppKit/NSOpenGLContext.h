@@ -74,6 +74,7 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
         int _surfaceID;
         BOOL _hasPrepared, _drawableAttachmentSucceeded, _presentObserved, _extendedRange;
         int _viewportResetPending;
+        int _updatePending; // an update of another thread waits for the main thread
     NS_SIDE_IVARS_END(NSOpenGLContext)
 }
 

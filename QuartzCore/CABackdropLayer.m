@@ -18,6 +18,9 @@
 */
 
 #import "CABackdropLayer.h"
+#import "CAFilter.h"
+#import "CALayerInternal.h"
+#include <math.h>
 
 @implementation CABackdropLayer
 
@@ -37,6 +40,8 @@ NS_EXTRA_SYNTHESIZE_COPY(CABackdropLayer, groupName, _groupName, NSString *, gro
         NS_EXTRA(CABackdropLayer, self)->_scale = 1.0;
         NS_EXTRA(CABackdropLayer, self)->_allowsInPlaceFiltering = NO;
         NS_EXTRA(CABackdropLayer, self)->_groupName = nil;
+        NS_EXTRA(CABackdropLayer, self)->_darlingFallbackColor = NULL;
+        NS_EXTRA(CABackdropLayer, self)->_darlingFillsSuperlayerBounds = NO;
     }
     return self;
 }
@@ -49,13 +54,85 @@ NS_EXTRA_SYNTHESIZE_COPY(CABackdropLayer, groupName, _groupName, NSString *, gro
         NS_EXTRA(CABackdropLayer, self)->_scale = 1.0;
         NS_EXTRA(CABackdropLayer, self)->_allowsInPlaceFiltering = NO;
         NS_EXTRA(CABackdropLayer, self)->_groupName = nil;
+        NS_EXTRA(CABackdropLayer, self)->_darlingFallbackColor = NULL;
+        NS_EXTRA(CABackdropLayer, self)->_darlingFillsSuperlayerBounds = NO;
+        if ([layer isKindOfClass: [CABackdropLayer class]]) {
+            NS_EXTRA(CABackdropLayer, self)->_darlingFallbackColor =
+                    CGColorRetain([layer darlingFallbackColor]);
+            NS_EXTRA(CABackdropLayer, self)->_darlingFillsSuperlayerBounds = [layer darlingFillsSuperlayerBounds];
+        }
     }
     return self;
+}
+
+- (CGColorRef) darlingFallbackColor {
+    return NS_EXTRA(CABackdropLayer, self)->_darlingFallbackColor;
+}
+
+- (void) setDarlingFallbackColor: (CGColorRef) color {
+    CGColorRef *stored = &NS_EXTRA(CABackdropLayer, self)->_darlingFallbackColor;
+    if (*stored == color)
+        return;
+    CGColorRetain(color);
+    CGColorRelease(*stored);
+    *stored = color;
+    [self _startContextTimer];
+}
+
+- (BOOL) darlingFillsSuperlayerBounds {
+    return NS_EXTRA(CABackdropLayer, self)->_darlingFillsSuperlayerBounds;
+}
+
+- (void) setDarlingFillsSuperlayerBounds: (BOOL) value {
+    if (NS_EXTRA(CABackdropLayer, self)->_darlingFillsSuperlayerBounds != value) {
+        NS_EXTRA(CABackdropLayer, self)->_darlingFillsSuperlayerBounds = value;
+        [self _startContextTimer];
+    }
+}
+
+- (CGFloat) _darlingBlurRadius {
+    for (id object in self.backgroundFilters) {
+        if (![object isKindOfClass: [CAFilter class]])
+            continue;
+        CAFilter *filter = object;
+        if (![filter isEnabled] || ![filter.type isEqualToString: kCAFilterGaussianBlur])
+            continue;
+        id input = [filter valueForKey: kCAFilterInputRadius];
+        if ([input isKindOfClass: [NSNumber class]]) {
+            CGFloat radius = [input doubleValue];
+            return radius > 0 && isfinite(radius) ? radius : 0;
+        }
+    }
+    return 0;
+}
+
+- (CGFloat) _darlingSaturation {
+    for (id object in self.backgroundFilters) {
+        if (![object isKindOfClass: [CAFilter class]])
+            continue;
+        CAFilter *filter = object;
+        if (![filter isEnabled] || ![filter.type isEqualToString: kCAFilterColorSaturate])
+            continue;
+        id input = [filter valueForKey: kCAFilterInputAmount];
+        if ([input isKindOfClass: [NSNumber class]]) {
+            CGFloat amount = [input doubleValue];
+            return amount >= 0 && isfinite(amount) ? amount : 1;
+        }
+    }
+    return 1;
+}
+
+- (BOOL) _darlingReplacesSuperlayerBackground {
+    CGColorRef parent = self.superlayer.backgroundColor;
+    CGColorRef fallback = self.darlingFallbackColor;
+    return self.darlingFillsSuperlayerBounds && parent != NULL && fallback != NULL &&
+           CGColorEqualToColor(parent, fallback);
 }
 
 - (void) dealloc {
     if (NS_EXTRA_ALLOCATED(CABackdropLayer, self)) {
         [NS_EXTRA(CABackdropLayer, self)->_groupName release];
+        CGColorRelease(NS_EXTRA(CABackdropLayer, self)->_darlingFallbackColor);
     }
     NS_EXTRA_FREE(CABackdropLayer, self);
     [super dealloc];

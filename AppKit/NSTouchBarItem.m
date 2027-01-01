@@ -70,6 +70,30 @@ NS_STUB_FORWARDING
     return self;
 }
 
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super init]) != nil) {
+        // The keys are those of an archive made by macOS 26.7.3 and 27.3; archives that omit
+        // them (including nibs using private keys) still decode a valid item
+        // instead of falling through NS_STUB_FORWARDING and returning nil.
+        if ([coder allowsKeyedCoding]) {
+            if ([coder containsValueForKey: @"NSTouchBarItemIdentifier"])
+                _identifier = [[coder decodeObjectForKey: @"NSTouchBarItemIdentifier"] copy];
+            if ([coder containsValueForKey: @"NSTouchBarItemVisibilityPriority"])
+                [self setVisibilityPriority: [coder decodeFloatForKey: @"NSTouchBarItemVisibilityPriority"]];
+        }
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding]) {
+        if (_identifier != nil)
+            [coder encodeObject: _identifier forKey: @"NSTouchBarItemIdentifier"];
+        if ([self visibilityPriority] != NSTouchBarItemPriorityNormal)
+            [coder encodeFloat: [self visibilityPriority] forKey: @"NSTouchBarItemVisibilityPriority"];
+    }
+}
+
 - (void) dealloc {
     [_identifier release];
     NS_EXTRA_FREE(NSTouchBarItem, self);

@@ -21,6 +21,7 @@
 #import <CoreData/NSFetchRequest.h>
 #import <Foundation/NSArray.h>
 #import "NSBatchRequests-Private.h"
+#import <CoreData/NSManagedObjectModel.h>
 
 @implementation NSBatchDeleteRequest
 
@@ -53,6 +54,10 @@
 
 - (NSFetchRequest *) fetchRequest {
     return [[_fetchRequest copy] autorelease];
+}
+
+- (void) _wasUsedWithModel: (NSManagedObjectModel *) model {
+    [_fetchRequest _wasUsedWithModel: model];
 }
 
 - (NSArray *) _objectIDs {

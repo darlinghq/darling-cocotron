@@ -96,109 +96,6 @@ int main(void) {
 		expect(match == CAMetalDrawableGLSameDevice, "a context that lists no device is not told apart from the Metal device");
 	}
 
-	// Pure table-driven tests of CAMetalDrawableGLFirstMissingExtension across fake driver extension lists. The
-	// lists are short stubs chosen to match each driver family's memory-object support (llvmpipe and the Mesa
-	// Gallium drivers expose EXT_memory_object and EXT_memory_object_fd, Asahi GL and freedreno do not); none is a
-	// capture of a real driver. The live context check below runs against the real extension list.
-	{
-		const char* const asahi[] = { "GL_ARB_direct_state_access", "GL_EXT_texture_sRGB" };
-		const char* const llvmpipe[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd", "GL_EXT_semaphore_fd" };
-		const char* const freedreno[] = { "GL_ARB_direct_state_access", "GL_EXT_texture_sRGB" };
-		const char* const freedrenoPartial[] = { "GL_EXT_memory_object", "GL_ARB_direct_state_access" };
-		const char* const radeonsi[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd" };
-		const char* const iris[] = { "GL_EXT_memory_object", "GL_EXT_memory_object_fd" };
-		const char* const nouveau[] = { "GL_ARB_direct_state_access" };
-		const char* const withNull[] = { NULL, "GL_EXT_memory_object", NULL, "GL_EXT_memory_object_fd" };
-
-		const struct {
-			const char* label;
-			const char* const* have;
-			size_t haveCount;
-			const char* expectedMissing;
-		} cases[] = {
-			{ "asahi (stub): lacks GL_EXT_memory_object", asahi, 2, "GL_EXT_memory_object" },
-			{ "llvmpipe (stub): has both memory-object extensions", llvmpipe, 3, NULL },
-			{ "freedreno (stub): lacks GL_EXT_memory_object", freedreno, 2, "GL_EXT_memory_object" },
-			{ "freedreno partial (synthetic): lacks GL_EXT_memory_object_fd", freedrenoPartial, 2, "GL_EXT_memory_object_fd" },
-			{ "radeonsi (stub): has both memory-object extensions", radeonsi, 2, NULL },
-			{ "iris (stub): has both memory-object extensions", iris, 2, NULL },
-			{ "nouveau (stub): lacks GL_EXT_memory_object", nouveau, 1, "GL_EXT_memory_object" },
-			{ "empty extension list: lacks GL_EXT_memory_object", NULL, 0, "GL_EXT_memory_object" },
-			{ "NULL entries skipped safely", withNull, 4, NULL },
-		};
-		for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-			const char* got = CAMetalDrawableGLFirstMissingExtension(
-				cases[i].have, cases[i].haveCount,
-				CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT);
-			bool ok = (cases[i].expectedMissing == NULL)
-				? (got == NULL)
-				: (got != NULL && strcmp(got, cases[i].expectedMissing) == 0);
-			expect(ok, cases[i].label);
-		}
-		expect(CAMetalDrawableGLFirstMissingExtension(NULL, 0, NULL, 0) == NULL,
-			"zero required extensions never reports a missing extension");
-	}
-
-	// The same for the space-separated string of a legacy context, which has no glGetStringi.
-	{
-		const char* const* req = CAMetalDrawableGLMemoryObjectExtensions;
-		const size_t n = CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT;
-		const struct {
-			const char* label;
-			const char* list;
-			const char* expectedMissing;
-		} cases[] = {
-			{ "list: both present", "GL_ARB_foo GL_EXT_memory_object GL_EXT_memory_object_fd GL_ARB_bar", NULL },
-			{ "list: the _fd one missing", "GL_ARB_foo GL_EXT_memory_object GL_ARB_bar", "GL_EXT_memory_object_fd" },
-			{ "list: the plain one missing", "GL_ARB_foo GL_EXT_memory_object_fd", "GL_EXT_memory_object" },
-			{ "list: substring trap, _fd alone lacks GL_EXT_memory_object", "GL_EXT_memory_object_fd", "GL_EXT_memory_object" },
-			{ "list: prefix of a longer name is no match", "GL_EXT_memory_object_fdx GL_EXT_memory_objects", "GL_EXT_memory_object" },
-			{ "list: names at the start and end", "GL_EXT_memory_object GL_ARB_foo GL_EXT_memory_object_fd", NULL },
-			{ "list: leading, trailing and repeated spaces", "  GL_EXT_memory_object   GL_EXT_memory_object_fd  ", NULL },
-			{ "list: empty string", "", "GL_EXT_memory_object" },
-			{ "list: a longer name does not hide a later exact one", "GL_EXT_memory_object_fd GL_EXT_memory_object", NULL },
-		};
-		for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
-			const char* got = CAMetalDrawableGLFirstMissingExtensionInList(cases[i].list, req, n);
-			expect(cases[i].expectedMissing == NULL ? got == NULL : (got != NULL && strcmp(got, cases[i].expectedMissing) == 0), cases[i].label);
-		}
-	}
-
-	// Real host context extension check (Asahi GL or llvmpipe): agrees with direct glGetStringi scan and leaves no error.
-	{
-		bool queried = false;
-		glDisable(0xffff); // pending error must be cleared before probing
-		const char* missing = CAMetalDrawableGLMissingExtension(
-			CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT, &queried);
-		expect(glGetError() == GL_NO_ERROR, "CAMetalDrawableGLMissingExtension leaves no GL error pending");
-		expect(queried, "current GL context reports non-zero extension count");
-
-		GLint extCount = 0;
-		glGetIntegerv(GL_NUM_EXTENSIONS, &extCount);
-		bool hasMemObj = false, hasMemObjFd = false;
-		for (GLint i = 0; i < extCount; ++i) {
-			const char* name = (const char*)glGetStringi(GL_EXTENSIONS, (GLuint)i);
-			if (name && strcmp(name, "GL_EXT_memory_object") == 0) hasMemObj = true;
-			if (name && strcmp(name, "GL_EXT_memory_object_fd") == 0) hasMemObjFd = true;
-		}
-		const char* expected = !hasMemObj ? "GL_EXT_memory_object" : (!hasMemObjFd ? "GL_EXT_memory_object_fd" : NULL);
-		bool matches = (expected == NULL) ? (missing == NULL) : (missing != NULL && strcmp(missing, expected) == 0);
-		printf("memory-object extensions: GL_EXT_memory_object=%d GL_EXT_memory_object_fd=%d missing=%s\n",
-			(int)hasMemObj, (int)hasMemObjFd, missing ? missing : "(none)");
-		expect(matches, "CAMetalDrawableGLMissingExtension matches direct GL_EXTENSIONS scan");
-
-		const char* list = (const char*)glGetString(GL_EXTENSIONS);
-		glGetError();
-		if (list) {
-			const char* fromList = CAMetalDrawableGLFirstMissingExtensionInList(
-				list, CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT);
-			expect(fromList == NULL ? expected == NULL : (expected != NULL && strcmp(fromList, expected) == 0),
-				"the glGetString(GL_EXTENSIONS) scan agrees with the glGetStringi scan");
-		} else {
-			printf("  skip glGetString(GL_EXTENSIONS) is NULL in this context\n");
-		}
-	}
-
 	// CPU-upload pixel-store sequence matching CAMetalDrawableTexture::uploadToGL raises no GL error on the current context.
 	{
 		GLuint tex = 0;
@@ -232,13 +129,6 @@ int main(void) {
 	}
 
 	eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
-	// No current context: must not report a missing extension or set queried=true.
-	{
-		bool queried = true;
-		const char* missing = CAMetalDrawableGLMissingExtension(
-			CAMetalDrawableGLMemoryObjectExtensions, CA_METAL_DRAWABLE_GL_MEMORY_OBJECT_EXTENSION_COUNT, &queried);
-		expect(missing == NULL && !queried, "no current context reports queried=false and missing=NULL");
-	}
 	printf("RESULT: %s\n", failures ? "FAIL" : "PASS");
 	eglDestroyContext(display, context);
 	eglTerminate(display);

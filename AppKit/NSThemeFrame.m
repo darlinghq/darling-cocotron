@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindow.h>
+#import "NSWindowFullSizeContent.h"
 
 @interface NSWindow (private)
 - (BOOL) hasMainMenu;
@@ -189,10 +190,24 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
     [toolbarView setFrame: toolbarFrame];
     [toolbarView layoutViews];
 
-    // A hidden toolbar takes no room
-    if (toolbarView != nil && ![toolbarView isHidden])
+    // A hidden toolbar takes no room, nor does one that lies over a full-size content view
+    if (toolbarView != nil && ![toolbarView isHidden] && ![[self window] _hasFullSizeContentView])
         contentFrame.size.height -= toolbarFrame.size.height;
     [contentView setFrame: contentFrame];
+}
+
+// What the menu strip, the title bar and the toolbar cover of a window with a full-size content view. The content view
+// inherits the part that lies over it.
+- (NSEdgeInsets) safeAreaInsets {
+    NSEdgeInsets insets = [super safeAreaInsets];
+    NSWindow *window = [self window];
+
+    if ([window _hasFullSizeContentView]) {
+        insets.top += [window _contentCoverHeight];
+        if ([window hasMainMenu])
+            insets.top += [NSMainMenuView menuHeight];
+    }
+    return insets;
 }
 
 // Height of the title bar of a titled window: 22 points on macOS 10.14
@@ -206,8 +221,11 @@ static const CGFloat NSThemeFrameTitlebarHeight = 22;
 // 10.14.4 (black-box: -[NSButton frame] of the window's buttons in window
 // coordinates; macOS 26.7.3 puts its 14 point buttons at 9, 32 and 55, 9
 // points below the top).
-static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
-    return NSMakeRect(NSMinX(bounds) + 7 + 20 * kind, NSMaxY(bounds) - 3 - 16, 14, 16);
+// Beside a toolbar that lies over the content they are in the middle of its height.
+static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds, CGFloat toolbarHeight) {
+    CGFloat top = toolbarHeight > 0 ? floor((toolbarHeight - 16) / 2) : 3;
+
+    return NSMakeRect(NSMinX(bounds) + 7 + 20 * kind, NSMaxY(bounds) - top - 16, 14, 16);
 }
 
 // QUIRK: a window's standard buttons are subviews of a title bar view, inside a title bar container view at the top of the
@@ -244,6 +262,9 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
     NSRect area = [self bounds];
     if (shown && [window hasMainMenu])
         area.size.height -= [NSMainMenuView menuHeight];
+    NSToolbarView *toolbarView = [[window toolbar] _view];
+    CGFloat toolbarHeight = [window _hasFullSizeContentView] && toolbarView != nil && ![toolbarView isHidden]
+            ? NSHeight([toolbarView frame]) : 0;
 
     for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++) {
         NSButton *button = [window standardWindowButton: kind];
@@ -255,17 +276,22 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
             if (superview == nil || superview == self) {
                 if (holder == nil)
                     holder = [self _hiddenTitlebarView];
-                [button setFrame: standardButtonFrame(kind, [holder bounds])];
+                [button setFrame: standardButtonFrame(kind, [holder bounds], 0)];
                 [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
                 [holder addSubview: button];
             }
         } else if (superview == nil || (_titlebarContainer != nil && [superview isDescendantOf: _titlebarContainer])) {
             // Placed once: the application may move them afterwards.
-            [button setFrame: standardButtonFrame(kind, area)];
+            [button setFrame: standardButtonFrame(kind, area, toolbarHeight)];
             [button setAutoresizingMask: NSViewMaxXMargin | NSViewMinYMargin];
             [self addSubview: button positioned: NSWindowAbove relativeTo: nil];
+        } else if (superview == self && toolbarHeight != _buttonsToolbarHeight &&
+                   NSEqualRects([button frame], standardButtonFrame(kind, area, _buttonsToolbarHeight))) {
+            // The toolbar came, went or changed its height, and the button is where it was put.
+            [button setFrame: standardButtonFrame(kind, area, toolbarHeight)];
         }
     }
+    _buttonsToolbarHeight = shown ? toolbarHeight : 0;
     _updatingStandardButtons = NO;
     if (shown)
         [window _layerBackStandardWindowButtonsIfCovered];
@@ -303,6 +329,13 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds) {
     Class buttonClass = NSClassFromString(@"NSStandardWindowButton");
     if ([subview isKindOfClass: buttonClass])
         return;
+    // So does a toolbar that lies over it.
+    NSView *toolbarView = [[[self window] toolbar] _view];
+    if (toolbarView != nil && subview != toolbarView && [toolbarView superview] == self &&
+        [[self window] _hasFullSizeContentView]) {
+        [self addSubview: toolbarView positioned: NSWindowAbove relativeTo: nil]; // comes back here for the buttons
+        return;
+    }
     for (NSView *view in [[_subviews copy] autorelease])
         if ([view isKindOfClass: buttonClass])
             [self addSubview: view positioned: NSWindowAbove relativeTo: nil];

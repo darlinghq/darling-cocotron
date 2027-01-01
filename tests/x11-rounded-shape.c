@@ -35,11 +35,28 @@ static bool inRegion(Display *display, Window window, int x, int y) {
 }
 
 int main(void) {
-    CHECK(X11RoundedCornerInset(5, 0) > X11RoundedCornerInset(5, 1) && X11RoundedCornerInset(5, 1) >= X11RoundedCornerInset(5, 4),
+    CHECK(CGSRoundedCornerInset(5, 0) > CGSRoundedCornerInset(5, 1) && CGSRoundedCornerInset(5, 1) >= CGSRoundedCornerInset(5, 4),
           "the outer rows are cut more than the inner ones");
-    CHECK(X11RoundedCornerInset(5, 0) == 3 && X11RoundedCornerInset(5, 4) == 1, "radius 5: %d, %d", X11RoundedCornerInset(5, 0), X11RoundedCornerInset(5, 4));
-    CHECK(X11RoundedCornerInset(0, 0) == 0 && X11RoundedCornerInset(5, 5) == 0 && X11RoundedCornerInset(5, -1) == 0,
+    CHECK(CGSRoundedCornerInset(5, 0) == 3 && CGSRoundedCornerInset(5, 2) == 1 && CGSRoundedCornerInset(5, 4) == 0, "radius 5: %d, %d", CGSRoundedCornerInset(5, 0), CGSRoundedCornerInset(5, 4));
+    CHECK(CGSRoundedCornerInset(0, 0) == 0 && CGSRoundedCornerInset(5, 5) == 0 && CGSRoundedCornerInset(5, -1) == 0,
           "no inset without a corner row");
+
+    /* The outline of a corner: along the edge, connected, and symmetric about the diagonal. */
+    for (int radius = 1; radius <= 24; radius++) {
+        bool outline[24][24] = {{false}};
+        for (int row = 0; row < radius; row++)
+            for (int i = 0; i < CGSRoundedCornerOutlineLength(radius, row); i++)
+                if (CGSRoundedCornerInset(radius, row) + i < radius)
+                    outline[row][CGSRoundedCornerInset(radius, row) + i] = true;
+        for (int y = 0; y < radius; y++)
+            for (int x = 0; x < radius; x++) {
+                bool inside = x >= CGSRoundedCornerInset(radius, y);
+                bool edge = inside && (x == 0 || y == 0 || x - 1 < CGSRoundedCornerInset(radius, y) ||
+                                       x < CGSRoundedCornerInset(radius, y - 1));
+                CHECK(outline[y][x] == edge, "radius %d: pixel %d,%d of the outline is %d", radius, x, y, outline[y][x]);
+                CHECK(outline[y][x] == outline[x][y], "radius %d: pixel %d,%d is not symmetric", radius, x, y);
+            }
+    }
 
     Display *display = XOpenDisplay(NULL);
     if (!display) {
