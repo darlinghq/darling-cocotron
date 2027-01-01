@@ -126,6 +126,15 @@ int main(void) {
         [mailW setContentViewController: outer];
         [mailW layoutIfNeeded];
 
+        // Before the application sizes the window, the container may still have no size.
+        CHECK(![mbItem isCollapsed] && ![listItem isCollapsed] && ![viewItem isCollapsed],
+              "first layout: nothing collapsed (win=%g outer=%g inner=%g side=%g mb=%d list=%d view=%d)",
+              [mailW contentRectForFrameRect: [mailW frame]].size.width, NSWidth([[outer splitView] frame]),
+              NSWidth([[inner splitView] frame]), NSWidth([[mbVC view] frame]),
+              [mbItem isCollapsed], [listItem isCollapsed], [viewItem isCollapsed]);
+
+        [mailW setContentSize: NSMakeSize(1276, 630)];
+        [mailW layoutIfNeeded];
         CHECK(![mbItem isCollapsed] && ![listItem isCollapsed] && ![viewItem isCollapsed],
               "1276px: all 3 panes visible (mb=%d list=%d view=%d)",
               [mbItem isCollapsed], [listItem isCollapsed], [viewItem isCollapsed]);

@@ -391,7 +391,10 @@ static CGFloat directRequiredMinimumLength(NSView *view, BOOL vertical) {
     NSView *superview = [splitView superview];
     if (superview != nil && ![superview isKindOfClass: [NSClipView class]]) {
         CGFloat supLen = vertical ? NSWidth([superview bounds]) : NSHeight([superview bounds]);
-        if (supLen > 0.5 && supLen < available)
+        // Not sized yet (the window's first layout): the split view's own width says nothing about the room.
+        if (supLen <= 0.5)
+            return;
+        if (supLen < available)
             available = supLen;
     }
 
