@@ -683,15 +683,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [[self selectedCell] sendsActionOnEndEditing])
         sent = [self sendAction: [self action] to: [self target]];
 
-    // Return goes on to the default button unless the action took it: an action that is also sent whenever
-    // editing ends does not (macOS 26.7.3, real key presses). A window closed on the way has answered Return.
+    // QUIRK: Return goes on to the default button unless the action took it; an action that is also sent whenever
+    // editing ends does not take it. Not documented. Evidence: real key presses on macOS 26.7.3 (tier 2); Mac OS X
+    // 10.14.4 not observed. A window closed on the way has answered Return.
+    // Test: tests/appkit-window-default-button-return.m
     if (movement == NSReturnTextMovement && (!sent || [[self selectedCell] sendsActionOnEndEditing]) &&
         (!wasVisible || [window isVisible])) {
-        if ([[window defaultButtonCell] isEnabled])
+        // A button that is hidden or gone from the window is not pressed, as for its key equivalent
+        NSView *button = [[window defaultButtonCell] controlView];
+        if ([[window defaultButtonCell] isEnabled] && [button window] == window && ![button isHiddenOrHasHiddenAncestor])
             [window insertNewline: self];
     }
 
-    // After Return the field is edited again, all of its text selected (macOS 26.7.3). The field is still the
+    // QUIRK: after Return the field is edited again, all of its text selected. Evidence: black-box observation on
+    // macOS 26.7.3 (tier 2). Test: tests/appkit-textfield-return-keeps-editing.m
+    // The field is still the
     // first responder unless the action or the button moved the focus or closed the window, and a field in a table
     // ends its editing there.
     // A value the formatter rejected gets no editor: its field would refuse to give up the focus again
