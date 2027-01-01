@@ -8,6 +8,20 @@
 
 @implementation NSPathCell
 
+// Keyed only, like -initWithCoder:.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeObject: _placeholder forKey: @"NSPlaceholderString"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: _pathComponentCells forKey: @"NSPathComponentCells"];
+    [coder encodeInt: (int) _pathStyle forKey: @"NSPathStyle"];
+    [coder encodeConditionalObject: _delegate forKey: @"NSDelegate"];
+    [coder encodeObject: _allowedTypes forKey: @"NSAllowedTypes"];
+    [coder encodeObject: _URL forKey: @"DarlingURL"];
+    if (_doubleAction != NULL)
+        [coder encodeObject: NSStringFromSelector(_doubleAction) forKey: @"DarlingDoubleAction"];
+}
+
 - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
     if (self) {
@@ -31,6 +45,9 @@
         [self setPathStyle: [coder decodeIntForKey: @"NSPathStyle"]];
         _delegate = [coder decodeObjectForKey: @"NSDelegate"];
         [self setAllowedTypes: [coder decodeObjectForKey: @"NSAllowedTypes"]];
+        // not -setURL:, which would replace the decoded component cells with ones read from disk
+        _URL = [[coder decodeObjectForKey: @"DarlingURL"] copy];
+        _doubleAction = NSSelectorFromString([coder decodeObjectForKey: @"DarlingDoubleAction"]);
     }
 
     return self;

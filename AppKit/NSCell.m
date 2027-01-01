@@ -331,6 +331,8 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         id check;
 
         [self _applyAppleFlags: flags flags2: flags2];
+        if (flags2 & NSCellAppleFlag2InMixedState)
+            NS_EXTRA(NSCell, self)->_state = NSControlStateValueMixed;
 
         NS_EXTRA(NSCell, self)->_objectValue = [[keyed decodeObjectForKey: @"NSContents"] retain];
         check = [keyed decodeObjectForKey: @"NSNormalImage"];

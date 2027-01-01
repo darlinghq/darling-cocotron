@@ -224,7 +224,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super encodeWithCoder: coder];
 
     if (coder.allowsKeyedCoding) {
-        [coder encodeObject: objc_loadWeak(&_delegate) forKey: @"NSDelegate"];
+        [coder encodeConditionalObject: objc_loadWeak(&_delegate) forKey: @"NSDelegate"];
         [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTextField, self)->_errorAction)
                      forKey: @"NSErrorAction"];
         [coder encodeDouble: NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth

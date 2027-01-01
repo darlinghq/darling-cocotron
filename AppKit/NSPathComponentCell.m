@@ -6,6 +6,17 @@
 
 @implementation NSPathComponentCell
 
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeObject: _URL forKey: @"DarlingURL"];
+}
+
+- (id) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil && [coder allowsKeyedCoding])
+        _URL = [[coder decodeObjectForKey: @"DarlingURL"] retain];
+    return self;
+}
+
 - (NSURL *) URL {
     return _URL;
 }

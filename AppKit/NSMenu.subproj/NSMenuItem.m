@@ -94,8 +94,10 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
     [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_submenu forKey: @"NSSubmenu"];
     [coder encodeInt: NS_EXTRA(NSMenuItem, self)->_tag forKey: @"NSTag"];
     [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSMenuItem, self)->_action) forKey: @"NSAction"];
-    [coder encodeObject: [self target] forKey: @"NSTarget"];
-    if (NS_EXTRA(NSMenuItem, self)->_representedObject != nil)
+    // The target is a weak reference: archived only if something else in the graph archives it.
+    [coder encodeConditionalObject: [self target] forKey: @"NSTarget"];
+    // One that cannot be archived is left out, so that the menu of a copied view does not raise.
+    if ([NS_EXTRA(NSMenuItem, self)->_representedObject respondsToSelector: @selector(encodeWithCoder:)])
         [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_representedObject forKey: @"NSRepObject"];
     if (!NS_EXTRA(NSMenuItem, self)->_enabled)
         [coder encodeBool: YES forKey: @"NSIsDisabled"];

@@ -28,10 +28,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSLevelIndicatorCell
 
+// Keyed only: NSCell raises for any other coder. The value is the cell's contents.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    [coder encodeInt: _numberOfTickMarks forKey: @"NSNumberOfTickMarks"];
+    [coder encodeInt: (int) _tickMarkPosition forKey: @"NSTickMarkPosition"];
+    [coder encodeInt: (int) _style forKey: @"DarlingIndicatorStyle"];
+    [coder encodeDouble: _warningValue forKey: @"DarlingWarningValue"];
+    [coder encodeDouble: _criticalValue forKey: @"DarlingCriticalValue"];
+    [coder encodeInt: _numberOfMajorTickMarks forKey: @"DarlingNumberOfMajorTickMarks"];
+}
+
 // An NSArchiver archive holds the value, minimum, maximum, warning and critical values, the
 // numbers of tick marks and major tick marks, a flag word (bits 28-29 the style, bit 27 the
-// tick marks above) and four more ints (two of unknown meaning, two unused). Keyed archives
-// are read by NSCell and NSActionCell only.
+// tick marks above) and four more ints (two of unknown meaning, two unused).
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
@@ -46,6 +58,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NS_EXTRA(NSCell, self)->_objectValue = [[NSNumber numberWithDouble: value] retain];
         _style = ((unsigned) flags >> 28) & 3;
         _tickMarkPosition = ((unsigned) flags >> 27) & 1 ? NSTickMarkAbove : NSTickMarkBelow;
+    } else {
+        // a missing key reads as 0, what a decoded cell held before these were read
+        _minValue = [coder decodeDoubleForKey: @"NSMinValue"];
+        _maxValue = [coder decodeDoubleForKey: @"NSMaxValue"];
+        _numberOfTickMarks = [coder decodeIntForKey: @"NSNumberOfTickMarks"];
+        _tickMarkPosition = [coder decodeIntForKey: @"NSTickMarkPosition"];
+        _style = [coder decodeIntForKey: @"DarlingIndicatorStyle"];
+        _warningValue = [coder decodeDoubleForKey: @"DarlingWarningValue"];
+        _criticalValue = [coder decodeDoubleForKey: @"DarlingCriticalValue"];
+        _numberOfMajorTickMarks = [coder decodeIntForKey: @"DarlingNumberOfMajorTickMarks"];
     }
     return self;
 }

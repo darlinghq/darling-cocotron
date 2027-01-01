@@ -33,6 +33,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+// Keyed only. The Darling keys are for settings -initWithCoder: had no key for.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: _label forKey: @"NSSegmentItemLabel"];
+    [coder encodeObject: _image forKey: @"NSSegmentItemImage"];
+    [coder encodeBool: !_isEnabled forKey: @"NSSegmentItemDisabled"];
+    [coder encodeInt: (int) _imageScaling forKey: @"NSSegmentItemImageScaling"];
+    [coder encodeBool: _isSelected forKey: @"NSSegmentItemSelected"];
+    [coder encodeInt: (int) _tag forKey: @"NSSegmentItemTag"];
+    [coder encodeFloat: _width forKey: @"NSSegmentItemWidth"];
+    [coder encodeBool: _showsMenuIndicator forKey: @"NSSegmentItemShowMenuIndicator"];
+    [coder encodeInt: (int) _alignment forKey: @"NSSegmentItemAlignment"];
+    [coder encodeObject: _menu forKey: @"DarlingSegmentItemMenu"];
+    [coder encodeObject: _toolTip forKey: @"DarlingSegmentItemToolTip"];
+}
+
 - (id) initWithCoder: (NSCoder *) decoder {
     if (![decoder allowsKeyedCoding]) {
         // The width, the image, label, menu and tool tip, the tag, a flag word (bit 31
@@ -62,6 +77,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _alignment = [decoder containsValueForKey: @"NSSegmentItemAlignment"]
                          ? [decoder decodeIntForKey: @"NSSegmentItemAlignment"]
                          : NSCenterTextAlignment;
+    _menu = [[decoder decodeObjectForKey: @"DarlingSegmentItemMenu"] retain];
+    _toolTip = [[decoder decodeObjectForKey: @"DarlingSegmentItemToolTip"] retain];
     return self;
 }
 
