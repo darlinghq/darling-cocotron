@@ -84,6 +84,8 @@ int main(void) {
     CGFloat width = [cell cellSize].width;
     [form setPreferredTextFieldWidth: 180];
     CHECK([cell preferredTextFieldWidth] == 180 && [cell cellSize].width > width);
+    CHECK(fabs([cell cellSize].width - [cell titleWidth] - 184) < 0.01 && fabs(width - [cell titleWidth] - 12) < 0.01);
+    CHECK([cell cellSize].height > 10 && [cell cellSize].height < 40);
     [cell setPreferredTextFieldWidth: 90];
     CHECK([(NSFormCell *) archivedCopy(cell) preferredTextFieldWidth] == 90);
     [pool drain];

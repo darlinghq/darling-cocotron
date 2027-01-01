@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSForm.h>
 #import <AppKit/NSFormCell.h>
 #import <AppKit/NSGraphics.h>
@@ -136,11 +137,15 @@ static char preferredTextWidthKey;
     [[self controlView] invalidateIntrinsicContentSize];
 }
 
+// The title and the text beside it, or the preferred width of the text. Observed on macOS 10.14.4 and 26.7.3: 4 points are added to
+// a preferred width, 12 to the width of the text. Test: tests/appkit-matrix-form-settings.m
 - (NSSize) cellSize {
-    NSSize size = [super cellSize];
-    if ([self preferredTextFieldWidth] >= 0)
-        size.width = [self titleWidth] + TITLE_GAP + [self preferredTextFieldWidth];
-    return size;
+    CGFloat preferred = [self preferredTextFieldWidth];
+    NSSize text = [[self attributedStringValue] size];
+    NSSize title = [[self attributedTitle] size];
+    CGFloat height = MAX(MAX(text.height, title.height), [(NSFont *) [self font] defaultLineHeightForFont]);
+    return NSMakeSize([self titleWidth] + (preferred >= 0 ? preferred + 4 : text.width + 12),
+                      ceil(height) + ([self isBezeled] ? 6 : [self isBordered] ? 2 : 0));
 }
 
 - (BOOL) isOpaque {
