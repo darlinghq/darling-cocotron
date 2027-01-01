@@ -82,7 +82,11 @@ static void checkField(NSWindow *window, NSTextField *field, NSTextField *other,
     expect(![changed isEqual: first], kind, "a placeholder changed during editing is shown");
     [window makeFirstResponder: other];
     editor = edit(window, field);
-    expect([render(field) isEqual: changed], kind, "the changed placeholder appears once");
+    // the clear caret leaves a hole while it is on
+    BOOL once = NO;
+    for (int i = 0; !once && i < 30; i++, spin(0.1))
+        once = [render(field) isEqual: changed];
+    expect(once, kind, "the changed placeholder appears once");
 
     [editor insertText: @"abc" replacementRange: [editor selectedRange]];
     [editor setSelectedRange: NSMakeRange(0, [[editor string] length])];
