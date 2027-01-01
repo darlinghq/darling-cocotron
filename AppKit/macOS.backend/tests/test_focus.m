@@ -367,6 +367,8 @@ int main(void) {
     runDeferred();
     CHECK(NSApp->keyWindow == b->_delegate && a->_focusReported);
     CHECK(keyFor(11) == 66);
+    sh->_delegate->visible = NO; // a sheet that is not shown is no target: the key window
+    CHECK(keyFor(11) == 22);
 
     // F2: the user clicks A while a modal session (C) blocks it; the session ends and AppKit makes B key. The host's focus is
     // on A, and so are its keys: the gain that was left out is applied when the first key comes.

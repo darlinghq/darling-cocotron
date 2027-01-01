@@ -93,8 +93,8 @@ order-show-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderIn relat
 order-above-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];
 order-below-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];
 order-flush-before-order	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [self flushAfterShowing];\n    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];
-focus-gain-first	MacOSWindowEvents.m	if (_focusReportPending && _keyFocus && !_focusReported)\n        [self reportFocus];	if (0)\n        [self reportFocus];
-focus-gain-only	MacOSWindowEvents.m	_focusReportPending && _keyFocus && !_focusReported)	_focusReportPending && _keyFocus != _focusReported)
+focus-gain-first	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported)\n        [self reportFocus];	    if (0)\n        [self reportFocus];
+focus-gain-only	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported)\n        [self reportFocus];	    if (_keyFocus != _focusReported)\n        [self reportFocus];
 focus-gain-returns	MacOSWindowEvents.m	    return _focusReported;\n}	    return YES;\n}
 focus-invisible	MacOSWindowEvents.m	(![_delegate isVisible] || [self blockedByModalSession]))	([self blockedByModalSession]))
 focus-modal-report	MacOSWindowEvents.m	(![_delegate isVisible] || [self blockedByModalSession]))	(![_delegate isVisible]))
@@ -115,8 +115,7 @@ focus-blocked-modal	MacOSWindowEvents.m	![NSApp _isModalWindowOrItsSheet: _deleg
 focus-blocked-works	MacOSWindowEvents.m	&& ![_delegate worksWhenModal];	&& 1;
 focus-keys-target	MacOSDisplay.m	    if (target == nil)\n        return [super	    if (0)\n        return [super
 focus-keys-apply	MacOSDisplay.m	    [named applyPendingFocusGain];\n	<empty>
-focus-keys-program	MacOSDisplay.m	_programKeyWindow != nil && _programKeyWindow != named ? nil	0 ? nil
-focus-keys-program-named	MacOSDisplay.m	_programKeyWindow != nil && _programKeyWindow != named ? nil	_programKeyWindow != nil ? nil
+focus-keys-program	MacOSDisplay.m	[(_programKeyWindow != nil ? _programKeyWindow : named) keyEventWindow]	[named keyEventWindow]
 focus-note-host	MacOSDisplay.m	key != _hostKeyWindow && [key keyEventWindow] != nil)	[key keyEventWindow] != nil)
 focus-note-hidden	MacOSDisplay.m	key != _hostKeyWindow && [key keyEventWindow] != nil)	key != _hostKeyWindow)
 focus-note-clear	MacOSDisplay.m	    else if (key != _programKeyWindow || [_programKeyWindow keyEventWindow] == nil)\n        _programKeyWindow = nil;	<empty>
@@ -127,4 +126,4 @@ focus-keys-match	MacOSDisplay.m	if ([window windowNumber] == number)	if ([window
 focus-settled-arrival	MacOSWindowEvents.m	    if (focused)\n        [_display hostFocusSettled];\n	<empty>
 focus-apply-pending	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported)\n        [self reportFocus];	    if (_focusReportPending && _keyFocus && !_focusReported)\n        [self reportFocus];
 focus-target-program	MacOSDisplay.m	[(_programKeyWindow != nil ? _programKeyWindow : named) keyEventWindow]	[(_programKeyWindow != nil ? nil : named) keyEventWindow]
-focus-settled-key	MacOSDisplay.m	_hostKeyWindow = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;	_hostKeyWindow = nil;
+focus-settled-key	MacOSDisplay.m	_hostKeyWindow = [keyPlatform isKindOfClass: [MacOSWindow class]] ? keyPlatform : nil;	(void) keyPlatform;\n    _hostKeyWindow = nil;
