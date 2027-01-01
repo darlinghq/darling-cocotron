@@ -38,7 +38,10 @@ _Static_assert(CGS_CGEVENT_LEFT_MOUSE_DOWN == kCGEventLeftMouseDown && CGS_CGEVE
                        CGS_CGEVENT_RIGHT_MOUSE_DRAGGED == kCGEventRightMouseDragged &&
                        CGS_CGEVENT_OTHER_MOUSE_DOWN == kCGEventOtherMouseDown &&
                        CGS_CGEVENT_OTHER_MOUSE_UP == kCGEventOtherMouseUp &&
-                       CGS_CGEVENT_OTHER_MOUSE_DRAGGED == kCGEventOtherMouseDragged,
+                       CGS_CGEVENT_OTHER_MOUSE_DRAGGED == kCGEventOtherMouseDragged &&
+                       CGS_CGEVENT_KEY_DOWN == kCGEventKeyDown && CGS_CGEVENT_KEY_UP == kCGEventKeyUp &&
+                       CGS_CGEVENT_FLAGS_CHANGED == kCGEventFlagsChanged &&
+                       CGS_CGEVENT_SCROLL_WHEEL == kCGEventScrollWheel,
                "CGEventType");
 _Static_assert(CGS_FLAG_CAPS == kCGEventFlagMaskAlphaShift && CGS_FLAG_SHIFT == kCGEventFlagMaskShift &&
                        CGS_FLAG_CONTROL == kCGEventFlagMaskControl && CGS_FLAG_ALTERNATE == kCGEventFlagMaskAlternate &&
@@ -423,6 +426,69 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     _modifierFlagsValue = action->flags;
     [self accumulateMouseDeltaX: dx y: dy];
     _CGSEventStreamPost(event);
+    CFRelease(event);
+}
+
+// A scroll wheel event names its window in kCGSTouchWindowNumber: the mouse fields do not belong to it
+// (NSEventQueue.m), and the event carries no native window.
+- (void) postScrollAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window {
+    CGEventRef event = CGEventCreateScrollWheelEvent2(_eventSource, kCGScrollEventUnitLine, 2, action->scroll_dy,
+                                                      action->scroll_dx, 0);
+    if (event == NULL)
+        return;
+    CGPoint global = CGPointMake(action->x, action->y);
+    CGEventSetLocation(event, global);
+    CGEventSetFlags(event, (CGEventFlags) action->flags);
+    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);
+    if (action->time_ns != 0)
+        CGEventSetTimestamp(event, action->time_ns);
+    // The pointer is where the wheel turned: the next mouse event's delta starts from here.
+    _mouseLocation = global;
+    _hasMouseLocation = YES;
+    _modifierFlagsValue = action->flags;
+    _CGSEventStreamPost(event);
+    CFRelease(event);
+}
+
+// The key code of a modifier key makes CGEventCreateKeyboardEvent return a flags changed event. Without text the
+// event keeps the characters CoreGraphics derives from the key code (right for arrows and function keys). The numeric pad and function flags belong to the
+// key and are kept; the modifiers are the host's. There is no native window: AppKit sends the event to the key window.
+- (void) postKeyAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window {
+    CGEventRef event = CGEventCreateKeyboardEvent(_eventSource, (CGKeyCode) action->key_code, action->down != 0);
+    if (event == NULL)
+        return;
+    uint64_t flags = action->flags;
+    if (action->cg_type != CGS_CGEVENT_FLAGS_CHANGED)
+        flags |= CGEventGetFlags(event) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
+    CGEventSetFlags(event, (CGEventFlags) flags);
+    if (action->cg_type != CGS_CGEVENT_FLAGS_CHANGED) {
+        // A dead key, or a key whose TEXT comes apart, has no characters; CGEventKeyboardSetUnicodeString() with no string would
+        // give back the ones of the key code.
+        if (action->chars_len > 0)
+            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);
+        else if (action->no_chars)
+            _CGEventKeyboardSetNoCharacters(event);
+        CGEventSetIntegerValueField(event, kCGKeyboardEventAutorepeat, action->repeat);
+        if (action->unmod_len > 0) {
+            int64_t packed = 0;
+            for (unsigned i = 0; i < action->unmod_len; i++)
+                packed |= (int64_t) action->unmod[i] << (16 * i);
+            CGEventSetIntegerValueField(event, kCGSKeyboardEventUnmodifiedUnicode, packed);
+            CGEventSetIntegerValueField(event, kCGSKeyboardEventUnmodifiedLength, action->unmod_len);
+            CGEventSetIntegerValueField(event, kCGSKeyboardEventUnmodifiedKeyCode, action->key_code);
+        }
+    }
+    if (action->time_ns != 0)
+        CGEventSetTimestamp(event, action->time_ns);
+    _modifierFlagsValue = action->flags;
+    _CGSEventStreamPost(event);
+    // A text with no key is a key down of a key code that no key has, so that AppKit inserts its characters as typed text,
+    // and the key up that ends it.
+    if (action->text_only) {
+        CGEventSetType(event, kCGEventKeyUp);
+        CGEventSetIntegerValueField(event, kCGKeyboardEventAutorepeat, 0);
+        _CGSEventStreamPost(event);
+    }
     CFRelease(event);
 }
 
