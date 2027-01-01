@@ -48,6 +48,7 @@
 #define CGS_KEY_CODE_MAX 127u
 // The key code of the key event that carries a TEXT (no key has it): above every code the host sends.
 #define CGS_KEY_CODE_TEXT 0xFFFFu
+#define CGS_KEY_CAPS_LOCK 57u
 // The bits of the modifier keys by side (NX_DEVICE*KEYMASK of IOLLEvent.h, which the Objective-C side asserts), and fn.
 #define CGS_DEVICE_LCTL 0x00000001ull
 #define CGS_DEVICE_LSHIFT 0x00000002ull

@@ -195,6 +195,10 @@ window-route-key	CGSWindowMacOS.m	    case CGS_ACTION_KEY:\n        [[self macCo
 window-route-scroll	CGSWindowMacOS.m	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postScrollAction: &action forWindow: self];	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postKeyAction: &action forWindow: self];
 window-route-focus	CGSWindowMacOS.m	action.focused ? kCGSToplevelEventFocusGained : kCGSToplevelEventFocusLost	action.focused ? kCGSToplevelEventFocusLost : kCGSToplevelEventFocusGained
 window-scale-store	CGSWindowMacOS.m	        _scalePct = action.scale_pct;	        (void) action.scale_pct;
-window-release-keys-max	CGSWindowMacOS.m	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX + 1)	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX)
+window-release-keys-max	CGSWindowMacOS.m	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX + 1)	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX - 1)
 window-release-buttons	CGSWindowMacOS.m	cgs_event_release_held(&_ev, ups, 32)	cgs_event_release_held(&_ev, ups, 0)
 input-ctrl-unmod-x	CGSMacOSEvent.c	if (ev->x == 0 && ev->y != 0 &&	if (ev->y != 0 &&
+input-caps-release	CGSMacOSEvent.c	if (code == CGS_KEY_CAPS_LOCK)	if (0)
+merge-window	CGEventStream.m	kCGSEventNativeWindow, kCGSTouchWindowNumber,	kCGSEventNativeWindow,
+post-key-sync-before	CGSConnectionMacOS.m	    _CGSEventStreamPost(event);\n    if (action->sync_keys) {	if (action->sync_keys) {
+post-key-sync-before	CGSConnectionMacOS.m	        _CGSEventStreamSyncKeys(bitmap);\n    }	        _CGSEventStreamSyncKeys(bitmap);\n    }\n    _CGSEventStreamPost(event);

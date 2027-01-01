@@ -292,6 +292,10 @@ unsigned cgs_event_release_keys(cgs_evwin *win, cgs_action *out, unsigned max) {
     for (uint32_t code = 0; code <= CGS_KEY_CODE_MAX && n < max; code++) {
         if (!(win->keys_held[code >> 5] & (1u << (code & 31))))
             continue;
+        // Caps Lock (57) is a state, not a key that is held: a window that saw it on says nothing of it when it goes,
+        // as a release would turn it off for the program. Its bit is only cleared below.
+        if (code == CGS_KEY_CAPS_LOCK)
+            continue;
         memset(&out[n], 0, sizeof out[n]);
         fill_key(code, 0, 0, 0, 0, &out[n]);
         recall_chars(win, code, &out[n]);

@@ -24,7 +24,7 @@ for name, edits in groups.items():
         for f in os.listdir(src):
             if f.endswith((".c", ".h", ".m")):
                 shutil.copy(os.path.join(src, f), tmp)
-        for extra in ("CGEvent.m", "CGEventObjC.m"):  # sections of these are compiled by test_nochars.m
+        for extra in ("CGEvent.m", "CGEventObjC.m", "CGEventStream.m"):  # sections of these are compiled by test_nochars.m
             if os.path.exists(os.path.join(os.path.dirname(src), extra)):  # the AppKit half has none
                 shutil.copy(os.path.join(os.path.dirname(src), extra), tmp)
         missing = False

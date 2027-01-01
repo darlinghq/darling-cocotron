@@ -180,7 +180,7 @@ int main(void) {
     [w releaseHeldKeys];
     CHECK(nkeys == 3); // nothing is held any more
 
-    // All 128 key codes held: all 128 are released.
+    // All 128 key codes held: all are released but Caps Lock, which is a state.
     w = fresh();
     for (uint32_t k = 0; k <= CGS_KEY_CODE_MAX; k++) {
         e = ev(DH_EV_KEY_DOWN, k, 'a', 'a', 0);
@@ -188,7 +188,7 @@ int main(void) {
     }
     nkeys = 0;
     [w releaseHeldKeys];
-    CHECK(nkeys == CGS_KEY_CODE_MAX + 1 && keys[CGS_KEY_CODE_MAX].key_code == CGS_KEY_CODE_MAX);
+    CHECK(nkeys == CGS_KEY_CODE_MAX && keys[CGS_KEY_CODE_MAX - 1].key_code == CGS_KEY_CODE_MAX); // all but Caps Lock (57)
 
     // A window that is destroyed by the program (closed with a key down) lets go of the keys and buttons before the host.
     w = fresh();

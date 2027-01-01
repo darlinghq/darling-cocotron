@@ -281,6 +281,16 @@ int main(void) {
     a = dec(&w, kev(DH_EV_KEY_UP, 48, 0, 0, DH_MOD_SHIFT, 0));
     CHECK(a.chars_len == 1 && a.chars[0] == 25 && a.unmod_len == 1 && a.unmod[0] == 25);
 
+    // Caps Lock is a state: it is forgotten at a loss, and nothing is posted for it (that would turn it off).
+    cgs_evwin cl = window();
+    dec(&cl, kev(DH_EV_KEY_DOWN, 57, 0, 0, DH_MOD_CAPS, 0));
+    dec(&cl, kev(DH_EV_KEY_DOWN, 0, 'a', 'a', DH_MOD_CAPS, 0));
+    cgs_action clup[4];
+    CHECK(cgs_event_release_keys(&cl, clup, 4) == 1 && clup[0].key_code == 0);
+    CHECK(cl.keys_held[1] == 0);
+    dec(&cl, kev(DH_EV_KEY_DOWN, 57, 0, 0, DH_MOD_CAPS, 0));
+    CHECK(cgs_event_release_keys(&cl, clup, 4) == 0);
+
     // The release at a loss stops at max and keeps the rest held.
     cgs_evwin r = window();
     dec(&r, kev(DH_EV_KEY_DOWN, 56, 0, 0, DH_MOD_SHIFT, 0));
