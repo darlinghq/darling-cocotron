@@ -333,6 +333,19 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
            [other allowsReverseTransformation];
 }
 
+// The write can unbind: observation starts again only if the source still holds this binder, which has to outlive
+// the write. Also when the setter raises.
+- (void) writeValueToDestination: (id) value {
+    [[self retain] autorelease];
+    [self stopObservingChanges];
+    @try {
+        [_destination setValue: value forKeyPath: _keyPath];
+    } @finally {
+        if ([_source _binderForBinding: _binding] == self)
+            [self startObservingChanges];
+    }
+}
+
 - (void) observeValueForKeyPath: (NSString *) kp
                        ofObject: (id) object
                          change: (NSDictionary *) change
@@ -349,6 +362,7 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
             if ([self _isWrittenByControl])
                 return;
 
+            // Before the source is read: a getter or transformer can announce the key again
             [self stopObservingChanges];
 
             NSBindingDebugLog(kNSBindingDebugLogLevel2,
@@ -365,9 +379,7 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
 
             value = [self reverseTransformedObject: value];
 
-            [_destination setValue: value forKeyPath: _keyPath];
-
-            [self startObservingChanges];
+            [self writeValueToDestination: value];
         }
     }
 }
