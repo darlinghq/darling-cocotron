@@ -1061,29 +1061,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (NSArray *) completionsForPartialWordRange: (NSRange) range
                          indexOfSelectedItem: (NSInteger *) index
 {
-    NSArray *result;
-    // replace this with a real completion list source...
-    NSArray *source = [NSArray
-            arrayWithObjects: @"selector", @"Class", @"Classic", @"object",
-                              @"objects d'art", @"objection", @"objectivism",
-                              @"objective-c", @"NSString", nil];
-    NSMutableArray *completions = [NSMutableArray new];
-    NSString *string = [[NS_EXTRA(NSTextView, self)->_textStorage string] substringWithRange: range];
-    NSInteger i, count = [source count];
+    NSArray *result = [[NSSpellChecker sharedSpellChecker]
+            completionsForPartialWordRange: range
+                                  inString: [NS_EXTRA(NSTextView, self)->_textStorage string]
+                                  language: nil
+                    inSpellDocumentWithTag: [self spellCheckerDocumentTag]];
 
-    *index = NSNotFound;
-
-    // we will want to cache this if we are going to use a large list which
-    // changes infrequently.
-    source = [source sortedArrayUsingSelector: @selector(compare:)];
-    for (i = 0; i < count; ++i)
-        if ([[source objectAtIndex: i] hasPrefix: string] == YES)
-            [completions addObject: [source objectAtIndex: i]];
-
-    if ([completions count] > 0)
-        *index = 0;
-
-    result = completions;
+    // The delegate is handed the first completion, and answers -1 for none.
+    *index = 0;
 
     if ([NS_EXTRA(NSTextView, self)->_delegate
                 respondsToSelector: @selector
@@ -5021,7 +5006,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
              [[self textStorage] layoutManagers])
             for (NSTextContainer *checkContainer in
                  [checkLayout textContainers])
-                if (NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag != 0) {
+                // A container need not have a text view.
+                if ([checkContainer textView] != nil &&
+                    NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag != 0) {
                     // Direct access the ivar to avoid the method logic here.
                     NS_EXTRA(NSTextView, self)->_spellCheckerDocumentTag =
                             NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag;
