@@ -884,7 +884,12 @@ static void storeInteger(NSCell *cell, const void *value) { [cell setIntegerValu
     if (editor == nil)
         return NO;
     NSRange selectedRange = [editor selectedRange];
-    BOOL isEntireString = NSEqualRanges(selectedRange, NSMakeRange(0, [[editor string] length]));
+    NSUInteger length = [[editor string] length];
+    BOOL isEntireString = NSEqualRanges(selectedRange, NSMakeRange(0, length));
+    // A caret at the end stays at the end of a longer value too (macOS 26.7.3): the sync brings a location
+    // past the end back to the end.
+    if (!isEntireString && NSEqualRanges(selectedRange, NSMakeRange(length, 0)))
+        selectedRange.location = NSNotFound;
     BOOL wasSuppressing = NS_EXTRA(NSTextField, self)->_suppressesEditorFlush;
     NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = YES;
     @try {
