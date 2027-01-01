@@ -3,7 +3,8 @@
 //
 // A table column made with -init is the same as one made with an empty identifier: width 100, limits 10 and FLT_MAX,
 // resizable, editable, with a header and a data cell, and -init goes through -initWithIdentifier:, so a subclass's
-// override runs. Observed with a separate probe of the public API on macOS 26 (x86_64). Needs no display.
+// override runs. Observed with a separate probe of the public API on macOS 26 (x86_64). Needs a window server (a private Xvfb
+// is enough): NSApplication asks for the display.
 #import <AppKit/AppKit.h>
 #include <float.h>
 #include <stdio.h>
