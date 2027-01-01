@@ -229,8 +229,11 @@ static BOOL toolbarItemIsHidden(NSToolbarItem *item) {
             NSView *enclosing = [subitem _enclosingView];
             if (placed > 0)
                 x += subitemSpacing;
+            // With labels every subitem is as high as the group: labels share a baseline, and a view is centred
+            // above its label where the toolbar puts it for an item outside a group.
             CGFloat y = iconOnly ? floor((maxHeight - heights[i]) / 2) : 0;
-            [subitem _setItemViewFrame: NSMakeRect(x, y, widths[i], heights[i])];
+            CGFloat height = iconOnly ? heights[i] : maxHeight;
+            [subitem _setItemViewFrame: NSMakeRect(x, y, widths[i], height)];
             if ([enclosing superview] != container) {
                 [enclosing removeFromSuperview];
                 [container addSubview: enclosing];

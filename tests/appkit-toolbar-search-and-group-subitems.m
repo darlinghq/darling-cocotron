@@ -3,6 +3,7 @@
 // Needs a display (X11 or Wayland). No ARC. Prints PASS/FAIL lines.
 #import <AppKit/AppKit.h>
 #import <AppKit/NSSearchToolbarItem.h>
+#include <math.h>
 #include <stdio.h>
 
 #pragma clang diagnostic ignored "-Wunguarded-availability-new"
@@ -104,12 +105,13 @@ static NSSearchToolbarItem *decodeZeroWidthSearchItem(void) {
     NSToolbarItem *subBtn;
     NSToolbarItem *subImg;
     NSToolbarItem *subHidden;
+    NSToolbarItem *loneBtn;
 }
 @end
 
 @implementation ToolbarTestDelegate
 - (NSArray *) toolbarAllowedItemIdentifiers: (NSToolbar *) toolbar {
-    return [NSArray arrayWithObjects: @"group", @"searchSetField", @"searchSetView", @"searchPositive", @"searchArchived", nil];
+    return [NSArray arrayWithObjects: @"group", @"lone", @"searchSetField", @"searchSetView", @"searchPositive", @"searchArchived", nil];
 }
 - (NSArray *) toolbarDefaultItemIdentifiers: (NSToolbar *) toolbar {
     return [self toolbarAllowedItemIdentifiers: toolbar];
@@ -143,6 +145,16 @@ static NSSearchToolbarItem *decodeZeroWidthSearchItem(void) {
         [group setSubitems: [NSArray arrayWithObjects: subBtn, subImg, subHidden, nil]];
         return group;
     }
+    if ([identifier isEqualToString: @"lone"]) {
+        // the same item as subBtn, outside a group
+        [loneBtn release];
+        loneBtn = [[NSToolbarItem alloc] initWithItemIdentifier: identifier];
+        [loneBtn setLabel: @"Share"];
+        NSButton *btn = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 32, 24)] autorelease];
+        [btn setTitle: @"S"];
+        [loneBtn setView: btn];
+        return [[loneBtn retain] autorelease];
+    }
     if ([identifier isEqualToString: @"searchSetField"]) {
         NSSearchToolbarItem *item = [[[NSSearchToolbarItem alloc] initWithItemIdentifier: identifier] autorelease];
         NSSearchField *zero = [[[NSSearchField alloc] initWithFrame: NSMakeRect(0, 0, 0, 22)] autorelease];
@@ -170,6 +182,7 @@ static NSSearchToolbarItem *decodeZeroWidthSearchItem(void) {
     [subBtn release];
     [subImg release];
     [subHidden release];
+    [loneBtn release];
     [super dealloc];
 }
 @end
@@ -291,6 +304,19 @@ int main(void) {
                "visible subitems have positive width and sit side by side");
         expect([del->subBtn toolbar] == tb && [del->subImg toolbar] == tb,
                "subitems inherit group toolbar");
+
+        // A view item sits at the same height in a group as on its own, and the group's labels stay level.
+        // Labels are drawn at the bottom of the enclosing view.
+        NSView *grouped = [del->subBtn view];
+        NSView *lone = [del->loneBtn view];
+        NSRect groupedRect = [grouped convertRect: [grouped bounds] toView: nil];
+        NSRect loneRect = [lone convertRect: [lone bounds] toView: nil];
+        expect([lone window] == win && NSHeight(groupedRect) == NSHeight(loneRect) &&
+               fabs(NSMidY(groupedRect) - NSMidY(loneRect)) <= 1,
+               "view subitem is as high up as the same item outside a group");
+        expect(NSMinY([btnEnc convertRect: [btnEnc bounds] toView: nil]) ==
+               NSMinY([imgEnc convertRect: [imgEnc bounds] toView: nil]),
+               "subitem labels share a baseline");
 
         // Dynamic hidden toggle updates container and toolbar layout via _viewSizeAllowingWidthExpansion:
         CGFloat widthTwo = NSWidth([groupEnclosing frame]);
