@@ -31,8 +31,9 @@
 - (instancetype) init {
     // The connection is looked at before DarlingDisplay and NSDisplay set up what a display with a use has (the event
     // queue, the pointer controller, which keeps its display): a display that is refused leaves none of it behind.
-    Class macOSConnection = NSClassFromString(@"CGSConnectionMacOS");
+    // The first connection loads the CoreGraphics backend, so its class can be looked up only after it.
     CGSConnectionID connectionID = CGSMainConnectionID();
+    Class macOSConnection = NSClassFromString(@"CGSConnectionMacOS");
     CGSConnection *connection = connectionID != 0 ? _CGSConnectionForID(connectionID) : nil;
     if (macOSConnection == Nil || ![connection isKindOfClass: macOSConnection]) {
         [self release];
