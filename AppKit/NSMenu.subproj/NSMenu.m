@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenu+Private.h>
+#import <AppKit/DarlingMenuPresenter.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
@@ -68,6 +69,20 @@ extern void _NSMenuCancelTracking(NSMenu *menu);
 extern id _NSMenuTrackingBegin(NSMenu *menu);
 extern void _NSMenuTrackingEnd(id session);
 extern BOOL _NSMenuTrackingCancelRequested(id session);
+
+static id<DarlingMenuPresenter> menuPresenter;
+
+void DarlingSetMenuPresenter(id<DarlingMenuPresenter> presenter) {
+    menuPresenter = presenter;
+}
+
+id<DarlingMenuPresenter> DarlingGetMenuPresenter(void) {
+    return menuPresenter;
+}
+
+BOOL DarlingMenuPresentationCancelled(id session) {
+    return _NSMenuTrackingCancelRequested(session);
+}
 
 #import <AppKit/NSFont.h>
 #import <AppKit/NSPrivateConstants.h>
@@ -383,6 +398,21 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                 postNotificationName: NSMenuDidEndTrackingNotification
                               object: self];
         return nil;
+    }
+
+    id<DarlingMenuPresenter> presenter = DarlingGetMenuPresenter();
+    if (presenter != nil) {
+        NSMenuItem *choice = [presenter trackMenu: self positioningItem: item atScreenPoint: screenPoint
+                cellSize: NSMakeSize([self minimumWidth], cellHeight) inView: view
+                event: event skipFirstItem: NO trackingSession: session];
+        _NSMenuTrackingEnd(session);
+        if ([[self delegate] respondsToSelector: @selector(menuDidClose:)])
+            [[self delegate] menuDidClose: self];
+        if (contextMenu)
+            [view didCloseMenu: self withEvent: event];
+        setPresentingView(self, nil);
+        [center postNotificationName: NSMenuDidEndTrackingNotification object: self];
+        return choice;
     }
 
     NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: self];
