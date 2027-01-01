@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSBinder.h"
+#import "NSKVOBinder.h"
 #import "NSObject+BindingSupport.h"
 #import <AppKit/NSCell.h>
 #import <AppKit/NSControl.h>
@@ -316,14 +317,20 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
 // (hosted run 53091982784), so the control's binder does. Not decided by
 // comparing values: a model can report the new value before its setter ran.
 - (BOOL) _isWrittenByControl {
+    // Only NSCell's -setObjectValue: is sure to announce the change for the
+    // control too; NSPopUpButtonCell's and NSPathCell's do not.
     if (![_source isKindOfClass: [NSCell class]] ||
-        ![_bindingPath isEqualToString: @"objectValue"]) // what a cell also announces for its control
+        ![_bindingPath isEqualToString: @"objectValue"] ||
+        [[_source class] instanceMethodForSelector: @selector(setObjectValue:)] !=
+                [NSCell instanceMethodForSelector: @selector(setObjectValue:)])
         return NO;
     NSView *view = [(NSCell *) _source controlView];
     if (![view isKindOfClass: [NSControl class]] || [(NSControl *) view cell] != _source)
         return NO;
     _NSBinder *other = [view _binderForBinding: _binding];
-    return other != nil && [other destination] == _destination &&
+    // A caching binder, as a text field's, does not observe its control.
+    return [other isKindOfClass: [_NSKVOBinder class]] &&
+           [other destination] == _destination &&
            [[other keyPath] isEqualToString: _keyPath] &&
            [[other bindingPath] isEqualToString: _bindingPath] &&
            [other allowsReverseTransformation];
