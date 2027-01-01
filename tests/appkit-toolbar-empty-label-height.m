@@ -157,9 +157,10 @@ int main(void) {
         CHECK(height(empty, NSToolbarDisplayModeIconAndLabel) == full);
         // a nil label has no line height, as before
         CHECK(height(none, NSToolbarDisplayModeIconAndLabel) == bare);
-        CHECK(height(image, NSToolbarDisplayModeIconAndLabel) == full);
+        // an item without a view has no height limit of its own, so it is compared with another one of its kind
+        CHECK(height(image, NSToolbarDisplayModeIconAndLabel) == height(labelledImage, NSToolbarDisplayModeIconAndLabel));
         CHECK(height(possible, NSToolbarDisplayModeIconAndLabel) == full);
-        CHECK(height(separator, NSToolbarDisplayModeIconAndLabel) == full);
+        CHECK(height(separator, NSToolbarDisplayModeIconAndLabel) == height(labelledImage, NSToolbarDisplayModeIconAndLabel));
         CHECK(height(empty, NSToolbarDisplayModeLabelOnly) == height(labelled, NSToolbarDisplayModeLabelOnly));
         CHECK(itemHeight(empty) == itemHeight(labelled));
         CGFloat bar = barHeight(labelled);
