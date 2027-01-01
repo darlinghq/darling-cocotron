@@ -111,6 +111,8 @@ int main(void)
         [cell makePreviousSegmentKey];
         expect([control selectedSegment] == 3, "previous with no selection selects the last segment");
         [control setSegmentCount: 2];
+        // Removing the selected segment leaves none selected
+        [control setSelectedSegment: 0];
         [control setEnabled: NO forSegment: 0];
         [control setEnabled: NO forSegment: 1];
         [cell makeNextSegmentKey];

@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSPrintInfo.h>
@@ -2025,7 +2026,12 @@ static NSView *validKeyView(NSView *start, BOOL forward) {
 }
 
 - (NSMenuItem *) enclosingMenuItem {
-    NSUnimplementedMethod();
+    for (NSView *view = self; view != nil; view = [view superview]) {
+        NSMenuItem *item = _NSMenuItemOfView(view);
+
+        if (item != nil)
+            return item;
+    }
     return nil;
 }
 

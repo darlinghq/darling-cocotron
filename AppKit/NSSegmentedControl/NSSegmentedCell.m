@@ -117,6 +117,20 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return self;
 }
 
+// NSCell copies the ivars as they are; the copy needs arrays and segments of its own.
+- (id) copyWithZone: (NSZone *) zone {
+    NSSegmentedCell *copy = [super copyWithZone: zone];
+
+    copy->_segments = [[NSMutableArray alloc] initWithCapacity: [_segments count]];
+    for (NSSegmentItem *item in _segments) {
+        NSSegmentItem *itemCopy = [item copyWithZone: zone];
+        [copy->_segments addObject: itemCopy];
+        [itemCopy release];
+    }
+    copy->_segmentComputedWidths = [_segmentComputedWidths mutableCopy];
+    return copy;
+}
+
 - (void) dealloc {
     [_segments release];
     [_segmentComputedWidths release];

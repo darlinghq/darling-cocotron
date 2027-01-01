@@ -254,6 +254,8 @@ static void checkRedrawnNames(void) {
         int ink[4][2];
         int clear[3][2];
     } shapes[] = {
+        // Two chevrons that point right.
+        { "chevron.right.2", { {14, 16}, {26, 16}, {10, 12}, {22, 20} }, { {19, 16}, {7, 16}, {16, 5} } },
         // Two arrows that make a ring.
         { "arrow.2.circlepath", { {24, 8}, {6, 23}, {16, 5}, {16, 26} }, { {16, 16}, {28, 14}, {3, 17} } },
         // The letter i in a ring, and cut out of a filled circle.

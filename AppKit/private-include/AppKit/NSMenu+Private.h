@@ -30,6 +30,10 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 // Posted by a menu when -setTitle: changes its title, for the menu bar, which shows the title of an item's submenu.
 extern NSString *const _NSMenuDidChangeTitleNotification;
 
+// The item a view was last set as the view of, or shown as the view of; nil for any other view.
+NSMenuItem *_NSMenuItemOfView(NSView *view);
+void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item);
+
 @interface NSMenu (Private)
 
 // Asks for padding at one edge of the menu. Menus have no edge padding
@@ -67,6 +71,9 @@ extern NSString *const _NSMenuDidChangeTitleNotification;
 @end
 
 @interface NSMenuItem (Private)
+
+// Set by the menu view that tracks the item.
+- (void) _setHighlighted: (BOOL) highlighted;
 
 // Sent by SwiftUI to its NSMenuItem subclass while it sizes a Picker pop-up. GUESS (not confirmed on a Mac): marks the
 // item as an alternate even when its key equivalent modifiers differ from those of the item it alternates with.
