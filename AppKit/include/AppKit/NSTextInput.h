@@ -33,7 +33,11 @@ typedef NSString *NSTextInputSourceIdentifier;
 // commands for its client through the key bindings.
 @interface NSTextInputContext : NSObject {
     id _client;
-    NS_LEGACY_IVAR_PAD(_NSTextInputContextReserved, 40)
+    NS_LEGACY_IVAR_PAD(_NSTextInputContextReserved, 36)
+    NS_EXTRA_IVARS_BEGIN(NSTextInputContext)
+        BOOL _acceptsGlyphInfo;
+        BOOL _acceptsGlyphInfoSet;
+    NS_EXTRA_IVARS_END(NSTextInputContext)
 }
 
 // The context of the key window's first responder, or nil.
@@ -50,6 +54,11 @@ typedef NSString *NSTextInputSourceIdentifier;
 - (void) deactivate;
 - (void) discardMarkedText;
 - (void) invalidateCharacterCoordinates;
+@property BOOL acceptsGlyphInfo;
+- (void) textInputClientDidUpdateSelection API_AVAILABLE(macos(10.15));
+- (void) textInputClientWillStartScrollingOrZooming API_AVAILABLE(macos(10.15));
+- (void) textInputClientDidScroll API_AVAILABLE(macos(10.15));
+- (void) textInputClientDidEndScrollingOrZooming API_AVAILABLE(macos(10.15));
 - (NSTextInputSourceIdentifier) selectedKeyboardInputSource;
 - (void) setSelectedKeyboardInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier;
 - (NSArray *) keyboardInputSources;
