@@ -175,10 +175,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 2)) != 0);
 }
 
-// The bits of CGPDFAccessPermissions, from those of ISO 32000-1 table 22. Revisions before 3 have only the print,
-// modify, copy and annotate bits, which then cover the finer operations.
-// Measured deviation from ISO: macOS 26.7.3 (run 53087713482, one file, revision 4) reports document changes as
-// allowed when only assembly (bit 11) is; table 22 reads more strictly. Revision 2 was not measured.
+// The bits of CGPDFAccessPermissions, from those of /P (numbered as in ISO 32000-1 table 22, from 1). Measured on
+// macOS 26.7.3 with public API (runs 53087713482 and 53088073816), and looser than ISO in three places: high quality
+// printing ignores bit 12, assembly follows from bit 4 too, and document changes from bits 6, 9 or 11 too. The
+// single bits were measured on revision 4 only, and printing or copying switched off not at all. Revisions 3 and 6
+// are assumed to follow the same rules (one restricted file of each was measured); revision 2 keeps its four bits.
 - (uint32_t) accessPermissions {
     if (_ownerUnlocked)
         return 0xFF;
@@ -191,17 +192,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL modify = (p & (1 << 3)) != 0;
     BOOL copy = (p & (1 << 4)) != 0;
     BOOL annotate = (p & (1 << 5)) != 0;
+    BOOL fill = later && (p & (1 << 8)) != 0;
+    BOOL assemble = later && (p & (1 << 10)) != 0;
     uint32_t result = 0;
 
     if (print)
-        result |= 1 << 0;
-    if (print && (!later || (p & (1 << 11)) != 0))
-        result |= 1 << 1;
-    BOOL assemble = later && (p & (1 << 10)) != 0;
-    if (modify || assemble)
+        result |= (1 << 0) | (1 << 1);
+    if (modify || (later && (annotate || fill || assemble)))
         result |= 1 << 2;
-    // Strict until measured: from revision 3 on, assembly has its own bit.
-    if (later ? assemble : modify)
+    if (modify || assemble)
         result |= 1 << 3;
     if (copy)
         result |= 1 << 4;
@@ -209,7 +208,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         result |= 1 << 5;
     if (annotate)
         result |= 1 << 6;
-    if (annotate || (later && (p & (1 << 8)) != 0))
+    if (annotate || fill)
         result |= 1 << 7;
     return result;
 }
