@@ -355,21 +355,40 @@ static NSSpellChecker *shared = nil;
     NSDictionary *options = language ? languageOptions(language)
                                      : [NSDictionary dictionary];
 
+    NSArray *misspellings = [self _misspellingsInString: string
+                                                  range: NSMakeRange(offset, [string length] - offset)
+                                                options: options
+                                 inSpellDocumentWithTag: tag
+                                              wordCount: wordCount];
+
+    return [misspellings count] ? [[misspellings objectAtIndex: 0] range] : NSMakeRange(0, 0);
+}
+
+// The engine's spelling results, without those for a learned or ignored word: such a word is acceptable to the user.
+- (NSArray *) _misspellingsInString: (NSString *) string
+                              range: (NSRange) range
+                            options: (NSDictionary *) options
+             inSpellDocumentWithTag: (NSInteger) tag
+                          wordCount: (NSInteger *) wordCount
+{
     NSArray *checking = [self checkString: string
-                                    range: NSMakeRange(offset,
-                                                       [string length] - offset)
+                                    range: range
                                     types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
                                   options: options
                    inSpellDocumentWithTag: tag
                               orthography: NULL
                                 wordCount: wordCount];
+    NSArray *ignored = [self ignoredWordsInSpellDocumentWithTag: tag];
+    NSMutableArray *misspellings = [NSMutableArray array];
 
-    if ([checking count] == 0)
-        return NSMakeRange(0, 0);
+    for (NSTextCheckingResult *result in checking) {
+        NSString *word = [string substringWithRange: [result range]];
 
-    NSTextCheckingResult *first = [checking objectAtIndex: 0];
+        if (![self hasLearnedWord: word] && ![ignored containsObject: word])
+            [misspellings addObject: result];
+    }
 
-    return [first range];
+    return misspellings;
 }
 
 - (NSRange) checkGrammarOfString: (NSString *) string

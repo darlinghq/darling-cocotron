@@ -47,6 +47,7 @@
 #import <AppKit/NSRulerMarker.h>
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/AKSpellEngines.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextContainer.h>
@@ -4820,13 +4821,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (NS_EXTRA(NSTextView, self)->_isContinuousSpellCheckingEnabled) {
         NSSpellChecker *checker = [NSSpellChecker sharedSpellChecker];
 
-        NSArray *checking = [checker checkString: string
-                                           range: invalidatedRange
-                                           types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
-                                         options: nil
-                          inSpellDocumentWithTag: [self spellCheckerDocumentTag]
-                                     orthography: NULL
-                                       wordCount: NULL];
+        NSArray *checking = [checker _misspellingsInString: string
+                                                     range: invalidatedRange
+                                                   options: nil
+                                    inSpellDocumentWithTag: [self spellCheckerDocumentTag]
+                                                 wordCount: NULL];
 
         NSUInteger selectionLocation = [self selectedRange].location;
 
@@ -4869,13 +4868,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                 [string length] - selection.location);
 
     NSSpellChecker *checker = [NSSpellChecker sharedSpellChecker];
-    NSArray *checking = [checker checkString: string
-                                       range: range
-                                       types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
-                                     options: nil
-                      inSpellDocumentWithTag: [self spellCheckerDocumentTag]
-                                 orthography: NULL
-                                   wordCount: NULL];
+    NSArray *checking = [checker _misspellingsInString: string
+                                                 range: range
+                                               options: nil
+                                inSpellDocumentWithTag: [self spellCheckerDocumentTag]
+                                             wordCount: NULL];
 
     if ([checking count] == 0) {
         [checker updateSpellingPanelWithMisspelledWord: @""];
