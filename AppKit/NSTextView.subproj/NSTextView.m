@@ -3797,6 +3797,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         // in a death spiral.
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
         NS_EXTRA(NSTextView, self)->_editing = NO;
+        // GUESS: a text view that is not a field editor reports no movement (0); not measured on macOS
         NSNotification *note = [NSNotification
                 notificationWithName: NSTextDidEndEditingNotification
                               object: self
