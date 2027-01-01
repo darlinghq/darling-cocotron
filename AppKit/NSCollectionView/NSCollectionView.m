@@ -1146,7 +1146,8 @@ static NSString *cvSupplementaryKindAndPath(NSString *key, NSIndexPath **path) {
             if (attributes.zIndex != 0)
                 ordered = YES;
         }
-        [suppState->shown setDictionary: nextSupp];
+        if (suppState != nil) // none was ever shown
+            [suppState->shown setDictionary: nextSupp];
     }
 
     if (ordered)
