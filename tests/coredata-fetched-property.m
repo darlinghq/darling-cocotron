@@ -179,12 +179,6 @@ static void checkValues(void) {
     expect([ada valueForKey: @"books"] == books && titles(books, @"engines,notes"), "the result is kept");
     expect(fetches == before, "kept results are not fetched again");
 
-    expect(written(ada, NO), "setValue:forKey: is taken");
-    expect(written(ada, YES), "setPrimitiveValue:forKey: is taken");
-    expect([[ada changedValues] objectForKey: @"books"] == nil, "no changed value");
-    [context refreshObject: ada mergeChanges: YES];
-    books = [ada valueForKey: @"books"];
-    expect(titles(books, @"engines,notes"), "a refresh drops the written value");
 
     before = fetches;
     expect([context save: NULL], "save");
@@ -193,6 +187,11 @@ static void checkValues(void) {
 
     [context refreshObject: ada mergeChanges: YES];
     expect(titles([ada valueForKey: @"books"], @"engines,letters,notes"), "refreshing with merge fetches again");
+    expect(written(ada, NO), "setValue:forKey: is taken");
+    expect(written(ada, YES), "setPrimitiveValue:forKey: is taken");
+    expect([[ada changedValues] objectForKey: @"books"] == nil, "no changed value");
+    [context refreshObject: ada mergeChanges: YES];
+    expect(titles([ada valueForKey: @"books"], @"engines,letters,notes"), "a refresh drops the written value");
     addBook(@"poems", ada, context);
     [context refreshObject: ada mergeChanges: NO];
     expect(titles([ada valueForKey: @"books"], @"engines,letters,notes,poems"), "refreshing without merge");
