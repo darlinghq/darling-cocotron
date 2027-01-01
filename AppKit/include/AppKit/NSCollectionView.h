@@ -71,7 +71,7 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
     id<NSCollectionViewDataSource> _dataSource;
     id<NSCollectionViewDelegate> _delegate;
     NSMutableDictionary *_loadedItems; // the visible items, by index path
-    NSArray *_loadedPaths;              // unused
+    NSMutableArray *_contentItems;       // one per object of the content, while there is no data source
     // The rest fills 62 of the 116 bytes Apple's legacy (i386) layout has
     NSMutableDictionary *_reuseQueues;     // identifier -> items not shown, ready for reuse
     NSMutableDictionary *_itemNibs;        // identifier -> NSNib registered for it
@@ -126,6 +126,7 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 
 - (BOOL) isFirstResponder;
 - (NSCollectionViewItem *) newItemForRepresentedObject: object;
+- (NSCollectionViewItem *) itemAtIndex: (NSUInteger) index;
 
 @property(assign) id<NSCollectionViewDataSource> dataSource;
 @property(assign) id<NSCollectionViewDelegate> delegate;
