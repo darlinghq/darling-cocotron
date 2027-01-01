@@ -1515,7 +1515,7 @@ struct CloseQuestion {
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     [alert setMessageText: [NSString stringWithFormat:
                                              NSLocalizedStringFromTableInBundle(
-                                                     DARLING_USTR("The document “%@” could not be saved."), nil,
+                                                     DARLING_USTR("Saving “%@” did not succeed."), nil,
                                                      bundle, @""),
                                              [self displayName]]];
     [alert setInformativeText: [error localizedDescription]];
