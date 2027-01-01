@@ -219,6 +219,164 @@ static void testBinding(NSString *binding, id first, id second) {
     CHECK(model->writes == 2);
 }
 
+static NSNumber *num(NSInteger value) {
+    return [NSNumber numberWithInteger: value];
+}
+
+// Items made by code, with what they stand for (NSNull: nothing) or with their tags.
+static NSPopUpButton *makeItems(NSArray *objects, NSArray *tags) {
+    NSPopUpButton *button = makeButton();
+    NSUInteger i;
+
+    [button addItemsWithTitles: [NSArray arrayWithObjects: @"One", @"Two", @"Three", nil]];
+    for (i = 0; i < 3; i++) {
+        id object = [objects objectAtIndex: i];
+
+        [[button itemAtIndex: i] setRepresentedObject: object == [NSNull null] ? nil : object];
+        [[button itemAtIndex: i] setTag: [[tags objectAtIndex: i] integerValue]];
+    }
+    return button;
+}
+
+// The choice stays, and no item is added, when the model's new value also names another item or none.
+static void testTheChoiceStays(void) {
+    NSString *what = @"nil object";
+    NSPopUpButton *button = makeItems([NSArray arrayWithObjects: @"a", @"b", [NSNull null], nil],
+                                      [NSArray arrayWithObjects: num(0), num(0), num(0), nil]);
+    Model *model = makeModel(@"b");
+
+    [[button cell] bind: NSSelectedObjectBinding toObject: model withKeyPath: @"chosen" options: nil];
+    click(button, 1, @"\r", 36);
+    CHECK([button indexOfSelectedItem] == 2 && [button numberOfItems] == 3);
+    CHECK(model.chosen == nil && model->writes == 1);
+
+    what = @"equal tags";
+    button = makeItems([NSArray arrayWithObjects: @"a", @"b", @"c", nil],
+                       [NSArray arrayWithObjects: num(1), num(0), num(0), nil]);
+    model = makeModel(num(1));
+    [[button cell] bind: NSSelectedTagBinding toObject: model withKeyPath: @"chosen" options: nil];
+    click(button, 2, @"\r", 36);
+    CHECK([button indexOfSelectedItem] == 2);
+    CHECK([model.chosen isEqual: num(0)] && model->writes == 1);
+
+    for (what in [NSArray arrayWithObjects: NSSelectedObjectBinding, NSSelectedValueBinding, nil]) {
+        button = makeButton();
+        model = makeModel(@"Alpha");
+        model.things = [NSArray arrayWithObjects: @"Alpha", @"Beta", @"Beta", nil];
+        bindTo([button cell], what, model);
+        click(button, 2, @"\r", 36);
+        CHECK([button indexOfSelectedItem] == 2 && [button numberOfItems] == 3);
+        CHECK([model.chosen isEqual: @"Beta"] && model->writes == 1);
+    }
+
+    what = @"contentObjects";
+    button = makeButton();
+    model = makeModel(@"Alpha");
+    model.others = [NSArray arrayWithObjects: @"X", @"Y", @"Z", nil];
+    [[button cell] bind: NSContentBinding toObject: model withKeyPath: @"things" options: nil];
+    [[button cell] bind: NSContentObjectsBinding toObject: model withKeyPath: @"others" options: nil];
+    [[button cell] bind: NSSelectedObjectBinding toObject: model withKeyPath: @"chosen" options: nil];
+    click(button, 1, @"\r", 36);
+    CHECK([button indexOfSelectedItem] == 1 && [button numberOfItems] == 3);
+    CHECK([model.chosen isEqual: @"Y"] && model->writes == 1);
+}
+
+// The other ways to choose: through a transformer, by the item's action, by the cell's own menu and in a pull-down.
+static void testOtherChoices(void) {
+    NSString *what = @"transformer";
+    NSPopUpButton *button = makeButton();
+    Model *model = makeModel(num(10));
+
+    [[button cell] bind: NSContentBinding toObject: model withKeyPath: @"things" options: nil];
+    [[button cell] bind: NSSelectedIndexBinding toObject: model withKeyPath: @"chosen"
+                options: [NSDictionary dictionaryWithObject: [[PlusTen new] autorelease]
+                                                     forKey: NSValueTransformerBindingOption]];
+    click(button, 1, @"\r", 36);
+    CHECK([button indexOfSelectedItem] == 1);
+    CHECK([model.chosen isEqual: num(11)] && model->writes == 1);
+
+    what = @"_popUpItemAction:";
+    button = makeButton();
+    model = makeModel(num(0));
+    bindTo([button cell], NSSelectedIndexBinding, model);
+    [[button cell] performSelector: NSSelectorFromString(what) withObject: [button itemAtIndex: 2]];
+    CHECK([model.chosen isEqual: num(2)] && model->writes == 1);
+
+    what = @"performClickWithFrame:";
+    button = makeButton();
+    model = makeModel(num(0));
+    bindTo([button cell], NSSelectedIndexBinding, model);
+    [[window contentView] addSubview: button];
+    queueKeys(1, @"\r", 36);
+    [[button cell] performClickWithFrame: [button bounds] inView: button];
+    drainKeys();
+    [button removeFromSuperview];
+    CHECK([button indexOfSelectedItem] == 1);
+    CHECK([model.chosen isEqual: num(1)] && model->writes == 1);
+
+    what = @"pull-down";
+    button = makeButtonPullingDown(YES);
+    model = makeModel(num(0));
+    bindTo([button cell], NSSelectedIndexBinding, model);
+    click(button, 2, @"\r", 36);
+    CHECK([model.chosen isEqual: num(2)] && model->writes == 1);
+
+    // the item made for a value that matches none goes when another item is chosen
+    what = @"unmatched";
+    button = makeButton();
+    model = makeModel(@"zzz");
+    bindTo([button cell], NSSelectedObjectBinding, model);
+    CHECK([button numberOfItems] == 4);
+    [button moveUp: nil];
+    CHECK([button numberOfItems] == 3 && [button indexOfSelectedItem] == 2);
+    CHECK([model.chosen isEqual: @"Gamma"] && model->writes == 1);
+}
+
+// What the model does while it is written.
+static void testDuringTheWrite(void) {
+    NSString *what;
+    NSPopUpButton *button;
+    Model *model, *tagModel;
+    int i;
+
+    // it unbinds the binding being written, which then stays unbound
+    for (i = 0; i < 2; i++) {
+        what = i == 0 ? @"unbind, cell" : @"unbind, button";
+        button = makeButton();
+        model = makeModel(num(0));
+
+        id holder = i == 0 ? (id) [button cell] : (id) button;
+
+        bindTo(holder, NSSelectedIndexBinding, model);
+        model->unbindHolder = holder;
+        model->unbindName = NSSelectedIndexBinding;
+        [button moveDown: nil];
+        CHECK(model->writes == 1);
+        model->unbindHolder = nil;
+        model.chosen = num(2);
+        CHECK([button indexOfSelectedItem] == 1);
+    }
+
+    // it unbinds the other binding, which is not written; it selects another item, which does not change what is
+    for (i = 0; i < 2; i++) {
+        what = i == 0 ? @"unbind the other" : @"reselect";
+        button = makeButton();
+        model = makeModel(num(0));
+        tagModel = makeModel(num(0));
+        bindTo([button cell], NSSelectedIndexBinding, model);
+        [[button cell] bind: NSSelectedTagBinding toObject: tagModel withKeyPath: @"chosen" options: nil];
+        if (i == 0) {
+            model->unbindHolder = [button cell];
+            model->unbindName = NSSelectedTagBinding;
+        } else {
+            model->reselect = button;
+        }
+        [button moveDown: nil];
+        CHECK(tagModel->writes == i);
+        CHECK([tagModel.chosen isEqual: num(i)]);
+    }
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
 
@@ -226,7 +384,7 @@ int main(void) {
     // out of the menu's way: one that opens under the pointer has the item there highlighted
     CGWarpMouseCursorPosition(CGPointZero);
     signal(SIGALRM, timedOut);
-    alarm(60);
+    alarm(120);
     [[NSNotificationCenter defaultCenter] addObserver: [MenuCounter new] selector: @selector(menuOpened:)
                                                  name: NSMenuDidBeginTrackingNotification object: nil];
     window = [[NSWindow alloc] initWithContentRect: NSMakeRect(300, 300, 500, 300) styleMask: NSWindowStyleMaskTitled
@@ -237,6 +395,9 @@ int main(void) {
     testBinding(NSSelectedTagBinding, [NSNumber numberWithInt: 0], [NSNumber numberWithInt: 1]);
     testBinding(NSSelectedObjectBinding, @"Alpha", @"Beta");
     testBinding(NSSelectedValueBinding, @"Alpha", @"Beta");
+    testTheChoiceStays();
+    testOtherChoices();
+    testDuringTheWrite();
 
     if (failures == 0)
         printf("PASS appkit-popup-cell-binding-click-writeback\n");
