@@ -2020,6 +2020,11 @@ static BOOL blockTakesOneBOOL(const char *signature) {
     return NO;
 }
 
+// NSDocument here never turns an edit into a duplicate.
+- (BOOL) editingShouldAutomaticallyDuplicate {
+    return NO;
+}
+
 - (void) changeSaveType: (id) sender {
 }
 
