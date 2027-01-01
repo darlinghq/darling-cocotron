@@ -51,15 +51,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeInteger: NS_EXTRA(NSTableColumn, self)->_resizingMask forKey: @"NSResizingMask"];
     [coder encodeBool: NS_EXTRA(NSTableColumn, self)->_isEditable forKey: @"NSIsEditable"];
 
-    // Our keys, written for what is not the default: how an Apple archive holds these is not known
+    // Written for what is not the default
     if (NS_EXTRA(NSTableColumn, self)->_hidden)
-        [coder encodeBool: YES forKey: @"DarlingHidden"];
+        [coder encodeBool: YES forKey: @"NSHidden"];
     if (NS_EXTRA(NSTableColumn, self)->_headerToolTip != nil)
-        [coder encodeObject: NS_EXTRA(NSTableColumn, self)->_headerToolTip forKey: @"DarlingHeaderToolTip"];
+        [coder encodeObject: NS_EXTRA(NSTableColumn, self)->_headerToolTip forKey: @"NSHeaderToolTip"];
     // A comparator block cannot be archived
     if ([NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype selector] != NULL)
         [coder encodeObject: NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype
-                     forKey: @"DarlingSortDescriptorPrototype"];
+                     forKey: @"NSSortDescriptorPrototype"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -74,13 +74,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NS_EXTRA(NSTableColumn, self)->_maxWidth = [keyed decodeFloatForKey: @"NSMaxWidth"];
         [self setResizable: [keyed decodeBoolForKey: @"NSIsResizeable"]];
         NS_EXTRA(NSTableColumn, self)->_isEditable = [keyed decodeBoolForKey: @"NSIsEditable"];
-        NS_EXTRA(NSTableColumn, self)->_hidden = [keyed decodeBoolForKey: @"DarlingHidden"];
+        // The ivar, not -setHidden:, which lays the table out
+        NS_EXTRA(NSTableColumn, self)->_hidden = [keyed decodeBoolForKey: @"NSHidden"];
         // says more than NSIsResizeable, where it is there
         if ([keyed containsValueForKey: @"NSResizingMask"])
             NS_EXTRA(NSTableColumn, self)->_resizingMask = [keyed decodeIntegerForKey: @"NSResizingMask"];
-        NS_EXTRA(NSTableColumn, self)->_headerToolTip = [[keyed decodeObjectForKey: @"DarlingHeaderToolTip"] copy];
+        NS_EXTRA(NSTableColumn, self)->_headerToolTip = [[keyed decodeObjectForKey: @"NSHeaderToolTip"] copy];
         NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype =
-                [[keyed decodeObjectForKey: @"DarlingSortDescriptorPrototype"] retain];
+                [[keyed decodeObjectOfClass: [NSSortDescriptor class]
+                                       forKey: @"NSSortDescriptorPrototype"] retain];
     } else {
         // One layout in every class version, as recorded from Mac archives: identifier,
         // width, minimum width, maximum width, header cell, data cell, resizable byte,
