@@ -102,6 +102,12 @@ NSString *const NSOutlineViewShowHideButtonKey =
 - (void) _boundValuesChanged;
 @end
 
+@interface NSTableView (NSOutlineViewColumnWidth)
+- (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width;
+- (void) _announceRestoredSortDescriptors;
+- (void) _handSavedSortDescriptorsTo: (id) controller;
+@end
+
 @interface NSOutlineView ()
 - (void) loadRootItem;
 - (NSArray *) _itemsAtRows: (NSIndexSet *) rows;
@@ -469,7 +475,13 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     return NS_EXTRA(NSOutlineView, self)->_autosaveExpandedItems;
 }
 
+- (CGFloat) _indentationInWidthOfColumn: (NSTableColumn *) column {
+    return column == _outlineTableColumn ? NS_EXTRA(NSOutlineView, self)->_outlineColumnIndentation : 0;
+}
+
 - (void) setOutlineTableColumn: (NSTableColumn *) tableColumn {
+    if (tableColumn != _outlineTableColumn)
+        NS_EXTRA(NSOutlineView, self)->_outlineColumnIndentation = 0;
     [_outlineTableColumn release];
     _outlineTableColumn = [tableColumn retain];
 }
@@ -577,7 +589,10 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
     if (change == 0)
         return;
     NS_EXTRA(NSOutlineView, self)->_outlineColumnLevels = levels;
-    [_outlineTableColumn setWidth: [_outlineTableColumn width] + change * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel];
+    CGFloat before = [_outlineTableColumn width];
+    [self _resizeColumn: _outlineTableColumn
+                toWidth: before + change * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel];
+    NS_EXTRA(NSOutlineView, self)->_outlineColumnIndentation += [_outlineTableColumn width] - before;
     [_headerView setNeedsDisplay: YES];
 }
 
@@ -940,6 +955,7 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
               dataSource);
 
     storeWeakOwner(&_dataSource, dataSource);
+    [self _announceRestoredSortDescriptors];
     [self reloadData];
 }
 
@@ -1730,6 +1746,7 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
                    toObject: destination
                 withKeyPath: @"arrangedObjects"
                     options: nil];
+        [self _handSavedSortDescriptorsTo: destination];
         [self bind: @"sortDescriptors"
                    toObject: destination
                 withKeyPath: @"sortDescriptors"
