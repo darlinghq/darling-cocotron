@@ -154,6 +154,49 @@ static int untitled_document_number = 0;
            [self _isFileChangedByAnotherProcess];
 }
 
+// The code macOS fails with when an autosave in place meets a file another
+// program changed (macOS 26.7.3, public API: the timer's autosave, the one on
+// close and a direct save; hosted run 53085100681). It has no public name. The
+// text is ours.
+enum { ChangedByAnotherProcessErrorCode = 67000 };
+
+- (NSError *) _changedByAnotherProcessError {
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be autosaved because another "
+            @"program has changed its file.",
+            nil, [NSBundle bundleForClass: [NSDocument class]], @"");
+
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: ChangedByAnotherProcessErrorCode
+                   userInfo: [NSDictionary
+                                     dictionaryWithObject: reason
+                                                   forKey: NSLocalizedDescriptionKey]];
+}
+
+// A document whose file another program changed is not autosaved any more, so
+// the user is told: once for each such change, not at every autosave.
+- (void) _reportChangeByAnotherProcess {
+    if (![[self class] autosavesInPlace] ||
+        ![self _autosaveInPlaceWouldOverwriteChanges])
+        return;
+
+    NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
+    NSDate *changed = [[[NSFileManager defaultManager]
+            fileAttributesAtPath: path
+                    traverseLink: YES] objectForKey: NSFileModificationDate];
+    if ([changed isEqualToDate: NS_EXTRA(NSDocument, self)->_reportedChangeDate])
+        return;
+
+    // Recorded first: presenting runs the event loop.
+    [NS_EXTRA(NSDocument, self)->_reportedChangeDate release];
+    NS_EXTRA(NSDocument, self)->_reportedChangeDate = [changed copy];
+
+    NSError *error = [self _changedByAnotherProcessError];
+    NSLog(@"%@: %@", [self displayName], [error localizedDescription]);
+    [self presentError: error];
+}
+
 - (instancetype) initWithContentsOfURL: (NSURL *) url
                                 ofType: (NSString *) type
                                  error: (NSError **) error
@@ -208,6 +251,7 @@ static int untitled_document_number = 0;
     [NS_EXTRA(NSDocument, self)->_displayName release];
     [NS_EXTRA(NSDocument, self)->_duplicateBaseName release];
     [NS_EXTRA(NSDocument, self)->_presenterQueue release];
+    [NS_EXTRA(NSDocument, self)->_reportedChangeDate release];
 
     NS_EXTRA_FREE(NSDocument, self);
     [super dealloc];
@@ -522,8 +566,6 @@ static int untitled_document_number = 0;
 
     case NSChangeCleared:
         NS_EXTRA(NSDocument, self)->_changeCount = 0;
-        [self _updateFileModificationDate]; // Since file was just saved or
-                                            // reverted
         break;
 
     // Autosaving does not change what the document holds, and there is no separate autosaved state here (see
@@ -616,8 +658,10 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 - (void) _autosaveAfterDelay {
     NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
     // Autosave is implicit: a failure leaves the document edited, so the user is told
-    // when they save or close it, and nothing is presented here.
+    // when they save or close it, and nothing is presented here. A file changed by
+    // another program is the exception: autosaving stays off until then.
     [self autosaveWithImplicitCancellability: YES completionHandler: nil];
+    [self _reportChangeByAnotherProcess];
 }
 
 - (BOOL) readFromData: (NSData *) data
@@ -685,6 +729,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     if (![self readFromURL: url ofType: type error: error])
         return NO;
 
+    [self _updateFileModificationDate];
     [self updateChangeCount: NSChangeCleared];
     return YES;
 }
@@ -1036,20 +1081,10 @@ static BOOL writesACopy(NSSaveOperationType operation) {
         return NO;
     } else if (operation == NSAutosaveInPlaceOperation &&
                [self _autosaveInPlaceWouldOverwriteChanges]) {
-        // Our choice (Apple documents no error here): fail and keep the other
-        // program's file. The document stays edited; saving or closing it asks.
-        if (error != NULL) {
-            NSString *reason = NSLocalizedStringFromTableInBundle(
-                    @"The document could not be autosaved because another "
-                    @"program has changed its file.",
-                    nil, [NSBundle bundleForClass: [NSDocument class]], @"");
-            *error = [NSError
-                    errorWithDomain: NSCocoaErrorDomain
-                               code: NSFileWriteUnknownError
-                           userInfo: [NSDictionary
-                                             dictionaryWithObject: reason
-                                                           forKey: NSLocalizedDescriptionKey]];
-        }
+        // As macOS does: fail and keep the other program's file. The document
+        // stays edited; saving or closing it asks (our design).
+        if (error != NULL)
+            *error = [self _changedByAnotherProcessError];
         return NO;
     } else {
         BOOL success = [self writeSafelyToURL: url
@@ -1570,6 +1605,7 @@ struct CloseQuestion {
 
 - (BOOL) revertToSavedFromFile: (NSString *) path ofType: (NSString *) type {
     if ([self readFromFile: path ofType: type]) {
+        [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
     }
@@ -1579,6 +1615,7 @@ struct CloseQuestion {
 
 - (BOOL) revertToSavedFromURL: (NSURL *) url ofType: (NSString *) type {
     if ([self readFromURL: url ofType: type]) {
+        [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
     }
