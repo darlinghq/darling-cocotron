@@ -59,6 +59,18 @@ static uint32_t framebufferDepthOverride(CGDirectDisplayID display);
 static BOOL framebufferIsLive(void);
 static unsigned listedBitsPerPixel(NSDictionary *mode);
 
+// The display calls are C functions, and a program that calls them need not have an autorelease pool that is ever drained: an
+// event loop of its own that asks for the bounds of the display each time round has none. What a call makes to find its
+// answer (the descriptions of the displays) is therefore released when the call returns. What it returns is a plain value or
+// an object with a reference of its own. At the start of the function: the returned expression is evaluated before the pool
+// is drained.
+#define DRAIN_AUTORELEASED_ON_RETURN \
+    NSAutoreleasePool *callPool __attribute__((cleanup(drainCallPool), unused)) = [[NSAutoreleasePool alloc] init]
+
+static void drainCallPool(NSAutoreleasePool **pool) {
+    [*pool drain];
+}
+
 // The displays are the ones the window system connection of this process reports (see
 // -[CGSConnection createScreens]); CoreGraphics knows nothing of the frameworks above it.
 static CGSConnection *displayConnection(void) {
@@ -234,6 +246,7 @@ static CGPoint globalFromScreenWindowPoint(CGPoint point) {
 static void framebufferScreenWindowChanged(CGDirectDisplayID display);
 
 CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (wid == 0) {
         pthread_mutex_lock(&gScreenWindowLock);
         CGSWindow *old = gScreenWindow;
@@ -295,6 +308,7 @@ CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scal
 }
 
 CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t across, uint32_t down) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (across < 1 || across > 8 || down < 1 || down > 8)
         return kCGErrorRangeCheck;
     BOOL connected;
@@ -323,6 +337,7 @@ CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t acr
 }
 
 CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display, CGSize size) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (size.width == 0 && size.height == 0) {
         pthread_mutex_lock(&gScreenWindowLock);
         CGDirectDisplayID old = gLogicalDisplay;
@@ -389,6 +404,7 @@ static BOOL copyScreenWindowPlace(CGDirectDisplayID *display, CGSize *size, CGPo
 }
 
 CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGDirectDisplayID logical;
     CGSize size;
     CGPoint where;
@@ -429,6 +445,7 @@ static id<CGSPointerController> pointerController(void) {
 }
 
 CGDirectDisplayID CGMainDisplayID(void) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSArray<CGSScreen *> *screens = activeScreens(NULL);
 
     return [screens count] > 0 ? [[screens objectAtIndex: 0] displayID]
@@ -469,6 +486,7 @@ static void deliverDisplayIDs(const CGDirectDisplayID *ids, uint32_t total,
 
 // The online displays are the active ones: the backends list only outputs that show something.
 static CGError listDisplays(uint32_t maxDisplays, CGDirectDisplayID *out, uint32_t *count) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -550,6 +568,7 @@ static CGError displaysMatching(CGPoint point, CGRect rect, BOOL isPoint,
                                 uint32_t maxDisplays, CGDirectDisplayID *displays,
                                 uint32_t *matchingDisplayCount)
 {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -589,6 +608,7 @@ CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays,
 }
 
 CGRect CGDisplayBounds(CGDirectDisplayID displayIndex) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayIndex);
 
     return screen != nil ? [screen bounds] : CGRectZero;
@@ -718,6 +738,7 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
 // (tier 2). Test: tests/coregraphics-display-configuration.c.
 // GUESS: the null display answers the queries like any other ID that is no display.
 static boolean_t falseForDisplay(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     return screenForDisplayID(activeScreens(NULL), display) != nil ? 0 : (boolean_t) -1;
 }
 
@@ -742,6 +763,7 @@ CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
 // NULL for a display that does not exist, as on macOS 10.14.4 and 26.7.3 (observed through the public API;
 // tests/coregraphics-displays-without-appkit.m).
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID displayId) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayId);
     NSDictionary *current = [screen currentModeDictionary];
     if (current == nil)
@@ -836,6 +858,7 @@ const CFStringRef kCGSDisplayColorTargetMaxFALLKey = CFSTR("TargetMaxFALL");
 CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
                                         CFDictionaryRef options)
 {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSUInteger current = 0;
     NSArray *modes = backendModesForDisplay(displayIndex, &current);
     if (modes == nil)
@@ -848,6 +871,7 @@ CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
 }
 
 double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     CGFloat scale = [screen backingScale];
 
@@ -855,6 +879,7 @@ double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display) {
 }
 
 bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || ![screen hasNativeFrame] || frame == NULL)
@@ -864,6 +889,7 @@ bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame) {
 }
 
 CGRect _CGSDisplayFreeArea(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil)
@@ -872,18 +898,21 @@ CGRect _CGSDisplayFreeArea(CGDirectDisplayID display) {
 }
 
 CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFDataRef) [[screen edid] retain];
 }
 
 CFStringRef _CGSDisplayCopyOutputName(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFStringRef) [[screen name] retain];
 }
 
 CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFDictionaryRef) [[screen colorInfo] retain];
@@ -947,6 +976,7 @@ static CFUUIDRef createUUID(NSData *data) {
 }
 
 CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
 
     for (NSUInteger i = 0; i < [screens count]; i++) {
@@ -957,6 +987,7 @@ CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
 }
 
 CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (uuid == NULL)
         return kCGNullDirectDisplay;
     CFUUIDBytes wanted = CFUUIDGetUUIDBytes(uuid);
@@ -1000,6 +1031,7 @@ static bool screenSizeFromEDID(const uint8_t *bytes, size_t length,
 }
 
 CGSize CGDisplayScreenSize(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     /* Zero for an invalid display, as documented. Callers that divide by this
      * size must handle 0; an unknown id is not silently answered for the main
      * display. */
@@ -1180,6 +1212,7 @@ CGError CGWarpMouseCursorPosition(CGPoint newCursorPosition) {
 }
 
 CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID displayID, CGPoint newCursorPosition) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     // The point is relative to the upper-left corner of that display.
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayID);
     if (!screen || CGRectIsEmpty([screen bounds]))
@@ -1391,6 +1424,7 @@ CFDictionaryRef CGDisplayCurrentMode(CGDirectDisplayID display) {
 }
 
 static size_t legacyModeNumber(CGDirectDisplayID display, CFStringRef key) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     return [[legacyCurrentMode(display) objectForKey: (NSString *) key] unsignedLongValue];
 }
 
@@ -3406,6 +3440,7 @@ id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
 // kCGErrorIllegalArgument (macOS was not asked).
 // The numbering is the backend's, without the 16-bit entries CGDisplayAvailableModes adds for old SDKs.
 CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || mode == NULL)
@@ -3422,6 +3457,7 @@ CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
 // GUESS: an unknown display returns kCGErrorIllegalArgument (matching CGSGetCurrentDisplayMode).
 // Test: tests/coregraphics-cgs-display-modes-count.c
 CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || count == NULL)
@@ -3454,6 +3490,7 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // 1001); GUESS: the same for one past the last mode.
 // Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     NSArray *modes = [screen modes];
 
