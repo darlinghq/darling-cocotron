@@ -48,6 +48,9 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 }
 #endif /* __ppc__ */
 
+// How far a corner of the continuous curve reaches along the edges, in radii
+#define CAContinuousCornerExtent 1.528665
+
 @interface CAShapeLayer (CAShapeLayerAnimation)
 // Gives a presentation copy the model's shape properties.
 - (void) _copyShapeValuesTo: (CAShapeLayer *) copy;

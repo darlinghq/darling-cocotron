@@ -340,37 +340,53 @@ static void appendElement(void *info, const CGPathElement *element) {
     return writer;
 }
 
+- (void) setLayer: (CALayer *) layer {
+    _layer = layer;
+}
+
 - (void) dealloc {
     [_keys release];
     [super dealloc];
 }
 
 - (void) encodeBool: (BOOL) value forKey: (NSString *) key {
+    if (_layer != nil && ![_layer shouldArchiveValueForKey: key])
+        return;
     [_coder encodeObject: [NSNumber numberWithInt: value ? 1 : 0] forKey: key];
     [_keys addObject: key];
 }
 
 - (void) encodeInt: (int) value forKey: (NSString *) key {
+    if (_layer != nil && ![_layer shouldArchiveValueForKey: key])
+        return;
     [_coder encodeObject: [NSNumber numberWithInt: value] forKey: key];
     [_keys addObject: key];
 }
 
 - (void) encodeUnsignedInt: (unsigned int) value forKey: (NSString *) key {
+    if (_layer != nil && ![_layer shouldArchiveValueForKey: key])
+        return;
     [_coder encodeObject: [NSNumber numberWithUnsignedInt: value] forKey: key];
     [_keys addObject: key];
 }
 
 - (void) encodeFloat: (float) value forKey: (NSString *) key {
+    if (_layer != nil && ![_layer shouldArchiveValueForKey: key])
+        return;
     [_coder encodeObject: [NSNumber numberWithFloat: value] forKey: key];
     [_keys addObject: key];
 }
 
 - (void) encodeDouble: (double) value forKey: (NSString *) key {
+    if (_layer != nil && ![_layer shouldArchiveValueForKey: key])
+        return;
     [_coder encodeObject: [NSNumber numberWithDouble: value] forKey: key];
     [_keys addObject: key];
 }
 
 - (void) encodeObject: (id) object forKey: (NSString *) key {
+    if (_layer != nil && ![_layer shouldArchiveValueForKey: key])
+        return;
     [_coder encodeObject: object forKey: key];
     [_keys addObject: key];
 }
