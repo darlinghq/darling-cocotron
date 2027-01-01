@@ -20,6 +20,7 @@
 #import <AppKit/NSPathControlItem.h>
 #import <AppKit/NSPathControlItem-Private.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSPathComponentCell.h>
 #import <Foundation/NSLegacyIvarAccess.h>
 
 // title and attributedTitle describe the same text: setting either updates the other. The header requires nonnull
@@ -42,7 +43,24 @@
     return self;
 }
 
+// The item and the cell that draws it stay the same: a later change of the item shows in the path.
+- (void) _setComponentCell: (NSPathComponentCell *) cell {
+    [cell retain];
+    [NS_EXTRA(NSPathControlItem, self)->_componentCell release];
+    NS_EXTRA(NSPathControlItem, self)->_componentCell = cell;
+}
+
+- (void) _updateComponentCell {
+    NSPathComponentCell *cell = NS_EXTRA(NSPathControlItem, self)->_componentCell;
+    if (cell == nil)
+        return;
+    [cell setAttributedStringValue: [self attributedTitle]];
+    [cell setImage: [self image]];
+    [[cell controlView] setNeedsDisplay: YES];
+}
+
 - (void) dealloc {
+    [NS_EXTRA(NSPathControlItem, self)->_componentCell release];
     [NS_EXTRA(NSPathControlItem, self)->_title release];
     [NS_EXTRA(NSPathControlItem, self)->_attributedTitle release];
     [NS_EXTRA(NSPathControlItem, self)->_image release];
@@ -66,6 +84,7 @@
         [NS_EXTRA(NSPathControlItem, self)->_attributedTitle release];
         NS_EXTRA(NSPathControlItem, self)->_attributedTitle = attributed;
     }
+    [self _updateComponentCell];
 }
 
 - (NSAttributedString *) attributedTitle {
@@ -83,6 +102,7 @@
         [NS_EXTRA(NSPathControlItem, self)->_title release];
         NS_EXTRA(NSPathControlItem, self)->_title = string;
     }
+    [self _updateComponentCell];
 }
 
 - (NSImage *) image {
@@ -98,6 +118,7 @@
         [NS_EXTRA(NSPathControlItem, self)->_image release];
         NS_EXTRA(NSPathControlItem, self)->_image = [image retain];
     }
+    [self _updateComponentCell];
 }
 
 - (NSURL *) URL {
