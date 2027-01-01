@@ -59,19 +59,37 @@ bool CTFontManagerUnregisterGraphicsFont(CGFontRef font, CFErrorRef *error)
     return false;
 }
 
-CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
+// The distinct values the installed faces have for a key of O2FontCopyInstalledFaces().
+static NSMutableSet *installedFaceValues(NSString *key)
 {
     NSArray *faces = O2FontCopyInstalledFaces(nil, nil, nil, nil);
-    NSMutableSet *families = [NSMutableSet set];
+    NSMutableSet *values = [NSMutableSet set];
     for (NSDictionary *face in faces) {
-        NSString *family = [face objectForKey: @"family"];
-        if (family != nil)
-            [families addObject: family];
+        NSString *value = [face objectForKey: key];
+        if (value != nil)
+            [values addObject: value];
     }
     [faces release];
-    NSArray *sorted = [[families allObjects]
+    return values;
+}
+
+CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
+{
+    NSArray *sorted = [[installedFaceValues(@"family") allObjects]
             sortedArrayUsingSelector: @selector(localizedStandardCompare:)];
     return (CFArrayRef) [sorted copy];
+}
+
+// As on macOS 26.7.3: each name once, in the order of its characters (capitals before small letters), without the names
+// that start with a period. Fonts registered from data (CTFontManagerRegisterGraphicsFont) are not listed.
+CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void)
+{
+    NSMutableSet *names = installedFaceValues(@"postScriptName");
+    for (NSString *name in [names allObjects]) {
+        if ([name hasPrefix: @"."])
+            [names removeObject: name];
+    }
+    return (CFArrayRef) [[[names allObjects] sortedArrayUsingSelector: @selector(compare:)] copy];
 }
 
 // One file URL per installed face, the face named by a "#postscript-name=" fragment (the form macOS 10.14.4 returns,
