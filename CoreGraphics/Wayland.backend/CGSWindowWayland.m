@@ -242,7 +242,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 
 // A modal dialog or sheet: the level of the Window Manager's modal classes.
 - (BOOL) isModalLevel {
-    return _level >= kCGModalPanelWindowLevel && _level < kCGMainMenuWindowLevel;
+    // A window of the UI layer is modal when that says so (-setToplevelModal:).
+    return _uiModal || (_level >= kCGModalPanelWindowLevel && _level < kCGMainMenuWindowLevel);
 }
 
 - (BOOL) isDocumentLike {
@@ -745,10 +746,10 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 // no clicks but the dialog's. A modal window is in front of every other window of its program: the modal windows are
 // mapped again after such a click, which puts them in front. Done after the event that reported it was handled, once for
 // a click that is reported both as a button press and as an activation. KWin (the plasma shell) keeps a child window in
-// front of its parent itself, and the UI layer orders its own windows.
+// front of its parent itself. A modal window of the UI layer is mapped again by that layer, which is told to.
 - (void) keepModalWindowsInFront {
     CGSWindowWayland *clicked = [self subsurfaceRoot];
-    if (_modalRaisePending || clicked->_ui || clicked->_role != CGSWaylandRoleToplevel || !clicked->_shown ||
+    if (_modalRaisePending || clicked->_role != CGSWaylandRoleToplevel || !clicked->_shown ||
         [clicked isModalLevel] || _waylandConnection->_plasmaShell != NULL)
         return;
     _modalRaisePending = YES;
@@ -771,8 +772,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     NSMutableArray *modals = [NSMutableArray array];
     for (CGSWindow *candidate in windows) {
         CGSWindowWayland *window = (CGSWindowWayland *) candidate;
-        if (!window->_ui && window->_role == CGSWaylandRoleToplevel && window->_shown && [window isModalLevel] &&
-            [window withContentsFunction: noContentsAction context: NULL]) {
+        if (window->_role == CGSWaylandRoleToplevel && window->_shown && [window isModalLevel] &&
+            (window->_ui || [window withContentsFunction: noContentsAction context: NULL])) {
             // In the order they were shown in, so that the last shown one is in front again.
             NSUInteger i = [modals count];
             while (i > 0 && ((CGSWindowWayland *) [modals objectAtIndex: i - 1])->_rawShownOrder > window->_rawShownOrder)
@@ -784,6 +785,10 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     if ([modals count] > 0)
         _waylandConnection->_modalWindowsReturning = YES;
     for (CGSWindowWayland *window in modals) {
+        if (window->_ui) {
+            [window postStateEvent: kCGSToplevelEventModalCovered state: YES];
+            continue;
+        }
         [window orderWindow: kCGSOrderOut relativeTo: nil];
         [window orderWindow: kCGSOrderIn relativeTo: nil];
     }
@@ -2954,6 +2959,7 @@ static const CGFloat kTitleStripHeight = 22;
             // The compositor made a toplevel of the process the active one: the process has the focus, as a keyboard
             // enter would tell. A seat that has no keyboard (yet) never sends that enter.
             _CGSNativeFocusReport(YES);
+            [self activatedAmongModalWindows];
             // Only the change to activated shows a restore: a configure that repeats the state of a window that was active
             // when it was minimized may already be on its way.
             [self endMinimized];
@@ -3041,6 +3047,13 @@ static const CGFloat kTitleStripHeight = 22;
 
 - (CGSWindow *) toplevelParent {
     return _ui ? _levelParent : nil;
+}
+
+- (CGError) setToplevelModal: (BOOL) modal {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    _uiModal = modal;
+    return kCGSErrorSuccess;
 }
 
 - (CGError) setToplevelParentToWindowManagerWindow {

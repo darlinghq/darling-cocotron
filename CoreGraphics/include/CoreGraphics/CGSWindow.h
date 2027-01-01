@@ -101,6 +101,9 @@ typedef enum {
 	// The frame of a kCGSToplevelKindPlaced window went to another display, which the window system's surface cannot follow
 	// it to: the window may not be seen there until the UI layer hides and shows it.
 	kCGSToplevelEventDisplayLeft,
+	// The user clicked another window of the program and the window system put it in front of this modal one (see
+	// -setToplevelModal:): the UI layer shows the window again, above the others.
+	kCGSToplevelEventModalCovered,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -495,6 +498,9 @@ typedef struct {
 // does not know: the one the user works in, else the newest one shown. For a window of a raised level or a panel that no
 // window of the UI layer can be the parent of. Fails when there is none.
 -(CGError) setToplevelParentToWindowManagerWindow;
+// Whether the window is the one an application modal session runs for. A window system whose manager knows no modal
+// windows can then keep it in front (see kCGSToplevelEventModalCovered).
+-(CGError) setToplevelModal: (BOOL) modal;
 // The parent the window system holds the window to, nil for none.
 -(CGSWindow*) toplevelParent;
 // The UI layer ordered the window in, but keeps it from the window system (a fully transparent window, a window of an
