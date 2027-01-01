@@ -250,7 +250,8 @@ static NSEvent *pressedNow(NSEvent *press)
     BOOL inMenuPart = point.x >= NSMaxX([self bounds]) - kMenuSegmentWidth;
     // A delegate may fill an empty menu only once the pop-up asks it to.
     BOOL hasMenu = [_comboMenu numberOfItems] > 0 ||
-                   [[_comboMenu delegate] respondsToSelector: @selector(menuNeedsUpdate:)];
+                   [[_comboMenu delegate] respondsToSelector: @selector(menuNeedsUpdate:)] ||
+                   [[_comboMenu delegate] respondsToSelector: @selector(numberOfItemsInMenu:)];
     if (hasMenu &&
         (_comboStyle == NSComboButtonStyleUnified ? [self _isPressedAndHeld] : inMenuPart)) {
         if (_comboStyle == NSComboButtonStyleUnified)
