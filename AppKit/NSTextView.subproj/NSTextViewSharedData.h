@@ -35,6 +35,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     int _finderStyle;
 }
 
+// What the view's settings are to be archived as.
+- initWithTextView: (NSTextView *) view;
+
 - (NSColor *) backgroundColor;
 - (NSColor *) insertionColor;
 

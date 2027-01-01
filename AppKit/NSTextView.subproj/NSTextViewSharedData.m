@@ -20,12 +20,59 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSTextViewSharedData.h"
 #import <AppKit/NSColor.h>
 #import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSTextView.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSString.h>
 
 @implementation NSTextViewSharedData
+
+// The flag bits as the readers below and -[NSTextView _applySharedData:] take them.
+- initWithTextView: (NSTextView *) view {
+    _flags = ([view isSelectable] ? 0x1 : 0) | ([view isEditable] ? 0x2 : 0) | ([view isRichText] ? 0x4 : 0) |
+             ([view importsGraphics] ? 0x8 : 0) | ([view usesFontPanel] ? 0x20 : 0) |
+             ([view isContinuousSpellCheckingEnabled] ? 0x80 : 0) | ([view drawsBackground] ? 0x100 : 0) |
+             ([view smartInsertDeleteEnabled] ? 0x200 : 0) | ([view allowsUndo] ? 0x400 : 0) |
+             ([view usesFindPanel] ? 0x2000 : 0) | ([view allowsDocumentBackgroundColorChange] ? 0x4000 : 0) |
+             ([view isGrammarCheckingEnabled] ? 0x8000 : 0) | ([view allowsImageEditing] ? 0x10000 : 0) |
+             ([view isAutomaticQuoteSubstitutionEnabled] ? 0x20000 : 0) |
+             ([view isAutomaticLinkDetectionEnabled] ? 0x40000 : 0) | ([view displaysLinkToolTips] ? 0 : 0x80000) |
+             (([view enabledTextCheckingTypes] & 0x1) ? 0 : 0x200000) |
+             ([view isAutomaticDataDetectionEnabled] ? 0x400000 : 0) |
+             ([view isAutomaticDashSubstitutionEnabled] ? 0x1000000 : 0) |
+             ([view isIncrementalSearchingEnabled] ? 0x40000000 : 0) | ([view usesInspectorBar] ? 0x80000000u : 0);
+    _hasMoreFlags = YES;
+    _moreFlags = ([view usesRolloverButtonForSelection] ? 0x1 : 0) |
+                 ([view allowsCharacterPickerTouchBarItem] ? 0 : 0x2);
+    _finderStyle = [view usesFindBar] ? 2 : 0;
+    _automaticTextCompletionDisabled = ![view isAutomaticTextCompletionEnabled];
+    _backgroundColor = [[view backgroundColor] retain];
+    _insertionColor = [[view insertionPointColor] retain];
+    _defaultParagraphStyle = [[view defaultParagraphStyle] retain];
+    _linkAttributes = [[view linkTextAttributes] retain];
+    _markedAttributes = [[view markedTextAttributes] retain];
+    _selectedAttributes = [[view selectedTextAttributes] retain];
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@", [self class], sel_getName(_cmd), coder];
+
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: _defaultParagraphStyle forKey: @"NSDefaultParagraphStyle"];
+    [coder encodeInt: (int) _flags forKey: @"NSFlags"];
+    [coder encodeObject: _insertionColor forKey: @"NSInsertionColor"];
+    [coder encodeObject: _linkAttributes forKey: @"NSLinkAttributes"];
+    [coder encodeObject: _markedAttributes forKey: @"NSMarkedAttributes"];
+    [coder encodeObject: _selectedAttributes forKey: @"NSSelectedAttributes"];
+    if (_hasMoreFlags)
+        [coder encodeInt: (int) _moreFlags forKey: @"NSMoreFlags"];
+    [coder encodeBool: _automaticTextCompletionDisabled forKey: @"NSAutomaticTextCompletionDisabled"];
+    [coder encodeInt: _finderStyle forKey: @"NSPreferredTextFinderStyle"];
+}
 
 - initWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
