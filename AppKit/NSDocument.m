@@ -338,6 +338,20 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     [self presentError: error];
 }
 
+// Once the document has been read again, an action registered before would change
+// the fresh contents, count as undoing a change and be autosaved into the file.
+// macOS empties the stack, groups still open included (hosted run 53104916576);
+// -removeAllActions keeps those here, so they are closed first, without counting
+// as changes: an old revert method may already have cleared the count.
+- (void) _discardUndoActions {
+    NSUndoManager *undoManager = [self undoManager];
+    NS_EXTRA(NSDocument, self)->_discardingUndoActions = YES;
+    while ([undoManager groupingLevel] > 0)
+        [undoManager endUndoGrouping];
+    NS_EXTRA(NSDocument, self)->_discardingUndoActions = NO;
+    [undoManager removeAllActions];
+}
+
 // For a revert that failed without saying why.
 - (NSError *) _revertFailedError {
     NSString *reason = NSLocalizedStringFromTableInBundle(
@@ -998,6 +1012,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     if (![self readFromURL: url ofType: type error: error])
         return NO;
 
+    [self _discardUndoActions];
     [self _updateFileModificationDate];
     [self updateChangeCount: NSChangeCleared];
     return YES;
@@ -2005,8 +2020,10 @@ struct CloseQuestion {
             NSDate *date = [self _dateOfFile];
             reverted = [self revertToSavedFromFile: [self fileName]
                                             ofType: [self fileType]];
-            if (reverted)
+            if (reverted) {
+                [self _discardUndoActions];
                 [self _recordFileModificationDate: date];
+            }
         } else {
             reverted = [self revertToContentsOfURL: [self fileURL]
                                             ofType: [self fileType]
@@ -2230,6 +2247,7 @@ struct CloseQuestion {
         [self readFromURL: [NSURL fileURLWithPath: path]
                    ofType: type
                     error: NULL]) {
+        [self _discardUndoActions];
         [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
@@ -2245,6 +2263,7 @@ struct CloseQuestion {
     if ([self _isSelectorOverridden: @selector(readFromURL:ofType:)]
                 ? [self readFromURL: url ofType: type]
                 : [self readFromURL: url ofType: type error: NULL]) {
+        [self _discardUndoActions];
         [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
@@ -2394,7 +2413,8 @@ struct CloseQuestion {
     // notifications. Applications keep what they register while reading a
     // document out of the count by disabling undo registration then.
     NSUndoManager *undoManager = [note object];
-    if ([undoManager isUndoing] || [undoManager isRedoing])
+    if (NS_EXTRA(NSDocument, self)->_discardingUndoActions ||
+        [undoManager isUndoing] || [undoManager isRedoing])
         return;
 
     [self updateChangeCount: NSChangeDone];
