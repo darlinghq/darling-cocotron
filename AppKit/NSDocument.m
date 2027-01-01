@@ -122,30 +122,39 @@ static int untitled_document_number = 0;
     return self;
 }
 
-- (void) _updateFileModificationDate {
-    NSFileManager *fileManager = [NSFileManager defaultManager];
+- (NSDate *) _dateOfFile {
     NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
-    if (path != nil) {
-        NSDictionary *attributes = [fileManager fileAttributesAtPath: path
-                                                        traverseLink: YES];
-        [self setFileModificationDate: [attributes objectForKey: NSFileModificationDate]];
-    }
+    return [[[NSFileManager defaultManager] fileAttributesAtPath: path
+                                                    traverseLink: YES]
+            objectForKey: NSFileModificationDate];
+}
+
+// Called after each load and save.
+- (void) _updateFileModificationDate {
+    if (NS_EXTRA(NSDocument, self)->_fileURL == nil)
+        return;
+    NSDate *date = [self _dateOfFile];
+    [self setFileModificationDate: date];
+    [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
+    NS_EXTRA(NSDocument, self)->_recordedFileDate = [date copy];
+    [NS_EXTRA(NSDocument, self)->_agreedFileDate release];
+    NS_EXTRA(NSDocument, self)->_agreedFileDate = nil;
 }
 
 // Whether another program changed the file since the document last read or
-// wrote it, by its modification date. With no recorded date (the application set
-// the file URL itself) there is nothing to compare with.
+// wrote it, by its modification date: it has neither the date in
+// -fileModificationDate, which an application may set, nor the one recorded at
+// the last load or save. This is derived from four cases on macOS 26.7.3 (hosted
+// runs 53085100681 to 53086373980), not documented. With no
+// -fileModificationDate there is nothing to compare with.
 // https://developer.apple.com/documentation/appkit/nsdocument/filemodificationdate
 - (BOOL) _isFileChangedByAnotherProcess {
-    NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
-    NSDictionary *attributes =
-            [[NSFileManager defaultManager] fileAttributesAtPath: path
-                                                    traverseLink: YES];
+    NSDate *date = [self _dateOfFile];
 
     return NS_EXTRA(NSDocument, self)->_fileModificationDate != nil &&
-           attributes != nil &&
-           ![[attributes objectForKey: NSFileModificationDate]
-                   isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate];
+           date != nil &&
+           ![date isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate] &&
+           ![date isEqualToDate: NS_EXTRA(NSDocument, self)->_recordedFileDate];
 }
 
 // The code macOS fails with when an autosave in place or an explicit save meets a
@@ -167,13 +176,26 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
                                                    forKey: NSLocalizedDescriptionKey]];
 }
 
-// Neither saving nor autosaving in place may overwrite another program's
-// changes. -saveDocumentWithDelegate:... records the file's date once the user
-// has agreed to lose them. The other operations write elsewhere.
-- (BOOL) _refusesToOverwriteChangesForSaveOperation: (NSSaveOperationType) operation {
-    return (operation == NSSaveOperation ||
-            operation == NSAutosaveInPlaceOperation) &&
-           [self _isFileChangedByAnotherProcess];
+// A document that autosaves in place does not overwrite another program's
+// changes to its own file, unless the user agreed in
+// -saveDocumentWithDelegate:... to lose the version they were asked about. macOS
+// writes an explicit save for any other document (hosted run 53086373980).
+- (BOOL) _refusesSaveOperation: (NSSaveOperationType) operation
+                        toPath: (NSString *) path
+{
+    if (operation != NSSaveOperation && operation != NSAutosaveInPlaceOperation)
+        return NO;
+
+    NSString *own = [[NS_EXTRA(NSDocument, self)->_fileURL path]
+            stringByResolvingSymlinksInPath];
+    if (![[self class] autosavesInPlace] ||
+        ![[path stringByResolvingSymlinksInPath] isEqualToString: own] ||
+        ![self _isFileChangedByAnotherProcess])
+        return NO;
+
+    return operation != NSSaveOperation ||
+           ![[self _dateOfFile]
+                   isEqualToDate: NS_EXTRA(NSDocument, self)->_agreedFileDate];
 }
 
 // A document whose file another program changed is not autosaved any more, so
@@ -249,6 +271,8 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     [NS_EXTRA(NSDocument, self)->_fileURL release];
     [NS_EXTRA(NSDocument, self)->_fileType release];
     [NS_EXTRA(NSDocument, self)->_fileModificationDate release];
+    [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
+    [NS_EXTRA(NSDocument, self)->_agreedFileDate release];
     [NS_EXTRA(NSDocument, self)->_lastComponentOfFileName release];
     [NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL release];
     [NS_EXTRA(NSDocument, self)->_printInfo release];
@@ -1014,7 +1038,13 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     // Do we already have a file on disk for this document?
     if (NS_EXTRA(NSDocument, self)->_fileURL != nil) {
 
+        // An earlier consent does not outlive the next question.
+        [NS_EXTRA(NSDocument, self)->_agreedFileDate release];
+        NS_EXTRA(NSDocument, self)->_agreedFileDate = nil;
+
         if ([self _isFileChangedByAnotherProcess]) {
+            // Read before the alert: nobody has seen a later change.
+            NSDate *seen = [self _dateOfFile];
             int result = NSRunAlertPanel(
                     [self displayName],
                     NSLocalizedStringFromTableInBundle(
@@ -1042,8 +1072,9 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                 }
                 return;
             }
-            // The user has seen the change and saves over it.
-            [self _updateFileModificationDate];
+            // Not recorded as the file's date: if the save fails, the change
+            // must still be noticed.
+            NS_EXTRA(NSDocument, self)->_agreedFileDate = [seen copy];
         }
 
         if ([self _isSelectorOverridden: @selector
@@ -1087,7 +1118,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 {
     if (url == nil) {
         return NO;
-    } else if ([self _refusesToOverwriteChangesForSaveOperation: operation]) {
+    } else if ([self _refusesSaveOperation: operation toPath: [url path]]) {
         // As macOS does: fail and keep the other program's file. The document
         // stays edited; Save in the menu or on closing asks (our design).
         if (error != NULL)
@@ -1655,11 +1686,16 @@ struct CloseQuestion {
             contextInfo: (void *) context
 {
     if (path != nil) {
-        BOOL success =
-                ![self _refusesToOverwriteChangesForSaveOperation: operation] &&
-                [self writeWithBackupToFile: path
-                                     ofType: NS_EXTRA(NSDocument, self)->_fileType
-                              saveOperation: operation];
+        BOOL success = NO;
+        if ([self _refusesSaveOperation: operation toPath: path]) {
+            // Nothing is returned to carry the error.
+            NSLog(@"%@: %@", [self displayName],
+                  [[self _changedByAnotherProcessError] localizedDescription]);
+        } else {
+            success = [self writeWithBackupToFile: path
+                                           ofType: NS_EXTRA(NSDocument, self)->_fileType
+                                    saveOperation: operation];
+        }
 
         if (success && operation == NSAutosaveElsewhereOperation)
             [self updateChangeCount: NSChangeAutosaved];
