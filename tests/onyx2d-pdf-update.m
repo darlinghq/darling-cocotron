@@ -30,6 +30,12 @@ typedef struct {
     size_t length;
 } File;
 
+// What object 6 lists besides its title.
+static const char *informationExtra = "";
+
+// What the catalog lists besides its pages.
+static const char *catalogExtra = "";
+
 static void put(File *file, const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
@@ -55,13 +61,13 @@ static void build(File *file, int form, const char *trailerExtra) {
     put(file, "%%PDF-1.5\n");
 #define OBJECT(n, g, ...) (offsets[n] = file->length, put(file, "%d %d obj\n", n, g), put(file, __VA_ARGS__), \
                            put(file, "\nendobj\n"))
-    OBJECT(1, 0, "<< /Type /Catalog /Pages 2 0 R /Odd 8 3 R >>");
+    OBJECT(1, 0, "<< /Type /Catalog /Pages 2 0 R /Odd 8 3 R %s>>", catalogExtra);
     OBJECT(2, 0, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
     if (form == kTable)
         OBJECT(3, 0, "%s", page);
     OBJECT(4, 0, "<< /Length %zu >>\nstream\n%s\nendstream", strlen(text), text);
     OBJECT(5, 0, "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>");
-    OBJECT(6, 0, "<< /Title (before) >>");
+    OBJECT(6, 0, "<< /Title (before) %s>>", informationExtra);
     OBJECT(8, 3, "<< /A#20name#23 /B#2Fc /Half -0.5 /Flags [true false null] /Empty () >>");
     if (form != kTable) {
         OBJECT(9, 0, "<< /Type /ObjStm /N 1 /First 4 /Length %zu >>\nstream\n3 0 %s\nendstream", strlen(page) + 4, page);
@@ -237,6 +243,31 @@ static void taken(const char *name, NSData *base) {
     printf("ran %s\n", name);
 }
 
+// What the catalog says about permissions, as a program reads it before it saves.
+static BOOL readPermissions(O2PDFDocument *document) {
+    O2PDFDictionary *permissions = nil;
+    return [[document catalog] getDictionaryForKey: "Perms" value: &permissions];
+}
+
+// Permissions nested deeper than is read: nothing is written, whether they are read before the writer is made or
+// after.
+static void unreadPermissions(NSData *base) {
+    O2PDFDocument *document = open_(base);
+    expect("unread permissions", "not opened", document != nil);
+    expect("unread permissions", "told early", ![[document xref] limitReached]);
+    expect("unread permissions", "read", !readPermissions(document));
+    expect("unread permissions", "not told", [[document xref] limitReached]);
+    expect("unread permissions", "a writer", [[[O2PDFUpdate alloc] initWithDocument: document] autorelease] == nil);
+
+    document = open_(base);
+    O2PDFUpdate *writer = [[[O2PDFUpdate alloc] initWithDocument: document] autorelease];
+    expect("permissions read later", "no writer", writer != nil);
+    [writer setObject: [O2PDFDictionary pdfDictionary] forNumber: 3];
+    expect("permissions read later", "read", !readPermissions(document));
+    expect("permissions read later", "written", [writer data] == nil);
+    printf("ran unread permissions\n");
+}
+
 // The writer gives nil, whether for the document or for the object.
 static void refused(const char *name, NSData *base, O2PDFInteger number, O2PDFObject *object) {
     O2PDFDocument *document = open_(base);
@@ -305,6 +336,30 @@ int main(int argc, char **argv) {
     refused("an Encrypt that leads nowhere", DATA, 6, null);
     build(&file, kTable, "/Encrypt null ");
     taken("an Encrypt of null", DATA);
+
+    // The permissions are in object 6, which is read only when asked for; they nest one deeper than is read.
+    static char deep[1200] = "/DocMDP ";
+    size_t used = strlen(deep);
+    memset(deep + used, '[', 500);
+    memset(deep + used + 500, ']', 500);
+    strcpy(deep + used + 1000, " ");
+    catalogExtra = "/Perms 6 0 R ";
+    informationExtra = deep;
+    build(&file, kTable, "");
+    unreadPermissions(DATA);
+    catalogExtra = informationExtra = "";
+
+    // A name too long to be held: what lists it is not written, and neither is another value in its place.
+    static char longName[1200];
+    longName[0] = '/';
+    memset(longName + 1, 'a', 1100);
+    strcpy(longName + 1101, " 1 ");
+    build(&file, kTable, longName);
+    refused("a trailer not read in full", DATA, 6, null);
+    informationExtra = longName;
+    build(&file, kTable, "");
+    refused("a replaced object not read in full", DATA, 6, null);
+    informationExtra = "";
 
     // The writer has nothing to object to; the check of its output does.
     build(&file, kTable, "");

@@ -76,6 +76,12 @@ static BOOL appendValue(NSMutableData *output, O2PDFObject *object, O2PDFxref *x
 static BOOL appendMembers(NSMutableData *output, O2PDFDictionary *dictionary, const char *const *skip,
                           O2PDFxref *xref, int depth) {
     NSMutableData *members = [NSMutableData data];
+
+    // Written out, it would lose the entry it does not hold.
+    if ([dictionary hasLeftOutName]) {
+        NSLog(@"O2PDFUpdate: a dictionary that was not read in full");
+        return NO;
+    }
     [dictionary applyRawFunction: collectMember info: members];
     Member *member = [members mutableBytes];
     NSUInteger count = [members length] / sizeof(Member);
@@ -225,6 +231,18 @@ static BOOL isObjectAt(NSData *data, long offset, long number, long generation) 
     return length - offset >= 3 && memcmp(bytes + offset, "obj", 3) == 0;
 }
 
+// Whether the object of the file is a dictionary, or a stream with one, that was not read in full.
+static BOOL isReadInPart(O2PDFObject *object) {
+    O2PDFDictionary *dictionary;
+    O2PDFStream *stream;
+
+    if ([object checkForType: kO2PDFObjectTypeStream value: &stream])
+        dictionary = [stream dictionary];
+    else if (![object checkForType: kO2PDFObjectTypeDictionary value: &dictionary])
+        return NO;
+    return [dictionary hasLeftOutName];
+}
+
 @implementation O2PDFUpdate
 
 // Finds the section the file ends with, for Prev (7.5.6) and to continue in its kind (7.5.4, 7.5.8).
@@ -235,6 +253,11 @@ static BOOL isObjectAt(NSData *data, long offset, long number, long generation) 
 
     if (_xref == nil || [_base length] > 0x7FFFFFFF) {
         NSLog(@"O2PDFUpdate: no file, or one over 2 GB");
+        return NO;
+    }
+    // What was left unread may forbid the update.
+    if ([_xref limitReached]) {
+        NSLog(@"O2PDFUpdate: the document was not read in full");
         return NO;
     }
     // A reference that leads nowhere for this parser may lead to the dictionary for another reader: only a literal
@@ -445,6 +468,12 @@ static BOOL isObjectAt(NSData *data, long offset, long number, long generation) 
             NSLog(@"O2PDFUpdate: object %ld is neither reserved nor where the file says", numbers[i]);
             return nil;
         }
+        // Also when the new value is a copy, which does not carry the mark.
+        if (numbers[i] < _firstNewNumber &&
+            isReadInPart([_xref objectAtNumber: numbers[i] generation: generations[i]])) {
+            NSLog(@"O2PDFUpdate: object %ld was not read in full", numbers[i]);
+            return nil;
+        }
         offsets[i] = [output length];
         appendFormat(output, "%ld %ld obj\n", numbers[i], generations[i]);
         if (![self appendObject: [_objects objectForKey: key] to: output])
@@ -463,6 +492,11 @@ static BOOL isObjectAt(NSData *data, long offset, long number, long generation) 
                                               numbers, count);
     if (wrong != NULL) {
         NSLog(@"O2PDFUpdate: the update failed its check: %s", wrong);
+        return nil;
+    }
+    // Asked again: reading goes on after the start.
+    if ([_xref limitReached]) {
+        NSLog(@"O2PDFUpdate: the document was not read in full");
         return nil;
     }
     return output;
