@@ -19,6 +19,7 @@
 #import "MacOSDisplay.h"
 
 #import "../NSCGSDraggingManager.h"
+#import "../NSWindow-Private.h"
 #import "MacOSWindow.h"
 #import <AppKit/NSErrors.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
