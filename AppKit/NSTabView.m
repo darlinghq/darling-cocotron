@@ -30,6 +30,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSWeakOwner.h"
 
 id _NSTabViewFloatingCell = nil;
 
@@ -153,7 +154,7 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
         } else {
             [coder decodeValuesOfObjCTypes: "@@@ic", &items, &selectedItem, &_font, &type, &allowsTruncatedLabels];
         }
-        _delegate = [coder decodeObject];
+        storeWeakOwner(&_delegate, [coder decodeObject]);
 
         _items = [items isKindOfClass: [NSArray class]] ? [items mutableCopy] : [[NSMutableArray alloc] init];
         [items release];
@@ -193,6 +194,7 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
 }
 
 - (void) dealloc {
+    objc_storeWeak(&_delegate, nil);
     // An item must not keep pointing at a freed tab view (its setLabel: and setView: message it).
     for (NSTabViewItem *item in _items)
         if ([item tabView] == self)
@@ -203,8 +205,9 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
     [super dealloc];
 }
 
+// A zeroing weak reference, as the public documentation declares the delegate
 - delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (NSControlSize) controlSize {
@@ -399,8 +402,8 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 }
 
 - (void) setDelegate: delegate {
-    _delegate = delegate;
-    // Remembered, because the delegate is not retained: any other one can be gone when the tab view leaves its window.
+    storeWeakOwner(&_delegate, delegate);
+    // Remembered, because only NSTabViewController takes the private messages below.
     NS_EXTRA(NSTabView, self)->_delegateIsController = [delegate isKindOfClass: [NSTabViewController class]];
 }
 
@@ -499,6 +502,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     if (_selectedItem == nil)
         [self selectTabViewItem: item];
 
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
         [_delegate tabViewDidChangeNumberOfTabViewItems: self];
@@ -534,6 +538,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         [item setTabView: nil];
     [item release];
 
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
         [_delegate tabViewDidChangeNumberOfTabViewItems: self];
@@ -547,6 +552,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     if (_selectedItem == nil)
         [self selectTabViewItem: item];
 
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
         [_delegate tabViewDidChangeNumberOfTabViewItems: self];
@@ -600,12 +606,14 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 // Tells a delegate that gives the window something of its own (the toolbar of an NSTabViewController).
 - (void) viewDidMoveToWindow {
     [super viewDidMoveToWindow];
+    LOAD_DELEGATE;
     if (NS_EXTRA(NSTabView, self)->_delegateIsController)
         [_delegate _tabViewDidMoveToWindow];
 }
 
 // A tab's identifier, label, image or tool tip changed: redraw, and tell a delegate that keeps a copy of them (NSTabViewController).
 - (void) _item: (NSTabViewItem *) item didChange: (NSString *) key {
+    LOAD_DELEGATE;
     if (NS_EXTRA(NSTabView, self)->_delegateIsController)
         [_delegate _tabViewItem: item didChange: key];
     [self setNeedsDisplay: YES];
@@ -613,6 +621,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 // delegate methods go here
 - (void) selectTabViewItem: (NSTabViewItem *) item {
+    LOAD_DELEGATE;
     if (item != _selectedItem) {
         BOOL selectItem = YES;
 
@@ -622,6 +631,8 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
                     shouldSelectTabViewItem: item];
 
         if (selectItem) {
+            // the delegate may have been replaced in the callback above
+            LOAD_DELEGATE;
             if ([_delegate respondsToSelector: @selector(tabView:
                                                        willSelectTabViewItem:)])
                 [_delegate tabView: self willSelectTabViewItem: item];
@@ -637,9 +648,13 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
                 [[self window]
                         makeFirstResponder: [item initialFirstResponder]];
 
-            if ([_delegate respondsToSelector: @selector(tabView:
-                                                       didSelectTabViewItem:)])
-                [_delegate tabView: self didSelectTabViewItem: item];
+            {
+                // and again after willSelect and the first responder change
+                LOAD_DELEGATE;
+                if ([_delegate respondsToSelector: @selector(tabView:
+                                                           didSelectTabViewItem:)])
+                    [_delegate tabView: self didSelectTabViewItem: item];
+            }
         }
         // Since we're not opaque, we need to redraw the superview too
         // Shouldn't the view machinery do this automatically?? it might now
