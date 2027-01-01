@@ -185,7 +185,8 @@ static uint32_t firstScalar(NSString *string) {
         _quitAsked = NO; // the user said no
         [_connection answerQuitAsking: NO];
     }
-    if (own || _building || _menu == nil || ![NSApp isRunning])
+    // A program that fills its menu anew would take the chosen item out of it before its action is sent.
+    if (own || _building || _choices != 0 || _menu == nil || ![NSApp isRunning])
         return;
     double wait = _last + updateGap - CFAbsoluteTimeGetCurrent();
     if (wait <= 0 || wait > updateGap) // or the clock was set back
@@ -215,7 +216,7 @@ static uint32_t firstScalar(NSString *string) {
 - (void) timerFired: (NSTimer *) timer {
     _timer = nil;
     _ownWake = YES;
-    if (!_building)
+    if (!_building && _choices == 0)
         [self buildNow];
 }
 
@@ -228,11 +229,14 @@ static uint32_t firstScalar(NSString *string) {
 }
 
 - (void) itemChosen: (uint32_t) number {
-    if (number != 0 && number <= [_items count])
-        [self later: @selector(perform:) with: [_items objectAtIndex: number - 1]];
+    if (number == 0 || number > [_items count])
+        return;
+    _choices++;
+    [self later: @selector(perform:) with: [_items objectAtIndex: number - 1]];
 }
 
 - (void) perform: (NSMenuItem *) item {
+    _choices--;
     NSMenu *menu = [item menu];
     // Validated again: the host's menu can be a moment old.
     [menu _validateItems];

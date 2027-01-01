@@ -31,6 +31,7 @@
     NSTimer *_timer; // not retained: runs while a change may be waiting
     CFRunLoopObserverRef _observer;
     double _last; // when the menu was looked at last
+    unsigned _choices; // that were read and not acted on yet
     BOOL _ownWake, _building, _refused, _quitAsked;
 }
 // nil when the host has no menu bar for this process: then the windows carry the menu.
