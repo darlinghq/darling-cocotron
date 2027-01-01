@@ -36,14 +36,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAccessibilityProtocols.h>
 
 @class NSDraggingSession, NSDraggingItem;
-@class NSLayoutConstraint, NSViewController;
+@class NSLayoutConstraint, NSLayoutGuide, NSViewController;
 
 NS_ASSUME_NONNULL_BEGIN
 
 @class CADisplayLink, NSBezierPath, NSWindow, NSMenu, NSMenuItem, NSCursor, NSClipView, NSPasteboard,
         NSTextInputContext, NSImage, NSBitmapImageRep, NSScrollView,
         NSTrackingArea, NSShadow, NSScreen, CALayer, CIFilter, CALayerContext, NSView,
-        NSLayoutGuide, NSGestureRecognizer, NSLayoutDimension, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor;
+        NSLayoutGuide, NSGestureRecognizer, NSLayoutDimension, NSLayoutXAxisAnchor, NSLayoutYAxisAnchor,
+        NSWritingToolsCoordinator;
 
 // See Cocoa Event Handling Guide : Using Tracking-Area Objects : Compatibility
 // Issues
@@ -98,6 +99,14 @@ APPKIT_EXPORT const NSNotificationName NSViewGlobalFrameDidChangeNotification;
 
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeApplicationPresentationOptions;
 APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
+APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeSetting;
+APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel;
+
+typedef NSString *NSDefinitionOptionKey NS_TYPED_ENUM;
+typedef NSString *NSDefinitionPresentationType NS_TYPED_ENUM;
+
+APPKIT_EXPORT NSDefinitionOptionKey const NSDefinitionPresentationTypeKey;
+APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDictionaryApplication;
 
 // Legacy ObjC ABI (i386): instance size must stay 0x50, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
@@ -160,6 +169,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         NSLayoutPriority _horizontalContentHuggingPriority;
         BOOL _wantsBestResolutionOpenGLSurface;
         BOOL _wantsBestResolutionOpenGLSurfaceSet;
+        BOOL _wantsExtendedDynamicRangeOpenGLSurface;
         NSLayoutPriority _verticalContentHuggingPriority;
         NSLayoutPriority _horizontalContentCompressionResistancePriority;
         NSLayoutPriority _verticalContentCompressionResistancePriority;
@@ -179,6 +189,9 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         BOOL _hasDescendantNeedsLayout;
         BOOL _needsUpdateConstraints;
         BOOL _clipsToBounds;
+        // Where the superview draws text of the view that reaches past its bounds, in the superview's coordinates.
+        NSRect _textOverhang;
+        BOOL _textOverhangKnown;
         BOOL _hasPreparedContentRect;
         NSRect _preparedContentRect;
         BOOL _acceptsTouchEvents;
@@ -192,6 +205,11 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         // Set by -_setSemanticContext:.
         NSInteger _semanticContext;
         NSEdgeInsets _additionalSafeAreaInsets;
+        NSLayoutGuide *_safeAreaGuide;
+        // Left, top, right, bottom.
+        NSArray *_safeAreaConstraints;
+        // Set, and never cleared, once this view or a descendant has a safe area guide.
+        BOOL _hasSafeAreaGuideInSubtree;
         // Not retained: the controller whose -view this is, set by its -setView:
         NSViewController *_viewController;
         // Set by -setIgnoreHitTest:, -setFlipped:.
@@ -200,6 +218,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         BOOL _flippedOverride;
         // The layout generation at which -invalidateIntrinsicContentSize was last called.
         uint64_t _intrinsicInvalidatedAt;
+        uint64_t _layoutChangedAt, _layoutSubtreeChangedAt;
         // Set by -setFrameTransform:, which is applied to the layer, if the view has one, about the center of the view.
         CGAffineTransform _frameTransform;
         BOOL _hasFrameTransform;
@@ -208,8 +227,15 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
         // Whether -invalidateIntrinsicContentSize is the only reason for _needsUpdateConstraints.
         BOOL _updateOnlyForIntrinsicSize;
         BOOL _NSViewOwnsBackingLayer;
+        BOOL _hasDescendantNeedsDisplay;
+        // Set by -_setInternalAppIntentsIntelligenceProvider:.
+        id _appIntentsIntelligenceProvider;
+        BOOL _hasExplicitLayerContentsRedrawPolicy;
+        NSWritingToolsCoordinator *_writingToolsCoordinator;
     NS_EXTRA_IVARS_END(NSView)
 }
+
+@property(nullable, retain) NSWritingToolsCoordinator *writingToolsCoordinator API_AVAILABLE(macos(15.2));
 
 // Constraints installed on this view, in the order they were added. A
 // constraint is installed on the closest common ancestor of its items, see
@@ -577,6 +603,9 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 
 // Stored and archived; the X11 backend has no high-resolution surfaces.
 @property BOOL wantsBestResolutionOpenGLSurface;
+// Lets the OpenGL context of the view show components above 1.0, where the window backend can.
+// A change takes effect at the next -[NSOpenGLContext update].
+@property BOOL wantsExtendedDynamicRangeOpenGLSurface;
 
 - (void) showDefinitionForAttributedString: (nullable NSAttributedString *) string
                                    atPoint: (NSPoint) origin;
@@ -690,6 +719,7 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 @property(readonly) NSEdgeInsets safeAreaInsets;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property(readonly) NSRect safeAreaRect;
+@property(readonly, strong) NSLayoutGuide *safeAreaLayoutGuide;
 @property BOOL prefersCompactControlSizeMetrics;
 
 @end
@@ -699,6 +729,11 @@ APPKIT_EXPORT const NSViewFullScreenModeOptionKey NSFullScreenModeAllScreens;
 // The view's own appearance, else its superview's, else the current appearance.
 @property(readonly) NSAppearance *effectiveAppearance;
 
+@end
+
+@protocol NSViewLayerContentScaleDelegate <NSObject>
+@optional
+- (BOOL) layer: (CALayer *) layer shouldInheritContentsScale: (CGFloat) newScale fromWindow: (NSWindow *) window;
 @end
 
 @protocol NSViewToolTipOwner <NSObject>

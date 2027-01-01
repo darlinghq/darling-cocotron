@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSFontDescriptor.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <CoreText/CoreText.h>
 #import <Foundation/Foundation.h>
@@ -40,7 +41,7 @@ NS_ASSUME_NONNULL_BEGIN
 @end
 #endif
 
-typedef NSUInteger NSGlyph;
+typedef unsigned int NSGlyph;
 
 enum {
     NSNullGlyph = 0,
@@ -76,7 +77,7 @@ typedef enum {
         // font reports NSFontAntialiasedRenderingMode.
         BOOL _isScreenFont;
         NSFontRenderingMode _renderingMode;
-        NSFont *_screenFonts[NSFontAntialiasedIntegerAdvancementsRenderingMode + 1];
+        NSFont *_Nullable _screenFonts[NSFontAntialiasedIntegerAdvancementsRenderingMode + 1];
     NS_EXTRA_IVARS_END(NSFont)
 }
 
@@ -102,6 +103,11 @@ typedef enum {
 + (NSFont *) paletteFontOfSize: (CGFloat) size;
 + (NSFont *) systemFontOfSize: (CGFloat) size;
 + (NSFont *) systemFontOfSize: (CGFloat) size weight: (CGFloat) weight;
++ (NSFont *) preferredFontForTextStyle: (NSFontTextStyle) style
+                               options: (NSDictionary<NSFontTextStyleOptionKey, id> *) options;
+// Private; the signature is a GUESS.
++ (NSFont *) preferredFontForTextStyle: (NSFontTextStyle) style
+                  addingSymbolicTraits: (NSFontSymbolicTraits) traits;
 + (NSFont *) titleBarFontOfSize: (CGFloat) size;
 + (NSFont *) toolTipsFontOfSize: (CGFloat) size;
 + (nullable NSFont *) userFontOfSize: (CGFloat) size;
@@ -135,6 +141,7 @@ typedef enum {
 @property(nonatomic, readonly) NSFont *printerFont;
 @property(nonatomic, readonly) NSFont *screenFont;
 - (NSFont *) screenFontWithRenderingMode: (NSFontRenderingMode) mode;
+- (NSFont *) fontWithSize: (CGFloat) fontSize;
 
 @property(nonatomic, readonly) NSRect boundingRectForFont;
 - (NSRect) boundingRectForGlyph: (NSGlyph) glyph;

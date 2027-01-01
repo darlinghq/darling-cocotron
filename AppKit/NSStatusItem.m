@@ -27,15 +27,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStatusItem.h>
 #import <AppKit/NSWindow.h>
 #import "NSStatusItemNotifier.h"
+#import <Foundation/NSLegacyIvarAccess.h>
 
 @implementation NSStatusBarButton
 
 - (BOOL) appearsDisabled {
-    return _appearsDisabled;
+    return NS_EXTRA(NSStatusBarButton, self)->_appearsDisabled;
 }
 
 - (void) setAppearsDisabled: (BOOL) flag {
-    _appearsDisabled = flag;
+    NS_EXTRA(NSStatusBarButton, self)->_appearsDisabled = flag;
     [self setNeedsDisplay: YES];
 }
 
@@ -43,28 +44,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // changes it, the item or the application through its button.
 - (void) setImage: (NSImage *) image {
     [super setImage: image];
-    [_statusItem _contentChanged: NSStatusItemNotifierIcon];
+    [NS_EXTRA(NSStatusBarButton, self)->_statusItem _contentChanged: NSStatusItemNotifierIcon];
 }
 
 - (void) setTitle: (NSString *) title {
     [super setTitle: title];
-    [_statusItem _contentChanged: NSStatusItemNotifierTitle];
+    [NS_EXTRA(NSStatusBarButton, self)->_statusItem _contentChanged: NSStatusItemNotifierTitle];
 }
 
 - (void) setAttributedTitle: (NSAttributedString *) title {
     [super setAttributedTitle: title];
-    [_statusItem _contentChanged: NSStatusItemNotifierTitle];
+    [NS_EXTRA(NSStatusBarButton, self)->_statusItem _contentChanged: NSStatusItemNotifierTitle];
 }
 
 - (void) setToolTip: (NSString *) toolTip {
     [super setToolTip: toolTip];
-    [_statusItem _contentChanged: NSStatusItemNotifierToolTip];
+    [NS_EXTRA(NSStatusBarButton, self)->_statusItem _contentChanged: NSStatusItemNotifierToolTip];
 }
 
 - (void) _setStatusItem: (NSStatusItem *) item {
-    _statusItem = item;
+    NS_EXTRA(NSStatusBarButton, self)->_statusItem = item;
 }
 
+
+NS_EXTRA_DEALLOC(NSStatusBarButton)
 @end
 
 @implementation NSStatusItem
@@ -83,7 +86,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // their action when the left button goes up (as observed on macOS 10.14 and 26).
         _visible = YES;
         _highlightMode = YES;
-        _actionMask = NSLeftMouseUpMask;
+        NS_EXTRA(NSStatusItem, self)->_actionMask = NSLeftMouseUpMask;
         // The item's image, title, target and action live in its button, which exists from the start.
         _button = [[NSStatusBarButton alloc] initWithFrame: NSMakeRect(0, 0, 16, 22)];
         // A status item shows nothing until the application gives it a title or an image, unlike a plain NSButton.
@@ -94,18 +97,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) _attachToStatusBar {
-    if (_notifier == nil)
-        _notifier = [[NSStatusItemNotifier alloc] initWithStatusItem: self];
+    if (NS_EXTRA(NSStatusItem, self)->_notifier == nil)
+        NS_EXTRA(NSStatusItem, self)->_notifier = [[NSStatusItemNotifier alloc] initWithStatusItem: self];
 }
 
 - (void) _detachFromStatusBar {
-    [_notifier invalidate];
-    [_notifier release];
-    _notifier = nil;
+    [NS_EXTRA(NSStatusItem, self)->_notifier invalidate];
+    [NS_EXTRA(NSStatusItem, self)->_notifier release];
+    NS_EXTRA(NSStatusItem, self)->_notifier = nil;
 }
 
 - (void) _contentChanged: (NSUInteger) aspects {
-    [_notifier itemChanged: aspects];
+    [NS_EXTRA(NSStatusItem, self)->_notifier itemChanged: aspects];
 }
 
 // The click that the system tray calls the primary one is the left click, the
@@ -113,7 +116,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // to send it on that kind of click (the left button going up, unless
 // sendActionOn: says otherwise).
 - (void) _sendActionForClick: (BOOL) secondary {
-    NSInteger mask = _actionMask;
+    NSInteger mask = NS_EXTRA(NSStatusItem, self)->_actionMask;
     NSInteger wanted = secondary ? (NSRightMouseDownMask | NSRightMouseUpMask)
                                  : (NSLeftMouseDownMask | NSLeftMouseUpMask);
 
@@ -219,8 +222,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSInteger) sendActionOn: (NSInteger) mask {
-    int previousMask = _actionMask;
-    _actionMask = mask;
+    int previousMask = NS_EXTRA(NSStatusItem, self)->_actionMask;
+    NS_EXTRA(NSStatusItem, self)->_actionMask = mask;
     return previousMask;
 }
 
@@ -282,6 +285,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_button release];
     [_autosaveName release];
     [_defaultAutosaveName release];
+    NS_EXTRA_FREE(NSStatusItem, self);
     [super dealloc];
 }
 

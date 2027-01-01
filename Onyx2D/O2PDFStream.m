@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFFilter.h>
 #import <Onyx2D/O2PDFStream.h>
+#import <Onyx2D/O2PDFSecurity.h>
 #import <Onyx2D/O2PDFxref.h>
 #include <string.h>
 
@@ -31,18 +32,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - initWithDictionary: (O2PDFDictionary *) dictionary
                 xref: (O2PDFxref *) xref
-            position: (O2PDFInteger) position
+               range: (NSRange) range
 {
-    O2PDFInteger length;
-
     _dictionary = [dictionary retain];
 
-    if (![_dictionary getIntegerForKey: "Length" value: &length])
-        _data = nil;
-
     // FIX, can do a more efficient subdata here
-    _data = [[[xref data] subdataWithRange: NSMakeRange(position, length)]
-            retain];
+    _data = [[[xref data] subdataWithRange: range] retain];
     _xref = [xref retain];
     return self;
 }
@@ -123,7 +118,6 @@ static O2PDFStreamImageFilter O2PDFStreamImageFilterNamed(const char *name) {
 
 // A NULL imageFilter decodes every filter, as -data always has.
 - (NSData *) dataLeavingImageFilter: (O2PDFStreamImageFilter *) imageFilter {
-    O2PDFInteger length;
     NSData *result;
     const char *name;
     O2PDFDictionary *parameters;
@@ -132,16 +126,14 @@ static O2PDFStreamImageFilter O2PDFStreamImageFilterNamed(const char *name) {
     size_t scratchBytesPerRow = 0;
     size_t *bytesPerRow = imageFilter ? &scratchBytesPerRow : &_bytesPerRow;
 
-    if (![_dictionary getIntegerForKey: "Length" value: &length]) {
-        O2PDFError(__FILE__, __LINE__, @"stream does not contain Length");
-        return nil;
-    }
-
     result = _data;
     if (imageFilter)
         *imageFilter = kO2PDFStreamNoImageFilter;
 
+    // A Crypt filter has been dealt with when the object was decrypted.
     if ([_dictionary getNameForKey: "Filter" value: &name]) {
+        if (strcmp(name, "Crypt") == 0)
+            return result;
 
         if (![_dictionary getDictionaryForKey: "DecodeParms"
                                         value: &parameters])
@@ -169,6 +161,8 @@ static O2PDFStreamImageFilter O2PDFStreamImageFilterNamed(const char *name) {
             }
             if (![parameterArray getDictionaryAtIndex: i value: &parameters])
                 parameters = nil;
+            if (strcmp(name, "Crypt") == 0)
+                continue;
             // QUIRK: with an image filter left applied, a DCT or JPX filter that is not the last one is
             // not decoded either: the data passes through it unchanged and the chain goes on (a later
             // filter that cannot be applied still gives no data). Only the last filter is reported.
@@ -217,6 +211,22 @@ static O2PDFStreamImageFilter O2PDFStreamImageFilterNamed(const char *name) {
     [encoder appendCString: "stream\n"];
     [encoder appendData: _data];
     [encoder appendCString: "\nendstream\n"];
+}
+
+- (void) decryptWithSecurity: (O2PDFSecurity *) security
+                objectNumber: (O2PDFInteger) number
+                  generation: (O2PDFInteger) generation
+{
+    O2PDFCryptMethod method = [security methodForStreamWithDictionary: _dictionary];
+    NSData *plain = [security decryptData: _data
+                                   method: method
+                             objectNumber: number
+                               generation: generation];
+
+    [plain retain];
+    [_data release];
+    _data = plain;
+    [_dictionary decryptWithSecurity: security objectNumber: number generation: generation];
 }
 
 @end

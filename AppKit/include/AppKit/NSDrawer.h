@@ -117,6 +117,7 @@ APPKIT_EXPORT NSString *const NSDrawerDidCloseNotification;
 
 @protocol NSDrawerDelegate <NSObject>
 
+@optional
 - (NSSize) drawerWillResizeContents: (NSDrawer *) drawer
                              toSize: (NSSize) contentSize;
 

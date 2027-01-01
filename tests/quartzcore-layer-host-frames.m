@@ -19,6 +19,16 @@
 #import <OpenGL/gl.h>
 #import <QuartzCore/QuartzCore.h>
 #import <QuartzCore/CALayerContext.h>
+#ifdef TEST_REMOTE_LAYER_SERVER
+#import <QuartzCore/CARemoteLayerClient.h>
+#import <QuartzCore/CARemoteLayerServer.h>
+
+@class CAContext;
+
+@interface CARemoteLayerClient (Test)
+@property(readonly) CAContext *context;
+@end
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 
@@ -154,7 +164,15 @@ int main(void) {
         // The same tree: drawn directly, and as the tree of a remote context.
         CALayer *direct = makeTree(1, 0);
         CALayer *remoteRoot = makeTree(1, 0);
+#ifdef TEST_REMOTE_LAYER_SERVER
+        CARemoteLayerClient *client = [[[CARemoteLayerClient alloc] initWithServerPort:
+                [[CARemoteLayerServer sharedServer] serverPort]] autorelease];
+        CAContext *remote = client.context;
+        if (remote == nil)
+            return 4;
+#else
         CAContext *remote = [CAContext remoteContext];
+#endif
         remote.layer = remoteRoot;
         CALayerHost *host = [CALayerHost layer];
         host.anchorPoint = CGPointZero;

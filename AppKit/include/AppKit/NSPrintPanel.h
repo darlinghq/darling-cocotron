@@ -21,6 +21,12 @@ typedef NS_ENUM(NSInteger, NSPrintPanelResult) {
     NSPrintPanelResultPrinted,
 };
 
+typedef NSString *NSPrintPanelJobStyleHint NS_TYPED_ENUM;
+
+APPKIT_EXPORT NSPrintPanelJobStyleHint const NSPrintPhotoJobStyleHint;
+APPKIT_EXPORT NSPrintPanelJobStyleHint const NSPrintAllPresetsJobStyleHint;
+APPKIT_EXPORT NSPrintPanelJobStyleHint const NSPrintNoPresetsJobStyleHint;
+
 @interface NSPrintPanel : NSObject {
     NSMutableDictionary *_attributes;
     NSInteger _options;

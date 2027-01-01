@@ -20,6 +20,7 @@
 // Prints PASS lines, FAIL lines and a final PASS or FAIL.
 #import <AppKit/AppKit.h>
 #import "test-argument-words.h"
+#import "test-menu-bar-placement.h"
 #include <objc/message.h>
 #include <stdio.h>
 #include <string.h>
@@ -199,10 +200,17 @@ int main(int argc, char **argv) {
             printf("SKIP: the desktop does not show the global menu here (strips are used)\n");
             return 0;
         }
+        if (strips && TestPlacesNoMenuBar()) {
+            // Every titled window keeps its strip then (appkit-window-menu-strip-fullsize.m).
+            printf("SKIP: no menu bar window can be placed here\n");
+            return 0;
+        }
         if (registrar)
             CHECK(!strips, "with a registrar the windows carry no strip");
-        // What the strip adds to a window's frame, measured on a window with a visible title bar.
+        // What the strip adds to a window's frame, measured on a window with a visible title bar (made the main window,
+        // which has the strip also when only the main window has it).
         NSWindow *plain = makeWindow(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable, NO);
+        [plain makeKeyAndOrderFront: nil];
         CGFloat visibleExtra = [plain frame].size.height - 200;
         [plain close];
         CGFloat strip = [[NSWindow class] frameRectForContentRect: NSMakeRect(0, 0, 300, 200)

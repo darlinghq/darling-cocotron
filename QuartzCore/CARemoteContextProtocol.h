@@ -22,6 +22,8 @@
 // QuartzCore; both ends are always the same QuartzCore build, but the version
 // field lets either end refuse a peer it does not understand.
 //
+// CARemoteLayerClient first asks its server's Mach port for a context ID.
+// Frame delivery then follows the same path as an ordinary remote context.
 // - The client registers a receive right in its bootstrap namespace under
 //   CARemoteContextServiceName(contextId).
 // - The host looks that name up and sends CARemoteSubscribeMessage to it, with
@@ -44,6 +46,8 @@
 enum {
     kCARemoteSubscribeMessageID = 0x43417331, // 'CAs1'
     kCARemoteFrameMessageID = 0x43416631,     // 'CAf1'
+    kCARemoteRequestContextID = 0x43417231,   // 'CAr1'
+    kCARemoteReplyContextID = 0x43417232,     // 'CAr2'
 };
 
 // The largest frame either end accepts, in pixels per side.
@@ -53,6 +57,21 @@ typedef struct {
     mach_msg_header_t header;
     uint32_t version;
 } CARemoteSubscribeMessage;
+
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t version;
+} CARemoteContextIDRequest;
+
+typedef struct {
+    mach_msg_header_t header;
+    uint32_t version;
+    uint32_t contextId;
+} CARemoteContextIDReply;
+
+// Request an ID from a Darling remote layer server, or return 0 on failure.
+__attribute__((visibility("hidden")))
+uint32_t CARemoteRequestLayerContextID(mach_port_t port);
 
 // Where a frame lies. The context's coordinate space is that of its root
 // layer's superlayer, where the root's position is, with y up; one pixel of

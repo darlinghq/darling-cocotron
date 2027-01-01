@@ -29,6 +29,9 @@
     NSMainMenuView *_barView;
 }
 
+// The name the menu bar and the in-window menu strip give the first menu of the main menu.
++ (NSString *) applicationName;
+
 - (instancetype) initWithMenu: (NSMenu *) menu applicationName: (NSString *) name;
 - (void) setMainMenu: (NSMenu *) menu;
 - (void) setApplicationName: (NSString *) name;
@@ -77,6 +80,12 @@
     // The bar is not among the application's windows, so nothing else redraws it.
     CFRunLoopObserverRef _displayObserver;
 }
+
+// Whether a menu bar window of this process lies along the top of the screen while the application is active, so that
+// the visible frame of the screen starts below it.
++ (BOOL) menuBarCoversScreen;
+// The user chose another interface style: the bar is drawn in it.
++ (void) systemAppearanceDidChange;
 
 - (instancetype) initWithDelegate: (id<NSMenuBarControllerDelegate>) delegate;
 

@@ -13,13 +13,7 @@
 #import <CoreFoundation/CFURL.h>
 #import <CoreGraphics/CoreGraphicsExport.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2DataConsumer *CGDataConsumerRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGDataConsumer *CGDataConsumerRef;
-#endif
 
 CF_IMPLICIT_BRIDGING_ENABLED
 
@@ -37,6 +31,9 @@ COREGRAPHICS_EXPORT CGDataConsumerRef CGDataConsumerCreate(void *info, const CGD
 COREGRAPHICS_EXPORT CGDataConsumerRef CGDataConsumerCreateWithURL(CFURLRef url);
 
 COREGRAPHICS_EXPORT void CGDataConsumerRelease(CGDataConsumerRef self);
+
+// Not public
+COREGRAPHICS_EXPORT size_t CGDataConsumerPutBytes(CGDataConsumerRef consumer, const void *buffer, size_t count);
 
 CF_IMPLICIT_BRIDGING_DISABLED
 

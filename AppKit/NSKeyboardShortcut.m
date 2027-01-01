@@ -22,6 +22,7 @@
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSString.h>
+#include "darling-ustring.h"
 
 // Expected values were observed on macOS 26.7.3; test: tests/appkit-keyboard-shortcut.m.
 
@@ -102,37 +103,37 @@ static NSString *specialKeyName(unichar c)
     switch (c) {
     case '\t':
     case 0x19: // back tab
-        return @"⇥";
+        return DARLING_USTR("⇥");
     case '\r':
     case '\n':
-        return @"↩";
+        return DARLING_USTR("↩");
     case 0x03: // enter
-        return @"⌤";
+        return DARLING_USTR("⌤");
     case 0x1b:
-        return @"⎋";
+        return DARLING_USTR("⎋");
     case 0x08:
-        return @"⌫";
+        return DARLING_USTR("⌫");
     case 0x7f:
     case NSDeleteFunctionKey:
-        return @"⌦";
+        return DARLING_USTR("⌦");
     case ' ':
         return @"Space";
     case NSUpArrowFunctionKey:
-        return @"↑";
+        return DARLING_USTR("↑");
     case NSDownArrowFunctionKey:
-        return @"↓";
+        return DARLING_USTR("↓");
     case NSLeftArrowFunctionKey:
-        return @"←";
+        return DARLING_USTR("←");
     case NSRightArrowFunctionKey:
-        return @"→";
+        return DARLING_USTR("→");
     case NSHomeFunctionKey:
-        return @"↖";
+        return DARLING_USTR("↖");
     case NSEndFunctionKey:
-        return @"↘";
+        return DARLING_USTR("↘");
     case NSPageUpFunctionKey:
-        return @"⇞";
+        return DARLING_USTR("⇞");
     case NSPageDownFunctionKey:
-        return @"⇟";
+        return DARLING_USTR("⇟");
     case NSClearLineFunctionKey:
         return @"ClrLn";
     case NSHelpFunctionKey:
@@ -160,13 +161,13 @@ static NSString *specialKeyName(unichar c)
         || ![_keyEquivalent isEqualToString:[_keyEquivalent lowercaseString]];
     NSMutableString *result = [NSMutableString string];
     if (_modifierMask & NSEventModifierFlagControl)
-        [result appendString:@"⌃"];
+        [result appendString:DARLING_USTR("⌃")];
     if (_modifierMask & NSEventModifierFlagOption)
-        [result appendString:@"⌥"];
+        [result appendString:DARLING_USTR("⌥")];
     if (shift)
-        [result appendString:@"⇧"];
+        [result appendString:DARLING_USTR("⇧")];
     if (_modifierMask & NSEventModifierFlagCommand)
-        [result appendString:@"⌘"];
+        [result appendString:DARLING_USTR("⌘")];
     if (_modifierMask & NSEventModifierFlagFunction)
         [result appendString:[result length] != 0 ? @"-fn-" : @"fn-"];
     return result;
@@ -185,3 +186,17 @@ static NSString *specialKeyName(unichar c)
 }
 
 @end
+
+// Private, imported by Xcode. How a key equivalent string is named in a menu: the display name of a shortcut with no
+// modifiers. macOS 26.1 (probe X83) named "a" and "A" "A", return and newline "↩", tab "⇥", space "Space", escape "⎋",
+// 0x7f and forward delete "⌦", backspace "⌫", the up and left arrow "↑" and "←", F1 "F1", home "↖", page down "⇟",
+// insert "Ins", and a longer string as it is. The other arrow and function keys are named as the display name names
+// them (GUESS); a nil string gives nil (GUESS). Test: tests/appkit-xcode-private-classes.m
+APPKIT_EXPORT NSString *_NSNameFromKeyEquivalentString(NSString *keyEquivalent)
+{
+    if (keyEquivalent == nil)
+        return nil;
+    if ([keyEquivalent length] == 1 && [keyEquivalent characterAtIndex:0] == NSInsertFunctionKey)
+        return @"Ins";
+    return [[NSKeyboardShortcut shortcutWithKeyEquivalent:keyEquivalent modifierMask:0] localizedKeyEquivalentDisplayName];
+}

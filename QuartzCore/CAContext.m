@@ -65,6 +65,7 @@ NSString *const kCAContextPortNumber = @"port_number";
 
 @interface CAContext (Remote)
 - (void) _publishFrame;
+- (instancetype) _initRemoteWithServerPort: (mach_port_t) serverPort;
 @end
 
 // Draws a remote context's tree into a framebuffer whose texture is bound to
@@ -195,6 +196,10 @@ NSString *const kCAContextPortNumber = @"port_number";
         [NSNumber numberWithLong: width], (NSString *) kIOSurfaceWidth,
         [NSNumber numberWithLong: height], (NSString *) kIOSurfaceHeight,
         [NSNumber numberWithInt: 4], (NSString *) kIOSurfaceBytesPerElement,
+        // GPUs have their own alignment for the rows they draw into, up to
+        // 256 bytes; rows of that length keep the surface the texture's
+        // storage (see OpenGL.c).
+        [NSNumber numberWithLong: (width * 4 + 255) & ~255L], (NSString *) kIOSurfaceBytesPerRow,
         [NSNumber numberWithUnsignedInt: (uint32_t) 'BGRA'], (NSString *) kIOSurfacePixelFormat,
         nil];
     surface = IOSurfaceCreate((CFDictionaryRef) properties);
@@ -245,7 +250,7 @@ static BOOL frameRectForExtent(CGRect extent, CGRect *frame) {
         [layer layoutIfNeeded];
         extent = [_renderer _drawnExtentOfLayerTree: layer
                                           rootFrame: &rootFrame
-                                             atTime: CACurrentMediaTime()];
+                                             atTime: [_renderer _renderTime]];
     }
 
     if (!frameRectForExtent(extent, &frame)) {
@@ -334,6 +339,10 @@ static BOOL allowsCGSConnections = YES;
 }
 
 - (instancetype) _initRemoteWithOptions: (NSDictionary *) options {
+    return [self _initRemoteWithServerPort: MACH_PORT_NULL];
+}
+
+- (instancetype) _initRemoteWithServerPort: (mach_port_t) serverPort {
     self = [super init];
     if (self == nil)
         return nil;
@@ -358,9 +367,13 @@ static BOOL allowsCGSConnections = YES;
     // bootstrap_register, unlike bootstrap_check_in, leaves the receive right
     // with this process, so the name goes away when the port dies.
     for (int attempt = 0; attempt < 16 && !NS_EXTRA(CAContext, self)->_registered; attempt++) {
-        CAContextID contextId = arc4random();
-        if (contextId == 0)
+        CAContextID contextId = serverPort == MACH_PORT_NULL ? arc4random() :
+                CARemoteRequestLayerContextID(serverPort);
+        if (contextId == 0) {
+            if (serverPort != MACH_PORT_NULL)
+                break;
             continue;
+        }
         char name[128];
         CARemoteContextServiceName(contextId, name);
         if (bootstrap_register(bootstrap_port, name, NS_EXTRA(CAContext, self)->_port) == BOOTSTRAP_SUCCESS) {
@@ -442,6 +455,13 @@ static BOOL allowsCGSConnections = YES;
     [self invalidate];
     free(NS_EXTRA(CAContext, self)->_subscribers);
     [super dealloc];
+}
+
+- (mach_port_t) _copyLayerContextPort {
+    mach_port_t port = NS_EXTRA(CAContext, self)->_port;
+    if (!MACH_PORT_VALID(port) || mach_port_insert_right(mach_task_self(), port, port, MACH_MSG_TYPE_MAKE_SEND) != KERN_SUCCESS)
+        return MACH_PORT_NULL;
+    return port;
 }
 
 - (CAContextID) contextId {

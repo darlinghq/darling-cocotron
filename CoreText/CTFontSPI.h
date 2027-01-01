@@ -25,6 +25,22 @@ CORETEXT_EXPORT bool CTFontShouldAntiAlias(CTFontRef font);
 // name. NULL gives false.
 CORETEXT_EXPORT bool CTFontDescriptorIsSystemUIFont(CTFontDescriptorRef descriptor);
 
+// Whether the font may be offered to the user: false when the font that the descriptor gives belongs to a family whose
+// name starts with a period, for a system UI font and for NULL.
+CORETEXT_EXPORT bool CTFontDescriptorIsVisible(CTFontDescriptorRef descriptor);
+
+// The name, by a key of CTFontCopyName(), of the font that the descriptor gives.
+CORETEXT_EXPORT CFStringRef CTFontDescriptorCopyName(CTFontDescriptorRef descriptor, CFStringRef nameKey);
+
+// The ascent of the font. macOS gives a larger value for a few fonts; see CTFont.m.
+CORETEXT_EXPORT CGFloat CTFontGetDefaultAscent(CTFontRef font);
+
+// CTFontCopyVariationAxes() with the axis names as the font has them, not localized.
+CORETEXT_EXPORT CFArrayRef CTFontCopyVariationAxesInternal(CTFontRef font);
+
+// The character that the font maps to a glyph; empty when there is none.
+CORETEXT_EXPORT CFStringRef CTFontCopyStringForGlyph(CTFontRef font, CGGlyph glyph);
+
 // Options of CTFontShapeGlyphs().
 typedef CF_OPTIONS(CFOptionFlags, CTFontShapeOptions) {
     kCTFontShapeWithKerning = (1 << 0),
@@ -66,6 +82,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontFallbackOptionAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontCSSWeightAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontCSSWidthAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDescriptorTextStyleAttribute;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorTextStyleRegular;
 CORETEXT_EXPORT const CFStringRef kCTFontGradeTrait;
 CORETEXT_EXPORT const CFStringRef kCTFontIgnoreLegibilityWeightAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontSizeCategoryAttribute;
@@ -109,6 +126,9 @@ CORETEXT_EXPORT const CFStringRef kCTUIFontTextStyleTallBody;
 
 // Content size categories.
 CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryL;
+
+// A table of weights, read by Xcode (see constants.c).
+CORETEXT_EXPORT const double kCTFontDefaultWeights[23];
 
 // Weights (the scale of kCTFontWeightTrait).
 CORETEXT_EXPORT const CGFloat kCTFontWeightUltraLight;
@@ -224,6 +244,11 @@ CORETEXT_EXPORT CFBitVectorRef CTFontCopyGlyphCoverageForFeature(CTFontRef font,
 CORETEXT_EXPORT CGFloat CTFontGetSbixImageSizeForGlyphAndContentsScale(CTFontRef font, const CGGlyph glyph,
                                                                        CGFloat contentsScale);
 
+// The image of a glyph as a CGImage, for the font's bitmap (sbix, color) glyphs. Darling draws no bitmap glyphs, so
+// there is no image: NULL. macOS also returned NULL for a plain outline glyph, for an invalid glyph and for a NULL font
+// (probe X58). The dictionary holds options that no caller of Darling's has been seen to pass.
+CORETEXT_EXPORT CGImageRef CTFontCopyImageForGlyph(CTFontRef font, CGGlyph glyph, CFDictionaryRef options);
+
 // The weight that text of a weight is drawn in when the Bold Text
 // accessibility setting is on.
 CORETEXT_EXPORT CGFloat CTFontGetAccessibilityBoldWeightOfWeight(CGFloat weight);
@@ -242,6 +267,13 @@ CORETEXT_EXPORT CGSize CTFontShapeGlyphs(CTFontRef font, CGGlyph glyphs[], CGSiz
 
 CORETEXT_EXPORT CGFloat CTFontGetWeight(CTFontRef font);
 CORETEXT_EXPORT CFCharacterSetRef CTFontCopySystemUIFontExcessiveLineHeightCharacterSet(void);
+// kind: 0 a sample of several lines, 1 a few characters, 2 one character
+CORETEXT_EXPORT CFStringRef CTCopySampleStringForLanguage(CFStringRef language, int kind);
+CORETEXT_EXPORT CFStringRef CTFontCopySampleStringWithLanguages(CTFontRef font, int kind, CFArrayRef languages, CFStringRef *actualLanguage);
+CORETEXT_EXPORT CFArrayRef CTFontCopySampleLettersWithLanguages(CTFontRef font, int kind, CFArrayRef languages);
+CORETEXT_EXPORT CFArrayRef CTFontDescriptorCopyDownloadableFontAttributesForRequests(CFArrayRef requests);
+// nameID: the ID in the font's name table (1 family, 2 style, 4 full name, ...)
+CORETEXT_EXPORT CFStringRef CTFontCopyLocalizedNameByIDWithLanguages(CTFontRef font, CFIndex nameID, CFArrayRef languages, CFStringRef *actualLanguage);
 CORETEXT_EXPORT CFStringRef CTFontCopyTallestTextStyleLanguageForString(CFStringRef string);
 CORETEXT_EXPORT bool CTFontGetLanguageAwareOutsets(CTFontRef font, CGFloat *left, CGFloat *top, CGFloat *right, CGFloat *bottom);
 CORETEXT_EXPORT bool CTFontGetClippingMetrics(CTFontRef font, CGFloat *ascent, CGFloat *descent);
@@ -280,6 +312,7 @@ CORETEXT_EXPORT const CFStringRef kCTFontContentSizeCategoryAccessibilityXXXL;
 
 // Draws the underline and the strikethrough of the run's glyphs in `range` (a zero length means the rest of the run, as
 // for CTRunDraw), not the glyphs. The shape is that of CTRunDraw; it was observed as (run, context, {0,0}) in calls made
-// by Xcode. The lines come from the run's attributes: kCTUnderlineStyleAttributeName ("NSUnderline"), "NSUnderlineColor",
+// by Xcode. The lines come from the run's attributes: kCTUnderlineStyleAttributeName ("NSUnderline"),
+// kCTUnderlineColorAttributeName ("CTUnderlineColor") / "NSUnderlineColor",
 // "NSStrikethrough" and "NSStrikethroughColor", with the NSUnderlineStyle values (see CTStringAttributes.h).
 CORETEXT_EXPORT void CTRunDrawDecorations(CTRunRef run, CGContextRef context, CFRange range);

@@ -52,9 +52,9 @@ APPKIT_EXPORT
                                action: (nullable SEL) action;
 
 @property(copy) NSString *title;
-@property(nullable, strong) NSImage *image;
+@property(nullable, nonatomic, strong) NSImage *image;
 @property NSImageScaling imageScaling;
-@property(strong) NSMenu *menu;
+@property(nonatomic, strong) NSMenu *menu;
 @property NSComboButtonStyle style;
 
 @end

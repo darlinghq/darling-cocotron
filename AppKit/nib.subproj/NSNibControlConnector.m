@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // Original - Christopher Lloyd <cjwl@objc.net>
 #import <AppKit/NSNibControlConnector.h>
+#import <AppKit/NSControl.h>
 
 @implementation NSNibControlConnector
 

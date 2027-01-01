@@ -10,6 +10,7 @@
 #import <AppKit/NSTextInputBackend.h>
 #import <AppKit/NSView.h>
 #import <objc/runtime.h>
+#import <AppKit/NSPrivateConstants.h>
 
 // The NSTextInputClient methods a context sends.
 @interface NSObject (NSTextInputContextClient)
@@ -182,6 +183,10 @@ static BOOL isInsertableText(NSString *text) {
     return @"U.S.";
 }
 
++ (NSString *) localeForInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier {
+    return inputSourceIdentifier != nil ? [[NSLocale currentLocale] localeIdentifier] : nil;
+}
+
 - (NSTextInputSourceIdentifier) selectedKeyboardInputSource {
     return @"com.apple.keylayout.US";
 }
@@ -203,6 +208,18 @@ static BOOL isInsertableText(NSString *text) {
 
 - (NSArray *) keyboardInputSources {
     return [NSArray arrayWithObject: @"com.apple.keylayout.US"];
+}
+
+// Kept as an associated value, like the composition selection below: the instance variable layout is fixed.
+static char allowedInputSourceLocalesKey;
+
+- (NSArray *) allowedInputSourceLocales {
+    return objc_getAssociatedObject(self, &allowedInputSourceLocalesKey);
+}
+
+- (void) setAllowedInputSourceLocales: (NSArray *) locales {
+    objc_setAssociatedObject(self, &allowedInputSourceLocalesKey, locales,
+                             OBJC_ASSOCIATION_COPY);
 }
 
 @end
@@ -277,22 +294,26 @@ static char compositionSelectionKey;
 
 - (NSRect) candidateRectOnScreen {
     if (![_client respondsToSelector:
-            @selector(firstRectForCharacterRange:actualRange:)])
+            @selector(firstRectForCharacterRange:actualRange:)] ||
+        ![_client respondsToSelector: @selector(hasMarkedText)] ||
+        ![_client hasMarkedText] ||
+        ![_client respondsToSelector: @selector(markedRange)])
         return NSZeroRect;
 
-    NSRange range;
-    if ([_client respondsToSelector: @selector(hasMarkedText)] &&
-        [_client hasMarkedText]) {
-        range = [_client markedRange];
-        range = NSMakeRange(range.location + [self compositionSelection].location, 0);
-    } else if ([_client respondsToSelector: @selector(selectedRange)]) {
-        range = [_client selectedRange];
-        range.length = 0;
-    } else
+    NSRange range = [_client markedRange];
+    if (range.location >= NSNotFound)
         return NSZeroRect;
-    if (range.location == NSNotFound)
+    NSUInteger caretOffset = [self compositionSelection].location;
+    if (caretOffset > range.length)
+        caretOffset = range.length;
+    if (caretOffset >= NSNotFound - range.location)
         return NSZeroRect;
-    return [_client firstRectForCharacterRange: range actualRange: NULL];
+    range = NSMakeRange(range.location + caretOffset, 0);
+    NSRange actual = NSMakeRange(NSNotFound, 0);
+    return [_client firstRectForCharacterRange: range actualRange: &actual];
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSTextInputMarkedCandidatesForSearchAttributeName = @"NSTextInputMarkedCandidatesForSearch";

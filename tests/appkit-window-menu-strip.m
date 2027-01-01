@@ -5,8 +5,11 @@
 // The in-window menu strip takes room in a titled window's frame only while the application's main menu has items to
 // show: without a menu a titled window's frame is its content rect (plus whatever the window system adds around it, which
 // is not part of AppKit's frame), the strip appears when items are added (the window grows by the strip, the content is
-// untouched) and goes when the last one is removed. Prints one PASS or FAIL line per check; exits non-zero on a FAIL.
+// untouched) and goes when the last one is removed. With the strip in the main window only (the main style of
+// DarlingMenuBarStyle, and the default), the window that shows it is the main one, and another window made main takes it
+// over; with the window style every titled window has it. Prints one PASS or FAIL line per check; exits non-zero on a FAIL.
 #import <AppKit/AppKit.h>
+#include <objc/message.h>
 #include <stdio.h>
 
 static int failures;
@@ -25,8 +28,16 @@ int main(void) {
 
         expect([[NSApp mainMenu] numberOfItems] == 0, @"the program starts without main menu items");
 
+        SEL mainOnlySelector = NSSelectorFromString(@"_menuStripOnMainWindowOnly");
+        BOOL mainOnly = [NSWindow respondsToSelector: mainOnlySelector] &&
+                        ((BOOL(*)(id, SEL)) objc_msgSend)([NSWindow class], mainOnlySelector);
+        printf("strip in the main window only: %d\n", mainOnly);
+
         NSWindow *plain = [[NSWindow alloc] initWithContentRect: content styleMask: titled
                                                         backing: NSBackingStoreBuffered defer: NO];
+        // the window that shows the strip when only the main window does
+        if (mainOnly)
+            [plain makeKeyAndOrderFront: nil];
         NSRect frame = [plain frame];
         expect(frame.size.width == 300 && frame.size.height == 200, @"no menu: the frame is the content size");
         expect(NSEqualSizes([plain contentRectForFrameRect: frame].size, content.size), @"no menu: content rect of the frame");
@@ -48,8 +59,18 @@ int main(void) {
 
         NSWindow *later = [[NSWindow alloc] initWithContentRect: content styleMask: titled
                                                         backing: NSBackingStoreBuffered defer: NO];
-        expect([later hasMainMenu] && NSEqualSizes([later frame].size, grown.size),
-              @"a window made with a menu in place has the strip");
+        if (mainOnly) {
+            expect(![later hasMainMenu] && NSEqualSizes([later frame].size, content.size),
+                   @"a window made with a menu in place has no strip before it is main");
+            [later makeKeyAndOrderFront: nil];
+            expect([later hasMainMenu] && NSEqualSizes([later frame].size, grown.size),
+                   @"made main, it has the strip");
+            expect(![plain hasMainMenu] && NSEqualSizes([plain frame].size, content.size),
+                   @"the window that was main gave the strip up");
+        } else {
+            expect([later hasMainMenu] && NSEqualSizes([later frame].size, grown.size),
+                   @"a window made with a menu in place has the strip");
+        }
 
         NSWindow *borderless = [[NSWindow alloc] initWithContentRect: content styleMask: NSWindowStyleMaskBorderless
                                                              backing: NSBackingStoreBuffered defer: NO];

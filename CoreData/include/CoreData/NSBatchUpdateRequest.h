@@ -18,6 +18,7 @@
 */
 
 #import <CoreData/NSPersistentStoreRequest.h>
+#import <Foundation/NSLegacyIvarLayout.h>
 
 @class NSDictionary, NSEntityDescription, NSPredicate, NSString;
 
@@ -32,9 +33,11 @@ typedef NS_ENUM(NSUInteger, NSBatchUpdateRequestResultType) {
     NSString *_entityName;
     NSEntityDescription *_entity;
     NSPredicate *_predicate;
+    NS_EXTRA_IVARS_BEGIN(NSBatchUpdateRequest)
     NSDictionary *_propertiesToUpdate;
     NSBatchUpdateRequestResultType _resultType;
     BOOL _includesSubentities;
+    NS_EXTRA_IVARS_END(NSBatchUpdateRequest)
 }
 
 + (instancetype) batchUpdateRequestWithEntityName: (NSString *) entityName;

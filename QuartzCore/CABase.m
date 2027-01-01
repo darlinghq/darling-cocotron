@@ -31,3 +31,22 @@ void CABackingStoreCollectBlocking(void) {
 mach_port_t CARenderServerGetServerPort(const char *name) {
     return MACH_PORT_NULL;
 }
+
+// There is no separate render server in Darling. As with an unavailable
+// native server, there are no debug options or server frames to report.
+uint32_t CARenderServerGetDebugOption(mach_port_t server, int key) {
+    (void)server;
+    (void)key;
+    return 0;
+}
+
+void CARenderServerSetDebugOption(mach_port_t server, int key, int value) {
+    (void)server;
+    (void)key;
+    (void)value;
+}
+
+uint32_t CARenderServerGetFrameCounter(mach_port_t server) {
+    (void)server;
+    return 0;
+}

@@ -284,6 +284,70 @@ static uint32_t readWord(const UInt8 *p) {
            ((uint32_t) p[2] << 8) | p[3];
 }
 
+// Whether the triangle of three primaries, given as XYZ in the D50 profile
+// connection space, is more than 85% of the NTSC gamut. A component may be
+// negative: the blue primary of ACES AP0 has a negative Y.
+static bool isWideGamut(const double colorants[3][3]) {
+    // These are the CIE 1931 x,y coordinates of the three primaries.
+    double x[3], y[3];
+    for (unsigned primary = 0; primary < 3; primary++) {
+        const double *c = colorants[primary];
+        double total = c[0] + c[1] + c[2];
+        if (total <= 0)
+            return false;
+        x[primary] = c[0] / total;
+        y[primary] = c[1] / total;
+    }
+
+    double doubleArea = fabs((x[1] - x[0]) * (y[2] - y[0]) -
+                             (x[2] - x[0]) * (y[1] - y[0]));
+    // CIE 1931 triangle for ITU-R BT.470 system M: R(0.67, 0.33),
+    // G(0.21, 0.71), B(0.14, 0.08). Wide gamut uses the 85% threshold
+    // documented for CGColorSpaceIsWideGamutRGB.
+    double ntscDoubleArea = (0.67 - 0.14) * (0.71 - 0.08) -
+                            (0.21 - 0.14) * (0.33 - 0.08);
+    return doubleArea > 0.85 * ntscDoubleArea;
+}
+
+bool O2ICCProfileIsWideGamutRGB(CFDataRef profile) {
+    if (profile == NULL)
+        return false;
+    size_t length = (size_t) CFDataGetLength(profile);
+    const UInt8 * bytes = CFDataGetBytePtr(profile);
+    if (length < 132 || readWord(bytes) != length ||
+        memcmp(bytes + 16, "RGB XYZ ", 8) != 0 ||
+        memcmp(bytes + 36, "acsp", 4) != 0)
+        return false;
+
+    uint32_t tagCount = readWord(bytes + 128);
+    if (tagCount > (length - 132) / 12)
+        return false;
+
+    // ICC.1 gives the colorants in the D50 profile connection space.
+    const char *names[] = {"rXYZ", "gXYZ", "bXYZ"};
+    double colorants[3][3];
+    for (unsigned primary = 0; primary < 3; primary++) {
+        const UInt8 *colorant = NULL;
+        for (uint32_t i = 0; i < tagCount; i++) {
+            const UInt8 *entry = bytes + 132 + 12 * i;
+            if (memcmp(entry, names[primary], 4) != 0)
+                continue;
+            size_t offset = readWord(entry + 4), size = readWord(entry + 8);
+            if (offset > length || size > length - offset || size < 20 ||
+                memcmp(bytes + offset, "XYZ ", 4) != 0)
+                return false;
+            colorant = bytes + offset + 8;
+            break;
+        }
+        if (colorant == NULL)
+            return false;
+        for (unsigned i = 0; i < 3; i++)
+            colorants[primary][i] = (int32_t)readWord(colorant + 4 * i);
+    }
+
+    return isWideGamut(colorants);
+}
+
 // Text without the NUL padding that may follow it.
 static CFStringRef createTrimmedString(const UInt8 *bytes, size_t length,
                                        CFStringEncoding encoding, size_t unit)

@@ -36,8 +36,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 
+#import "NSAccessibilityServer.h"
 #import "NSCellUndoManager.h"
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSTextView+Placeholder.h>
 #import <Foundation/NSLocale.h>
 #import <Foundation/NSNumberFormatter.h>
 
@@ -344,7 +346,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         [self setFormatter: [keyed decodeObjectForKey: @"NSFormatter"]];
 
         if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+            NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
     } else {
         NSInteger version = [coder versionForClassName: @"NSCell"];
         if (version < 55)
@@ -396,7 +398,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         [self setRepresentedObject: o3];
 
         if (NS_EXTRA(NSCell, self)->_font == nil)
-            NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
+            NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: [NSFont systemFontSizeForControlSize: NS_EXTRA(NSCell, self)->_controlSize]] retain];
     }
     return self;
 }
@@ -433,7 +435,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 - initTextCell: (NSString *) string {
     NS_EXTRA(NSCell, self)->_focusRingType = [[self class] defaultFocusRingType];
     NS_EXTRA(NSCell, self)->_state = NSControlStateValueOff;
-    NS_EXTRA(NSCell, self)->_font = [[NSFont userFontOfSize: 0] retain];
+    NS_EXTRA(NSCell, self)->_font = [[NSFont systemFontOfSize: 0] retain];
     NS_EXTRA(NSCell, self)->_objectValue = [string copy];
     NS_EXTRA(NSCell, self)->_image = nil;
     NS_EXTRA(NSCell, self)->_cellType = NSTextCellType;
@@ -447,6 +449,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
     NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
     NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
     NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
+    NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionNatural;
     return self;
 }
 
@@ -469,6 +472,7 @@ static void initImageCellState(NSCell *self, NSImage *image) {
     NS_EXTRA(NSCell, self)->_lineBreakMode = NSLineBreakByWordWrapping;
     NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
     NS_EXTRA(NSCell, self)->_fallbackSemanticContext = 1;
+    NS_EXTRA(NSCell, self)->_writingDirection = NSWritingDirectionNatural;
 }
 
 - initImageCell: (NSImage *) image {
@@ -802,6 +806,7 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 
         [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
         [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+        [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
         return [[[NSAttributedString alloc] initWithString: [self stringValue]
@@ -877,6 +882,55 @@ static void initImageCellState(NSCell *self, NSImage *image) {
 
 - (void) setAllowsMixedState: (BOOL) allow {
     NS_EXTRA(NSCell, self)->_allowsMixedState = allow;
+}
+
+// QUIRK: a plain cell has only the state, enabled, editable, highlighted, bordered and mixed state attributes; the
+// others read as 0 and setting them does nothing. Not documented beyond the attribute names. Evidence: black-box
+// observation on Mac OS X 10.14.4 (tier 2): -cellAttribute: of a text and an image cell for attributes 0 to 16, before
+// and after the matching setters, and after -setCellAttribute:to: 1 for each attribute.
+// Test: tests/appkit-cell-attributes.m
+- (NSInteger) cellAttribute: (NSCellAttribute) attribute {
+    switch (attribute) {
+    case NSCellDisabled:
+        return ![self isEnabled];
+    case NSCellState:
+        return [self state];
+    case NSCellEditable:
+        return [self isEditable];
+    case NSCellHighlighted:
+        return [self isHighlighted];
+    case NSCellIsBordered:
+        return [self isBordered];
+    case NSCellAllowsMixedState:
+        return [self allowsMixedState];
+    default:
+        return 0;
+    }
+}
+
+- (void) setCellAttribute: (NSCellAttribute) attribute to: (NSInteger) value {
+    switch (attribute) {
+    case NSCellDisabled:
+        [self setEnabled: value == 0];
+        break;
+    case NSCellState:
+        [self setState: value];
+        break;
+    case NSCellEditable:
+        [self setEditable: value != 0];
+        break;
+    case NSCellHighlighted:
+        [self setHighlighted: value != 0];
+        break;
+    case NSCellIsBordered:
+        [self setBordered: value != 0];
+        break;
+    case NSCellAllowsMixedState:
+        [self setAllowsMixedState: value != 0];
+        break;
+    default:
+        break;
+    }
 }
 
 - (BOOL) allowsEditingTextAttributes {
@@ -1114,6 +1168,8 @@ static BOOL bindingValueIsTrue(id value) {
 }
 
 - (void) setObjectValue: (id<NSCopying>) value {
+    BOOL tell = _NSAccessibilityValueIsObserved() && ![(id) value isEqual: NS_EXTRA(NSCell, self)->_objectValue];
+
     value = [value copyWithZone: NULL];
 
     [[self controlView] willChangeValueForKey: @"objectValue"];
@@ -1128,6 +1184,8 @@ static BOOL bindingValueIsTrue(id value) {
     } else {
         [[self controlView] setNeedsDisplay: YES];
     }
+    if (tell)
+        _NSAccessibilityCellValueChanged(self);
 }
 
 - (void) setStringValue: (NSString *) value {
@@ -1381,6 +1439,9 @@ static BOOL bindingValueIsTrue(id value) {
     if ([self respondsToSelector: @selector(backgroundColor)])
         [editor setBackgroundColor: [self performSelector: @selector
                                             (backgroundColor)]];
+    // The field editor is shared: it starts without the placeholder of the field it edited before.
+    if ([editor isKindOfClass: [NSTextView class]])
+        [(NSTextView *) editor _setPlaceholderForEmptyText: nil];
 
     return editor;
 }

@@ -81,8 +81,8 @@
                 return nil;
             }
 
-            if (hival > 255) {
-                NSLog(@"hival > 255, %ld", (long)hival);
+            if (hival < 0 || hival > 255) {
+                NSLog(@"hival outside 0...255, %ld", (long)hival);
                 return nil;
             }
             baseNumberOfComponents =

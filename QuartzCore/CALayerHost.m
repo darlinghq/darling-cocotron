@@ -56,6 +56,7 @@
     CARemoteFrameGeometry _geometry;
 }
 - (instancetype) initWithHost: (CALayerHost *) host contextId: (CAContextID) contextId;
+- (instancetype) initWithHost: (CALayerHost *) host owningPort: (mach_port_t) port;
 - (void) cancel;
 // NO once the context has gone away.
 - (BOOL) isConnected;
@@ -73,18 +74,24 @@
 static void handleHostMessages(void *context);
 
 - (instancetype) initWithHost: (CALayerHost *) host contextId: (CAContextID) contextId {
-    self = [super init];
-    if (self == nil)
-        return nil;
-    _host = host;
-
     char name[128];
+    mach_port_t port = MACH_PORT_NULL;
     CARemoteContextServiceName(contextId, name);
-    if (bootstrap_look_up(bootstrap_port, name, &_contextPort) != BOOTSTRAP_SUCCESS) {
-        _contextPort = MACH_PORT_NULL;
+    if (bootstrap_look_up(bootstrap_port, name, &port) != BOOTSTRAP_SUCCESS) {
         [self release];
         return nil;
     }
+    return [self initWithHost: host owningPort: port];
+}
+
+- (instancetype) initWithHost: (CALayerHost *) host owningPort: (mach_port_t) port {
+    self = [super init];
+    if (self == nil) {
+        mach_port_deallocate(mach_task_self(), port);
+        return nil;
+    }
+    _host = host;
+    _contextPort = port;
 
     if (mach_port_allocate(mach_task_self(), MACH_PORT_RIGHT_RECEIVE, &_port) != KERN_SUCCESS) {
         _port = MACH_PORT_NULL;
@@ -329,6 +336,17 @@ static void handleHostMessages(void *context) {
 #endif /* __ppc__ */
     [self _frameDidChange];
 }
+
+#ifndef __ppc__ // see CALayerHostConnection
+- (void) _setRemoteLayerPort: (mach_port_t) port contextId: (CAContextID) contextId {
+    NS_EXTRA(CALayerHost, self)->_contextId = contextId;
+    [NS_EXTRA(CALayerHost, self)->_connection cancel];
+    [NS_EXTRA(CALayerHost, self)->_connection release];
+    NS_EXTRA(CALayerHost, self)->_connection = MACH_PORT_VALID(port) ?
+        [[CALayerHostConnection alloc] initWithHost: self owningPort: port] : nil;
+    [self _frameDidChange];
+}
+#endif /* __ppc__ */
 
 // Whether the layer, or one above it, is hidden or fully transparent, so
 // that a new frame changes nothing that is drawn.

@@ -1,3 +1,4 @@
+// CFLAGS: -framework CoreText
 #include <dlfcn.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -8,16 +9,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
-// Nine CoreText functions that Font Book imports. Seven are private and no permitted source documents their
-// arguments or results; two are documented but need a font registry that Cocotron lacks (or were not probed). Each
-// is exported so that the import binds, and a call prints its name and aborts. Each call runs in a child process so
-// that the abort can be observed.
+// A private CoreText function that Font Book imports: no permitted source documents its arguments or
+// results. It is exported so that the import binds, and a call prints its name and aborts. The call runs in a
+// child process so that the abort can be observed.
 static const char *names[] = {
-    "CTFontCopyStringForGlyph", "CTFontDescriptorCopyDownloadableFontAttributesForRequests",
-    "CTFontDescriptorCopyName", "CTFontDescriptorIsVisible", "CTFontGetDefaultAscent",
-    "CTFontManagerCompareFontDescriptors2", "CTFontManagerValidateFonts",
-    // documented functions that need a font registry (or were not probed)
-    "CTFontManagerGetScopeForURL", "CTFontManagerEnableFontDescriptors",
+    "CTFontManagerValidateFonts",
 };
 
 static int check(const char *name) {

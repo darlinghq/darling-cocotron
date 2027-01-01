@@ -75,4 +75,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [encoder appendFormat: @"%d %d R ", _number, _generation];
 }
 
+- (O2PDFInteger) objectNumber {
+    return _number;
+}
+
 @end

@@ -22,8 +22,8 @@ cc -Wall -I"$work" -o "$work/server" "$here/wayland-suspended-server.c" "$work/x
 mkdir -m 700 "$work/run"
 : > "$out"
 status=0
-for mode in maximized sequence fullscreen borderless plain resizable; do
-    servermode=$mode; [ "$mode" != resizable ] || servermode=plain; [ "$mode" != borderless ] || servermode=fullscreen
+for mode in maximized maximized-setframe sequence fullscreen borderless plain resizable; do
+    servermode=$mode; [ "$mode" != resizable ] || servermode=plain; [ "$mode" != borderless ] || servermode=fullscreen; [ "$mode" != maximized-setframe ] || servermode=maximized-stay
     XDG_RUNTIME_DIR="$work/run" "$work/server" test-wayland-1 1000 600 "$servermode" > "$work/server.out" 2>&1 &
     server=$!
     for _ in $(seq 50); do grep -q '^LISTENING' "$work/server.out" && break; sleep 0.1; done

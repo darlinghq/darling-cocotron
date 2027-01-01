@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -29,10 +30,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <objc/runtime.h>
 #import <AppKit/NSAccessibility.h>
 #import "../NSAccessibilityStorage.h"
+#include "darling-ustring.h"
 
 // Not declared in a public header.
 APPKIT_EXPORT NSString *const NSAppleMenuName;
 NSString *const NSAppleMenuName = @"NSAppleMenu";
+
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSMenuItemImportFromDeviceIdentifier = @"NSMenuItemImportFromDeviceIdentifier";
 
 @interface NSMenuItemCell : NSButtonCell
 @end
@@ -41,6 +46,7 @@ static char kMenuItemSubtitleKey;
 static char kMenuItemAutoLocKey;
 static char kMenuItemAutoMirrorKey;
 static char kMenuItemMatchImageKey;
+static char kMenuItemAlternateNonmatchingKey;
 
 @implementation NSMenuItem
 
@@ -93,6 +99,16 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
         [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_representedObject forKey: @"NSRepObject"];
     if (!NS_EXTRA(NSMenuItem, self)->_enabled)
         [coder encodeBool: YES forKey: @"NSIsDisabled"];
+    if (NS_EXTRA(NSMenuItem, self)->_state != NSControlStateValueOff)
+        [coder encodeInt: (int) NS_EXTRA(NSMenuItem, self)->_state forKey: @"NSState"];
+    if (NS_EXTRA(NSMenuItem, self)->_indentationLevel != 0)
+        [coder encodeInt: (int) NS_EXTRA(NSMenuItem, self)->_indentationLevel forKey: @"NSIndent"];
+    if (NS_EXTRA(NSMenuItem, self)->_hidden)
+        [coder encodeBool: YES forKey: @"NSIsHidden"];
+    if (NS_EXTRA(NSMenuItem, self)->_image != nil)
+        [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_image forKey: @"NSImage"];
+    if ([self isSeparatorItem])
+        [coder encodeBool: YES forKey: @"NSIsSeparator"];
 }
 
 // Sets the defaults of a new item. -initWithCoder: calls this instead of the overridable
@@ -105,7 +121,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, self)->_keyEquivalent = [keyEquivalent copy];
     NS_EXTRA(NSMenuItem, self)->_keyEquivalentModifierMask = NSCommandKeyMask;
     NS_EXTRA(NSMenuItem, self)->_mnemonic = @"";
-    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = 0;
+    NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = NSNotFound;
     NS_EXTRA(NSMenuItem, self)->_submenu = nil;
     NS_EXTRA(NSMenuItem, self)->_tag = -1;
     NS_EXTRA(NSMenuItem, self)->_indentationLevel = 0;
@@ -265,6 +281,10 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     if (matchImage != nil)
         objc_setAssociatedObject(copy, &kMenuItemMatchImageKey, matchImage,
                                  OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSNumber *alternateNonmatching = objc_getAssociatedObject(self, &kMenuItemAlternateNonmatchingKey);
+    if (alternateNonmatching != nil)
+        objc_setAssociatedObject(copy, &kMenuItemAlternateNonmatchingKey, alternateNonmatching,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // QUIRK: a copy keeps the accessibility label that was set on the original and none of the
     // other accessibility values. Not documented. Evidence: black-box observation on macOS 26.7.3
     // (tier 2): after setting every accessibility property of an item, its copy had the label only.
@@ -336,7 +356,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     return NS_EXTRA(NSMenuItem, self)->_mnemonic;
 }
 
-- (unsigned) mnemonicLocation {
+- (NSUInteger) mnemonicLocation {
     return NS_EXTRA(NSMenuItem, self)->_mnemonicLocation;
 }
 
@@ -429,7 +449,10 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     title = [title copy];
     [NS_EXTRA(NSMenuItem, self)->_atitle autorelease];
     NS_EXTRA(NSMenuItem, self)->_atitle = title;
-    [self setTitle: [title string]];
+    if (title != nil)
+        [self setTitle: [title string] ?: @""];
+    else
+        [_menu itemChanged: self];
 }
 
 - (void) setTitleWithMnemonic: (NSString *) mnemonic {
@@ -438,7 +461,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, self)->_mnemonic = mnemonic;
 }
 
-- (void) setMnemonicLocation: (unsigned) location {
+- (void) setMnemonicLocation: (NSUInteger) location {
     NS_EXTRA(NSMenuItem, self)->_mnemonicLocation = location;
 }
 
@@ -553,17 +576,17 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
 
     if (glyphs == nil) {
         glyphs = [[NSDictionary alloc] initWithObjectsAndKeys:
-                @"\u21E5", @"\t", @"\u21A9", @"\r", @"\u21A9", @"\n",
-                @"\u21A9", @"\x03", @"\u238B", @"\x1b", @"\u232B", @"\x08",
-                @"\u232B", @"\x7f", @"\u2326", @"\uF728", @"\u2191", @"\uF700",
-                @"\u2193", @"\uF701", @"\u2190", @"\uF702", @"\u2192", @"\uF703",
-                @"\u2196", @"\uF729", @"\u2198", @"\uF72B", @"\u21DE", @"\uF72C",
-                @"\u21DF", @"\uF72D", @"Space", @" ", nil];
+                DARLING_USTR("\u21E5"), @"\t", DARLING_USTR("\u21A9"), @"\r", DARLING_USTR("\u21A9"), @"\n",
+                DARLING_USTR("\u21A9"), @"\x03", DARLING_USTR("\u238B"), @"\x1b", DARLING_USTR("\u232B"), @"\x08",
+                DARLING_USTR("\u232B"), @"\x7f", DARLING_USTR("\u2326"), DARLING_USTR("\uF728"), DARLING_USTR("\u2191"), DARLING_USTR("\uF700"),
+                DARLING_USTR("\u2193"), DARLING_USTR("\uF701"), DARLING_USTR("\u2190"), DARLING_USTR("\uF702"), DARLING_USTR("\u2192"), DARLING_USTR("\uF703"),
+                DARLING_USTR("\u2196"), DARLING_USTR("\uF729"), DARLING_USTR("\u2198"), DARLING_USTR("\uF72B"), DARLING_USTR("\u21DE"), DARLING_USTR("\uF72C"),
+                DARLING_USTR("\u21DF"), DARLING_USTR("\uF72D"), @"Space", @" ", nil];
         names = [[NSDictionary alloc] initWithObjectsAndKeys:
                 @"Tab", @"\t", @"Return", @"\r", @"Return", @"\n",
                 @"Enter", @"\x03", @"Esc", @"\x1b", @"Backspace", @"\x08",
-                @"Backspace", @"\x7f", @"Delete", @"\uF728", @"Home", @"\uF729",
-                @"End", @"\uF72B", @"PgUp", @"\uF72C", @"PgDn", @"\uF72D",
+                @"Backspace", @"\x7f", @"Delete", DARLING_USTR("\uF728"), @"Home", DARLING_USTR("\uF729"),
+                @"End", DARLING_USTR("\uF72B"), @"PgUp", DARLING_USTR("\uF72C"), @"PgDn", DARLING_USTR("\uF72D"),
                 @"Space", @" ", nil];
     }
 
@@ -623,20 +646,20 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
     }
 
     if (control)
-        [result appendString: @"\u2303"];
+        [result appendString: DARLING_USTR("\u2303")];
     if (alt)
-        [result appendString: @"\u2325"];
+        [result appendString: DARLING_USTR("\u2325")];
     if (shift)
-        [result appendString: @"\u21E7"];
+        [result appendString: DARLING_USTR("\u21E7")];
     if (command)
-        [result appendString: @"\u2318"];
+        [result appendString: DARLING_USTR("\u2318")];
     [result appendString: keyEquivalentKeyName(key, YES)];
     return result;
 }
 
 - (NSString *) description {
     return [NSString stringWithFormat:
-                             @"<%@[0x%x]: title: %@ action: %@ hasSubmenu: %@>",
+                             @"<%@[%p]: title: %@ action: %@ hasSubmenu: %@>",
                              [self class], self, [self title],
                              NSStringFromSelector(NS_EXTRA(NSMenuItem, self)->_action),
                              ([self hasSubmenu] ? @"YES" : @"NO")];
@@ -745,6 +768,20 @@ static NSString *keyEquivalentKeyName(NSString *key, BOOL symbols) {
 
 - (void) _setMatchImageToControlSize: (BOOL) flag {
     objc_setAssociatedObject(self, &kMenuItemMatchImageKey,
+                             [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// Private (not in the public documentation or headers). SwiftUI's NSMenuItem subclass sends the setter while sizing a Picker
+// pop-up. GUESS (not confirmed on a Mac): the flag marks an alternate item whose key equivalent modifiers differ from those of
+// the item it alternates with. Menus here do not swap alternates by modifiers, so the flag is only stored.
+- (BOOL) _isAlternateDespiteNonmatchingModifiers {
+    NSNumber *v = objc_getAssociatedObject(self, &kMenuItemAlternateNonmatchingKey);
+    return v != nil ? [v boolValue] : NO;
+}
+
+- (void) _setIsAlternateDespiteNonmatchingModifiers: (BOOL) flag {
+    objc_setAssociatedObject(self, &kMenuItemAlternateNonmatchingKey,
                              [NSNumber numberWithBool: flag],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }

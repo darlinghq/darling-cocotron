@@ -9,7 +9,7 @@ set(Cocoa_sources
 set_source_files_properties(${Cocoa_sources} LANGUAGE C)
 
 set(DYLIB_COMPAT_VERSION "1.0.0")
-set(DYLIB_CURRENT_VERSION "22.0.0")
+set(DYLIB_CURRENT_VERSION "24.0.0")
 
 set(FRAMEWORK_VERSION "A")
 

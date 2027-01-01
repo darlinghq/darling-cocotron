@@ -23,8 +23,13 @@
 @interface NSView (NSViewLayoutInternal)
 // Sent to a view's superview by -invalidateIntrinsicContentSize. A container
 // that arranges its subviews from their intrinsic sizes without constraints
-// overrides it to arrange them again; the default does nothing.
+// overrides it to arrange them again; the default forwards to the superview so
+// an ancestor container (such as a toolbar item view) hears about descendant changes.
 - (void) _subviewIntrinsicContentSizeDidChange: (NSView *) subview;
+// QUIRK: sent by -invalidateIntrinsicContentSize to the direct superview only, whatever its class. The default does
+// nothing; SwiftUI's host of an NSView overrides it to measure the view again. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-view-invalidate-tells-superview.m
+- (void) _intrinsicContentSizeInvalidatedForChildView: (NSView *) view;
 // Sent to a view's superview when the view's content hugging priority changes, for a container
 // that arranges its subviews itself; the default does nothing.
 - (void) _subviewContentHuggingPriorityDidChange: (NSView *) subview;
@@ -39,4 +44,13 @@
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation;
 // Sent to a view's superview after a layout pass gave the view a new frame; marks the superview as needing layout.
 - (void) _solverMovedSubview;
+// Layout guides and constraints a view keeps to itself, solved with its public ones but not listed by -layoutGuides
+// or -constraints. Empty by default. Each guide's owningView is the view; each constraint is attached with
+// -_attachToOwner: (active, owned by the view) and detached by the view with -_detachFromOwner:, never with
+// -removeConstraint:, which ignores constraints -constraints does not list. The view detaches those naming a subview
+// when the subview is removed: -removeFromSuperview deactivates only the constraints -constraints lists.
+- (NSArray *) _layoutEngineGuides;
+- (NSArray *) _layoutEngineConstraints;
+// Whether the guide is the one -safeAreaLayoutGuide made.
+- (BOOL) _isSafeAreaGuide: (NSLayoutGuide *) guide;
 @end

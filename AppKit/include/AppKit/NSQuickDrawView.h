@@ -35,8 +35,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // The view's QuickDraw port (a CGrafPtr), created on first use with the size of
-// the view's bounds. NULL when the view has no area. The port keeps its size
-// when the view is resized.
+// the view's bounds. NULL when the view has no area. The pointer stays
+// the same for the view's life; qdPort fits the port to the view's size and place.
 - (void *) qdPort;
 
 @end

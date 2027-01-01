@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
@@ -56,6 +57,14 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 + (instancetype) tabViewItemWithViewController: (NSViewController *) viewController {
     NSTabViewItem *item = [[[self alloc] initWithIdentifier: nil] autorelease];
     [item setViewController: viewController];
+    // QUIRK: the item's label starts as the view controller's title. Not documented. Evidence: black-box observation
+    // on macOS 26.7.3 (tier 2). Test: tests/appkit-tabviewcontroller.m
+    if ([viewController title] != nil)
+        [item setLabel: [viewController title]];
+    // macOS 26.1 (tabsvc-13-children-out.txt:50): a plain NSViewController without a title gives 'NSViewController'.
+    // A subclass was not probed and keeps the empty label.
+    else if ([viewController class] == [NSViewController class])
+        [item setLabel: @"NSViewController"];
     return item;
 }
 
@@ -77,6 +86,11 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     [_view removeFromSuperview];
     [self setView: nil];
     [previous release];
+    // QUIRK: taking the view controller away raises. The item is left without a controller. Not documented.
+    // Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2). An item that has no controller takes nil
+    // silently. Test: tests/appkit-tabview-item-controllers.m.
+    if (viewController == nil)
+        [NSException raise: NSInvalidArgumentException format: @"-[NSTabViewItem setViewController:]: nil view controller"];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -124,6 +138,11 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     [_view release];
     [_initialFirstResponder release];
     [_color release];
+    if (NS_EXTRA_ALLOCATED(NSTabViewItem, self)) {
+        [NS_EXTRA(NSTabViewItem, self)->_image release];
+        [NS_EXTRA(NSTabViewItem, self)->_toolTip release];
+    }
+    NS_EXTRA_FREE(NSTabViewItem, self);
     [super dealloc];
 }
 
@@ -135,6 +154,7 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     identifier = [identifier retain];
     [_identifier release];
     _identifier = identifier;
+    [_tabView _item: self didChange: @"identifier"];
 }
 
 - (NSString *) label {
@@ -159,6 +179,11 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
         if (!controllerChanged)
             break;
     }
+    // QUIRK: an item with no view and no view controller has a plain empty view, made the first time it is asked for
+    // and the same afterwards. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test:
+    // tests/appkit-tabviewitem-default-view.m
+    if (_view == nil && _viewController == nil)
+        _view = [[NSView alloc] initWithFrame: NSZeroRect];
     return _view;
 }
 
@@ -182,6 +207,29 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
     label = [label copy];
     [_label release];
     _label = label;
+    [_tabView _item: self didChange: @"label"];
+}
+
+- (NSImage *) image {
+    return NS_EXTRA(NSTabViewItem, self)->_image;
+}
+
+- (void) setImage: (NSImage *) image {
+    [image retain];
+    [NS_EXTRA(NSTabViewItem, self)->_image release];
+    NS_EXTRA(NSTabViewItem, self)->_image = image;
+    [_tabView _item: self didChange: @"image"];
+}
+
+- (NSString *) toolTip {
+    return NS_EXTRA(NSTabViewItem, self)->_toolTip;
+}
+
+- (void) setToolTip: (NSString *) toolTip {
+    toolTip = [toolTip copy];
+    [NS_EXTRA(NSTabViewItem, self)->_toolTip release];
+    NS_EXTRA(NSTabViewItem, self)->_toolTip = toolTip;
+    [_tabView _item: self didChange: @"toolTip"];
 }
 
 - (void) setView: (NSView *) view {
@@ -219,21 +267,8 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 
 // This is private Apple API, BGHUDAppKit uses it, override for custom color
 - _labelColor {
-    // QUIRK: the selected tab of an active window is drawn on a blue segment, so its label is white.
-    // Evidence: black-box renders on macOS 10.14.4 (tier 2). Test: appkit-tabview-aqua.m
-    BOOL selected = [_tabView selectedTabViewItem] == self;
-    BOOL active = [[_tabView window] isKeyWindow];
-
-    if (selected && active)
-        return [NSColor whiteColor];
-    // QUIRK: under DarkAqua the labels are light on the translucent strip, and the label of the selected tab of an
-    // inactive window is dark on its light segment. Not documented. Evidence: black-box renders of NSTabView on
-    // macOS 10.14.4 (tier 2). Test: appkit-dark-segmented-tabs.m
-    if ([[[NSAppearance currentDrawingAppearance]
-            bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]]
-            isEqualToString: NSAppearanceNameDarkAqua])
-        return selected ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor colorWithCalibratedWhite: 1 alpha: 0.85];
-    return [NSColor blackColor];
+    return [[NSGraphicsStyle styleForView: _tabView] tabLabelColorWhenSelected: [_tabView selectedTabViewItem] == self
+                                                                        active: [[_tabView window] isKeyWindow]];
 }
 
 - (NSDictionary *) labelAttributes {

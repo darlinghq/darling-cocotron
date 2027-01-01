@@ -37,6 +37,15 @@
 #import <Onyx2D/O2Shading.h>
 #import <Onyx2D/O2Surface.h>
 #import <Onyx2D/VGPath.h>
+#include <limits.h>
+#include <math.h>
+#include <string.h>
+#include "O2SourceOverSSE2.h"
+#include "O2PixelSamples.h"
+
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+#include <arm_neon.h>
+#endif
 
 #define MAX_SAMPLES COVERAGE_MULTIPLIER
 
@@ -64,18 +73,15 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 }
 
 - (void) reallocateForSurface {
-    size_t width = O2ImageGetWidth(_surface);
-
-    if (self->_winding != NULL)
-        free(self->_winding);
-    // +1 is so we can modify the the next winding value without a bounds check
-    self->_winding = calloc((width * MAX_SAMPLES) + 1, sizeof(int));
-    if (self->_increase != NULL)
-        free(self->_increase);
-    self->_increase = malloc(width * sizeof(int));
-    int i;
-    for (i = 0; i < width; i++)
-        self->_increase[i] = INT_MAX;
+    free(self->_winding);
+    self->_winding = NULL;
+    self->_windingCount = 0;
+    free(self->_windingCarry);
+    self->_windingCarry = NULL;
+    self->_windingCarryCount = 0;
+    free(self->_increase);
+    self->_increase = NULL;
+    self->_increaseCount = 0;
 }
 
 - initWithSurface: (O2Surface *) surface flipped: (BOOL) flipped {
@@ -113,7 +119,6 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 
     O2RasterizerSetViewport(self, 0, 0, O2ImageGetWidth(_surface),
                             O2ImageGetHeight(_surface));
-    [self reallocateForSurface];
     return self;
 }
 
@@ -203,6 +208,18 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     return result;
 }
 
+// With a shadow in the graphics state, what an operation paints is painted as a group and composited with the shadow
+// (as for a transparency layer, which turns the shadow off inside itself). YES when a group was begun: the caller then
+// paints, ends the group with endTransparencyLayer and returns. NO when there is no shadow and nothing was begun.
+// (No blocks here: the PowerPC slice is built with a compiler that has none.)
+- (BOOL) beginShadowGroup {
+    if (O2ContextCurrentGState(self)->_shadowKernel == NULL)
+        return NO;
+
+    [self beginTransparencyLayerWithInfo: nil];
+    return YES;
+}
+
 - (void) beginTransparencyLayerWithInfo: (NSDictionary *) unused {
     O2LayerRef layer = O2LayerCreateWithContext(self, [self size], unused);
 
@@ -220,6 +237,8 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
     [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero
                                              blur: 0.
                                             color: nil];
+    // The ring of a focus ring style goes around the group as a whole.
+    O2GStateSetFocusRing(O2ContextCurrentGState(self), nil, 0, 0);
     O2GStateSetAlpha(O2ContextCurrentGState(self), 1.);
 }
 
@@ -231,37 +250,71 @@ static void O2RasterizerFreeEdgesFrom(O2Context_builtin *self, int start) {
 
     O2Size size = [self size];
 
-    // The layer holds device pixels: composite it without the current user CTM.
+    // The layer holds device pixels, which go back where they are: neither the user CTM nor what the device transform has
+    // besides the flip (the scale of the display, the place of the content in a surface with a window frame) applies.
+    // That is in the base transform, whose units the offset of a shadow has.
+    O2AffineTransform devicePixels = O2AffineTransformMake(1, 0, 0, -1, 0, size.height);
     O2GState *gState = O2ContextCurrentGState(self);
     O2AffineTransform base = O2AffineTransformConcat(
             O2AffineTransformInvert(gState->_userSpaceTransform),
             gState->_deviceSpaceTransform);
     O2ContextSaveGState(self);
-    O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
-                            O2AffineTransformIdentity);
-    O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), base);
+    @try {
+        // A group is laid over what is there: copying it would clear everything the group left transparent.
+        if (O2ContextCurrentGState(self)->_blendMode == kO2BlendModeCopy)
+            O2GStateSetBlendMode(O2ContextCurrentGState(self), kO2BlendModeNormal);
+        O2GStateSetUserSpaceCTM(O2ContextCurrentGState(self),
+                                O2AffineTransformIdentity);
+        O2GStateSetDeviceSpaceCTM(O2ContextCurrentGState(self), devicePixels);
 
-    if (O2ContextCurrentGState(self)->_shadowKernel) {
-        O2Surface *shadow =
-                [self createSurfaceWithWidth: O2ImageGetWidth(_surface)
-                                      height: O2ImageGetHeight(_surface)];
+        if (O2ContextCurrentGState(self)->_shadowKernel) {
+            O2Surface *shadow =
+                    [self createSurfaceWithWidth: O2ImageGetWidth(_surface)
+                                          height: O2ImageGetHeight(_surface)];
 
-        O2SurfaceGaussianBlur(shadow, O2LayerGetSurface(layer),
-                              O2ContextCurrentGState(self)->_shadowKernel,
-                              O2ContextCurrentGState(self)->_shadowColor);
-        O2ContextDrawImage(
-                self,
-                O2RectMake(O2ContextCurrentGState(self)->_shadowOffset.width,
-                           O2ContextCurrentGState(self)->_shadowOffset.height,
-                           size.width, size.height),
-                shadow);
-        [shadow release];
+            O2SurfaceGaussianBlur(shadow, O2LayerGetSurface(layer),
+                                  O2ContextCurrentGState(self)->_shadowKernel,
+                                  O2ContextCurrentGState(self)->_shadowColor);
+            O2Size shadowOffset = O2ContextCurrentGState(self)->_shadowOffset;
+            // the shadow itself and the group are painted without a shadow of their own
+            [O2ContextCurrentGState(self) setShadowOffset: O2SizeZero blur: 0. color: nil];
+            O2Float shadowX = shadowOffset.width * base.a + shadowOffset.height * base.c;
+            O2Float shadowY = -(shadowOffset.width * base.b + shadowOffset.height * base.d);
+            O2ContextDrawImage(self, O2RectMake(shadowX, shadowY, size.width, size.height), shadow);
+            [shadow release];
+        }
+
+        O2Rect bounds = O2RectMake(0, 0, size.width, size.height);
+        O2GState *current = O2ContextCurrentGState(self);
+
+        if (current->_focusRingColor == nil) {
+            O2ContextDrawLayerInRect(self, bounds, layer);
+        } else {
+            // the ring around the group: below it, above it or in place of it
+            int ordering = current->_focusRingOrdering;
+            // like the group's surface, which has alpha where the context's own may have none
+            O2Surface *group = O2LayerGetSurface(layer);
+            O2Surface *ring = [[[self surfaceClass] alloc] initWithBytes: NULL
+                                                                   width: O2ImageGetWidth(group)
+                                                                  height: O2ImageGetHeight(group)
+                                                        bitsPerComponent: O2ImageGetBitsPerComponent(group)
+                                                             bytesPerRow: 0
+                                                              colorSpace: O2ImageGetColorSpace(group)
+                                                              bitmapInfo: O2ImageGetBitmapInfo(group)];
+
+            O2SurfaceFocusRing(ring, group, current->_focusRingRadius, current->_focusRingColor);
+            O2GStateSetFocusRing(current, nil, 0, 0);
+            if (ordering == 2)
+                O2ContextDrawLayerInRect(self, bounds, layer);
+            O2ContextDrawImage(self, bounds, ring);
+            if (ordering == 1)
+                O2ContextDrawLayerInRect(self, bounds, layer);
+            [ring release];
+        }
+    } @finally {
+        O2ContextRestoreGState(self);
+        O2LayerRelease(layer);
     }
-
-    O2ContextDrawLayerInRect(self, O2RectMake(0, 0, size.width, size.height),
-                             layer);
-    O2ContextRestoreGState(self);
-    O2LayerRelease(layer);
 }
 
 void O2ContextDeviceClipReset_builtin(O2Context_builtin *self) {
@@ -541,6 +594,61 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
             break;
         }
     }
+
+    O2ClipPhase *softMask = [O2GStateClipState(gState) softMask];
+    if (softMask != nil)
+        O2ContextDeviceClipToMask_builtin(self, softMask);
+}
+
+ONYX2D_STATIC O2ColorRef matchColorToSurface(O2Context_builtin *self, O2ColorRef color,
+                                           O2ColorRef *owned)
+{
+    *owned = NULL;
+    O2ColorSpaceRef surfaceSpace = O2ImageGetColorSpace(self->_surface);
+    O2ColorSpaceRef colorSpace = O2ColorGetColorSpace(color);
+    O2ColorProfile surfaceProfile, colorProfile;
+
+    // A device CMYK colour has no profile to match through; it is converted to the surface's RGB or gray.
+    if (O2ColorSpaceGetModel(colorSpace) == kO2ColorSpaceModelCMYK &&
+        O2ColorSpaceGetModel(surfaceSpace) != kO2ColorSpaceModelCMYK) {
+        *owned = O2ColorCreateCopyByMatchingToColorSpace(surfaceSpace, color);
+        if (*owned != NULL)
+            return *owned;
+    }
+
+    CFStringRef surfaceName = O2ColorSpaceGetName(surfaceSpace);
+    CFStringRef colorName = O2ColorSpaceGetName(colorSpace);
+    if (surfaceName != NULL && colorName != NULL &&
+        !CFEqual(surfaceName, colorName) &&
+        O2ColorSpaceGetColorProfile(surfaceSpace, &surfaceProfile) &&
+        O2ColorSpaceGetColorProfile(colorSpace, &colorProfile)) {
+        *owned = O2ColorCreateCopyByMatchingToColorSpace(surfaceSpace, color);
+        if (*owned != NULL)
+            return *owned;
+    }
+    return color;
+}
+
+ONYX2D_STATIC void resolveRGBA(O2Context_builtin *self, O2ColorRef color,
+                               O2Float *r, O2Float *g, O2Float *b, O2Float *a)
+{
+    O2GState *gState = O2ContextCurrentGState(self);
+    O2Float globalAlpha = gState->_alpha;
+    size_t count = O2ColorGetNumberOfComponents(color);
+    const O2Float *components = O2ColorGetComponents(color);
+
+    if (count == 2) {
+        *r = *g = *b = components[0];
+        *a = components[1] * globalAlpha;
+    } else if (count == 4) {
+        *r = components[0];
+        *g = components[1];
+        *b = components[2];
+        *a = components[3] * globalAlpha;
+    } else {
+        *r = *g = *b = 0;
+        *a = globalAlpha;
+    }
 }
 
 ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
@@ -548,25 +656,10 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
 {
     O2Paint *result = nil;
     O2PatternRef pattern = O2ColorGetPattern(color);
-
-    // A color of a profiled space is converted to the space of the surface.
     O2ColorRef converted = NULL;
-    if (pattern == NULL) {
-        O2ColorSpaceRef surfaceSpace = O2ImageGetColorSpace(self->_surface);
-        O2ColorSpaceRef colorSpace = O2ColorGetColorSpace(color);
-        O2ColorProfile surfaceProfile, colorProfile;
-        CFStringRef surfaceName = O2ColorSpaceGetName(surfaceSpace);
-        CFStringRef colorName = O2ColorSpaceGetName(colorSpace);
-        if (surfaceName != NULL && colorName != NULL &&
-            !CFEqual(surfaceName, colorName) &&
-            O2ColorSpaceGetColorProfile(surfaceSpace, &surfaceProfile) &&
-            O2ColorSpaceGetColorProfile(colorSpace, &colorProfile)) {
-            converted = O2ColorCreateCopyByMatchingToColorSpace(surfaceSpace,
-                                                                color);
-            if (converted != NULL)
-                color = converted;
-        }
-    }
+
+    if (pattern == NULL)
+        color = matchColorToSurface(self, color, &converted);
 
     if (pattern != NULL) {
         O2GState *gState = O2ContextCurrentGState(self);
@@ -588,33 +681,196 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
         O2ContextRelease(context);
         [surface release];
     } else {
-        O2GState *gState = O2ContextCurrentGState(self);
-        O2Float globalAlpha = gState->_alpha;
-        size_t count = O2ColorGetNumberOfComponents(color);
-        const O2Float *components = O2ColorGetComponents(color);
-
-        if (count == 2)
-            result = [[O2Paint_color alloc] initWithGray: components[0]
-                                                   alpha: components[1] * globalAlpha
-                                 surfaceToPaintTransform: surfaceToPaintMatrix];
-        else if (count == 4)
-            result = [[O2Paint_color alloc] initWithRed: components[0]
-                                                  green: components[1]
-                                                   blue: components[2]
-                                                  alpha: components[3] * globalAlpha
-                                surfaceToPaintTransform: surfaceToPaintMatrix];
-        else
-            result = [[O2Paint_color alloc] initWithGray: 0
-                                                   alpha: globalAlpha
-                                 surfaceToPaintTransform: surfaceToPaintMatrix];
+        O2Float r, g, b, a;
+        resolveRGBA(self, color, &r, &g, &b, &a);
+        result = [[O2Paint_color alloc] initWithRed: r
+                                              green: g
+                                               blue: b
+                                              alpha: a
+                            surfaceToPaintTransform: surfaceToPaintMatrix];
     }
 
     O2ColorRelease(converted);
     return result;
 }
 
+ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
+                                                O2GState *gState,
+                                                O2PathDrawingMode drawingMode)
+{
+#ifndef __LITTLE_ENDIAN__
+    (void)self;
+    (void)gState;
+    (void)drawingMode;
+    return NO;
+#else
+    enum { MaxFastRectangles = 16 };
+    const double epsilon = 1.0e-6;
+
+    if (drawingMode != kO2PathFill && drawingMode != kO2PathEOFill)
+        return NO;
+    if (self->_clipMask != nil)
+        return NO;
+
+    O2BlendMode mode = gState->_blendMode;
+    if (mode != kO2BlendModeNormal && mode != kO2BlendModeCopy &&
+        mode != kO2BlendModeClear)
+        return NO;
+    if (mode != kO2BlendModeClear &&
+        (gState->_fillColor == NULL || O2ColorGetPattern(gState->_fillColor) != NULL))
+        return NO;
+
+    O2Surface *surface = ([self->_layerStack count] > 0)
+            ? O2LayerGetSurface([self->_layerStack lastObject])
+            : self->_surface;
+    if (surface == nil)
+        return NO;
+
+    O2BitmapInfo surfaceInfo = O2ImageGetBitmapInfo(surface);
+    O2BitmapInfo surfaceAlpha = surfaceInfo & kO2BitmapAlphaInfoMask;
+    if (O2ImageGetBitsPerComponent(surface) != 8 ||
+        O2ImageGetBitsPerPixel(surface) != 32 ||
+        O2ColorSpaceGetModel(O2ImageGetColorSpace(surface)) != kO2ColorSpaceModelRGB ||
+        (surfaceInfo & kO2BitmapByteOrderMask) != kO2BitmapByteOrder32Little ||
+        (surfaceAlpha != kO2ImageAlphaPremultipliedFirst &&
+         surfaceAlpha != kO2ImageAlphaNoneSkipFirst))
+        return NO;
+
+    uint8_t *pixels = O2SurfaceGetPixelBytes(surface);
+    if (pixels == NULL)
+        return NO;
+
+    O2AffineTransform ut = gState->_userSpaceTransform;
+    double det = (double)ut.a * (double)ut.d - (double)ut.b * (double)ut.c;
+    if (!isfinite(det) || fabs(det) <= 1.0e-12)
+        return NO;
+
+    O2AffineTransform baseToDevice = O2AffineTransformConcat(
+            O2AffineTransformInvert(ut), gState->_deviceSpaceTransform);
+    if (!isfinite(baseToDevice.a) || !isfinite(baseToDevice.b) ||
+        !isfinite(baseToDevice.c) || !isfinite(baseToDevice.d) ||
+        !isfinite(baseToDevice.tx) || !isfinite(baseToDevice.ty))
+        return NO;
+    if (baseToDevice.b != 0.0f || baseToDevice.c != 0.0f ||
+        baseToDevice.a == 0.0f || baseToDevice.d == 0.0f)
+        return NO;
+
+    O2Rect rects[MaxFastRectangles];
+    BOOL sameDirection = NO;
+    NSUInteger count = O2PathGetRectangles(self->_path, rects, MaxFastRectangles,
+                                           &sameDirection);
+    if (count == 0)
+        return NO;
+
+    long rx0[MaxFastRectangles], rx1[MaxFastRectangles];
+    long ry0[MaxFastRectangles], ry1[MaxFastRectangles];
+    for (NSUInteger i = 0; i < count; i++) {
+        double ax = (double)rects[i].origin.x * baseToDevice.a + baseToDevice.tx;
+        double bx = ((double)rects[i].origin.x + rects[i].size.width) *
+                    baseToDevice.a + baseToDevice.tx;
+        double ay = (double)rects[i].origin.y * baseToDevice.d + baseToDevice.ty;
+        double by = ((double)rects[i].origin.y + rects[i].size.height) *
+                    baseToDevice.d + baseToDevice.ty;
+
+        double left = ax < bx ? ax : bx;
+        double right = ax > bx ? ax : bx;
+        double top = ay < by ? ay : by;
+        double bottom = ay > by ? ay : by;
+        if (!isfinite(left) || !isfinite(right) || !isfinite(top) ||
+            !isfinite(bottom))
+            return NO;
+
+        double rl = round(left), rr = round(right);
+        double rt = round(top), rb = round(bottom);
+        if (fabs(left - rl) > epsilon || fabs(right - rr) > epsilon ||
+            fabs(top - rt) > epsilon || fabs(bottom - rb) > epsilon)
+            return NO;
+
+        if (rl < -1e9 || rr > 1e9 || rt < -1e9 || rb > 1e9)
+            return NO;
+
+        rx0[i] = (long)rl;
+        rx1[i] = (long)rr;
+        ry0[i] = (long)rt;
+        ry1[i] = (long)rb;
+    }
+
+    O2argb8u solid = {0, 0, 0, 0};
+    O2BlendMode effectiveMode = mode;
+    if (mode == kO2BlendModeClear) {
+        effectiveMode = kO2BlendModeCopy;
+    } else {
+        O2ColorRef converted = NULL;
+        O2ColorRef matched = matchColorToSurface(self, gState->_fillColor, &converted);
+        O2Float r, g, b, a;
+        resolveRGBA(self, matched, &r, &g, &b, &a);
+        O2ColorRelease(converted);
+        O2argb32f c32 = O2argb32fPremultiply(O2argb32fClamp(O2argb32fInit(r, g, b, a)));
+        solid = O2argb8uFromO2argb32f(c32);
+    }
+
+    if (effectiveMode == kO2BlendModeNormal && solid.a < 255 &&
+        surfaceAlpha == kO2ImageAlphaNoneSkipFirst)
+        return NO;
+
+    BOOL useCopy = (effectiveMode == kO2BlendModeCopy || solid.a == 255);
+    if (count > 1 && (!sameDirection || drawingMode == kO2PathEOFill || !useCopy)) {
+        for (NSUInteger i = 0; i < count; i++) {
+            for (NSUInteger j = i + 1; j < count; j++) {
+                if (rx0[i] < rx1[j] && rx0[j] < rx1[i] &&
+                    ry0[i] < ry1[j] && ry0[j] < ry1[i])
+                    return NO;
+            }
+        }
+    }
+
+    if (effectiveMode == kO2BlendModeNormal && solid.a == 0) {
+        O2PathReset(self->_path);
+        return YES;
+    }
+
+    long surfW = (long)O2ImageGetWidth(surface);
+    long surfH = (long)O2ImageGetHeight(surface);
+    long vx0 = MAX(0L, (long)self->_vpx);
+    long vy0 = MAX(0L, (long)self->_vpy);
+    long vx1 = MIN(surfW, (long)self->_vpx + (long)self->_vpwidth);
+    long vy1 = MIN(surfH, (long)self->_vpy + (long)self->_vpheight);
+    if (vx0 < vx1 && vy0 < vy1) {
+        size_t bytesPerRow = O2SurfaceGetBytesPerRow(surface);
+        for (NSUInteger i = 0; i < count; i++) {
+            long x0 = MAX(vx0, rx0[i]);
+            long x1 = MIN(vx1, rx1[i]);
+            long y0 = MAX(vy0, ry0[i]);
+            long y1 = MIN(vy1, ry1[i]);
+            if (x0 >= x1 || y0 >= y1)
+                continue;
+            int spanLen = (int)(x1 - x0);
+            for (long y = y0; y < y1; y++) {
+                O2argb8u *dst = (O2argb8u *)(pixels + (size_t)y * bytesPerRow) + x0;
+                if (useCopy)
+                    O2argb8u_copy_solid_by_coverage(solid, dst, COVERAGE_MULTIPLIER, spanLen);
+                else
+                    O2argb8u_sover_solid_by_coverage(solid, dst, COVERAGE_MULTIPLIER, spanLen);
+            }
+        }
+    }
+
+    O2PathReset(self->_path);
+    return YES;
+#endif
+}
+
 - (void) drawPath: (O2PathDrawingMode) drawingMode {
+    if ([self beginShadowGroup]) {
+        [self drawPath: drawingMode];
+        [self endTransparencyLayer];
+        return;
+    }
+
     O2GState *gState = O2ContextCurrentGState(self);
+
+    if (tryFillAxisAlignedSolidRects(self, gState, drawingMode))
+        return;
 
     O2RasterizerSetShouldAntialias(self, gState->_shouldAntialias,
                                    gState->_antialiasingQuality);
@@ -788,6 +1044,12 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
 }
 
 - (void) drawShading: (O2Shading *) shading {
+    if ([self beginShadowGroup]) {
+        [self drawShading: shading];
+        [self endTransparencyLayer];
+        return;
+    }
+
     O2GState *gState = O2ContextCurrentGState(self);
     O2ClipState *clipState = O2GStateClipState(gState);
     O2Paint *paint;
@@ -811,6 +1073,7 @@ static BOOL copyBitsPixel(O2Float value, long *pixel) {
                 initWithShading: shading
                 deviceTransform: gState->_deviceSpaceTransform];
 
+    [(O2Paint_ramp *) paint setAlpha: gState->_alpha];
     O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);
     O2PaintRelease(paint);
 
@@ -865,6 +1128,118 @@ createImageToSurfaceTransform(O2ImageRef image, O2Rect rect,
     return result;
 }
 
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+static const uint8_t kO2SwapTbl[16] = {
+    2, 1, 0, 3, 6, 5, 4, 7, 10, 9, 8, 11, 14, 13, 12, 15
+};
+#endif
+
+/* Premultiplied source over: each channel s + d * (1 - a), at most 255. A color above its alpha is legal input. */
+ONYX2D_STATIC_INLINE uint32_t O2PixelOver_PRE(uint32_t pixel, uint32_t under) {
+    uint32_t keep = 255 - (pixel >> 24);
+    uint32_t rb = (pixel & 0x00FF00FFu) + Mul8x2(under, keep);
+    uint32_t ag = ((pixel >> 8) & 0x00FF00FFu) + Mul8x2(under >> 8, keep);
+    if ((rb | ag) & 0x01000100u) {
+        rb = O2SaturatePair(rb);
+        ag = O2SaturatePair(ag);
+    }
+    return rb | (ag << 8);
+}
+
+ONYX2D_STATIC_INLINE void O2BlendPixelSpan_PRE(const uint32_t *from,
+                                                uint32_t *to,
+                                                int count,
+                                                BOOL swap)
+{
+    int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+    static const uint8_t alphaBcast[16] = {
+        3, 3, 3, 3, 7, 7, 7, 7, 11, 11, 11, 11, 15, 15, 15, 15
+    };
+    uint8x16_t vswap = vld1q_u8(kO2SwapTbl);
+    uint8x16_t valphaBcast = vld1q_u8(alphaBcast);
+    uint16x8_t vhalf = vdupq_n_u16(0x80u);
+    uint8x16_t v255 = vdupq_n_u8(255);
+
+    for (; i + 4 <= count; i += 4) {
+        uint8x16_t raw = vld1q_u8((const uint8_t *)(from + i));
+        uint8x16_t s8 = swap ? vqtbl1q_u8(raw, vswap) : raw;
+        uint32x4_t s32 = vreinterpretq_u32_u8(s8);
+        if (vmaxvq_u32(s32) == 0)
+            continue;
+        if (vminvq_u32(s32) >= 0xFF000000u) {
+            vst1q_u8((uint8_t *)(to + i), s8);
+            continue;
+        }
+        uint8x16_t a8 = vqtbl1q_u8(s8, valphaBcast);
+        if (vmaxvq_u8(vcgtq_u8(s8, a8)) != 0) {
+            for (int j = 0; j < 4; j++) {
+                uint32_t pixel = from[i + j];
+                if (swap)
+                    pixel = (pixel & 0xFF00FF00u) | ((pixel & 0xFFu) << 16) |
+                            ((pixel >> 16) & 0xFFu);
+                uint32_t a = pixel >> 24;
+                if (a == 255) {
+                    to[i + j] = pixel;
+                    continue;
+                }
+                if (a == 0)
+                    continue;
+                to[i + j] = O2PixelOver_PRE(pixel, to[i + j]);
+            }
+            continue;
+        }
+        uint8x16_t keep8 = vsubq_u8(v255, a8);
+        uint8x16_t d8 = vld1q_u8((const uint8_t *)(to + i));
+        uint16x8_t lo = vmlal_u8(vhalf, vget_low_u8(d8), vget_low_u8(keep8));
+        uint16x8_t hi = vmlal_u8(vhalf, vget_high_u8(d8), vget_high_u8(keep8));
+        uint8x8_t sl = vshrn_n_u16(vaddq_u16(lo, vshrq_n_u16(lo, 8)), 8);
+        uint8x8_t sh = vshrn_n_u16(vaddq_u16(hi, vshrq_n_u16(hi, 8)), 8);
+        vst1q_u8((uint8_t *)(to + i), vqaddq_u8(s8, vcombine_u8(sl, sh)));
+    }
+#elif defined(__SSE2__)
+    const __m128i pair = _mm_set1_epi32(0x00FF00FF), low = _mm_set1_epi32(0xFF);
+
+    for (; i + 4 <= count; i += 4) {
+        __m128i s = _mm_loadu_si128((const __m128i *) (from + i));
+        if (swap)
+            s = _mm_or_si128(_mm_andnot_si128(pair, s),
+                             _mm_or_si128(_mm_slli_epi32(_mm_and_si128(s, low), 16),
+                                          _mm_and_si128(_mm_srli_epi32(s, 16), low)));
+        O2SourceOver4(s, to + i);
+    }
+#endif
+    for (; i < count; i++) {
+        uint32_t pixel = from[i];
+        if (swap)
+            pixel = (pixel & 0xFF00FF00u) | ((pixel & 0xFFu) << 16) |
+                    ((pixel >> 16) & 0xFFu);
+        uint32_t a = pixel >> 24;
+        if (a == 255) {
+            to[i] = pixel;
+            continue;
+        }
+        if (a == 0)
+            continue;
+        to[i] = O2PixelOver_PRE(pixel, to[i]);
+    }
+}
+
+/* Whether the image's reader gives premultiplied pixels for a layout that is not 32-bit RGB: gray and RGB samples of
+   8 or 16 bits, packed RGB of 8. */
+ONYX2D_STATIC BOOL readsPremultipliedSamples(O2Image *image) {
+    O2ColorSpaceRef space = O2ImageGetColorSpace(image);
+    size_t bits = O2ImageGetBitsPerComponent(image);
+
+    if (space == NULL || (bits != 8 && bits != 16) || (O2ImageGetBitmapInfo(image) & kO2BitmapFloatComponents) || image->_read_argb8u == NULL)
+        return NO;
+    O2ColorSpaceModel model = O2ColorSpaceGetModel(space);
+    size_t channels = O2ImageGetBitsPerPixel(image) / bits;
+    if (model == kO2ColorSpaceModelMonochrome)
+        return channels <= 2;
+    return model == kO2ColorSpaceModelRGB && (channels == 3 || (channels == 4 && bits == 16));
+}
+
 /* An image drawn pixel for pixel (moved by whole pixels, perhaps flipped)
    and clipped to a rectangle, as a GL frame or a window's contents are: its
    rows are copied, not resampled and blended a pixel at a time. Images in
@@ -910,13 +1285,17 @@ ONYX2D_STATIC BOOL drawImagePixelForPixel(O2Context_builtin *self,
     O2BitmapInfo info = O2ImageGetBitmapInfo(image);
     O2BitmapInfo alpha = info & kO2BitmapAlphaInfoMask;
     O2BitmapInfo order = info & kO2BitmapByteOrderMask;
-    BOOL swap, opaque;
+    BOOL swap = NO, opaque, convert = NO;
     if (O2ImageGetBitsPerComponent(image) != 8 ||
         O2ImageGetBitsPerPixel(image) != 32 ||
         O2ColorSpaceGetModel(O2ImageGetColorSpace(image)) !=
-                kO2ColorSpaceModelRGB)
-        return NO;
-    if (order == kO2BitmapByteOrder32Little &&
+                kO2ColorSpaceModelRGB) {
+        if (!readsPremultipliedSamples(image))
+            return NO;
+        convert = YES;
+        opaque = alpha == kO2ImageAlphaNone || alpha == kO2ImageAlphaNoneSkipFirst ||
+                 alpha == kO2ImageAlphaNoneSkipLast;
+    } else if (order == kO2BitmapByteOrder32Little &&
         (alpha == kO2ImageAlphaPremultipliedFirst ||
          alpha == kO2ImageAlphaNoneSkipFirst)) {
         swap = NO;
@@ -933,8 +1312,8 @@ ONYX2D_STATIC BOOL drawImagePixelForPixel(O2Context_builtin *self,
     int width = (int) O2ImageGetWidth(image);
     int height = (int) O2ImageGetHeight(image);
     size_t bytesPerRow = O2ImageGetBytesPerRow(image);
-    const uint8_t *bytes = [image directBytes];
-    if (bytes == NULL || [[image directData] length] < bytesPerRow * height)
+    const uint8_t *bytes = convert ? NULL : [image directBytes];
+    if (!convert && (bytes == NULL || [[image directData] length] < bytesPerRow * height))
         return NO;
 
     /* The image's pixels in the surface, within the clip. */
@@ -952,53 +1331,79 @@ ONYX2D_STATIC BOOL drawImagePixelForPixel(O2Context_builtin *self,
     size_t surfaceBytesPerRow = O2ImageGetBytesPerRow(surface);
     BOOL blend = !opaque && gState->_blendMode == kO2BlendModeNormal;
     int count = x1 - x0;
+    O2argb8u *converted = NULL;
+    if (convert && !opaque) {
+        converted = malloc((size_t) count * sizeof(O2argb8u));
+        if (converted == NULL)
+            return NO;
+    }
+
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+    uint8x16_t vswap = vld1q_u8(kO2SwapTbl);
+    uint8x16_t vopaqueMask = vreinterpretq_u8_u32(vdupq_n_u32(0xFF000000u));
+#endif
 
     for (int y = y0; y < y1; y++) {
         int row = flipped ? ty - y - 1 : y - ty;
+        uint32_t *to = (uint32_t *) (pixels + y * surfaceBytesPerRow) + x0;
+        if (convert) {
+            O2argb8u *span = opaque ? (O2argb8u *) to : converted;
+            O2argb8u *direct = image->_read_argb8u(image, x0 - tx, row, span, count);
+            if (direct != NULL)
+                span = direct;
+            if (blend)
+                O2BlendPixelSpan_PRE((const uint32_t *) span, to, count, NO);
+            else if (span != (O2argb8u *) to)
+                memcpy(to, span, (size_t) count * sizeof(*to));
+            continue;
+        }
         const uint32_t *from =
                 (const uint32_t *) (bytes + row * bytesPerRow) + (x0 - tx);
-        uint32_t *to = (uint32_t *) (pixels + y * surfaceBytesPerRow) + x0;
 
-        /* One plain loop per case, so the compiler can vectorize them. */
         if (!swap && !opaque && !blend)
-            memcpy(to, from, count * 4);
-        else if (!swap && opaque)
-            for (int i = 0; i < count; i++)
-                to[i] = from[i] | 0xFF000000;
-        else if (opaque)
-            for (int i = 0; i < count; i++) {
-                uint32_t pixel = from[i];
-                to[i] = (pixel & 0x0000FF00) | ((pixel & 0xFF) << 16) |
-                        ((pixel >> 16) & 0xFF) | 0xFF000000;
+            memcpy(to, from, (size_t) count * 4);
+        else if (!swap && opaque) {
+            int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+            for (; i + 4 <= count; i += 4)
+                vst1q_u8((uint8_t *)(to + i),
+                         vorrq_u8(vld1q_u8((const uint8_t *)(from + i)), vopaqueMask));
+#endif
+            for (; i < count; i++)
+                to[i] = from[i] | 0xFF000000u;
+        } else if (opaque) {
+            int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+            for (; i + 4 <= count; i += 4) {
+                uint8x16_t b = vqtbl1q_u8(vld1q_u8((const uint8_t *)(from + i)), vswap);
+                vst1q_u8((uint8_t *)(to + i), vorrq_u8(b, vopaqueMask));
             }
-        else if (!blend)
-            for (int i = 0; i < count; i++) {
+#endif
+            for (; i < count; i++) {
                 uint32_t pixel = from[i];
-                to[i] = (pixel & 0xFF00FF00) | ((pixel & 0xFF) << 16) |
-                        ((pixel >> 16) & 0xFF);
+                to[i] = (pixel & 0x0000FF00u) | ((pixel & 0xFFu) << 16) |
+                        ((pixel >> 16) & 0xFFu) | 0xFF000000u;
             }
-        else
-            for (int i = 0; i < count; i++) {
+        } else if (!blend) {
+            int i = 0;
+#if defined(__aarch64__) && defined(__LITTLE_ENDIAN__)
+            for (; i + 4 <= count; i += 4) {
+                uint8x16_t b = vqtbl1q_u8(vld1q_u8((const uint8_t *)(from + i)), vswap);
+                vst1q_u8((uint8_t *)(to + i), b);
+            }
+#endif
+            for (; i < count; i++) {
                 uint32_t pixel = from[i];
-                if (swap)
-                    pixel = (pixel & 0xFF00FF00) | ((pixel & 0xFF) << 16) |
-                            ((pixel >> 16) & 0xFF);
-                uint32_t a = pixel >> 24;
-                if (a == 255) {
-                    to[i] = pixel;
-                    continue;
-                }
-                if (pixel == 0)
-                    continue;
-                /* Premultiplied source over: each channel s + d * (1 - a). */
-                uint32_t under = to[i], keep = 255 - a;
-                uint32_t rb = (under & 0x00FF00FF) * keep + 0x00800080;
-                rb = ((rb + ((rb >> 8) & 0x00FF00FF)) >> 8) & 0x00FF00FF;
-                uint32_t ag = ((under >> 8) & 0x00FF00FF) * keep + 0x00800080;
-                ag = (ag + ((ag >> 8) & 0x00FF00FF)) & 0xFF00FF00;
-                to[i] = pixel + rb + ag;
+                to[i] = (pixel & 0xFF00FF00u) | ((pixel & 0xFFu) << 16) |
+                        ((pixel >> 16) & 0xFFu);
             }
+        } else if (swap) {
+            O2BlendPixelSpan_PRE(from, to, count, YES);
+        } else {
+            O2BlendPixelSpan_PRE(from, to, count, NO);
+        }
     }
+    free(converted);
     return YES;
 }
 
@@ -1149,7 +1554,7 @@ ONYX2D_STATIC BOOL profileForImageSpace(O2ColorSpaceRef space,
 
 /* An image drawn into a surface of another profiled space is converted to the surface's space first, as a colour
    is (see paintFromColor). Returns the converted copy, or NULL when the image can be drawn as it is. The copy is
-   8-bit premultiplied RGBA; for a gray surface every channel holds the converted gray value. */
+   premultiplied RGBA at the working depth; for gray every channel holds the converted gray value. */
 ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
                                                    O2ImageRef image)
 {
@@ -1158,18 +1563,26 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
     CFStringRef surfaceName, imageName;
     O2ColorProfile surfaceProfile, imageProfile;
 
-    if (imageSpace == NULL || surfaceSpace == NULL || O2ImageGetMask(image) != NULL)
+    if (imageSpace == NULL || surfaceSpace == NULL)
         return NULL;
     if (!profileForImageSpace(surfaceSpace, &surfaceName, &surfaceProfile) ||
         !profileForImageSpace(imageSpace, &imageName, &imageProfile) ||
         CFEqual(surfaceName, imageName))
         return NULL;
 
-    size_t width = O2ImageGetWidth(image), height = O2ImageGetHeight(image);
-    if (width == 0 || height == 0 || width > SIZE_MAX / 4 / height)
+    // QUIRK: neutral Generic Gray Gamma 2.2 samples draw at the same encoded value in sRGB.
+    // Evidence: black-box observation, macOS 27.3. Test: coregraphics-image-source-depths.
+    if (CFEqual(imageName, kO2ColorSpaceGenericGrayGamma2_2) && CFEqual(surfaceName, kO2ColorSpaceSRGB))
         return NULL;
 
-    uint8_t *bytes = malloc(width * height * 4);
+    size_t width = O2ImageGetWidth(image), height = O2ImageGetHeight(image);
+    BOOL wide = O2ImageGetBitsPerComponent(self->_surface) == 16;
+    size_t pixelBytes = wide ? 8 : 4;
+    if (width == 0 || height == 0 || width > INT_MAX || height > INT_MAX ||
+        width > SIZE_MAX / pixelBytes / height || width > SIZE_MAX / sizeof(O2argb32f))
+        return NULL;
+
+    uint8_t *bytes = malloc(width * height * pixelBytes);
     O2argb32f *span = malloc(width * sizeof(O2argb32f));
     if (bytes == NULL || span == NULL) {
         free(bytes);
@@ -1181,9 +1594,9 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
         O2argb32f *row = O2Image_read_argb32f(image, 0, (int) y, span, (int) width);
         if (row == NULL)
             row = span;
-        uint8_t *out = bytes + y * width * 4;
+        uint8_t *out = bytes + y * width * pixelBytes;
 
-        for (size_t x = 0; x < width; x++, out += 4) {
+        for (size_t x = 0; x < width; x++, out += pixelBytes) {
             O2argb32f pixel = row[x];
             double in[3] = {0, 0, 0}, result[3] = {0, 0, 0};
 
@@ -1195,25 +1608,40 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
             }
             if (surfaceProfile.isGray)
                 result[1] = result[2] = result[0];
-            for (int i = 0; i < 3; i++)
-                out[i] = O2ByteFromFloat(RI_CLAMP(result[i], 0.0, 1.0) * pixel.a);
-            out[3] = O2ByteFromFloat(pixel.a);
+            if (wide) {
+                for (int i = 0; i < 3; i++)
+                    O2WriteSample16BE(out + 2 * i, (unsigned) (RI_CLAMP(result[i], 0.0, 1.0) * pixel.a * 65535 + 0.5));
+                O2WriteSample16BE(out + 6, (unsigned) (pixel.a * 65535 + 0.5));
+            } else {
+                for (int i = 0; i < 3; i++)
+                    out[i] = O2ByteFromFloat(RI_CLAMP(result[i], 0.0, 1.0) * pixel.a);
+                out[3] = O2ByteFromFloat(pixel.a);
+            }
         }
     }
     free(span);
 
     O2ColorSpaceRef resultSpace = surfaceProfile.isGray ? O2ColorSpaceCreateDeviceRGB()
                                                         : O2ColorSpaceRetain(surfaceSpace);
-    O2DataProviderRef provider = O2DataProviderCreateWithData(bytes, bytes, width * height * 4, releaseConvertedBytes);
-    O2ImageRef converted = O2ImageCreate(width, height, 8, 32, width * 4, resultSpace, kO2ImageAlphaPremultipliedLast,
+    O2DataProviderRef provider = O2DataProviderCreateWithData(bytes, bytes, width * height * pixelBytes, releaseConvertedBytes);
+    O2BitmapInfo info = kO2ImageAlphaPremultipliedLast | (wide ? kO2BitmapByteOrder16Big : kO2BitmapByteOrderDefault);
+    O2ImageRef converted = O2ImageCreate(width, height, wide ? 16 : 8, pixelBytes * 8, width * pixelBytes,
+                                         resultSpace, info,
                                          provider, NULL, O2ImageGetShouldInterpolate(image),
                                          kO2RenderingIntentDefault);
+    [converted setMask: O2ImageGetMask(image)];
     O2DataProviderRelease(provider);
     O2ColorSpaceRelease(resultSpace);
     return converted;
 }
 
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
+    if ([self beginShadowGroup]) {
+        [self drawImage: image inRect: rect];
+        [self endTransparencyLayer];
+        return;
+    }
+
     O2ImageRef converted = createImageInSurfaceSpace(self, image);
 
     if (converted != NULL) {
@@ -1488,7 +1916,8 @@ void O2RasterizerSetShouldAntialias(O2Context_builtin *self, BOOL antialias,
     O2Float sampleY = self->samplesInitialY;
 
     for (i = 0; i < numberOfSamples; i++, sampleY += self->samplesDeltaY) {
-        self->samplesX[i] = (O2Float) radicalInverseBase2(i);
+        // A lone sample sits at the pixel's centre, where images are sampled.
+        self->samplesX[i] = numberOfSamples == 1 ? 0.5 : (O2Float) radicalInverseBase2(i);
         self->samplesY[i] = sampleY;
         self->samplesWeight = MAX_SAMPLES / numberOfSamples;
     }
@@ -1545,6 +1974,15 @@ ONYX2D_STATIC_INLINE void O2RasterizeWriteCoverageSpan8888_Normal(
 
     if (direct != NULL)
         dst = direct;
+
+    O2argb8u solid;
+
+    if (O2PaintGetSolidColor_argb8u_PRE(paint, &solid)) {
+        O2argb8u_sover_solid_by_coverage(solid, dst, coverage, length);
+        if (direct == NULL)
+            O2SurfaceWriteSpan_argb8u_PRE(surface, x, y, dst, length);
+        return;
+    }
 
     O2argb8u *src = __builtin_alloca(length * sizeof(O2argb8u));
 
@@ -1906,7 +2344,9 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
         if (maxY + 1 < ylimit)
             ylimit = MAX(firstY, (int) ceil(maxY) + 1);
         // one pixel more than the rightmost vertex for the pixel it lies in
-        if (maxX + 2 < xlimit)
+        if (maxX <= (O2Float) self->_vpx - 2)
+            xlimit = self->_vpx;
+        else if (maxX + 2 < xlimit)
             xlimit = MAX(self->_vpx, (int) ceil(maxX) + 2);
     }
 
@@ -1915,6 +2355,9 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
     // lowest point took a good part of the time of filling the many small paths
     // of strokes.
     ylimit = MAX(ylimit, firstY);
+    if (edgeCount == 0 || ylimit <= firstY || xlimit <= self->_vpx || xlimit <= 0)
+        return;
+
     int rows = ylimit - firstY;
     if (rows + 2 > self->_rowEdgeEndCount) {
         free(self->_rowEdgeEnd);
@@ -1947,17 +2390,45 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
 
     int scany;
 
-    // a value for every sample of every pixel up to the right of the viewport
-    size_t carryCount = (size_t) (self->_vpx + self->_vpwidth)
-                        << self->sampleSizeShift;
+    // A value for every sample of every pixel up to xlimit, sized to the active
+    // fill width and current sample count instead of width * MAX_SAMPLES.
+    size_t increaseCount = (size_t) xlimit;
+    if (increaseCount > (SIZE_MAX / sizeof(int) - 1) >> self->sampleSizeShift)
+        return;
+    size_t carryCount = increaseCount << self->sampleSizeShift;
+    // +1 so callers can address one past the last sample without a bounds check
+    size_t windingCount = carryCount + 1;
+
+    if (windingCount > self->_windingCount) {
+        free(self->_winding);
+        self->_winding = calloc(windingCount, sizeof(int));
+        if (self->_winding == NULL) {
+            self->_windingCount = 0;
+            return;
+        }
+        self->_windingCount = windingCount;
+    }
+
     if (carryCount > self->_windingCarryCount) {
         free(self->_windingCarry);
         self->_windingCarry = calloc(carryCount, sizeof(int));
-        self->_windingCarryCount = carryCount;
         if (self->_windingCarry == NULL) {
             self->_windingCarryCount = 0;
             return;
         }
+        self->_windingCarryCount = carryCount;
+    }
+
+    if (increaseCount > self->_increaseCount) {
+        free(self->_increase);
+        self->_increase = malloc(increaseCount * sizeof(int));
+        if (self->_increase == NULL) {
+            self->_increaseCount = 0;
+            return;
+        }
+        for (size_t i = 0; i < increaseCount; i++)
+            self->_increase[i] = INT_MAX;
+        self->_increaseCount = increaseCount;
     }
 
     int *winding = self->_winding;
@@ -2083,7 +2554,7 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
             O2Float pcxnormal = (scanx - edge->v0.x) * normalX -
                                 (scany - edge->v0.y) * normalY;
 
-            int *windptr = winding + (scanx << shiftNumberOfSamples);
+            int *windptr = winding + ((size_t) scanx << shiftNumberOfSamples);
 
             for (;; pcxnormal += normalX, windptr += numberOfSamples) {
 
@@ -2101,8 +2572,8 @@ void O2DContextFillEdgesOnSurface(O2Context_builtin *self, O2Surface *surface,
                     if (belowY == 0 && aboveY == numberOfSamples)
                         increase[scanx] += direction;
                     else {
-                        int *carry =
-                                windingCarry + (scanx << shiftNumberOfSamples);
+                        int *carry = windingCarry +
+                                     ((size_t) scanx << shiftNumberOfSamples);
                         int idx;
 
                         for (idx = belowY; idx < aboveY; idx++)
@@ -2398,6 +2869,12 @@ void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self, O2PaintRef paint,
         self->_blend_argb8u_PRE = O2BlendSpanPlusLighter_8888;
         self->_blend_argb32f_PRE = O2BlendSpanPlusLighter_ffff;
         break;
+    }
+
+    // A surface with more than 8 bits a component is painted in floats, which keeps them
+    if (O2ImageGetBitsPerComponent(self->_surface) == 16) {
+        self->_blend_argb8u_PRE = NULL;
+        self->_writeCoverage_argb8u_PRE = NULL;
     }
 
     if (self->_writeCoverage_argb8u_PRE != NULL) {

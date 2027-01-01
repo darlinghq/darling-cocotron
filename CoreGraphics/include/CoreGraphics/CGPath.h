@@ -51,15 +51,8 @@ typedef struct {
 
 typedef void (*CGPathApplierFunction)(void *info, const CGPathElement *element);
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2MutablePath *CGPathRef;
-typedef struct CF_BRIDGED_TYPE(id) O2MutablePath *CGMutablePathRef;
-#else
 typedef const struct CF_BRIDGED_TYPE(id) CGPath *CGPathRef;
 typedef struct CF_BRIDGED_MUTABLE_TYPE(id) CGPath *CGMutablePathRef;
-#endif
 
 CF_IMPLICIT_BRIDGING_ENABLED
 CF_ASSUME_NONNULL_BEGIN
@@ -197,7 +190,7 @@ COREGRAPHICS_EXPORT CFArrayRef _Nullable CGPathCreateSeparateComponents(
 COREGRAPHICS_EXPORT bool CGPathIntersectsPath(
         CGPathRef _Nullable path1, CGPathRef _Nullable path2, bool evenOddFillRule);
 // The path with every curve replaced by line segments that stay within `flatteningThreshold` of it (using at most
-// 4096 segments per curve; NULL if the threshold is not a positive number).
+// 4096 segments per curve).
 COREGRAPHICS_EXPORT CGPathRef _Nullable CGPathCreateCopyByFlattening(
         CGPathRef _Nullable path, CGFloat flatteningThreshold);
 

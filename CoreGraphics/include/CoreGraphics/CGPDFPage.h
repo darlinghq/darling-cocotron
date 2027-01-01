@@ -23,13 +23,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGPDFDictionary.h>
 #import <CoreGraphics/CGGeometry.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2PDFPage *CGPDFPageRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGPDFPage *CGPDFPageRef;
-#endif
+// Declared here rather than in CGPDFDocument.h, which includes this header.
+typedef struct CF_BRIDGED_TYPE(id) CGPDFDocument *CGPDFDocumentRef;
 
 typedef enum {
     kCGPDFMediaBox = 0,
@@ -45,6 +41,7 @@ COREGRAPHICS_EXPORT CGPDFPageRef CGPDFPageRetain(CGPDFPageRef self);
 COREGRAPHICS_EXPORT void CGPDFPageRelease(CGPDFPageRef self);
 COREGRAPHICS_EXPORT int CGPDFPageGetRotationAngle(CGPDFPageRef self);
 COREGRAPHICS_EXPORT size_t CGPDFPageGetPageNumber(CGPDFPageRef self);
+COREGRAPHICS_EXPORT CGPDFDocumentRef CGPDFPageGetDocument(CGPDFPageRef page);
 COREGRAPHICS_EXPORT CGRect CGPDFPageGetBoxRect(CGPDFPageRef self, CGPDFBox box);
 COREGRAPHICS_EXPORT CGPDFDictionaryRef CGPDFPageGetDictionary(CGPDFPageRef page);
 COREGRAPHICS_EXPORT CGAffineTransform

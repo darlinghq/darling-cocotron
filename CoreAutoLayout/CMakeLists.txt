@@ -2,9 +2,10 @@ project(CoreAutoLayout)
 
 include(darling_framework)
 
-# The Auto Layout model classes: NSLayoutConstraint, NSLayoutAnchor and its subclasses, the visual format
-# parser and the constraint subclasses AppKit's nib loading and views make. The layout solver and everything
-# that reads a view's geometry stay in AppKit; the classes here reach views only through selectors.
+# The Auto Layout model classes (NSLayoutConstraint, NSLayoutAnchor and its subclasses, the visual format
+# parser and the constraint subclasses AppKit's nib loading and views make) and the layout engine that AppKit
+# and UIKitCore both use. As on macOS, CoreAutoLayout sits below them: views and layout guides are reached
+# only through selectors (DarlingLayoutItem.h).
 set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} \
 	-include math.h \
 	-include stdlib.h \
@@ -26,6 +27,15 @@ set(CoreAutoLayout_sources
 
 set_source_files_properties(${CoreAutoLayout_sources} PROPERTIES LANGUAGE C)
 
+# The engine is Objective-C++ over the Kiwi constraint solver (third_party/kiwi), which reports what cannot be
+# solved with C++ exceptions.
+set_source_files_properties(DarlingLayout.mm PROPERTIES LANGUAGE CXX COMPILE_FLAGS "-std=c++14 -fexceptions")
+set_source_files_properties(DarlingLayoutCatch.cpp PROPERTIES COMPILE_FLAGS "-std=c++14 -fexceptions")
+set(CoreAutoLayout_engine_sources
+	DarlingLayout.mm
+	DarlingLayoutCatch.cpp
+)
+
 set(DYLIB_COMPAT_VERSION "1.0.0")
 set(DYLIB_CURRENT_VERSION "1.0.0")
 
@@ -41,9 +51,11 @@ add_framework(CoreAutoLayout
 	CURRENT_VERSION
 	SOURCES
 		${CoreAutoLayout_sources}
+		${CoreAutoLayout_engine_sources}
 	VERSION ${FRAMEWORK_VERSION}
 	DEPENDENCIES
 		objc
+		cxx
 		system
 		CoreFoundation
 	LINK_FLAGS
@@ -62,13 +74,21 @@ if (DARLING_PPC)
 	set(fnd_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/foundation/ppc-mirror/foundation")
 	set(appkit_headers_ppc_mirror "${CMAKE_BINARY_DIR}/src/external/cocotron/ppc-mirror/appkit-include")
 	set(coreautolayout_ppc_sources "")
-	foreach (source IN LISTS CoreAutoLayout_sources)
+	foreach (source IN LISTS CoreAutoLayout_sources ITEMS DarlingLayout.mm)
 		list(APPEND coreautolayout_ppc_sources "${coreautolayout_ppc_mirror}/${source}")
+		# the Objective-C sources get the headers the other slices force-include; plain C++ does not
+		set_property(SOURCE "${coreautolayout_ppc_mirror}/${source}" APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
+			" -include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h")
+	endforeach ()
+	# the libdispatch object types are C types in C++
+	foreach (source IN ITEMS "${coreautolayout_ppc_mirror}/DarlingLayout.mm" "${CMAKE_CURRENT_SOURCE_DIR}/DarlingLayoutCatch.cpp")
+		set_property(SOURCE "${source}" APPEND_STRING PROPERTY PPC_COMPILE_FLAGS
+			" -std=gnu++14 -fexceptions -frtti -DOS_OBJECT_USE_OBJC=0")
 	endforeach ()
 	darling_ppc_mirror(coreautolayout_ppc_mirror_target "${CMAKE_CURRENT_SOURCE_DIR}" "${coreautolayout_ppc_mirror}"
 		BYPRODUCTS ${coreautolayout_ppc_sources})
 	darling_ppc_library(CoreAutoLayout
-		SOURCES ${coreautolayout_ppc_sources}
+		SOURCES ${coreautolayout_ppc_sources} DarlingLayoutCatch.cpp
 		COMPILE_DEPENDS "${coreautolayout_ppc_mirror}.stamp" "${appkit_headers_ppc_mirror}.stamp"
 			"${cf_ppc_mirror_dir}/corefoundation.stamp" "${fnd_ppc_mirror}.stamp"
 		DEFINITIONS -DDEPLOYMENT_TARGET_MACOSX=1 -D__CONSTANT_CFSTRINGS__=1 -D__CONSTANT_STRINGS__=1
@@ -77,14 +97,12 @@ if (DARLING_PPC)
 			"${coreautolayout_ppc_mirror}" "${appkit_headers_ppc_mirror}"
 			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
 			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
-		COMPILE_OPTIONS
-			-x objective-c -fnext-runtime -fobjc-exceptions -fconstant-cfstrings
-			-include math.h -include stdlib.h -include CoreFoundation/CoreFoundation.h -include Foundation/Foundation.h
+		COMPILE_OPTIONS -fconstant-cfstrings
 		OUTPUT_NAME CoreAutoLayout
 		INSTALL_NAME /System/Library/PrivateFrameworks/CoreAutoLayout.framework/Versions/A/CoreAutoLayout
 		COMPATIBILITY_VERSION ${DYLIB_COMPAT_VERSION}
 		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
-		LIBRARIES system CoreFoundation objc Foundation
+		LIBRARIES system cxx CoreFoundation objc Foundation gcc_s_1
 		STATIC_LIBGCC)
 	add_dependencies(CoreAutoLayout_ppc coreautolayout_ppc_mirror_target appkit_headers_ppc_mirror_target cf_ppc_mirror
 		foundation_ppc_mirror_target)

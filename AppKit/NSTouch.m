@@ -134,6 +134,12 @@
     [super dealloc];
 }
 
+- (id) copyWithZone: (NSZone *) zone {
+    NSEvent_touch *copy = [super copyWithZone: zone];
+    [copy->_touches retain];
+    return copy;
+}
+
 - (NSSet *) touchesMatchingPhase: (NSUInteger) phase inView: (NSView *) view {
     NSMutableSet *result = [NSMutableSet set];
     for (NSTouch *touch in _touches) {

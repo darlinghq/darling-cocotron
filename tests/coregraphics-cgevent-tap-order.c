@@ -13,6 +13,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
@@ -459,6 +460,11 @@ static void test_timeout_keeps_order(void)
 
 int main(void)
 {
+    // The window system would take the events after the taps (X11 with XTEST) and give them to the window they are for,
+    // and this process has none. Without one they end in the stream here, which shows what the taps let through.
+    // tests/cg-event-post-window-system.m covers the way through the window system.
+    unsetenv("DISPLAY");
+    unsetenv("WAYLAND_DISPLAY");
     startReader();
     test_mask_subset_keeps_order();
     test_nothing_waits_when_nothing_is_held();

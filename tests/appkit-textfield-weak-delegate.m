@@ -94,13 +94,14 @@ static NSTextField *gField;
 }
 @end
 
-// The notification center's registrations, counted through its own storage (not public: -1 when it is not there).
+// The notification center's registrations, counted through its own storage (not public: -1 when it cannot be counted).
 static NSInteger registrations(void) {
     id center = [NSNotificationCenter defaultCenter];
     Ivar ivar = class_getInstanceVariable(object_getClass(center), "_observers");
     if (ivar == NULL)
         return -1;
-    return (NSInteger) [(NSArray *) object_getIvar(center, ivar) count];
+    id observers = object_getIvar(center, ivar);
+    return [observers respondsToSelector: @selector(count)] ? (NSInteger) [(NSArray *) observers count] : -1;
 }
 
 static id *delegateSlotOf(NSTextField *field) {

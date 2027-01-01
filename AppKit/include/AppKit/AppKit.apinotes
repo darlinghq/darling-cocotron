@@ -10,6 +10,8 @@ Typedefs:
   SwiftName: NSControl.StateValue
 - Name: NSFontWeight
   SwiftName: NSFont.Weight
+- Name: NSFontWidth
+  SwiftName: NSFont.Width
 - Name: NSStackViewVisibilityPriority
   SwiftName: NSStackView.VisibilityPriority
 - Name: NSToolbarItemVisibilityPriority
@@ -24,6 +26,8 @@ Typedefs:
   SwiftName: NSApplication.AboutPanelOptionKey
 - Name: NSFontTextStyle
   SwiftName: NSFont.TextStyle
+- Name: NSFontTextStyleOptionKey
+  SwiftName: NSFont.TextStyleOptionKey
 - Name: NSPrintInfoAttributeKey
   SwiftName: NSPrintInfo.AttributeKey
 - Name: NSAnimationProgress
@@ -78,6 +82,8 @@ Typedefs:
   SwiftName: NSPasteboard.ReadingOptionKey
 - Name: NSPrintJobDispositionValue
   SwiftName: NSPrintInfo.JobDisposition
+- Name: NSPrintPanelJobStyleHint
+  SwiftName: NSPrintPanel.JobStyleHint
 - Name: NSSharingServiceName
   SwiftName: NSSharingService.Name
 - Name: NSSpeechPropertyKey
@@ -1279,6 +1285,14 @@ Globals:
   SwiftName: weight
 - Name: NSFontWeightUltraLight
   SwiftName: ultraLight
+- Name: NSFontWidthCompressed
+  SwiftName: compressed
+- Name: NSFontWidthCondensed
+  SwiftName: condensed
+- Name: NSFontWidthExpanded
+  SwiftName: expanded
+- Name: NSFontWidthStandard
+  SwiftName: standard
 - Name: NSFontWidthTrait
   SwiftName: width
 - Name: NSForegroundColorAttributeName
@@ -1719,8 +1733,14 @@ Globals:
   SwiftName: predicateFormat
 - Name: NSPrefixSpacesDocumentAttribute
   SwiftName: prefixSpaces
+- Name: NSPrintAllPresetsJobStyleHint
+  SwiftName: allPresets
 - Name: NSPrintCancelJob
   SwiftName: cancel
+- Name: NSPrintNoPresetsJobStyleHint
+  SwiftName: noPresets
+- Name: NSPrintPhotoJobStyleHint
+  SwiftName: photo
 - Name: NSPrintPreviewJob
   SwiftName: preview
 - Name: NSPrintSaveJob

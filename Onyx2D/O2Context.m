@@ -31,11 +31,44 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2PDFCharWidths.h>
 #import <Onyx2D/O2PDFPage.h>
+#include <stdio.h>
 
 void O2ContextDefaultShowText(O2ContextRef self, const char *text,
                               NSUInteger length);
 
 @implementation O2Context
+
+static O2AffineTransform baseToUserSpace(O2ContextRef self) {
+    return O2AffineTransformInvert(O2GStateUserSpaceTransform(O2ContextCurrentGState(self)));
+}
+
+// The outline of what a stroke of the path would paint, in user space; nil if it paints nothing.
+static O2PathRef createStrokeOutline(O2ContextRef self) {
+    O2GState *state = O2ContextCurrentGState(self);
+    O2AffineTransform toUser = baseToUserSpace(self);
+    O2MutablePathRef path = O2PathCreateMutable();
+    O2PathAddPath(path, &toUser, self->_path);
+
+    // As in VGPathStroke, a pattern that is shorter than a pixel where the matrix stretches most is no pattern. Neither is
+    // one that a huge path repeats too often to walk through.
+    O2AffineTransform ctm = O2GStateUserSpaceTransform(state);
+    O2Rect box = O2PathGetBoundingBox(path);
+    O2Float period = 0;
+    for (size_t i = 0; state->_dashLengths != NULL && i < state->_dashLengthsCount; i++)
+        period += state->_dashLengths[i] * (state->_dashLengthsCount & 1 ? 2 : 1);
+    O2Float stretch = (hypot(ctm.a + ctm.d, ctm.b - ctm.c) + hypot(ctm.a - ctm.d, ctm.b + ctm.c)) / 2;
+    BOOL dashed = isfinite(period) && isfinite(state->_dashPhase) && period * stretch >= 1 &&
+                  box.size.width + box.size.height < period * 100000;
+    O2PathRef line = dashed ? O2PathCreateCopyByDashingPath(path, NULL, state->_dashPhase,
+                                      state->_dashLengths, state->_dashLengthsCount)
+                            : O2PathRetain(path);
+
+    O2PathRef outline = O2PathCreateCopyByStrokingPath(line, NULL, state->_lineWidth,
+            state->_lineCap, state->_lineJoin, MIN(MAX(state->_miterLimit, 1), 1000));
+    O2PathRelease(line);
+    O2PathRelease(path);
+    return outline;
+}
 
 - initWithBytes: (void *) bytes
                    width: (size_t) width
@@ -96,6 +129,10 @@ void O2ContextDefaultShowText(O2ContextRef self, const char *text,
 }
 
 - (void) beginTransparencyLayerWithInfo: (NSDictionary *) unused {
+}
+
+- (BOOL) hasOpenTransparencyLayer {
+    return [_layerStack count] > 0;
 }
 
 - (void) endTransparencyLayer {
@@ -184,7 +221,14 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
 }
 
 - (void) replacePathWithStrokedPath {
-    O2UnimplementedFunction();
+    O2AffineTransform ctm =
+            O2GStateUserSpaceTransform(O2ContextCurrentGState(self));
+    O2PathRef outline = createStrokeOutline(self);
+
+    O2PathReset(_path);
+    if (outline != nil)
+        O2PathAddPath(_path, &ctm, outline);
+    O2PathRelease(outline);
 }
 
 - (void) drawShading: (O2Shading *) shading {
@@ -225,6 +269,12 @@ O2ColorRef O2ContextFillColor(O2ContextRef self) {
 
 - (O2Size) size {
     return O2SizeMake(0, 0);
+}
+
+- (O2Rect) deviceBounds {
+    O2Size size = [self size];
+
+    return O2RectMake(0, 0, size.width, size.height);
 }
 
 - (O2ContextRef) createCompatibleContextWithSize: (O2Size) size
@@ -316,20 +366,25 @@ BOOL O2ContextIsPathEmpty(O2ContextRef self) {
     return (self->_path == nil) ? YES : O2PathIsEmpty(self->_path);
 }
 
+// The path is kept in base coordinates (see "Path building" below). A program gets it in the user space of the moment
+// it asks, not of the moment it added the elements. Observed on macOS 26.7.3 (black box).
+// Test: tests/coregraphics-context-path-space.c
 O2Point O2ContextGetPathCurrentPoint(O2ContextRef self) {
-    if (self == nil)
+    if (self == nil || O2PathIsEmpty(self->_path))
         return O2PointZero;
 
-    return (self->_path == nil) ? O2PointZero
-                                : O2PathGetCurrentPoint(self->_path);
+    return O2PointApplyAffineTransform(O2PathGetCurrentPoint(self->_path), baseToUserSpace(self));
 }
 
 O2Rect O2ContextGetPathBoundingBox(O2ContextRef self) {
     if (self == nil)
         return O2RectZero;
 
-    return (self->_path == nil) ? O2RectZero
-                                : O2PathGetBoundingBox(self->_path);
+    if (O2PathIsEmpty(self->_path))
+        return O2RectMake(INFINITY, INFINITY, 0, 0); // the null rectangle
+
+    // around the box in base coordinates, so under a rotation it is larger than the path, as on macOS
+    return O2RectApplyAffineTransform(O2PathGetBoundingBox(self->_path), baseToUserSpace(self));
 }
 
 BOOL O2ContextPathContainsPoint(O2ContextRef self, O2Point point,
@@ -338,10 +393,20 @@ BOOL O2ContextPathContainsPoint(O2ContextRef self, O2Point point,
     if (self == nil)
         return NO;
 
-    O2AffineTransform ctm = O2ContextCurrentGState(self)->_deviceSpaceTransform;
+    O2AffineTransform ctm =
+            O2GStateUserSpaceTransform(O2ContextCurrentGState(self));
 
-    // FIX  evenOdd
-    return O2PathContainsPoint(self->_path, &ctm, point, NO);
+    if (pathMode != kO2PathStroke &&
+        O2PathContainsPoint(self->_path, &ctm, point,
+                            pathMode == kO2PathEOFill || pathMode == kO2PathEOFillStroke))
+        return YES;
+    if (pathMode < kO2PathStroke)
+        return NO;
+
+    O2PathRef outline = createStrokeOutline(self);
+    BOOL inside = outline != nil && O2PathContainsPoint(outline, NULL, point, NO);
+    O2PathRelease(outline);
+    return inside;
 }
 
 void O2ContextBeginPath(O2ContextRef self) {
@@ -495,10 +560,13 @@ void O2ContextReplacePathWithStrokedPath(O2ContextRef self) {
 }
 
 O2Path *O2ContextCopyPath(O2ContextRef self) {
-    if (self == nil)
+    if (self == nil || O2PathIsEmpty(self->_path))
         return nil;
 
-    return [self->_path copy];
+    O2AffineTransform toUser = baseToUserSpace(self);
+    O2MutablePathRef path = O2PathCreateMutable();
+    O2PathAddPath(path, &toUser, self->_path);
+    return path;
 }
 
 // gstate
@@ -516,8 +584,29 @@ void O2ContextSaveGState(O2ContextRef self) {
     [next release];
 }
 
+void O2ContextResetState(O2ContextRef self) {
+    if (self == nil || [self->_stateStack count] == 0) {
+        return;
+    }
+    // A layer's saved state is popped by its end, which a reset would have dropped.
+    if ([self hasOpenTransparencyLayer]) {
+        static int reported;
+        if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))
+            fprintf(stderr, "O2ContextResetState: a transparency layer is open; state not reset\n");
+        return;
+    }
+    // The bottom state's device transform is the live CTM, so start from the context's own.
+    O2GState *fresh = [[O2GState alloc] initWithDeviceTransform: self->_userToDeviceTransform];
+    [self->_stateStack removeAllObjects];
+    [self->_stateStack addObject: fresh];
+    self->_currentState = fresh;
+    [fresh release];
+    // The rasterizer keeps its own copy of the clip.
+    [self clipToState: O2GStateClipState(fresh)];
+}
+
 void O2ContextRestoreGState(O2ContextRef self) {
-    if (self == nil) {
+    if (self == nil || [self->_stateStack count] <= 1) {
         return;
     }
 
@@ -552,10 +641,8 @@ O2Rect O2ContextGetClipBoundingBox(O2ContextRef self) {
     if (self == nil)
         return O2RectZero;
 
-    O2Size size = [self size];
-
     return [O2ContextCurrentGState(self)
-            clipBoundingBoxWithinDeviceBounds: O2RectMake(0, 0, size.width, size.height)];
+            clipBoundingBoxWithinDeviceBounds: [self deviceBounds]];
 }
 
 O2AffineTransform O2ContextGetTextMatrix(O2ContextRef self) {
@@ -700,6 +787,19 @@ void O2ContextClipToMask(O2ContextRef self, O2Rect rect, O2ImageRef image) {
     O2GState *gState = O2ContextCurrentGState(self);
 
     O2GStateAddClipToMask(gState, image, rect);
+
+    [self clipToState: O2GStateClipState(gState)];
+}
+
+void O2ContextSetSoftMask(O2ContextRef self, O2ImageRef image, O2Rect rect,
+                          O2AffineTransform transform)
+{
+    if (self == nil)
+        return;
+
+    O2GState *gState = O2ContextCurrentGState(self);
+
+    O2GStateSetSoftMask(gState, image, rect, transform);
 
     [self clipToState: O2GStateClipState(gState)];
 }
@@ -1037,10 +1137,45 @@ uint32_t O2ContextGetFontSmoothingStyle(O2ContextRef self) {
     return [O2ContextCurrentGState(self) fontSmoothingStyle];
 }
 
+void O2ContextSetFontRenderingStyle(O2ContextRef self, uint32_t style) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setFontRenderingStyle: style];
+}
+
+uint32_t O2ContextGetFontRenderingStyle(O2ContextRef self) {
+    if (self == nil)
+        return 0;
+
+    return [O2ContextCurrentGState(self) fontRenderingStyle];
+}
+
+void O2ContextSetFontSmoothingBackgroundColor(O2ContextRef self, O2ColorRef color) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setFontSmoothingBackgroundColor: color];
+}
+
+O2ColorRef O2ContextGetFontSmoothingBackgroundColor(O2ContextRef self) {
+    if (self == nil)
+        return NULL;
+
+    return [O2ContextCurrentGState(self) fontSmoothingBackgroundColor];
+}
+
 void O2ContextSetLineWidth(O2ContextRef self, O2Float width) {
     if (self == nil)
         return;
 
+    // QUIRK: a negative line width strokes like a width of 1 (not like its absolute value, and not
+    // nothing). Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2): lines and
+    // closed paths stroked with widths -2, -1 and -0.5 give the same pixels as a width of 1, while a
+    // width of 0 strokes nothing.
+    // Test: cg-negative-line-width (a quirk test)
+    if (width < 0)
+        width = 1;
     O2GStateSetLineWidth(O2ContextCurrentGState(self), width);
 }
 
@@ -1125,6 +1260,20 @@ void O2ContextSetShadow(O2ContextRef self, O2Size offset, O2Float blur) {
 
     [O2ContextCurrentGState(self) setShadowOffset: offset blur: blur];
     O2GStateSetStyle(O2ContextCurrentGState(self), NULL);
+}
+
+void O2ContextSetAntialiasingQuality(O2ContextRef self, int quality) {
+    if (self == nil)
+        return;
+
+    [O2ContextCurrentGState(self) setAntialiasingQuality: quality];
+}
+
+- (void) setRepeatedImage: (O2Image *) image {
+}
+
+void O2ContextSetRepeatedImage(O2ContextRef self, O2ImageRef image) {
+    [self setRepeatedImage: image];
 }
 
 void O2ContextSetShouldAntialias(O2ContextRef self, BOOL yesOrNo) {
@@ -1381,6 +1530,10 @@ void O2ContextShowGlyphsAtPoint(O2ContextRef self, O2Float x, O2Float y,
     O2ContextShowGlyphs(self, glyphs, count);
 }
 
+- (BOOL) showsGlyphsAtAdvances {
+    return NO;
+}
+
 - (void) showGlyphs: (const O2Glyph *) glyphs
            advances: (const O2Size *) advances
               count: (NSUInteger) count
@@ -1529,13 +1682,15 @@ void O2ContextDrawPDFPage(O2ContextRef self, O2PDFPageRef page) {
     O2ContextSetTextDrawingMode(self, 0);
     O2ContextSetTextRise(self, 0);
 
-    [page drawInContext: self];
-
-    O2ContextSetTextLineMatrix(self, O2AffineTransformIdentity);
-    O2ContextSetTextMatrix(self, O2AffineTransformIdentity);
-    // Also pops what a page saved (q) and never restored (Q).
-    while ([self->_stateStack count] > depth)
-        O2ContextRestoreGState(self);
+    @try {
+        [page drawInContext: self];
+    } @finally {
+        O2ContextSetTextLineMatrix(self, O2AffineTransformIdentity);
+        O2ContextSetTextMatrix(self, O2AffineTransformIdentity);
+        // Also pops what a page saved (q) and never restored (Q).
+        while ([self->_stateStack count] > depth)
+            O2ContextRestoreGState(self);
+    }
 }
 
 void O2ContextFlush(O2ContextRef self) {
@@ -1710,12 +1865,15 @@ bool O2ContextIsBitmapContext(O2ContextRef self) {
 void O2ContextSetAllowsFontSmoothing(O2ContextRef self,
                                      BOOL allowsFontSmoothing)
 {
+    if (self == nil)
+        return;
+
     self->_allowsFontSmoothing = allowsFontSmoothing;
 }
 
 BOOL O2ContextGetAllowsFontSmoothing(O2ContextRef self) {
     if (self == nil)
-        return NO;
+        return YES; // observed on macOS 26.7.3
 
     return self->_allowsFontSmoothing;
 }
@@ -1723,24 +1881,36 @@ BOOL O2ContextGetAllowsFontSmoothing(O2ContextRef self) {
 void O2ContextSetAllowsFontSubpixelQuantization(
         O2ContextRef self, BOOL allowsFontSubpixelQuantization)
 {
+    if (self == nil)
+        return;
+
     self->_allowsFontSubpixelQuantization = allowsFontSubpixelQuantization;
 }
 
 void O2ContextSetShouldSubpixelQuantizeFonts(O2ContextRef self,
                                              BOOL shouldSubpixelQuantizeFonts)
 {
+    if (self == nil)
+        return;
+
     self->_shouldSubpixelQuantizeFonts = shouldSubpixelQuantizeFonts;
 }
 
 void O2ContextSetAllowsFontSubpixelPositioning(
         O2ContextRef self, BOOL allowsFontSubpixelPositioning)
 {
+    if (self == nil)
+        return;
+
     self->_allowsFontSubpixelPositioning = allowsFontSubpixelPositioning;
 }
 
 void O2ContextSetShouldSubpixelPositionFonts(O2ContextRef self,
                                              BOOL shouldSubpixelPositionFonts)
 {
+    if (self == nil)
+        return;
+
     self->_shouldSubpixelPositionFonts = shouldSubpixelPositionFonts;
 }
 

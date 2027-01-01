@@ -71,7 +71,8 @@ static void test_visible_columns_are_unchanged(void)
     setup();
     CHECK(NSMinX([table rectOfColumn:1]) == 103 && NSWidth([table rectOfColumn:1]) == 53);
     CHECK(NSMinX([table rectOfColumn:2]) == 156 && NSWidth([table rectOfColumn:2]) == 83);
-    CHECK(NSWidth([table rectOfRow:0]) == 239);
+    CHECK(NSMaxX([table rectOfColumn:2]) == 239 &&
+          NSWidth([table rectOfRow:0]) == NSWidth([[table superview] bounds]));
     CHECK([table columnAtPoint:NSMakePoint(120, 5)] == 1);
 }
 
@@ -91,7 +92,8 @@ static void test_rects_close_the_gap(void)
     CHECK(NSWidth([table rectOfColumn:1]) == 0);
     CHECK(NSMinX([table rectOfColumn:2]) == 103);
     CHECK(NSWidth([table rectOfColumn:2]) == 83);
-    CHECK(NSWidth([table rectOfRow:0]) == 186);
+    CHECK(NSMaxX([table rectOfColumn:2]) == 186 &&
+          NSWidth([table rectOfRow:0]) == NSWidth([[table superview] bounds]));
     NSRect cell = [table frameOfCellAtColumn:2 row:0];
     CHECK(NSMinX(cell) >= 103 && NSMinX(cell) < 106);
     CHECK([table frameOfCellAtColumn:1 row:0].size.width == 0);
@@ -236,7 +238,8 @@ static void test_unhiding_restores_the_layout(void)
     [column(1) setHidden:YES];
     [column(1) setHidden:NO];
     CHECK(NSMinX([table rectOfColumn:2]) == 156);
-    CHECK(NSWidth([table rectOfRow:0]) == 239);
+    CHECK(NSMaxX([table rectOfColumn:2]) == 239 &&
+          NSWidth([table rectOfRow:0]) == NSWidth([[table superview] bounds]));
 }
 
 static void test_size_last_column_to_fit(void)

@@ -20,9 +20,11 @@
 #import "WaylandWindow.h"
 #import "WaylandLibrary.h"
 #import "WaylandProtocol.h"
+#import "WaylandRender.h"
 #import "WaylandColor.h"
 #import <AppKit/NSColorSpace.h>
 #import <QuartzCore/CALayer.h>
+#import <OpenGL/CGLInternal.h>
 #include <math.h>
 #include <string.h>
 #import "WaylandScale.h"
@@ -35,6 +37,10 @@ static void unsetViewportSource(struct wl_proxy *viewport) {
     int32_t unset = wl_fixed_from_int(-1);
     union wl_argument source[] = {{.f = unset}, {.f = unset}, {.f = unset}, {.f = unset}};
     WaylandMarshal(viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
+}
+static void setViewportDestination(struct wl_proxy *viewport, CGSize size) {
+    union wl_argument destination[] = {{.i = (int32_t) size.width}, {.i = (int32_t) size.height}};
+    WaylandMarshal(viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
 }
 // The largest subwindow dimension, in points and in allocated pixels, that is accepted. It
 // matches the layer context's drawable bound (MAX_DRAWABLE_DIMENSION in QuartzCore) so a
@@ -152,16 +158,38 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     return self;
 }
 - (void) removeRole {
+    _synchronized = NO;
     if (_subsurface) {
         request(_subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
         _subsurface = NULL;
     }
 }
 - (void) dealloc {
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects])
-        [self destroyMetalSurfaceForLayer: layer];
-    [_metalSurfaces release];
+    NSMutableArray *surfaces = nil;
+    @synchronized(self) {
+        surfaces = _ownedMetalSurfaces;
+        _ownedMetalSurfaces = nil;
+        [_metalSurfaces release];
+        _metalSurfaces = nil;
+    }
+    for (WaylandMetalSurface *metal in surfaces) {
+        if (metal->viewport) {
+            request(metal->viewport, WP_VIEWPORT_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+            metal->viewport = NULL;
+        }
+        if (metal->subsurface) {
+            request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+            metal->subsurface = NULL;
+        }
+        if (metal->surface) {
+            request(metal->surface, WP_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+            metal->surface = NULL;
+        }
+        metal->layer = nil;
+    }
+    [surfaces release];
     [_edrLayers release];
+    free(_drawnRects);
     [self destroyColorObjects];
     [_parent removeSubwindow: self];
     if (_eglWindow) WL.wl_egl_window_destroy(_eglWindow);
@@ -219,7 +247,13 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // Without viewporter, suppress partial children instead of drawing beyond
     // the parent's content/decorations. Fully contained children still work.
     if (!_viewport && !CGRectContainsRect(bounds, full)) _clipped = YES;
-    if (_clipped || !CGRectContainsRect(shown, _presentedRect)) [self removeRole];
+    _shownRect = shown;
+    // The picture on the screen stays until the next one is drawn, however long that takes. Where it reaches out of what
+    // is shown now, it is cropped with the commit that gives the window its new size (-cropBeforeParentCommitOfSize:);
+    // without a viewport it cannot be cropped.
+    // Test: tests/appkit-wayland-layer-window-shrink.m
+    BOOL outside = !CGRectContainsRect(shown, _presentedRect);
+    if (_clipped || (outside && !_viewport)) [self removeRole];
     if (_clipped) { _scaleRedrawRequested = NO; [[_parent waylandDisplay] flush]; return; }
     _fullRect = full;
     _pendingRect = crop;
@@ -234,6 +268,9 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         unsetViewportSource(_viewport);
         WaylandViewportTrackerMarkUnset(&_viewportTracker);
     }
+    // The next buffer is shown as soon as it is swapped, not stretched to the size of the one before.
+    if (outside && _subsurface)
+        setViewportDestination(_viewport, _pendingRect.size);
     CGSize pixels = CGSizeMake(width, height);
     if (!CGSizeEqualToSize(pixels, _drawablePixelSize)) {
         _needsScaleRedraw = YES; _scaleRedrawRequested = NO;
@@ -279,6 +316,11 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // An empty frame hides the content until the next nonempty one.
     if (!validFrameOrEmpty(frame)) return;
     _frame = frame; [self updateGeometry];
+    // They are placed from the parent's height and this frame, and a layer that got its new frame first does not ask again.
+    // The parent is not committed here: a configure may be being applied. The position takes effect with the commit
+    // that shows the window at its new size.
+    for (WaylandMetalSurface *metal in [self metalSurfaces])
+        [self placeMetalSurface: metal frame: metal->frame commitParent: NO];
 }
 - (void) setClipRect: (CGRect) clip {
     if (CGRectEqualToRect(clip, _clipRect)) return;
@@ -289,6 +331,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _scaleRedrawRequested = NO;
     [self removeRole];
     [self detachMetalSubsurfaces];
+    if ([_parent takesMouseWhereDrawn])
+        [_parent commitDrawnRects];
     [[_parent waylandDisplay] flush];
 }
 - (void) show {
@@ -302,6 +346,50 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     WaylandMarshal(_subsurface, WP_SUBSURFACE_PLACE_ABOVE, NULL, 0, args);
 }
 - (BOOL) requiresMainThreadPresentation { return NO; }
+// In the parent's surface.
+- (CGPoint) placeOfMetalSurface: (WaylandMetalSurface *) metal {
+    NSPoint offset = [_parent contentOffset];
+    CGRect inParent = CGRectOffset(metal->frame, _frame.origin.x, _frame.origin.y);
+    return CGPointMake(floor(inParent.origin.x + offset.x),
+                       floor([_parent frame].size.height - CGRectGetMaxY(inParent) + offset.y));
+}
+
+- (BOOL) wantsDrawnMask { return [_parent takesMouseWhereDrawn]; }
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows {
+    // One of a drawable that has another size by now says nothing.
+    if (mask != NULL && !CGSizeEqualToSize(size, _drawablePixelSize))
+        return;
+    free(_drawnRects);
+    _drawnRects = NULL;
+    _drawnRectsSize = size;
+    if (mask != NULL)
+        _drawnRects = CGSDrawnMaskCopyRects(mask, ((size_t) size.width + cell - 1) / cell, ((size_t) size.height + cell - 1) / cell,
+                                            (double) cell * _fullRect.size.width / size.width, &_drawnRectCount);
+    if (!swapFollows)
+        [_parent commitDrawnRects];
+}
+static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
+    if (CGRectIsEmpty(rect))
+        return;
+    CGSDrawnRect drawn = {(int32_t) rect.origin.x, (int32_t) rect.origin.y, (int32_t) rect.size.width, (int32_t) rect.size.height};
+    [rects appendBytes: &drawn length: sizeof(drawn)];
+}
+- (void) appendDrawnRectsTo: (NSMutableData *) rects {
+    const BOOL known = _drawnRects != NULL && CGSizeEqualToSize(_drawnRectsSize, _drawablePixelSize);
+    if (_subsurface != NULL && !known)
+        appendDrawnRect(rects, _presentedRect);
+    for (size_t i = 0; _subsurface != NULL && known && i < _drawnRectCount; i++) {
+        CGSDrawnRect *drawn = &_drawnRects[i];
+        appendDrawnRect(rects, CGRectIntersection(_presentedRect, CGRectMake(_fullRect.origin.x + drawn->x,
+            _fullRect.origin.y + drawn->y, drawn->width, drawn->height)));
+    }
+    // What a Metal layer's surface shows is not known here: all of it counts.
+    for (WaylandMetalSurface *metal in [self metalSurfaces]) {
+        CGPoint origin = [self placeOfMetalSurface: metal];
+        if (metal->subsurface != NULL)
+            appendDrawnRect(rects, CGRectMake(origin.x, origin.y, ceil(metal->frame.size.width), ceil(metal->frame.size.height)));
+    }
+}
 - (uint32_t) refreshMillihertz { return [_parent refreshMillihertz]; }
 
 #pragma mark - Color management
@@ -369,6 +457,40 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     [[_parent waylandDisplay] flush];
 }
 
+// EGL attaches a buffer to the surface and commits it in separate requests, on the thread that swaps. A crop and a commit of
+// this thread that came between them would apply to a buffer whose size is not known here, and a crop that reaches out of
+// the buffer ends the connection. So they are made while no swap is under way. A swap does not wait for the display
+// (OpenGL paces it before), so the wait is short; the limit is for one that hangs all the same.
+// Test: tests/appkit-wayland-opengl-resize-thread.m
+- (BOOL) beginSurfaceChange {
+    return _CGLBeginWindowSurfaceChange(_eglWindow, 100);
+}
+
+- (void) endSurfaceChange {
+    _CGLEndWindowSurfaceChange(_eglWindow);
+}
+
+typedef struct {
+    int width, height; // of the buffer that was attached last
+    int32_t x, y, w, h; // the part of it that is shown, in 1/256 pixel
+    int needsCommit, needsTrailingUnset;
+} WaylandDrawableCrop;
+
+- (BOOL) getCrop: (WaylandDrawableCrop *) crop tracker: (WaylandSwapchainViewportTracker *) tracker {
+    WL.wl_egl_window_get_attached_size(_eglWindow, &crop->width, &crop->height);
+    if (!WaylandScaleCrop((int32_t)_fullRect.size.width, crop->width,
+            (int32_t)(_pendingRect.origin.x - _fullRect.origin.x),
+            (int32_t)(CGRectGetMaxX(_pendingRect) - _fullRect.origin.x), &crop->x, &crop->w) ||
+        !WaylandScaleCrop((int32_t)_fullRect.size.height, crop->height,
+            (int32_t)(_pendingRect.origin.y - _fullRect.origin.y),
+            (int32_t)(CGRectGetMaxY(_pendingRect) - _fullRect.origin.y), &crop->y, &crop->h))
+        return NO;
+    WaylandViewportTrackerOnFlush(tracker, crop->width, crop->height, crop->x, crop->y, crop->w, crop->h,
+        (int32_t)_pendingRect.size.width, (int32_t)_pendingRect.size.height,
+        _surfaceStatePending ? 1 : 0, &crop->needsCommit, &crop->needsTrailingUnset);
+    return YES;
+}
+
 // Rendering and swapping the EGL surface may happen on any thread, as on the other
 // backends: the EGL platform has its own event queue for the surface, and the
 // wl_egl_window is only resized by updateGeometry (main thread), which EGL picks up at the
@@ -376,40 +498,46 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 // state owned by the main thread, so a swap on another thread asks the main thread to do it.
 // Requests made before the main thread gets to it are merged; it presents the latest
 // geometry, and the parent's commit applies the newest cached buffer.
-- (BOOL) prepareForParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
-    if (needsTrailingUnset)
-        *needsTrailingUnset = NO;
+- (BOOL) prepareForParentCommit {
     if (!_visible || _clipped || !_eglWindow || [_parent isInvalidated])
         return NO;
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     if (!parentSurface)
         return NO;
-    int trailingUnset = 0;
     if (_viewport) {
-        int width, height;
-        WL.wl_egl_window_get_attached_size(_eglWindow, &width, &height);
-        int32_t x, y, w, h;
-        if (!WaylandScaleCrop((int32_t)_fullRect.size.width, width,
-                (int32_t)(_pendingRect.origin.x - _fullRect.origin.x),
-                (int32_t)(CGRectGetMaxX(_pendingRect) - _fullRect.origin.x), &x, &w) ||
-            !WaylandScaleCrop((int32_t)_fullRect.size.height, height,
-                (int32_t)(_pendingRect.origin.y - _fullRect.origin.y),
-                (int32_t)(CGRectGetMaxY(_pendingRect) - _fullRect.origin.y), &y, &h)) {
-            NSLog(@"Cannot crop Wayland drawable with attached size %dx%d", width, height);
+        // The frames that follow each other with the same size and place change nothing here, and wait for nothing.
+        WaylandSwapchainViewportTracker tracker = _viewportTracker;
+        WaylandDrawableCrop crop;
+        BOOL valid = [self getCrop: &crop tracker: &tracker];
+        BOOL changes = !valid || crop.needsCommit || crop.needsTrailingUnset;
+        // Without its turn the crop is left to the flush that follows the swap which is under way.
+        if (changes && ![self beginSurfaceChange])
+            return NO;
+        // The swap that was waited for may have attached a buffer of another size.
+        if (changes) {
+            tracker = _viewportTracker;
+            valid = [self getCrop: &crop tracker: &tracker];
+        }
+        if (valid)
+            _viewportTracker = tracker;
+        if (valid && crop.needsCommit) {
+            [self synchronizeWithParent];
+            union wl_argument source[] = {{.f = crop.x}, {.f = crop.y}, {.f = crop.w}, {.f = crop.h}};
+            WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
+            setViewportDestination(_viewport, _pendingRect.size);
+            request(_surface, WP_SURFACE_COMMIT, 0);
+        }
+        if (valid && crop.needsTrailingUnset) {
+            // While a smaller pre-resize backbuffer can still swap, the source is unset for EGL's next commit.
+            unsetViewportSource(_viewport);
+            WaylandViewportTrackerMarkUnset(&_viewportTracker);
+        }
+        if (changes)
+            [self endSurfaceChange];
+        if (!valid) {
+            NSLog(@"Cannot crop Wayland drawable with attached size %dx%d", crop.width, crop.height);
             [self removeRole];
             return NO;
-        }
-        int needsCommit = 0;
-        WaylandViewportTrackerOnFlush(&_viewportTracker, width, height,
-            x, y, w, h, (int32_t)_pendingRect.size.width, (int32_t)_pendingRect.size.height,
-            _surfaceStatePending ? 1 : 0, &needsCommit, &trailingUnset);
-        if (needsCommit) {
-            union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
-            WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
-            union wl_argument destination[] = {{.i = (int)_pendingRect.size.width},
-                                              {.i = (int)_pendingRect.size.height}};
-            WaylandMarshal(_viewport, WP_VIEWPORT_SET_DESTINATION, NULL, 0, destination);
-            request(_surface, WP_SURFACE_COMMIT, 0);
         }
     }
     _surfaceStatePending = NO;
@@ -418,8 +546,9 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
                                     {.o = (struct wl_object *)parentSurface}};
         _subsurface = WaylandCreateObject([_parent waylandDisplay]->_subcompositor,
             WP_SUBCOMPOSITOR_GET_SUBSURFACE, &wl_subsurface_interface, args, 0, nil);
-        // Default synchronized mode: the parent commit presents the cached
-        // EGL buffer, viewport crop, scale and position as one transaction.
+        _synchronized = YES;
+    } else if (!CGRectEqualToRect(_presentedRect, _pendingRect)) {
+        [self synchronizeWithParent];
     }
     union wl_argument position[] = {{.i = (int)_pendingRect.origin.x}, {.i = (int)_pendingRect.origin.y}};
     WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
@@ -428,35 +557,90 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     // preference still needs its geometry/redraw pass; don't consume it here.
     if (!_scaleUpdatePending) _needsScaleRedraw = NO;
     _scaleRedrawRequested = NO;
-    if (needsTrailingUnset)
-        *needsTrailingUnset = trailingUnset != 0;
     return YES;
 }
 
-- (void) completeAfterParentCommit: (BOOL) needsTrailingUnset {
-    if (needsTrailingUnset && _viewport) {
-        // While a smaller pre-resize backbuffer can still swap, leave source unset
-        // pending for EGL's implicit child commit after the parent commits this crop.
-        unsetViewportSource(_viewport);
-        WaylandViewportTrackerMarkUnset(&_viewportTracker);
+// The subsurface is synchronized only while the main thread changes its geometry, so that
+// the parent's commit presents the cached buffer, crop, scale and position as one
+// transaction, and desynchronized otherwise: a swap on another thread is then shown, and
+// its buffers released, without the main thread, which may be waiting for that thread.
+// Test: tests/appkit-opengl-swap-while-main-thread-waits.m
+- (void) synchronizeWithParent {
+    if (!_subsurface || _synchronized)
+        return;
+    request(_subsurface, WP_SUBSURFACE_SET_SYNC, 0);
+    _synchronized = YES;
+}
+
+// The window is about to be committed with this size while the picture on the screen is still one that was drawn for a larger
+// one. The part that remains is shown until the next picture: the crop is cached by the synchronized subsurface and takes
+// effect with the parent's commit.
+- (void) cropBeforeParentCommitOfSize: (CGSize) size {
+    if (!_subsurface || !_viewport || CGRectEqualToRect(_presentedRect, _pendingRect))
+        return;
+    NSSize current = [_parent logicalSurfaceSize];
+    CGRect shown = size.width == current.width && size.height == current.height
+        ? _shownRect : CGRectMake(0, 0, size.width, size.height);
+    if (CGRectContainsRect(shown, _presentedRect))
+        return;
+    CGRect crop = CGRectIntersection(_presentedRect, shown);
+    // Another thread may swap a smaller buffer before the commit below. A crop that reaches out of it is a protocol error,
+    // so only one that fits every buffer that can still come is used.
+    if (CGRectIsEmpty(crop)) {
+        [self removeRole];
+        return;
     }
+    WaylandSwapchainViewportTracker *t = &_viewportTracker;
+    int32_t x, y, w, h;
+    if (!WaylandScalePart(t->committedSrcX, t->committedSrcW, (int32_t) _presentedRect.size.width,
+                          (int32_t) (crop.origin.x - _presentedRect.origin.x), (int32_t) crop.size.width, &x, &w) ||
+        !WaylandScalePart(t->committedSrcY, t->committedSrcH, (int32_t) _presentedRect.size.height,
+                          (int32_t) (crop.origin.y - _presentedRect.origin.y), (int32_t) crop.size.height, &y, &h) ||
+        !WaylandViewportTrackerFits(t, x, y, w, h)) {
+        [self removeRole];
+        return;
+    }
+    if (![self beginSurfaceChange]) {
+        [self removeRole];
+        return;
+    }
+    [self synchronizeWithParent];
+    union wl_argument source[] = {{.f = x}, {.f = y}, {.f = w}, {.f = h}};
+    WaylandMarshal(_viewport, WP_VIEWPORT_SET_SOURCE, NULL, 0, source);
+    setViewportDestination(_viewport, crop.size);
+    request(_surface, WP_SURFACE_COMMIT, 0);
+    union wl_argument position[] = {{.i = (int32_t) crop.origin.x}, {.i = (int32_t) crop.origin.y}};
+    WaylandMarshal(_subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
+    _presentedRect = crop;
+    t->committedSrcX = x; t->committedSrcY = y; t->committedSrcW = w; t->committedSrcH = h;
+    t->committedDestW = (int32_t) crop.size.width; t->committedDestH = (int32_t) crop.size.height;
+    // Pending for the commit of the next swap, whose buffer has another size.
+    unsetViewportSource(_viewport);
+    WaylandViewportTrackerMarkUnset(t);
+    setViewportDestination(_viewport, _pendingRect.size);
+    [self endSurfaceChange];
+}
+
+- (void) parentSurfaceCommitted {
+    if (!_subsurface || !_synchronized)
+        return;
+    request(_subsurface, WP_SUBSURFACE_SET_DESYNC, 0);
+    _synchronized = NO;
 }
 
 // Only drains queued off-thread swaps (_flushPending): steady-state swaps keep
 // sourceUnsetPending == 0, while pre-convergence shrinks still arm unset for safety.
-- (BOOL) flushPendingBeforeParentCommitNeedTrailingUnset: (BOOL *) needsTrailingUnset {
+- (BOOL) flushPendingBeforeParentCommit {
     if (!__atomic_exchange_n(&_flushPending, 0, __ATOMIC_ACQ_REL))
         return NO;
-    return [self prepareForParentCommitNeedTrailingUnset: needsTrailingUnset];
+    return [self prepareForParentCommit];
 }
 
 - (void) commitOnMainThread {
-    BOOL needsTrailingUnset = NO;
-    if (![self prepareForParentCommitNeedTrailingUnset: &needsTrailingUnset])
+    if (![self prepareForParentCommit])
         return;
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     [_parent commitParentSurface: parentSurface];
-    [self completeAfterParentCommit: needsTrailingUnset];
     [[_parent waylandDisplay] flush];
 }
 
@@ -492,13 +676,16 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 }
 
 - (void) placeMetalSurface: (WaylandMetalSurface *) metal frame: (CGRect) frame {
+    [self placeMetalSurface: metal frame: frame commitParent: YES];
+}
+
+- (void) placeMetalSurface: (WaylandMetalSurface *) metal frame: (CGRect) frame commitParent: (BOOL) commitParent {
     metal->frame = frame;
+    if ([_parent isInvalidated])
+        return;
     if (metal->subsurface) {
-        NSPoint offset = [_parent contentOffset];
-        CGRect inParent = CGRectOffset(frame, _frame.origin.x, _frame.origin.y);
-        int32_t x = (int32_t) floor(inParent.origin.x + offset.x);
-        int32_t y = (int32_t) floor([_parent frame].size.height - CGRectGetMaxY(inParent) + offset.y);
-        union wl_argument position[] = {{.i = x}, {.i = y}};
+        CGPoint place = [self placeOfMetalSurface: metal];
+        union wl_argument position[] = {{.i = (int32_t) place.x}, {.i = (int32_t) place.y}};
         WaylandMarshal(metal->subsurface, WP_SUBSURFACE_SET_POSITION, NULL, 0, position);
     }
 
@@ -513,7 +700,7 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         WaylandMarshal(metal->surface, WP_SURFACE_SET_BUFFER_SCALE, NULL, 0, scaling);
     }
     // the position and the stacking apply with the parent's commit
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
+    struct wl_proxy *parentSurface = commitParent ? [_parent ensureSurface] : NULL;
     if (parentSurface)
         [_parent commitParentSurface: parentSurface];
     [display flush];
@@ -533,6 +720,8 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 // is destroyed (unmapping the surface) while this subwindow is hidden. The surface keeps the
 // last frame it was given, so showing the subwindow again shows it.
 - (void) attachSubsurfaceOfMetalSurface: (WaylandMetalSurface *) metal {
+    if ([_parent isInvalidated])
+        return;
     struct wl_proxy *parentSurface = [_parent ensureSurface];
     WaylandDisplay *display = [_parent waylandDisplay];
     if (metal->subsurface || !parentSurface || !display->_subcompositor)
@@ -547,17 +736,21 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 
 - (void) detachMetalSubsurfaces {
     BOOL any = NO;
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
-        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
-        if (metal->subsurface) {
-            request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-            metal->subsurface = NULL;
-            any = YES;
+    @synchronized(self) {
+        for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
+            WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+            if (metal->subsurface) {
+                request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+                metal->subsurface = NULL;
+                any = YES;
+            }
         }
     }
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
-    if (any && parentSurface && ![_parent isInvalidated])
-        [_parent commitParentSurface: parentSurface];
+    if (any && ![_parent isInvalidated]) {
+        struct wl_proxy *parentSurface = [_parent ensureSurface];
+        if (parentSurface)
+            [_parent commitParentSurface: parentSurface];
+    }
     [[_parent waylandDisplay] flush];
 }
 
@@ -568,15 +761,22 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
 
 // An EGL child's subsurface is made again by its next swap (see -flush); a Metal layer's at once.
 - (void) parentSurfaceReplaced {
-    if (_visible)
+    if (_visible && ![_parent isInvalidated])
         [self attachMetalSubsurfaces];
 }
 
 - (void) attachMetalSubsurfaces {
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
-        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+    if ([_parent isInvalidated])
+        return;
+    for (WaylandMetalSurface *metal in [self metalSurfaces]) {
         [self attachSubsurfaceOfMetalSurface: metal];
         [self placeMetalSurface: metal frame: metal->frame];
+    }
+}
+
+- (NSArray *) metalSurfaces {
+    @synchronized(self) {
+        return [[_metalSurfaces objectEnumerator] allObjects];
     }
 }
 
@@ -608,12 +808,14 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
 // returns the topmost surface.
 - (struct wl_proxy *) stackMetalSurfacesAbove: (struct wl_proxy *) below {
     NSMutableArray *surfaces = [NSMutableArray array];
-    for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
-        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
-        if (metal->subsurface)
-            [surfaces addObject: metal];
+    @synchronized(self) {
+        for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
+            WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+            if (metal->subsurface && metal->layer != nil)
+                [surfaces addObject: metal];
+        }
+        [surfaces sortUsingFunction: (NSInteger (*)(id, id, void *)) compareLayerOrder context: NULL];
     }
-    [surfaces sortUsingFunction: (NSInteger (*)(id, id, void *)) compareLayerOrder context: NULL];
     for (WaylandMetalSurface *metal in surfaces) {
         union wl_argument args[] = {{.o = (struct wl_object *) below}};
         WaylandMarshal(metal->subsurface, WP_SUBSURFACE_PLACE_ABOVE, NULL, 0, args);
@@ -622,14 +824,25 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
     return below;
 }
 
+- (BOOL) metalSurfacePresentsCanStall {
+    return ![[[_parent waylandDisplay] renderManager] hasFifoManager];
+}
+
 - (BOOL) createMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    if (_metalSurfaces == nil)
-        _metalSurfaces = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
-    WaylandMetalSurface *existing = [_metalSurfaces objectForKey: layer];
-    if (existing != nil)
+    WaylandMetalSurface *existing = nil;
+    @synchronized(self) {
+        if (_metalSurfaces == nil)
+            _metalSurfaces = [[NSMapTable mapTableWithWeakToStrongObjects] retain];
+        if (_ownedMetalSurfaces == nil)
+            _ownedMetalSurfaces = [[NSMutableArray alloc] init];
+        existing = [[_metalSurfaces objectForKey: layer] retain];
+    }
+    if (existing != nil) {
+        [existing release];
         return [self updateMetalSurface: surface forLayer: layer frame: frame];
+    }
     if (!validFrame(frame) || [_parent isInvalidated])
         return NO;
     WaylandDisplay *display = [_parent waylandDisplay];
@@ -641,6 +854,8 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
     union wl_argument args[3] = {{.o = NULL}};
     metal->surface = WaylandCreateObject(display->_compositor, WP_COMPOSITOR_CREATE_SURFACE,
                                          &wl_surface_interface, args, 0, nil);
+    if (metal->surface == NULL)
+        return NO;
     if (display->_viewporter) {
         args[0].o = NULL; args[1].o = (struct wl_object *) metal->surface;
         metal->viewport = WaylandCreateObject(display->_viewporter, WP_VIEWPORTER_GET_VIEWPORT,
@@ -650,16 +865,21 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
     args[0].o = NULL;
     struct wl_proxy *region = WaylandCreateObject(display->_compositor, WP_COMPOSITOR_CREATE_REGION,
                                                   &wl_region_interface, args, 0, nil);
-    args[0].o = (struct wl_object *) region;
-    WaylandMarshal(metal->surface, WP_SURFACE_SET_INPUT_REGION, NULL, 0, args);
-    request(region, WP_REGION_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+    if (region != NULL) {
+        args[0].o = (struct wl_object *) region;
+        WaylandMarshal(metal->surface, WP_SURFACE_SET_INPUT_REGION, NULL, 0, args);
+        request(region, WP_REGION_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+    }
     metal->layer = layer;
     static NSUInteger sequence;
     metal->sequence = ++sequence;
     if (_visible)
         [self attachSubsurfaceOfMetalSurface: metal];
 
-    [_metalSurfaces setObject: metal forKey: layer];
+    @synchronized(self) {
+        [_metalSurfaces setObject: metal forKey: layer];
+        [_ownedMetalSurfaces addObject: metal];
+    }
     [self placeMetalSurface: metal frame: frame];
     [self describeMetalSurface: metal frame: frame surface: surface];
     return YES;
@@ -668,27 +888,94 @@ static NSComparisonResult compareLayerOrder(WaylandMetalSurface *a, WaylandMetal
 - (BOOL) updateMetalSurface: (CANativeSurface *) surface
                    forLayer: (CAMetalLayer *) layer
                       frame: (CGRect) frame {
-    WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
-    if (metal == nil || !validFrame(frame))
+    WaylandMetalSurface *metal = nil;
+    @synchronized(self) {
+        metal = [[_metalSurfaces objectForKey: layer] retain];
+    }
+    if (metal == nil || !validFrame(frame) || [_parent isInvalidated]) {
+        [metal release];
         return NO;
+    }
     [self placeMetalSurface: metal frame: frame];
     [self describeMetalSurface: metal frame: frame surface: surface];
+    [metal release];
     return YES;
 }
 
-- (void) destroyMetalSurfaceForLayer: (CAMetalLayer *) layer {
-    WaylandMetalSurface *metal = [[_metalSurfaces objectForKey: layer] retain];
+- (void) clearMetalSurfaceLayer: (CAMetalLayer *) layer {
+    @synchronized(self) {
+        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+        if (metal != nil) {
+            metal->layer = nil;
+            [_metalSurfaces removeObjectForKey: layer];
+        }
+    }
+}
+
+- (void) releaseMetalSurface: (CANativeSurface) surface destroySurface: (BOOL) destroyWlSurface {
+    if (surface.kind != CANativeSurfaceKindWayland || surface.surface == NULL)
+        return;
+    WaylandMetalSurface *metal = nil;
+    @synchronized(self) {
+        for (WaylandMetalSurface *candidate in _ownedMetalSurfaces) {
+            if (candidate->surface == surface.surface) {
+                metal = [candidate retain];
+                break;
+            }
+        }
+        if (metal != nil) {
+            if (destroyWlSurface)
+                [_ownedMetalSurfaces removeObjectIdenticalTo: metal];
+            if ([_metalSurfaces count] > 0) {
+                for (CAMetalLayer *layer in [[_metalSurfaces keyEnumerator] allObjects]) {
+                    if ([_metalSurfaces objectForKey: layer] == metal)
+                        [_metalSurfaces removeObjectForKey: layer];
+                }
+            }
+            metal->layer = nil;
+        }
+    }
     if (metal == nil)
         return;
-    [_metalSurfaces removeObjectForKey: layer];
-    if (metal->viewport) request(metal->viewport, WP_VIEWPORT_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    if (metal->subsurface) request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    request(metal->surface, WP_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
-    struct wl_proxy *parentSurface = [_parent ensureSurface];
-    if (parentSurface && ![_parent isInvalidated])
-        [_parent commitParentSurface: parentSurface];
+    if (metal->viewport) {
+        request(metal->viewport, WP_VIEWPORT_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+        metal->viewport = NULL;
+    }
+    if (metal->subsurface) {
+        request(metal->subsurface, WP_SUBSURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+        metal->subsurface = NULL;
+    }
+    if (destroyWlSurface && metal->surface) {
+        request(metal->surface, WP_SURFACE_DESTROY, WL_MARSHAL_FLAG_DESTROY);
+        metal->surface = NULL;
+    }
+    if (![_parent isInvalidated]) {
+        struct wl_proxy *parentSurface = [_parent ensureSurface];
+        if (parentSurface)
+            [_parent commitParentSurface: parentSurface];
+    }
     [[_parent waylandDisplay] flush];
     [metal release];
+}
+
+- (void) detachMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalSurface: surface destroySurface: NO];
+}
+
+- (void) detachMetalSurfaceForLayer: (CAMetalLayer *) layer {
+    CANativeSurface surface = {};
+    @synchronized(self) {
+        WaylandMetalSurface *metal = [_metalSurfaces objectForKey: layer];
+        if (metal == nil || metal->surface == NULL)
+            return;
+        surface.kind = CANativeSurfaceKindWayland;
+        surface.surface = metal->surface;
+    }
+    [self releaseMetalSurface: surface destroySurface: NO];
+}
+
+- (void) destroyMetalSurface: (CANativeSurface) surface {
+    [self releaseMetalSurface: surface destroySurface: YES];
 }
 
 @end

@@ -40,6 +40,10 @@ static int NSColor_ignoresAlpha = -1;
 
 NSNotificationName const NSSystemColorsDidChangeNotification = @"NSSystemColorsDidChangeNotification";
 
+FOUNDATION_EXPORT NSColor *NSSidebarGroupRowTextColor_isEmphasized(BOOL emphasized) {
+    return emphasized ? [NSColor alternateSelectedControlTextColor] : [NSColor secondaryLabelColor];
+}
+
 // NSColor_dynamic.m
 @interface NSColor_dynamic : NSColor
 #if __BLOCKS__
@@ -188,6 +192,25 @@ void NSColorInitializeDynamicSystemColors(void);
     return YES;
 }
 
+// Keyed archives hold the components as text with a terminating NUL: up to ten significant digits each, and the
+// alpha, which is the last one, only when it is not 1. Observed in archives that our own programs wrote on macOS
+// 10.14.4 and 26.7.3.
+static void encodeColorComponents(NSCoder *coder, NSString *key, const CGFloat *components, int count) {
+    NSMutableString *string = [NSMutableString string];
+
+    if (components[count - 1] == 1)
+        count--;
+    for (int i = 0; i < count; i++)
+        [string appendFormat: i == 0 ? @"%.10g" : @" %.10g", (double) components[i]];
+
+    const char *bytes = [string UTF8String];
+    [coder encodeBytes: (const uint8_t *) bytes length: strlen(bytes) + 1 forKey: key];
+}
+
+// The named constant colors are calibrated colors in a device space. An archive of one says so in a key of our own
+// (which other readers ignore), so that it is decoded equal to the constant: colors compare their color spaces by value.
+static NSString *const kDeviceSpaceKey = @"DarlingDeviceColorSpace";
+
 - (void) encodeWithCoder: (NSCoder *) coder {
 
     if ([coder allowsKeyedCoding]) {
@@ -202,54 +225,46 @@ void NSColorInitializeDynamicSystemColors(void);
 
             [self getRed: &r green: &g blue: &b alpha: &a];
             [coder encodeInt: 1 forKey: @"NSColorSpace"];
-            NSString *string =
-                    [NSString stringWithFormat: @"%f %f %f %f", r, g, b, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSRGB"];
+            const CGFloat components[] = {r, g, b, a};
+            encodeColorComponents(coder, @"NSRGB", components, 4);
+            if ([[self colorSpace] isEqual: [NSColorSpace sRGBColorSpace]]) {
+                // An sRGB color keeps its color space the way macOS 26.7.3 archives it: the exact components and an
+                // NSColorSpace (black-box observation of an archive's property list).
+                encodeColorComponents(coder, @"NSComponents", components, 4);
+                [coder encodeObject: [NSColorSpace sRGBColorSpace] forKey: @"NSCustomColorSpace"];
+            } else if ([[self colorSpace] isEqual: [NSColorSpace deviceRGBColorSpace]]) {
+                [coder encodeBool: YES forKey: kDeviceSpaceKey];
+            }
         } else if ([spaceName isEqualToString: NSDeviceRGBColorSpace]) {
             CGFloat r, g, b, a;
 
             [self getRed: &r green: &g blue: &b alpha: &a];
             [coder encodeInt: 2 forKey: @"NSColorSpace"];
-            NSString *string =
-                    [NSString stringWithFormat: @"%f %f %f %f", r, g, b, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSRGB"];
+            const CGFloat components[] = {r, g, b, a};
+            encodeColorComponents(coder, @"NSRGB", components, 4);
         } else if ([spaceName isEqualToString: NSCalibratedWhiteColorSpace]) {
             CGFloat g, a;
 
             [self getWhite: &g alpha: &a];
             [coder encodeInt: 3 forKey: @"NSColorSpace"];
-            NSString *string = [NSString stringWithFormat: @"%f %f", g, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSWhite"];
+            const CGFloat components[] = {g, a};
+            encodeColorComponents(coder, @"NSWhite", components, 2);
+            if ([[self colorSpace] isEqual: [NSColorSpace deviceGrayColorSpace]])
+                [coder encodeBool: YES forKey: kDeviceSpaceKey];
         } else if ([spaceName isEqualToString: NSDeviceWhiteColorSpace]) {
             CGFloat g, a;
 
             [self getWhite: &g alpha: &a];
             [coder encodeInt: 4 forKey: @"NSColorSpace"];
-            NSString *string = [NSString stringWithFormat: @"%f %f", g, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSWhite"];
+            const CGFloat components[] = {g, a};
+            encodeColorComponents(coder, @"NSWhite", components, 2);
         } else if ([spaceName isEqualToString: NSDeviceCMYKColorSpace]) {
             CGFloat c, m, y, k, a;
 
             [self getCyan: &c magenta: &m yellow: &y black: &k alpha: &a];
             [coder encodeInt: 5 forKey: @"NSColorSpace"];
-            NSString *string = [NSString
-                    stringWithFormat: @"%f %f %f %f %f", c, m, y, k, a];
-            NSData *data = [string dataUsingEncoding: NSASCIIStringEncoding];
-            [coder encodeBytes: [data bytes]
-                        length: [data length]
-                        forKey: @"NSCMYK"];
+            const CGFloat components[] = {c, m, y, k, a};
+            encodeColorComponents(coder, @"NSCMYK", components, 5);
         } else if ([spaceName isEqualToString: NSNamedColorSpace]) {
             [coder encodeInt: 6 forKey: @"NSColorSpace"];
             [coder encodeObject: [self catalogNameComponent]
@@ -349,10 +364,14 @@ void NSColorInitializeDynamicSystemColors(void);
     case 2: // NSDeviceRGBColor
     {
         CGFloat values[4] = {0, 0, 0, 1};
+        BOOL isSRGB = NO;
 
         if (keyed != nil) {
+            NSColorSpace *custom = [keyed decodeObjectOfClass: [NSColorSpace class] forKey: @"NSCustomColorSpace"];
+            isSRGB = [custom isEqual: [NSColorSpace sRGBColorSpace]];
+
             NSUInteger length;
-            const uint8_t *rgb = [keyed decodeBytesForKey: @"NSRGB"
+            const uint8_t *rgb = [keyed decodeBytesForKey: isSRGB ? @"NSComponents" : @"NSRGB"
                                            returnedLength: &length];
             NSString *string = [[[NSString alloc]
                     initWithBytes: rgb
@@ -372,7 +391,14 @@ void NSColorInitializeDynamicSystemColors(void);
                 values[i] = fvalues[i];
         }
 
-        if (colorSpace == 1)
+        if (isSRGB)
+            result = [NSColor colorWithSRGBRed: values[0]
+                                         green: values[1]
+                                          blue: values[2]
+                                         alpha: values[3]];
+        else if (colorSpace == 1 && [keyed decodeBoolForKey: kDeviceSpaceKey])
+            result = makeConstantRGB(values);
+        else if (colorSpace == 1)
             result = [NSColor colorWithCalibratedRed: values[0]
                                                green: values[1]
                                                 blue: values[2]
@@ -410,7 +436,9 @@ void NSColorInitializeDynamicSystemColors(void);
                 values[i] = fvalues[i];
         }
 
-        if (colorSpace == 3)
+        if (colorSpace == 3 && [keyed decodeBoolForKey: kDeviceSpaceKey])
+            result = makeConstantWhite(values);
+        else if (colorSpace == 3)
             result = [NSColor colorWithCalibratedWhite: values[0]
                                                  alpha: values[1]];
         else
@@ -429,7 +457,8 @@ void NSColorInitializeDynamicSystemColors(void);
                                             returnedLength: &length];
             NSString *string = [[[NSString alloc]
                     initWithBytes: cmyk
-                           length: length - 1
+                           length: length > 0 && cmyk[length - 1] == 0 ? length - 1
+                                                                     : length
                          encoding: NSUTF8StringEncoding] autorelease];
             NSArray *components = [string componentsSeparatedByString: @" "];
             int count = [components count];
@@ -791,10 +820,25 @@ static NSColor *dynamicColor(NSColorName name, NSColor *(*function)(NSAppearance
     return [[[NSColor_dynamic alloc] initWithName: name function: function argument: nil] autorelease];
 }
 
+// The accent the user chose, from -1 to 6. Any other number stands for the default, as on macOS 26.7.3, where the old
+// Graphite setting (AppleAquaColorVariant 6) counts when there is no AppleAccentColor.
+// Test: tests/appkit-default-accent-color.m
+NSInteger _NSAccentCodeFromDefaults(void) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    id accent = [defaults objectForKey: @"AppleAccentColor"];
+    if (accent != nil)
+        return [accent integerValue];
+    return [defaults integerForKey: @"AppleAquaColorVariant"] == 6 ? -1 : NSIntegerMin;
+}
+
 static NSColor *accentColorFromDefaults(NSAppearance *appearance, id unused) {
-    id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
-    NSInteger code = (val != nil) ? [val integerValue] : 4;
-    return [NSColor _accentColorForCode: code dark: isDarkAppearance(appearance)];
+    return [NSColor _accentColorForCode: _NSAccentCodeFromDefaults() dark: isDarkAppearance(appearance)];
+}
+
+// Private, imported by Freeform. Blue chosen by the user is not the default.
+BOOL NSColorControlAccentIsDefaultColor(void) {
+    NSInteger code = _NSAccentCodeFromDefaults();
+    return code < -1 || code > 6;
 }
 
 // The selection colours follow the highlight colour the General preference pane writes together with the
@@ -830,8 +874,7 @@ static const AccentSelectionColors *accentSelectionTable(void) {
 
 // The row the AppleAccentColor setting selects (keyboard focus indicator).
 static const AccentSelectionColors *accentSelectionColors(void) {
-    id val = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
-    NSInteger code = (val != nil) ? [val integerValue] : 4;
+    NSInteger code = _NSAccentCodeFromDefaults();
     if (code < -1 || code > 6)
         code = 4;
     return &accentSelectionTable()[code + 1];
@@ -932,6 +975,13 @@ void NSColorInitializeDynamicSystemColors(void) {
                                                        constantRGB(0.196, 0.196, 0.196, 1.0));
     registerDynamicSystemColor(@"unemphasizedSelectedContentBackgroundColor", [NSColor colorWithSRGBRed: 0.862745f green: 0.862745f blue: 0.862745f alpha: 1.0f],
                                                                              [NSColor colorWithSRGBRed: 0.274510f green: 0.274510f blue: 0.274510f alpha: 1.0f]);
+    // The same colours under their older names, and the unemphasized selection of a source list (see NSTableRowView.m).
+    registerDynamicSystemColor(@"secondarySelectedControlColor", [NSColor colorWithSRGBRed: 0.862745f green: 0.862745f blue: 0.862745f alpha: 1.0f],
+                                                                [NSColor colorWithSRGBRed: 0.274510f green: 0.274510f blue: 0.274510f alpha: 1.0f]);
+    registerDynamicSystemColor(@"alternateSelectedControlColor", [NSColor colorWithSRGBRed: 0.0f green: 0.388235f blue: 0.882353f alpha: 1.0f],
+                                                                [NSColor colorWithSRGBRed: 0.0f green: 0.345098f blue: 0.815686f alpha: 1.0f]);
+    registerDynamicSystemColor(@"_sourceListUnemphasizedSelectionColor", [NSColor colorWithSRGBRed: 0.862745f green: 0.862745f blue: 0.862745f alpha: 1.0f],
+                                                                        [NSColor colorWithSRGBRed: 0.317647f green: 0.317647f blue: 0.317647f alpha: 1.0f]);
     registerDynamicSystemColor(@"unemphasizedSelectedTextColor", constantWhite(0.0, 1.0), constantWhite(1.0, 1.0));
     registerDynamicSystemColor(@"unemphasizedSelectedTextBackgroundColor", [NSColor colorWithSRGBRed: 0.863f green: 0.863f blue: 0.863f alpha: 1.0f],
                                                                           [NSColor colorWithSRGBRed: 0.275f green: 0.275f blue: 0.275f alpha: 1.0f]);
@@ -961,16 +1011,15 @@ void NSColorInitializeDynamicSystemColors(void) {
 }
 
 // A System catalog color that display backends may not know: the value a
-// backend registered in the catalog, else the given default.
+// backend registered in the catalog, else the given default, returned as
+// the shared System catalog instance.
 static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
     NSColorInitializeDynamicSystemColors();
-    NSColor *color = [[NSDisplay currentDisplay] colorWithName: name];
-
-    if (color == nil)
-        color = NSColorGetCatalogColor(@"System", name);
-    return [NSColor_catalog colorWithCatalogName: @"System"
-                                       colorName: name
-                                           color: color ? color : fallback];
+    if (NSColorGetCatalogColor(@"System", name) == nil) {
+        NSColor *color = [[NSDisplay currentDisplay] colorWithName: name];
+        NSColorSetCatalogColor(@"System", name, color ? color : fallback);
+    }
+    return [NSColor colorWithCatalogName: @"System" colorName: name];
 }
 
 // Label text at decreasing emphasis: black with less alpha than labelColor.
@@ -1873,3 +1922,12 @@ static NSColor *withSystemEffect(NSAppearance *appearance, id argument) {
 }
 
 @end
+
+#import <AppKit/NSCalledStandins-Private.h>
+
+// Observed on macOS 26.1: with AppleAccentColor unset (or -1) this returns -2; with 0..6 it returns that value.
+NSInteger NSColorGetUserAccentColor(void) {
+    id accent = [[NSUserDefaults standardUserDefaults] objectForKey: @"AppleAccentColor"];
+    NSInteger code = [accent respondsToSelector: @selector(integerValue)] ? [accent integerValue] : -2;
+    return code >= 0 ? code : -2;
+}

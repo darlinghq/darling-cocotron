@@ -9,6 +9,8 @@ typedef struct __CTTypesetter* CTTypesetterRef;
 // CFNumber: the embedding level (0 left to right, 1 right to left) that
 // overrides the Unicode bidirectional algorithm
 CORETEXT_EXPORT const CFStringRef kCTTypesetterOptionForcedEmbeddingLevel;
+// CFBoolean: whether to accept text that is extremely costly to lay out
+CORETEXT_EXPORT const CFStringRef kCTTypesetterOptionAllowUnboundedLayout;
 
 CORETEXT_EXPORT CFTypeID CTTypesetterGetTypeID(void);
 

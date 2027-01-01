@@ -56,6 +56,8 @@ typedef NS_ENUM(NSUInteger, NSBoxType) {
         NSTitlePosition _titlePosition;
         BOOL _isTransparent;
         id _customData;
+        NSView *_contentView; // not retained, it is a subview
+        BOOL _isSettingSubviews;
     NS_EXTRA_IVARS_END(NSBox)
 }
 

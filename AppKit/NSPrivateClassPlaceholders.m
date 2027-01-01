@@ -28,10 +28,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // to an instance an application made itself raises "unrecognized selector" instead of pretending to work. NSCGImageRep, the third name
 // of this kind, has behaviour and is in NSCGImageRep.m.
 
+#import <AppKit/NSButton.h>
 #import <AppKit/NSImageRep.h>
+#import <AppKit/NSMenu.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSView.h>
+#import <AppKit/NSVisualEffectView.h>
 #import <AppKit/NSWindow.h>
 
 @interface NSToolbarItemViewer : NSView
@@ -143,6 +146,83 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (BOOL) canBecomeVisibleWithoutLogin {
     return YES;
+}
+
+@end
+
+// NSPopoverFrame, the private frame view of a popover: QuickLookUI's QLPreviewBackgroundView subclasses it (superclass
+// NSVisualEffectView, observed in a Darling guest through the Objective-C runtime). Without the export, the cache's QuickLookUI keeps
+// Apple's unregistered AppKit chain and +[QLPreviewPanel sharedPreviewPanel] raises on -initWithFrame:. A subclass behaves as
+// NSVisualEffectView. Test: tests/appkit-popover-frame-placeholder.m
+
+// The methods are those sent to it while QuickLookUI creates its preview panel (checked on macOS 26.7.3: all four are understood by
+// the original, while -openGLContext is not, so it is not defined here). Darling's popover frame draws nothing, so the setters
+// keep no state. GUESS: the argument types (the selectors were observed in a Darling guest, not their types).
+@interface NSPopoverFrame : NSVisualEffectView
+- (void) setUsesLayerMasking: (BOOL) usesLayerMasking;
+- (void) setContentInset: (CGFloat) contentInset;
+- (void) setAnchorEdge: (NSRectEdge) anchorEdge;
+- (void) setShouldInsetForAnchor: (BOOL) shouldInsetForAnchor;
+@end
+
+@implementation NSPopoverFrame
+
+- (void) setUsesLayerMasking: (BOOL) usesLayerMasking {
+}
+
+- (void) setContentInset: (CGFloat) contentInset {
+}
+
+- (void) setAnchorEdge: (NSRectEdge) anchorEdge {
+}
+
+- (void) setShouldInsetForAnchor: (BOOL) shouldInsetForAnchor {
+}
+
+@end
+
+// Electron/Chromium weak-links _OBJC_CLASS_$__NSThemeWidget from AppKit.
+// Observed via black-box runtime probe (07r / in6-probe2-20261226 / p-themewidget) on macOS 26.1 arm64:
+// _NSThemeWidget -> NSButton -> NSControl -> NSView -> NSResponder -> NSObject.
+// Darling's own window buttons remain NSStandardWindowButton (: NSButton), so nothing here creates
+// instances and no private methods are added (unrecognized selectors fail loud).
+// Test: tests/appkit-theme-widget-placeholder.m
+@interface _NSThemeWidget : NSButton
+@end
+
+@implementation _NSThemeWidget
+@end
+
+// Two private classes behind the Services menu. Applications look them up by name, check that they implement the methods below and
+// exchange the implementation of -populateMenu:withServiceEntries:forDisplay: to filter the entries; some do not start when the
+// check fails. Observed on macOS 26.7.3 through the Objective-C runtime and on instances: both are subclasses of NSObject, the
+// methods have these types, a new entry has no bundle identifier, and populating a menu with an empty array removes the items it had.
+//
+// Darling has no Services registry (see NSUpdateDynamicServices), so there are no entries to put into a menu, nothing here creates an
+// instance, and an exchanged implementation is never called. The other macOS methods are absent and raise "unrecognized selector".
+// Test: tests/appkit-services-menu-updater.m
+@interface _NSServiceEntry : NSObject
+- (NSString *) bundleIdentifier;
+@end
+
+@implementation _NSServiceEntry
+
+// An entry that stands for no service, the only kind there is here.
+- (NSString *) bundleIdentifier {
+    return nil;
+}
+
+@end
+
+@interface _NSServicesMenuUpdater : NSObject
+- (void) populateMenu: (NSMenu *) menu withServiceEntries: (NSArray *) entries forDisplay: (BOOL) forDisplay;
+@end
+
+@implementation _NSServicesMenuUpdater
+
+// STUB: adds no items, whatever the entries are, as none of them can stand for a service.
+- (void) populateMenu: (NSMenu *) menu withServiceEntries: (NSArray *) entries forDisplay: (BOOL) forDisplay {
+    [menu removeAllItems];
 }
 
 @end

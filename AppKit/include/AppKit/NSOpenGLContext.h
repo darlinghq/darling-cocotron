@@ -28,7 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <OpenGL/OpenGL.h>
 #endif
 
-@class NSOpenGLPixelFormat, NSOpenGLPixelBuffer, NSView;
+@class NSOpenGLPixelFormat, NSOpenGLPixelBuffer, NSView, NSWindow;
 
 typedef NS_ENUM(NSInteger, NSOpenGLContextParameter) {
     NSOpenGLContextParameterSwapRectangle = 200,
@@ -62,6 +62,7 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
     void *_glContext;
     NS_EXTRA_IVARS_BEGIN(NSOpenGLContext)
         NSView *_view;
+        NSWindow *_subwindowWindow;
         CGSubWindow *_subwindow;
 #ifdef DARLING
         CGLWindowRef _cglWindow;
@@ -71,8 +72,9 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
         // The id of the surface the drawable is registered as with CoreGraphics (see
         // _CGSAddWindowSurface), 0 while there is no drawable.
         int _surfaceID;
-        BOOL _hasPrepared, _drawableAttachmentSucceeded, _presentObserved;
+        BOOL _hasPrepared, _drawableAttachmentSucceeded, _presentObserved, _extendedRange;
         int _viewportResetPending;
+        int _updatePending; // an update of another thread waits for the main thread
     NS_SIDE_IVARS_END(NSOpenGLContext)
 }
 

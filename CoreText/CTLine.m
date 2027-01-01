@@ -1,10 +1,24 @@
+#include "KTEmojiPresentation.h"
+#import "KTFrameInternal.h"
+#import <CoreText/CTTextTab.h>
+#import <Foundation/NSObjCRuntime.h>
 #import <CoreText/CTLine.h>
 #import <CoreText/CTRun.h>
+#import <CoreText/CTParagraphStyle.h>
 #import <CoreText/CTStringAttributes.h>
 #import "KTCoreTextInternal.h"
+#include "KTDefaultIgnorables.h"
+#include "KTBidi.h"
+#import "KTShaper.h"
+#include <unicode/ubidi.h>
+#include <unicode/uchar.h>
+#include <unicode/uscript.h>
+#include <unicode/utf16.h>
 #include <stdlib.h>
+#include <string.h>
 #include <math.h>
 #include <CoreFoundation/CFRuntime.h>
+#include "darling-ustring.h"
 #include <pthread.h>
 
 struct KTCoreTextObject {
@@ -59,6 +73,8 @@ const CFStringRef KTLineWidthKey = CFSTR("KTLineWidth");
 const CFStringRef KTLineAscentKey = CFSTR("KTLineAscent");
 const CFStringRef KTLineDescentKey = CFSTR("KTLineDescent");
 const CFStringRef KTLineLeadingKey = CFSTR("KTLineLeading");
+// The paragraph level of a line that was ordered by the bidirectional algorithm; other lines have none.
+const CFStringRef KTLineBaseLevelKey = CFSTR("KTLineBaseLevel");
 
 const CFStringRef KTRunAttributesKey = CFSTR("KTRunAttributes");
 const CFStringRef KTRunGlyphsKey = CFSTR("KTRunGlyphs");
@@ -72,6 +88,7 @@ const CFStringRef KTRunWidthKey = CFSTR("KTRunWidth");
 const CFStringRef KTRunAscentKey = CFSTR("KTRunAscent");
 const CFStringRef KTRunDescentKey = CFSTR("KTRunDescent");
 const CFStringRef KTRunLeadingKey = CFSTR("KTRunLeading");
+const CFStringRef KTRunStatusKey = CFSTR("KTRunStatus");
 
 CFIndex KTCoreTextDictionaryGetIndex(CFDictionaryRef dictionary,
                                     CFStringRef key)
@@ -161,87 +178,216 @@ static bool separatorTakesOwnRunWithoutGlyph(UniChar character)
     return (character == 0x2028 || character == 0x2029) && lineSeparatorsHaveMojaveMetrics();
 }
 
-static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
-                                 CFRange range, CGFloat *linePosition)
+#define KT_RUN_STACK_CAP 128
+
+static inline bool isPrintableASCII(UniChar c)
 {
-    CFDictionaryRef attributes = CFAttributedStringGetAttributes(
-            attributedString, range.location, NULL);
-    CTFontRef font = (CTFontRef)CFDictionaryGetValue(attributes,
-                                                     kCTFontAttributeName);
-    if (font == NULL)
-        font = (CTFontRef)CFDictionaryGetValue(attributes,
-                                               CFSTR("NSFontAttributeName"));
-    if (font == NULL || range.length <= 0)
+    return c >= 0x20 && c < 0x7F;
+}
+
+// The room that kerning or tracking adds after each glyph. Tracking replaces kerning, also when it is 0.
+static CGFloat glyphSpacing(CFDictionaryRef attributes)
+{
+    bool tracked = CFDictionaryGetValue(attributes, kCTTrackingAttributeName) != NULL;
+    return KTCoreTextDictionaryGetFloat(attributes, tracked ? kCTTrackingAttributeName : kCTKernAttributeName);
+}
+
+static CFDictionaryRef createRunWithGlyphs(CFAttributedStringRef attributedString,
+                                           CFDictionaryRef attributes,
+                                           CTFontRef font,
+                                           CFRange range,
+                                           const UniChar *characters,
+                                           const CGGlyph *preGlyphs,
+                                           CGFloat *linePosition)
+{
+    if (attributes == NULL || font == NULL || range.length <= 0 ||
+        characters == NULL || preGlyphs == NULL)
         return NULL;
 
     size_t count = (size_t)range.length;
-    if (count > SIZE_MAX / sizeof(UniChar) ||
-        count > SIZE_MAX / sizeof(CGGlyph) ||
+    if (count > SIZE_MAX / sizeof(CGGlyph) ||
         count > SIZE_MAX / sizeof(CGPoint) ||
         count > SIZE_MAX / sizeof(CGSize) ||
         count > SIZE_MAX / sizeof(CFIndex))
         return NULL;
 
-    UniChar *characters = calloc(count, sizeof(*characters));
-    CGGlyph *glyphs = calloc(count, sizeof(*glyphs));
-    CGPoint *positions = calloc(count, sizeof(*positions));
-    CGSize *advances = calloc(count, sizeof(*advances));
-    CFIndex *indices = calloc(count, sizeof(*indices));
-    if (characters == NULL || glyphs == NULL || positions == NULL ||
-        advances == NULL || indices == NULL) {
-        free(characters);
-        free(glyphs);
-        free(positions);
-        free(advances);
-        free(indices);
-        return NULL;
+    bool allPrintableASCII = true;
+    bool needsBlank = false;
+    bool hasDeleted = false;
+    bool hasZeroAdvance = false;
+    for (size_t index = 0; index < count; ++index) {
+        UniChar c = characters[index];
+        if (!isPrintableASCII(c)) {
+            allPrintableASCII = false;
+            if (c == '\t' || isLineSeparator(c)) {
+                needsBlank = true;
+                if (!separatorTakesSpaceAdvance(c))
+                    hasZeroAdvance = true;
+            } else if (KTIsZeroWidthBlankCharacter(c)) {
+                needsBlank = true;
+                hasZeroAdvance = true;
+            } else if (KTIsDeletedCharacter(c)) {
+                hasDeleted = true;
+                hasZeroAdvance = true;
+            }
+        }
     }
 
-    CFStringGetCharacters(CFAttributedStringGetString(attributedString), range,
-                          characters);
-    CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
-    // A separator is drawn as the space glyph (blank, not the missing glyph box), with the space's advance or none.
-    UniChar space = ' ';
-    CGGlyph blank = 0;
-    CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
-    for (CFIndex index = 0; index < range.length; ++index)
-        if (isLineSeparator(characters[index]))
-            glyphs[index] = blank;
-    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, glyphs,
-                               advances, range.length);
-    for (CFIndex index = 0; index < range.length; ++index)
-        if (isLineSeparator(characters[index]) && !separatorTakesSpaceAdvance(characters[index]))
-            advances[index] = CGSizeZero;
+    CGGlyph stackGlyphs[KT_RUN_STACK_CAP];
+    CGPoint stackPositions[KT_RUN_STACK_CAP];
+    CGSize stackAdvances[KT_RUN_STACK_CAP];
+    CFIndex stackIndices[KT_RUN_STACK_CAP];
+    CGGlyph *heapGlyphs = NULL;
+    CGPoint *heapPositions = NULL;
+    CGSize *heapAdvances = NULL;
+    CFIndex *heapIndices = NULL;
 
-    CFStringRef string = CFAttributedStringGetString(attributedString);
-    // Pair kerning applies unless the run carries an explicit kerning value (0 switches it off).
-    bool pairKerning = CFDictionaryGetValue(attributes, kCTKernAttributeName) == NULL;
+    CGPoint *positions = stackPositions;
+    CGSize *advances = stackAdvances;
+    CFIndex *indices = stackIndices;
+    if (count > KT_RUN_STACK_CAP) {
+        heapPositions = malloc(count * sizeof(*heapPositions));
+        heapAdvances = malloc(count * sizeof(*heapAdvances));
+        heapIndices = malloc(count * sizeof(*heapIndices));
+        if (heapPositions == NULL || heapAdvances == NULL || heapIndices == NULL) {
+            free(heapPositions);
+            free(heapAdvances);
+            free(heapIndices);
+            return NULL;
+        }
+        positions = heapPositions;
+        advances = heapAdvances;
+        indices = heapIndices;
+    }
+
+    CGGlyph *glyphs = NULL;
+    const CGGlyph *activeGlyphs = preGlyphs;
+    if (needsBlank || hasDeleted) {
+        if (count > KT_RUN_STACK_CAP) {
+            heapGlyphs = malloc(count * sizeof(*heapGlyphs));
+            if (heapGlyphs == NULL) {
+                free(heapPositions);
+                free(heapAdvances);
+                free(heapIndices);
+                return NULL;
+            }
+            glyphs = heapGlyphs;
+        } else {
+            glyphs = stackGlyphs;
+        }
+        memcpy(glyphs, preGlyphs, count * sizeof(*glyphs));
+        CGGlyph blank = 0;
+        if (needsBlank) {
+            // A separator or zero-width blank is drawn as the space glyph (blank, not the missing glyph box).
+            UniChar space = ' ';
+            CTFontGetGlyphsForCharacters(font, &space, &blank, 1);
+        }
+        for (size_t index = 0; index < count; ++index) {
+            if (characters[index] == '\t' || isLineSeparator(characters[index]) ||
+                    KTIsZeroWidthBlankCharacter(characters[index]))
+                glyphs[index] = blank;
+            else if (KTIsDeletedCharacter(characters[index]))
+                glyphs[index] = KT_DELETED_GLYPH;
+        }
+        activeGlyphs = glyphs;
+    }
+
+    CTFontGetAdvancesForGlyphs(font, kCTFontOrientationDefault, activeGlyphs,
+                               advances, range.length);
+    if (hasZeroAdvance) {
+        for (size_t index = 0; index < count; ++index)
+            if (characters[index] == '\t' ||
+                (isLineSeparator(characters[index]) && !separatorTakesSpaceAdvance(characters[index])) ||
+                KTIsDefaultIgnorableCharacter(characters[index]))
+                advances[index] = CGSizeZero;
+    }
+
+    // A mark gets none: it is reset below, and its base keeps the spacing of the cluster.
+    CGFloat spacing = glyphSpacing(attributes);
+    if (spacing != 0) {
+        for (size_t index = 0; index < count; ++index)
+            if (characters[index] != '\t' && !KTIsDefaultIgnorableCharacter(characters[index]))
+                advances[index].width += spacing;
+    }
+
+    // Pair kerning applies unless the kerning of the run is 0, which switches it off.
+    bool pairKerning = CFDictionaryGetValue(attributes, kCTKernAttributeName) == NULL ||
+            KTCoreTextDictionaryGetFloat(attributes, kCTKernAttributeName) != 0;
     CFIndex previousBase = -1;
     CGFloat runWidth = 0;
-    for (CFIndex index = 0; index < range.length; ++index) {
-        CFIndex characterIndex = range.location + index;
-        CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
-                string, characterIndex);
-        if (cluster.location >= range.location &&
-            cluster.location < characterIndex) {
-            CFIndex baseIndex = cluster.location - range.location;
-            positions[index] = positions[baseIndex];
-            advances[index] = CGSizeZero;
-            indices[index] = cluster.location;
-        } else {
-            bool separator = isLineSeparator(characters[index]);
-            if (pairKerning && previousBase >= 0 && !separator) {
-                CGFloat kerning = KTFontGetPairKerning(font, glyphs[previousBase], glyphs[index]);
+    if (allPrintableASCII) {
+        for (CFIndex index = 0; index < range.length; ++index) {
+            if (pairKerning && previousBase >= 0) {
+                CGFloat kerning = KTFontGetPairKerning(font, activeGlyphs[previousBase], activeGlyphs[index]);
                 advances[previousBase].width += kerning;
                 runWidth += kerning;
             }
             positions[index] = CGPointMake(*linePosition + runWidth, 0);
-            indices[index] = characterIndex;
+            indices[index] = range.location + index;
             runWidth += advances[index].width;
-            previousBase = separator ? -1 : index;
+            previousBase = index;
+        }
+    } else {
+        CFStringRef string = CFAttributedStringGetString(attributedString);
+        bool prefixPrintableASCII = true;
+        for (CFIndex index = 0; index < range.length; ++index) {
+            UniChar c = characters[index];
+            CFIndex characterIndex = range.location + index;
+            bool isCombiningContinuation = false;
+            CFIndex baseLocation = characterIndex;
+            if (!isPrintableASCII(c))
+                prefixPrintableASCII = false;
+            if (index > 0 && !prefixPrintableASCII) {
+                CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
+                        string, characterIndex);
+                // U+034F joins the letters around it into one composed sequence, but CoreText still sets the letter after it
+                // beside the one before (tests/coretext-default-ignorables.m).
+                bool joined = characters[index - 1] == 0x034F &&
+                        !CFCharacterSetIsCharacterMember(CFCharacterSetGetPredefined(kCFCharacterSetNonBase), c);
+                if (!joined && cluster.location >= range.location &&
+                    cluster.location < characterIndex) {
+                    isCombiningContinuation = true;
+                    baseLocation = cluster.location;
+                }
+            }
+            if (isCombiningContinuation) {
+                CFIndex baseIndex = baseLocation - range.location;
+                positions[index] = positions[baseIndex];
+                advances[index] = CGSizeZero;
+                indices[index] = baseLocation;
+            } else {
+                bool separator = isLineSeparator(c);
+                bool ignorable = KTIsDefaultIgnorableCharacter(c);
+                if (pairKerning && previousBase >= 0 && !separator && !ignorable) {
+                    CGFloat kerning = KTFontGetPairKerning(font, activeGlyphs[previousBase], activeGlyphs[index]);
+                    advances[previousBase].width += kerning;
+                    runWidth += kerning;
+                }
+                positions[index] = CGPointMake(*linePosition + runWidth, 0);
+                indices[index] = characterIndex;
+                runWidth += advances[index].width;
+                // Pairs kern across an ignorable character as if it were not there.
+                if (!ignorable)
+                    previousBase = separator ? -1 : index;
+            }
         }
     }
     *linePosition += runWidth;
+
+    // Deleted characters leave no glyph, except one that starts the run.
+    size_t glyphCount = count;
+    if (hasDeleted) {
+        glyphCount = 0;
+        for (size_t index = 0; index < count; ++index) {
+            if (glyphCount > 0 && KTIsDeletedCharacter(characters[index]))
+                continue;
+            glyphs[glyphCount] = glyphs[index];
+            positions[glyphCount] = positions[index];
+            advances[glyphCount] = advances[index];
+            indices[glyphCount] = indices[index];
+            ++glyphCount;
+        }
+    }
 
     CFMutableDictionaryRef run = CFDictionaryCreateMutable(
             kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
@@ -253,36 +399,35 @@ static CFDictionaryRef createRun(CFAttributedStringRef attributedString,
     CFRelease(runAttributes);
 
     CFDataRef data = CFDataCreate(kCFAllocatorDefault,
-                                  (const UInt8 *)glyphs,
-                                  count * sizeof(*glyphs));
+                                  (const UInt8 *)activeGlyphs,
+                                  glyphCount * sizeof(*activeGlyphs));
     CFDictionarySetValue(run, KTRunGlyphsKey, data);
     CFRelease(data);
     data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)positions,
-                        count * sizeof(*positions));
+                        glyphCount * sizeof(*positions));
     CFDictionarySetValue(run, KTRunPositionsKey, data);
     CFRelease(data);
     data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)advances,
-                        count * sizeof(*advances));
+                        glyphCount * sizeof(*advances));
     CFDictionarySetValue(run, KTRunAdvancesKey, data);
     CFRelease(data);
     data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *)indices,
-                        count * sizeof(*indices));
+                        glyphCount * sizeof(*indices));
     CFDictionarySetValue(run, KTRunIndicesKey, data);
     CFRelease(data);
 
     KTCoreTextDictionarySetIndex(run, KTRunRangeLocationKey, range.location);
     KTCoreTextDictionarySetIndex(run, KTRunRangeLengthKey, range.length);
-    KTCoreTextDictionarySetIndex(run, KTRunGlyphCountKey, range.length);
+    KTCoreTextDictionarySetIndex(run, KTRunGlyphCountKey, glyphCount);
     KTCoreTextDictionarySetFloat(run, KTRunWidthKey, runWidth);
     KTCoreTextDictionarySetFloat(run, KTRunAscentKey, CTFontGetAscent(font));
     KTCoreTextDictionarySetFloat(run, KTRunDescentKey, CTFontGetDescent(font));
     KTCoreTextDictionarySetFloat(run, KTRunLeadingKey, CTFontGetLeading(font));
 
-    free(characters);
-    free(glyphs);
-    free(positions);
-    free(advances);
-    free(indices);
+    free(heapGlyphs);
+    free(heapPositions);
+    free(heapAdvances);
+    free(heapIndices);
     return run;
 }
 
@@ -299,60 +444,74 @@ static CTFontRef fontForAttributes(CFDictionaryRef attributes)
 enum {
     kRunFlagNone = 0,
     kRunFlagCluster = 1,   // a composed character sequence the font lacks a glyph for: a cluster run with a fallback font
-    kRunFlagSeparator = 2, // a separator alone in an ordinary run (separatorTakesOwnRunWithoutGlyph)
+    kRunFlagSeparator = 2, // a tab or a separator alone in an ordinary run
 };
 
 // Marks the characters of `range` that need a run of their own: every unit of a composed character sequence the font has no
 // glyph for (the cluster run picks a fallback font; a base with a combining mark the font has stays in the run, as on macOS
 // 26.7.3 and 10.14.4), and the separators of separatorTakesOwnRunWithoutGlyph(). Other separators never do, even inside a
-// \r\n sequence. Returns NULL when there are none, or on failure. The caller frees the result.
-static unsigned char *createClusterRunFlags(CFAttributedStringRef attributedString,
-                                            CFRange range, CTFontRef font)
+// \r\n sequence. Returns NULL when there are none, or on failure. If the returned pointer differs from stackFlags, the
+// caller frees it.
+static inline unsigned char *allocClusterFlags(unsigned char **flags,
+                                               size_t count,
+                                               unsigned char *stackFlags,
+                                               size_t stackCap)
 {
-    if (font == NULL || range.length <= 0)
+    if (*flags != NULL)
+        return *flags;
+    if (count <= stackCap) {
+        memset(stackFlags, 0, count * sizeof(*stackFlags));
+        *flags = stackFlags;
+    } else {
+        *flags = calloc(count, sizeof(**flags));
+    }
+    return *flags;
+}
+
+static unsigned char *scanClusterRunFlags(CFStringRef string,
+                                          CFRange range,
+                                          const UniChar *characters,
+                                          const CGGlyph *glyphs,
+                                          unsigned char *stackFlags,
+                                          size_t stackCap)
+{
+    if (range.length <= 0 || characters == NULL || glyphs == NULL)
         return NULL;
 
     size_t count = (size_t)range.length;
-    UniChar *characters = calloc(count, sizeof(*characters));
-    CGGlyph *glyphs = calloc(count, sizeof(*glyphs));
-    unsigned char *flags = calloc(count, sizeof(*flags));
-    if (characters == NULL || glyphs == NULL || flags == NULL) {
-        free(characters);
-        free(glyphs);
-        free(flags);
-        return NULL;
-    }
-
-    CFStringRef string = CFAttributedStringGetString(attributedString);
-    CFStringGetCharacters(string, range, characters);
-    CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
-    bool needed = false;
+    unsigned char *flags = NULL;
     for (CFIndex index = 0; index < range.length; ++index) {
-        if (isLineSeparator(characters[index])) {
-            if (glyphs[index] == 0 && separatorTakesOwnRunWithoutGlyph(characters[index])) {
+        UniChar c = characters[index];
+        if (c == '\t' || isLineSeparator(c)) {
+            if (c == '\t' || (glyphs[index] == 0 && separatorTakesOwnRunWithoutGlyph(c))) {
+                if (allocClusterFlags(&flags, count, stackFlags, stackCap) == NULL)
+                    return NULL;
                 flags[index] = kRunFlagSeparator;
-                needed = true;
             }
             continue;
         }
-        if (glyphs[index] == 0) {
+        // A missing glyph for an ignorable character asks for no fallback font. The text and emoji variation selectors
+        // do: they can change which font the whole sequence needs (as for U+FE0F on macOS 26.7.3, but not U+FE00).
+        bool selector = c == 0xFE0E || c == 0xFE0F;
+        // An emoji may take another font than one that has a glyph for it, and so may what U+FE0F makes one, such as U+00A9.
+        if ((glyphs[index] == 0 && (selector || !KTIsDefaultIgnorableCharacter(c))) ||
+            (c >= 0x2300 && c < 0xD800 && KTHasEmojiPresentation(characters, range.length, index)) ||
+            (c == 0xFE0F && index > 0 && KTHasEmojiPresentation(characters, range.length, index - 1))) {
+            if (allocClusterFlags(&flags, count, stackFlags, stackCap) == NULL)
+                return NULL;
             CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(
                     string, range.location + index);
             CFIndex from = MAX(cluster.location, range.location) - range.location;
             CFIndex to = MIN(cluster.location + cluster.length, range.location + range.length) - range.location;
             for (CFIndex mark = from; mark < to; ++mark)
                 flags[mark] = kRunFlagCluster;
-            needed = true;
         }
-    }
-    free(characters);
-    free(glyphs);
-    if (!needed) {
-        free(flags);
-        return NULL;
     }
     return flags;
 }
+
+// Set in the run of a sequence that a font shows as pictures (emoji).
+static const CFStringRef kRunPicturesKey = CFSTR("KTRunPictures");
 
 static CFDictionaryRef createClusterRun(
         CFAttributedStringRef attributedString, CFDictionaryRef attributes,
@@ -397,7 +556,7 @@ static CFDictionaryRef createClusterRun(
             baseFont, characters, mappedGlyphs, characterCount);
     CTFontRef selectedFont = baseFont;
     CTFontRef fallbackFont = NULL;
-    if (!baseCovers) {
+    if (!baseCovers || KTHasEmojiPresentation(characters, characterCount, 0)) {
         fallbackFont = CTFontCreateForString(
                 baseFont, normalized, CFRangeMake(0, characterCount));
         if (fallbackFont != NULL) {
@@ -408,9 +567,15 @@ static CFDictionaryRef createClusterRun(
         }
     }
 
-    CFIndex glyphCount = 0;
-    for (CFIndex index = 0; index < characterCount; ++index) {
-        glyphs[glyphCount] = mappedGlyphs[index];
+    CFIndex glyphCount = KTFontGetPictureGlyphs(selectedFont, characters, characterCount, glyphs);
+    bool pictures = glyphCount > 0;
+    for (CFIndex index = 0; index < glyphCount; ++index)
+        indices[index] = sourceRange.location;
+    for (CFIndex index = 0; !pictures && index < characterCount; ++index) {
+        bool ignorable = KTIsDefaultIgnorableCharacter(characters[index]);
+        if (ignorable && glyphCount > 0)
+            continue;
+        glyphs[glyphCount] = ignorable ? KT_DELETED_GLYPH : mappedGlyphs[index];
         indices[glyphCount] = sourceRange.location;
         if (characters[index] >= 0xD800 && characters[index] <= 0xDBFF &&
             index + 1 < characterCount && characters[index + 1] >= 0xDC00 &&
@@ -421,10 +586,16 @@ static CFDictionaryRef createClusterRun(
 
     CTFontGetAdvancesForGlyphs(selectedFont, kCTFontOrientationDefault,
                                glyphs, advances, glyphCount);
+    CGFloat spacing = glyphSpacing(attributes);
     CGFloat runWidth = 0;
     for (CFIndex index = 0; index < glyphCount; ++index) {
-        positions[index] = CGPointMake(*linePosition, 0);
-        if (index == 0)
+        // Pictures without one for the whole sequence stand side by side, not on top of each other as marks do.
+        positions[index] = CGPointMake(*linePosition + (pictures ? runWidth : 0), 0);
+        if (glyphs[index] == KT_DELETED_GLYPH)
+            advances[index] = CGSizeZero;
+        else
+            advances[index].width += spacing;
+        if (index == 0 || pictures)
             runWidth += advances[index].width;
         else
             advances[index] = CGSizeZero;
@@ -464,6 +635,8 @@ static CFDictionaryRef createClusterRun(
                                  sourceRange.length);
     KTCoreTextDictionarySetIndex(run, KTRunGlyphCountKey, glyphCount);
     KTCoreTextDictionarySetFloat(run, KTRunWidthKey, runWidth);
+    if (pictures)
+        CFDictionarySetValue(run, kRunPicturesKey, kCFBooleanTrue);
     KTCoreTextDictionarySetFloat(run, KTRunAscentKey,
                                  CTFontGetAscent(selectedFont));
     KTCoreTextDictionarySetFloat(run, KTRunDescentKey,
@@ -505,6 +678,66 @@ static bool appendRun(CFMutableArrayRef runs, CFDictionaryRef run,
     return true;
 }
 
+// Set in a run made of several of those: its glyph arrays are mutable and its own, so more can be added.
+static const CFStringRef kRunMergedKey = CFSTR("KTRunMerged");
+
+// Replaces the last run by a copy of it that further glyphs can be added to.
+static CFMutableDictionaryRef makeLastRunMutable(CFMutableArrayRef runs, CFDictionaryRef last)
+{
+    CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, last);
+    const CFStringRef arrays[] = { KTRunGlyphsKey, KTRunPositionsKey, KTRunAdvancesKey, KTRunIndicesKey };
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
+        CFMutableDataRef data = CFDataCreateMutableCopy(kCFAllocatorDefault, 0, CFDictionaryGetValue(last, arrays[i]));
+        CFDictionarySetValue(copy, arrays[i], data);
+        CFRelease(data);
+    }
+    CFDictionarySetValue(copy, kRunMergedKey, kCFBooleanTrue);
+    CFTypeRef object = KTCoreTextCreateObject(KTCoreTextRunGetTypeID(), copy);
+    CFArraySetValueAtIndex(runs, CFArrayGetCount(runs) - 1, object);
+    CFRelease(object);
+    CFRelease(copy); // the run object keeps it
+    return copy;
+}
+
+// As appendRun(), for the run of a cluster. Pictures that follow one another in one font, with the same attributes, are
+// one run, as emoji are on macOS (black-box observation of CTLineGetGlyphRuns on macOS 27; test:
+// tests/coretext-emoji-font-identity.m).
+static bool appendClusterRun(CFMutableArrayRef runs, CFDictionaryRef run,
+                             CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+{
+    CFIndex count = CFArrayGetCount(runs);
+    CFDictionaryRef last = count > 0 ? KTCoreTextObjectDictionary(CFArrayGetValueAtIndex(runs, count - 1)) : NULL;
+    if (run == NULL || last == NULL || CFDictionaryGetValue(run, kRunPicturesKey) == NULL ||
+        CFDictionaryGetValue(last, kRunPicturesKey) == NULL ||
+        KTCoreTextDictionaryGetIndex(last, KTRunRangeLocationKey) +
+                        KTCoreTextDictionaryGetIndex(last, KTRunRangeLengthKey) !=
+                KTCoreTextDictionaryGetIndex(run, KTRunRangeLocationKey) ||
+        !CFEqual(CFDictionaryGetValue(last, KTRunAttributesKey), CFDictionaryGetValue(run, KTRunAttributesKey)))
+        return appendRun(runs, run, ascent, descent, leading);
+
+    CFMutableDictionaryRef both = CFDictionaryGetValue(last, kRunMergedKey) != NULL
+            ? (CFMutableDictionaryRef) last : makeLastRunMutable(runs, last);
+    const CFStringRef arrays[] = { KTRunGlyphsKey, KTRunPositionsKey, KTRunAdvancesKey, KTRunIndicesKey };
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(arrays[0]); i++) {
+        CFDataRef added = CFDictionaryGetValue(run, arrays[i]);
+        CFDataAppendBytes((CFMutableDataRef) CFDictionaryGetValue(both, arrays[i]), CFDataGetBytePtr(added),
+                          CFDataGetLength(added));
+    }
+    const CFStringRef counts[] = { KTRunRangeLengthKey, KTRunGlyphCountKey };
+    for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); i++)
+        KTCoreTextDictionarySetIndex(both, counts[i], KTCoreTextDictionaryGetIndex(both, counts[i]) +
+                                                              KTCoreTextDictionaryGetIndex(run, counts[i]));
+    KTCoreTextDictionarySetFloat(both, KTRunWidthKey, KTCoreTextDictionaryGetFloat(both, KTRunWidthKey) +
+                                                              KTCoreTextDictionaryGetFloat(run, KTRunWidthKey));
+    *ascent = MAX(*ascent, KTCoreTextDictionaryGetFloat(run, KTRunAscentKey));
+    *descent = MAX(*descent, KTCoreTextDictionaryGetFloat(run, KTRunDescentKey));
+    *leading = MAX(*leading, KTCoreTextDictionaryGetFloat(run, KTRunLeadingKey));
+    CFRelease(run);
+    return true;
+}
+
+static int lineBaseLevel(CTLineRef line);
+
 CFTypeID CTLineGetTypeID(void)
 {
     pthread_once(&registerObjectsOnce, registerCoreTextObjects);
@@ -544,7 +777,538 @@ static CTLineRef createLineObject(CFAttributedStringRef string, CFRange range, C
     return result;
 }
 
+// Appends the runs of a range of the string, one after the other in the order of the string. The characters of a
+// right-to-left range that have a mirror image are replaced by it.
+// Where the pen was when a shaped run was made. Its glyphs are already in the order they are shown in.
+static const CFStringRef KTRunShapedOriginKey = CFSTR("KTRunShapedOrigin");
+
+typedef struct {
+    CFMutableArrayRef runs;
+    CFDictionaryRef attributes;
+    bool rightToLeft;
+    CGFloat *linePosition, *ascent, *descent, *leading;
+} ShapedRunContext;
+
+static bool appendShapedSpan(void *info, const KTShapedSpan *span)
+{
+    ShapedRunContext *context = info;
+    CFIndex count = span->count;
+    CGPoint *positions = malloc((size_t) count * sizeof(*positions) + 1);
+    CFMutableDictionaryRef run = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, &kCFTypeDictionaryKeyCallBacks,
+                                                           &kCFTypeDictionaryValueCallBacks);
+    CFMutableDictionaryRef runAttributes = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, context->attributes);
+    if (positions == NULL || run == NULL || runAttributes == NULL) {
+        free(positions);
+        if (run != NULL)
+            CFRelease(run);
+        if (runAttributes != NULL)
+            CFRelease(runAttributes);
+        return false;
+    }
+    for (CFIndex i = 0; i < count; ++i)
+        positions[i] = CGPointMake(*context->linePosition + span->positions[i].x, span->positions[i].y);
+
+    CFDictionarySetValue(runAttributes, kCTFontAttributeName, span->font);
+    CFDictionarySetValue(run, KTRunAttributesKey, runAttributes);
+    CFRelease(runAttributes);
+    const CFStringRef keys[] = { KTRunGlyphsKey, KTRunPositionsKey, KTRunAdvancesKey, KTRunIndicesKey };
+    const void *bytes[] = { span->glyphs, positions, span->advances, span->indices };
+    const size_t sizes[] = { sizeof(*span->glyphs), sizeof(*positions), sizeof(*span->advances), sizeof(*span->indices) };
+    for (int k = 0; k < 4; ++k) {
+        CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes[k], count * sizes[k]);
+        CFDictionarySetValue(run, keys[k], data);
+        CFRelease(data);
+    }
+    free(positions);
+    KTCoreTextDictionarySetIndex(run, KTRunRangeLocationKey, span->range.location);
+    KTCoreTextDictionarySetIndex(run, KTRunRangeLengthKey, span->range.length);
+    KTCoreTextDictionarySetIndex(run, KTRunGlyphCountKey, count);
+    KTCoreTextDictionarySetFloat(run, KTRunWidthKey, span->width);
+    KTCoreTextDictionarySetFloat(run, KTRunAscentKey, CTFontGetAscent(span->font));
+    KTCoreTextDictionarySetFloat(run, KTRunDescentKey, CTFontGetDescent(span->font));
+    KTCoreTextDictionarySetFloat(run, KTRunLeadingKey, CTFontGetLeading(span->font));
+    KTCoreTextDictionarySetFloat(run, KTRunShapedOriginKey, *context->linePosition);
+    if (context->rightToLeft)
+        KTCoreTextDictionarySetIndex(run, KTRunStatusKey, kCTRunStatusRightToLeft);
+    *context->linePosition += span->width;
+    return appendRun(context->runs, run, context->ascent, context->descent, context->leading);
+}
+
+// How many characters at the start of the range are either all to be shaped or all to be laid out glyph by glyph, so
+// that shaping some text does not change how the rest of its line looks. Spaces, digits and punctuation go with the
+// letters before them, at the start with those after them.
+static CFIndex shapingStretch(CFStringRef string, CFRange range, const UniChar *characters, bool *needsShaping)
+{
+    int stretch = -1;
+    for (CFIndex i = 0; i < range.length;) {
+        CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(string, range.location + i);
+        CFIndex next = MIN(cluster.location + cluster.length - range.location, range.length);
+        int needs = KTNeedsShaping((UniChar *) characters + i, next - i);
+        if (!needs) {
+            UErrorCode status = U_ZERO_ERROR;
+            UChar32 character;
+            CFIndex at = 0;
+            U16_NEXT(characters + i, at, next - i, character);
+            UScriptCode script = uscript_getScript(character, &status);
+            if (script == USCRIPT_COMMON || script == USCRIPT_INHERITED)
+                needs = -1;
+        }
+        if (stretch >= 0 && needs >= 0 && needs != stretch) {
+            *needsShaping = stretch;
+            return i;
+        }
+        if (needs >= 0)
+            stretch = needs;
+        i = next;
+    }
+    *needsShaping = stretch != 0;
+    return range.length;
+}
+
+// Appends the runs of a range with text that needs shaping. Line separators and tabs are not shaped.
+static bool appendShapedRuns(CFMutableArrayRef runs, CFAttributedStringRef copy, CFDictionaryRef attributes,
+                             CTFontRef font, CFRange range, const UniChar *characters, bool rightToLeft,
+                             CGFloat *linePosition, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+{
+    ShapedRunContext context = { runs, attributes, rightToLeft, linePosition, ascent, descent, leading };
+    CFIndex start = 0;
+    for (CFIndex i = 0; i <= range.length; ++i) {
+        if (i < range.length && characters[i] != '\t' && !isLineSeparator(characters[i]))
+            continue;
+        if (i > start &&
+            !KTShapeRange(CFAttributedStringGetString(copy), CFRangeMake(range.location + start, i - start),
+                          attributes, font, rightToLeft, appendShapedSpan, &context))
+            return false;
+        if (i < range.length) {
+            CGGlyph glyph = 0;
+            CTFontGetGlyphsForCharacters(font, characters + i, &glyph, 1);
+            if (!appendRun(runs, createRunWithGlyphs(copy, attributes, font, CFRangeMake(range.location + i, 1),
+                                                     characters + i, &glyph, linePosition),
+                           ascent, descent, leading))
+                return false;
+        }
+        start = i + 1;
+    }
+    return true;
+}
+
+// An attribute of Darling's own frameworks: lay the text out one glyph per character, as QuickDraw text and AppKit's
+// text system are (NSStringDrawing measures ink with CoreText and draws with that system).
+#define KT_NO_DEFAULT_FEATURES CFSTR("KTDefaultFeaturesDisabled")
+
+// Appends a range whose characters the font all has, one glyph each in `glyphs`: shaped when the features that are on
+// by default (ligatures, contextual alternates, kerning of the layout tables) or a ligature attribute of 2 could change it.
+static bool appendFontRun(CFMutableArrayRef runs, CFAttributedStringRef copy, CFDictionaryRef attributes,
+                          CTFontRef font, CFRange range, const UniChar *characters, const CGGlyph *glyphs,
+                          bool rightToLeft, CGFloat *linePosition, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+{
+    if (!rightToLeft && !CFDictionaryContainsKey(attributes, KT_NO_DEFAULT_FEATURES) &&
+        (KTCoreTextDictionaryGetFloat(attributes, kCTLigatureAttributeName) >= 2 ||
+                         KTShapingDefaultsApply(font, glyphs, range.length)))
+        return appendShapedRuns(runs, copy, attributes, font, range, characters, false, linePosition, ascent, descent,
+                                leading);
+    return appendRun(runs, createRunWithGlyphs(copy, attributes, font, range, characters, glyphs, linePosition),
+                     ascent, descent, leading);
+}
+
+static bool appendLogicalRuns(CFMutableArrayRef runs, CFAttributedStringRef copy, CFIndex cursor, CFIndex length,
+                              bool rightToLeft, CGFloat *linePosition, CGFloat *ascent, CGFloat *descent,
+                              CGFloat *leading)
+{
+    CFStringRef string = CFAttributedStringGetString(copy);
+    while (cursor < length) {
+        CFRange range = CFRangeMake(cursor, 0);
+        CFDictionaryRef attributes = CFAttributedStringGetAttributes(
+                copy, cursor, &range);
+        if (attributes == NULL)
+            return false;
+        range = clippedStringRange(range, cursor, length);
+        if (range.length <= 0)
+            return false;
+        if (range.location != cursor) {
+            attributes = CFAttributedStringGetAttributes(copy, range.location, NULL);
+            if (attributes == NULL)
+                return false;
+        }
+        CTFontRef font = fontForAttributes(attributes);
+        if (font == NULL)
+            return false;
+
+        size_t count = (size_t)range.length;
+        if (count > SIZE_MAX / sizeof(UniChar) ||
+            count > SIZE_MAX / sizeof(CGGlyph))
+            return false;
+
+        UniChar stackChars[KT_RUN_STACK_CAP];
+        CGGlyph stackGlyphs[KT_RUN_STACK_CAP];
+        unsigned char stackFlags[KT_RUN_STACK_CAP];
+        UniChar *heapChars = NULL;
+        CGGlyph *heapGlyphs = NULL;
+        UniChar *characters = stackChars;
+        CGGlyph *glyphs = stackGlyphs;
+        if (count > KT_RUN_STACK_CAP) {
+            heapChars = malloc(count * sizeof(*heapChars));
+            heapGlyphs = malloc(count * sizeof(*heapGlyphs));
+            if (heapChars == NULL || heapGlyphs == NULL) {
+                free(heapChars);
+                free(heapGlyphs);
+                return false;
+            }
+            characters = heapChars;
+            glyphs = heapGlyphs;
+        }
+
+        CFStringGetCharacters(string, range, characters);
+        bool needsShaping = false;
+        // Only the shaper applies feature settings, so all text of a font that has some goes through it.
+        CFArrayRef settings = CTFontCopyFeatureSettings(font);
+        if (settings != NULL) {
+            needsShaping = true;
+            CFRelease(settings);
+        } else if (KTNeedsShaping(characters, range.length)) {
+            range.length = shapingStretch(string, range, characters, &needsShaping);
+        }
+        if (needsShaping) {
+            bool shaped = appendShapedRuns(runs, copy, attributes, font, range, characters, rightToLeft, linePosition,
+                                           ascent, descent, leading);
+            free(heapChars);
+            free(heapGlyphs);
+            if (!shaped)
+                return false;
+            cursor = range.location + range.length;
+            continue;
+        }
+        if (rightToLeft) {
+            for (CFIndex index = 0; index < range.length; ++index) {
+                UChar32 mirrored = u_charMirror(characters[index]);
+                if (mirrored <= 0xFFFF)
+                    characters[index] = (UniChar) mirrored;
+            }
+        }
+        CTFontGetGlyphsForCharacters(font, characters, glyphs, range.length);
+        // Characters that need a cluster run get one each; the plain characters between them stay together in one run.
+        unsigned char *clusterFlags = scanClusterRunFlags(
+                string, range, characters, glyphs, stackFlags, KT_RUN_STACK_CAP);
+        bool ok = true;
+        if (clusterFlags != NULL) {
+            CFIndex rangeEnd = range.location + range.length;
+            CFIndex spanStart = range.location;
+            CFIndex position = range.location;
+            while (position <= rangeEnd) {
+                unsigned char flag = position < rangeEnd ? clusterFlags[position - range.location] : kRunFlagNone;
+                if (position == rangeEnd || flag != kRunFlagNone) {
+                    if (position > spanStart &&
+                        !appendFontRun(runs, copy, attributes, font, CFRangeMake(spanStart, position - spanStart),
+                                       characters + (spanStart - range.location),
+                                       glyphs + (spanStart - range.location), rightToLeft, linePosition, ascent,
+                                       descent, leading)) {
+                        ok = false;
+                        break;
+                    }
+                    if (position == rangeEnd)
+                        break;
+                    if (flag == kRunFlagSeparator) {
+                        if (!appendRun(runs, createRunWithGlyphs(copy, attributes, font,
+                                                                 CFRangeMake(position, 1),
+                                                                 characters + (position - range.location),
+                                                                 glyphs + (position - range.location),
+                                                                 linePosition),
+                                       ascent, descent, leading)) {
+                            ok = false;
+                            break;
+                        }
+                        position = spanStart = position + 1;
+                        continue;
+                    }
+                    CFRange sequence = clippedStringRange(
+                            CFStringGetRangeOfComposedCharactersAtIndex(string, position), position, rangeEnd);
+                    if (sequence.length <= 0 ||
+                        !appendClusterRun(runs, createClusterRun(copy, attributes, sequence, font, linePosition),
+                                          ascent, descent, leading)) {
+                        ok = false;
+                        break;
+                    }
+                    position = spanStart = sequence.location + sequence.length;
+                } else {
+                    ++position;
+                }
+            }
+            if (clusterFlags != stackFlags)
+                free(clusterFlags);
+        } else {
+            ok = appendFontRun(runs, copy, attributes, font, range, characters, glyphs, rightToLeft, linePosition,
+                               ascent, descent, leading);
+        }
+        free(heapChars);
+        free(heapGlyphs);
+        if (!ok)
+            return false;
+        cursor = range.location + range.length;
+    }
+
+    return true;
+}
+
+static void setBaseLevel(CTLineRef line, int baseLevel)
+{
+    // The line was just created, so nothing else has its dictionary.
+    KTCoreTextDictionarySetIndex((CFMutableDictionaryRef) KTCoreTextObjectDictionary(line), KTLineBaseLevelKey,
+                                 baseLevel);
+}
+
+static int lineBaseLevel(CTLineRef line)
+{
+    CFDictionaryRef dictionary = KTCoreTextObjectDictionary(line);
+    return CFDictionaryContainsKey(dictionary, KTLineBaseLevelKey)
+            ? (int) KTCoreTextDictionaryGetIndex(dictionary, KTLineBaseLevelKey) : -1;
+}
+
+// The base writing direction the paragraph style at index asks for. The attribute is a CTParagraphStyle or, in a
+// string made for AppKit or UIKit, an NSParagraphStyle.
+static CTWritingDirection writingDirection(CFAttributedStringRef string, CFIndex index)
+{
+    CFTypeRef style = CFAttributedStringGetAttribute(string, index, kCTParagraphStyleAttributeName, NULL);
+    CTWritingDirection direction = kCTWritingDirectionNatural;
+    if (style == NULL)
+        return direction;
+    if (CFGetTypeID(style) == CTParagraphStyleGetTypeID()) {
+        CTParagraphStyleGetValueForSpecifier(style, kCTParagraphStyleSpecifierBaseWritingDirection,
+                                             sizeof(direction), &direction);
+    } else if ([(id) style respondsToSelector: @selector(baseWritingDirection)]) {
+        direction = (CTWritingDirection) [(id) style baseWritingDirection];
+    }
+    return direction;
+}
+
+static CFDictionaryRef createShiftedRun(CTRunRef run, CGFloat dx, CFIndex forcedIndex, CFRange forcedRange);
+
+// A copy of a run for display from right to left in a stretch of `width` that starts at `origin`: its glyphs, and their
+// place in the stretch, in the reverse order. A glyph without advance (a mark) stays with the glyph before it.
+static CFDictionaryRef createReversedRun(CTRunRef run, CGFloat origin, CGFloat width)
+{
+    CFDictionaryRef source = KTCoreTextObjectDictionary(run);
+    if (CFDictionaryContainsKey(source, KTRunShapedOriginKey)) {
+        // only the place of the run in the stretch changes
+        CGFloat start = KTCoreTextDictionaryGetFloat(source, KTRunShapedOriginKey);
+        CGFloat runWidth = KTCoreTextDictionaryGetFloat(source, KTRunWidthKey);
+        return createShiftedRun(run, 2 * origin + width - 2 * start - runWidth, kCFNotFound, CFRangeMake(0, 0));
+    }
+    CFMutableDictionaryRef copy = CFDictionaryCreateMutableCopy(kCFAllocatorDefault, 0, source);
+    CFIndex count = CTRunGetGlyphCount(run);
+    const CGGlyph *glyphs = CTRunGetGlyphsPtr(run);
+    const CGPoint *positions = CTRunGetPositionsPtr(run);
+    const CGSize *advances = CTRunGetAdvancesPtr(run);
+    const CFIndex *indices = CTRunGetStringIndicesPtr(run);
+    CGGlyph *newGlyphs = malloc((size_t) count * sizeof(*newGlyphs) + 1);
+    CGPoint *newPositions = malloc((size_t) count * sizeof(*newPositions) + 1);
+    CGSize *newAdvances = malloc((size_t) count * sizeof(*newAdvances) + 1);
+    CFIndex *newIndices = malloc((size_t) count * sizeof(*newIndices) + 1);
+    if (copy != NULL && newGlyphs != NULL && newPositions != NULL && newAdvances != NULL && newIndices != NULL) {
+        CFIndex to = 0;
+        for (CFIndex end = count; end > 0;) {
+            CFIndex start = end - 1;
+            while (start > 0 && advances[start].width == 0)
+                --start;
+            CGFloat x = 2 * origin + width - positions[start].x - advances[start].width;
+            for (CFIndex from = start; from < end; ++from, ++to) {
+                newGlyphs[to] = glyphs[from];
+                newAdvances[to] = advances[from];
+                newIndices[to] = indices[from];
+                newPositions[to] = positions[from];
+                newPositions[to].x = x + positions[from].x - positions[start].x;
+            }
+            end = start;
+        }
+        const CFStringRef keys[] = { KTRunGlyphsKey, KTRunPositionsKey, KTRunAdvancesKey, KTRunIndicesKey };
+        const void *bytes[] = { newGlyphs, newPositions, newAdvances, newIndices };
+        const size_t sizes[] = { sizeof(*newGlyphs), sizeof(*newPositions), sizeof(*newAdvances), sizeof(*newIndices) };
+        for (int k = 0; k < 4; ++k) {
+            CFDataRef data = CFDataCreate(kCFAllocatorDefault, bytes[k], count * sizes[k]);
+            CFDictionarySetValue(copy, keys[k], data);
+            CFRelease(data);
+        }
+        KTCoreTextDictionarySetIndex(copy, KTRunStatusKey, kCTRunStatusRightToLeft);
+    } else if (copy != NULL) {
+        CFRelease(copy);
+        copy = NULL;
+    }
+    free(newGlyphs);
+    free(newPositions);
+    free(newAdvances);
+    free(newIndices);
+    return copy;
+}
+
+// Appends the runs of a right-to-left stretch of the line.
+static bool appendRightToLeftRuns(CFMutableArrayRef runs, CFAttributedStringRef string, CFIndex from, CFIndex to,
+                                  CGFloat *linePosition, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
+{
+    CFMutableArrayRef logical = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
+    CGFloat origin = *linePosition, end = *linePosition;
+    bool ok = logical != NULL && appendLogicalRuns(logical, string, from, to, true, &end, ascent, descent, leading);
+    for (CFIndex i = ok ? CFArrayGetCount(logical) - 1 : -1; ok && i >= 0; --i)
+        ok = appendRun(runs, createReversedRun((CTRunRef) CFArrayGetValueAtIndex(logical, i), origin, end - origin),
+                       ascent, descent, leading);
+    if (logical != NULL)
+        CFRelease(logical);
+    *linePosition = end;
+    return ok;
+}
+
+// Where the whitespace at the end of a range of the string starts.
+static CFIndex trailingWhitespaceStart(CFStringRef string, CFRange range)
+{
+    CFCharacterSetRef space = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
+    CFIndex start = range.location + range.length;
+    while (start > range.location &&
+           CFCharacterSetIsCharacterMember(space, CFStringGetCharacterAtIndex(string, start - 1)))
+        --start;
+    return start;
+}
+
+static CFDictionaryRef createShiftedRun(CTRunRef run, CGFloat dx, CFIndex forcedIndex, CFRange forcedRange);
+
+// The whitespace that ends a line of a right-to-left paragraph is at its left, outside of it: the line starts at the
+// pen position with what is before that whitespace (black-box observation on macOS 26.7.3; test: coretext-line-bidi).
+static bool hangTrailingWhitespace(CFMutableArrayRef runs, CFStringRef string, CFRange range)
+{
+    CFIndex start = trailingWhitespaceStart(string, range);
+    CGFloat width = 0;
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, r);
+        const CFIndex *indices = CTRunGetStringIndicesPtr(run);
+        const CGSize *advances = CTRunGetAdvancesPtr(run);
+        for (CFIndex i = 0; i < CTRunGetGlyphCount(run); ++i)
+            if (indices[i] >= start)
+                width += advances[i].width;
+    }
+    if (width == 0)
+        return true;
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
+        CFDictionaryRef shifted = createShiftedRun((CTRunRef) CFArrayGetValueAtIndex(runs, r), -width, kCFNotFound,
+                                                   CFRangeMake(0, 0));
+        if (shifted == NULL)
+            return false;
+        CTRunRef run = (CTRunRef) KTCoreTextCreateObject(KTCoreTextRunGetTypeID(), shifted);
+        CFRelease(shifted);
+        if (run == NULL)
+            return false;
+        CFArraySetValueAtIndex(runs, r, run);
+        CFRelease(run);
+    }
+    return true;
+}
+
+bool KTCoreTextStringNeedsBidi(CFAttributedStringRef string)
+{
+    CFStringRef characters = CFAttributedStringGetString(string);
+    CFIndex length = CFAttributedStringGetLength(string);
+    UniChar buffer[512];
+    for (CFIndex at = 0; at < length; at += 512) {
+        CFIndex count = MIN(512, length - at);
+        CFStringGetCharacters(characters, CFRangeMake(at, count), buffer);
+        if (KTNeedsBidi(buffer, count))
+            return true;
+    }
+    for (CFIndex at = 0; at < length;) {
+        CFRange styled = CFRangeMake(at, 1);
+        CFAttributedStringGetAttribute(string, at, kCTParagraphStyleAttributeName, &styled);
+        if (writingDirection(string, at) == kCTWritingDirectionRightToLeft)
+            return true;
+        at = MAX(at + 1, styled.location + styled.length);
+    }
+    return false;
+}
+
+void KTCoreTextClearBidiParagraph(KTBidiParagraph *paragraph)
+{
+    if (paragraph->bidi != NULL)
+        ubidi_close(paragraph->bidi);
+    free(paragraph->text);
+    memset(paragraph, 0, sizeof(*paragraph));
+}
+
+// Makes the paragraph that holds the range the current one, unless it already is. A paragraph that is plain
+// left-to-right has no UBiDi.
+static bool setBidiParagraph(KTBidiParagraph *paragraph, CFAttributedStringRef string, CFRange range)
+{
+    if (range.location >= paragraph->start && range.location + range.length <= paragraph->end)
+        return true;
+    KTCoreTextClearBidiParagraph(paragraph);
+    CFStringRef characters = CFAttributedStringGetString(string);
+    CFIndex start = 0, end = 0;
+    CFStringGetParagraphBounds(characters, CFRangeMake(range.location, 0), &start, &end, NULL);
+    end = MAX(end, range.location + range.length);
+    CTWritingDirection direction = writingDirection(string, start);
+    UniChar *text = malloc((size_t) (end - start) * sizeof(*text));
+    if (text == NULL)
+        return false;
+    CFStringGetCharacters(characters, CFRangeMake(start, end - start), text);
+    paragraph->start = start;
+    paragraph->end = end;
+    if (direction != kCTWritingDirectionRightToLeft && !KTNeedsBidi(text, end - start)) {
+        free(text);
+        return true;
+    }
+
+    paragraph->level = direction == kCTWritingDirectionRightToLeft ? 1
+            : direction == kCTWritingDirectionLeftToRight ? 0
+            : ubidi_getBaseDirection((const UChar *) text, (int32_t) (end - start)) == UBIDI_RTL ? 1 : 0;
+    paragraph->text = text;
+    paragraph->bidi = ubidi_open();
+    UErrorCode status = U_ZERO_ERROR;
+    ubidi_setPara(paragraph->bidi, (const UChar *) text, (int32_t) (end - start), paragraph->level, NULL, &status);
+    return U_SUCCESS(status);
+}
+
+// Appends the runs of the line in display order as the Unicode Bidirectional Algorithm (UAX #9, done by ICU) gives it,
+// and sets the paragraph level. Appends nothing and leaves the level alone for a line that is plain left-to-right.
+static bool appendBidiRuns(CFMutableArrayRef runs, CFAttributedStringRef string, CFRange range,
+                           KTBidiParagraph *paragraph, int *baseLevel, CGFloat *linePosition, CGFloat *ascent,
+                           CGFloat *descent, CGFloat *leading)
+{
+    if (range.length == 0)
+        return true;
+    if (!setBidiParagraph(paragraph, string, range))
+        return false;
+    if (paragraph->bidi == NULL)
+        return true;
+
+    UErrorCode status = U_ZERO_ERROR;
+    UBiDi *line = ubidi_open();
+    ubidi_setLine(paragraph->bidi, (int32_t) (range.location - paragraph->start),
+                  (int32_t) (range.location + range.length - paragraph->start), line, &status);
+    int32_t count = ubidi_countRuns(line, &status);
+    bool ok = U_SUCCESS(status);
+    for (int32_t i = 0; ok && i < count; ++i) {
+        int32_t from = 0, length = 0;
+        UBiDiDirection runDirection = ubidi_getVisualRun(line, i, &from, &length);
+        CFIndex location = range.location + from;
+        ok = runDirection == UBIDI_RTL
+                ? appendRightToLeftRuns(runs, string, location, location + length, linePosition, ascent, descent,
+                                        leading)
+                : appendLogicalRuns(runs, string, location, location + length, false, linePosition, ascent, descent,
+                                    leading);
+    }
+    ubidi_close(line);
+    if (ok)
+        *baseLevel = paragraph->level;
+    return ok;
+}
+
+static bool placeTabs(CFMutableArrayRef runs, CFStringRef characters, const KTParagraphLayout *style,
+                      bool rightToLeft, double offset, CGFloat *width);
+
 CTLineRef KTCoreTextCreateLineWithRange(CFAttributedStringRef attrString, CFRange stringRange)
+{
+    if (attrString == NULL)
+        return NULL;
+    return KTCoreTextCreateLine(attrString, stringRange, KTCoreTextStringNeedsBidi(attrString), NULL, true, 0, NULL);
+}
+
+CTLineRef KTCoreTextCreateLine(CFAttributedStringRef attrString, CFRange stringRange, bool needsBidi,
+                               KTBidiParagraph *paragraph, bool hasTabs, double offset,
+                               const KTParagraphLayout *style)
 {
     if (attrString == NULL || stringRange.location < 0 || stringRange.length < 0)
         return NULL;
@@ -562,74 +1326,33 @@ CTLineRef KTCoreTextCreateLineWithRange(CFAttributedStringRef attrString, CFRang
         CFRelease(copy);
         return NULL;
     }
-    CFIndex length = stringRange.location + stringRange.length;
-    CFIndex cursor = stringRange.location;
     CGFloat width = 0;
     CGFloat ascent = 0;
     CGFloat descent = 0;
     CGFloat leading = 0;
+    int baseLevel = -1;
+    KTBidiParagraph local = { 0 };
+    bool ok = !needsBidi || appendBidiRuns(runs, copy, stringRange, paragraph != NULL ? paragraph : &local,
+                                           &baseLevel, &width, &ascent, &descent, &leading);
+    KTCoreTextClearBidiParagraph(&local);
+    if (ok && baseLevel < 0)
+        ok = appendLogicalRuns(runs, copy, stringRange.location, stringRange.location + stringRange.length, false,
+                               &width, &ascent, &descent, &leading);
+    if (!ok)
+        goto failed;
 
-    while (cursor < length) {
-        CFRange range;
-        CFAttributedStringGetAttributes(copy, cursor, &range);
-        range = clippedStringRange(range, cursor, length);
-        if (range.length <= 0)
+    CFStringRef characters = CFAttributedStringGetString(copy);
+    if (hasTabs && CFStringFindWithOptions(characters, CFSTR("\t"), stringRange, 0, NULL)) {
+        if (!placeTabs(runs, characters, style, baseLevel == 1, isfinite(offset) ? offset : 0, &width))
             goto failed;
-
-        CFDictionaryRef attributes = CFAttributedStringGetAttributes(
-                copy, range.location, NULL);
-        CTFontRef font = fontForAttributes(attributes);
-        // Characters that need a cluster run get one each; the plain characters between them stay together in one run.
-        unsigned char *clusterFlags = createClusterRunFlags(copy, range, font);
-        if (clusterFlags != NULL) {
-            CFStringRef string = CFAttributedStringGetString(copy);
-            CFIndex rangeEnd = range.location + range.length;
-            CFIndex spanStart = range.location;
-            CFIndex position = range.location;
-            while (position <= rangeEnd) {
-                unsigned char flag = position < rangeEnd ? clusterFlags[position - range.location] : kRunFlagNone;
-                if (position == rangeEnd || flag != kRunFlagNone) {
-                    if (position > spanStart &&
-                        !appendRun(runs, createRun(copy, CFRangeMake(spanStart, position - spanStart), &width),
-                                   &ascent, &descent, &leading)) {
-                        free(clusterFlags);
-                        goto failed;
-                    }
-                    if (position == rangeEnd)
-                        break;
-                    if (flag == kRunFlagSeparator) {
-                        if (!appendRun(runs, createRun(copy, CFRangeMake(position, 1), &width), &ascent, &descent,
-                                       &leading)) {
-                            free(clusterFlags);
-                            goto failed;
-                        }
-                        position = spanStart = position + 1;
-                        continue;
-                    }
-                    CFRange sequence = clippedStringRange(
-                            CFStringGetRangeOfComposedCharactersAtIndex(string, position), position, rangeEnd);
-                    if (sequence.length <= 0 ||
-                        !appendRun(runs, createClusterRun(copy, attributes, sequence, font, &width),
-                                   &ascent, &descent, &leading)) {
-                        free(clusterFlags);
-                        goto failed;
-                    }
-                    position = spanStart = sequence.location + sequence.length;
-                } else {
-                    ++position;
-                }
-            }
-            free(clusterFlags);
-        } else {
-            if (!appendRun(runs, createRun(copy, range, &width), &ascent,
-                      &descent, &leading))
-                goto failed;
-        }
-        cursor = range.location + range.length;
     }
+    if (baseLevel == 1 && !hangTrailingWhitespace(runs, characters, stringRange))
+        goto failed;
 
     CTLineRef result = createLineObject(copy, stringRange, runs, width, ascent,
                                         descent, leading);
+    if (result != NULL && baseLevel >= 0)
+        setBaseLevel(result, baseLevel);
     CFRelease(copy);
     CFRelease(runs);
     return result;
@@ -696,6 +1419,148 @@ static CFDictionaryRef createShiftedRun(CTRunRef run, CGFloat dx, CFIndex forced
     return copy;
 }
 
+@protocol KTTextTabProperties
+- (NSUInteger)alignment;
+- (CGFloat)location;
+@end
+
+// How far a tab at pen moves what follows it, its field, which is fieldWidth wide up to the next tab.
+static double tabAdvance(const KTParagraphLayout *style, bool rightToLeft, double pen, double fieldWidth)
+{
+    // Without stops of its own a style has twelve, 28 points apart, as kCTParagraphStyleSpecifierTabStops documents.
+    CFIndex count = style->tabs ? CFArrayGetCount(style->tabs) : 12;
+    double last = 0;
+    for (CFIndex i = 0; i < count; ++i) {
+        CTTextAlignment alignment = kCTTextAlignmentNatural;
+        CGFloat location = 28 * (i + 1);
+        if (style->tabs) {
+            CFTypeRef tab = CFArrayGetValueAtIndex(style->tabs, i);
+            if (CFGetTypeID(tab) == CTTextTabGetTypeID()) {
+                alignment = CTTextTabGetAlignment(tab);
+                location = CTTextTabGetLocation(tab);
+            } else {
+                id<KTTextTabProperties> textTab = (id<KTTextTabProperties>)tab;
+                alignment = KTTextAlignmentFromNS([textTab alignment]);
+                location = [textTab location];
+            }
+        }
+        if (!isfinite(location))
+            continue;
+        last = MAX(last, location);
+        if (location <= pen)
+            continue;
+        double start = location;
+        if (alignment == (rightToLeft ? kCTTextAlignmentLeft : kCTTextAlignmentRight))
+            start -= fieldWidth;
+        else if (alignment == kCTTextAlignmentCenter)
+            start -= fieldWidth / 2;
+        // QUIRK: a field too wide for its stop follows the text before the tab, it does not go on to another stop.
+        // Not documented. Evidence: black-box observation on macOS 27.3 (tier 2). Test: tests/coretext-tab-stops.m
+        return MAX(0, start - pen);
+    }
+    // QUIRK: the default interval counts from the last stop. Without one, a tab after the last stop has no width.
+    // Not documented. Evidence: black-box observation on macOS 27.3 (tier 2). Test: tests/coretext-tab-stops.m
+    double interval = style->tabInterval;
+    if (interval > 0) {
+        double next = last + (floor((pen - last) / interval) + 1) * interval;
+        if (isfinite(next) && next > pen)
+            return next - pen;
+    }
+    return 0;
+}
+
+static bool isTabRun(CTRunRef run, CFStringRef characters)
+{
+    CFRange range = CTRunGetStringRange(run);
+    return range.length == 1 && CFStringGetCharacterAtIndex(characters, range.location) == '\t';
+}
+
+static CGFloat runWidth(CTRunRef run)
+{
+    return KTCoreTextDictionaryGetFloat(KTCoreTextObjectDictionary(run), KTRunWidthKey);
+}
+
+// Gives the tabs of a line their widths. The runs are in display order and a tab is a run of its own. Tabs separate the
+// fields of a line, which follow one another in the direction of the paragraph.
+static bool placeTabs(CFMutableArrayRef runs, CFStringRef characters, const KTParagraphLayout *style,
+                      bool rightToLeft, double offset, CGFloat *width)
+{
+    CFIndex count = CFArrayGetCount(runs);
+    CGFloat *advances = calloc((size_t) count + 1, sizeof(*advances));
+    if (advances == NULL)
+        return false;
+    CFIndex first = rightToLeft ? count - 1 : 0, step = rightToLeft ? -1 : 1;
+    double pen = offset;
+    for (CFIndex i = first; i >= 0 && i < count; i += step) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, i);
+        if (!isTabRun(run, characters)) {
+            pen += runWidth(run);
+            continue;
+        }
+        double field = 0;
+        for (CFIndex j = i + step; j >= 0 && j < count; j += step) {
+            CTRunRef next = (CTRunRef) CFArrayGetValueAtIndex(runs, j);
+            if (isTabRun(next, characters))
+                break;
+            field += runWidth(next);
+        }
+        // QUIRK: the tab character supplies its own stops and interval, even within a differently styled line.
+        // Not documented. Evidence: black-box observation on macOS 27.3 (tier 2), for lines of a frame, of a typesetter
+        // and of CTLineCreateWithAttributedString(). Test: tests/coretext-tab-stops.m
+        CFTypeRef attribute = CFDictionaryGetValue(CTRunGetAttributes(run), kCTParagraphStyleAttributeName);
+        KTParagraphLayout local;
+        const KTParagraphLayout *tabStyle = style;
+        if (style == NULL || attribute != style->attribute) {
+            KTGetParagraphLayout(attribute, &local);
+            tabStyle = &local;
+        }
+        advances[i] = tabAdvance(tabStyle, rightToLeft, pen, field);
+        pen += advances[i];
+    }
+
+    CGFloat shift = 0;
+    bool ok = true;
+    for (CFIndex i = 0; ok && i < count; ++i) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, i);
+        bool tab = isTabRun(run, characters);
+        if (!tab && shift == 0)
+            continue;
+        CFMutableDictionaryRef changed = (CFMutableDictionaryRef) createShiftedRun(run, shift, kCFNotFound,
+                                                                                    CFRangeMake(0, 0));
+        ok = changed != NULL;
+        if (ok && tab) {
+            CGSize size = CGSizeMake(advances[i], 0);
+            CFDataRef data = CFDataCreate(kCFAllocatorDefault, (const UInt8 *) &size, sizeof(size));
+            CFDictionarySetValue(changed, KTRunAdvancesKey, data);
+            CFRelease(data);
+            shift += advances[i] - runWidth(run);
+            KTCoreTextDictionarySetFloat(changed, KTRunWidthKey, advances[i]);
+        }
+        CTRunRef object = ok ? (CTRunRef) KTCoreTextCreateObject(KTCoreTextRunGetTypeID(), changed) : NULL;
+        if (changed != NULL)
+            CFRelease(changed);
+        ok = object != NULL;
+        if (ok) {
+            CFArraySetValueAtIndex(runs, i, object);
+            CFRelease(object);
+        }
+    }
+    free(advances);
+    *width += shift;
+    return ok;
+}
+
+CTLineRef KTLineCopyWithMetrics(CTLineRef line, CGFloat ascent, CGFloat descent, CGFloat leading)
+{
+    CFDictionaryRef data = KTCoreTextObjectDictionary(line);
+    CTLineRef copy = createLineObject(CFDictionaryGetValue(data, KTLineAttributedStringKey), CTLineGetStringRange(line),
+                                    CTLineGetGlyphRuns(line), KTCoreTextDictionaryGetFloat(data, KTLineWidthKey),
+                                    ascent, descent, leading);
+    int level = lineBaseLevel(line);
+    if (copy && level >= 0) setBaseLevel(copy, level);
+    return copy;
+}
+
 // Appends the runs of `piece` to `runs`, moved right by dx. Accumulates the line metrics.
 static bool appendShiftedRuns(CFMutableArrayRef runs, CTLineRef piece, CGFloat dx, CFIndex forcedIndex,
                               CFRange forcedRange, CGFloat *ascent, CGFloat *descent, CGFloat *leading)
@@ -715,9 +1580,61 @@ static CTLineRef createPiece(CFAttributedStringRef string, CFIndex from, CFIndex
     return from < to ? KTCoreTextCreateLineWithRange(string, CFRangeMake(from, to - from)) : NULL;
 }
 
-CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
-                                    CTLineTruncationType truncationType,
-                                    CTLineRef truncationToken)
+// The width of the characters of the line before index.
+static double widthBefore(CTLineRef line, CFIndex index)
+{
+    if (lineBaseLevel(line) < 0)
+        return CTLineGetOffsetForStringIndex(line, index, NULL);
+    double width = 0;
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, r);
+        const CFIndex *indices = CTRunGetStringIndicesPtr(run);
+        const CGSize *advances = CTRunGetAdvancesPtr(run);
+        for (CFIndex i = 0; i < CTRunGetGlyphCount(run); ++i)
+            if (indices[i] < index)
+                width += advances[i].width;
+    }
+    return width;
+}
+
+typedef struct {
+    CFDictionaryRef attributes;
+    CTLineRef line;
+    double width;
+} KTEllipsis;
+
+static bool setEllipsis(KTEllipsis *ellipsis, CFAttributedStringRef string, CFIndex index)
+{
+    CFDictionaryRef attributes = CFAttributedStringGetAttributes(string, index, NULL);
+    if (ellipsis->line != NULL && attributes == ellipsis->attributes) return true;
+    CFAttributedStringRef text = CFAttributedStringCreate(kCFAllocatorDefault, DARLING_CFSTR("\u2026"), attributes);
+    if (!text) return false;
+    CTLineRef line = CTLineCreateWithAttributedString(text);
+    CFRelease(text);
+    if (!line) return false;
+    if (ellipsis->line) CFRelease(ellipsis->line);
+    ellipsis->attributes = attributes;
+    ellipsis->line = line;
+    ellipsis->width = CTLineGetTypographicBounds(line, NULL, NULL, NULL);
+    return true;
+}
+
+static CFIndex ellipsisIndex(CFStringRef text, CFIndex from, CFIndex end, CFIndex head, CFIndex tail,
+                            CTLineTruncationType type)
+{
+    CFCharacterSetRef whitespace = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
+    while (head > from && CFCharacterSetIsCharacterMember(whitespace, CFStringGetCharacterAtIndex(text, head - 1)))
+        --head;
+    while (tail < end && CFCharacterSetIsCharacterMember(whitespace, CFStringGetCharacterAtIndex(text, tail)))
+        ++tail;
+    if (type != kCTLineTruncationStart && head > from) return head - 1;
+    if (tail < end) return tail;
+    return type == kCTLineTruncationStart ? end - 1 : from;
+}
+
+static CTLineRef truncateLine(CTLineRef line, double width, CTLineTruncationType truncationType,
+                             CTLineRef truncationToken, bool automatic)
 {
     if (line == NULL || width < 0)
         return NULL;
@@ -730,8 +1647,18 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
     CFStringRef characters = CFAttributedStringGetString(string);
     CFRange range = CTLineGetStringRange(line);
     CFIndex end = range.location + range.length;
+    KTEllipsis ellipsis = { 0 };
+    if (automatic) {
+        // QUIRK: the separator is consumed by the frame but has no glyph in a truncated line.
+        // Black-box, macOS 27.3 (tier 2). Test: tests/coretext-line-break-modes.m
+        while (end > range.location && isLineSeparator(CFStringGetCharacterAtIndex(characters, end - 1)))
+            --end;
+        lineWidth = widthBefore(line, end);
+        if (lineWidth <= width)
+            return (CTLineRef)CFRetain(line);
+    }
 
-    // A NULL token means no token: the text is simply cut off.
+    // A public NULL token means a cut without a token.
     CTLineRef token = truncationToken != NULL ? (CTLineRef)CFRetain(truncationToken) : NULL;
     double tokenWidth = token != NULL ? CTLineGetTypographicBounds(token, NULL, NULL, NULL) : 0;
     if (tokenWidth > width) {
@@ -741,35 +1668,32 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
 
     // Keep [range.location, keepEnd) and [resume, end). The cut points are cluster boundaries.
     CFIndex keepEnd = range.location, resume = end;
-    CFIndex prefixNext = range.location, suffixNext = end;
-    double available = width - tokenWidth;
     bool prefixOpen = truncationType != kCTLineTruncationStart;
     bool suffixOpen = truncationType != kCTLineTruncationEnd;
     while (prefixOpen || suffixOpen) {
-        if (prefixNext >= resume)
-            prefixOpen = false;
-        if (suffixNext <= keepEnd)
-            suffixOpen = false;
+        if (keepEnd >= resume) break;
         if (prefixOpen) {
-            CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(characters, prefixNext);
+            CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(characters, keepEnd);
             CFIndex next = cluster.location + cluster.length;
-            double used = CTLineGetOffsetForStringIndex(line, next, NULL) +
-                    (lineWidth - CTLineGetOffsetForStringIndex(line, resume, NULL));
-            if (next < resume && used <= available) {
-                keepEnd = prefixNext = next;
-            } else {
+            double used = widthBefore(line, next) + (lineWidth - widthBefore(line, resume));
+            if (automatic && next < resume && !setEllipsis(&ellipsis, string,
+                    ellipsisIndex(characters, range.location, end, next, resume, truncationType)))
+                break;
+            if (next < resume && used + (automatic ? ellipsis.width : tokenWidth) <= width)
+                keepEnd = next;
+            else
                 prefixOpen = false;
-            }
         }
         if (suffixOpen) {
-            CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(characters, suffixNext - 1);
-            double used = CTLineGetOffsetForStringIndex(line, keepEnd, NULL) +
-                    (lineWidth - CTLineGetOffsetForStringIndex(line, cluster.location, NULL));
-            if (cluster.location > keepEnd && used <= available) {
-                resume = suffixNext = cluster.location;
-            } else {
+            CFRange cluster = CFStringGetRangeOfComposedCharactersAtIndex(characters, resume - 1);
+            double used = widthBefore(line, keepEnd) + (lineWidth - widthBefore(line, cluster.location));
+            if (automatic && cluster.location > keepEnd && !setEllipsis(&ellipsis, string,
+                    ellipsisIndex(characters, range.location, end, keepEnd, cluster.location, truncationType)))
+                break;
+            if (cluster.location > keepEnd && used + (automatic ? ellipsis.width : tokenWidth) <= width)
+                resume = cluster.location;
+            else
                 suffixOpen = false;
-            }
         }
     }
 
@@ -780,15 +1704,21 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
     // plus the token keeps "brown fox" for start truncation.
     // Test: tests/coretext-line-truncation.m (QUIRK checks)
     CFCharacterSetRef whitespace = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
-    CFIndex headEnd = keepEnd, tailStart = resume;
-    while (headEnd > range.location &&
-           CFCharacterSetIsCharacterMember(whitespace, CFStringGetCharacterAtIndex(characters, headEnd - 1)))
-        --headEnd;
-    while (tailStart < end &&
-           CFCharacterSetIsCharacterMember(whitespace, CFStringGetCharacterAtIndex(characters, tailStart)))
-        ++tailStart;
-    keepEnd = headEnd;
-    resume = tailStart;
+    while (keepEnd > range.location &&
+           CFCharacterSetIsCharacterMember(whitespace, CFStringGetCharacterAtIndex(characters, keepEnd - 1)))
+        --keepEnd;
+    while (resume < end &&
+           CFCharacterSetIsCharacterMember(whitespace, CFStringGetCharacterAtIndex(characters, resume)))
+        ++resume;
+    if (automatic) {
+        CFIndex index = ellipsisIndex(characters, range.location, end, keepEnd, resume, truncationType);
+        if (end <= range.location || !setEllipsis(&ellipsis, string, index) || ellipsis.width > width) {
+            if (ellipsis.line) CFRelease(ellipsis.line);
+            return NULL;
+        }
+        token = ellipsis.line;
+        tokenWidth = ellipsis.width;
+    }
     CTLineRef head = createPiece(string, range.location, keepEnd);
     CTLineRef tail = createPiece(string, resume, end);
     CFMutableArrayRef runs = CFArrayCreateMutable(kCFAllocatorDefault, 0, &kCFTypeArrayCallBacks);
@@ -807,6 +1737,7 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
     if (tail != NULL)
         x += CTLineGetTypographicBounds(tail, NULL, NULL, NULL);
     CTLineRef result = ok ? createLineObject(string, range, runs, x, ascent, descent, leading) : NULL;
+    if (automatic && result && lineBaseLevel(line) >= 0) setBaseLevel(result, lineBaseLevel(line));
     if (runs != NULL)
         CFRelease(runs);
     if (head != NULL)
@@ -816,6 +1747,17 @@ CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width,
     if (token != NULL)
         CFRelease(token);
     return result;
+}
+
+CTLineRef CTLineCreateTruncatedLine(CTLineRef line, double width, CTLineTruncationType truncationType,
+                                    CTLineRef truncationToken)
+{
+    return truncateLine(line, width, truncationType, truncationToken, false);
+}
+
+CTLineRef KTLineCreateTruncatedWithEllipsis(CTLineRef line, double width, CTLineTruncationType type)
+{
+    return truncateLine(line, width, type, NULL, true);
 }
 
 static bool isJustificationSpace(UniChar c)
@@ -955,6 +1897,8 @@ CTLineRef CTLineCreateJustifiedLine(CTLineRef line,
     if (ok)
         width = (CGFloat)(contentWidth + delta);
     CTLineRef result = ok ? createLineObject(string, range, runs, width, ascent, descent, leading) : NULL;
+    int level = lineBaseLevel(line);
+    if (result && level >= 0) setBaseLevel(result, level);
     if (runs != NULL)
         CFRelease(runs);
     return result;
@@ -989,6 +1933,11 @@ CFRange CTLineGetStringRange(CTLineRef line)
             KTCoreTextDictionaryGetIndex(dictionary, KTLineRangeLengthKey));
 }
 
+bool KTLineIsRightToLeft(CTLineRef line)
+{
+    return lineBaseLevel(line) == 1;
+}
+
 double CTLineGetPenOffsetForFlush(CTLineRef line, CGFloat flushFactor,
                                   double flushWidth)
 {
@@ -996,6 +1945,9 @@ double CTLineGetPenOffsetForFlush(CTLineRef line, CGFloat flushFactor,
         return 0;
     CGFloat width = KTCoreTextDictionaryGetFloat(KTCoreTextObjectDictionary(line),
                                                   KTLineWidthKey);
+    // What hangs out of a right-to-left line does not take part in its alignment.
+    if (lineBaseLevel(line) == 1)
+        width -= CTLineGetTrailingWhitespaceWidth(line);
     return (flushWidth - width) * flushFactor;
 }
 
@@ -1045,27 +1997,235 @@ double CTLineGetTrailingWhitespaceWidth(CTLineRef line)
     CFStringRef string = CFAttributedStringGetString(
             (CFAttributedStringRef)CFDictionaryGetValue(dictionary, KTLineAttributedStringKey));
     CFRange range = CTLineGetStringRange(line);
-    CFCharacterSetRef space = CFCharacterSetGetPredefined(kCFCharacterSetWhitespaceAndNewline);
-    CFIndex start = range.location + range.length;
-    while (start > range.location &&
-           CFCharacterSetIsCharacterMember(space, CFStringGetCharacterAtIndex(string, start - 1)))
-        --start;
+    CFIndex start = trailingWhitespaceStart(string, range);
     double width = 0;
+    CGFloat tracking = 0; // of the last glyph before the whitespace
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex runIndex = 0; runIndex < CFArrayGetCount(runs); ++runIndex) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);
         const CFIndex *indices = CTRunGetStringIndicesPtr(run);
         const CGSize *advances = CTRunGetAdvancesPtr(run);
+        if (CTRunGetStringRange(run).location < start)
+            tracking = KTCoreTextDictionaryGetFloat(CTRunGetAttributes(run), kCTTrackingAttributeName);
         for (CFIndex index = 0; index < CTRunGetGlyphCount(run); ++index)
             if (indices[index] >= start)
                 width += advances[index].width;
     }
-    return width;
+    // QUIRK: the tracking after the last glyph that is no whitespace counts as whitespace too, unlike kerning, and unless
+    // it is negative. Not documented. Evidence: black-box calls on macOS 26.7.3 (tier 2): "AVAT" with a tracking of 3 has 3
+    // points of trailing whitespace, with a kerning of 3 or a tracking of -2 it has none.
+    // Test: tests/coretext-line-kerning.m (QUIRK check)
+    return width + MAX(tracking, 0);
 }
 
 CGRect CTLineGetImageBounds(CTLineRef line, CGContextRef context)
 {
     return CTLineGetBoundsWithOptions(line, 0);
+}
+
+// The glyph that stands for the character at index: that of the composed sequence it is part of.
+static bool lineHasShapedRuns(CTLineRef line)
+{
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r)
+        if (CFDictionaryContainsKey(KTCoreTextObjectDictionary(CFArrayGetValueAtIndex(runs, r)), KTRunShapedOriginKey))
+            return true;
+    return false;
+}
+
+// The composed character sequence at index, divided after a virama that joins two letters: each of those has its own
+// caret position on macOS (black-box observation on macOS 26.7.3; test: coretext-line-shaping).
+static CFRange caretRange(CFStringRef string, CFIndex index)
+{
+    CFRange composed = CFStringGetRangeOfComposedCharactersAtIndex(string, index);
+    CFIndex start = composed.location, end = composed.location + composed.length;
+    for (CFIndex i = start + 1; i < end; ++i) {
+        if (u_getCombiningClass(CFStringGetCharacterAtIndex(string, i - 1)) != 9 ||
+            !u_isalpha(CFStringGetCharacterAtIndex(string, i)))
+            continue;
+        if (i <= index)
+            start = i;
+        else
+            end = i;
+    }
+    return CFRangeMake(start, end - start);
+}
+
+// The number of composed character sequences of a range of the string.
+static CFIndex composedCount(CFStringRef string, CFIndex from, CFIndex to)
+{
+    CFIndex count = 0;
+    for (CFIndex i = from; i < to; ++count) {
+        CFRange composed = caretRange(string, i);
+        i = composed.location + composed.length;
+    }
+    return count;
+}
+
+// Where the composed character sequence at index is in a shaped run: what its glyphs cover, or, where one glyph stands
+// for several (a ligature), its share of that glyph.
+static bool shapedExtent(CFStringRef string, CTRunRef run, CFIndex index, CGFloat *left, CGFloat *right)
+{
+    CFRange range = CTRunGetStringRange(run);
+    if (index < range.location || index >= range.location + range.length)
+        return false;
+    CFRange composed = caretRange(string, index);
+    CFIndex start = composed.location, end = composed.location + composed.length;
+    CFIndex count = CTRunGetGlyphCount(run);
+    const CGPoint *positions = CTRunGetPositionsPtr(run);
+    const CGSize *advances = CTRunGetAdvancesPtr(run);
+    const CFIndex *indices = CTRunGetStringIndicesPtr(run);
+
+    // the glyphs that begin in the sequence, or else the one that begins before it
+    bool found = false;
+    CFIndex first = -1;
+    for (CFIndex i = 0; i < count; ++i) {
+        if (advances[i].width == 0 || indices[i] < start || indices[i] >= end)
+            continue;
+        CGFloat x = positions[i].x, to = x + advances[i].width;
+        *left = found ? MIN(*left, x) : x;
+        *right = found ? MAX(*right, to) : to;
+        first = found ? MIN(first, indices[i]) : indices[i];
+        found = true;
+    }
+    if (!found) {
+        for (CFIndex i = 0; i < count; ++i) {
+            if (advances[i].width != 0 && indices[i] < start && indices[i] > first) {
+                first = indices[i];
+                *left = positions[i].x;
+                *right = positions[i].x + advances[i].width;
+                found = true;
+            }
+        }
+    }
+    if (!found)
+        return false;
+
+    // what follows the glyphs in the string, up to the next glyph, belongs to them
+    CFIndex next = range.location + range.length;
+    for (CFIndex i = 0; i < count; ++i)
+        if (advances[i].width != 0 && indices[i] >= end && indices[i] < next)
+            next = indices[i];
+    CFIndex parts = composedCount(string, first, next);
+    if (parts > 1) {
+        CGFloat share = (*right - *left) / parts;
+        CFIndex part = composedCount(string, first, start);
+        if (CTRunGetStatus(run) & kCTRunStatusRightToLeft)
+            part = parts - 1 - part;
+        *left += part * share;
+        *right = *left + share;
+    }
+    return true;
+}
+
+static bool glyphForCharacter(CTLineRef line, CFIndex index, CGFloat *left, CGFloat *right, bool *rightToLeft)
+{
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    CFStringRef string = CFAttributedStringGetString((CFAttributedStringRef) CFDictionaryGetValue(
+            KTCoreTextObjectDictionary(line), KTLineAttributedStringKey));
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, r);
+        if (CFDictionaryContainsKey(KTCoreTextObjectDictionary(run), KTRunShapedOriginKey) &&
+            shapedExtent(string, run, index, left, right)) {
+            *rightToLeft = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
+            return true;
+        }
+    }
+    CFIndex best = -1;
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, r);
+        const CGPoint *positions = CTRunGetPositionsPtr(run);
+        const CGSize *advances = CTRunGetAdvancesPtr(run);
+        const CFIndex *indices = CTRunGetStringIndicesPtr(run);
+        for (CFIndex i = 0; i < CTRunGetGlyphCount(run); ++i) {
+            if (indices[i] <= index && indices[i] > best) {
+                best = indices[i];
+                *left = positions[i].x;
+                *right = positions[i].x + advances[i].width;
+                *rightToLeft = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
+            }
+        }
+    }
+    return best >= 0;
+}
+
+// Combining marks, joiners and the second half of a surrogate pair.
+static bool continuesCharacter(UniChar character)
+{
+    int8_t category = u_charType(character);
+    return category == U_NON_SPACING_MARK || category == U_COMBINING_SPACING_MARK || category == U_ENCLOSING_MARK ||
+           character == 0x200C || character == 0x200D || (character >= 0xDC00 && character <= 0xDFFF);
+}
+
+static bool lineHasShapedRuns(CTLineRef line);
+
+// The caret of an ordered line: before the first character of the line at its leading edge; further on, in a
+// left-to-right paragraph at the trailing edge of the character before, in a right-to-left one at the leading edge of
+// the character after (black-box observation on macOS 26.7.3; test: coretext-line-bidi).
+static CGFloat orderedCaretOffset(CTLineRef line, CFIndex index)
+{
+    CFRange range = CTLineGetStringRange(line);
+    CFIndex end = range.location + range.length;
+    index = MAX(range.location, MIN(index, end));
+    if (index > range.location && index < end && lineHasShapedRuns(line)) {
+        // the caret is never before a combining mark: it is at the end of the marks (black-box observation on macOS
+        // 26.7.3; test: coretext-line-shaping)
+        CFStringRef string = CFAttributedStringGetString((CFAttributedStringRef) CFDictionaryGetValue(
+                KTCoreTextObjectDictionary(line), KTLineAttributedStringKey));
+        while (index < end && continuesCharacter(CFStringGetCharacterAtIndex(string, index)))
+            index++;
+    }
+    if (lineBaseLevel(line) == 1 && index == end && index > range.location)
+        return -CTLineGetTrailingWhitespaceWidth(line);
+    bool leading = index == range.location || lineBaseLevel(line) == 1;
+    CGFloat left = 0, right = 0;
+    bool rightToLeft = false;
+    if (!glyphForCharacter(line, leading ? index : index - 1, &left, &right, &rightToLeft))
+        return 0;
+    return leading != rightToLeft ? left : right;
+}
+
+static CFIndex orderedStringIndex(CTLineRef line, CGFloat x)
+{
+    CFRange range = CTLineGetStringRange(line);
+    CFStringRef string = CFAttributedStringGetString((CFAttributedStringRef) CFDictionaryGetValue(
+            KTCoreTextObjectDictionary(line), KTLineAttributedStringKey));
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    for (CFIndex r = 0; r < CFArrayGetCount(runs); ++r) {
+        CTRunRef run = (CTRunRef) CFArrayGetValueAtIndex(runs, r);
+        const CGPoint *positions = CTRunGetPositionsPtr(run);
+        const CGSize *advances = CTRunGetAdvancesPtr(run);
+        const CFIndex *indices = CTRunGetStringIndicesPtr(run);
+        bool rightToLeft = (CTRunGetStatus(run) & kCTRunStatusRightToLeft) != 0;
+        for (CFIndex i = 0; i < CTRunGetGlyphCount(run); ++i) {
+            if (advances[i].width == 0 || x >= positions[i].x + advances[i].width)
+                continue;
+            // Where one glyph stands for several characters (a ligature), each has its share of it, as for carets.
+            CFRange covered = CTRunGetStringRange(run);
+            CFIndex next = covered.location + covered.length;
+            for (CFIndex j = 0; j < CTRunGetGlyphCount(run); ++j)
+                if (advances[j].width != 0 && indices[j] > indices[i] && indices[j] < next)
+                    next = indices[j];
+            CFIndex character = indices[i];
+            CGFloat left = positions[i].x, share = advances[i].width;
+            CFIndex parts = composedCount(string, indices[i], next);
+            if (parts > 1) {
+                share /= parts;
+                CFIndex part = (CFIndex) ((x - left) / share);
+                part = MAX(0, MIN(part, parts - 1));
+                left += part * share;
+                for (CFIndex skip = rightToLeft ? parts - 1 - part : part; skip > 0; --skip) {
+                    CFRange composed = caretRange(string, character);
+                    character = composed.location + composed.length;
+                }
+            }
+            if ((x < left + share / 2) != rightToLeft)
+                return character;
+            CFRange composed = CFStringGetRangeOfComposedCharactersAtIndex(string, character);
+            return composed.location + composed.length;
+        }
+    }
+    return lineBaseLevel(line) == 1 ? range.location : range.location + range.length;
 }
 
 CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position)
@@ -1078,6 +2238,8 @@ CFIndex CTLineGetStringIndexForPosition(CTLineRef line, CGPoint position)
     // from a typesetter and truncated empty lines. Test: tests/coretext-line-index-empty.m
     if (CTLineGetStringRange(line).length == 0)
         return kCFNotFound;
+    if (lineBaseLevel(line) >= 0 || lineHasShapedRuns(line))
+        return orderedStringIndex(line, position.x);
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex runIndex = 0; runIndex < CFArrayGetCount(runs); ++runIndex) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);
@@ -1101,6 +2263,12 @@ CGFloat CTLineGetOffsetForStringIndex(CTLineRef line, CFIndex charIndex,
         *secondaryOffset = 0;
     if (line == NULL)
         return 0;
+    if (lineBaseLevel(line) >= 0 || lineHasShapedRuns(line)) {
+        CGFloat offset = orderedCaretOffset(line, charIndex);
+        if (secondaryOffset != NULL)
+            *secondaryOffset = offset;
+        return offset;
+    }
     CFArrayRef runs = CTLineGetGlyphRuns(line);
     for (CFIndex runIndex = 0; runIndex < CFArrayGetCount(runs); ++runIndex) {
         CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, runIndex);

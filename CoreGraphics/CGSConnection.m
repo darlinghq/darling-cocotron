@@ -27,6 +27,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include <math.h>
+#import <CoreGraphics/CGSCursor.h>
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreGraphics/CGSWindow.h>
@@ -45,25 +46,40 @@
 // must never give the same id. The processes share a counter in a file the container keeps (it is mapped, and advanced
 // with atomic operations). Without the file, a process counts on its own.
 // The same file holds the other state the processes of the container share, as further 32-bit words: word 0 is the
-// window id counter, word 1 the cursor scale (the bits of a float, 0 while it was never set).
+// window id counter, word 1 the cursor scale (the bits of a float, 0 while it was never set). The window list follows on
+// the second page; the descriptor stays open for its locks, which closing it would drop. The numbers in the file are
+// little endian.
 static atomic_uint* g_sharedState;
+static int g_sharedStateDescriptor = -1;
 
 static void mapSharedState(void)
 {
-	int fd = open("/var/run/.cgs-window-id", O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0644);
+	int fd = open("/var/run/.cgs-window-id", O_RDWR | O_CREAT | O_APPEND | O_NOFOLLOW | O_CLOEXEC, 0644);
 	if (fd < 0)
 		return;
-	struct stat st;
-	if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || (st.st_size < (off_t) (2 * sizeof(uint32_t)) &&
-			ftruncate(fd, 4096) != 0))
+	const size_t size = kCGSSharedWindowListOffset + sizeof(CGSSharedWindowList);
+	struct stat st = {0};
+	// A new file is filled, not only given its size: a store to a hole of it would end the process when the disk is full.
+	// Another process may do the same now, or use the file already. Appending never writes over what is there.
+	static const char zeros[4096];
+	while (fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_size < (off_t) size)
+	{
+		if (write(fd, zeros, sizeof(zeros)) <= 0)
+			break;
+	}
+	if (!S_ISREG(st.st_mode) || st.st_size < (off_t) size)
 	{
 		close(fd);
 		return;
 	}
-	void* memory = mmap(NULL, 2 * sizeof(uint32_t), PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-	close(fd);
-	if (memory != MAP_FAILED)
-		g_sharedState = (atomic_uint*) memory;
+	void* memory = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+	if (memory == MAP_FAILED)
+	{
+		close(fd);
+		return;
+	}
+	g_sharedStateDescriptor = fd;
+	g_sharedState = (atomic_uint*) memory;
 }
 
 atomic_uint* _CGSSharedState(void)
@@ -72,6 +88,14 @@ atomic_uint* _CGSSharedState(void)
 
 	pthread_once(&once, mapSharedState);
 	return g_sharedState;
+}
+
+CGSSharedWindowList* _CGSSharedWindowList(int* outDescriptor)
+{
+	char* shared = (char*) _CGSSharedState();
+
+	*outDescriptor = g_sharedStateDescriptor;
+	return shared != NULL ? (CGSSharedWindowList*) (shared + kCGSSharedWindowListOffset) : NULL;
 }
 
 @implementation CGSConnection
@@ -83,10 +107,12 @@ atomic_uint* _CGSSharedState(void)
 
 	// 1 ... INT32_MAX; a window id stays positive when it is read as a signed number, and never repeats while the
 	// counter is not exhausted.
-	uint32_t last = atomic_load(shared), next;
+	uint32_t stored = atomic_load(shared), next;
 	do
+	{
+		uint32_t last = CFSwapInt32LittleToHost(stored);
 		next = last >= INT32_MAX || last == 0 ? 1 : last + 1;
-	while (!atomic_compare_exchange_strong(shared, &last, next));
+	} while (!atomic_compare_exchange_strong(shared, &stored, CFSwapInt32HostToLittle(next)));
 	return next;
 }
 
@@ -98,12 +124,23 @@ atomic_uint* _CGSSharedState(void)
 	return self;
 }
 
--(CGSWindow*) windowForId:(CGSWindowID)winId
+-(CGSWindow*) copyWindowForId:(CGSWindowID)winId
 {
+	// the key is made without +numberWithInt:, which autoreleases
+	NSNumber* key = [[NSNumber alloc] initWithInt: winId];
+	CGSWindow* window;
+
 	@synchronized(_windows)
 	{
-		return [_windows objectForKey: [NSNumber numberWithInt: winId]];
+		window = [[_windows objectForKey: key] retain];
 	}
+	[key release];
+	return window;
+}
+
+-(CGSWindow*) windowForId:(CGSWindowID)winId
+{
+	return [[self copyWindowForId: winId] autorelease];
 }
 
 -(NSArray<CGSWindow*>*) copyAllWindows
@@ -116,10 +153,16 @@ atomic_uint* _CGSSharedState(void)
 
 -(void) _windowInvalidated: (CGSWindowID) winId
 {
+	NSNumber* key = [NSNumber numberWithInt: winId];
+	CGSWindow* window;
+
 	@synchronized(_windows)
 	{
-		[_windows removeObjectForKey: [NSNumber numberWithInt: winId]];
+		window = [[_windows objectForKey: key] retain];
+		[_windows removeObjectForKey: key];
 	}
+	// Released after the dictionary has changed: a backend's -dealloc may ask for all windows
+	[window release];
 }
 
 -(void) dealloc
@@ -182,6 +225,12 @@ atomic_uint* _CGSSharedState(void)
 	return NO;
 }
 
+// For a backend whose window system can fail to tell the process of a button going up.
+-(void) releaseLostButtons
+{
+}
+
+extern void _CGSPostWindowNotification(CGSConnectionID connection, uint32_t type, CGSWindowID window);
 extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL pressed, CGEventFlags flags, CGPoint location, uint64_t time);
 
 -(void) setHotKeyWithUID:(int)uid keyCode:(CGKeyCode)keyCode flags:(CGEventFlags)flags exclusion:(int)exclusion
@@ -310,6 +359,14 @@ extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL presse
 		[self cursorHiddenStateChanged: NO];
 }
 
+// Counts the changes of the selected cursor, for CGSCurrentCursorSeed().
+static atomic_int g_cursorSeed = 1;
+
+int CGSCurrentCursorSeed(void)
+{
+	return atomic_load(&g_cursorSeed);
+}
+
 -(void) setCursor:(CGSCursor*)cursor
 {
 	@synchronized (self)
@@ -319,6 +376,7 @@ extern void _CGSPostHotKeyEvent(CGSConnectionID connection, int uid, BOOL presse
 			[cursor retain];
 			[_cursor release];
 			_cursor = cursor;
+			atomic_fetch_add(&g_cursorSeed, 1);
 		}
 	}
 	[self cursorChanged];
@@ -656,6 +714,16 @@ static CGDisplayChangeSummaryFlags changeFlags(CGSScreen* before, CGSScreen* aft
 	return [NSArray array];
 }
 
+-(CGError) watchWindows:(const CGSWindowID*)windows count:(int)count
+{
+	return kCGErrorNotImplemented;
+}
+
+-(void) postNotification:(uint32_t)type forWindow:(CGSWindowID)window
+{
+	_CGSPostWindowNotification(_connectionId, type, window);
+}
+
 -(void*) nativeDisplay
 {
 	NSInvalidAbstractInvocation();
@@ -686,6 +754,11 @@ static void* g_nativeObserver;
 -(void*) keyboardFocus
 {
 	return NULL;
+}
+
+-(BOOL) nonactivatingWindowHasFocus
+{
+	return NO;
 }
 
 -(uint64_t) modifierFlags
@@ -732,14 +805,30 @@ static void* g_nativeObserver;
 		[observer nativeConnectionActivationRequested];
 }
 
+-(NSString*) copyActivationToken
+{
+	return nil;
+}
+
+-(void) activationRequestedWithToken:(NSString*)token
+{
+	[self activationRequested];
+}
+
 -(NSArray<NSDictionary*>*) copyWindowDescriptions
 {
 	return [[NSArray alloc] init];
 }
 
+-(BOOL) windowIgnoresMouse:(CGSWindowID)winId
+{
+	CGS_SCOPED_WINDOW window = [self copyWindowForId: winId];
+	return [window ignoresMouse];
+}
+
 -(CGError) destroyWindow:(CGSWindowID)winId
 {
-	CGSWindow* win = [self windowForId: winId];
+	CGS_SCOPED_WINDOW win = [self copyWindowForId: winId];
 	if (win == nil)
 		return kCGErrorIllegalArgument;
 	[win invalidate];
@@ -749,6 +838,30 @@ static void* g_nativeObserver;
 		[_windows removeObjectForKey: [NSNumber numberWithInt: winId]];
 	}
 	return kCGSErrorSuccess;
+}
+
+-(CGImageRef) newImageOfScreenRect:(CGRect)rect showsCursor:(BOOL)showsCursor filter:(NSDictionary*)filter again:(BOOL)again
+{
+	return NULL;
+}
+
+-(BOOL) canReadScreen
+{
+	return NO;
+}
+
+-(BOOL) canPostEvents
+{
+	return NO;
+}
+
+-(void) requestPostEvents
+{
+}
+
+-(BOOL) postEventToWindowSystem:(CGEventRef)event
+{
+	return NO;
 }
 
 @end

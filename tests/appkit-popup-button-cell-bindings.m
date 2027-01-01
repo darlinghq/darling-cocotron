@@ -1,3 +1,4 @@
+// CFLAGS: -fno-objc-arc -framework Foundation -framework AppKit
 // Copyright (C) 2026 Lubos Dolezel
 //
 // Popup bindings made on the NSPopUpButtonCell of a pop-up button (a nib binds them on the cell, a DVTPopUpButtonCell
@@ -33,6 +34,46 @@ static int failures;
 @end
 @implementation Model
 @synthesize things = _things, titles = _titles, index = _index, selected = _selected, value = _value, tag = _tag;
+@end
+
+@interface CellComputedOpt : NSObject {
+    NSArray *_langs;
+    NSString *_source;
+}
+@property(copy) NSArray *langs;
+@property(copy) NSString *source;
+- (NSArray *) displayValues;
+@end
+@implementation CellComputedOpt
+@synthesize langs = _langs, source = _source;
++ (NSSet *) keyPathsForValuesAffectingDisplayValues {
+    return [NSSet setWithObject: @"source"];
+}
+- (NSArray *) displayValues {
+    NSMutableArray *arr = [NSMutableArray array];
+    for (NSString *s in _langs ?: [NSArray array]) {
+        [arr addObject: [NSDictionary dictionaryWithObjectsAndKeys: s, @"title", s, @"value", nil]];
+    }
+    return [NSArray arrayWithArray: arr];
+}
+- (void) dealloc {
+    [_langs release];
+    [_source release];
+    [super dealloc];
+}
+@end
+
+@interface CellMutableItem : NSObject {
+    NSString *_title;
+}
+@property(copy) NSString *title;
+@end
+@implementation CellMutableItem
+@synthesize title = _title;
+- (void) dealloc {
+    [_title release];
+    [super dealloc];
+}
 @end
 
 static NSPopUpButton *makeButton(void) {
@@ -228,6 +269,71 @@ static void test_quirk_content_is_a_binding_not_a_key_of_the_cell(void) {
     CHECK(raised);
 }
 
+static void test_cell_computed_collection_and_mutable_dict_observation(void) {
+    NSPopUpButton *button = makeButton();
+    NSPopUpButtonCell *cell = [button cell];
+    CellComputedOpt *opt = [[CellComputedOpt new] autorelease];
+
+    opt.langs = [NSArray arrayWithObjects: @"Swift", @"Objective-C", nil];
+    opt.source = @"init";
+    [cell bind: NSContentBinding toObject: opt withKeyPath: @"displayValues" options: nil];
+    [cell bind: NSContentValuesBinding toObject: opt withKeyPath: @"displayValues.title" options: nil];
+    [cell bind: NSContentObjectsBinding toObject: opt withKeyPath: @"displayValues.value" options: nil];
+    CHECK(([[button itemTitles] isEqual: [NSArray arrayWithObjects: @"Swift", @"Objective-C", nil]]));
+
+    opt.langs = [NSArray arrayWithObject: @"C"];
+    opt.source = @"changed";
+    CHECK(([[button itemTitles] isEqual: [NSArray arrayWithObject: @"C"]]));
+
+    opt.langs = [NSArray arrayWithObject: @"Rust"];
+    [cell unbind: NSContentValuesBinding];
+    [cell unbind: NSContentObjectsBinding];
+    [cell unbind: NSContentBinding];
+    CHECK([opt observationInfo] == NULL);
+
+    NSPopUpButton *mutButton = makeButton();
+    NSPopUpButtonCell *mutCell = [mutButton cell];
+    NSMutableDictionary *d = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            @"Alpha", @"title", @"a", @"value", nil];
+    Model *m = [[Model new] autorelease];
+    m.things = [NSArray arrayWithObject: d];
+    [mutCell bind: NSContentBinding toObject: m withKeyPath: @"things" options: nil];
+    [mutCell bind: NSContentValuesBinding toObject: m withKeyPath: @"things.title" options: nil];
+    [mutCell bind: NSContentObjectsBinding toObject: m withKeyPath: @"things.value" options: nil];
+    CHECK([d observationInfo] != NULL);
+    [d setObject: @"Beta" forKey: @"title"];
+    [d setObject: @"b" forKey: @"value"];
+    CHECK([[mutButton itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
+    CHECK([[[mutButton itemAtIndex: 0] representedObject] isEqual: @"b"]);
+    [mutCell unbind: NSContentValuesBinding];
+    [mutCell unbind: NSContentObjectsBinding];
+    [mutCell unbind: NSContentBinding];
+    CHECK([m observationInfo] == NULL);
+    // Darling Foundation keeps an empty NSKeyValueObservationInfo on unswizzled classes such as
+    // NSMutableDictionary after removing the last observer (src/NSKeyValueObserving.m:694-702, darling#5480),
+    // so verify no UI update here and use CellMutableItem below to prove unbind detaches observers.
+    [d setObject: @"AfterUnbind" forKey: @"title"];
+    [d setObject: @"after-unbind" forKey: @"value"];
+    CHECK([[mutButton itemTitleAtIndex: 0] isEqualToString: @"Beta"]);
+    CHECK([[[mutButton itemAtIndex: 0] representedObject] isEqual: @"b"]);
+
+    CellMutableItem *item = [[CellMutableItem new] autorelease];
+    item.title = @"Live";
+    Model *mItem = [[Model new] autorelease];
+    mItem.things = [NSArray arrayWithObject: item];
+    NSPopUpButton *itemButton = makeButton();
+    NSPopUpButtonCell *itemCell = [itemButton cell];
+    [itemCell bind: NSContentBinding toObject: mItem withKeyPath: @"things" options: nil];
+    [itemCell bind: NSContentValuesBinding toObject: mItem withKeyPath: @"things.title" options: nil];
+    CHECK([item observationInfo] != NULL);
+    item.title = @"Live2";
+    CHECK([[itemButton itemTitleAtIndex: 0] isEqualToString: @"Live2"]);
+    [itemCell unbind: NSContentValuesBinding];
+    [itemCell unbind: NSContentBinding];
+    CHECK([item observationInfo] == NULL);
+    CHECK([mItem observationInfo] == NULL);
+}
+
 #define RUN(t) do { @try { t; } @catch (id e) { fprintf(stderr, "FAIL: %s raised %s\n", #t, [[e description] UTF8String]); failures++; } } while (0)
 
 int main(void) {
@@ -245,6 +351,7 @@ int main(void) {
     RUN(test_quirk_content_is_a_binding_not_a_key_of_the_cell());
     RUN(test_a_cell_that_outlives_its_button_has_no_control_view());
     RUN(test_a_freed_cell_is_not_messaged_by_its_model());
+    RUN(test_cell_computed_collection_and_mutable_dict_observation());
     if (failures == 0)
         printf("PASS appkit-popup-button-cell-bindings\n");
     else

@@ -56,6 +56,8 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleSidebarItemIdentifier;
 APPKIT_EXPORT NSToolbarItemIdentifier
         NSToolbarSidebarTrackingSeparatorItemIdentifier;
 APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier;
+APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarInspectorTrackingSeparatorItemIdentifier;
+APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier;
 
 @interface NSToolbarItem : NSObject <NSCopying, NSValidatedUserInterfaceItem> {
     NS_LEGACY_IVAR_PAD(_NSToolbarItemReserved, 64)
@@ -85,7 +87,7 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarWritingToolsItemIdentifier;
     BOOL _hidden;
     BOOL _navigational;
     NSString *_title;
-    NSSet<NSString *> *_possibleLabels;
+    NSArray<NSString *> *_possibleLabels;
     NSColor *_backgroundTintColor;
     NSToolbarItemStyle _style;
     NS_EXTRA_IVARS_END(NSToolbarItem)

@@ -43,6 +43,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     NSMutableDictionary *_fontTable;
     NSMutableDictionary *_currentFontInfo;
+    // Font name to whether it is installed, for the names asked so far
+    NSMutableDictionary *_installedFontNames;
     NSMutableDictionary *_colorTable;
     NSMutableDictionary *_currentColorInfo;
 

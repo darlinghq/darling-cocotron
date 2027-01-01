@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSControl-Private.h"
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButtonCell.h>
@@ -33,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextView.h>
 #import <AppKit/NSWindow.h>
+#import "NSStringDrawer.h"
 #import <Foundation/NSKeyedArchiver.h>
 //#import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSKeyValueBinding.h>
@@ -55,7 +57,50 @@ const NSNotificationName NSControlWillBeginContinuousTrackingNotification =
 const NSNotificationName NSControlDidEndContinuousTrackingNotification =
         @"NSControlDidEndContinuousTrackingNotification";
 
+API_AVAILABLE(macos(11.0))
+@interface NSControlEventTarget : NSObject {
+@public
+    id _target; // weak
+    SEL _action;
+    NSControlEvents _events;
+}
+@end
+
+@implementation NSControlEventTarget
+
+- (void) dealloc {
+    objc_storeWeak(&_target, nil);
+    [super dealloc];
+}
+
+@end
+
+@interface NSControl (FieldEditor)
+- (NSCell *) _cellOfFieldEditor;
+- (void) _storeTextOfFieldEditor: (NSString *) text;
+@end
+
 @implementation NSControl
+
+- (NSRect) _overhangRectForText: (NSAttributedString *) text inRect: (NSRect) textRect wraps: (BOOL) wraps centered: (BOOL) centered {
+    CGFloat above, below;
+    NSStringDrawer *drawer = [NSStringDrawer sharedStringDrawer];
+    if (![drawer _overhangOfString: text above: &above below: &below])
+        return NSZeroRect;
+
+    NSSize size = [drawer sizeOfAttributedString: text
+                                          inSize: wraps ? NSMakeSize(NSWidth(textRect), 1e7) : NSZeroSize];
+    // A control is flipped. Text that does not fit is clipped (macOS 26.7.3).
+    if (size.height > NSHeight(textRect) + 0.5)
+        return NSZeroRect;
+    CGFloat top = centered ? floor(NSMidY(textRect) - size.height / 2) : NSMinY(textRect);
+    NSRect bounds = [self bounds];
+    CGFloat over = MAX(0, NSMinY(bounds) - (top - above));
+    CGFloat under = MAX(0, top + size.height + below - NSMaxY(bounds));
+    if (over == 0 && under == 0)
+        return NSZeroRect;
+    return NSMakeRect(NSMinX(bounds), NSMinY(bounds) - over, NSWidth(bounds), NSHeight(bounds) + over + under);
+}
 
 // Controls resist growing taller than their content (observed on macOS 10.14.4 and 26.7.3).
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
@@ -106,6 +151,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
     if (coder.allowsKeyedCoding) {
         [coder encodeObject: _cell forKey: @"NSCell"];
+        if (_cell == nil)
+            [coder encodeBool: !NS_EXTRA(NSControl, self)->_celllessDisabled
+                       forKey: @"NSEnabled"];
+        if (NS_EXTRA(NSControl, self)->_ignoresMultiClick)
+            [coder encodeBool: YES forKey: @"NSIgnoreMultiClick"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
         [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
@@ -140,6 +190,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (sel)
             [_aux setAction: sel];
         [_aux setTarget: [keyed decodeObjectForKey: @"NSControlTarget"]];
+        if (_cell == nil && [keyed containsValueForKey: @"NSEnabled"])
+            NS_EXTRA(NSControl, self)->_celllessDisabled =
+                    ![keyed decodeBoolForKey: @"NSEnabled"];
+        if ([keyed decodeBoolForKey: @"NSIgnoreMultiClick"])
+            [self setIgnoresMultiClick: YES];
     } else {
         NSInteger version = [coder versionForClassName: @"NSControl"];
 
@@ -224,8 +279,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
         [_cell setControlView: nil];
     [_aux release];
     [_cell release];
-    if (NS_EXTRA_ALLOCATED(NSControl, self))
+    if (NS_EXTRA_ALLOCATED(NSControl, self)) {
         [NS_EXTRA(NSControl, self)->_bezelColorOfSelectedSegment release];
+        [NS_EXTRA(NSControl, self)->_controlTargets release];
+    }
     NS_EXTRA_FREE(NSControl, self);
     [super dealloc];
 }
@@ -276,8 +333,14 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return [_cell alignment];
 }
 
+- (NSWritingDirection) baseWritingDirection {
+    return _cell != nil ? [_cell baseWritingDirection] : NSWritingDirectionNatural;
+}
+
 - (BOOL) isEnabled {
-    return [_cell isEnabled];
+    if (_cell != nil)
+        return [_cell isEnabled];
+    return !NS_EXTRA(NSControl, self)->_celllessDisabled;
 }
 
 - (BOOL) isHighlighted {
@@ -315,6 +378,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (BOOL) refusesFirstResponder {
     return [_cell refusesFirstResponder];
+}
+
+- (BOOL) ignoresMultiClick {
+    return NS_EXTRA(NSControl, self)->_ignoresMultiClick;
 }
 
 - (id) formatter {
@@ -409,6 +476,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [self setNeedsDisplay: YES];
 }
 
+- (void) setBaseWritingDirection: (NSWritingDirection) direction {
+    [_cell setBaseWritingDirection: direction];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
 - (void) setAlignment: (NSTextAlignment) alignment {
     [_cell setAlignment: alignment];
     [self invalidateIntrinsicContentSize];
@@ -423,6 +496,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) setEnabled: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_celllessDisabled = !flag;
     [_cell setEnabled: flag];
     [self setNeedsDisplay: YES];
 }
@@ -462,6 +536,10 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (void) setRefusesFirstResponder: (BOOL) flag {
     [_cell setRefusesFirstResponder: flag];
+}
+
+- (void) setIgnoresMultiClick: (BOOL) flag {
+    NS_EXTRA(NSControl, self)->_ignoresMultiClick = flag;
 }
 
 - (void) setFormatter: (NSFormatter *) formatter {
@@ -653,6 +731,74 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return [_cell sendActionOn: mask];
 }
 
+// QUIRK: adding a pair that is there already adds the events to it and moves it behind the others; the pairs of an event
+// get it in the order they were added. A NULL action and an empty mask raise NSInternalInconsistencyException.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-control-events.m
+- (void) addTarget: (id) target
+                  action: (SEL) action
+        forControlEvents: (NSControlEvents) controlEvents
+{
+    if (action == NULL)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"The action of target %@ for control events 0x%lx is NULL", target,
+                            (unsigned long) controlEvents];
+    if (controlEvents == 0)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"The control events of target %@, action %@ are empty", target,
+                            NSStringFromSelector(action)];
+
+    if (NS_EXTRA(NSControl, self)->_controlTargets == nil)
+        NS_EXTRA(NSControl, self)->_controlTargets = [[NSMutableArray alloc] init];
+
+    NSMutableArray *targets = NS_EXTRA(NSControl, self)->_controlTargets;
+    NSControlEventTarget *entry = [[NSControlEventTarget alloc] init];
+    objc_storeWeak(&entry->_target, target);
+    entry->_action = action;
+    entry->_events = controlEvents;
+    for (NSControlEventTarget *old in targets) {
+        if (objc_loadWeak(&old->_target) == target && sel_isEqual(old->_action, action)) {
+            entry->_events |= old->_events;
+            [targets removeObjectIdenticalTo: old];
+            break;
+        }
+    }
+    [targets addObject: entry];
+    [entry release];
+}
+
+- (void) removeTarget: (id) target
+                  action: (SEL) action
+        forControlEvents: (NSControlEvents) controlEvents
+{
+    NSMutableArray *targets = NS_EXTRA(NSControl, self)->_controlTargets;
+
+    for (NSControlEventTarget *entry in [[targets copy] autorelease]) {
+        if (target != nil && objc_loadWeak(&entry->_target) != target)
+            continue;
+        if (action != NULL && !sel_isEqual(entry->_action, action))
+            continue;
+        entry->_events &= ~controlEvents;
+        if (entry->_events == 0)
+            [targets removeObjectIdenticalTo: entry];
+    }
+}
+
+// QUIRK: the messages go through the application's -sendAction:to:from: and not through the control's -sendAction:to:, a
+// target that is gone counts as nil (the responder chain), and a pair that an earlier action removed gets nothing.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-control-events.m
+- (void) _sendControlEvents: (NSControlEvents) events {
+    NSMutableArray *targets = NS_EXTRA(NSControl, self)->_controlTargets;
+
+    if (targets == nil)
+        return;
+
+    [[self retain] autorelease];
+    for (NSControlEventTarget *entry in [[targets copy] autorelease]) {
+        if ((entry->_events & events) != 0)
+            [NSApp sendAction: entry->_action to: objc_loadWeak(&entry->_target) from: self];
+    }
+}
+
 // A control whose single cell draws its own bezel or glyph has the ring drawn along it (see NSCell).
 - (NSBezierPath *) _focusRingShape {
     if ([self isKindOfClass: [NSMatrix class]])
@@ -669,6 +815,15 @@ static NSMutableDictionary *cellClassDictionary = nil;
     return NS_EXTRA(NSControl, self)->_currentEditor;
 }
 
+// The cell that the text of the field editor belongs to; NSMatrix can select another one meanwhile.
+- (NSCell *) _cellOfFieldEditor {
+    return [self selectedCell];
+}
+
+- (void) _storeTextOfFieldEditor: (NSString *) text {
+    [[self _cellOfFieldEditor] setStringValue: text];
+}
+
 - (void) validateEditing {
     if (NS_EXTRA(NSControl, self)->_currentEditor) {
         NSString *string = [NS_EXTRA(NSControl, self)->_currentEditor string];
@@ -682,7 +837,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
             if ([formatter getObjectValue: &objectValue
                                 forString: string
                          errorDescription: &error] == YES) {
-                [[self selectedCell] setObjectValue: objectValue];
+                [[self _cellOfFieldEditor] setObjectValue: objectValue];
             }
         }
         if (acceptsString) {
@@ -692,12 +847,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
                     NSAttributedString *text = [textview textStorage];
                     NSAttributedString *string = [[[NSAttributedString alloc]
                             initWithAttributedString: text] autorelease];
-                    [[self selectedCell] setAttributedStringValue: string];
+                    [[self _cellOfFieldEditor] setAttributedStringValue: string];
                 } else {
-                    [[self selectedCell] setStringValue: string];
+                    [[self _cellOfFieldEditor] setStringValue: string];
                 }
             } else {
-                [[self selectedCell] setStringValue: string];
+                [[self _cellOfFieldEditor] setStringValue: string];
             }
         }
     }
@@ -718,6 +873,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
         [NS_EXTRA(NSControl, self)->_currentEditor release];
         NS_EXTRA(NSControl, self)->_currentEditor = nil;
+        return YES;
     }
     return NO;
 }
@@ -727,13 +883,31 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 // The cell's size is that of the frame; the intrinsic size is that of the alignment rectangle.
+// A control asks for whole pixels: widths of text are not whole points, and macOS rounds a label's intrinsic size and
+// its size to fit up to the next pixel of the window (observed on macOS 10.14.4 and 27.3), though not its cell's size.
+// Test: appkit-label-whole-pixels
+- (NSSize) _sizeInWholePixels: (NSSize) size {
+    CGFloat scale = [self window] != nil ? [[self window] backingScaleFactor] : 1;
+
+    if (size.width > 0)
+        size.width = ceil(size.width * scale - 0.001) / scale;
+    if (size.height > 0)
+        size.height = ceil(size.height * scale - 0.001) / scale;
+    return size;
+}
+
 - (NSSize) intrinsicContentSize {
-    NSSize size = [[self cell] cellSize];
+    NSCell *cell = [self cell];
+
+    if (cell == nil)
+        return [super intrinsicContentSize];
+
+    NSSize size = [cell cellSize];
     NSEdgeInsets insets = [self alignmentRectInsets];
 
     size.width = MAX(size.width - insets.left - insets.right, 0);
     size.height = MAX(size.height - insets.top - insets.bottom, 0);
-    return size;
+    return [self _sizeInWholePixels: size];
 }
 
 // Text is centered vertically in the alignment rectangle, whose height is the
@@ -776,9 +950,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) sizeToFit {
-    NSSize cellSize = [[self cell] cellSize];
-
-    [self setFrameSize: cellSize];
+    [self setFrameSize: [self _sizeInWholePixels: [[self cell] cellSize]]];
 }
 
 // The size the cell needs within the given one; a wrapping text cell wraps at
@@ -797,6 +969,24 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
 - (BOOL) acceptsFirstResponder {
     return ![self refusesFirstResponder];
+}
+
+// QUIRK: with full keyboard access off, Tab and Shift-Tab skip the button-like controls (NSButton, NSPopUpButton,
+// NSSegmentedControl, NSSlider, NSStepper, NSColorWell, NSSwitch, NSComboButton, a matrix of button cells) and stop only at
+// text boxes and lists; with it on they stop at every control. Other controls (NSLevelIndicator, NSPathControl) are not
+// covered yet. Documented: https://support.apple.com/guide/mac-help/mchlc06d1059 (Keyboard navigation). Only the on case
+// was measured (macOS 26.1, acceptsFirstResponder and canBecomeKeyView both YES), so putting the off case in
+// canBecomeKeyView and not in acceptsFirstResponder is Darling's choice: clicks and makeFirstResponder: still work.
+// Without an NSApp the setting reads as off, like its default. Test: appkit-tab-skips-controls-without-full-keyboard-access.m
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return NO;
+}
+
+- (BOOL) canBecomeKeyView {
+    if ([self _tabsOnlyWithFullKeyboardAccess] && ![NSApp isFullKeyboardAccessEnabled])
+        return NO;
+
+    return [super canBecomeKeyView];
 }
 
 - (BOOL) resignFirstResponder {
@@ -839,7 +1029,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
         return;
 
     // FIX, Add formatter logic here
-    [[self selectedCell] setStringValue: [[note object] string]];
+    [self _storeTextOfFieldEditor: [[note object] string]];
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSControlTextDidChangeNotification
@@ -892,6 +1082,11 @@ static NSMutableDictionary *cellClassDictionary = nil;
 
     if (![self isEnabled])
         return;
+
+    if ([self ignoresMultiClick] && [event clickCount] > 1) {
+        [super mouseDown: event];
+        return;
+    }
 
     [self lockFocus];
 
@@ -958,3 +1153,76 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 @end
+
+// There is one pointer with one left button, so one control at a time is tracked.
+static NSControl *trackedControl;
+static BOOL trackedInside;
+static NSControlEvents trackedEnd; // sent once the control has handled the event that ended the tracking
+
+static BOOL trackedControlContains(NSEvent *event) {
+    return NSMouseInRect([trackedControl convertPoint: [event locationInWindow] fromView: nil], [trackedControl bounds],
+                         [trackedControl isFlipped]);
+}
+
+void _NSControlTrackingBegin(NSView *view, NSEvent *event) {
+    _NSControlTrackingFinish();
+    _NSControlTrackingCancel();
+
+    while (view != nil && ![view isKindOfClass: [NSControl class]])
+        view = [view superview];
+
+    NSControl *control = (NSControl *) view;
+    if (control == nil || ![control isEnabled] || ([control ignoresMultiClick] && [event clickCount] > 1))
+        return;
+
+    trackedControl = [control retain];
+    trackedInside = YES;
+    [control _sendControlEvents: NSControlEventTrackingBegan];
+}
+
+void _NSControlTrackingDequeued(NSEvent *event) {
+    if (trackedControl == nil || trackedEnd != 0)
+        return;
+
+    NSEventType type = [event type];
+    if (type != NSEventTypeLeftMouseUp && type != NSEventTypeLeftMouseDragged)
+        return;
+
+    if ([event window] != [trackedControl window]) {
+        // The release went to another window, such as that of a menu that the press has opened.
+        if (type == NSEventTypeLeftMouseUp)
+            _NSControlTrackingCancel();
+        return;
+    }
+
+    BOOL inside = trackedControlContains(event);
+    if (type == NSEventTypeLeftMouseUp) {
+        trackedEnd = inside ? NSControlEventTrackingEndedInside : NSControlEventTrackingEndedOutside;
+        return;
+    }
+
+    NSControlEvents events = inside ? NSControlEventTrackingInside : NSControlEventTrackingOutside;
+    if (inside != trackedInside)
+        events |= inside ? NSControlEventTrackingEntered : NSControlEventTrackingExited;
+    trackedInside = inside;
+    [trackedControl _sendControlEvents: events];
+}
+
+void _NSControlTrackingFinish(void) {
+    if (trackedEnd == 0)
+        return;
+
+    NSControl *control = trackedControl;
+    NSControlEvents events = trackedEnd;
+    trackedControl = nil;
+    trackedEnd = 0;
+    [control _sendControlEvents: events];
+    [control release];
+}
+
+void _NSControlTrackingCancel(void) {
+    if (trackedControl == nil || trackedEnd != 0)
+        return;
+    trackedEnd = NSControlEventTrackingCancelled;
+    _NSControlTrackingFinish();
+}

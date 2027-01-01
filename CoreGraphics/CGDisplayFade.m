@@ -33,10 +33,25 @@ typedef struct {
 #define FADE_MAGIC 0x43474644u
 #define FADE_PATH "/var/tmp/.CGDisplayFadeReservation"
 
+// Processes of every architecture share the file, so its numbers are little endian. Converts between that and the byte
+// order of the process, in either direction.
+static FadeRecord swapRecord(FadeRecord record) {
+    record.magic = CFSwapInt32HostToLittle(record.magic);
+    record.lastIssued = CFSwapInt32HostToLittle(record.lastIssued);
+    record.heldToken = CFSwapInt32HostToLittle(record.heldToken);
+    record.owner = (int32_t) CFSwapInt32HostToLittle((uint32_t) record.owner);
+    record.expiry = (int64_t) CFSwapInt64HostToLittle((uint64_t) record.expiry);
+    return record;
+}
+
 static int64_t nowNanoseconds(void) {
     struct timespec now;
     clock_gettime(CLOCK_REALTIME, &now);
     return (int64_t) now.tv_sec * 1000000000LL + now.tv_nsec;
+}
+
+static bool reservationEnded(const FadeRecord *record) {
+    return nowNanoseconds() >= record->expiry || (kill(record->owner, 0) != 0 && errno == ESRCH);
 }
 
 // Opens and locks the record, reads it into `record` (a fresh one when the file is new or damaged) and drops a
@@ -51,18 +66,23 @@ static int lockRecord(FadeRecord *record) {
         close(fd);
         return -1;
     }
-    if (pread(fd, record, sizeof *record, 0) != (ssize_t) sizeof *record || record->magic != FADE_MAGIC) {
+    FadeRecord stored;
+    if (pread(fd, &stored, sizeof stored, 0) == (ssize_t) sizeof stored)
+        *record = swapRecord(stored);
+    else
+        memset(record, 0, sizeof *record);
+    if (record->magic != FADE_MAGIC) {
         memset(record, 0, sizeof *record);
         record->magic = FADE_MAGIC;
     }
-    if (record->heldToken != 0 &&
-        (nowNanoseconds() >= record->expiry || (kill(record->owner, 0) != 0 && errno == ESRCH)))
+    if (record->heldToken != 0 && reservationEnded(record))
         record->heldToken = 0;
     return fd;
 }
 
 static void unlockRecord(int fd, const FadeRecord *record) {
-    pwrite(fd, record, sizeof *record, 0);
+    FadeRecord stored = swapRecord(*record);
+    pwrite(fd, &stored, sizeof stored, 0);
     flock(fd, LOCK_UN);
     close(fd);
 }
@@ -95,7 +115,12 @@ CGError CGAcquireDisplayFadeReservation(CGDisplayReservationInterval seconds,
     // Observed on macOS 26.7.3: an interval of 0, a negative one and minus infinity, and a NULL token pointer,
     // are illegal arguments; any positive interval is accepted, also one above kCGMaxDisplayReservationInterval
     // (15.001, 100, infinity, 1e30) and NaN.
-    if (token == NULL || seconds <= 0)
+    if (token == NULL)
+        return kCGErrorIllegalArgument;
+    // Also observed: a refusal for the interval, or because a reservation is held, sets the token to 0. (GUESS: so does
+    // the failure below.)
+    *token = kCGDisplayFadeReservationInvalidToken;
+    if (seconds <= 0)
         return kCGErrorIllegalArgument;
 
     FadeRecord record;
@@ -139,4 +164,21 @@ CGError CGReleaseDisplayFadeReservation(CGDisplayFadeReservationToken token) {
     }
     unlockRecord(fd, &record);
     return result;
+}
+
+// Observed on macOS 26.7.3: true in every process for as long as a reservation is held, before, during and after a
+// fade, and false once it is released or its interval has passed.
+boolean_t CGDisplayFadeOperationInProgress(void) {
+    // Only reads: no file means that nothing was ever reserved.
+    int fd = open(FADE_PATH, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return false;
+    int locked;
+    while ((locked = flock(fd, LOCK_SH)) != 0 && errno == EINTR)
+        ;
+    FadeRecord record;
+    boolean_t held = locked == 0 && pread(fd, &record, sizeof record, 0) == (ssize_t) sizeof record &&
+                     record.magic == FADE_MAGIC && record.heldToken != 0 && !reservationEnded(&record);
+    close(fd);
+    return held;
 }

@@ -47,10 +47,47 @@ NSString *const kCAContentsFormatRGBA8ColorRGBA8LinearGlyphMask = @"RGBA8ColorRG
 @implementation CAPortalLayer
 @end
 
+// Private remote effect classes: empty placeholders, unimplemented selectors fail loud via the ObjC runtime.
+// The superclasses are the ones the runtime reports on macOS 26.7.3 and 27.3.
+@interface CARemoteEffect : NSObject
+@end
+
+@implementation CARemoteEffect
+@end
+
+@interface CARemoteExternalEffect : CARemoteEffect
+@end
+
+@implementation CARemoteExternalEffect
+@end
+
 // Private function (SwiftUI built from OpenSwiftUI imports it), not in the public documentation. The signature is the one
 // OpenSwiftUI's own source declares for it (a CALayer in, a CALayer or NULL out); observed on macOS 26.7.3 (black box,
 // tier 2): the result is the layer's superlayer, nil for a layer without one.
 // Test: tests/quartzcore-private-layer-superlayer-completion-item.m
 __attribute__((visibility("default"))) CALayer *CALayerGetSuperlayer(CALayer *layer) {
     return [layer superlayer];
+}
+
+// Private function (SwiftUICore imports it, called at launch), not in the public documentation and not declared by any
+// SDK header; the macOS QuartzCore tbd exports it next to CALayerGetSuperlayer, CALayerGetContext and CALayerGetRenderId.
+// The signature follows CALayerGetSuperlayer (a CALayer in; INFERRED). Observed on macOS 26.1 (probe X27): the result is the
+// layer's delegate, as -[CALayer delegate] returns it (autoreleased at most, no reference kept once the pool is drained; same on macOS 26.7.3), nil for a layer without one and nil for NULL.
+// Test: tests/quartzcore-private-layer-delegate.m
+__attribute__((visibility("default"))) id CALayerGetDelegate(CALayer *layer) {
+    return [layer delegate];
+}
+
+// Private, imported by Journal: the sizes of the four corners. Observed on macOS 26.7.3: only equal numbers count as
+// equal, without a tolerance, and NaN never does. Test: tests/quartzcore-corner-radii-equal.m
+typedef struct {
+    CGSize corners[4];
+} CACornerRadii;
+
+__attribute__((visibility("default"))) BOOL CACornerRadiiEqualToRadii(CACornerRadii a, CACornerRadii b) {
+    for (int i = 0; i < 4; i++) {
+        if (!CGSizeEqualToSize(a.corners[i], b.corners[i]))
+            return NO;
+    }
+    return YES;
 }

@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
+#import <AppKit/NSText.h>
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -61,8 +62,18 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
 @property(getter=isSpringLoaded) BOOL springLoaded API_AVAILABLE(macos(10.10.3));
 @property(nullable, copy) NSColor *selectedSegmentBezelColor API_AVAILABLE(macos(10.12.2));
 
++ (instancetype) segmentedControlWithLabels: (NSArray<NSString *> *) labels
+                               trackingMode: (NSSegmentSwitchTracking) trackingMode
+                                     target: (nullable id) target
+                                     action: (nullable SEL) action API_AVAILABLE(macos(10.12));
++ (instancetype) segmentedControlWithImages: (NSArray<NSImage *> *) images
+                               trackingMode: (NSSegmentSwitchTracking) trackingMode
+                                     target: (nullable id) target
+                                     action: (nullable SEL) action API_AVAILABLE(macos(10.12));
+
 - (NSInteger) tagForSegment: (NSInteger) segment;
 - (nullable NSImage *) imageForSegment: (NSInteger) segment;
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment API_AVAILABLE(macos(10.13));
 - (BOOL) isEnabledForSegment: (NSInteger) segment;
 - (nullable NSString *) labelForSegment: (NSInteger) segment;
 - (nullable NSMenu *) menuForSegment: (NSInteger) segment;
@@ -86,6 +97,7 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
 - (void) setImageScaling: (NSImageScaling) value
               forSegment: (NSInteger) segment;
 
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment API_AVAILABLE(macos(10.13));
 - (BOOL) selectSegmentWithTag: (NSInteger) tag;
 - (void) setSelected: (BOOL) flag forSegment: (NSInteger) segment;
 

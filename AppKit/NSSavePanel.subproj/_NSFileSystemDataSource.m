@@ -188,7 +188,8 @@ static int compareNames(void *names, const void *a, const void *b) {
 {
     if ([[tableColumn identifier] isEqual: @"kind"])
         return [self _kindOfEntry: url];
-    return [url lastPathComponent];
+    // the display name: a ":" of the file name is shown as "/" (see -[NSSavePanel setNameFieldStringValue:])
+    return [[url lastPathComponent] stringByReplacingOccurrencesOfString: @":" withString: @"/"];
 }
 
 @end

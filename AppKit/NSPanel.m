@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAlertPanel.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSPanel.h>
+#import "NSWindow-Private.h"
 #import <CoreGraphics/CGWindowPrivate.h>
 
 @implementation NSPanel
@@ -81,14 +82,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSPanel, self)->_isFloatingPanel = flag;
 }
 
+// QUIRK: without a cancel button, Escape closes a panel that has a close button; a window stays open. Undocumented; black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-panel-escape.m
+- (void) cancelOperation: (id) sender {
+    if ([self _clickCancelButton])
+        return;
+    if (!([self styleMask] & NSClosableWindowMask) || ![[self standardWindowButton: NSWindowCloseButton] isEnabled])
+        return;
+    if ([NSApp modalWindow] != self)
+        [self performClose: sender];
+    else if ([self _allowsCloseByUser])
+        [self _closeOnBehalfOfUser]; // -performClose: aborts the modal session, which goes on here
+}
+
 @end
 
-NSInteger NSRunAlertPanel(NSString *title, NSString *format,
-                          NSString *defaultButton, NSString *alternateButton,
-                          NSString *otherButton, ...)
+static NSInteger runAlertPanel(NSString *title, NSString *format,
+                               NSString *defaultButton,
+                               NSString *alternateButton,
+                               NSString *otherButton, NSWindow *documentWindow,
+                               va_list arguments)
 {
-    va_list arguments;
-    va_start(arguments, otherButton);
     NSString *message =
             [[[NSString alloc] initWithFormat: format
                                     arguments: arguments] autorelease];
@@ -100,8 +114,32 @@ NSInteger NSRunAlertPanel(NSString *title, NSString *format,
                                              otherButton: otherButton
                                                    sheet: NO];
 
+    if (documentWindow != nil) {
+        NSRect documentFrame = [documentWindow frame];
+        NSRect panelFrame = [panel frame];
+        panelFrame.origin.x = NSMidX(documentFrame) - panelFrame.size.width / 2;
+        panelFrame.origin.y = NSMidY(documentFrame) - panelFrame.size.height / 2;
+        [panel setFrameOrigin:panelFrame.origin];
+        // The modal session centres a window that is not visible yet on the
+        // screen; showing the panel first keeps the position chosen above.
+        [panel orderFront:nil];
+    }
+
     NSInteger result = [NSApp runModalForWindow: panel];
     [panel release];
+    return result;
+}
+
+NSInteger NSRunAlertPanel(NSString *title, NSString *format,
+                          NSString *defaultButton, NSString *alternateButton,
+                          NSString *otherButton, ...)
+{
+    va_list arguments;
+    va_start(arguments, otherButton);
+    NSInteger result = runAlertPanel(title, format, defaultButton,
+                                     alternateButton, otherButton, nil,
+                                     arguments);
+    va_end(arguments);
     return result;
 }
 
@@ -112,13 +150,12 @@ NSInteger NSRunInformationalAlertPanel(NSString *title, NSString *format,
 {
     va_list arguments;
     va_start(arguments, otherButton);
-    NSString *message =
-            [[[NSString alloc] initWithFormat: format
-                                    arguments: arguments] autorelease];
-
     // FIXME: Should have a different icon.
-    return NSRunAlertPanel(title, @"%@", defaultButton, alternateButton,
-                           otherButton, message);
+    NSInteger result = runAlertPanel(title, format, defaultButton,
+                                     alternateButton, otherButton, nil,
+                                     arguments);
+    va_end(arguments);
+    return result;
 }
 
 NSInteger NSRunCriticalAlertPanel(NSString *title, NSString *format,
@@ -128,13 +165,56 @@ NSInteger NSRunCriticalAlertPanel(NSString *title, NSString *format,
 {
     va_list arguments;
     va_start(arguments, otherButton);
-    NSString *message =
-            [[[NSString alloc] initWithFormat: format
-                                    arguments: arguments] autorelease];
-
     // FIXME: Should have a different icon.
-    return NSRunAlertPanel(title, @"%@", defaultButton, alternateButton,
-                           otherButton, message);
+    NSInteger result = runAlertPanel(title, format, defaultButton,
+                                     alternateButton, otherButton, nil,
+                                     arguments);
+    va_end(arguments);
+    return result;
+}
+
+NSInteger NSRunAlertPanelRelativeToWindow(
+        NSString *title, NSString *format, NSString *defaultButton,
+        NSString *alternateButton, NSString *otherButton,
+        NSWindow *documentWindow, ...)
+{
+    va_list arguments;
+    va_start(arguments, documentWindow);
+    NSInteger result = runAlertPanel(title, format, defaultButton,
+                                     alternateButton, otherButton,
+                                     documentWindow, arguments);
+    va_end(arguments);
+    return result;
+}
+
+NSInteger NSRunInformationalAlertPanelRelativeToWindow(
+        NSString *title, NSString *format, NSString *defaultButton,
+        NSString *alternateButton, NSString *otherButton,
+        NSWindow *documentWindow, ...)
+{
+    va_list arguments;
+    va_start(arguments, documentWindow);
+    // FIXME: Should have a different icon.
+    NSInteger result = runAlertPanel(title, format, defaultButton,
+                                     alternateButton, otherButton,
+                                     documentWindow, arguments);
+    va_end(arguments);
+    return result;
+}
+
+NSInteger NSRunCriticalAlertPanelRelativeToWindow(
+        NSString *title, NSString *format, NSString *defaultButton,
+        NSString *alternateButton, NSString *otherButton,
+        NSWindow *documentWindow, ...)
+{
+    va_list arguments;
+    va_start(arguments, documentWindow);
+    // FIXME: Should have a different icon.
+    NSInteger result = runAlertPanel(title, format, defaultButton,
+                                     alternateButton, otherButton,
+                                     documentWindow, arguments);
+    va_end(arguments);
+    return result;
 }
 
 static id newAlertPanel(NSString *title, NSString *format,

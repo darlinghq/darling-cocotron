@@ -58,9 +58,19 @@ CFTypeID O2ImageDestinationGetTypeID(void) {
     return 0;
 }
 
+// The types that have an encoder here (fileTypeForUTI also knows JPEG 2000, which
+// has none). macOS lists more; the documented answer is never NULL.
+// Test: tests/src/imageio_destination_types.c
 CFArrayRef O2ImageDestinationCopyTypeIdentifiers(void) {
-    O2UnimplementedFunction();
-    return NULL;
+    const void *types[] = {
+        CFSTR("public.png"), CFSTR("public.tiff"), CFSTR("com.microsoft.bmp"),
+        CFSTR("com.compuserve.gif"),
+#ifdef LIBJPEG_PRESENT
+        CFSTR("public.jpeg"),
+#endif
+    };
+    return CFArrayCreate(NULL, types, sizeof(types) / sizeof(types[0]),
+                         &kCFTypeArrayCallBacks);
 }
 
 O2ImageDestinationRef O2ImageDestinationCreateWithData(CFMutableDataRef data,
@@ -80,6 +90,10 @@ O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef dataConsumer,
                                          CFStringRef type, size_t imageCount,
                                          CFDictionaryRef options)
 {
+    // No destination for an unknown type, as on macOS 26.7.3
+    if (fileTypeForUTI(type) == O2ImageFileUnknown)
+        return NULL;
+
     O2ImageDestinationRef self =
             NSAllocateObject([O2ImageDestination class], 0, NULL);
 
@@ -97,7 +111,6 @@ O2ImageDestinationCreateWithDataConsumer(O2DataConsumerRef dataConsumer,
 
         case O2ImageFileTIFF:
             self->_encoder = O2TIFFEncoderCreate(self->_consumer);
-            O2TIFFEncoderBegin(self->_encoder);
             break;
 
         case O2ImageFileBMP:
@@ -146,7 +159,17 @@ void O2ImageDestinationSetProperties(O2ImageDestinationRef self,
 void O2ImageDestinationAddImage(O2ImageDestinationRef self, O2ImageRef image,
                                 CFDictionaryRef properties)
 {
+    // A NULL image counts as none, as on macOS: the BMP and GIF encoders would write nothing for it
+    // Nor can one be added to a finished destination, which has no encoder any more.
+    if (self == NULL || image == NULL || self->_encoder == NULL)
+        return;
+
+    // Not when the destination is made: O2ImageDestinationCopyImageSource needs one nothing was written to.
+    if (self->_type == O2ImageFileTIFF && !self->_hasImage)
+        O2TIFFEncoderBegin(self->_encoder);
+
     self->_imageCount--;
+    self->_hasImage = YES;
 
     switch (self->_type) {
 
@@ -193,12 +216,20 @@ void O2ImageDestinationAddImageFromSource(O2ImageDestinationRef self,
 }
 
 bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
-    switch (self->_type) {
+    if (self == NULL)
+        return false;
+
+    // A type without an encoder, such as JPEG 2000, was never written, and a file needs an image.
+    bool written = self->_encoder != NULL && self->_hasImage;
+
+    // Without an encoder, as on a second call, there is none to end or free.
+    switch (self->_encoder != NULL ? self->_type : O2ImageFileUnknown) {
 
     case O2ImageFileUnknown:
         break;
 
     case O2ImageFileTIFF:
+        written = written && !((O2TIFFEncoderRef) self->_encoder)->_failed;
         O2TIFFEncoderEnd(self->_encoder);
         O2TIFFEncoderDealloc(self->_encoder);
         self->_encoder = NULL;
@@ -222,6 +253,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         break;
 
     case O2ImageFilePNG:
+        written = written && !((O2PNGEncoderRef) self->_encoder)->_failed;
         O2PNGEncoderDealloc(self->_encoder);
         self->_encoder = NULL;
         break;
@@ -236,7 +268,33 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         CFRelease(self->_options);
     self->_options = NULL;
 
-    return TRUE;
+    return written;
+}
+
+bool O2ImageDestinationCopyImageSource(O2ImageDestinationRef self,
+                                       O2ImageSourceRef imageSource)
+{
+    // macOS replaces an image added before; here it is in the file already.
+    if (self == NULL || self->_encoder == NULL || self->_hasImage ||
+        fileTypeForUTI([imageSource type]) != self->_type)
+        return false;
+
+    NSData *data = (NSData *) [imageSource copyEncodedData];
+    size_t length = [data length];
+    bool copied = length != 0 && O2DataConsumerPutBytes(self->_consumer, [data bytes],
+                                                        length) == length;
+    [data release];
+
+    // The file is complete: this closes it, and a later Finalize returns false, as on macOS.
+    if (copied)
+        O2ImageDestinationFinalize(self);
+    return copied;
+}
+
+// Finalize frees the encoder and the consumer, and does nothing the second time.
+- (void) dealloc {
+    O2ImageDestinationFinalize(self);
+    [super dealloc];
 }
 
 @end

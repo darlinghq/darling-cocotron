@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
 
-@class NSImage, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, UTType;
+@class NSColor, NSImage, NSScreen, NSView, NSRunningApplication, NSWorkspaceOpenConfiguration, NSAppleEventDescriptor, UTType;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -34,10 +34,23 @@ APPKIT_EXPORT NSWorkspaceDesktopImageOptionKey const NSWorkspaceDesktopImageFill
 
 APPKIT_EXPORT NSString *const NSWorkspaceWillPowerOffNotification;
 
-APPKIT_EXPORT NSString *const NSWorkspaceCopyOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceRecycleOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceDuplicateOperation;
-APPKIT_EXPORT NSString *const NSWorkspaceMoveOperation;
+typedef NSString *NSWorkspaceFileOperationName NS_TYPED_ENUM;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceMoveOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceCopyOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceLinkOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceCompressOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDecompressOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceEncryptOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDecryptOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDestroyOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceRecycleOperation;
+APPKIT_EXPORT NSWorkspaceFileOperationName NSWorkspaceDuplicateOperation;
+
+APPKIT_EXPORT NSString *NSPlainFileType;
+APPKIT_EXPORT NSString *NSDirectoryFileType;
+APPKIT_EXPORT NSString *NSApplicationFileType;
+APPKIT_EXPORT NSString *NSFilesystemFileType;
+APPKIT_EXPORT NSString *NSShellCommandFileType;
 
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationAppleEvent;
 APPKIT_EXPORT NSString *const NSWorkspaceLaunchConfigurationArguments;
@@ -53,6 +66,7 @@ APPKIT_EXPORT NSString *const NSWorkspaceDidTerminateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidSleepNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidWakeNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceWillSleepNotification;
+APPKIT_EXPORT const NSNotificationName NSWorkspaceWillLaunchApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceSessionDidBecomeActiveNotification;
 APPKIT_EXPORT NSNotificationName const NSWorkspaceDidActivateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
@@ -99,6 +113,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 @property(readonly) BOOL accessibilityDisplayShouldReduceTransparency;
 @property(readonly) BOOL accessibilityDisplayShouldInvertColors;
 @property(readonly) BOOL accessibilityDisplayShouldReduceMotion;
+@property(readonly) BOOL accessibilityDisplayShouldShowToolbarButtonShapes;
 @property(readonly, getter=isVoiceOverEnabled) BOOL voiceOverEnabled;
 @property(readonly, getter=isSwitchControlEnabled) BOOL switchControlEnabled;
 
@@ -137,7 +152,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 - (BOOL) selectFile: (nullable NSString *) path
         inFileViewerRootedAtPath: (NSString *) rootedAtPath;
 - (void) slideImage: (NSImage *) image from: (NSPoint) from to: (NSPoint) to;
-- (BOOL) performFileOperation: (null_unspecified NSString *) operation
+- (BOOL) performFileOperation: (null_unspecified NSWorkspaceFileOperationName) operation
                        source: (NSString *) source
                   destination: (NSString *) destination
                         files: (NSArray *) files
@@ -161,6 +176,10 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 
 - (BOOL) unmountAndEjectDeviceAtPath: (NSString *) path;
 - (BOOL) unmountAndEjectDeviceAtURL: (NSURL *) url error: (NSError **) error;
+// The names and colors of the Finder's labels, indexed by label number
+@property(readonly, copy) NSArray<NSString *> *fileLabels;
+@property(readonly, copy) NSArray<NSColor *> *fileLabelColors;
+
 #if __BLOCKS__
 - (void) recycleURLs: (NSArray<NSURL *> *) URLs
    completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *error)) handler;
@@ -190,6 +209,8 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 - (void) findApplications;
 - (nullable NSDictionary *) activeApplication;
 - (void) hideOtherApplications;
+
+- (nullable NSURL *) desktopImageURLForScreen: (NSScreen *) screen;
 
 - (NSInteger) extendPowerOffBy: (NSInteger) milliseconds;
 
@@ -280,6 +301,7 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
                                                      error: (NSError **) error;
 - (NSArray<NSURL *> *) URLsForApplicationsToOpenURL: (NSURL *) url;
 - (NSArray<NSURL *> *) URLsForApplicationsWithBundleIdentifier: (NSString *) bundleIdentifier;
+- (nullable NSURL *) URLForApplicationToOpenContentType: (UTType *) contentType API_AVAILABLE(macos(12.0));
 - (NSImage *) iconForContentType: (UTType *) contentType;
 #if __BLOCKS__
 - (void) setDefaultApplicationAtURL: (NSURL *) applicationURL

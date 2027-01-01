@@ -130,6 +130,105 @@ int main(void) {
     [scrollView addFloatingSubview: noneView forAxis: NSEventGestureAxisNone];
     CHECK([noneView superview] == nil);
 
+    // Floating containers with contentInsets (macOS 26.1, Mac probe X43a):
+    // Both containers have frame = clipView.frame inset by contentInsets, while
+    // hContainer.bounds.origin.y tracks vertical scroll and vContainer.bounds.origin.x tracks horizontal scroll.
+    NSScrollView *insetSV = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 561, 900)] autorelease];
+    [insetSV setHasVerticalScroller: YES];
+    [insetSV setHasHorizontalScroller: YES];
+    [insetSV setAutomaticallyAdjustsContentInsets: NO];
+    [insetSV setContentInsets: NSEdgeInsetsMake(29, 0, 28, 0)];
+    FlippedDocView *insetDoc = [[[FlippedDocView alloc] initWithFrame: NSMakeRect(0, 0, 800, 1200)] autorelease];
+    [insetSV setDocumentView: insetDoc];
+    FlippedDocView *insetGutter = [[[FlippedDocView alloc] initWithFrame: NSMakeRect(11, -29, 30, 797.5)] autorelease];
+    FlippedDocView *insetHeader = [[[FlippedDocView alloc] initWithFrame: NSMakeRect(0, 0, 561, 20)] autorelease];
+    [insetSV addFloatingSubview: insetGutter forAxis: NSEventGestureAxisHorizontal];
+    [insetSV addFloatingSubview: insetHeader forAxis: NSEventGestureAxisVertical];
+    [insetSV tile];
+
+    NSClipView *insetClip = [insetSV contentView];
+    NSView *insetH = [insetGutter superview];
+    NSView *insetV = [insetHeader superview];
+    NSRect clipF = [insetClip frame];
+    NSRect expectedFrame = NSMakeRect(clipF.origin.x, clipF.origin.y + 29, clipF.size.width, clipF.size.height - 57);
+
+    // At top scroll ({0, -29}): gutter placed at y = -29 aligns vertically with docView y = 0 (both at y = 29 in scrollView).
+    [insetClip scrollToPoint: NSMakePoint(0, -29)];
+    [insetSV reflectScrolledClipView: insetClip];
+    CHECK(NSEqualRects([insetH frame], expectedFrame));
+    CHECK(NSEqualRects([insetV frame], expectedFrame));
+    CHECK(NSEqualSizes([insetH bounds].size, expectedFrame.size));
+    CHECK(NSEqualSizes([insetV bounds].size, expectedFrame.size));
+    CHECK(fabs([insetH bounds].origin.x - 0.0) < 0.01 && fabs([insetH bounds].origin.y - (-29.0)) < 0.01);
+    CHECK(fabs([insetV bounds].origin.x - 0.0) < 0.01 && fabs([insetV bounds].origin.y - 0.0) < 0.01);
+    NSRect docTop = [insetDoc convertRect: NSMakeRect(0, 0, 10, 10) toView: insetSV];
+    NSRect gutTop = [insetGutter convertRect: NSMakeRect(0, 0, 10, 10) toView: insetSV];
+    NSRect hdrTop = [insetHeader convertRect: NSMakeRect(0, 0, 10, 10) toView: insetSV];
+    CHECK(fabs(docTop.origin.y - (clipF.origin.y + 29.0)) < 0.01);
+    CHECK(fabs(gutTop.origin.x - (clipF.origin.x + 11.0)) < 0.01);
+    CHECK(fabs(gutTop.origin.y - docTop.origin.y) < 0.01);
+    CHECK(fabs(hdrTop.origin.x - clipF.origin.x) < 0.01 && fabs(hdrTop.origin.y - (clipF.origin.y + 29.0)) < 0.01);
+
+    // Scrolled to {40, 100}: gutter tracks vertical scroll (-100) and stays pinned horizontally (x = 11);
+    // header tracks horizontal scroll (-40) and stays pinned vertically (y = 29).
+    [insetClip scrollToPoint: NSMakePoint(40, 100)];
+    [insetSV reflectScrolledClipView: insetClip];
+    CHECK(fabs([insetH bounds].origin.x - 0.0) < 0.01 && fabs([insetH bounds].origin.y - 100.0) < 0.01);
+    CHECK(fabs([insetV bounds].origin.x - 40.0) < 0.01 && fabs([insetV bounds].origin.y - 0.0) < 0.01);
+    NSRect docScr = [insetDoc convertRect: NSMakeRect(0, 0, 10, 10) toView: insetSV];
+    NSRect gutScr = [insetGutter convertRect: NSMakeRect(0, 0, 10, 10) toView: insetSV];
+    NSRect hdrScr = [insetHeader convertRect: NSMakeRect(0, 0, 10, 10) toView: insetSV];
+    CHECK(fabs(gutScr.origin.x - (clipF.origin.x + 11.0)) < 0.01);
+    CHECK(fabs(gutScr.origin.y - docScr.origin.y) < 0.01);
+    CHECK(fabs(hdrScr.origin.x - (clipF.origin.x - 40.0)) < 0.01 && fabs(hdrScr.origin.y - (clipF.origin.y + 29.0)) < 0.01);
+
+    // Updating contentInsets directly on scrollView or clipView immediately updates floating container frames,
+    // including non-zero left/right insets.
+    [insetSV setContentInsets: NSEdgeInsetsMake(10, 12, 14, 16)];
+    NSRect expectedUpdated = NSMakeRect(clipF.origin.x + 12, clipF.origin.y + 10,
+                                        clipF.size.width - 28, clipF.size.height - 24);
+    CHECK(NSEqualRects([insetH frame], expectedUpdated));
+    CHECK(NSEqualRects([insetV frame], expectedUpdated));
+    CHECK(NSEqualSizes([insetH bounds].size, expectedUpdated.size));
+    NSRect hdrLeft = [insetHeader convertRect: NSMakeRect(0, 0, 10, 10) toView: insetSV];
+    CHECK(fabs(hdrLeft.origin.x - (clipF.origin.x + 12.0 - 40.0)) < 0.01);
+    CHECK(fabs(hdrLeft.origin.y - (clipF.origin.y + 10.0)) < 0.01);
+
+    [insetClip setContentInsets: NSEdgeInsetsMake(5, 6, 7, 8)];
+    NSRect expectedClipUpdated = NSMakeRect(clipF.origin.x + 6, clipF.origin.y + 5,
+                                            clipF.size.width - 14, clipF.size.height - 12);
+    CHECK(NSEqualRects([insetH frame], expectedClipUpdated));
+    CHECK(NSEqualRects([insetV frame], expectedClipUpdated));
+
+    // A non-contentView NSClipView child (like _headerClipView) must not disturb the scroll view's containers.
+    NSClipView *extraClip = [[[NSClipView alloc] initWithFrame: NSMakeRect(0, 0, 50, 20)] autorelease];
+    [insetSV addSubview: extraClip];
+    [extraClip setContentInsets: NSEdgeInsetsMake(100, 100, 100, 100)];
+    CHECK(NSEqualRects([insetH frame], expectedClipUpdated));
+    CHECK(NSEqualRects([insetV frame], expectedClipUpdated));
+    [extraClip removeFromSuperview];
+
+    // Non-finite insets are ignored and leave existing insets and container frames intact.
+    [insetSV setContentInsets: NSEdgeInsetsMake(NAN, 0, INFINITY, 0)];
+    CHECK(NSEqualRects([insetH frame], expectedClipUpdated));
+    CHECK([insetSV contentInsets].top == 5.0 && [insetSV contentInsets].bottom == 7.0);
+
+    // Over-large insets clamp floating container dimensions to 0 rather than going negative,
+    // and restoring normal insets recovers both frame and bounds size cleanly.
+    [insetSV setContentInsets: NSEdgeInsetsMake(500, 400, 500, 400)];
+    CHECK([insetH frame].size.width == 0.0 && [insetH frame].size.height == 0.0);
+    CHECK([insetV frame].size.width == 0.0 && [insetV frame].size.height == 0.0);
+    [insetSV setContentInsets: NSEdgeInsetsMake(29, 0, 28, 0)];
+    CHECK(NSEqualRects([insetH frame], expectedFrame));
+    CHECK(NSEqualSizes([insetH bounds].size, expectedFrame.size));
+    CHECK(NSEqualRects([insetV frame], expectedFrame));
+    CHECK(NSEqualSizes([insetV bounds].size, expectedFrame.size));
+
+    // Nil contentView does not crash or collapse container frames when syncing floating containers.
+    [insetSV setContentView: nil];
+    [insetSV tile];
+    CHECK(NSEqualRects([insetH frame], expectedFrame));
+
     [pool drain];
     if (failures == 0)
         printf("PASS appkit-scrollview-floating-subview\n");

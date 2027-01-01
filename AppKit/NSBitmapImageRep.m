@@ -23,7 +23,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSView.h>
+#import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ImageDestination.h>
+#import <QuartzCore/CIImage.h>
 #include <limits.h>
 #include <stdint.h>
 #include <string.h>
@@ -48,6 +50,58 @@ NSBitmapImageRepPropertyKey NSImageLoopCount = @"NSImageLoopCount";
 NSBitmapImageRepPropertyKey NSImageCurrentFrameDuration =
         @"NSImageCurrentFrameDuration";
 NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
+
+// The bytes that a row of `width` items of `bits` bits takes.
+static int64_t bytesForRow(int64_t bits, int64_t width) {
+    return (bits * width + 7) / 8;
+}
+
+// Whether a byte order of an image only says which byte of a 16 or 32-bit sample comes first. Any other order
+// also exchanges samples (16-bit samples in 32-bit words, for example).
+static BOOL isSampleByteOrder(size_t bitsPerSample, CGBitmapInfo byteOrder) {
+    if (byteOrder == kCGBitmapByteOrderDefault)
+        return YES;
+    if (bitsPerSample == 16)
+        return byteOrder == kCGBitmapByteOrder16Little || byteOrder == kCGBitmapByteOrder16Big;
+    return bitsPerSample == 32 && (byteOrder == kCGBitmapByteOrder32Little || byteOrder == kCGBitmapByteOrder32Big);
+}
+
+// Whether the samples of an image have the other byte order than the host. The default order is big endian.
+static BOOL samplesNeedSwap(size_t bitsPerSample, CGBitmapInfo byteOrder) {
+    if ((bitsPerSample != 16 && bitsPerSample != 32) || !isSampleByteOrder(bitsPerSample, byteOrder))
+        return NO;
+
+    BOOL little = byteOrder == kCGBitmapByteOrder16Little || byteOrder == kCGBitmapByteOrder32Little;
+#ifdef __BIG_ENDIAN__
+    return little;
+#else
+    return !little;
+#endif
+}
+
+// Reverses the bytes of each sample, row by row, as a row need not be a whole number of samples long.
+static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow, size_t sampleBytes) {
+    size_t row, i;
+
+    if (bytesPerRow == 0)
+        return;
+    for (row = 0; row < length; row += bytesPerRow) {
+        size_t rowLength = length - row < bytesPerRow ? length - row : bytesPerRow;
+        unsigned char *p = bytes + row;
+
+        for (i = 0; i + sampleBytes <= rowLength; i += sampleBytes, p += sampleBytes) {
+            unsigned char first = p[0];
+
+            p[0] = p[sampleBytes - 1];
+            p[sampleBytes - 1] = first;
+            if (sampleBytes == 4) {
+                first = p[1];
+                p[1] = p[2];
+                p[2] = first;
+            }
+        }
+    }
+}
 
 @implementation NSBitmapImageRep
 
@@ -78,7 +132,7 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 + (void) getTIFFCompressionTypes: (const NSTIFFCompression **) types
-                           count: (int *) count
+                           count: (NSInteger *) count
 {
     NSUnimplementedMethod();
 }
@@ -115,10 +169,11 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         CGImageDestinationAddImage(dest, [bitmap CGImage], (CFDictionaryRef) properties);
     }
 
-    CGImageDestinationFinalize(dest);
+    BOOL written = CGImageDestinationFinalize(dest);
     CFRelease(dest);
 
-    return result;
+    // A failed write leaves no data or part of it in the buffer.
+    return written ? result : nil;
 }
 
 + (NSData *) representationOfImageRepsInArray: (NSArray *) array
@@ -156,8 +211,9 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         CGImageRef cgImage =
                 CGImageSourceCreateImageAtIndex(imageSource, i, nil);
 
+        // A page that cannot be decoded does not hide the ones after it.
         if (cgImage == nil)
-            break;
+            continue;
 
         CFDictionaryRef properties =
                 CGImageSourceCopyPropertiesAtIndex(imageSource, i, nil);
@@ -198,23 +254,25 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 - initWithBitmapDataPlanes: (unsigned char **) planes
-                pixelsWide: (int) width
-                pixelsHigh: (int) height
-             bitsPerSample: (int) bitsPerSample
-           samplesPerPixel: (int) samplesPerPixel
+                pixelsWide: (NSInteger) width
+                pixelsHigh: (NSInteger) height
+             bitsPerSample: (NSInteger) bitsPerSample
+           samplesPerPixel: (NSInteger) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
             colorSpaceName: (NSString *) colorSpaceName
               bitmapFormat: (NSBitmapFormat) bitmapFormat
-               bytesPerRow: (int) bytesPerRow
-              bitsPerPixel: (int) bitsPerPixel
+               bytesPerRow: (NSInteger) bytesPerRow
+              bitsPerPixel: (NSInteger) bitsPerPixel
 {
     int i, numberOfPlanes = isPlanar ? samplesPerPixel : 1;
 
     // The documented failure result is nil; negative geometry and sizes
-    // that do not fit the int accessors cannot describe a bitmap.
+    // that do not fit the int ivars cannot describe a bitmap.
     if (width < 0 || height < 0 || bitsPerSample < 0 || samplesPerPixel < 0 ||
-        bytesPerRow < 0 || bitsPerPixel < 0)
+        bytesPerRow < 0 || bitsPerPixel < 0 || width > INT_MAX || height > INT_MAX ||
+        bitsPerSample > INT_MAX || samplesPerPixel > INT_MAX || bytesPerRow > INT_MAX ||
+        bitsPerPixel > INT_MAX)
     {
         [self release];
         return nil;
@@ -242,9 +300,8 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 
     // A row of a planar image holds one sample per pixel: bytesPerRow is
     // the length of a scan line within one plane.
-    int64_t rowBits = (int64_t)(NS_EXTRA(NSBitmapImageRep, self)->_isPlanar ? _bitsPerSample : _bitsPerPixel) *
-                      _pixelsWide;
-    int64_t minimumRowBytes = (rowBits + 7) / 8;
+    int64_t minimumRowBytes =
+            bytesForRow(NS_EXTRA(NSBitmapImageRep, self)->_isPlanar ? _bitsPerSample : _bitsPerPixel, _pixelsWide);
 
     if (bytesPerRow != 0) {
         if (bytesPerRow < minimumRowBytes) {
@@ -305,15 +362,15 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 - initWithBitmapDataPlanes: (unsigned char **) planes
-                pixelsWide: (int) width
-                pixelsHigh: (int) height
-             bitsPerSample: (int) bitsPerSample
-           samplesPerPixel: (int) samplesPerPixel
+                pixelsWide: (NSInteger) width
+                pixelsHigh: (NSInteger) height
+             bitsPerSample: (NSInteger) bitsPerSample
+           samplesPerPixel: (NSInteger) samplesPerPixel
                   hasAlpha: (BOOL) hasAlpha
                   isPlanar: (BOOL) isPlanar
             colorSpaceName: (NSString *) colorSpaceName
-               bytesPerRow: (int) bytesPerRow
-              bitsPerPixel: (int) bitsPerPixel
+               bytesPerRow: (NSInteger) bytesPerRow
+              bitsPerPixel: (NSInteger) bitsPerPixel
 {
     return [self initWithBitmapDataPlanes: planes
                                pixelsWide: width
@@ -341,7 +398,29 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         return nil;
     }
 
-    [self initWithData: (NSData *) CGContextCaptureBitmap(graphicsPort, rect)];
+    // Only bitmap-backed contexts hold readable pixels; anything else is a documented failure.
+    if (![(id) graphicsPort isKindOfClass: [O2BitmapContext class]]) {
+        [self dealloc];
+        return nil;
+    }
+
+    CGImageRef contextImage = CGBitmapContextCreateImage(graphicsPort);
+    // The rect is in the focused view's coordinates; the device transform maps it to pixel rows from the top.
+    // The focus clip keeps the rect inside the focused area.
+    CGRect clipped = CGRectIntersection(rect, CGContextGetClipBoundingBox(graphicsPort));
+    CGRect pixels = CGRectIntegral(
+            CGRectApplyAffineTransform(clipped, CGContextGetUserSpaceToDeviceSpaceTransform(graphicsPort)));
+    pixels = CGRectIntersection(pixels, CGRectMake(0, 0, CGImageGetWidth(contextImage), CGImageGetHeight(contextImage)));
+    CGImageRef cropped = CGRectIsEmpty(pixels) ? NULL : CGImageCreateWithImageInRect(contextImage, pixels);
+    CGImageRelease(contextImage);
+
+    if (cropped == NULL) {
+        [self dealloc];
+        return nil;
+    }
+
+    self = [self initWithCGImage: cropped];
+    CGImageRelease(cropped);
 
     return self;
 }
@@ -381,10 +460,10 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         return nil;
     }
 
-    if ((self = [self initWithCGImage: cgImage]) == nil)
-        return nil;
-
+    self = [self initWithCGImage: cgImage];
     CGImageRelease(cgImage);
+    if (self == nil)
+        return nil;
 
     if (xres != nil && [xres doubleValue] > 0)
         _size.width *= 72.0 / [xres doubleValue];
@@ -462,69 +541,74 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 }
 
 - (void) createBitmapIfNeeded {
-    [self _allocateOwnedPlanes];
+    // A rep made from a CGImage gets its pixels on first use.
+    BOOL fromImage = NS_EXTRA(NSBitmapImageRep, self)->_cgImage != NULL &&
+                     (NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes == NULL ||
+                      NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0] == NULL);
 
     if (NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes == NULL) {
         NS_EXTRA(NSBitmapImageRep, self)->_freeWhenDone = YES;
         NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes = NSZoneCalloc(NULL, 1, sizeof(unsigned char *));
-        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0] = NSZoneCalloc(NULL, _bytesPerRow * _pixelsHigh, 1);
+    }
+    // Computes the plane length in size_t and raises NSMallocException for one that cannot be allocated.
+    [self _allocateOwnedPlanes];
 
-        if (NS_EXTRA(NSBitmapImageRep, self)->_cgImage != NULL) {
-            CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
-            CGDataProviderRef provider = CGImageGetDataProvider(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
-            // FIXME: inefficient but there is no API to get mutable bytes out
-            // of an image or image source
-            CFDataRef bitmapData = CGDataProviderCopyData(provider);
-            const unsigned char *bytes = CFDataGetBytePtr(bitmapData);
-            int i, length = _bytesPerRow * _pixelsHigh;
+    if (fromImage && NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0] != NULL) {
+        CGBitmapInfo bitmapInfo = CGImageGetBitmapInfo(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        CGDataProviderRef provider = CGImageGetDataProvider(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        // FIXME: inefficient but there is no API to get mutable bytes out
+        // of an image or image source
+        CFDataRef bitmapData = CGDataProviderCopyData(provider);
+        const unsigned char *bytes = bitmapData != NULL ? CFDataGetBytePtr(bitmapData) : NULL;
+        size_t available = bitmapData != NULL ? (size_t) CFDataGetLength(bitmapData) : 0;
+        size_t i, length = (size_t) _bytesPerRow * (size_t) _pixelsHigh;
 
-            // The planes use component order, with alpha first when
-            // _bitmapFormat says so (see -CGBitmapInfo). Big-endian
-            // premultiplied sources are already in that order.
-            BOOL alphaFirst = (_bitmapFormat & NSAlphaFirstBitmapFormat) != 0;
+        // What the provider cannot supply stays zero in the plane.
+        if (length > available)
+            length = available;
 
-            CGBitmapInfo alphaInfo = bitmapInfo & kCGBitmapAlphaInfoMask;
-            CGBitmapInfo byteOrder = bitmapInfo & kCGBitmapByteOrderMask;
+        // The planes use component order, with alpha first when
+        // _bitmapFormat says so (see -CGBitmapInfo).
+        BOOL alphaFirst = (_bitmapFormat & NSAlphaFirstBitmapFormat) != 0;
 
-            // The default byte order and the 32-bit big-endian one both mean
-            // component order for 8-bit samples.
-            size_t imageBitsPerPixel = CGImageGetBitsPerPixel(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        CGBitmapInfo byteOrder = bitmapInfo & kCGBitmapByteOrderMask;
+        size_t imageBitsPerPixel = CGImageGetBitsPerPixel(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+        size_t imageBitsPerComponent = CGImageGetBitsPerComponent(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
 
-            if (imageBitsPerPixel != 32) {
-                // Images without a padding byte (24 bit RGB, 8 bit gray) already have the
-                // layout of the planes
-                for (i = 0; i < length; i++)
-                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
-            } else if ((alphaInfo == kCGImageAlphaPremultipliedLast ||
-                        alphaInfo == kCGImageAlphaPremultipliedFirst ||
-                        alphaInfo == kCGImageAlphaNoneSkipLast ||
-                        alphaInfo == kCGImageAlphaNoneSkipFirst) &&
-                       (byteOrder == kCGBitmapByteOrderDefault ||
-                        byteOrder == kCGBitmapByteOrder32Big)) {
-                for (i = 0; i < length; i++)
-                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i] = bytes[i];
-            } else {
-                for (i = 0; i < length; i += 4) {
-                    unsigned char b = bytes[i + 0];
-                    unsigned char g = bytes[i + 1];
-                    unsigned char r = bytes[i + 2];
-                    unsigned char a = bytes[i + 3];
+        // Only 32-bit pixels of 8-bit samples in a little-endian order need reordering (Onyx2D draws
+        // 16-bit little-endian ones like 32-bit ones). In the other orders the bytes are in component
+        // order whatever the alpha info. Samples of 16 and 32 bits go to the byte order of the host, which
+        // is what -getPixel:atX:y: reads.
+        if (imageBitsPerPixel != 32 || imageBitsPerComponent != 8 ||
+            (byteOrder != kCGBitmapByteOrder32Little && byteOrder != kCGBitmapByteOrder16Little)) {
+            unsigned char *plane = NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0];
 
-                    if (alphaFirst) {
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = a;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = r;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = g;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = b;
-                    } else {
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = r;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = g;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = b;
-                        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = a;
-                    }
+            if (length > 0)
+                memcpy(plane, bytes, length);
+            if (samplesNeedSwap(imageBitsPerComponent, byteOrder))
+                swapSamples(plane, length, _bytesPerRow, imageBitsPerComponent / 8);
+        } else {
+            for (i = 0; i + 4 <= length; i += 4) {
+                unsigned char b = bytes[i + 0];
+                unsigned char g = bytes[i + 1];
+                unsigned char r = bytes[i + 2];
+                unsigned char a = bytes[i + 3];
+
+                if (alphaFirst) {
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = a;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = r;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = g;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = b;
+                } else {
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 0] = r;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 1] = g;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 2] = b;
+                    NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0][i + 3] = a;
                 }
             }
-            CFRelease(bitmapData);
         }
+        if (bitmapData != NULL)
+            CFRelease(bitmapData);
     }
 }
 
@@ -568,7 +652,35 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     return nil;
 }
 
+// Raises NSInternalInconsistencyException for nil and for an image whose extent is not finite (the null extent
+// of +emptyImage included), as macOS 10.14.4 and 26.7.3 do (black-box observation). An image with a finite
+// extent and no CGImage gives nil (Darling's own limit).
+// Test: tests/appkit-bitmapimagerep-init-ciimage.m
+- (instancetype) initWithCIImage: (CIImage *) ciImage {
+    NSParameterAssert(ciImage != nil);
+    CGRect extent = [ciImage extent];
+    NSParameterAssert(!CGRectIsNull(extent) && !CGRectIsInfinite(extent));
+
+    CGImageRef image = [ciImage CGImage];
+
+    if (image == NULL) {
+        [self release];
+        return nil;
+    }
+    return [self initWithCGImage: image];
+}
+
 - initWithCGImage: (CGImageRef) cgImage {
+    size_t width = CGImageGetWidth(cgImage), rowBytes = CGImageGetBytesPerRow(cgImage),
+           pixelBits = CGImageGetBitsPerPixel(cgImage);
+
+    // The geometry is kept in int ivars, and a row has to hold its pixels, or the plane is too short for the width.
+    if (width > INT_MAX || CGImageGetHeight(cgImage) > INT_MAX || rowBytes > INT_MAX || pixelBits > INT_MAX ||
+        (int64_t) rowBytes < bytesForRow(pixelBits, width)) {
+        [self release];
+        return nil;
+    }
+
     NS_EXTRA(NSBitmapImageRep, self)->_cgImage = CGImageRetain(cgImage);
     _size.width = CGImageGetWidth(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
     _size.height = CGImageGetHeight(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
@@ -698,20 +810,20 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     [super dealloc];
 }
 
-- (int) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete {
+- (NSInteger) incrementalLoadFromData: (NSData *) data complete: (BOOL) complete {
     NSUnimplementedMethod();
     return 0;
 }
 
-- (int) bitsPerPixel {
+- (NSInteger) bitsPerPixel {
     return _bitsPerPixel;
 }
 
-- (int) samplesPerPixel {
+- (NSInteger) samplesPerPixel {
     return _samplesPerPixel;
 }
 
-- (int) bytesPerRow {
+- (NSInteger) bytesPerRow {
     return _bytesPerRow;
 }
 
@@ -719,12 +831,12 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     return NS_EXTRA(NSBitmapImageRep, self)->_isPlanar;
 }
 
-- (int) numberOfPlanes {
+- (NSInteger) numberOfPlanes {
     return NS_EXTRA(NSBitmapImageRep, self)->_isPlanar ? _samplesPerPixel : 1;
 }
 
-- (int) bytesPerPlane {
-    return _bytesPerPlane;
+- (NSInteger) bytesPerPlane {
+    return [self bytesPerRow] * [self pixelsHigh];
 }
 
 - (NSBitmapFormat) bitmapFormat {
@@ -751,7 +863,7 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 
 // Reads or writes the integer samples of one pixel. The pixel array holds one value per sample, in
 // plane order for planar data. Samples narrower than a byte are packed most significant bit first;
-// 16 and 32 bit samples use the byte order of the host. Floating point samples are not supported.
+// 16 and 32 bit samples use the byte order of the host. The value of a 32-bit floating point sample is its bits.
 - (void) _accessPixel: (NSUInteger[]) pixel atX: (NSInteger) x y: (NSInteger) y store: (BOOL) store {
     NSAssert(x >= 0 && x < [self pixelsWide], @"x out of bounds");
     NSAssert(y >= 0 && y < [self pixelsHigh], @"y out of bounds");
@@ -760,7 +872,7 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 
     int bitsPerSample = [self bitsPerSample];
 
-    if ((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) ||
+    if (((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) && bitsPerSample != 32) ||
         !(bitsPerSample == 1 || bitsPerSample == 2 || bitsPerSample == 4 || bitsPerSample == 8 ||
           bitsPerSample == 16 || bitsPerSample == 32)) {
         NSUnimplementedMethod();
@@ -828,7 +940,7 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     [self _accessPixel: pixel atX: x y: y store: YES];
 }
 
-// The color of a pixel of an integer-sample bitmap: gray, RGB or CMYK samples, with an optional
+// The color of a pixel: gray, RGB or CMYK samples, with an optional
 // alpha sample before or after them; premultiplied color samples are divided by the alpha.
 - (NSColor *) colorAtX: (NSInteger) x y: (NSInteger) y {
     if (x < 0 || y < 0 || x >= _pixelsWide || y >= _pixelsHigh)
@@ -838,10 +950,11 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 
     int samples = _samplesPerPixel;
     if (samples < 1 || samples > 8 || _bitsPerSample < 1 || _bitsPerSample > 32 ||
-        (_bitmapFormat & NSFloatingPointSamplesBitmapFormat) != 0)
+        ((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) != 0 && _bitsPerSample != 32))
         return nil;
 
     NSUInteger pixel[8];
+    double sample[8];
     [self getPixel: pixel atX: x y: y];
 
     BOOL alphaFirst = [self hasAlpha] && (_bitmapFormat & NSAlphaFirstBitmapFormat) != 0;
@@ -849,15 +962,27 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     int offset = alphaFirst ? 1 : 0;
     double maximum = _bitsPerSample >= 32 ? 4294967295.0 : (double) ((1ULL << _bitsPerSample) - 1);
 
+    for (int i = 0; i < samples; i++) {
+        if ((_bitmapFormat & NSFloatingPointSamplesBitmapFormat) != 0) {
+            uint32_t bits = (uint32_t) pixel[i];
+            float value;
+
+            memcpy(&value, &bits, sizeof(value));
+            sample[i] = value;
+        } else {
+            sample[i] = pixel[i] / maximum;
+        }
+    }
+
     CGFloat alpha = 1.0;
     if ([self hasAlpha])
-        alpha = pixel[alphaFirst ? 0 : samples - 1] / maximum;
+        alpha = sample[alphaFirst ? 0 : samples - 1];
 
     CGFloat c[4] = { 0, 0, 0, 0 };
     if (colorCount < 1 || colorCount > 4)
         return nil;
     for (int i = 0; i < colorCount; i++) {
-        c[i] = pixel[offset + i] / maximum;
+        c[i] = sample[offset + i];
         if ([self hasAlpha] && (_bitmapFormat & NSAlphaNonpremultipliedBitmapFormat) == 0 && alpha > 0.0)
             c[i] = MIN(1.0, c[i] / alpha);
     }
@@ -913,8 +1038,11 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
 
     if (_bitmapFormat & NSFloatingPointSamplesBitmapFormat) {
         for (i = 0; i < numberOfComponents; i++) {
-            ((CGFloat *) pixels)[i] =
-                    MAX(0.0f, MIN(1.0f, components[i])); // clamp just in case
+            float value = MAX(0.0f, MIN(1.0f, components[i])); // clamp just in case
+            uint32_t bits;
+
+            memcpy(&bits, &value, sizeof(bits));
+            pixels[i] = bits;
         }
     } else {
         int maxValue = (1 << [self bitsPerSample]) - 1;
@@ -1026,10 +1154,11 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     CGImageDestinationAddImage(dest, [self CGImage],
                                (CFDictionaryRef) CGProperties);
 
-    CGImageDestinationFinalize(dest);
+    BOOL written = CGImageDestinationFinalize(dest);
     CFRelease(dest);
 
-    return result;
+    // A failed write leaves no data or part of it in the buffer.
+    return written ? result : nil;
 }
 
 - (NSData *) TIFFRepresentation {
@@ -1132,7 +1261,7 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     }
 
     CGDataProviderRef provider = CGDataProviderCreateWithData(
-            NULL, NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0], _bytesPerRow * _pixelsHigh, NULL);
+            NULL, NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[0], (size_t) _bytesPerRow * (size_t) _pixelsHigh, NULL);
 
     size_t bpc = _bitsPerSample ? _bitsPerSample : (_bitsPerPixel / _samplesPerPixel);
 
@@ -1203,7 +1332,8 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
     CGBitmapInfo result = kCGBitmapByteOrderDefault;
 
     if (![self hasAlpha]) {
-        if (_bitsPerPixel == 32 && _samplesPerPixel == 3) {
+        // A fourth sample that is not counted is the unused one of RGBX and XRGB.
+        if (_samplesPerPixel == 3 && _bitsPerPixel == 4 * (_bitsPerSample ? _bitsPerSample : 8)) {
             result |= (_bitmapFormat & NSAlphaFirstBitmapFormat) ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaNoneSkipLast;
         } else {
             result |= kCGImageAlphaNone;
@@ -1225,13 +1355,13 @@ NSBitmapImageRepPropertyKey NSImageCurrentFrame = @"NSImageCurrentFrame";
         result |= kCGBitmapFloatComponents;
 
     // Samples of 16 and 32 bits are stored (and read by -getPixel:atX:y:) in host byte order, which the default byte
-    // order of an image does not say. The planes of a rep made from an image are a copy of its bytes (see
-    // -createBitmapIfNeeded), so they keep that image's byte order.
+    // order of an image does not say. -createBitmapIfNeeded brings the samples of an image to that order, except the
+    // orders that also exchange samples, which stay as they are.
     size_t bitsPerSample = _bitsPerSample ? _bitsPerSample : (_samplesPerPixel ? _bitsPerPixel / _samplesPerPixel : 0);
     if (bitsPerSample == 16 || bitsPerSample == 32) {
         CGImageRef source = NS_EXTRA(NSBitmapImageRep, self)->_cgImage;
 
-        if (source != NULL)
+        if (source != NULL && !isSampleByteOrder(bitsPerSample, CGImageGetBitmapInfo(source) & kCGBitmapByteOrderMask))
             result |= CGImageGetBitmapInfo(source) & kCGBitmapByteOrderMask;
         else
             result |= bitsPerSample == 16 ? kCGBitmapByteOrder16Host : kCGBitmapByteOrder32Host;

@@ -18,15 +18,22 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
-#import <Foundation/Foundation.h>
+#import <AppKit/NSResponder.h>
 
-@class NSResponder;
-
-typedef enum {
-    NSNoInterfaceStyle,
-    NSWindows95InterfaceStyle,
-    NSMacintoshInterfaceStyle
-} NSInterfaceStyle;
+enum {
+    NSNoInterfaceStyle = 0,
+    NSNextStepInterfaceStyle = 1,
+    NSWindows95InterfaceStyle = 2,
+    NSMacintoshInterfaceStyle = 3
+};
+typedef NSUInteger NSInterfaceStyle;
 
 APPKIT_EXPORT NSInterfaceStyle NSInterfaceStyleForKey(NSString *key,
                                                       NSResponder *responder);
+
+@interface NSResponder (NSInterfaceStyle)
+- (NSInterfaceStyle)interfaceStyle;
+- (void)setInterfaceStyle:(NSInterfaceStyle)interfaceStyle;
+@end
+
+APPKIT_EXPORT NSString *NSInterfaceStyleDefault;

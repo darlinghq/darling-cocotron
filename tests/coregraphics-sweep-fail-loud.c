@@ -44,7 +44,6 @@ static int check(const char *name) {
 
 int main(void) {
     static const char *names[] = {
-        "CGSRemoveConnectionNotifyProc",
         "CGSSpaceCreate",
         "CGSSpaceDestroy",
         "CGSSpaceSetAbsoluteLevel",
@@ -62,7 +61,6 @@ int main(void) {
         "CGSSetEventCapture",
         "CGSCaptureWindowsContentsToRectWithOptions",
         "CGImageGetData",
-        "CGImageHasAlpha",
         "CGContextGetAlpha",
         "CGContextGetInterpolationQualityRange",
         "CGContextSetInterpolationQualityRange",
@@ -77,7 +75,6 @@ int main(void) {
         "CGColorSpaceGetProcessColorModel",
         "CGColorSpaceConcatenate",
         "CGImageCreateCopyWithRenderingIntent",
-        "CGEventSetWindowLocation",
         "CGPDFDocumentCopyOutputIntents",
     };
     int failures = 0;

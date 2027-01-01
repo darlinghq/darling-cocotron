@@ -22,7 +22,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPropertyDescription-Private.h"
 
+// The bits of NSFlagsKey in compiled models.
+enum {
+    NSAttributeExternalStorageFlag = 4,
+    NSAttributePreservesValueFlag = 16,
+};
+
 @implementation NSAttributeDescription
+
+- init {
+    self = [super init];
+    if (self)
+        _optional = YES;
+    return self;
+}
 
 - initWithCoder: (NSCoder *) coder {
     if (![coder allowsKeyedCoding])
@@ -38,14 +51,59 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _defaultValue = [[coder decodeObjectForKey: @"NSDefaultValue"] retain];
     _valueTransformerName =
             [[coder decodeObjectForKey: @"NSValueTransformerName"] retain];
-    if (_valueTransformerName != nil)
-        NSLog(@"UNIMPLEMENTED _valueTransformerName=%@", _valueTransformerName);
+    NSInteger flags = [coder decodeIntegerForKey: @"NSFlagsKey"];
+    _allowsExternalBinaryDataStorage = (flags & NSAttributeExternalStorageFlag) != 0;
+    _preservesValueInHistoryOnDeletion = (flags & NSAttributePreservesValueFlag) != 0;
+    _allowsCloudEncryption = [coder decodeBoolForKey: @"NSAllowsCloudEncryption"];
 
     return self;
 }
 
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [self _encodePropertyWithCoder: coder];
+    [coder encodeInt: _attributeType forKey: @"NSAttributeType"];
+    [coder encodeObject: _valueClassName forKey: @"NSAttributeValueClassName"];
+    [coder encodeObject: _defaultValue forKey: @"NSDefaultValue"];
+    [coder encodeObject: _valueTransformerName forKey: @"NSValueTransformerName"];
+    [coder encodeInteger: (_allowsExternalBinaryDataStorage ? NSAttributeExternalStorageFlag : 0)
+            | (_preservesValueInHistoryOnDeletion ? NSAttributePreservesValueFlag : 0) forKey: @"NSFlagsKey"];
+    if (_allowsCloudEncryption)
+        [coder encodeBool: YES forKey: @"NSAllowsCloudEncryption"];
+}
+
 - copyWithZone: (NSZone *) zone {
-    return [self retain];
+    NSAttributeDescription *copy = [super copyWithZone: zone];
+    if (copy) {
+        copy->_attributeType = _attributeType;
+        copy->_allowsExternalBinaryDataStorage = _allowsExternalBinaryDataStorage;
+        copy->_allowsCloudEncryption = _allowsCloudEncryption;
+        copy->_preservesValueInHistoryOnDeletion = _preservesValueInHistoryOnDeletion;
+        copy->_valueClassName = [_valueClassName copyWithZone: zone];
+        copy->_defaultValue =
+                [_defaultValue respondsToSelector: @selector(copyWithZone:)]
+                        ? [_defaultValue copyWithZone: zone]
+                        : [_defaultValue retain];
+        copy->_valueTransformerName = [_valueTransformerName copyWithZone: zone];
+    }
+    return copy;
+}
+
+- (void)_takeValuesFrom:(NSPropertyDescription *)property {
+    [super _takeValuesFrom: property];
+    NSAttributeDescription *source = (NSAttributeDescription *) property;
+    _attributeType = source->_attributeType;
+    [source->_valueClassName retain];
+    [_valueClassName release];
+    _valueClassName = source->_valueClassName;
+    [source->_defaultValue retain];
+    [_defaultValue release];
+    _defaultValue = source->_defaultValue;
+    [source->_valueTransformerName retain];
+    [_valueTransformerName release];
+    _valueTransformerName = source->_valueTransformerName;
+    _allowsExternalBinaryDataStorage = source->_allowsExternalBinaryDataStorage;
+    _allowsCloudEncryption = source->_allowsCloudEncryption;
+    _preservesValueInHistoryOnDeletion = source->_preservesValueInHistoryOnDeletion;
 }
 
 - (void) dealloc {
@@ -61,7 +119,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSString *) attributeValueClassName {
-    return _valueClassName;
+    if (_valueClassName != nil)
+        return _valueClassName;
+    // As observed through the public API on macOS 26.7.3: the class of values that the type stands for.
+    switch (_attributeType) {
+    case NSInteger16AttributeType:
+    case NSInteger32AttributeType:
+    case NSInteger64AttributeType:
+    case NSDoubleAttributeType:
+    case NSFloatAttributeType:
+    case NSBooleanAttributeType:
+        return @"NSNumber";
+    case NSDecimalAttributeType:
+        return @"NSDecimalNumber";
+    case NSStringAttributeType:
+        return @"NSString";
+    case NSDateAttributeType:
+        return @"NSDate";
+    case NSBinaryDataAttributeType:
+        return @"NSData";
+    case NSUUIDAttributeType:
+        return @"NSUUID";
+    case NSURIAttributeType:
+        return @"NSURL";
+    default:
+        return nil;
+    }
 }
 
 - (NSAttributeType) attributeType {
@@ -84,6 +167,53 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     value = [value retain];
     [_defaultValue release];
     _defaultValue = value;
+}
+
+- (NSString *) valueTransformerName {
+    return _valueTransformerName;
+}
+
+- (void) setValueTransformerName: (NSString *) value {
+    [self _checkMutable];
+
+    value = [value copy];
+    [_valueTransformerName release];
+    _valueTransformerName = value;
+}
+
+- (void) setAttributeValueClassName: (NSString *) value {
+    [self _checkMutable];
+
+    value = [value copy];
+    [_valueClassName release];
+    _valueClassName = value;
+}
+
+- (BOOL) allowsExternalBinaryDataStorage {
+    return _allowsExternalBinaryDataStorage;
+}
+
+- (void) setAllowsExternalBinaryDataStorage: (BOOL) value {
+    [self _checkMutable];
+    _allowsExternalBinaryDataStorage = value;
+}
+
+- (BOOL) allowsCloudEncryption {
+    return _allowsCloudEncryption;
+}
+
+- (void) setAllowsCloudEncryption: (BOOL) value {
+    [self _checkMutable];
+    _allowsCloudEncryption = value;
+}
+
+- (BOOL) preservesValueInHistoryOnDeletion {
+    return _preservesValueInHistoryOnDeletion;
+}
+
+- (void) setPreservesValueInHistoryOnDeletion: (BOOL) value {
+    [self _checkMutable];
+    _preservesValueInHistoryOnDeletion = value;
 }
 
 @end

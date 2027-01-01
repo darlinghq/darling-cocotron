@@ -59,6 +59,8 @@ typedef struct _Margins {
                    inRect: (NSRect) rect
                   enabled: (BOOL) enabled
                  selected: (BOOL) selected;
+// A title of the menu bar, in the font of the menu items.
+- (void) drawMenuBarItemText: (NSString *) string inRect: (NSRect) rect color: (NSColor *) color;
 - (void) drawAttributedMenuItemText: (NSAttributedString *) string
                              inRect: (NSRect) rect
                             enabled: (BOOL) enabled

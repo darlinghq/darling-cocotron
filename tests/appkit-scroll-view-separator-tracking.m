@@ -21,9 +21,13 @@
 @end
 
 @interface TestAdapter : NSView
+{
+	int _frameCalls;
+}
 @property int frameCalls;
 @end
 @implementation TestAdapter
+@synthesize frameCalls = _frameCalls;
 - (NSRect)scrollViewFrame
 {
     self.frameCalls++;

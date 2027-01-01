@@ -92,11 +92,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _criticalValue;
 }
 
-- (int) numberOfTickMarks {
+- (NSInteger) numberOfTickMarks {
     return _numberOfTickMarks;
 }
 
-- (int) numberOfMajorTickMarks {
+- (NSInteger) numberOfMajorTickMarks {
     return _numberOfMajorTickMarks;
 }
 
@@ -124,12 +124,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _criticalValue = value;
 }
 
-- (void) setNumberOfTickMarks: (int) count {
-    _numberOfTickMarks = count;
+- (void) setNumberOfTickMarks: (NSInteger) count {
+    _numberOfTickMarks = (int) count;
 }
 
-- (void) setNumberOfMajorTickMarks: (int) count {
-    _numberOfMajorTickMarks = count;
+- (void) setNumberOfMajorTickMarks: (NSInteger) count {
+    _numberOfMajorTickMarks = (int) count;
 }
 
 - (void) setTickMarkPosition: (NSTickMarkPosition) position {
@@ -184,13 +184,13 @@ static char ratingImageKey, ratingPlaceholderImageKey;
     return _minValue + MAX(1, MIN(units, unit));
 }
 
-- (double) tickMarkValueAtIndex: (int) index {
+- (double) tickMarkValueAtIndex: (NSInteger) index {
     if (_numberOfTickMarks <= 1)
         return _minValue;
     return _minValue + (_maxValue - _minValue) * index / (_numberOfTickMarks - 1);
 }
 
-- (NSRect) rectOfTickMarkAtIndex: (int) index {
+- (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
     NSUnimplementedMethod();
     return NSZeroRect;
 }

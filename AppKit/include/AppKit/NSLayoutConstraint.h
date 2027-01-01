@@ -19,6 +19,7 @@
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSAnimation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSArray.h>
@@ -82,7 +83,9 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
 	NSLayoutFormatDirectionMask = 0x3 << 16,
 };
 
-@interface NSLayoutConstraint : NSObject
+@class NSLayoutAnchor;
+
+@interface NSLayoutConstraint : NSObject <NSAnimatablePropertyContainer>
 {
     NS_LEGACY_IVAR_PAD(_NSLayoutConstraintReserved, 44)
     NS_EXTRA_IVARS_BEGIN(NSLayoutConstraint)
@@ -99,13 +102,20 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
     BOOL _active;
     BOOL _shouldBeArchived;
     id _owner;
+    id _solverItem;
+    NSInteger _solverAttribute;
+    id _privateOwner;
+    double _tierWeight;
+    NSLayoutAnchor *_firstDistance;
+    NSLayoutAnchor *_secondDistance;
+    unsigned long long _layoutRevision;
     NS_EXTRA_IVARS_END(NSLayoutConstraint)
 }
 
-+ (instancetype) constraintWithItem: (id) view1
++ (nonnull instancetype) constraintWithItem: (nonnull id) view1
                           attribute: (NSLayoutAttribute) attr1
                           relatedBy: (NSLayoutRelation) relation
-                             toItem: (id) view2
+                             toItem: (nullable id) view2
                           attribute: (NSLayoutAttribute) attr2
                          multiplier: (CGFloat) multiplier
                            constant: (CGFloat) c;
@@ -114,6 +124,8 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
 
 @property(readonly, assign) id firstItem;
 @property(readonly, assign) id secondItem;
+@property(readonly, copy) NSLayoutAnchor *firstAnchor;
+@property(readonly, copy, nullable) NSLayoutAnchor *secondAnchor;
 @property(readonly) NSLayoutAttribute firstAttribute;
 @property(readonly) NSLayoutAttribute secondAttribute;
 @property(readonly) NSLayoutRelation relation;

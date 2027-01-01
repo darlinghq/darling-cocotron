@@ -178,6 +178,7 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         NSTableViewRowSizeStyle _rowSizeStyle;
         CGFloat _styledRowHeight;
         NSTableViewStyle _style;
+        id _styleData;
 
         // temp ivars
         NSMutableArray *_selectedColumns;
@@ -220,6 +221,9 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         BOOL _autosaveTableColumns;
         // The columns were fitted to the clip view by an autoresize (see -resizeWithOldSuperviewSize:)
         BOOL _columnsFitClip;
+        NSInteger _shiftAnchor, _shiftEnd; // where a Shift-click starts, and the far end of the extension before it
+        NSInteger _keyAnchor, _keyEnd; // the same for the arrow keys
+        NSInteger _lastSelectedRow; // what -selectedRow gives, while it is selected
     NS_EXTRA_IVARS_END(NSTableView)
 }
 
@@ -240,7 +244,7 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 @property(null_unspecified, nonatomic, assign) id dataSource;
 @property(null_unspecified, nonatomic, assign) id delegate;
 
-@property(null_unspecified, nonatomic, retain) NSView *headerView;
+@property(null_unspecified, nonatomic, retain) NSTableHeaderView *headerView;
 @property(nullable, nonatomic, retain) NSView *cornerView;
 
 @property(nonatomic) CGFloat rowHeight;
@@ -368,6 +372,13 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 @property(nonatomic, copy) NSArray<NSSortDescriptor *> *sortDescriptors;
 @end
 
+// Sent by the field editor. Some are implemented in NSControl.
+@interface NSTableView (NSTableView_fieldEditor)
+- (void) textDidBeginEditing: (NSNotification *) notification;
+- (void) textDidEndEditing: (NSNotification *) notification;
+- (void) textDidChange: (NSNotification *) notification;
+@end
+
 @protocol NSTableViewDataSource <NSObject>
 @optional
 - (NSInteger) numberOfRowsInTableView: (NSTableView *) tableView;
@@ -452,9 +463,6 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 - (BOOL) tableView: (NSTableView *) tableView
         shouldTypeSelectForEvent: (NSEvent *) event
          withCurrentSearchString: (nullable NSString *) searchString;
-@end
-
-@interface NSObject (NSTableView_notifications)
 - (void) tableViewSelectionIsChanging: (NSNotification *) note;
 - (void) tableViewSelectionDidChange: (NSNotification *) note;
 - (void) tableViewColumnDidMove: (NSNotification *) note;

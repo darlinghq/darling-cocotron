@@ -1,9 +1,13 @@
+// CFLAGS: -framework AppKit
 // Stub classes that applications bind by name: the class exists with the
 // guessed superclass, an instance can be made, an unimplemented instance
 // message is logged once per class and ignored, and an unimplemented class
 // message still raises.
 #import <AppKit/AppKit.h>
+#include <dlfcn.h>
 #include <fcntl.h>
+#include <objc/runtime.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -91,6 +95,53 @@ static void checkStub(NSString *name, Class superclass)
     [object release];
 }
 
+static void checkIvar(NSString *className, const char *ivarName)
+{
+    Class cls = NSClassFromString(className);
+    expect(cls != Nil, [className stringByAppendingString:@" exists for ivar check"]);
+    Ivar ivar = class_getInstanceVariable(cls, ivarName);
+    expect(ivar != NULL, [className stringByAppendingFormat:@".%s ivar exists", ivarName]);
+#if __OBJC2__
+    NSString *sym = [NSString stringWithFormat:@"OBJC_IVAR_$_%@.%s", className, ivarName];
+    void *addr = dlsym(RTLD_DEFAULT, [sym UTF8String]);
+    expect(addr != NULL, [sym stringByAppendingString:@" symbol is exported"]);
+    expect(*(const int32_t *)addr == ivar_getOffset(ivar),
+           [sym stringByAppendingString:@" matches ivar_getOffset"]);
+#endif
+}
+
+// Classes with API of their own or a superclass that applications use: a method that the class has keeps its signature,
+// and an unknown one returns an object. The instance is not initialized, because some classes need arguments for that.
+static void checkInheritedSignature(NSString *className)
+{
+    Class cls = NSClassFromString(className);
+    expect(cls != Nil, [className stringByAppendingString:@" exists"]);
+    id object = class_createInstance(cls, 0);
+    const char *expected = [[NSObject instanceMethodSignatureForSelector:@selector(isEqual:)] methodReturnType];
+    expect(strcmp([[object methodSignatureForSelector:@selector(isEqual:)] methodReturnType], expected) == 0,
+           [className stringByAppendingString:@" keeps the signature of an inherited method"]);
+    NSMethodSignature *unknown = [object methodSignatureForSelector:NSSelectorFromString(@"darlingOne:")];
+    expect([unknown numberOfArguments] == 3 && strcmp([unknown methodReturnType], "@") == 0,
+           [className stringByAppendingString:@" describes an unknown method"]);
+    object_dispose(object);
+}
+
+static NSString *const inheritingClasses[] = {
+    @"_NSRuleEditorViewSliceHolder", @"NSAccessibilityCustomChooser", @"NSAccessibilityCustomChooserItemResult",
+    @"NSAccessibilityRemoteUIElement", @"NSAlignmentFeedbackFilter", @"NSButtonGroupTouchBarItem",
+    @"NSCandidateListTouchBarItem", @"NSCarbonMenuImpl", @"NSCatalogColor", @"NSClickGestureRecognizer",
+    @"NSCollectionViewGridLayout", @"NSColorPickerTouchBarItem", @"NSColorScaleSliderCell", @"NSCustomTouchBarItem",
+    @"NSGroupTouchBarItem", @"NSIBHelpConnector", @"NSMagnificationGestureRecognizer", @"NSMovieView",
+    @"NSOpenGLLayer", @"NSPageController", @"NSPopoverTouchBarItem", @"NSPredicateEditor",
+    @"NSPressGestureRecognizer", @"NSPulseGestureRecognizer", @"NSRotationGestureRecognizer",
+    @"NSRuleEditorViewSliceRow", @"NSScrubber", @"NSScrubberArrangedView", @"NSScrubberFlowLayout",
+    @"NSScrubberItemView", @"NSScrubberLayout", @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle",
+    @"NSScrubberTextItemView", @"NSSharingServicePickerTouchBarItem", @"NSSliderAccessory",
+    @"NSSliderAccessoryBehavior", @"NSSliderTouchBarItem", @"NSSpaceTouchBarItem", @"NSSpeechSynthesizer",
+    @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder", @"NSTokenAttachment",
+    @"NSTouchBar", @"NSTouchBarItem", @"NSTouchBarItemContainerView", @"NSTouchBarView", @"NSTouchDevice",
+};
+
 int main(void)
 {
     @autoreleasepool
@@ -98,11 +149,34 @@ int main(void)
         checkStub(@"NSSeparatorToolbarItem", [NSToolbarItem class]);
         checkStub(@"NSGlassView", [NSView class]);
         checkStub(@"NSPreferences", [NSObject class]);
+        checkStub(@"NSPreferencesModule", [NSObject class]);
+        checkStub(@"NSGlassContainerView", [NSView class]);
+        checkStub(@"_NS1DVelocityFilter", [NSObject class]);
+#if __OBJC2__
+        checkStub(@"NSSharingServiceItemProvider", [NSItemProvider class]);
+#endif
+        checkStub(@"NSInspectorBar", [NSObject class]);
+        checkStub(@"__NSInspectorBarItemController", [NSObject class]);
+        checkStub(@"NSImageTextFieldCell", [NSTextFieldCell class]);
+        checkStub(@"_NSTextFormattingViewController", [NSViewController class]);
+        checkStub(@"_NSTextFormattingViewControllerComponentGroup", [NSObject class]);
+        checkStub(@"_NSTextFormattingViewControllerConfiguration", [NSObject class]);
+        checkStub(@"NSTokenAttachmentCell", [NSTextAttachmentCell class]);
         checkStub(@"NSEmojiImageAsset", [NSObject class]);
         checkStub(@"NSEmojiImageStrike", [NSObject class]);
         checkStub(@"_NSCloudSharingParticipantDetails", [NSObject class]);
         checkStubSignatures(@"NSGlassView");
         checkStubSignatures(@"NSPreferences");
+        checkStubSignatures(@"NSTokenAttachmentCell");
+        // An inherited method keeps the signature that it has in the superclass.
+        id tokenCell = [[[NSClassFromString(@"NSTokenAttachmentCell") alloc] init] autorelease];
+        expect([[tokenCell methodSignatureForSelector:@selector(cellSize)] methodReturnLength] == sizeof(NSSize),
+               @"NSTokenAttachmentCell cellSize returns a size");
+        for (size_t i = 0; i < sizeof(inheritingClasses) / sizeof(inheritingClasses[0]); i++)
+            checkInheritedSignature(inheritingClasses[i]);
+        checkIvar(@"NSPreferences", "_currentModule");
+        checkIvar(@"NSPreferences", "_preferencesPanel");
+        checkIvar(@"NSPreferencesModule", "_preferencesView");
         NSLog(@"PASS: stub classes");
     }
     return 0;

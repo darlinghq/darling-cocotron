@@ -3,19 +3,23 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSPathCell.h>
 
+@class NSPathControlItem;
 @class NSPathComponentCell;
 @class NSPathControl;
 @class NSOpenPanel;
 
-@protocol NSPathControlDelegate
+@protocol NSPathControlDelegate <NSObject>
 
-//@optional
+@optional
 
 - (BOOL) pathControl: (NSPathControl *) pathControl
           acceptDrop: (id<NSDraggingInfo>) info;
 - (BOOL) pathControl: (NSPathControl *) pathControl
         shouldDragPathComponentCell: (NSPathComponentCell *) pathComponentCell
                      withPasteboard: (NSPasteboard *) pasteboard;
+- (BOOL) pathControl: (NSPathControl *) pathControl
+        shouldDragItem: (NSPathControlItem *) pathItem
+        withPasteboard: (NSPasteboard *) pasteboard;
 - (NSDragOperation) pathControl: (NSPathControl *) pathControl
                    validateDrop: (id<NSDraggingInfo>) info;
 

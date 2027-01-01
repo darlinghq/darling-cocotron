@@ -18,6 +18,8 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSColor.h>
+#import <AppKit/NSBitmapImageRep.h>
+#import <AppKit/NSWindow.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
@@ -29,6 +31,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSPoofAnimation.h"
 #import "NSGraphics-Private.h"
+#import "NSInterfacePart/NSGraphicsStyleInternal.h"
+#include <math.h>
 
 const CGFloat NSBlack = 0;
 const CGFloat NSDarkGray = 0.333;
@@ -53,26 +57,41 @@ NSString *const NSDeviceResolution = @"NSDeviceResolution";
 NSString *const NSDeviceColorSpaceName = @"NSDeviceColorSpaceName";
 NSString *const NSDeviceBitsPerSample = @"NSDeviceBitsPerSample";
 
-static inline CGBlendMode blendModeForCompositeOp(NSCompositingOperation op) {
-    static CGBlendMode table[] = {
-            kCGBlendModeClear,
-            kCGBlendModeCopy,
-            kCGBlendModeNormal,
-            kCGBlendModeSourceIn,
-            kCGBlendModeSourceOut,
-            kCGBlendModeSourceAtop,
-            kCGBlendModeDestinationOver,
-            kCGBlendModeDestinationIn,
-            kCGBlendModeDestinationOut,
-            kCGBlendModeDestinationAtop,
-            kCGBlendModeXOR,
-            kCGBlendModePlusDarker,
-            kCGBlendModeNormal, // FIXME: highlight
-            kCGBlendModePlusLighter,
+CGBlendMode _NSBlendModeForCompositingOperation(NSCompositingOperation op) {
+    static const CGBlendMode table[] = {
+            [NSCompositingOperationClear] = kCGBlendModeClear,
+            [NSCompositingOperationCopy] = kCGBlendModeCopy,
+            [NSCompositingOperationSourceOver] = kCGBlendModeNormal,
+            [NSCompositingOperationSourceIn] = kCGBlendModeSourceIn,
+            [NSCompositingOperationSourceOut] = kCGBlendModeSourceOut,
+            [NSCompositingOperationSourceAtop] = kCGBlendModeSourceAtop,
+            [NSCompositingOperationDestinationOver] = kCGBlendModeDestinationOver,
+            [NSCompositingOperationDestinationIn] = kCGBlendModeDestinationIn,
+            [NSCompositingOperationDestinationOut] = kCGBlendModeDestinationOut,
+            [NSCompositingOperationDestinationAtop] = kCGBlendModeDestinationAtop,
+            [NSCompositingOperationXOR] = kCGBlendModeXOR,
+            [NSCompositingOperationPlusDarker] = kCGBlendModePlusDarker,
+            [NSCompositingOperationHighlight] = kCGBlendModeNormal, // FIXME: highlight
+            [NSCompositingOperationPlusLighter] = kCGBlendModePlusLighter,
+            [NSCompositingOperationMultiply] = kCGBlendModeMultiply,
+            [NSCompositingOperationScreen] = kCGBlendModeScreen,
+            [NSCompositingOperationOverlay] = kCGBlendModeOverlay,
+            [NSCompositingOperationDarken] = kCGBlendModeDarken,
+            [NSCompositingOperationLighten] = kCGBlendModeLighten,
+            [NSCompositingOperationColorDodge] = kCGBlendModeColorDodge,
+            [NSCompositingOperationColorBurn] = kCGBlendModeColorBurn,
+            [NSCompositingOperationSoftLight] = kCGBlendModeSoftLight,
+            [NSCompositingOperationHardLight] = kCGBlendModeHardLight,
+            [NSCompositingOperationDifference] = kCGBlendModeDifference,
+            [NSCompositingOperationExclusion] = kCGBlendModeExclusion,
+            [NSCompositingOperationHue] = kCGBlendModeHue,
+            [NSCompositingOperationSaturation] = kCGBlendModeSaturation,
+            [NSCompositingOperationColor] = kCGBlendModeColor,
+            [NSCompositingOperationLuminosity] = kCGBlendModeLuminosity,
     };
 
-    if (op < NSCompositeClear || op > NSCompositePlusLighter)
-        return (CGBlendMode)NSCompositeCopy;
+    if (op >= sizeof(table) / sizeof(table[0]))
+        return kCGBlendModeCopy;
 
     return table[op];
 }
@@ -178,6 +197,83 @@ void NSEraseRect(NSRect rect) {
     CGContextRestoreGState(context);
 }
 
+NSColor *NSReadPixel(NSPoint point)
+{
+    CGContextRef context = NSCurrentGraphicsPort();
+    if (context == NULL || !CGContextIsBitmapContext(context))
+        return nil;
+
+    CGPoint devicePoint = CGPointApplyAffineTransform(point, CGContextGetCTM(context));
+    NSInteger x = floor(devicePoint.x + 0.5);
+    NSInteger y = floor(devicePoint.y + 0.5);
+    size_t width = CGBitmapContextGetWidth(context);
+    size_t height = CGBitmapContextGetHeight(context);
+    size_t bitsPerSample = CGBitmapContextGetBitsPerComponent(context);
+    CGBitmapInfo info = CGBitmapContextGetBitmapInfo(context);
+    CGImageAlphaInfo alphaInfo = info & kCGBitmapAlphaInfoMask;
+    BOOL hasAlpha = alphaInfo == kCGImageAlphaPremultipliedLast ||
+                    alphaInfo == kCGImageAlphaPremultipliedFirst ||
+                    alphaInfo == kCGImageAlphaLast ||
+                    alphaInfo == kCGImageAlphaFirst;
+
+    if (x < 0 || y < 0 || (size_t)x >= width || (size_t)y >= height ||
+        bitsPerSample != 8 || (info & kCGBitmapFloatComponents) != 0)
+        return nil;
+
+    CGColorSpaceRef space = CGBitmapContextGetColorSpace(context);
+    NSString *spaceName;
+    switch (CGColorSpaceGetModel(space)) {
+    case kCGColorSpaceModelMonochrome:
+        spaceName = NSDeviceWhiteColorSpace;
+        break;
+    case kCGColorSpaceModelRGB:
+        spaceName = NSDeviceRGBColorSpace;
+        break;
+    case kCGColorSpaceModelCMYK:
+        spaceName = NSDeviceCMYKColorSpace;
+        break;
+    default:
+        return nil;
+    }
+
+    NSBitmapFormat format = 0;
+    if (alphaInfo == kCGImageAlphaPremultipliedFirst ||
+        alphaInfo == kCGImageAlphaFirst)
+        format |= NSBitmapFormatAlphaFirst;
+    if (alphaInfo == kCGImageAlphaFirst || alphaInfo == kCGImageAlphaLast)
+        format |= NSBitmapFormatAlphaNonpremultiplied;
+
+    unsigned char *data = CGBitmapContextGetData(context);
+    NSInteger samples = CGColorSpaceGetNumberOfComponents(space) +
+                        (hasAlpha ? 1 : 0);
+    NSBitmapImageRep *bitmap = [[[NSBitmapImageRep alloc]
+            initWithBitmapDataPlanes:&data pixelsWide:width pixelsHigh:height
+            bitsPerSample:bitsPerSample samplesPerPixel:samples
+            hasAlpha:hasAlpha isPlanar:NO colorSpaceName:spaceName
+            bitmapFormat:format
+            bytesPerRow:CGBitmapContextGetBytesPerRow(context)
+            bitsPerPixel:CGBitmapContextGetBitsPerPixel(context)] autorelease];
+    return [bitmap colorAtX:x y:y];
+}
+
+NSInteger NSGetWindowServerMemory(NSInteger context, NSInteger *virtualMemory,
+                                  NSInteger *windowBackingMemory,
+                                  NSString **windowDumpString)
+{
+    if (virtualMemory != NULL)
+        *virtualMemory = 0;
+    if (windowBackingMemory != NULL)
+        *windowBackingMemory = 0;
+
+    // This API has returned no useful accounting since Mac OS X 10.0. Match
+    // its documented empty result without claiming that accounting succeeded.
+    if (context == 0 && [NSGraphicsContext currentContext] == nil)
+        return -1;
+    if (windowDumpString != NULL)
+        *windowDumpString = nil;
+    return 0;
+}
+
 void NSRectFillListUsingOperation(const NSRect *rects, NSInteger count,
                                   NSCompositingOperation operation)
 {
@@ -185,7 +281,7 @@ void NSRectFillListUsingOperation(const NSRect *rects, NSInteger count,
     BOOL paint = focusRingBeforeRects(context, rects, count);
 
     CGContextSaveGState(context);
-    CGContextSetBlendMode(context, blendModeForCompositeOp(operation));
+    CGContextSetBlendMode(context, _NSBlendModeForCompositingOperation(operation));
     if (paint)
         CGContextFillRects(NSCurrentGraphicsPort(), rects, count);
     CGContextRestoreGState(context);
@@ -218,10 +314,15 @@ void NSFrameRectWithWidth(NSRect rect, CGFloat width) {
 void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
                                         NSCompositingOperation operation)
 {
+    if (NSIsEmptyRect(rect))
+        return;
+
     CGContextRef context = NSCurrentGraphicsPort();
     CGContextSaveGState(context);
-    CGContextSetBlendMode(context, blendModeForCompositeOp(operation));
+    CGContextSetBlendMode(context, _NSBlendModeForCompositingOperation(operation));
     CGRect edge[4];
+    // a negative width would wind the other way and cancel the sides
+    CGFloat between = MAX(rect.size.width - width * 2, 0);
     // left
     edge[0].origin.x = rect.origin.x;
     edge[0].origin.y = rect.origin.y;
@@ -235,12 +336,12 @@ void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
     // bottom
     edge[2].origin.x = rect.origin.x + width;
     edge[2].origin.y = rect.origin.y;
-    edge[2].size.width = rect.size.width - width * 2;
+    edge[2].size.width = between;
     edge[2].size.height = width;
     // top
     edge[3].origin.x = rect.origin.x + width;
     edge[3].origin.y = NSMaxY(rect) - width;
-    edge[3].size.width = rect.size.width - width * 2;
+    edge[3].size.width = between;
     edge[3].size.height = width;
 
     CGContextFillRects(NSCurrentGraphicsPort(), edge, 4);
@@ -248,7 +349,7 @@ void NSFrameRectWithWidthUsingOperation(NSRect rect, CGFloat width,
 }
 
 void NSFrameRect(NSRect rect) {
-    CGContextStrokeRectWithWidth(NSCurrentGraphicsPort(), rect, 1);
+    NSFrameRectWithWidth(rect, 1);
 }
 
 void NSDottedFrameRect(NSRect rect) {
@@ -508,16 +609,22 @@ void NSDrawGroove(NSRect rect, NSRect clipRect) {
     NSRect rects[4];
     NSColor *colors[4];
     int i;
+    // QUIRK: under DarkAqua the lines of the groove are grays of 22 and 52. Not documented. Evidence: black-box renders of a
+    // scroll view with a groove border on macOS 10.14.4 (tier 2), program built with the 10.14 SDK.
+    // Test: tests/appkit-dark-control-parts.m
+    BOOL dark = NSAquaDrawsDark();
+    NSColor *shadow = dark ? [NSColor colorWithCalibratedWhite: 22 / 255.0 alpha: 1] : [NSColor controlShadowColor];
+    NSColor *light = dark ? [NSColor colorWithCalibratedWhite: 52 / 255.0 alpha: 1] : [NSColor whiteColor];
 
     for (i = 0; i < 4; i++)
         rects[i] = rect;
 
     if ([[NSGraphicsContext currentContext] isFlipped]) {
-        colors[0] = [NSColor controlShadowColor];
-        colors[1] = [NSColor whiteColor];
+        colors[0] = shadow;
+        colors[1] = light;
         rects[1].origin.x += 1;
         rects[1].origin.y += 1;
-        colors[2] = [NSColor controlShadowColor];
+        colors[2] = shadow;
         rects[2].origin.x += 2;
         rects[2].origin.y += 2;
         rects[2].size.width -= 3;
@@ -528,11 +635,11 @@ void NSDrawGroove(NSRect rect, NSRect clipRect) {
         rects[3].size.width -= 4;
         rects[3].size.height -= 4;
     } else {
-        colors[0] = [NSColor controlShadowColor];
-        colors[1] = [NSColor whiteColor];
+        colors[0] = shadow;
+        colors[1] = light;
         rects[1].origin.x += 1;
         rects[1].size.height -= 1;
-        colors[2] = [NSColor controlShadowColor];
+        colors[2] = shadow;
         rects[2].origin.x += 2;
         rects[2].origin.y += 1;
         rects[2].size.width -= 3;
@@ -620,6 +727,32 @@ NSRect NSDrawTiledRects(NSRect bounds, NSRect clip, const NSRectEdge *sides,
     return bounds;
 }
 
+NSRect NSDrawColorTiledRects(NSRect boundsRect, NSRect clipRect,
+                             const NSRectEdge *_Nonnull sides,
+                             NSColor *_Nonnull *_Nonnull colors,
+                             NSInteger count)
+{
+    if (count <= 0 || sides == NULL || colors == NULL ||
+        NSIsEmptyRect(boundsRect))
+        return boundsRect;
+
+    CGContextRef context = NSCurrentGraphicsPort();
+    for (NSInteger i = 0; i < count; i++) {
+        NSRect slice = NSZeroRect;
+        NSDivideRect(boundsRect, &slice, &boundsRect, 1.0, sides[i]);
+
+        NSRect drawRect = NSIntersectionRect(slice, clipRect);
+        if (context != NULL && !NSIsEmptyRect(drawRect) && colors[i] != nil) {
+            [NSGraphicsContext saveGraphicsState];
+            [colors[i] setFill];
+            NSRectFill(drawRect);
+            [NSGraphicsContext restoreGraphicsState];
+        }
+    }
+
+    return boundsRect;
+}
+
 void NSHighlightRect(NSRect rect) {
     [[NSColor highlightColor] setFill];
     CGContextFillRect(NSCurrentGraphicsPort(), rect);
@@ -629,14 +762,26 @@ void NSCopyBits(int gState, NSRect rect, NSPoint point) {
     CGContextCopyBits(NSCurrentGraphicsPort(), rect, point, gState);
 }
 
-// NSBestDepth and the NSWindowDepth helpers. The depths a window can use are
-// the three RGB depths declared in NSGraphics.h; the helpers describe those.
-// NSBestDepth picks the smallest available depth whose samples are at least
-// the requested size, falling back to the deepest one, and reports an exact
-// match only for an RGB colour space and a non-planar request that names the
-// samples and pixels of that depth.
+// NSBestDepth and the NSWindowDepth helpers. A depth's low byte is its bits per sample and its high byte
+// the colour model. NSGraphics.h names three of the depths; NSAvailableWindowDepths and
+// -[NSScreen supportedWindowDepths] also list a gray one and a 4 bit RGB one.
+// Observed on macOS 10.14.4 and 26.7.3 (x86_64). Tests: tests/appkit-graphics-depth.m and
+// tests/appkit-screen-depth.m
+enum {
+    kBlackColorModel = 0,
+    kGrayColorModel = 1,
+    kRGBColorModel = 2,
+    kCMYKColorModel = 5,
+    kDeviceRGBColorModel = 6,
+
+    kDepthTwoBitGray = 0x102,
+    kDepthEightBitGray = 0x108,
+    kDepthEightBitRGB = 0x202,
+    kDepthTwelveBitRGB = 0x204,
+};
+
 static const NSWindowDepth availableDepths[] = {
-    NSWindowDepthTwentyfourBitRGB, NSWindowDepthSixtyfourBitRGB,
+    kDepthEightBitGray, kDepthTwelveBitRGB, NSWindowDepthTwentyfourBitRGB, NSWindowDepthSixtyfourBitRGB,
     NSWindowDepthOnehundredtwentyeightBitRGB, 0
 };
 
@@ -645,53 +790,152 @@ const NSWindowDepth *NSAvailableWindowDepths(void) {
 }
 
 NSInteger NSBitsPerSampleFromDepth(NSWindowDepth depth) {
-    switch (depth) {
-    case NSWindowDepthTwentyfourBitRGB:
+    return depth & 0xff;
+}
+
+NSInteger NSBitsPerPixelFromDepth(NSWindowDepth depth) {
+    switch ((NSInteger) depth) {
+    case kDepthTwoBitGray:
+        return 2;
+    case kDepthEightBitGray:
+    case kDepthEightBitRGB:
         return 8;
+    case kDepthTwelveBitRGB:
+        return 12;
+    case NSWindowDepthTwentyfourBitRGB:
+        return 24;
     case NSWindowDepthSixtyfourBitRGB:
-        return 16;
+        return 64;
     case NSWindowDepthOnehundredtwentyeightBitRGB:
-        return 32;
+        return 128;
     }
 
     return 0;
 }
 
+// The one component of a gray depth is its only plane.
 BOOL NSPlanarFromDepth(NSWindowDepth depth) {
-    return NO;
+    return (depth >> 8) == kGrayColorModel && NSBitsPerPixelFromDepth(depth) != 0;
 }
 
+// The colour model alone names the space, whatever the low byte says.
 NSColorSpaceName NSColorSpaceFromDepth(NSWindowDepth depth) {
-    if (NSBitsPerSampleFromDepth(depth) == 0)
-        return nil;
+    switch (depth >> 8) {
+    case kBlackColorModel:
+        return NSCalibratedBlackColorSpace;
+    case kGrayColorModel:
+        return NSCalibratedWhiteColorSpace;
+    case kRGBColorModel:
+        return NSCalibratedRGBColorSpace;
+    case kCMYKColorModel:
+        return NSDeviceCMYKColorSpace;
+    case kDeviceRGBColorModel:
+        return NSDeviceRGBColorSpace;
+    }
 
-    return NSCalibratedRGBColorSpace;
+    return nil;
 }
 
+// QUIRK: the depth follows from the colour model and the bits per sample alone, not as the smallest
+// depth that is deep enough: 5 to 15 bits give 24 bit RGB, and so does any other size from 17 up
+// except 32. exactMatch ignores the pixel size and planarity, and is NO for CMYK. The documentation
+// only says that an inexact request gets the best depth. Evidence: black-box observation on macOS
+// 10.14.4 and 26.7.3 (tier 2) of 0 to 34 bits per sample.
+// Test: tests/appkit-graphics-depth.m
 NSWindowDepth NSBestDepth(NSColorSpaceName colorSpace, NSInteger bitsPerSample,
                           NSInteger bitsPerPixel, BOOL planar,
                           BOOL *exactMatch)
 {
-    NSWindowDepth best = NSWindowDepthOnehundredtwentyeightBitRGB;
-    int i;
+    NSWindowDepth best;
+    BOOL exact;
 
-    for (i = 0; availableDepths[i] != 0; i++) {
-        if (NSBitsPerSampleFromDepth(availableDepths[i]) >= bitsPerSample) {
-            best = availableDepths[i];
-            break;
-        }
+    if ([colorSpace isEqualToString: NSCalibratedWhiteColorSpace] ||
+        [colorSpace isEqualToString: NSDeviceWhiteColorSpace]) {
+        best = (bitsPerSample == 1 || bitsPerSample == 2) ? kDepthTwoBitGray : kDepthEightBitGray;
+        exact = bitsPerSample <= 8;
+    } else {
+        if (bitsPerSample >= 1 && bitsPerSample <= 4)
+            best = kDepthTwelveBitRGB;
+        else if (bitsPerSample == 16)
+            best = NSWindowDepthSixtyfourBitRGB;
+        else if (bitsPerSample == 32)
+            best = NSWindowDepthOnehundredtwentyeightBitRGB;
+        else
+            best = NSWindowDepthTwentyfourBitRGB;
+
+        exact = bitsPerSample <= 32 && ![colorSpace isEqualToString: NSDeviceCMYKColorSpace];
     }
 
-    if (exactMatch != NULL) {
-        BOOL rgb = [colorSpace isEqualToString: NSCalibratedRGBColorSpace] ||
-                   [colorSpace isEqualToString: NSDeviceRGBColorSpace];
-
-        *exactMatch = rgb && !planar &&
-                      NSBitsPerSampleFromDepth(best) == bitsPerSample &&
-                      NSBitsPerPixelFromDepth(best) == bitsPerPixel;
-    }
+    if (exactMatch != NULL)
+        *exactMatch = exact;
 
     return best;
+}
+
+// The SDK header deprecates both in favour of +[NSWindow windowNumbersWithOptions:]. They cover the calling
+// application only (macOS 26.7.3, black box: with one and two windows ordered in, NSCountWindows is 1 and 2 while
+// the all-applications list is longer, and NSWindowList lists the same numbers as options 0, front to back).
+// Test: tests/appkit-public-functions-batch2.m
+void NSCountWindows(NSInteger *count) {
+    *count = [[NSWindow windowNumbersWithOptions: 0] count];
+}
+
+void NSWindowList(NSInteger size, NSInteger list[]) {
+    if (size <= 0 || list == NULL)
+        return;
+
+    NSArray *numbers = [NSWindow windowNumbersWithOptions: 0];
+    NSInteger i, n = MIN(size, (NSInteger) [numbers count]);
+
+    for (i = 0; i < n; i++)
+        list[i] = [[numbers objectAtIndex: i] integerValue];
+}
+
+static NSArray *windowNumbersForContext(NSInteger context)
+{
+    if (context == 0)
+        return [NSWindow windowNumbersWithOptions:NSWindowNumberListAllApplications];
+    NSGraphicsContext *graphicsContext = [NSGraphicsContext currentContext];
+    if ((graphicsContext != nil && context == [graphicsContext contextID]) ||
+        (NSApp != nil && context == [NSApp contextID]))
+        return [NSWindow windowNumbersWithOptions:0];
+    return [NSArray array];
+}
+
+void NSCountWindowsForContext(NSInteger context, NSInteger *count)
+{
+    if (count != NULL)
+        *count = (NSInteger)[windowNumbersForContext(context) count];
+}
+
+void NSWindowListForContext(NSInteger context, NSInteger size,
+                            NSInteger list[])
+{
+    if (size <= 0 || list == NULL)
+        return;
+
+    NSArray *numbers = windowNumbersForContext(context);
+    NSInteger n = MIN(size, (NSInteger)[numbers count]);
+    for (NSInteger i = 0; i < n; i++)
+        list[i] = [[numbers objectAtIndex:i] integerValue];
+}
+
+// GUESS: the documentation does not state the result for NamedColorSpace
+// (one catalog colour) or for names it does not know; 1 and 0 respectively.
+NSInteger NSNumberOfColorComponents(NSColorSpaceName colorSpaceName) {
+    if ([colorSpaceName isEqualToString: NSCalibratedWhiteColorSpace] ||
+        [colorSpaceName isEqualToString: NSDeviceWhiteColorSpace] ||
+        [colorSpaceName isEqualToString: NSCalibratedBlackColorSpace] ||
+        [colorSpaceName isEqualToString: NSDeviceBlackColorSpace] ||
+        [colorSpaceName isEqualToString: NSNamedColorSpace])
+        return 1;
+    if ([colorSpaceName isEqualToString: NSCalibratedRGBColorSpace] ||
+        [colorSpaceName isEqualToString: NSDeviceRGBColorSpace])
+        return 3;
+    if ([colorSpaceName isEqualToString: NSDeviceCMYKColorSpace])
+        return 4;
+
+    return 0;
 }
 
 void NSBeep(void) {
@@ -740,6 +984,9 @@ static void focusRingStroke(CGContextRef context, CGPathRef path, CGFloat width,
 }
 
 static void focusRingBand(CGContextRef context, CGPathRef path, BOOL outside, BOOL inside) {
+    if (CGPathIsEmpty(path))
+        return;
+
     // a rectangle around the shape, for the clip that leaves out the inside of the shape
     CGRect clipBounds = CGRectInset(CGPathGetBoundingBox(path), -8, -8);
 

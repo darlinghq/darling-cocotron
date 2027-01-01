@@ -23,8 +23,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void) _wasDrawnWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
-- (BOOL) _showsMenuIndicatorForSegment: (NSInteger) segment;
-- (void) _setShowsMenuIndicator: (BOOL) flag forSegment: (NSInteger) segment;
 @end
 
 @implementation NSSegmentedControl
@@ -32,6 +30,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // springLoaded and its accessors (at the end of this file) keep their state in the extra ivars of NSControl; the ivar the
 // compiler would synthesize, _springLoaded, would clash with the one there.
 @dynamic springLoaded;
+
+// See -[NSControl canBecomeKeyView].
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return YES;
+}
 
 - (NSControlBorderShape) borderShape
 {
@@ -66,6 +69,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
+// GUESS from the selector name (observed at run time on NSSegmentedControl): private toolbar
+// appearance scalar, stored and read back in NSControl's extra state; default 0.
+- (NSInteger) toolbarAppearance
+{
+    @synchronized(self) {
+        return NS_EXTRA(NSControl, self)->_toolbarAppearance;
+    }
+}
+
+- (void) setToolbarAppearance: (NSInteger) value
+{
+    @synchronized(self) {
+        NS_EXTRA(NSControl, self)->_toolbarAppearance = value;
+    }
+}
+
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
@@ -78,6 +97,62 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // Segmented controls are flipped views on macOS 10.14.4 and 26.7.3.
 - (BOOL) isFlipped {
     return YES;
+}
+
+// The new control of the two constructors: one segment per item, tagged with its index. The caller fills the segments
+// and sizes the control to fit them. Observed on macOS 10.14.4 and 27.3.
+// Test: tests/appkit-segmented-control-constructors.m
++ (instancetype) _controlWithSegmentCount: (NSInteger) count
+                             trackingMode: (NSSegmentSwitchTracking) trackingMode
+                                   target: (id) target
+                                   action: (SEL) action {
+    NSSegmentedControl *control = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+
+    [control setSegmentCount: count];
+    [control setTrackingMode: trackingMode];
+    [control setTarget: target];
+    [control setAction: action];
+    for (NSInteger i = 0; i < count; i++)
+        [control setTag: i forSegment: i];
+    return control;
+}
+
++ (instancetype) segmentedControlWithLabels: (NSArray *) labels
+                               trackingMode: (NSSegmentSwitchTracking) trackingMode
+                                     target: (id) target
+                                     action: (SEL) action {
+    NSInteger count = [labels count];
+    NSSegmentedControl *control = [self _controlWithSegmentCount: count
+                                                    trackingMode: trackingMode
+                                                          target: target
+                                                          action: action];
+
+    for (NSInteger i = 0; i < count; i++) {
+        [control setLabel: [[[labels objectAtIndex: i] copy] autorelease] forSegment: i];
+        [control setImageScaling: NSImageScaleNone forSegment: i];
+    }
+    if (count > 0)
+        [control sizeToFit];
+    return control;
+}
+
++ (instancetype) segmentedControlWithImages: (NSArray *) images
+                               trackingMode: (NSSegmentSwitchTracking) trackingMode
+                                     target: (id) target
+                                     action: (SEL) action {
+    NSInteger count = [images count];
+    NSSegmentedControl *control = [self _controlWithSegmentCount: count
+                                                    trackingMode: trackingMode
+                                                          target: target
+                                                          action: action];
+
+    for (NSInteger i = 0; i < count; i++) {
+        [control setImage: [images objectAtIndex: i] forSegment: i];
+        [control setImageScaling: NSImageScaleProportionallyDown forSegment: i];
+    }
+    if (count > 0)
+        [control sizeToFit];
+    return control;
 }
 
 // An NSArchiver archive of a segmented control has four more ints after the control part (unused).
@@ -128,11 +203,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // from NO, and the archive carries it (NSSegmentItemShowMenuIndicator, see NSSegmentItem). The indicator is only
 // stored, nothing is drawn.
 - (BOOL) showsMenuIndicatorForSegment: (NSInteger) segment {
-    return [_cell _showsMenuIndicatorForSegment: segment];
+    return [_cell showsMenuIndicatorForSegment: segment];
 }
 
 - (void) setShowsMenuIndicator: (BOOL) showsMenuIndicator forSegment: (NSInteger) segment {
-    [_cell _setShowsMenuIndicator: showsMenuIndicator forSegment: segment];
+    [_cell setShowsMenuIndicator: showsMenuIndicator forSegment: segment];
+}
+
+- (NSTextAlignment) alignmentForSegment: (NSInteger) segment {
+    return [_cell alignmentForSegment: segment];
 }
 
 - (NSString *) toolTipForSegment: (NSInteger) segment {
@@ -195,8 +274,33 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_cell setToolTip: string forSegment: segment];
 }
 
+// Not in the public headers or documentation: Mail sends the setter to a control in the toolbar of a new message.
+// Inferred from the name: one accessibility identifier for each segment. It is only stored.
+- (void) setAccessibilityIdentifier: (NSString *) identifier forSegment: (NSInteger) segment {
+    [(id) _cell setAccessibilityIdentifier: identifier forSegment: segment];
+}
+
+- (NSString *) accessibilityIdentifierForSegment: (NSInteger) segment {
+    return [(id) _cell accessibilityIdentifierForSegment: segment];
+}
+
+// GUESS from the selector name (observed at run time on NSSegmentedControl): one array of
+// accessibility user input labels per segment; stored only.
+- (void) setAccessibilityUserInputLabels: (NSArray *) labels forSegment: (NSInteger) segment {
+    [(id) _cell setAccessibilityUserInputLabels: labels forSegment: segment];
+}
+
+- (NSArray *) accessibilityUserInputLabelsForSegment: (NSInteger) segment {
+    return [(id) _cell accessibilityUserInputLabelsForSegment: segment];
+}
+
 - (void) setWidth: (CGFloat) width forSegment: (NSInteger) segment {
     [_cell setWidth: width forSegment: segment];
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setAlignment: (NSTextAlignment) alignment forSegment: (NSInteger) segment {
+    [_cell setAlignment: alignment forSegment: segment];
     [self setNeedsDisplay: YES];
 }
 

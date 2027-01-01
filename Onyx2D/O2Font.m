@@ -64,6 +64,14 @@ static NSArray *_preferredFontNames = nil;
     return [_name copy];
 }
 
+- (BOOL) isBundledSystemFont {
+    return NO;
+}
+
+- (NSString *) copyFaceName {
+    return [self copyPostScriptName];
+}
+
 - (NSString *) copyFamilyName {
     return [_name copy];
 }
@@ -475,6 +483,18 @@ CFStringRef O2FontCopyStyleName(O2FontRef self) {
     return (CFStringRef)[self copyStyleName];
 }
 
+BOOL O2FontIsBundledSystemFont(O2FontRef self) {
+    return [self isBundledSystemFont];
+}
+
+BOOL O2FontUsesSystemLineMetrics(O2FontRef self) {
+    return self != nil && self->_systemLineMetrics;
+}
+
+CFStringRef O2FontCopyFaceName(O2FontRef self) {
+    return (CFStringRef) [self copyFaceName];
+}
+
 int O2FontGetUnitsPerEm(O2FontRef self) {
     return self->_unitsPerEm;
 }
@@ -519,25 +539,45 @@ size_t O2FontGetNumberOfGlyphs(O2FontRef self) {
     return self->_numberOfGlyphs;
 }
 
-BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
-                            int *advances)
+- (BOOL) getGlyphAdvances: (int *) advances
+                forGlyphs: (const O2Glyph *) glyphs
+                    count: (size_t) count
 {
-    size_t i;
+    if (count == 0)
+        return YES;
+    if (advances == NULL || glyphs == NULL)
+        return NO;
 
-    if (self->_advances == NULL)
+    NSInteger *table = __atomic_load_n(&_advances, __ATOMIC_ACQUIRE);
+    if (table == NULL) {
         [self fetchAdvances];
+        table = __atomic_load_n(&_advances, __ATOMIC_ACQUIRE);
+    }
+    // No table could be built this time; the next call tries again.
+    if (table == NULL) {
+        memset(advances, 0, count * sizeof(*advances));
+        return NO;
+    }
 
-    for (i = 0; i < count; i++) {
+    for (size_t i = 0; i < count; i++) {
         O2Glyph glyph = glyphs[i];
 
-        if (glyph < self->_numberOfGlyphs)
-            advances[i] = self->_advances[glyph];
+        if (glyph < _numberOfGlyphs)
+            advances[i] = table[glyph];
         else {
-            NSLog(@"unknown glyph %d", glyph);
+            // Glyphs the font does not have, 0xFFFF among them, take no room.
             advances[i] = 0;
         }
     }
     return YES;
+}
+
+BOOL O2FontGetGlyphAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,
+                            int *advances)
+{
+    if (self == NULL)
+        return NO;
+    return [self getGlyphAdvances: advances forGlyphs: glyphs count: count];
 }
 
 BOOL O2FontGetGlyphVerticalAdvances(O2FontRef self, const O2Glyph *glyphs, size_t count,

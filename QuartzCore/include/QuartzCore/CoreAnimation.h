@@ -21,6 +21,7 @@
 #import <QuartzCore/CAGradientLayer.h>
 #import <QuartzCore/CAMetalDrawable.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <QuartzCore/CAMetalDisplayLink.h>
 #import <QuartzCore/CAEAGLLayer.h>
 /* macOS only: CAOpenGLLayer draws with OpenGL, which iOS does not have. */
 #import <TargetConditionals.h>

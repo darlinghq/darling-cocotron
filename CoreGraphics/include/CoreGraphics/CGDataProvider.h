@@ -12,13 +12,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreFoundation/CFData.h>
 #import <CoreGraphics/CoreGraphicsExport.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2DataProvider *CGDataProviderRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGDataProvider *CGDataProviderRef;
-#endif
 
 typedef void (*CGDataProviderReleaseDataCallback)(void *info, const void *data, size_t size);
 

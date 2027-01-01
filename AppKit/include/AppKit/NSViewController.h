@@ -1,9 +1,11 @@
+#import <AppKit/NSPopover.h>
 #import <AppKit/NSResponder.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSStoryboardSegue.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 
-@class NSView, NSStoryboard;
+@class NSView, NSStoryboard, NSViewController;
+@protocol NSViewControllerPresentationAnimator;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -36,9 +38,18 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         NSStoryboard *_storyboard;
         NSDictionary *_externalObjectsTableForViewLoading;
         NSSize _preferredContentSize;
+        NSArray *_preferredSizeConstraints; // the width and the height of the view
         NSMutableArray *_editors; // registered via objectDidBeginEditing:
         id _autounbinder;
         BOOL _appeared; // between -viewWillAppear and -viewWillDisappear
+        NSArray *_segueTemplates;
+        NSUInteger _shownCount; // transitions to the controller
+        NSMutableArray *_presentedViewControllers;
+        // Retained while presented, so that a presenter outlives what it presents.
+        NSViewController *_presentingViewController;
+        id<NSViewControllerPresentationAnimator> _presentationAnimator;
+        BOOL _isBeingDismissed;
+        int8_t _manualAppearanceState;
     NS_EXTRA_IVARS_END(NSViewController)
 }
 
@@ -58,9 +69,17 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
                            atIndex: (NSInteger) index;
 - (void) removeChildViewControllerAtIndex: (NSInteger) index;
 - (void) removeFromParentViewController;
+#if __BLOCKS__
+// Puts the view of one child in the place of another's. A crossfade or slide is not drawn: the new view shows at once,
+// and the old one is removed and the handler called when the current animation context's duration is over.
+- (void) transitionFromViewController: (NSViewController *) fromViewController
+                     toViewController: (NSViewController *) toViewController
+                              options: (NSViewControllerTransitionOptions) options
+                    completionHandler: (void (^_Nullable)(void)) completion API_AVAILABLE(macos(10.10));
+#endif
 
 @property(nullable, readonly, strong) NSStoryboard *storyboard;
-// Stored for the controller's presenter; NSZeroSize until set.
+// NSZeroSize until set. A window whose size follows the view takes this size.
 @property NSSize preferredContentSize;
 @property(nullable, nonatomic, copy) NSString *title;
 - (nullable id) representedObject;
@@ -105,6 +124,36 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 - (void) objectDidBeginEditing: (id) editor;
 - (void) objectDidEndEditing: (id) editor;
 
+@end
+
+// Presents and dismisses a view controller. The two methods show and remove its view.
+@protocol NSViewControllerPresentationAnimator <NSObject>
+- (void) animatePresentationOfViewController: (NSViewController *) viewController
+                          fromViewController: (NSViewController *) fromViewController;
+- (void) animateDismissalOfViewController: (NSViewController *) viewController
+                       fromViewController: (NSViewController *) fromViewController;
+@end
+
+@interface NSViewController (NSViewControllerPresentation)
+// Both controllers and the animator are retained until the dismissal; macOS does not retain the presenter for every
+// animator.
+- (void) presentViewController: (NSViewController *) viewController
+                      animator: (id<NSViewControllerPresentationAnimator>) animator API_AVAILABLE(macos(10.10));
+- (void) dismissViewController: (NSViewController *) viewController API_AVAILABLE(macos(10.10));
+// Has the presenting controller dismiss the receiver.
+- (IBAction) dismissController: (nullable id) sender API_AVAILABLE(macos(10.10));
+@property(nullable, readonly) NSArray<__kindof NSViewController *> *presentedViewControllers API_AVAILABLE(macos(10.10));
+@property(nullable, readonly, assign) NSViewController *presentingViewController API_AVAILABLE(macos(10.10));
+@end
+
+@interface NSViewController (NSViewControllerPresentationAndTransitionStyles)
+- (void) presentViewControllerAsSheet: (NSViewController *) viewController API_AVAILABLE(macos(10.10));
+- (void) presentViewControllerAsModalWindow: (NSViewController *) viewController API_AVAILABLE(macos(10.10));
+- (void) presentViewController: (NSViewController *) viewController
+        asPopoverRelativeToRect: (NSRect) positioningRect
+                         ofView: (NSView *) positioningView
+                  preferredEdge: (NSRectEdge) preferredEdge
+                       behavior: (NSPopoverBehavior) behavior API_AVAILABLE(macos(10.10));
 @end
 
 NS_ASSUME_NONNULL_END

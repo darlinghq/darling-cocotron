@@ -34,6 +34,63 @@ with a title bar, windows that cannot become main) are toplevels with `xdg_tople
 neither lists nor centres them, and a popup does not take the keyboard focus. With no mapped window to belong
 to, such a window is an ordinary toplevel.
 
+## Window placement
+
+Wayland lets a client say how big a window is but not where it is, so what an application asks of
+`-setFrame:` and `-setFrameOrigin:` reaches the screen only where the compositor offers a way for it. The backend
+chooses by the globals the compositor advertises, never by the application:
+
+- **KDE's plasma shell** (`org_kde_plasma_shell`, KWin): every toplevel is told where its top left corner is, in the
+  compositor's layout (the displays' origin is the main output's position in it), when it is shown and when the
+  application moves it. A window the application only resizes, or the user moved or resized, is not told again. A
+  window that is fullscreen or maximized is the compositor's to place. The windows of the Window Manager (Carbon and
+  classic programs) use the same mapping. KWin applied a position given before the window was shown, but not one given
+  to a window that is on the screen already (a later move of a shown window did not move it in our tests).
+- **No placement protocol** (GNOME's Mutter, sway and the other wlroots compositors, Weston): a client can only place a
+  surface relative to one of its own. A window that macOS defines as belonging to another window (a child window, also
+  ordered below its owner, a sheet, a drawer, a floating panel or utility window, the floating and utility classes of
+  Carbon, and a window of a classic program, which belongs to the first window the program showed) is a
+  `wl_subsurface` of its owner at the exact offset the application asked for, **if it lies fully inside its owner**. The
+  client draws its frame (a title bar with a close box that also moves the window), the keys of the owner's keyboard
+  focus go to the window that has them, and it stacks above or below its owner or a sibling as ordered. Menus, tool tips
+  and pop-ups stay `xdg_popup`s.
+  - A window that reaches past its owner cannot be attached, because a compositor shows what is attached to a toplevel
+    only inside the toplevel's geometry (sway does this; Mutter and Weston are untested). It stays a toplevel of its
+    own, placed by the compositor and related to its owner (`xdg_toplevel.set_parent`).
+  - A window that is moved or resized past its owner's edge after it was attached, or whose owner gets smaller, becomes
+    such a toplevel (a surface cannot change its role, so it is shown again on a new one). A window that was outside
+    stays a toplevel when it comes inside again. A window with an OpenGL surface keeps the role it has.
+  - **Independent document windows cannot be placed there**: the compositor puts them where it wants, and an
+    application's request for a place is not honoured. A floating window shown before any document window is a toplevel
+    until a document window is shown.
+  - When a classic program's first window is closed, the next one takes its place and the others follow it.
+  - When a classic program shows a window that the first one lies fully inside of, that window takes the place of the first one, which
+    is attached to it, below it: a program that covers the screen with a backdrop and then with a larger window has both in place.
+- **wlr-layer-shell version 4** (`zwlr_layer_shell_v1`, KWin and the wlroots compositors; not Mutter or Weston), for windows
+  that are above the windows of other applications whether or not their own is active: borderless windows at the main menu
+  level and above that are panels or cannot become key, borderless nonactivating panels above the normal level that stay
+  when the application is not active, and their child windows (`DarlingWindowFloatsAboveApplications`). Each is a layer
+  surface exactly at its frame on the display that has most of it.
+  - It is above all ordinary windows, in the layer of the desktop's panels. It is above another application's fullscreen
+    window only if it joins all spaces or is a fullscreen auxiliary window (its collection behavior). The protocol cannot
+    put it between two applications' windows.
+  - Showing it does not take the keyboard. A nonactivating panel that the application makes the key window gets it: at once
+    from KWin, at the user's first click on the panel from the wlroots compositors. The user can always take it back with a
+    click on another window.
+  - The compositor stacks these windows in the order they were shown in, so a window that has to go above one shown later is
+    shown anew. The user cannot move them with the compositor's own means; a drag that the program starts
+    (`-performWindowDragWithEvent:`, or a window movable by its background) works.
+  - A pop-up window that a program draws itself (not a panel, without a parent window) stays an `xdg_popup` of the
+    window it belongs to while one is shown, because a client is not told where the user moved that window.
+- A compositor that offers a zone protocol (`ext-zones`, still experimental as `xx-zones`) could place every window; the
+  backend does not use it yet.
+
+Users who need windows at the positions their applications choose on a compositor of the second kind can run the X11
+backend on Xwayland: set `DARLING_APPKIT_BACKEND=x11` (or the `DisplayBackend` preference above) with `DISPLAY`
+pointing at the compositor's Xwayland server, which places X11 windows where they are asked to be. What is lost is what
+only the Wayland backend has: fractional scaling, colour management and HDR, tablets, session restoration of windows
+and xdg-activation. Nothing selects this automatically.
+
 ## What it provides
 
 - Windows: xdg toplevels, resize, hide and show, compositor close, nested popup menus, client or
@@ -73,19 +130,23 @@ the session bus with the [`com.canonical.dbusmenu`](https://github.com/AyatanaIn
 Global Menu applet or the application menu button of the title bars), so the name is the sign that the menu will
 be seen.
 
-Otherwise the windows that can carry it (titled, not panels or sheets, see `+[NSWindow
+Otherwise the windows that can carry it (by default only the main window; titled, not panels or sheets, see `+[NSWindow
 hasMainMenuForStyleMask:]`) draw the menu in a strip of their own. A compositor with `zwlr_layer_shell_v1` also
-gets a menu bar surface along the top of the screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
+gets a menu bar surface along the top of the first screen (an `NSMenuBarWindow`, see `NSMenuBarController`), shown only
 while the application is active, has a main menu and no visible window carries the strip: an application with
 only borderless or utility windows, or none. An xdg-shell client alone cannot place such a surface, so there the
-strips are all there is. The bar follows the application's activation: it goes away after a moment when another
-client takes the keyboard focus. Closing the last window does not end the activation, because nothing shows
-whether another client has the focus then.
+strips are all there is, and a titled window keeps its strip also under a full-size content view or an invisible
+title bar. The bar follows the application's activation: it goes away after a moment when another client takes the
+keyboard focus. Closing the last window does not end the activation, because nothing shows whether another client has
+the focus then.
 
 The `DarlingMenuBarStyle` preference (application domain, NSGlobalDomain or `org.darlinghq.AppKit`) changes the
-choice: `window` always uses the strips (the global menu is not used), `screen` never uses them while the menu
-can be shown outside the windows (global menu, or the menu bar surface), and `auto`, the default, is as
-described above. The older boolean `DarlingInWindowMenuBar` means `window` when `DarlingMenuBarStyle` is not set.
+choice: `window` puts a strip in each window that can carry one and `main` only in the main window, both also when
+there is a global menu; `screen` uses no strips while the menu can be shown outside the windows (global menu, or the
+menu bar surface); `auto`, the default, is as described above: the global menu, or else the strip in the main window.
+Whichever the style, a window with a full-size content view carries no strip where the menu bar surface can be shown,
+and the surface is shown while no visible window carries a strip. The older boolean `DarlingInWindowMenuBar` means
+`window` when `DarlingMenuBarStyle` is not set.
 The choice is made once, before the first window frame is computed.
 The setting is read by CoreGraphics (`_CGSMenuBarStyle()`, `_CGSMenuBarUsesWindows()`), which the Menu Manager of
 HIToolbox asks as well: the menu bar of a Carbon application follows the same rule (strips in its document windows, the

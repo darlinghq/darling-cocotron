@@ -17,7 +17,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "NSControl-Private.h"
+#import "NSStringDrawer.h"
 #import "NSViewLayoutInternal.h"
+#import "NSConstraintBasedLayoutHostingView.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSButtonCell.h>
@@ -41,6 +44,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSEdgeInsets) _roundedPushAlignmentInsets;
 - (int) _stockToggleKind;
 - (NSEdgeInsets) _toggleAlignmentInsets;
+- (BOOL) _hasStockTexturedRoundedBezel;
+- (BOOL) _getSquareBezelAlignmentInsets: (NSEdgeInsets *) insets;
 @end
 
 @interface NSButtonCell (NSButtonLayoutPriorities)
@@ -51,6 +56,13 @@ static NSString *const NSButtonBorderTrackingKey = @"NSButtonBorderTracking";
 static char bezelColorKey;
 
 @implementation NSButton
+
+- (NSRect) _textOverhangRect {
+    NSButtonCell *cell = [self cell];
+    if (![[NSStringDrawer sharedStringDrawer] _textMayOverhang: [cell title]])
+        return NSZeroRect;
+    return [self _overhangRectForText: [cell attributedTitle] inRect: [self bounds] wraps: NO centered: YES];
+}
 
 // springLoaded keeps its state in the extra ivars of NSControl; the ivar the compiler would synthesize clashes.
 @dynamic springLoaded;
@@ -91,6 +103,11 @@ static char bezelColorKey;
         NS_EXTRA(NSControl, self)->_tintProminence = value;
     }
     [self setNeedsDisplay: YES];
+}
+
+// See -[NSControl canBecomeKeyView].
+- (BOOL) _tabsOnlyWithFullKeyboardAccess {
+    return YES;
 }
 
 // Operated at once: the click that activates the window is delivered to it
@@ -231,6 +248,11 @@ static char bezelColorKey;
     if ([cell isKindOfClass: [NSButtonCell class]] && [cell _stockToggleKind] != 0 &&
         ([cell imagePosition] == NSImageLeft || [cell imagePosition] == NSImageOnly))
         return [cell _toggleAlignmentInsets];
+    if ([cell isKindOfClass: [NSButtonCell class]] && [cell _hasStockTexturedRoundedBezel])
+        return NSEdgeInsetsMake(0, 0, 1, 0);
+    NSEdgeInsets insets;
+    if ([cell isKindOfClass: [NSButtonCell class]] && [cell _getSquareBezelAlignmentInsets: &insets])
+        return insets;
     return [super alignmentRectInsets];
 }
 
@@ -504,7 +526,9 @@ static char bezelColorKey;
 }
 
 - (BOOL) performKeyEquivalent: (NSEvent *) event {
-    if (![self isEnabled])
+    // QUIRK: a hidden button has no key equivalent. Undocumented; black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/appkit-modal-escape.m
+    if (![self isEnabled] || [self isHiddenOrHasHiddenAncestor])
         return NO;
 
     if (NSKeyEquivalentMatchesEvent([self keyEquivalent],
@@ -516,8 +540,15 @@ static char bezelColorKey;
     return NO;
 }
 
+// QUIRK: a click made by the program is reported as a tracking that begins and ends inside, around the action; a disabled
+// button does nothing. The other controls report no tracking for -performClick:. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-control-events.m
 - (void) performClick: sender {
+    if (![self isEnabled])
+        return;
+
     [[self retain] autorelease];
+    [self _sendControlEvents: NSControlEventTrackingBegan];
     [self highlight: YES];
 
     [[self cell] setState: [[self cell] nextState]];
@@ -525,6 +556,7 @@ static char bezelColorKey;
     [self sendAction: [self action] to: [self target]];
 
     [self highlight: NO];
+    [self _sendControlEvents: NSControlEventTrackingEndedInside];
 }
 
 - (void) keyDown: (NSEvent *) event {
@@ -624,6 +656,55 @@ static char bezelColorKey;
 
 - (void) setHasDestructiveAction: (BOOL) value {
     NS_EXTRA(NSButton, self)->_hasDestructiveAction = value;
+}
+
+@end
+
+// Not in the public headers or documentation: Mail sends both setters to buttons of the window of a new message.
+// Inferred from the names: the represented object is the one of the cell, and the flag is only stored.
+@implementation NSButton (NSMailButtonSPI)
+
+- (id) representedObject {
+    return [[self cell] representedObject];
+}
+
+- (void) setRepresentedObject: (id) object {
+    [[self cell] setRepresentedObject: object];
+}
+
+- (BOOL) isGuarded {
+    return NS_EXTRA(NSButton, self)->_guarded;
+}
+
+- (void) setGuarded: (BOOL) flag {
+    NS_EXTRA(NSButton, self)->_guarded = flag;
+}
+
+@end
+
+@implementation NSButton (NSCautionaryAppearance)
+
+static char cautionaryAppearanceKey;
+
+// Not in the public SDK headers. SwiftUI's button sends this; the semantics are inferred from the selector name:
+// the flag is stored and read back, and drawing does not change (a destructive button looks like any other).
+- (void) _setUsesCautionaryAppearanceWhenActionIsDestructive: (BOOL) flag {
+    objc_setAssociatedObject(self, &cautionaryAppearanceKey, flag ? [NSNumber numberWithBool: YES] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (BOOL) _usesCautionaryAppearanceWhenActionIsDestructive {
+    return [objc_getAssociatedObject(self, &cautionaryAppearanceKey) boolValue];
+}
+
+// Same struct and meaning as _NSConstraintBasedLayoutHostingView: the first and last text baselines the button would
+// have at the given size. As on macOS 26.7.3, the two offsets always add up to the height asked for (the last baseline
+// is measured from the bottom, the first from the top), so the last one follows the size and the first one is the
+// button's own.
+- (_NSBaselineOffset) _baselineOffsetsAtSize: (NSSize) size {
+    _NSBaselineOffset offsets;
+    offsets.firstTextBaseline = [self firstBaselineOffsetFromTop];
+    offsets.lastTextBaseline = size.height - offsets.firstTextBaseline;
+    return offsets;
 }
 
 @end

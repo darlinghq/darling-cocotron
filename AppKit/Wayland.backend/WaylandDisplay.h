@@ -63,6 +63,7 @@ typedef enum {
     WaylandObjectRelativePointer,
     WaylandObjectLayerSurface,
     WaylandObjectIconManager,
+    WaylandObjectFocusQuestion,
     // The session protocol's objects. These are above the color manager's range so the two sets
     // can each be recognized with one comparison in the dispatcher.
     WaylandObjectSessionManager = 1100,
@@ -146,10 +147,14 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     NSMutableArray *_outputs;
     // WaylandWindows, not retained, most recently activated first.
     CFMutableArrayRef _windows;
+    // The windows shown as layer surfaces of their own (not the menu bar), lowest first: the compositor stacks them in the
+    // order they were mapped in.
+    CFMutableArrayRef _layerWindows;
     NSMutableArray *_afterDispatch;
     BOOL _afterDispatchRunQueued;
 
     WaylandWindow *_pointerWindow;
+    WaylandWindow *_pendingCursorMotionWindow; // Nonretained; coalesces motion cursor updates per dispatch pass.
     CGPoint _pointerSurfacePoint;
     uint32_t _pointerEnterSerial;
     NSUInteger _pressedButtons;
@@ -165,6 +170,8 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
     // The window the keyboard focus last went to, as CoreGraphics reported it; not retained, cleared when
     // the window is unmapped.
     WaylandWindow *_keyboardFocusWindow;
+    BOOL _seatHasKeyboard;
+    struct wl_proxy *_answeredFocus; // see -askKeyboardFocus
     // The keyboard focus was in a window of the application that was unmapped; its leave event has not arrived.
     BOOL _keyboardWindowUnmapped;
 
@@ -200,10 +207,12 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 // Tells mapped windows to create an inhibitor when the idle inhibit manager arrives.
 - (void) idleInhibitManagerAvailable;
 - (void) processPendingEvents;
+- (struct wl_proxy *) askKeyboardFocus;
 - (int32_t) scaleForOutput: (struct wl_proxy *) output;
 - (uint32_t) refreshForOutput: (struct wl_proxy *) output; // millihertz, 0 if unknown
 - (WaylandWindow *) popupParentForWindow: (WaylandWindow *) window;
 - (WaylandWindow *) popupParentForGenericPopup: (WaylandWindow *) window;
+- (NSArray *) genericPopupsOfParent: (WaylandWindow *) parent;
 - (NSArray *) levelParentCandidatesForWindow: (WaylandWindow *) window;
 - (uint32_t) popupGrabSerialForParent: (WaylandWindow *) parent;
 - (struct wl_proxy *) seat;
@@ -220,6 +229,7 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 - (BOOL) fullscreenScreenFrameForSize: (NSSize) size entered: (NSSet *) entered frame: (NSRect *) frame;
 - (void) unmapPopupsForParent: (WaylandWindow *) parent;
 - (void) mapPopupsWaitingForParent;
+- (void) mapDismissedPopups;
 - (void) cancelPopupMenus;
 
 // Runs a block after libwayland has returned from dispatching events. Event
@@ -241,7 +251,12 @@ struct wl_proxy *WaylandCreateObject(struct wl_proxy *proxy, uint32_t opcode,
 - (void) windowCreated: (WaylandWindow *) window;
 - (void) windowActivated: (WaylandWindow *) window;
 - (void) windowUnmapped: (WaylandWindow *) window;
+- (void) layerWindowMapped: (WaylandWindow *) window;
+- (BOOL) pointerHeldInWindow: (WaylandWindow *) window;
+- (void) orderLayerWindow: (WaylandWindow *) window above: (BOOL) above other: (WaylandWindow *) other;
 - (void) applicationFocusMayHaveLeft;
+- (void) menuGrabEndedByCompositor;
+- (BOOL) applicationKeepsFocusOfWindow: (WaylandWindow *) window;
 - (BOOL) mappingForActivation;
 - (void) mapDeferredWindows;
 - (void) windowDestroyed: (WaylandWindow *) window;

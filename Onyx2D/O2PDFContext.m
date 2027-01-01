@@ -166,6 +166,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     }
     [_dataConsumer release];
     [_outline release];
+    [_structure release];
+    [_openTags release];
     if (_fontCache != NULL)
         NSFreeMapTable(_fontCache);
     [_destinations release];
@@ -234,7 +236,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
     for (i = 0; i < length; i++)
         if (bytes[i] < ' ' || bytes[i] >= 127 || bytes[i] == '(' ||
-            bytes[i] == ')') {
+            bytes[i] == ')' || bytes[i] == '\\') {
             hex = YES;
             break;
         }
@@ -401,6 +403,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     NSInteger pi = 0;
     O2AffineTransform invertUserSpaceTransform = O2AffineTransformInvert(
             O2GStateUserSpaceTransform(O2ContextCurrentGState(self)));
+    O2Point start = O2PointZero, current = O2PointZero;
 
     for (i = 0; i < numberOfElements; i++) {
         switch (elements[i]) {
@@ -408,6 +411,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         case kO2PathElementMoveToPoint: {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
+            start = current = point;
 
             [self contentWithFormat: @"%f %f m ", point.x, point.y];
         } break;
@@ -415,6 +419,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
         case kO2PathElementAddLineToPoint: {
             O2Point point = O2PointApplyAffineTransform(
                     points[pi++], invertUserSpaceTransform);
+            current = point;
 
             [self contentWithFormat: @"%f %f l ", point.x, point.y];
         } break;
@@ -425,8 +430,12 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
             O2Point end = O2PointApplyAffineTransform(points[pi++],
                                                       invertUserSpaceTransform);
 
-            [self contentWithFormat: @"%f %f %f %f v ", c1.x, c1.y, end.x,
-                                     end.y];
+            // PDF has no curve with one control point; "v" is a cubic curve whose first control point is the
+            // current point
+            [self contentWithFormat: @"%f %f %f %f %f %f c ", (current.x + 2 * c1.x) / 3,
+                                     (current.y + 2 * c1.y) / 3, (end.x + 2 * c1.x) / 3,
+                                     (end.y + 2 * c1.y) / 3, end.x, end.y];
+            current = end;
         } break;
 
         case kO2PathElementAddCurveToPoint: {
@@ -439,10 +448,12 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
             [self contentWithFormat: @"%f %f %f %f %f %f c ", c1.x, c1.y, c2.x,
                                      c2.y, end.x, end.y];
+            current = end;
         } break;
 
         case kO2PathElementCloseSubpath:
             [self contentWithString: @"h "];
+            current = start;
             break;
         }
     }
@@ -579,7 +590,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
     NSArray *clipPhases = [O2GStateClipState(gState) clipPhases];
 
-    for (O2ClipPhase *phase in clipPhases) {
+    for (NSUInteger i = 0; i < [clipPhases count]; i++) {
+        O2ClipPhase *phase = [clipPhases objectAtIndex: i];
         switch (O2ClipPhasePhaseType(phase)) {
 
         case O2ClipPhaseNonZeroPath: {
@@ -694,11 +706,31 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     [self emitRestoreGState];
 }
 
-- (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
-    [self emitSaveGState];
+- (void) setRepeatedImage: (O2Image *) image {
+    [_repeatedName release];
+    _repeatedName = nil;
+    _repeatedImage = image;
+    _repeatedRefused = NO;
+}
 
-    O2PDFObject *pdfObject = [image encodeReferenceWithContext: self];
-    O2PDFObject *name = [self nameForResource: pdfObject inCategory: "XObject"];
+- (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
+    // A repeated image is encoded once, also when the encoder refuses it: encoding it for every tile grew the file
+    // with each one.
+    if (image == _repeatedImage && _repeatedRefused)
+        return;
+    O2PDFObject *name = image == _repeatedImage ? _repeatedName : nil;
+    if (name == nil) {
+        O2PDFObject *pdfObject = [image encodeReferenceWithContext: self];
+        if (pdfObject == nil) {
+            _repeatedRefused = image == _repeatedImage;
+            return;
+        }
+        name = [self nameForResource: pdfObject inCategory: "XObject"];
+        if (image == _repeatedImage)
+            _repeatedName = [name retain];
+    }
+
+    [self emitSaveGState];
     [self emitCurrentGState];
 
     [self emitSaveGState];
@@ -711,6 +743,14 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 }
 
 - (void) drawLayer: (O2LayerRef) layer inRect: (O2Rect) rect {
+}
+
+// -size stays zero: the media box need not start at the origin, and its size may be negative.
+- (O2Rect) deviceBounds {
+    O2Rect box = _pageBounds;
+
+    return O2RectMake(MIN(box.origin.x, box.origin.x + box.size.width),
+                      MIN(box.origin.y, box.origin.y + box.size.height), fabs(box.size.width), fabs(box.size.height));
 }
 
 - (void) beginPDFPage: (NSDictionary *) pageInfo {
@@ -735,6 +775,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     if (!O2PDFReadBoxes(pageInfo, boxes, present))
         [NSException raise:NSInvalidArgumentException
                     format:@"PDF page boxes must contain finite CGRect data"];
+    _pageBounds = boxes[0];
     if (!present[1])
         boxes[1] = boxes[0];
     for (NSUInteger i = 2; i < 5; i++)
@@ -809,6 +850,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 - (void) endPage {
     O2PDFInteger pageCount = 0;
 
+    while ([_openTags count] > 0)
+        [self endTag];
     [_contentStreamStack removeLastObject];
 
     [_kids addObject: _page];
@@ -819,6 +862,7 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 
     [_page release];
     _page = nil;
+    _pageBounds = O2RectZero;
 
     // Encode any indirect object now, so they can be released - don't encode
     // the catalog, kids or pages now else subsequent pages are not saved,
@@ -910,8 +954,8 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
 // the named destinations, as the name tree of the catalog's Names dictionary,
 // whose keys must be in byte order
 static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
-    NSData *x = [(NSString *)a dataUsingEncoding: NSUTF8StringEncoding];
-    NSData *y = [(NSString *)b dataUsingEncoding: NSUTF8StringEncoding];
+    O2PDFString *x = [O2PDFString pdfObjectWithString: a];
+    O2PDFString *y = [O2PDFString pdfObjectWithString: b];
     int order = memcmp([x bytes], [y bytes], MIN([x length], [y length]));
     if (order == 0)
         return [x length] < [y length] ? NSOrderedAscending : ([x length] > [y length] ? NSOrderedDescending : NSOrderedSame);
@@ -923,7 +967,8 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
         return;
     NSArray *names = [[_destinations allKeys] sortedArrayUsingFunction: O2PDFDestinationNameOrder context: NULL];
     O2PDFArray *pairs = [O2PDFArray pdfArray];
-    for (NSString *name in names) {
+    for (NSUInteger i = 0; i < [names count]; i++) {
+        NSString *name = [names objectAtIndex: i];
         [pairs addObject: [O2PDFString pdfObjectWithString: name]];
         [pairs addObject: [_destinations objectForKey: name]];
     }
@@ -932,6 +977,65 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
     O2PDFDictionary *catalogNames = [O2PDFDictionary pdfDictionary];
     [catalogNames setObjectForKey: "Dests" value: tree];
     [_catalog setObjectForKey: "Names" value: catalogNames];
+}
+
+- (void) beginStructure {
+    O2PDFDictionary *root = [O2PDFDictionary pdfDictionary];
+    O2PDFDictionary *markInfo = [O2PDFDictionary pdfDictionary];
+
+    _structure = [[O2PDFDictionary pdfDictionary] retain];
+    _openTags = [NSMutableArray new];
+    [_structure setNameForKey: "Type" value: "StructElem"];
+    [_structure setNameForKey: "S" value: "Document"];
+    [_structure setObjectForKey: "P" value: [self referenceForObject: root]];
+    [root setNameForKey: "Type" value: "StructTreeRoot"];
+    [root setObjectForKey: "K" value: [self referenceForObject: _structure]];
+    [markInfo setBooleanForKey: "Marked" value: YES];
+    [_catalog setObjectForKey: "StructTreeRoot" value: [self referenceForObject: root]];
+    [_catalog setObjectForKey: "MarkInfo" value: markInfo];
+}
+
+// The file has what macOS 26 writes: every mark is a /P with a number that is unique in the document, an element
+// has its children or, without any, its mark as /K and its page as /Pg, and there is no /ParentTree.
+- (void) beginTag: (const char *) type textEntries: (NSDictionary *) entries {
+    if (_page == nil)
+        return;
+    if (_structure == nil)
+        [self beginStructure];
+
+    O2PDFDictionary *parent = [_openTags count] > 0 ? [_openTags lastObject] : _structure;
+    O2PDFDictionary *element = [O2PDFDictionary pdfDictionary];
+    O2PDFArray *children;
+
+    [element setNameForKey: "Type" value: "StructElem"];
+    [element setNameForKey: "S" value: type];
+    [element setObjectForKey: "P" value: [self referenceForObject: parent]];
+    [element setIntegerForKey: "K" value: ++_markCount];
+    NSEnumerator *keys = [entries keyEnumerator];
+    NSString *key;
+    while ((key = [keys nextObject]) != nil)
+        [element setObjectForKey: [key UTF8String]
+                           value: [O2PDFString pdfObjectWithString: [entries objectForKey: key]]];
+    if (![parent getArrayForKey: "K" value: &children]) {
+        children = [O2PDFArray pdfArray];
+        [parent setObjectForKey: "K" value: children];
+    }
+    [children addObject: [self referenceForObject: element]];
+    [_openTags addObject: element];
+    [self contentWithFormat: @"/P <</MCID %d>> BDC ", _markCount];
+}
+
+- (void) endTag {
+    if ([_openTags count] == 0)
+        return;
+
+    O2PDFDictionary *element = [_openTags lastObject];
+    O2PDFInteger mark;
+
+    if ([element getIntegerForKey: "K" value: &mark])
+        [element setObjectForKey: "Pg" value: [self referenceForObject: _page]];
+    [_openTags removeLastObject];
+    [self contentWithString: @"EMC "];
 }
 
 - (void) setOutline: (NSDictionary *) outline {
@@ -948,7 +1052,8 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
 {
     NSMutableArray *items = [NSMutableArray array];
 
-    for (id child in children) {
+    for (NSUInteger index = 0; index < [children count]; index++) {
+        id child = [children objectAtIndex: index];
         if (![child isKindOfClass: [NSDictionary class]])
             continue;
         O2PDFDictionary *item = [O2PDFDictionary pdfDictionary];
@@ -964,7 +1069,8 @@ static NSInteger O2PDFDestinationNameOrder(id a, id b, void *context) {
 
     NSUInteger i = 0;
 
-    for (id child in children) {
+    for (NSUInteger index = 0; index < [children count]; index++) {
+        id child = [children objectAtIndex: index];
         if (![child isKindOfClass: [NSDictionary class]])
             continue;
         O2PDFDictionary *item = [items objectAtIndex: i];

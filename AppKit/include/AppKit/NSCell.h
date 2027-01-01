@@ -57,6 +57,26 @@ typedef NS_ENUM(NSUInteger, NSCellImagePosition) {
     NSImageOverlaps = 6,
 };
 
+typedef NS_ENUM(NSUInteger, NSCellAttribute) {
+    NSCellDisabled = 0,
+    NSCellState = 1,
+    NSPushInCell = 2,
+    NSCellEditable = 3,
+    NSChangeGrayCell = 4,
+    NSCellHighlighted = 5,
+    NSCellLightsByContents = 6,
+    NSCellLightsByGray = 7,
+    NSChangeBackgroundCell = 8,
+    NSCellLightsByBackground = 9,
+    NSCellIsBordered = 10,
+    NSCellHasOverlappingImage = 11,
+    NSCellHasImageHorizontal = 12,
+    NSCellHasImageOnLeftOrBottom = 13,
+    NSCellChangesContents = 14,
+    NSCellIsInsetButton = 15,
+    NSCellAllowsMixedState = 16,
+};
+
 typedef NS_ENUM(NSUInteger, NSImageScaling) {
     NSImageScaleProportionallyDown = 0,
     NSImageScaleAxesIndependently = 1,
@@ -89,8 +109,8 @@ typedef NS_ENUM(NSUInteger, NSControlSize) {
     NSControlSizeRegular = 0,
     NSControlSizeSmall = 1,
     NSControlSizeMini = 2,
-    NSControlSizeLarge = 3,
-    NSControlSizeExtraLarge = 4
+    NSControlSizeLarge API_AVAILABLE(macos(11.0)) = 3,
+    NSControlSizeExtraLarge API_AVAILABLE(macos(26.0)) = 4
 } NS_SWIFT_NAME(NSControl.ControlSize);
 
 // Macros rather than constants so they still work as case labels.
@@ -313,6 +333,10 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 - (void) endEditing: (NSText *) editor;
 
 - (void) resetCursorRect: (NSRect) rect inView: (NSView *) view;
+
+// The cell's flags by attribute: an attribute that the cell does not have reads as 0, and setting it does nothing.
+- (NSInteger) cellAttribute: (NSCellAttribute) attribute;
+- (void) setCellAttribute: (NSCellAttribute) attribute to: (NSInteger) value;
 
 @property(nonatomic) BOOL sendsActionOnEndEditing;
 

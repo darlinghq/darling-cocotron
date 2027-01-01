@@ -12,6 +12,17 @@ and the licence.
 - Licence: the permission notice at the top of the file (a permissive notice allowing use, copying,
   modification, distribution and sale without fee, provided the notice is kept).
 
+## kde-output-device-v2.xml and kde-output-management-v2.xml
+
+- Location: `CoreGraphics/WaylandSupport/protocols/kde-output-device-v2.xml`,
+  `CoreGraphics/WaylandSupport/protocols/kde-output-management-v2.xml`
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols (`src/protocols/`)
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2008-2011 Kristian Høgsberg, 2010-2011 Intel Corporation, 2012-2013 Collabora, Ltd., 2015 Sebastian
+  Kügler, 2021 Méven Car, 2023 Xaver Hugl (the second file)
+- Licence: MIT-CMU. The files are kept unmodified; `wayland-scanner` generates the interface tables from them at build
+  time.
+
 ## plasma-shell.xml
 
 - Location: `CoreGraphics/WaylandSupport/protocols/plasma-shell.xml`
@@ -20,6 +31,14 @@ and the licence.
 - Copyright: 2013-2014 Pier Luigi Fiorini
 - Licence: LGPL-2.1-or-later. The file is kept unmodified; `wayland-scanner` generates the interface tables
   from it at build time (as for the other protocol files, the generated code carries the file's notice).
+
+## server-decoration-palette.xml
+
+- Location: `CoreGraphics/WaylandSupport/protocols/server-decoration-palette.xml`
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols (`src/protocols/server-decoration-palette.xml`)
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2017 David Edmundson
+- Licence: LGPL-2.1-or-later. The file is kept unmodified, as the one above.
 
 ## wlr-layer-shell-unstable-v1.xml
 
@@ -233,8 +252,9 @@ and the licence.
 ## Tabler Icons
 
 - Location: `AppKit/SystemSymbols/tabler-*.svg`, licence text in `AppKit/SystemSymbols/LICENSE.Tabler`
-- Source: https://github.com/tabler/tabler-icons (`icons/outline/*.svg`)
-- Commit: a1422751964ae9c7d9acb5c8d9a7a9c1ff0f8192
+- Source: https://github.com/tabler/tabler-icons (`icons/outline/*.svg`, and `icons/filled/*.svg` as `tabler-*-filled.svg`)
+- Commit: a1422751964ae9c7d9acb5c8d9a7a9c1ff0f8192; icons added later are from release v3.65.0
+  (5e857c2525514e289636932beeb0efb4f3024259)
 - Copyright: 2020-2026 Paweł Kuna
 - Licence: MIT (also in `AppKit/SystemSymbols/LICENSE.Tabler`). Permission is hereby granted, free of charge, to any
   person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software
@@ -246,5 +266,6 @@ and the licence.
   AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
   LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE
   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+- Files: `tabler-access-point.svg`, `tabler-accessible.svg`, `tabler-activity.svg`, `tabler-adjustments-horizontal.svg`, `tabler-alert-circle-filled.svg`, `tabler-alert-circle.svg`, `tabler-archive-filled.svg`, `tabler-arrow-big-down-filled.svg`, `tabler-arrow-big-down.svg`, `tabler-arrow-big-up-filled.svg`, `tabler-arrow-big-up.svg`, `tabler-arrow-down-left.svg`, `tabler-arrow-down-right.svg`, `tabler-arrow-down.svg`, `tabler-arrow-forward-up.svg`, `tabler-arrow-left.svg`, `tabler-arrow-right.svg`, `tabler-arrow-up-left.svg`, `tabler-arrow-up-right.svg`, `tabler-arrow-up.svg`, `tabler-arrows-down-up.svg`, `tabler-arrows-horizontal.svg`, `tabler-arrows-vertical.svg`, `tabler-at.svg`, `tabler-atom.svg`, `tabler-ball-american-football.svg`, `tabler-ban.svg`, `tabler-barbell.svg`, `tabler-battery.svg`, `tabler-bell-filled.svg`, `tabler-bike.svg`, `tabler-bolt-filled.svg`, `tabler-bolt-off.svg`, `tabler-bolt.svg`, `tabler-brain.svg`, `tabler-briefcase-filled.svg`, `tabler-briefcase.svg`, `tabler-bug-filled.svg`, `tabler-bug.svg`, `tabler-building-store.svg`, `tabler-building.svg`, `tabler-bus-filled.svg`, `tabler-bus.svg`, `tabler-cards.svg`, `tabler-chart-line.svg`, `tabler-chevron-compact-down.svg`, `tabler-chevron-compact-left.svg`, `tabler-chevron-compact-up.svg`, `tabler-circle-dashed.svg`, `tabler-circle-letter-a-filled.svg`, `tabler-circle-letter-a.svg`, `tabler-clipboard-list-filled.svg`, `tabler-clipboard-list.svg`, `tabler-cloud-download.svg`, `tabler-cloud-filled.svg`, `tabler-cloud-upload.svg`, `tabler-code.svg`, `tabler-cpu.svg`, `tabler-crop-16-9.svg`, `tabler-crop.svg`, `tabler-cross-filled.svg`, `tabler-cross.svg`, `tabler-crown-filled.svg`, `tabler-crown.svg`, `tabler-currency-dollar.svg`, `tabler-cursor-text.svg`, `tabler-device-mobile-vibration.svg`, `tabler-devices.svg`, `tabler-direction-sign-filled.svg`, `tabler-direction-sign.svg`, `tabler-droplet-filled.svg`, `tabler-droplet.svg`, `tabler-ear.svg`, `tabler-exclamation-mark.svg`, `tabler-file-filled.svg`, `tabler-file-text-filled.svg`, `tabler-filter.svg`, `tabler-flame-filled.svg`, `tabler-flame.svg`, `tabler-gift-filled.svg`, `tabler-gift.svg`, `tabler-grid-dots.svg`, `tabler-hand-finger.svg`, `tabler-hand-move.svg`, `tabler-hand-off.svg`, `tabler-hand-stop.svg`, `tabler-heart-off.svg`, `tabler-heart.svg`, `tabler-help-circle-filled.svg`, `tabler-history.svg`, `tabler-hourglass-low.svg`, `tabler-hourglass.svg`, `tabler-id-filled.svg`, `tabler-id.svg`, `tabler-infinity.svg`, `tabler-karate.svg`, `tabler-key-filled.svg`, `tabler-key-off.svg`, `tabler-key.svg`, `tabler-language.svg`, `tabler-lasso.svg`, `tabler-leaf.svg`, `tabler-library-photo-filled.svg`, `tabler-library-photo.svg`, `tabler-list-search.svg`, `tabler-location-filled.svg`, `tabler-location.svg`, `tabler-logout.svg`, `tabler-mail-opened-filled.svg`, `tabler-map-filled.svg`, `tabler-map.svg`, `tabler-masks-theater.svg`, `tabler-math-function.svg`, `tabler-maximize.svg`, `tabler-message-circle-filled.svg`, `tabler-message-circle.svg`, `tabler-message-filled.svg`, `tabler-message.svg`, `tabler-messages.svg`, `tabler-mood-smile-filled.svg`, `tabler-moon-filled.svg`, `tabler-movie-filled.svg`, `tabler-movie.svg`, `tabler-mug-filled.svg`, `tabler-mug.svg`, `tabler-navigation-filled.svg`, `tabler-navigation.svg`, `tabler-palette-filled.svg`, `tabler-palette.svg`, `tabler-percentage.svg`, `tabler-picture-in-picture.svg`, `tabler-pills-filled.svg`, `tabler-pills.svg`, `tabler-ping-pong.svg`, `tabler-pinned-off.svg`, `tabler-plane-arrival-filled.svg`, `tabler-plane-departure-filled.svg`, `tabler-player-track-next.svg`, `tabler-player-track-prev.svg`, `tabler-plus-minus.svg`, `tabler-qrcode.svg`, `tabler-question-mark.svg`, `tabler-quote-filled.svg`, `tabler-rectangle-filled.svg`, `tabler-rectangle.svg`, `tabler-refresh.svg`, `tabler-report-analytics.svg`, `tabler-rosette-discount-check-filled.svg`, `tabler-rosette-filled.svg`, `tabler-rosette.svg`, `tabler-ruler-2.svg`, `tabler-school-filled.svg`, `tabler-school.svg`, `tabler-selector.svg`, `tabler-send-filled.svg`, `tabler-send.svg`, `tabler-shield-check-filled.svg`, `tabler-shield-check.svg`, `tabler-shield-checkered.svg`, `tabler-shield-exclamation.svg`, `tabler-shield-filled.svg`, `tabler-shield-half.svg`, `tabler-shield-off.svg`, `tabler-shield.svg`, `tabler-shopping-bag.svg`, `tabler-shopping-cart-filled.svg`, `tabler-shopping-cart.svg`, `tabler-signature.svg`, `tabler-ski-jumping.svg`, `tabler-snowboarding.svg`, `tabler-sparkle-filled.svg`, `tabler-sparkle.svg`, `tabler-speakerphone.svg`, `tabler-square-filled.svg`, `tabler-square-rounded-filled.svg`, `tabler-square-rounded.svg`, `tabler-square-x-filled.svg`, `tabler-square-x.svg`, `tabler-square.svg`, `tabler-squares.svg`, `tabler-stack-2.svg`, `tabler-stack-filled.svg`, `tabler-stack-pop.svg`, `tabler-stack-push.svg`, `tabler-stack.svg`, `tabler-stopwatch.svg`, `tabler-swimming.svg`, `tabler-tag-filled.svg`, `tabler-temperature.svg`, `tabler-text-scan-2.svg`, `tabler-thumb-down-filled.svg`, `tabler-thumb-down.svg`, `tabler-thumb-up-filled.svg`, `tabler-thumb-up.svg`, `tabler-ticket-filled.svg`, `tabler-ticket.svg`, `tabler-train-filled.svg`, `tabler-train.svg`, `tabler-trash-off.svg`, `tabler-trending-down.svg`, `tabler-trending-up.svg`, `tabler-trophy-filled.svg`, `tabler-trophy.svg`, `tabler-typography.svg`, `tabler-umbrella-filled.svg`, `tabler-umbrella.svg`, `tabler-user-square-filled.svg`, `tabler-user-square.svg`, `tabler-users-group.svg`, `tabler-versions.svg`, `tabler-video-off.svg`, `tabler-volume-4-filled.svg`, `tabler-wand.svg`, `tabler-world.svg`
 - Use: unmodified SVG icons rendered for documented SF Symbols that have no Adwaita symbolic icon in
   `AppKit/SystemSymbols/`.

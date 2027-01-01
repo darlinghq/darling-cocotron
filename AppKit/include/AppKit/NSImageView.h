@@ -22,12 +22,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSControl.h>
 #import <AppKit/NSImageCell.h>
 
-@class NSColor;
+@class NSColor, NSFont, NSImageSymbolConfiguration;
 
 // Legacy ObjC ABI (i386): instance size must stay 0x68, Apple's; these ivars
 // sit at Apple's offsets. New state needs an extra ivars struct
 // (AppKitIvarLayout.h), never a new ivar.
 NS_ASSUME_NONNULL_BEGIN
+
+typedef NS_ENUM(NSInteger, NSImageDynamicRange) {
+    NSImageDynamicRangeUnspecified = -1,
+    NSImageDynamicRangeStandard = 0,
+    NSImageDynamicRangeConstrainedHigh = 1,
+    NSImageDynamicRangeHigh = 2,
+} API_AVAILABLE(macos(14.0));
 
 @interface NSImageView : NSControl {
     NS_LEGACY_IVAR_PAD(_NSImageViewReserved1, 4)
@@ -45,6 +52,15 @@ NS_ASSUME_NONNULL_BEGIN
 @property(nonatomic) NSImageScaling imageScaling;
 @property(nonatomic, getter=isEditable) BOOL editable;
 @property(nullable, copy) NSColor *contentTintColor API_AVAILABLE(macos(10.14));
+@property(nullable, copy) NSImageSymbolConfiguration *symbolConfiguration API_AVAILABLE(macos(11.0));
+// Kept, not applied when drawing.
+@property NSInteger symbolScale;
+@property(nullable, copy) NSFont *symbolFont;
+
+// The preference is kept; images are drawn in the standard range.
+@property NSImageDynamicRange preferredImageDynamicRange API_AVAILABLE(macos(14.0));
+@property(readonly) NSImageDynamicRange imageDynamicRange API_AVAILABLE(macos(14.0));
+@property(class) NSImageDynamicRange defaultPreferredImageDynamicRange API_AVAILABLE(macos(14.0));
 
 @end
 

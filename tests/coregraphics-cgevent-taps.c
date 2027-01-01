@@ -11,6 +11,7 @@
 #include <ApplicationServices/ApplicationServices.h>
 #include <pthread.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 #include <time.h>
@@ -765,8 +766,59 @@ static void test_tap_timeout(void)
     clearRead();
 }
 
+static volatile int g_busy;
+
+static void* postingThread(void* unused)
+{
+    while (g_busy)
+    {
+        CGEventRef e = keyDown(12);
+        CGEventPost(kCGHIDEventTap, e);
+        CFRelease(e);
+        usleep(1000);
+    }
+    return NULL;
+}
+
+static void* askingThread(void* tap)
+{
+    while (g_busy)
+        CGEventTapIsEnabled((CFMachPortRef) tap);
+    return NULL;
+}
+
+// A tap that answers at once is not taken for a slow one, however busy the taps are.
+static void test_quick_tap_stays_enabled(void)
+{
+    TapInfo info = { 'Q', PASS };
+    CFMachPortRef tap = makeTap(kCGHIDEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault, &info, keys());
+    pthread_t threads[5];
+
+    g_busy = 1;
+    for (int i = 0; i < 5; i++)
+        pthread_create(&threads[i], NULL, i < 2 ? postingThread : askingThread, tap);
+    double end = nowSeconds() + 5;
+    while (CGEventTapIsEnabled(tap) && nowSeconds() < end)
+    {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+        clearRead();
+    }
+    CHECK(CGEventTapIsEnabled(tap), "a quick tap stays enabled (%d calls)", info.calls);
+    g_busy = 0;
+    for (int i = 0; i < 5; i++)
+        pthread_join(threads[i], NULL);
+    removeTap(tap);
+    CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.05, false);
+    clearRead();
+}
+
 int main(void)
 {
+    // The window system would take the events after the taps (X11 with XTEST) and give them to the window they are for,
+    // and this process has none. Without one they end in the stream here, which shows what the taps let through.
+    // tests/cg-event-post-window-system.m covers the way through the window system.
+    unsetenv("DISPLAY");
+    unsetenv("WAYLAND_DISPLAY");
     test_post_reaches_stream();
     test_tap_order();
     test_listen_only_active_drop_modify();
@@ -778,6 +830,7 @@ int main(void)
     test_obsolete_posting_functions();
     test_damaged_event_data();
     test_tap_timeout();
+    test_quick_tap_stays_enabled();
     stopReader();
 
     if (g_failed)

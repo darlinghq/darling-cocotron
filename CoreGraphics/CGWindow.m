@@ -212,6 +212,9 @@ static NSInteger nextWindowNumber = 1;
 - (void) setTitlebarKind: (int) kind {
 }
 
+- (void) setDarkFrame: (BOOL) dark {
+}
+
 - (BOOL) moveByWindowSystem {
     return NO;
 }

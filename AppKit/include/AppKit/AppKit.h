@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSATSTypesetter.h>
 #import <AppKit/NSAccessibility.h>
+#import <AppKit/NSAdaptiveImageGlyph.h>
 #import <AppKit/NSAccessibilityCustomAction.h>
 #import <AppKit/NSAccessibilityCustomRotor.h>
 #import <AppKit/NSAccessibilityElement.h>
@@ -95,6 +96,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFormCell.h>
 #import <AppKit/NSGestureRecognizer.h>
 #import <AppKit/NSPanGestureRecognizer.h>
+#import <AppKit/NSPressGestureRecognizer.h>
 #import <AppKit/NSGlyphGenerator.h>
 #import <AppKit/NSGlyphInfo.h>
 #import <AppKit/NSGradient.h>
@@ -119,6 +121,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/UIFont.h>
 #import <AppKit/NSLayoutConstraint.h>
+#import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSLayoutManager.h>
 #import <AppKit/NSLevelIndicator.h>
 #import <AppKit/NSLevelIndicatorCell.h>
@@ -147,6 +150,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPICTImageRep.h>
 #import <AppKit/NSPageController.h>
 #import <AppKit/NSPageLayout.h>
+#import <AppKit/NSPDFInfo.h>
+#import <AppKit/NSPDFPanel.h>
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSPasteboard.h>
@@ -159,6 +164,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSPopover.h>
 #import <AppKit/NSPopoverTouchBarItem.h>
+#import <AppKit/NSPressureConfiguration.h>
 #import <AppKit/NSPrintInfo.h>
 #import <AppKit/NSPrintOperation.h>
 #import <AppKit/NSPrintPanel.h>
@@ -212,6 +218,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSwitch.h>
 #import <AppKit/NSTabView.h>
 #import <AppKit/NSTabViewItem.h>
+#import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTableCellView.h>
 #import <AppKit/NSTableColumn.h>
 #import <AppKit/NSTableHeaderCell.h>
@@ -227,17 +234,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/NSTextFinder.h>
+#import <AppKit/NSTextFormattingViewController.h>
+#import <AppKit/NSTextInsertionIndicator.h>
 #import <AppKit/NSTextList.h>
 #import <AppKit/NSTextAlternatives.h>
 #import <AppKit/NSTextStorage.h>
 #import <AppKit/NSTextRange.h>
 #import <AppKit/NSTextContentManager.h>
 #import <AppKit/NSTextLayoutManager.h>
+#import <AppKit/NSTextPreview.h>
 #import <AppKit/NSTextSelection.h>
 #import <AppKit/NSTextTab.h>
 #import <AppKit/NSTextTable.h>
 #import <AppKit/NSTextTableBlock.h>
 #import <AppKit/NSTextView.h>
+#import <AppKit/NSTextCheckingController.h>
 #import <AppKit/NSTitlebarAccessoryViewController.h>
 #import <AppKit/NSTokenField.h>
 #import <AppKit/NSTokenFieldCell.h>
@@ -267,5 +278,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindowRestoration.h>
 #import <AppKit/NSWindowTabGroup.h>
 #import <AppKit/NSWorkspace.h>
+#import <AppKit/NSWritingToolsCoordinator.h>
+#import <AppKit/NSWritingToolsCoordinatorContext.h>
 
 #import <ApplicationServices/ApplicationServices.h>

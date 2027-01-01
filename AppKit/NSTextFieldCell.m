@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextFieldCell.h>
+#import <AppKit/NSTextView+Placeholder.h>
 #import <Foundation/NSKeyedArchiver.h>
 
 // NSActionCell's private flush of the field editor into the cell.
@@ -154,6 +155,12 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
     return [self initTextCell: @""];
 }
 
+// Stored only: the field editor has no marked-text notification to gate.
+// Not archived (Apple's keyed archive has no key for it).
+- (void) setWantsNotificationForMarkedText: (BOOL) flag {
+    NS_EXTRA(NSTextFieldCell, self)->_wantsNotificationForMarkedText = flag;
+}
+
 - (void) dealloc {
     [_backgroundColor release];
     [_textColor release];
@@ -244,13 +251,24 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
 }
 
 // titleRectForBounds is not used for generating the value rect in a text field
+//
+// QUIRK: the interior of a square bezel starts 2 points in from the frame and is 4 points narrower and
+// 5 lower than it (4 lower with the 9 point font of the mini size), so that a field of its natural height
+// (21, 19 and 15 points at the regular, small and mini sizes) holds a whole line; inside a line border it
+// is 1 point in on each side. Not documented. Evidence: black-box observation of -drawingRectForBounds:
+// on macOS 10.14.4 (tier 2) for fonts of 8 to 24 points in frames 10 to 34 points high. Only a 13 point
+// font in a frame 21 points high gives one point more there. macOS 26 has other values.
+// Test: appkit-textfield-cell-interior.m
 - (NSRect) _valueRectForBounds: (NSRect) rect {
     if ([self isBezeled]) {
 
         switch ([self bezelStyle]) {
         default:
         case NSTextFieldSquareBezel:
-            rect = NSInsetRect(rect, 3, 3);
+            rect.origin.x += 2;
+            rect.origin.y += 2;
+            rect.size.width -= 4;
+            rect.size.height -= [[self font] pointSize] == 9 ? 4 : 5;
             break;
 
         case NSTextFieldRoundedBezel:;
@@ -259,7 +277,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
             break;
         }
     } else if ([self isBordered])
-        rect = NSInsetRect(rect, 2, 2);
+        rect = NSInsetRect(rect, 1, 1);
     else
         rect = NSInsetRect(rect, 2, 0);
 
@@ -284,6 +302,17 @@ static BOOL isSystemTextColor(NSColor *color) {
            [color isEqual: [NSColor alternateSelectedControlTextColor]];
 }
 
+// A cell that draws a fully transparent background (such as [NSColor clearColor]) leaves
+// the emphasized selection behind it visible, just as when drawsBackground is NO.
+static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
+    if (![cell drawsBackground])
+        return NO;
+    NSColor *bg = [cell backgroundColor];
+    if (bg == nil)
+        return YES;
+    return [bg alphaComponent] > 0.0;
+}
+
 - (NSAttributedString *) attributedStringValue {
     // Reading the value validates the editing, as NSActionCell's readers do: this override replaces NSActionCell's.
     [self _validateEditing];
@@ -291,7 +320,7 @@ static BOOL isSystemTextColor(NSColor *color) {
     // On an emphasized (dark) background, as in a selected row of a table, a borderless, transparent cell
     // draws its system text colour as the selected text colour.
     BOOL onDarkBackground = [self isEnabled] && [self backgroundStyle] == NSBackgroundStyleEmphasized &&
-                            ![self isBezeled] && ![self drawsBackground];
+                            ![self isBezeled] && !drawsOpaqueBackground(self);
     NSColor *textColor = _textColor;
 
     if (onDarkBackground && isSystemTextColor(textColor))
@@ -356,6 +385,7 @@ static BOOL isSystemTextColor(NSColor *color) {
 
         [paraStyle setLineBreakMode: NS_EXTRA(NSCell, self)->_lineBreakMode];
         [paraStyle setAlignment: NS_EXTRA(NSCell, self)->_textAlignment];
+        [paraStyle setBaseWritingDirection: NS_EXTRA(NSCell, self)->_writingDirection];
         [attributes setObject: paraStyle forKey: NSParagraphStyleAttributeName];
 
         return [[[NSAttributedString alloc] initWithString: [self stringValue]
@@ -413,15 +443,37 @@ static BOOL isSystemTextColor(NSColor *color) {
     NS_EXTRA(NSTextFieldCell, self)->_maximumNumberOfLines = value;
 }
 
+// The size of the value's text. Without characters it still has the height of a line of the cell's font.
+- (NSSize) _textSize: (NSAttributedString *) value inSize: (NSSize) room {
+    if ([value length] > 0)
+        return [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: value inSize: room];
+    NSFont *font = [self font];
+    return [@"" sizeWithAttributes: font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName]
+                                               : nil];
+}
+
 // A cell that wraps its text needs more height as the width shrinks: the width is that of the
 // widest line the text breaks into (never more than offered) and the height that of all the
 // lines, capped at the height offered and at the lines the field may show.
+// -cellSize delegates to -cellSizeForBounds:{{0, 0}, {40000, 40000}} (matching macOS 26.1),
+// so subclasses overriding only -cellSizeForBounds: drive both -cellSize and -cellSizeForBounds:.
 - (NSSize) cellSizeForBounds: (NSRect) rect {
-    if (![self wraps])
-        return [super cellSizeForBounds: rect];
+    CGFloat maxW = rect.size.width > 0 ? rect.size.width : 0;
+    CGFloat maxH = rect.size.height > 0 ? rect.size.height : 0;
+    if (maxW == 0 && maxH == 0)
+        return NSZeroSize;
 
     NSSize inset = [self _textInsetSize];
-    NSSize room = NSMakeSize(MAX(rect.size.width - inset.width, 1), NSStringDrawerLargeDimension);
+    if (![self wraps]) {
+        NSSize size = [self _textSize: [self attributedStringValue] inSize: NSZeroSize];
+        NSSize adjusted = [self _adjustedCellSize: NSMakeSize(size.width + inset.width, size.height + inset.height)];
+        return NSMakeSize(MIN(maxW, adjusted.width), MIN(maxH, adjusted.height));
+    }
+
+    if (maxW == 0)
+        return NSZeroSize;
+
+    NSSize room = NSMakeSize(MAX(maxW - inset.width, 1), NSStringDrawerLargeDimension);
     NSInteger maximumLines = NS_EXTRA(NSTextFieldCell, self)->_maximumNumberOfLines;
     NSSize text = NSZeroSize;
     BOOL capped = NO;
@@ -440,19 +492,15 @@ static BOOL isSystemTextColor(NSColor *color) {
         }
     }
     if (!capped)
-        text = [[NSStringDrawer sharedStringDrawer] sizeOfAttributedString: [self attributedStringValue]
-                                                                    inSize: room];
+        text = [self _textSize: [self attributedStringValue] inSize: room];
 
     NSSize size = [self _adjustedCellSize: NSMakeSize(text.width + inset.width, ceil(text.height) + inset.height)];
 
-    return NSMakeSize(MIN(rect.size.width, size.width), MIN(rect.size.height, size.height));
+    return NSMakeSize(MIN(maxW, size.width), MIN(maxH, size.height));
 }
 
 - (NSSize) cellSize {
-    NSSize size = [[self attributedStringValue] size];
-    NSSize inset = [self _textInsetSize];
-
-    return [self _adjustedCellSize: NSMakeSize(size.width + inset.width, size.height + inset.height)];
+    return [self cellSizeForBounds: NSMakeRect(0, 0, 40000, 40000)];
 }
 
 - (void) editWithFrame: (NSRect) frame
@@ -461,7 +509,7 @@ static BOOL isSystemTextColor(NSColor *color) {
               delegate: (id) delegate
                  event: (NSEvent *) event
 {
-    frame = [self titleRectForBounds: frame];
+    frame = [self drawingRectForBounds: frame];
     [super editWithFrame: frame
                   inView: view
                   editor: editor
@@ -476,7 +524,7 @@ static BOOL isSystemTextColor(NSColor *color) {
                    start: (NSInteger) location
                   length: (NSInteger) length
 {
-    frame = [self titleRectForBounds: frame];
+    frame = [self drawingRectForBounds: frame];
     [super selectWithFrame: frame
                     inView: view
                     editor: editor
@@ -485,23 +533,55 @@ static BOOL isSystemTextColor(NSColor *color) {
                     length: length];
 }
 
+// The placeholder as it is drawn, or nil without one: an attributed placeholder as it is, a plain
+// one in the placeholder text color.
+- (NSAttributedString *) _placeholderToDrawWithValue: (NSAttributedString *) value {
+    id placeholder = NS_EXTRA(NSTextFieldCell, self)->_placeholder;
+    if ([placeholder length] == 0)
+        return nil;
+    if ([placeholder isKindOfClass: [NSAttributedString class]])
+        return placeholder;
+    if (![placeholder isKindOfClass: [NSString class]])
+        return nil;
+    NSMutableAttributedString *placeString = [[value mutableCopy] autorelease];
+    [[placeString mutableString] setString: placeholder];
+    [placeString addAttribute: NSForegroundColorAttributeName
+                        value: [NSColor placeholderTextColor]
+                        range: NSMakeRange(0, [placeString length])];
+    return placeString;
+}
+
+// While the field is edited, the field editor covers the cell; it shows the placeholder while
+// the text is empty, as the cell does.
+- (NSText *) setUpFieldEditorAttributes: (NSText *) editor {
+    editor = [super setUpFieldEditorAttributes: editor];
+    if ([editor isKindOfClass: [NSTextView class]]) {
+        NSMutableAttributedString *placeholder = [[[self _placeholderToDrawWithValue: [[[NSAttributedString alloc] init] autorelease]] mutableCopy] autorelease];
+        if (placeholder != nil && ![NS_EXTRA(NSTextFieldCell, self)->_placeholder isKindOfClass: [NSAttributedString class]]) {
+            // in the editor's font and alignment, where the text being typed appears
+            NSMutableParagraphStyle *style = [[[NSParagraphStyle defaultParagraphStyle] mutableCopy] autorelease];
+            [style setAlignment: [self alignment]];
+            [style setBaseWritingDirection: [self baseWritingDirection]];
+            [placeholder addAttribute: NSFontAttributeName value: [self font] range: NSMakeRange(0, [placeholder length])];
+            [placeholder addAttribute: NSParagraphStyleAttributeName value: style range: NSMakeRange(0, [placeholder length])];
+        }
+        [(NSTextView *) editor _setPlaceholderForEmptyText: placeholder];
+    }
+    return editor;
+}
+
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) control {
-    NSRect titleRect = [self titleRectForBounds: frame];
+    // Subclasses such as token field cells reserve interior space by overriding -drawingRectForBounds:
+    // without overriding -titleRectForBounds: (observed on macOS 26.1: -drawInteriorWithFrame:inView:,
+    // -editWithFrame:..., and -selectWithFrame:... call -drawingRectForBounds: and not -titleRectForBounds:).
+    NSRect titleRect = [self drawingRectForBounds: frame];
 
     NSAttributedString *drawValue = [self attributedStringValue];
 
-    if ([drawValue length] == 0 && [NS_EXTRA(NSTextFieldCell, self)->_placeholder length] > 0) {
-        if ([NS_EXTRA(NSTextFieldCell, self)->_placeholder isKindOfClass: [NSAttributedString class]])
-            drawValue = NS_EXTRA(NSTextFieldCell, self)->_placeholder;
-        else if ([NS_EXTRA(NSTextFieldCell, self)->_placeholder isKindOfClass: [NSString class]]) {
-            NSMutableAttributedString *placeString =
-                    [[drawValue mutableCopy] autorelease];
-            [[placeString mutableString] setString: NS_EXTRA(NSTextFieldCell, self)->_placeholder];
-            [placeString addAttribute: NSForegroundColorAttributeName
-                                value: [NSColor placeholderTextColor]
-                                range: NSMakeRange(0, [placeString length])];
-            drawValue = placeString;
-        }
+    if ([drawValue length] == 0) {
+        NSAttributedString *placeholder = [self _placeholderToDrawWithValue: drawValue];
+        if (placeholder != nil)
+            drawValue = placeholder;
     }
     NSInteger maximumLines = NS_EXTRA(NSTextFieldCell, self)->_maximumNumberOfLines;
     BOOL hidden = NO;
@@ -555,8 +635,14 @@ static BOOL isSystemTextColor(NSColor *color) {
     [[control graphicsStyle] drawTextFieldBorderInRect: frame bezeledNotLine: YES enabled: [self isEnabled]];
 }
 
+// Where the bezel is drawn in the frame
+- (NSRect) _bezelRectForFrame: (NSRect) frame inView: (NSView *) control {
+    return [self bezelStyle] == NSTextFieldRoundedBezel ? [self _aquaRoundedBezelRectForFrame: frame inView: control] : frame;
+}
+
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
-    NSRect backRect = [self drawingRectForBounds: frame];
+    // What the background fills inside a border that is not a bezel.
+    NSRect backRect = frame;
 
     _controlView = control;
 
@@ -565,7 +651,6 @@ static BOOL isSystemTextColor(NSColor *color) {
         default:
         case NSTextFieldSquareBezel:
             [self _drawSquareBezelInRect: frame inView: control];
-            backRect = NSInsetRect(backRect, -1, -1);
             break;
 
         case NSTextFieldRoundedBezel:
@@ -583,16 +668,21 @@ static BOOL isSystemTextColor(NSColor *color) {
             [[control graphicsStyle] drawTextFieldBorderInRect: frame
                                                 bezeledNotLine: NO
                                                        enabled: [self isEnabled]];
-            backRect = NSInsetRect(backRect, -1, -1);
+            backRect = NSInsetRect(frame, 1, 1);
+        } else {
+            backRect = [self _valueRectForBounds: frame];
         }
     }
 
     if ([self drawsBackground]) {
-        if (!([self isBezeled] &&
-              [self bezelStyle] == NSTextFieldRoundedBezel)) {
-            NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor]
-                                                       : _backgroundColor;
+        NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor] : _backgroundColor;
 
+        if ([self isBezeled])
+            [[control graphicsStyle] drawTextFieldBackground: color
+                                                     inFrame: frame
+                                                   bezelRect: [self _bezelRectForFrame: frame inView: control]
+                                                     rounded: [self bezelStyle] == NSTextFieldRoundedBezel];
+        else if (!NSIsEmptyRect(backRect)) {
             [color setFill];
             NSRectFillUsingOperation(backRect, NSCompositeSourceOver);
         }

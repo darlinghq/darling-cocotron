@@ -41,6 +41,12 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
 
 @implementation NSWindowController
 
+// As on macOS, a controller with no nib to load counts as loaded from the start.
+static BOOL windowLoaded(NSWindowController *self) {
+    return self->_window != nil ||
+           ([self windowNibName] == nil && NS_EXTRA(NSWindowController, self)->_nibPath == nil);
+}
+
 - initWithWindow: (NSWindow *) window {
     _window = [window retain];
     [_window setWindowController: self];
@@ -92,7 +98,29 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
 - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
     NS_EXTRA(NSWindowController, self)->_storyboard = [[NSStoryboard _instantiatingStoryboard] retain];
+    if ([coder allowsKeyedCoding]) {
+        // A storyboard window controller archives its window as a template, which decodes as the window itself.
+        NSWindow *window = [coder decodeObjectForKey: @"IBWindowTemplate"];
+        if (window != nil)
+            [self setWindow: window];
+        NS_EXTRA(NSWindowController, self)->_storyboardContentViewController =
+                [[coder decodeObjectForKey: @"IBWindowTemplateContentViewController"] retain];
+    }
     return self;
+}
+
+// The content view controller's outlets are connected once the scene nib has loaded, so it is installed after that,
+// inside the same load hooks a nib-loaded window gets.
+- (void) _installStoryboardContentViewController {
+    [self _performWindowLoadCalling: @selector(_setStoryboardContentViewControllerOnWindow)];
+}
+
+- (void) _setStoryboardContentViewControllerOnWindow {
+    NSViewController *controller = NS_EXTRA(NSWindowController, self)->_storyboardContentViewController;
+    NS_EXTRA(NSWindowController, self)->_storyboardContentViewController = nil;
+    if (controller != nil)
+        [_window setContentViewController: controller];
+    [controller release];
 }
 
 - (void) dealloc {
@@ -106,6 +134,7 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
     [NS_EXTRA(NSWindowController, self)->_nibPath release];
     [_windowFrameAutosaveName release];
     [NS_EXTRA(NSWindowController, self)->_storyboard release];
+    [NS_EXTRA(NSWindowController, self)->_storyboardContentViewController release];
     [_topLevelObjects makeObjectsPerformSelector: @selector(release)];
     [_topLevelObjects release];
     NS_EXTRA_FREE(NSWindowController, self);
@@ -116,19 +145,24 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
     return NS_EXTRA(NSWindowController, self)->_storyboard;
 }
 
+// Takes a selector, not a block: the ppc slice is built by GCC, which has no Blocks.
+- (void) _performWindowLoadCalling: (SEL) load {
+    NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = YES;
+    @try {
+        [self windowWillLoad];
+        [_document windowControllerWillLoadNib: self];
+        [self performSelector: load];
+        [self windowDidLoad];
+        [_document windowControllerDidLoadNib: self];
+    } @finally {
+        NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = NO;
+    }
+}
+
 - (NSWindow *) window {
-    if (_window == nil && !NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle && !NS_EXTRA(NSWindowController, self)->_loadingWindowNib &&
-            ([self windowNibName] != nil || NS_EXTRA(NSWindowController, self)->_nibPath != nil)) {
-        NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = YES;
-        @try {
-            [self windowWillLoad];
-            [_document windowControllerWillLoadNib: self];
-            [self loadWindow];
-            [self windowDidLoad];
-            [_document windowControllerDidLoadNib: self];
-        } @finally {
-            NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle = NO;
-        }
+    if (!windowLoaded(self) && !NS_EXTRA(NSWindowController, self)->_loadingWindowLifecycle &&
+            !NS_EXTRA(NSWindowController, self)->_loadingWindowNib) {
+        [self _performWindowLoadCalling: @selector(loadWindow)];
     }
 
     return _window;
@@ -185,7 +219,7 @@ static void removeFromResponderChain(NSWindowController *self, NSWindow *window)
 }
 
 - (BOOL) isWindowLoaded {
-    return (_window != nil) ? YES : NO;
+    return windowLoaded(self);
 }
 
 - (void) loadWindow {

@@ -111,6 +111,16 @@ static BOOL ColorSpaceDescription(CGColorSpaceRef space, uint32_t *primaries, ui
         *transferFunction = WP_COLOR_TF_SRGB;
         return YES;
     }
+    if (CFEqual(name, kCGColorSpaceITUR_709_PQ)) {
+        *primaries = WP_COLOR_PRIMARIES_SRGB;
+        *transferFunction = WP_COLOR_TF_ST2084_PQ;
+        return YES;
+    }
+    if (CFEqual(name, kCGColorSpaceITUR_709_HLG)) {
+        *primaries = WP_COLOR_PRIMARIES_SRGB;
+        *transferFunction = WP_COLOR_TF_HLG;
+        return YES;
+    }
     if (CFEqual(name, kCGColorSpaceGenericGrayGamma2_2)) {
         *primaries = WP_COLOR_PRIMARIES_SRGB;
         *transferFunction = WP_COLOR_TF_GAMMA22;
@@ -138,6 +148,16 @@ static BOOL ColorSpaceDescription(CGColorSpaceRef space, uint32_t *primaries, ui
         *transferFunction = WP_COLOR_TF_EXT_LINEAR;
         return YES;
     }
+    if (CFEqual(name, kCGColorSpaceDisplayP3_PQ)) {
+        *primaries = WP_COLOR_PRIMARIES_DISPLAY_P3;
+        *transferFunction = WP_COLOR_TF_ST2084_PQ;
+        return YES;
+    }
+    if (CFEqual(name, kCGColorSpaceDisplayP3_HLG)) {
+        *primaries = WP_COLOR_PRIMARIES_DISPLAY_P3;
+        *transferFunction = WP_COLOR_TF_HLG;
+        return YES;
+    }
     if (CFEqual(name, kCGColorSpaceDCIP3)) {
         *primaries = WP_COLOR_PRIMARIES_DCI_P3;
         *transferFunction = WP_COLOR_TF_SRGB;
@@ -148,7 +168,7 @@ static BOOL ColorSpaceDescription(CGColorSpaceRef space, uint32_t *primaries, ui
         *transferFunction = WP_COLOR_TF_SRGB;
         return YES;
     }
-    if (CFEqual(name, kCGColorSpaceITUR_2020)) {
+    if (CFEqual(name, kCGColorSpaceITUR_2020) || CFEqual(name, kCGColorSpaceITUR_2020_sRGBGamma)) {
         *primaries = WP_COLOR_PRIMARIES_BT2020;
         *transferFunction = WP_COLOR_TF_SRGB;
         return YES;
@@ -197,15 +217,18 @@ static const int32_t *ColorSpaceMasteringPrimaries(CGColorSpaceRef space) {
         return NULL;
     if (CFEqual(name, kCGColorSpaceSRGB) || CFEqual(name, kCGColorSpaceExtendedSRGB) ||
         CFEqual(name, kCGColorSpaceLinearSRGB) || CFEqual(name, kCGColorSpaceExtendedLinearSRGB) ||
+        CFEqual(name, kCGColorSpaceITUR_709_PQ) || CFEqual(name, kCGColorSpaceITUR_709_HLG) ||
         CFEqual(name, kCGColorSpaceGenericRGB) || CFEqual(name, kCGColorSpaceGenericGray))
         return sRGB;
     if (CFEqual(name, kCGColorSpaceDisplayP3) || CFEqual(name, kCGColorSpaceExtendedDisplayP3) ||
-        CFEqual(name, kCGColorSpaceLinearDisplayP3) || CFEqual(name, kCGColorSpaceExtendedLinearDisplayP3))
+        CFEqual(name, kCGColorSpaceLinearDisplayP3) || CFEqual(name, kCGColorSpaceExtendedLinearDisplayP3) ||
+        CFEqual(name, kCGColorSpaceDisplayP3_PQ) || CFEqual(name, kCGColorSpaceDisplayP3_HLG))
         return displayP3;
     if (CFEqual(name, kCGColorSpaceDCIP3))
         return dciP3;
     if (CFEqual(name, kCGColorSpaceITUR_2020) || CFEqual(name, kCGColorSpaceExtendedITUR_2020) ||
         CFEqual(name, kCGColorSpaceLinearITUR_2020) || CFEqual(name, kCGColorSpaceExtendedLinearITUR_2020) ||
+        CFEqual(name, kCGColorSpaceITUR_2020_sRGBGamma) ||
         CFEqual(name, kCGColorSpaceITUR_2100_PQ) || CFEqual(name, kCGColorSpaceITUR_2100_HLG))
         return bt2020;
     if (CFEqual(name, kCGColorSpaceAdobeRGB1998))
@@ -614,6 +637,19 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
     return proxy;
 }
 
+// Forgets the preferred description and its information that a feedback object still waits for. Both
+// dictionaries are keyed by the proxy whose events are awaited; the feedback object is the value.
+- (void) dropPendingPreferenceForFeedback: (NSValue *) feedback {
+    for (NSValue *description in [_pendingPreferredDescriptions allKeysForObject: feedback]) {
+        SendDestroy((struct wl_proxy *) [description pointerValue], WP_IMAGE_DESCRIPTION_DESTROY);
+        [_pendingPreferredDescriptions removeObjectForKey: description];
+    }
+    for (NSValue *information in [_pendingPreferredInfos allKeysForObject: feedback]) {
+        WL.wl_proxy_destroy((struct wl_proxy *) [information pointerValue]);
+        [_pendingPreferredInfos removeObjectForKey: information];
+    }
+}
+
 - (void) destroySurfaceFeedback: (struct wl_proxy *) proxy {
     if (proxy == NULL)
         return;
@@ -621,16 +657,7 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
     [_surfaceFeedbacks removeObject: key];
     [_preferredInfos removeObjectForKey: key];
     [_preferredIdentities removeObjectForKey: key];
-    NSValue *description = [_pendingPreferredDescriptions objectForKey: key];
-    if (description != nil) {
-        SendDestroy((struct wl_proxy *) [description pointerValue], WP_IMAGE_DESCRIPTION_DESTROY);
-        [_pendingPreferredDescriptions removeObjectForKey: key];
-    }
-    NSValue *information = [_pendingPreferredInfos objectForKey: key];
-    if (information != nil) {
-        WL.wl_proxy_destroy((struct wl_proxy *) [information pointerValue]);
-        [_pendingPreferredInfos removeObjectForKey: key];
-    }
+    [self dropPendingPreferenceForFeedback: key];
     if (_colorManager != NULL)
         SendDestroy(proxy, WP_COLOR_FEEDBACK_DESTROY);
     else
@@ -861,16 +888,7 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
     if ([known unsignedLongLongValue] == identity)
         return;
 
-    NSValue *description = [_pendingPreferredDescriptions objectForKey: key];
-    if (description != nil) {
-        SendDestroy((struct wl_proxy *) [description pointerValue], WP_IMAGE_DESCRIPTION_DESTROY);
-        [_pendingPreferredDescriptions removeObjectForKey: key];
-    }
-    NSValue *information = [_pendingPreferredInfos objectForKey: key];
-    if (information != nil) {
-        WL.wl_proxy_destroy((struct wl_proxy *) [information pointerValue]);
-        [_pendingPreferredInfos removeObjectForKey: key];
-    }
+    [self dropPendingPreferenceForFeedback: key];
     [_preferredInfos removeObjectForKey: key];
     [_preferredIdentities setObject: [NSNumber numberWithUnsignedLongLong: identity] forKey: key];
     [self requestPreferredDescription: feedback];
@@ -878,8 +896,6 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
 
 - (void) requestPreferredDescription: (struct wl_proxy *) feedback {
     NSValue *key = Key(feedback);
-    if ([_pendingPreferredDescriptions objectForKey: key] != nil)
-        return;
     // Version 3 can guarantee a parametric description, which avoids asking the compositor
     // for an ICC profile when the client only understands named primaries/transfers.
     uint32_t opcode = _colorManagerVersion >= 3 && _parametricSupported
@@ -943,7 +959,8 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
                      proxy: (struct wl_proxy *) proxy
 {
     NSValue *key = Key(proxy);
-    NSValue *feedback = [_pendingPreferredInfos objectForKey: key];
+    // Used after done has removed it from the dictionary that owns it.
+    NSValue *feedback = [[[_pendingPreferredInfos objectForKey: key] retain] autorelease];
     NSValue *output = feedback == nil ? [_pendingInfos objectForKey: key] : nil;
     if (feedback == nil && output == nil)
         return;
@@ -1169,7 +1186,7 @@ static WaylandColorHDRMetadata HDRMetadataFromColorInfo(NSDictionary *info, CGCo
             [_pendingOutputDescriptions removeObjectForKey: descriptionKey];
             [_pendingSurfaceDescriptions removeObjectForKey: descriptionKey];
             [_pendingDescriptionIntents removeObjectForKey: descriptionKey];
-            NSValue *feedback = [_pendingPreferredDescriptions objectForKey: descriptionKey];
+            NSValue *feedback = [[[_pendingPreferredDescriptions objectForKey: descriptionKey] retain] autorelease];
             if (feedback != nil) {
                 [_pendingPreferredDescriptions removeObjectForKey: descriptionKey];
                 [_preferredInfos removeObjectForKey: feedback];

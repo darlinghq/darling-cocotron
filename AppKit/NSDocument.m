@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <dispatch/dispatch.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include "darling-ustring.h"
 
 // Private: set on the document -duplicateAndReturnError: makes.
 @interface NSDocument (NSDocumentDuplicationPrivate)
@@ -384,6 +385,15 @@ static int untitled_document_number = 0;
 - (void) showWindows {
     [NS_EXTRA(NSDocument, self)->_windowControllers makeObjectsPerformSelector: @selector(showWindow:)
                                         withObject: self];
+}
+
+// Private: in Preview 26, Preview's own code sends it, from a main queue block
+// during launch, to an object that did not respond. GUESS: the object is an
+// NSDocument, the message is a notice that the windows were shown, there is
+// nothing to do for it in Darling, and -showWindows does not send it (if an app
+// sends it itself, an override would run twice).
+// Test: tests/appkit-document-windows-did-show.m
+- (void) _windowsDidShow {
 }
 
 - (void) makeWindowControllers {
@@ -1219,28 +1229,28 @@ struct CloseQuestion {
     if (keepOrDelete) {
         [alert setMessageText: [NSString stringWithFormat:
                                                  NSLocalizedStringFromTableInBundle(
-                                                         @"Do you want to keep this new document “%@”?", nil,
+                                                         DARLING_USTR("Do you want to keep this new document “%@”?"), nil,
                                                          bundle, @""),
                                                  name]];
         [alert setInformativeText: NSLocalizedStringFromTableInBundle(
-                                           @"You can choose to save your changes, or delete this document "
-                                           @"immediately. You can’t undo this action.",
+                                           DARLING_USTR("You can choose to save your changes, or delete this document "
+                                           "immediately. You can’t undo this action."),
                                            nil, bundle, @"")];
     } else {
         [alert setMessageText: [NSString stringWithFormat:
                                                  NSLocalizedStringFromTableInBundle(
-                                                         @"Do you want to save the changes made to the document "
-                                                         @"“%@”?",
+                                                         DARLING_USTR("Do you want to save the changes made to the document "
+                                                         "“%@”?"),
                                                          nil, bundle, @""),
                                                  name]];
         [alert setInformativeText: NSLocalizedStringFromTableInBundle(
-                                           @"Your changes will be lost if you don’t save them.", nil, bundle, @"")];
+                                           DARLING_USTR("Your changes will be lost if you don’t save them."), nil, bundle, @"")];
     }
     // The buttons from the right: save (the default), cancel, and the one that drops the changes
-    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle([self fileURL] == nil ? @"Save…" : @"Save",
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle([self fileURL] == nil ? DARLING_USTR("Save…") : @"Save",
                                                                   nil, bundle, @"")];
-    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")];
-    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : @"Don’t Save",
+    [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : DARLING_USTR("Don’t Save"),
                                                                   nil, bundle, @"")];
 
     // The question is a sheet of the document window, or a panel when there is no window to show it on.
@@ -2007,6 +2017,11 @@ static BOOL blockTakesOneBOOL(const char *signature) {
 @implementation NSDocument (NSDocumentViewingAndSaveType)
 
 - (BOOL) isInViewingMode {
+    return NO;
+}
+
+// NSDocument here never turns an edit into a duplicate.
+- (BOOL) editingShouldAutomaticallyDuplicate {
     return NO;
 }
 

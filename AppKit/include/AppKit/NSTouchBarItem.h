@@ -29,6 +29,11 @@ static const NSTouchBarItemPriority NSTouchBarItemPriorityHigh = 1000;
 static const NSTouchBarItemPriority NSTouchBarItemPriorityNormal = 0;
 static const NSTouchBarItemPriority NSTouchBarItemPriorityLow = -1000;
 
+typedef CGFloat NSSliderAccessoryWidth NS_TYPED_EXTENSIBLE_ENUM;
+
+APPKIT_EXPORT const NSSliderAccessoryWidth NSSliderAccessoryWidthDefault;
+APPKIT_EXPORT const NSSliderAccessoryWidth NSSliderAccessoryWidthWide;
+
 APPKIT_EXPORT NSTouchBarItemIdentifier const
         NSTouchBarItemIdentifierFixedSpaceLarge;
 APPKIT_EXPORT NSTouchBarItemIdentifier const

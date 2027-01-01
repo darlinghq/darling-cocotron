@@ -1,7 +1,10 @@
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
+#import <AppKit/NSPrivateConstants.h>
 
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSSharingServiceName const NSSharingServiceNameAddToAperture = @"com.apple.share.System.add-to-aperture";
 NSSharingServiceName const NSSharingServiceNameAddToIPhoto = @"com.apple.share.System.add-to-iphoto";
 NSSharingServiceName const NSSharingServiceNameAddToSafariReadingList = @"com.apple.share.System.add-to-safari-reading-list";
 NSSharingServiceName const NSSharingServiceNameComposeEmail = @"com.apple.share.Mail.compose";
@@ -14,6 +17,16 @@ NSSharingServiceName const NSSharingServiceNamePostOnTencentWeibo = @"com.apple.
 NSSharingServiceName const NSSharingServiceNamePostOnLinkedIn = @"com.apple.share.LinkedIn.post";
 NSSharingServiceName const NSSharingServiceNameSendViaAirDrop = @"com.apple.share.AirDrop.send";
 NSSharingServiceName const NSSharingServiceNameCloudSharing = @"com.apple.share.CloudSharing";
+
+// Values observed on macOS 26.7.3. No service exists behind these names.
+NSSharingServiceName const NSSharingServiceNamePostImageOnFlickr = @"com.apple.share.Video.upload-image-Flickr";
+NSSharingServiceName const NSSharingServiceNamePostVideoOnTudou = @"com.apple.share.Video.upload-Tudou";
+NSSharingServiceName const NSSharingServiceNamePostVideoOnVimeo = @"com.apple.share.Video.upload-Vimeo";
+NSSharingServiceName const NSSharingServiceNamePostVideoOnYouku = @"com.apple.share.Video.upload-Youku";
+NSSharingServiceName const NSSharingServiceNameUseAsDesktopPicture = @"com.apple.share.System.set-desktop-image";
+NSSharingServiceName const NSSharingServiceNameUseAsFacebookProfileImage = @"com.apple.share.Facebook.set-profile-image";
+NSSharingServiceName const NSSharingServiceNameUseAsLinkedInProfileImage = @"com.apple.share.LinkedIn.set-profile-image";
+NSSharingServiceName const NSSharingServiceNameUseAsTwitterProfileImage = @"com.apple.share.Twitter.set-profile-image";
 
 // Not declared in a public header.
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameUseAsAccountPicture;
@@ -385,3 +398,33 @@ static BOOL gPickerUp;
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSQuickActionPresentationModeFinder = @"Finder";
+NSString *const _NSQuickActionPresentationModeTouchBar = @"TouchBar";
+NSString *const NSServicePresentationModeContextMenu = @"ContextMenu";
+NSString *const NSServicePresentationModeFinderPreview = @"FinderPreview";
+NSString *const NSServicePresentationModeServicesMenu = @"ServicesMenu";
+NSString *const NSServicePresentationModeTouchBar = @"TouchBar";
+NSString *const _NSSharingServiceNameCloudSharingInvitation = @"com.apple.CloudSharingUI.invite";
+NSString *const NSSharingServiceNameExportVideoOnFlickr = @"com.apple.share.Video.upload-video-Flickr";
+NSString *const NSSharingServiceNamePostVideoOnFacebook = @"com.apple.share.Video.upload-Facebook";
+NSString *const NSSharingServiceOptionAlternateItemIdentifierKey = @"NSSharingServiceOptionAlternateItemIdentifierKey";
+NSString *const NSSharingServiceParametersAccountNameKey = @"NSSharingServiceParametersAccountNameKey";
+NSString *const NSSharingServiceParametersAttachmentURLsKey = @"NSSharingServiceParametersAttachmentURLsKey";
+NSString *const NSSharingServiceParametersDefaultSubjectKey = @"NSSharingServiceParametersDefaultSubjectKey";
+NSString *const NSSharingServiceParametersMenuItemCustomTitleKey = @"NSSharingServiceParametersMenuItemCustomTitleKey";
+NSString *const NSSharingServiceParametersMenuItemIsAlternateKey = @"NSSharingServiceParametersMenuItemIsAlternateKey";
+NSString *const NSSharingServiceParametersMenuItemKeyEquivalentKey = @"NSSharingServiceParametersMenuItemKeyEquivalentKey";
+NSString *const NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey = @"NSSharingServiceParametersMenuItemKeyEquivalentModifierMaskKey";
+NSString *const NSSharingServiceParametersRecipientsKey = @"NSSharingServiceParametersRecipientsKey";
+// Measured on macOS 26.7.3.
+NSString *const NSSharingServiceMailExportFileKey = @"file";
+NSString *const NSSharingServiceMailExportFileObjectsKey = @"fileObjects";
+NSString *const NSSharingServiceMailExportFilesKey = @"files";
+NSString *const NSSharingServiceMailExportImageObjectsKey = @"imageObjects";
+NSString *const NSSharingServiceMailExportImagesKey = @"images";
+NSString *const NSSharingServiceMailExportTextKey = @"text";
+NSString *const NSSharingServiceMailExportTextObjectKey = @"textObject";
+NSString *const NSSharingServiceMailExportURLObjectKey = @"URLObject";
+NSString *const NSSharingServiceMailExportWebArchiveObjectKey = @"webArchiveObject";

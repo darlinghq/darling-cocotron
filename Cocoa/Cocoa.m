@@ -24,3 +24,7 @@ static void Cocoa() {
     [NSObject class];
     [NSApplication class];
 }
+
+// The SDK's Cocoa.tbd exports exactly these two symbols; values observed on macOS 26.1 (one version).
+__attribute__((visibility("default"))) const double CocoaVersionNumber = 24.0;
+__attribute__((visibility("default"))) const unsigned char CocoaVersionString[] = "@(#)PROGRAM:Cocoa  PROJECT:Cocoa-24\n";

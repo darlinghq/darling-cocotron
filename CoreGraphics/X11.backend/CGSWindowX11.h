@@ -31,6 +31,22 @@
 @class CGSX11InputContext;
 @class CGSConnectionX11;
 
+// The pixels that a toplevel window was last drawn from (see -presentBackingBytes:...). A lock guards the list of them; nothing
+// is waited for while it is held. Whoever reads the pixels retains the owner under the lock, which keeps them valid whatever
+// becomes of the window.
+typedef struct CGSX11Backing {
+	struct CGSX11Backing* next;
+	Window window;
+	id owner; // nil: the window is not in the list
+	const void* bytes;
+	size_t width, height, rowBytes;
+} CGSX11Backing;
+
+// Draws the whole window of this process from these pixels, through any connection and on any thread. NO, and nothing is
+// drawn, when they are not all that it shows: the window has another size, a border or child windows, or a layer tree draws it.
+// The window's own thread can be drawing into the pixels meanwhile.
+BOOL CGSX11DrawWindowFromBacking(Display* display, Window window);
+
 @interface CGSWindowX11 : CGSWindow {
 @public
 	CGSConnectionX11* _x11Connection; // Not retained; the connection owns us.
@@ -38,8 +54,19 @@
 	Window _window;
 	NSString* _title;
 	GC _gc;                  // for putting the contents on the window; created when first needed
+	CGSX11Backing _backing;
 	BOOL _contentsShaped;    // the window's shape follows the alpha of its contents
+	NSData* _contentsOutline; // the XRectangles of the contents' outline
+	NSData* _contentsShape;   // what was last set: the outline and the child windows
 	BOOL _displayOverlay;    // -becomeDisplayOverlay: made this window the cover of a display
+	Window _focusBehindOverlay;  // who had the keyboard focus when such a window took it
+	int _focusBehindOverlayRevert;
+	BOOL _overlayTookFocus;
+	// A new size that -setRegion: asked for and that the server does not show yet: the window manager carries out the request
+	// for a managed window when it gets to it
+	BOOL _resizePending;
+	CGSize _sizeAsked;
+	CGSize _sizeBeforeAsked;
 
 	// A toplevel window of the application's UI layer (see CGSWindow.h), which draws into it itself.
 	BOOL _toplevel;
@@ -48,7 +75,18 @@
 	Colormap _colormap;          // made with the window; freed with it
 	CGRect _toplevelRoot;        // the window's frame on the root window, in points (y down)
 	CGFloat _toplevelScale;      // device pixels per point the window is sized with
+	CGSize _toplevelAspect;      // the ratio a resize keeps, of the size less _toplevelAspectBase; zero for none
+	CGSize _toplevelAspectBase;
 	BOOL _toplevelShown;
+	BOOL _toplevelAbove; // _NET_WM_STATE_ABOVE was asked for because of the level
+	// The latest request that placed the window (see -_placeToplevel): its sequence number, how many requests of a
+	// managed window the window manager has not answered yet, the sequence number of the first of those, and when
+	// the latest of them was made.
+	unsigned long _placeSerial;
+	unsigned long _unansweredSerial;
+	unsigned int _placementsUnanswered;
+	CFAbsoluteTime _placedAt;
+	unsigned long _shownSerial;  // of a window of the CGS layer: when it was shown, later ones higher
 	BOOL _hasPendingExpose;      // an expose event of a series was received; _pendingExpose is their union (device pixels)
 	CGRect _pendingExpose;
 	BOOL _hasShadow;
@@ -58,17 +96,32 @@
 	BOOL _roundedShapeSet;       // the bounding shape has rounded corners
 	BOOL _shapeEmpty;
 	BOOL _ignoresMouse;
+	// Where the window takes the mouse (see -setToplevelTakesMouseWhereDrawn: in CGSWindow.h), all guarded by a lock of
+	// CGSWindowX11.m: any thread can present.
+	BOOL _mouseWhereDrawn;
+	uint8_t* _drawnMask;         // of the backing that was presented last; NULL without one
+	size_t _drawnPixelsWide, _drawnPixelsHigh, _drawnCell;
+	CGSDrawnRect* _drawnRects;   // of that mask, in device pixels
+	size_t _drawnRectCount;
+	NSData* _drawnChildRects;    // what the UI layer gave, in points
+	NSData* _inputRegion;        // XRectangles that the window has as its input region; nil: all of it takes the mouse
 	BOOL _skipsTaskList;
 	CGSToplevelTitlebarKind _titlebarKind;
+	BOOL _darkFrame; // see -setToplevelDarkFrame:
 
 	BOOL _holdsMenuInput;        // see -setToplevelHoldsInputForMenu:
 	NSString* _menuService;      // see -setToplevelApplicationMenuServiceName:objectPath:
 	NSString* _menuPath;
 	// Ordering, focus and the window system's state of a toplevel window (see CGSWindow.h).
 	CGSToplevelKind _toplevelKind;
+	// The window this one was made transient for (WM_TRANSIENT_FOR), None if none.
+	Window _transientForWindow;
 	int _toplevelLevel;
 	BOOL _toplevelStacksByLevel;
+	unsigned long _plainFocusTime;  // the timestamp of a focus request for a window that is not a toplevel; else CurrentTime
 	BOOL _wantsInputFocus;       // the focus was asked for before the window was viewable: asked again when it is
+	BOOL _toplevelNonactivating; // the focus in it does not activate the application
+	Window _focusBefore;         // which window was active when such a window asked for the focus
 	BOOL _fullscreenRequested;   // what the window system was asked for, or last said
 	BOOL _fullscreenReported;    // what the UI layer was last told
 	BOOL _miniaturizedKnown;     // _miniaturized is what _NET_WM_STATE said; a change of the property drops it
@@ -84,6 +137,8 @@
 
 // Whether the window is a toplevel window of the UI layer, which handles the window system's events for it.
 -(BOOL) isToplevel;
+// Makes a focus request that waited for the window to appear (a window that is not a toplevel)
+-(void) requestPendingFocus;
 // The visual the window was made with (a toplevel window only; the window's depth is visualInfo->depth).
 -(XVisualInfo*) visualInfo;
 // Whether the display has a 32-bit visual with alpha for translucent toplevel windows.
@@ -107,7 +162,10 @@
 // The window system asked for the window to be painted again (an expose event): the contents are put on it.
 -(void) windowSystemDidExpose:(const XExposeEvent*) event;
 // The window changed place or size (a configure event): follows with the contents and reports the bounds.
--(void) windowSystemDidConfigure;
+// The window system configured the window; serial is the last request of this client the server had carried out.
+-(void) windowSystemDidConfigure:(unsigned long) serial;
+// The window manager set the frame extents of the window, as it does when asked to (see -_placeToplevel).
+-(void) windowSystemDidSetFrameExtents:(unsigned long) serial;
 // The window system's focus came to the window or left it (a FocusIn or FocusOut that is not a grab or the
 // pointer passing over), the window was mapped (the manager has stacked it by now) or put in a manager's frame,
 // or its _NET_WM_STATE changed.
@@ -135,6 +193,8 @@
 					connection:(CGSConnection*) connection
 					  windowID:(CGSWindowID) windowID;
 
+// Child windows were mapped, moved, reshaped or destroyed: what they cover is part of a shaped window's outline.
+-(void) childWindowsDidChange;
 @end
 
 #endif

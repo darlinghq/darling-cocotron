@@ -32,6 +32,10 @@ APPKIT_EXPORT NSNotificationName const NSPopoverWillCloseNotification;
 APPKIT_EXPORT NSNotificationName const NSPopoverWillShowNotification;
 APPKIT_EXPORT NSNotificationName const NSPopoverDidShowNotification;
 
+typedef NSString *NSPopoverCloseReasonValue NS_TYPED_ENUM;
+APPKIT_EXPORT NSPopoverCloseReasonValue const NSPopoverCloseReasonStandard;
+APPKIT_EXPORT NSPopoverCloseReasonValue const NSPopoverCloseReasonDetachToWindow;
+
 typedef NS_ENUM(NSInteger, NSPopoverBehavior) {
     NSPopoverBehaviorApplicationDefined = 0,
     NSPopoverBehaviorTransient = 1,
@@ -52,7 +56,9 @@ typedef NS_ENUM(NSInteger, NSPopoverAppearance) {
     NSRect _positioningRect;
     NSPanel *_panel;
     NSAppearance *_appearance;
-    NS_LEGACY_IVAR_PAD(_NSPopoverReserved, 40)
+    NSRect _anchor; // what it is shown next to, in screen coordinates
+    NSRectEdge _anchorEdge;
+    NS_LEGACY_IVAR_PAD(_NSPopoverReserved, 40 - sizeof(NSRect) - sizeof(NSRectEdge))
 }
 
 @property NSPopoverBehavior behavior;

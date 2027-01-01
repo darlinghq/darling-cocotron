@@ -74,6 +74,9 @@ extern "C" {
 
     int _antialiasingQuality;
     uint32_t _fontSmoothingStyle;
+    uint32_t _fontRenderingStyle;
+    // The background that font smoothing assumes the text is drawn on, or NULL; stored and reported only.
+    O2ColorRef _fontSmoothingBackgroundColor;
 
     // The base CTM: the transform a context reports as the start of its user
     // space. It is stored and reported; drawing does not depend on it.
@@ -86,6 +89,8 @@ extern "C" {
     O2ColorRef _focusRingColor;
     O2Float _focusRingRadius;
     int _focusRingOrdering;
+    // Target EDR headroom for HDR rendering (0 = unknown, >= 1 = ratio; default 1).
+    float _edrTargetHeadroom;
 }
 
 - initWithDeviceTransform: (O2AffineTransform) deviceTransform;
@@ -116,6 +121,8 @@ void O2GStateResetClip(O2GState *self);
 void O2GStateAddClipToPath(O2GState *self, O2Path *path);
 void O2GStateAddEvenOddClipToPath(O2GState *self, O2Path *path);
 void O2GStateAddClipToMask(O2GState *self, O2Image *image, O2Rect rect);
+void O2GStateSetSoftMask(O2GState *self, O2Image *image, O2Rect rect,
+                         O2AffineTransform transform);
 
 O2ColorRef O2GStateStrokeColor(O2GState *self);
 O2ColorRef O2GStateFillColor(O2GState *self);
@@ -168,6 +175,10 @@ void O2GStateSetTextHorizontalScaling(O2GState *self, O2Float value);
 - (BOOL) shouldSmoothFonts;
 - (uint32_t) fontSmoothingStyle;
 - (void) setFontSmoothingStyle: (uint32_t) style;
+- (uint32_t) fontRenderingStyle;
+- (void) setFontRenderingStyle: (uint32_t) style;
+- (O2ColorRef) fontSmoothingBackgroundColor;
+- (void) setFontSmoothingBackgroundColor: (O2ColorRef) color;
 
 void O2GStateSetLineWidth(O2GState *self, O2Float width);
 void O2GStateSetLineCap(O2GState *self, int lineCap);

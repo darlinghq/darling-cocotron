@@ -39,6 +39,9 @@ typedef NSString *NSTextInputSourceIdentifier;
 // The context of the key window's first responder, or nil.
 + (NSTextInputContext *) currentInputContext;
 + (NSString *) localizedNameForInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier;
+// Not in the public headers (GUESS from one application's use: it sends hasPrefix: to the result, so a string). There is one
+// input source here, so this answers the user's current locale identifier.
++ (NSString *) localeForInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier;
 - (instancetype) initWithClient: (id<NSTextInputClient>) client;
 @property(readonly) id<NSTextInputClient> client;
 
@@ -50,6 +53,9 @@ typedef NSString *NSTextInputSourceIdentifier;
 - (NSTextInputSourceIdentifier) selectedKeyboardInputSource;
 - (void) setSelectedKeyboardInputSource: (NSTextInputSourceIdentifier) inputSourceIdentifier;
 - (NSArray *) keyboardInputSources;
+// The locales of the input sources allowed while the context is active; nil, the default, allows all.
+// Stored only: the input source is the host's, and it is not switched or filtered by locale here.
+@property(copy) NSArray<NSString *> *allowedInputSourceLocales;
 
 @end
 

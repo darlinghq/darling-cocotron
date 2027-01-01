@@ -7,8 +7,11 @@
 // API only: the content size of the window, of its content view and of a subview that fills it must never change, and
 // never shrink. Where a window carries the menu inside its frame (an in-window menu strip) the frame grows by the strip
 // and shrinks back; where the menu is in a global bar the frame stays. Both are accepted; "INFO" lines print the frames
-// for comparing systems. Prints one PASS or FAIL line per check, exits non-zero on a FAIL.
+// for comparing systems. Where only the main window carries the strip (Darling's main style of DarlingMenuBarStyle, and
+// its default), a window made later that is not main has no strip in its frame. Prints one PASS or FAIL line per check,
+// exits non-zero on a FAIL.
 #import <AppKit/AppKit.h>
+#include <objc/message.h>
 #include <stdio.h>
 
 static int failures;
@@ -83,7 +86,14 @@ int main(void) {
         Snapshot laterSnap = snap(later, nil);
         info("window made after the menu", laterSnap);
         EXPECT(NSEqualSizes(laterSnap.content, content.size), "a window made after the menu has the content size asked for");
-        EXPECT(laterSnap.frame.size.height == during.frame.size.height, "and the frame of the window made before it");
+        SEL mainOnlySelector = NSSelectorFromString(@"_menuStripOnMainWindowOnly");
+        BOOL mainOnly = [NSWindow respondsToSelector: mainOnlySelector] &&
+                        ((BOOL(*)(id, SEL)) objc_msgSend)([NSWindow class], mainOnlySelector);
+        if (mainOnly)
+            EXPECT(laterSnap.frame.size.height == before.frame.size.height,
+                   "and the frame of the window made before it, without the strip that only the main window has");
+        else
+            EXPECT(laterSnap.frame.size.height == during.frame.size.height, "and the frame of the window made before it");
 
         [NSApp setMainMenu: nil];
         spin();

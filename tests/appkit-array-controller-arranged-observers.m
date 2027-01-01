@@ -20,16 +20,28 @@ static void expect(BOOL condition, const char *what) {
     }
 }
 
-@interface ControllerItem : NSObject
+// The 32-bit Objective-C runtime (legacy ABI) neither synthesizes properties implicitly nor has an ivar for one that is
+// not declared, so the instance variables and the @synthesize lines are explicit; the code then builds for both ABIs.
+@interface ControllerItem : NSObject {
+    NSString *_name;
+}
 @property(copy) NSString *name;
 @end
 @implementation ControllerItem
+@synthesize name = _name;
+- (void) dealloc {
+    [_name release];
+    [super dealloc];
+}
 @end
 
-@interface ControllerObserver : NSObject
+@interface ControllerObserver : NSObject {
+    int _notifications;
+}
 @property int notifications;
 @end
 @implementation ControllerObserver
+@synthesize notifications = _notifications;
 - (void) observeValueForKeyPath: (NSString *) keyPath ofObject: (id) object change: (NSDictionary *) change context: (void *) context {
     self.notifications++;
 }

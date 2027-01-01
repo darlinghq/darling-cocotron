@@ -53,10 +53,16 @@ static inline void X11MonitorsOrder(const X11Monitor *monitors, int count, int p
 }
 
 /* Reads the outputs in server order into a malloc'ed array of *count entries (free it), and sets *primary to
- * X11MonitorsPickPrimary's choice. Returns NULL when the server has no RandR or the query failed; *count is 0. */
-static inline X11Monitor *X11MonitorsCopy(Display *display, int *count, int *primary) {
+ * X11MonitorsPickPrimary's choice. Returns NULL when the server has no RandR or the query failed; *count is 0.
+ * *resourcesOut (when given) receives the screen resources the outputs were read from, to be freed with
+ * XRRFreeScreenResources: a caller that looks at the outputs further (their modes, their properties) uses these
+ * and not a second query, because the output IDs of a later snapshot can differ (an output that went away or came
+ * back since), and a request with an ID that is no longer there is a BadRROutput error. */
+static inline X11Monitor *X11MonitorsCopyWithResources(Display *display, int *count, int *primary, XRRScreenResources **resourcesOut) {
     *count = 0;
     *primary = -1;
+    if (resourcesOut)
+        *resourcesOut = NULL;
     int eventBase, errorBase;
     if (!XRRQueryExtension(display, &eventBase, &errorBase))
         return NULL;
@@ -94,9 +100,17 @@ static inline X11Monitor *X11MonitorsCopy(Display *display, int *count, int *pri
         XRRFreeOutputInfo(output);
     }
     *count = resources->noutput;
-    XRRFreeScreenResources(resources);
+    if (resourcesOut)
+        *resourcesOut = resources;
+    else
+        XRRFreeScreenResources(resources);
     *primary = X11MonitorsPickPrimary(monitors, *count, XRRGetOutputPrimary(display, root));
     return monitors;
+}
+
+/* The same without the resources. */
+static inline X11Monitor *X11MonitorsCopy(Display *display, int *count, int *primary) {
+    return X11MonitorsCopyWithResources(display, count, primary, NULL);
 }
 
 /* Rectangles in one unit (device pixels or logical points, as long as the caller is consistent). */

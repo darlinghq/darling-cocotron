@@ -62,6 +62,9 @@ int main(void) {
 			return 0;
 		}
 
+		// The slot recycling under test is the compositor's; a layer presenting through a swapchain has no slots.
+		CFPreferencesSetAppValue(CFSTR("CAMetalLayerForceOpenGL"), kCFBooleanTrue, kCFPreferencesCurrentApplication);
+
 		[NSApplication sharedApplication];
 		NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 64, 48)
 			styleMask: NSWindowStyleMaskBorderless backing: NSBackingStoreBuffered defer: NO];
@@ -89,27 +92,24 @@ int main(void) {
 		}
 		originalReleaseDrawable = method_setImplementation(method, (IMP)releaseDrawableThenStall);
 
-		// Drawable A is shown, then replaced by A2, which makes the compositor report A as
-		// presented. The third drawable stays checked out, so that A's slot is the one the
-		// second thread gets next.
+		// All three drawables are checked out, A among them; A's slot is the one the second
+		// thread gets once the compositor reports A as presented.
 		id<CAMetalDrawable> held = [layer nextDrawable];
 		id<CAMetalDrawable> a = [layer nextDrawable];
-		expect(held != nil && a != nil, "the first two drawables are available");
-		[a present];
-		[[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
-
 		id<CAMetalDrawable> a2 = [layer nextDrawable];
-		expect(a2 != nil, "the third drawable is available");
+		expect(held != nil && a != nil && a2 != nil, "the three drawables are available");
 
 		// All three drawables are out, so this thread waits for one in -nextDrawable.
 		__block id<CAMetalDrawable> b = nil;
 		__block BOOL bPresentedHandlerRan = NO;
+		__block BOOL bHadTextureWhenPresented = NO;
 		__block BOOL workerDone = NO;
 		dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
 			@autoreleasepool {
 				b = [[layer nextDrawable] retain];
 				[b addPresentedHandler: ^(id<MTLDrawable> d) {
 					bPresentedHandlerRan = YES;
+					bHadTextureWhenPresented = [(id<CAMetalDrawable>)d texture] != nil;
 				}];
 				[b present];
 				workerDone = YES;
@@ -118,14 +118,13 @@ int main(void) {
 		[[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
 		expect(!workerDone, "the second thread waits for a drawable");
 
+		// The compositor shows A in one pass and reports it as presented in the next.
 		atomic_store(&stallNextRelease, true);
-		[a2 present];
+		[a present];
 		spinUntil(^{ return workerDone; }, 10);
 		expect(b != nil, "the slot of the presented drawable was handed out again");
 		// Let the compositor take the second thread's present as well.
 		[[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
-
-		expect(b.texture != nil, "the recycled drawable keeps its texture until it is shown");
 
 		// A layer that lost a drawable would wait for it for ever; make that a failure instead of a hang.
 		layer.allowsNextDrawableTimeout = YES;
@@ -139,6 +138,7 @@ int main(void) {
 		}
 		spinUntil(^{ return bPresentedHandlerRan; }, 2);
 		expect(bPresentedHandlerRan, "the recycled drawable's own presented callback ran");
+		expect(bHadTextureWhenPresented, "the recycled drawable keeps its texture until it is shown");
 
 		[window close];
 	}

@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Geometry.h>
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2Surface.h>
+#include <math.h>
 
 @implementation O2GState
 
@@ -56,11 +57,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // on macOS 26.7.3 for a bitmap context).
     _shouldSmoothFonts = YES;
     _fontSmoothingStyle = 0x30;
+    _fontRenderingStyle = 0x3f;
     _alpha = 1.;
     _baseCTM = O2AffineTransformIdentity;
     _style = NULL;
     _shouldAntialiasFonts = YES;
     _focusRingColor = nil;
+    _edrTargetHeadroom = 1.0f;
     return self;
 }
 
@@ -98,6 +101,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (_style != NULL)
         CFRelease(_style);
     O2ColorRelease(_focusRingColor);
+    O2ColorRelease(_fontSmoothingBackgroundColor);
     NSDeallocateObject(self);
     return;
     [super dealloc];
@@ -131,6 +135,7 @@ O2GState *O2GStateCopyWithZone(O2GState *self, NSZone *zone) {
     if (self->_style != NULL)
         CFRetain(self->_style);
     O2ColorRetain(self->_focusRingColor);
+    O2ColorRetain(self->_fontSmoothingBackgroundColor);
 
     return copy;
 }
@@ -257,13 +262,11 @@ O2AffineTransform O2GStateUserSpaceTransform(O2GState *self) {
 }
 
 - (O2Rect) convertRectToDeviceSpace: (O2Rect) rect {
-    O2UnimplementedMethod();
-    return O2RectZero;
+    return O2RectApplyAffineTransform(rect, _deviceSpaceTransform);
 }
 
 - (O2Rect) convertRectToUserSpace: (O2Rect) rect {
-    O2UnimplementedMethod();
-    return O2RectZero;
+    return O2RectApplyAffineTransform(rect, O2AffineTransformInvert(_deviceSpaceTransform));
 }
 
 void O2GStateSetDeviceSpaceCTM(O2GState *self, O2AffineTransform transform) {
@@ -304,6 +307,12 @@ void O2GStateAddClipToMask(O2GState *self, O2Image *image, O2Rect rect) {
     [self->_clipState addMask: image
                        inRect: rect
                     transform: self->_deviceSpaceTransform];
+}
+
+void O2GStateSetSoftMask(O2GState *self, O2Image *image, O2Rect rect,
+                         O2AffineTransform transform)
+{
+    [self->_clipState setSoftMask: image inRect: rect transform: transform];
 }
 
 O2ColorRef O2GStateStrokeColor(O2GState *self) {
@@ -492,6 +501,26 @@ void O2GStateSetTextHorizontalScaling(O2GState *self, O2Float value) {
     _fontSmoothingStyle = style;
 }
 
+- (uint32_t) fontRenderingStyle {
+    return _fontRenderingStyle;
+}
+
+// Observed on macOS (probe X80): after a set of 0..5 the style reads 0x30 for an even value and 0x30|value for an odd one.
+// The other values were not probed; GUESS: the same rule.
+- (void) setFontRenderingStyle: (uint32_t) style {
+    _fontRenderingStyle = (style & 1) ? (0x30 | style) : 0x30;
+}
+
+- (O2ColorRef) fontSmoothingBackgroundColor {
+    return _fontSmoothingBackgroundColor;
+}
+
+- (void) setFontSmoothingBackgroundColor: (O2ColorRef) color {
+    O2ColorRetain(color);
+    O2ColorRelease(_fontSmoothingBackgroundColor);
+    _fontSmoothingBackgroundColor = color;
+}
+
 void O2GStateSetLineWidth(O2GState *self, O2Float width) {
     self->_lineWidth = width;
 }
@@ -511,8 +540,21 @@ void O2GStateSetMiterLimit(O2GState *self, O2Float limit) {
 void O2GStateSetLineDash(O2GState *self, O2Float phase, const O2Float *lengths,
                          size_t count)
 {
+    // Lengths of which one is negative or all are zero change nothing, not even the phase. Observed on macOS 26.7.3
+    // (black box). Test: tests/coregraphics-dash-odd-count.c
+    if (lengths != NULL && count > 0) {
+        BOOL usable = NO;
+        for (size_t i = 0; i < count; i++) {
+            if (lengths[i] < 0)
+                return;
+            usable |= lengths[i] != 0;
+        }
+        if (!usable)
+            return;
+    }
+
     self->_dashPhase = phase;
-    self->_dashLengthsCount = count;
+    self->_dashLengthsCount = lengths != NULL ? count : 0;
 
     if (self->_dashLengths != NULL)
         NSZoneFree(NULL, self->_dashLengths);
@@ -566,9 +608,10 @@ void O2GStateSetAlpha(O2GState *self, O2Float alpha) {
     [_shadowColor release];
     _shadowColor = color;
     O2GaussianKernelRelease(_shadowKernel);
+    // The blur radius is twice the standard deviation of the Gaussian that blurs the shadow.
     _shadowKernel = (_shadowColor == nil)
                             ? NULL
-                            : O2CreateGaussianKernelWithDeviation(blur);
+                            : O2CreateGaussianKernelWithDeviation(blur / 2);
 }
 
 - (void) setShadowOffset: (O2Size) offset blur: (O2Float) blur {

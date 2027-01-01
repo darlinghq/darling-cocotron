@@ -31,14 +31,25 @@
 #include <unistd.h>
 #import "NSNotifyRunLoop.h"
 
+@interface NSApplication (NSMenuBarControllerAppearance)
+- (NSAppearance *) _interfaceStyleAppearance;
+@end
+
 @interface NSWindow (NSMenuBarControllerStrip)
 - (BOOL) hasMainMenu;
++ (void) _updateMainWindowMenuStrips;
 @end
 
 @implementation NSMenuBarWindow
 
+// The menu bar is on the first screen, wherever the key window is: +[NSScreen mainScreen] is the screen of the key
+// window.
+static NSRect menuBarScreenFrame(void) {
+    return [[[NSScreen screens] firstObject] frame];
+}
+
 - (instancetype) initWithMenu: (NSMenu *) menu applicationName: (NSString *) name {
-    NSRect screen = [[NSScreen mainScreen] frame];
+    NSRect screen = menuBarScreenFrame();
     NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen), NSWidth(screen),
                               [NSMainMenuView menuHeight]);
 
@@ -68,6 +79,13 @@
     [super dealloc];
 }
 
+// QUIRK: the menu bar follows the interface style of the system and not the appearance of the application it belongs to.
+// Evidence: black-box screen images on macOS 10.14.4 (tier 2): an application whose own appearance is DarkAqua has a light
+// bar in light mode, and the bar turns dark with the system setting. Test: appkit-menu-bar-dark.m
+- (NSAppearance *) effectiveAppearance {
+    return [NSApp _interfaceStyleAppearance];
+}
+
 - (BOOL) canBecomeKeyWindow {
     return NO;
 }
@@ -90,7 +108,7 @@
 }
 
 - (void) placeAtTopOfScreen {
-    NSRect screen = [[NSScreen mainScreen] frame];
+    NSRect screen = menuBarScreenFrame();
     CGFloat height = [NSMainMenuView menuHeight];
 
     NSRect frame = NSMakeRect(NSMinX(screen), NSMaxY(screen) - height,
@@ -108,7 +126,10 @@ static void ownershipNotified(void *controller);
 
 @implementation NSMenuBarController
 
-static NSString *applicationName(void) {
+// The controller that has the main menu. A display also makes controllers without one, to look for a global menu.
+static NSMenuBarController *mainMenuController;
+
++ (NSString *) applicationName {
     NSBundle *bundle = [NSBundle mainBundle];
     NSString *name = [bundle objectForInfoDictionaryKey: @"CFBundleDisplayName"];
 
@@ -117,6 +138,10 @@ static NSString *applicationName(void) {
     if ([name length] == 0)
         name = [[NSProcessInfo processInfo] processName];
     return name;
+}
+
++ (void) systemAppearanceDidChange {
+    [[mainMenuController bar] _effectiveAppearanceDidChange];
 }
 
 - (instancetype) initWithDelegate: (id<NSMenuBarControllerDelegate>) delegate {
@@ -155,6 +180,10 @@ static NSString *applicationName(void) {
                    name: NSApplicationDidResignActiveNotification
                  object: nil];
     [center addObserver: self
+               selector: @selector(screensChanged:)
+                   name: NSApplicationDidChangeScreenParametersNotification
+                 object: nil];
+    [center addObserver: self
                selector: @selector(menuStructureChanged:)
                    name: NSMenuDidAddItemNotification
                  object: nil];
@@ -177,6 +206,8 @@ static NSString *applicationName(void) {
         _NSCancelNotifyObservation(_ownerToken);
 #endif
     }
+    if (mainMenuController == self)
+        mainMenuController = nil;
     _delegate = nil;
     [self cancelHide];
     [self stopRedrawingBar];
@@ -193,6 +224,7 @@ static NSString *applicationName(void) {
 
     [_menu release];
     _menu = [menu retain];
+    mainMenuController = self;
     [_bar setMainMenu: _menu];
     [self update];
 }
@@ -219,14 +251,18 @@ static NSString *applicationName(void) {
     [self update];
 }
 
+// The first screen may be another one now, or have another size. The window system may also have taken the bar away
+// with the screen it was on, in which case this shows it again.
+- (void) screensChanged: (NSNotification *) notification {
+    [self update];
+}
+
 // Whether the application asks for the menu bar to be out of the way: through
-// its presentation options, or because a window of it is in full screen mode
+// its presentation options or their like in other frameworks, or because a window of it is in full screen mode
 // (it has the full screen style), where the menu bar is hidden as well.
 static BOOL menuBarHiddenByApplication(void) {
-    NSApplicationPresentationOptions options = [NSApp presentationOptions];
-
-    if (options & (NSApplicationPresentationHideMenuBar |
-                   NSApplicationPresentationAutoHideMenuBar))
+    // The presentation options, HIToolbox's calls and a captured display
+    if (_CGSMenuBarHidden())
         return YES;
 
     return ([[NSApp keyWindow] styleMask] & NSWindowStyleMaskFullScreen) != 0 ||
@@ -283,6 +319,11 @@ static const NSTimeInterval barHideDelay = 0.5;
            !_CGSMenuBarWindowShownByOthers(self);
 }
 
++ (BOOL) menuBarCoversScreen {
+    // The second question is about the bar of a Carbon application's Menu Manager.
+    return [mainMenuController barWantedWhileActive] || _CGSMenuBarWindowShownByOthers(NULL);
+}
+
 - (void) cancelHide {
     [_hideTimer invalidate];
     _hideTimer = nil;
@@ -336,7 +377,7 @@ static const NSTimeInterval barHideDelay = 0.5;
     [self cancelHide];
     if (_bar == nil)
         _bar = [[NSMenuBarWindow alloc] initWithMenu: _menu
-                                     applicationName: applicationName()];
+                                     applicationName: [NSMenuBarController applicationName]];
     [_bar placeAtTopOfScreen];
     // The bar is updated on every pass of the run loop that finds its state
     // changed; a bar that is already shown stays where it is.
@@ -351,6 +392,10 @@ static void redrawBar(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
                       void *info) {
     NSMenuBarController *controller = info;
 
+    // With the strip in the main window only, the window that carries it follows the main window, the windows that are
+    // shown and the windows of the other frameworks of the process (which wake the run loop when that changes).
+    [NSWindow _updateMenuStripsForMenuBarVisibility];
+    [NSWindow _updateMainWindowMenuStrips];
     if ([controller barWanted] != [controller barShown])
         [controller update];
     [[controller bar] displayIfNeeded];

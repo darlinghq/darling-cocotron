@@ -1,5 +1,6 @@
 #import <CoreGraphics/CGPDFString.h>
 #import <Onyx2D/O2PDFString.h>
+#include <CoreFoundation/CFCalendar.h>
 #include <stdlib.h>
 
 // The documentation gives NULL (and a length of 0) for a NULL string. The pointer is the string's own
@@ -64,4 +65,73 @@ CFStringRef CGPDFStringCopyTextString(CGPDFStringRef string) {
     CFStringRef result = valid ? CFStringCreateWithCharacters(NULL, characters, count) : NULL;
     free(characters);
     return result;
+}
+
+// The number of the two decimal digits at text[*at]; *at moves past them.
+static bool dateField(const unsigned char *text, size_t length, size_t *at, int *value) {
+    size_t i = *at;
+    if (length - i < 2 || text[i] < '0' || text[i] > '9' || text[i + 1] < '0' || text[i + 1] > '9')
+        return false;
+    *value = (text[i] - '0') * 10 + text[i + 1] - '0';
+    *at = i + 2;
+    return true;
+}
+
+// The seconds that HH', HH'mm' (or HH' followed by anything but two digits) after a + or - stand for, else 0.
+// As on macOS, a zone needs the apostrophe after its hours, and one after its minutes if it has them.
+static int zoneSeconds(const unsigned char *text, size_t length, size_t at) {
+    int hours, minutes = 0;
+    if (!dateField(text, length, &at, &hours) || at >= length || text[at++] != '\'')
+        return 0;
+    if (dateField(text, length, &at, &minutes) && (at >= length || text[at] != '\''))
+        return 0;
+    return hours > 23 || minutes > 59 ? 0 : (hours * 60 + minutes) * 60;
+}
+
+// The date format of PDF (ISO 32000-1 section 7.9.4), D:YYYYMMDDHHmmSSOHH'mm: month and day default to 1, the
+// rest to 0, and without a UT relation O the time is UT.
+//
+// QUIRK: macOS reads it leniently. The bytes are read as they are (UTF-16 gives NULL); D: may be missing; only
+// the year is required; reading stops at the first field that is not two digits, and whatever follows is ignored;
+// a value out of range carries over (month 13 is the next January, month 99 is eight years on); dates before
+// 1582-10-15 are Julian; Z, and a zone that is not as above, do not move the time; a date without a counted zone
+// is UT also where the system zone is not. A zone counts only after a time with seconds, and only with the
+// apostrophe after its hours and after its minutes ("+HH'mm" at the end of the string is ignored, also the
+// standard's own example without seconds). Evidence: black-box observation through the public API on
+// macOS 26.7.3 and Mac OS X 10.14.4 (tier 2). Test: tests/coregraphics-pdf-date-and-password.c
+//
+// GUESS: NULL for a NULL string.
+CFDateRef CGPDFStringCopyDate(CGPDFStringRef string) {
+    if (string == NULL)
+        return NULL;
+    const unsigned char *text = CGPDFStringGetBytePtr(string);
+    size_t length = CGPDFStringGetLength(string);
+    size_t at = length >= 2 && text[0] == 'D' && text[1] == ':' ? 2 : 0;
+    int century, year;
+    if (!dateField(text, length, &at, &century) || !dateField(text, length, &at, &year))
+        return NULL;
+    // month, day, hour, minute, second
+    int field[] = {1, 1, 0, 0, 0};
+    int fields = 0;
+    while (fields < 5 && dateField(text, length, &at, &field[fields]))
+        fields++;
+
+    int offset = 0;
+    // without seconds there is no zone, as on macOS
+    if (fields == 5 && at < length && (text[at] == '+' || text[at] == '-'))
+        offset = text[at] == '-' ? -zoneSeconds(text, length, at + 1) : zoneSeconds(text, length, at + 1);
+
+    // Lenient, and Julian before the Gregorian reform, unlike CFGregorianDate.
+    CFCalendarRef calendar = CFCalendarCreateWithIdentifier(NULL, kCFGregorianCalendar);
+    if (calendar == NULL)
+        return NULL;
+    CFTimeZoneRef universal = CFTimeZoneCreateWithTimeIntervalFromGMT(NULL, 0);
+    CFCalendarSetTimeZone(calendar, universal);
+    CFRelease(universal);
+    CFAbsoluteTime time;
+    bool composed = CFCalendarComposeAbsoluteTime(calendar, &time, "yMdHms", century * 100 + year, field[0],
+                                                  field[1], field[2], field[3], field[4]);
+    CFRelease(calendar);
+    // + means that the local time is later than UT.
+    return composed ? CFDateCreate(NULL, time - offset) : NULL;
 }

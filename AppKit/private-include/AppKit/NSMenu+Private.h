@@ -19,12 +19,16 @@
 
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMenuItem.h>
 
 @class NSAppearance, NSFont, NSView;
 
 // The appearance a menu is drawn in: the nearest menu up the supermenu chain that has one set, else the
 // application's (see the NSAppearanceCustomization documentation).
 NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
+
+// Posted by a menu when -setTitle: changes its title, for the menu bar, which shows the title of an item's submenu.
+extern NSString *const _NSMenuDidChangeTitleNotification;
 
 @interface NSMenu (Private)
 
@@ -47,9 +51,27 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 // items, which are brought up to date when they are shown): what happens to a menu that is about to be shown.
 - (void) _updateWithoutSubmenus;
 
+// Shows the menu and tracks it: what -popUpMenuPositioningItem:atLocation:inView: does, but the chosen item is returned
+// and its action is not sent. A `cellHeight` above 0 is for the menu of a pop-up cell with its top left corner at the
+// point: the item (the first one for nil) lies over the middle of the cell, and is highlighted until the pointer moves.
+- (NSMenuItem *) _trackPositioningItem: (NSMenuItem *) item
+                         atScreenPoint: (NSPoint) screenPoint
+                            cellHeight: (CGFloat) cellHeight
+                                inView: (NSView *) view;
+
 // The view the menu is being presented from while a pop-up presentation is active: the view of
 // +popUpContextMenu:withEvent:forView: or of -popUpMenuPositioningItem:atLocation:inView:. nil when the menu is not
 // being presented, when it was presented without a view, and for a menu bar menu.
 - (NSView *) _presentingView;
+
+@end
+
+@interface NSMenuItem (Private)
+
+// Sent by SwiftUI to its NSMenuItem subclass while it sizes a Picker pop-up. GUESS (not confirmed on a Mac): marks the
+// item as an alternate even when its key equivalent modifiers differ from those of the item it alternates with.
+// The flag is stored (NO until set); menus here do not swap alternates by modifiers, so nothing reads it.
+- (BOOL) _isAlternateDespiteNonmatchingModifiers;
+- (void) _setIsAlternateDespiteNonmatchingModifiers: (BOOL) flag;
 
 @end

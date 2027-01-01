@@ -26,13 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #include <CoreFoundation/CoreFoundation.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2Font *CGFontRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGFont *CGFontRef;
-#endif
 
 typedef uint16_t CGFontIndex;
 typedef CGFontIndex CGGlyph;
@@ -41,7 +35,13 @@ CF_IMPLICIT_BRIDGING_ENABLED
 
 COREGRAPHICS_EXPORT CFArrayRef CGFontCopyTableTags(CGFontRef font);
 
+COREGRAPHICS_EXPORT CFTypeID CGFontGetTypeID(void);
+// Not public; no cache here, so no argument is read
+COREGRAPHICS_EXPORT void *CGFontCacheGetLocalCache(void);
+COREGRAPHICS_EXPORT void CGFontCacheReset(void);
+
 COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithFontName(CFStringRef name);
+COREGRAPHICS_EXPORT CGFontRef CGFontCreateWithPlatformFont(void *platformFontReference); // Deprecated
 COREGRAPHICS_EXPORT CGFontRef CGFontRetain(CGFontRef self);
 COREGRAPHICS_EXPORT void CGFontRelease(CGFontRef self);
 
@@ -61,6 +61,10 @@ COREGRAPHICS_EXPORT size_t CGFontGetNumberOfGlyphs(CGFontRef self);
 COREGRAPHICS_EXPORT bool CGFontGetGlyphAdvances(CGFontRef self,
                                                 const CGGlyph *glyphs,
                                                 size_t count, int *advances);
+
+/* The bounding box of each of the glyphs, in glyph space units. False if the boxes cannot be retrieved. */
+COREGRAPHICS_EXPORT bool CGFontGetGlyphBBoxes(CGFontRef self, const CGGlyph *glyphs, size_t count,
+                                              CGRect *bboxes);
 
 COREGRAPHICS_EXPORT CGGlyph CGFontGetGlyphWithGlyphName(CGFontRef self,
                                                         CFStringRef name);

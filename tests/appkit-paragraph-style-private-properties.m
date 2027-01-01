@@ -53,7 +53,8 @@ int main(void) {
         NSData *data = [NSKeyedArchiver archivedDataWithRootObject:frozen requiringSecureCoding:NO error:NULL];
         NSParagraphStyle *back = [NSKeyedUnarchiver unarchivedObjectOfClass:[NSParagraphStyle class] fromData:data error:NULL];
         CHECK(back != nil);
-        CHECK_ALL(back);
+        // macOS writes the secondary line break mode and does not read it back
+        CHECK(back.compositionLanguage == 7 && [back isFullyJustified] && back.spansAllLines && back.secondaryLineBreakMode == 0);
     }
     if (failures == 0) printf("PASS: paragraph style private properties\n");
     return failures ? 1 : 0;

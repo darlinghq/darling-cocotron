@@ -44,6 +44,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+- (id) copyWithZone: (NSZone *) zone {
+    NSEvent_CoreGraphics *copy = [super copyWithZone: zone];
+    [copy->_coreGraphicsEvent retain];
+    return copy;
+}
+
 - (CGEvent *) coreGraphicsEvent {
     return _coreGraphicsEvent;
 }

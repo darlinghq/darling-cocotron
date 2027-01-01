@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSThemeFrame.h>
+#import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSToolbarCustomizationPalette.h>
@@ -31,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <AppKit/NSWindow-Private.h>
 #import <Foundation/NSSet.h>
+#import "../NSWindowFullSizeContent.h"
 
 NSSize _NSToolbarSizeRegular = {40, 40};
 NSSize _NSToolbarSizeSmall = {32, 32};
@@ -42,6 +44,8 @@ const NSNotificationName NSToolbarWillAddItemNotification =
 const NSNotificationName NSToolbarDidRemoveItemNotification =
         @"NSToolbarDidRemoveItemNotification";
 NSString *const NSToolbarItemKey = @"item";
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSString *const NSToolbarNewIndexKey = @"newIndex";
 
 // Private inter-toolbar notification.
 const NSNotificationName NSToolbarChangeAppearanceNotification =
@@ -56,6 +60,11 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
 - (NSView *) _enclosingView;
 @end
 
+@interface NSFont (NSToolbarLabelFonts)
++ (CGFloat) toolbarLabelFontSizeForToolbarSize: (NSUInteger) sizeMode;
++ (NSFont *) toolbarLabelFontOfSize: (CGFloat) size;
+@end
+
 @implementation NSToolbar
 
 - (NSDictionary *) _labelAttributesForSizeMode: (NSToolbarSizeMode) sizeMode {
@@ -65,23 +74,10 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
     [style setLineBreakMode: NSLineBreakByClipping];
     [style setAlignment: NSCenterTextAlignment];
 
-    switch (sizeMode) {
-    case NSToolbarSizeModeSmall:
-        return [NSDictionary
-                dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 10.0],
-                                              NSFontAttributeName, style,
-                                              NSParagraphStyleAttributeName,
-                                              nil];
+    NSFont *font = [NSFont toolbarLabelFontOfSize: [NSFont toolbarLabelFontSizeForToolbarSize: sizeMode]];
 
-    case NSToolbarSizeModeRegular:
-    case NSToolbarSizeModeDefault:
-    default:
-        return [NSDictionary
-                dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 11.0],
-                                              NSFontAttributeName, style,
-                                              NSParagraphStyleAttributeName,
-                                              nil];
-    }
+    return [NSDictionary dictionaryWithObjectsAndKeys: font, NSFontAttributeName, style,
+                                                       NSParagraphStyleAttributeName, nil];
 }
 
 - (NSDictionary *) _labelAttributes {
@@ -135,11 +131,14 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
     [_selectableItems release];
     [_identifiedItems release];
     _window = nil;
+    // The view can outlive the toolbar, until a pool drains: it must not go on using it.
+    [_view setToolbar: nil];
     [_view release];
     _palette = nil;
     if (NS_EXTRA_ALLOCATED(NSToolbar, self)) {
         [NS_EXTRA(NSToolbar, self)->_centeredItemIdentifier release];
         [NS_EXTRA(NSToolbar, self)->_centeredItemIdentifiers release];
+        [NS_EXTRA(NSToolbar, self)->_delegateItemIdentifiers release];
     }
     NS_EXTRA_FREE(NSToolbar, self);
 
@@ -205,6 +204,8 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
 }
 
 - (NSToolbarDisplayMode) displayMode {
+    if ([_window _toolbarShowsIconsOnly])
+        return NSToolbarDisplayModeIconOnly;
     return _displayMode;
 }
 
@@ -249,6 +250,20 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
     return dictionary;
 }
 
+static NSUInteger indexOfItemWithIdentifier(NSArray *items, NSString *identifier) {
+    for (NSUInteger i = 0; i < [items count]; i++)
+        if ([[[items objectAtIndex: i] itemIdentifier] isEqualToString: identifier])
+            return i;
+    return NSNotFound;
+}
+
+// Views of no visible item sort to the end.
+static NSComparisonResult compareItemViews(id first, id second, void *itemViews) {
+    NSUInteger i = [(NSArray *) itemViews indexOfObjectIdenticalTo: first];
+    NSUInteger j = [(NSArray *) itemViews indexOfObjectIdenticalTo: second];
+    return i < j ? NSOrderedAscending : i > j ? NSOrderedDescending : NSOrderedSame;
+}
+
 static BOOL isStandardItemIdentifier(NSString *identifier) {
     if ([identifier isEqualToString: NSToolbarCustomizeToolbarItemIdentifier])
         return YES;
@@ -262,47 +277,82 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
         return YES;
     if ([identifier isEqualToString: NSToolbarShowFontsItemIdentifier])
         return YES;
+    if ([identifier isEqualToString: NSToolbarSidebarTrackingSeparatorItemIdentifier])
+        return YES;
     if ([identifier isEqualToString: NSToolbarSpaceItemIdentifier])
         return YES;
 
     return NO;
 }
 
+static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
+    return [identifier isEqualToString: NSToolbarSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarFlexibleSpaceItemIdentifier] ||
+           [identifier isEqualToString: NSToolbarSeparatorItemIdentifier];
+}
+
 - (NSToolbarItem *) _itemForItemIdentifier: (NSString *) identifier
                  willBeInsertedIntoToolbar: (BOOL) intoToolbar
 {
-    NSToolbarItem *item = [_identifiedItems objectForKey: identifier];
-
-    if (item == nil) {
-        // The delegate does not get
-        // toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar: for the
-        // standard items
-        BOOL standardItem = isStandardItemIdentifier(identifier);
-
-        if (_delegate == nil || standardItem)
-            item = [[[[self toolbarItemClass] alloc]
-                    initWithItemIdentifier: identifier] autorelease];
-        else {
-            item = [_delegate toolbar: self
-                        itemForItemIdentifier: identifier
-                    willBeInsertedIntoToolbar: intoToolbar];
-        }
-
-        if (item != nil) {
-            [_identifiedItems setObject: item forKey: identifier];
-            [item _setToolbar: self];
-        }
+    if (isDuplicateStandardItemIdentifier(identifier)) {
+        NSToolbarItem *item = [[[[self toolbarItemClass] alloc]
+                initWithItemIdentifier: identifier] autorelease];
+        [item _setToolbar: self];
+        return item;
     }
 
-    return item;
+    NSToolbarItem *item = [_identifiedItems objectForKey: identifier];
+    if (item != nil && ![item allowsDuplicatesInToolbar])
+        return item;
+
+    BOOL standardItem = isStandardItemIdentifier(identifier);
+    NSToolbarItem *newItem = nil;
+    BOOL asksDelegate = _delegate != nil && !standardItem &&
+        [_delegate respondsToSelector: @selector(toolbar:itemForItemIdentifier:willBeInsertedIntoToolbar:)];
+
+    if (asksDelegate) {
+        newItem = [_delegate toolbar: self
+               itemForItemIdentifier: identifier
+           willBeInsertedIntoToolbar: intoToolbar];
+    } else if (item == nil && [identifier isEqualToString: NSToolbarSidebarTrackingSeparatorItemIdentifier]) {
+        // With no split view named, the toolbar view takes the window's sidebar.
+        newItem = [NSTrackingSeparatorToolbarItem trackingSeparatorToolbarItemWithIdentifier: identifier
+                                                                                  splitView: nil
+                                                                               dividerIndex: 0];
+        [newItem setMinSize: NSMakeSize(1, 1)];
+        [newItem setMaxSize: NSMakeSize(1, 1)];
+        [newItem setEnabled: NO];
+    } else if (item != nil) {
+        newItem = [item view] == nil ? [[item copy] autorelease] : item;
+    } else if (_delegate == nil || standardItem) {
+        newItem = [[[[self toolbarItemClass] alloc]
+                initWithItemIdentifier: identifier] autorelease];
+    }
+
+    if (newItem != nil) {
+        if (item == nil && (_delegate == nil || ![newItem allowsDuplicatesInToolbar])) {
+            [_identifiedItems setObject: newItem forKey: identifier];
+            if (asksDelegate) {
+                if (NS_EXTRA(NSToolbar, self)->_delegateItemIdentifiers == nil)
+                    NS_EXTRA(NSToolbar, self)->_delegateItemIdentifiers = [[NSMutableSet alloc] init];
+                [NS_EXTRA(NSToolbar, self)->_delegateItemIdentifiers addObject: identifier];
+            }
+        }
+        [newItem _setToolbar: self];
+    }
+
+    return newItem;
 }
 
-- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers {
+// The delegate is told whether the items are for the toolbar, or only to show what could go there.
+- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers
+          willBeInsertedIntoToolbar: (BOOL) intoToolbar
+{
     NSMutableArray *result = [NSMutableArray array];
 
     for (NSToolbarItemIdentifier identifier in identifiers) {
         NSToolbarItem *item = [self _itemForItemIdentifier: identifier
-                                 willBeInsertedIntoToolbar: NO];
+                                 willBeInsertedIntoToolbar: intoToolbar];
 
         if (item != nil)
             [result addObject: item];
@@ -311,22 +361,45 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     return result;
 }
 
+- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers {
+    return [self _itemsWithIdentifiers: identifiers willBeInsertedIntoToolbar: NO];
+}
+
+// The height of an expanded toolbar over a full-size content view depends on whether there are items and on their views.
+- (void) _itemsChanged {
+    if (NS_EXTRA(NSToolbar, self)->_updatingHeight || ![_window _hasFullSizeContentView])
+        return;
+    NS_EXTRA(NSToolbar, self)->_updatingHeight = YES; // the layout loads the default items
+    [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
+    NS_EXTRA(NSToolbar, self)->_updatingHeight = NO;
+}
+
 - (void) _insertItem: (NSToolbarItem *) item atIndex: (NSInteger) index {
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSToolbarWillAddItemNotification
                           object: self
                         userInfo: [NSDictionary dictionaryWithObjectsAndKeys: item, @"item", [NSNumber numberWithInteger: index], @"index", nil]];
 
+    [self willChangeValueForKey: @"itemIdentifiers"];
     [_items insertObject: item atIndex: index];
     [_view _insertItem: item atIndex: index];
+    [self _itemsChanged];
+    [self didChangeValueForKey: @"itemIdentifiers"];
 }
 
 - (void) _removeItemAtIndex: (NSInteger) index {
     NSToolbarItem *item = [[[_items objectAtIndex: index] retain] autorelease];
 
+    [self willChangeValueForKey: @"itemIdentifiers"];
     [_items removeObjectAtIndex: index];
     [_view _removeItemAtIndex: index];
+    [self _itemsChanged];
+    [self didChangeValueForKey: @"itemIdentifiers"];
 
+    [self _postDidRemoveItem: item atIndex: index];
+}
+
+- (void) _postDidRemoveItem: (NSToolbarItem *) item atIndex: (NSInteger) index {
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSToolbarDidRemoveItemNotification
                           object: self
@@ -369,10 +442,18 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
 {
     NSToolbarItem *item = [self _itemForItemIdentifier: identifier
                              willBeInsertedIntoToolbar: YES];
+    // the delegate knows no such item
+    if (item == nil)
+        return;
     [self _insertItem: item atIndex: index];
 
     if ([self autosavesConfiguration])
         [self saveConfiguration];
+}
+
+// The delegate is asked for a new item the next time.
+- (void) _forgetItemWithIdentifier: (NSString *) identifier {
+    [_identifiedItems removeObjectForKey: identifier];
 }
 
 - (void) removeItemAtIndex: (NSInteger) index {
@@ -382,22 +463,73 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
         [self saveConfiguration];
 }
 
-// called from drag&drop
-- (void) _setItemsWithIdentifiersFromArray: (NSArray *) identifiers {
+// Behaviour measured on macOS 26 through the public API: items whose identifier stays are kept, only new ones are
+// asked for (as inserted) and announced, the removed ones are announced last (as macOS does in a window), and nil
+// raises.
+// Test: tests/appkit-toolbar-item-identifiers.m
+- (void) setItemIdentifiers: (NSArray *) identifiers {
+    if (identifiers == nil)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"NSToolbar item identifiers cannot be nil"];
+
+    NSArray *oldItems = [[_items copy] autorelease];
+    NSMutableArray *unused = [NSMutableArray arrayWithArray: _items];
     [_items removeAllObjects];
-    [_items addObjectsFromArray: [self _itemsWithIdentifiers: identifiers]];
+
+    for (NSString *identifier in identifiers) {
+        NSUInteger i = indexOfItemWithIdentifier(unused, identifier);
+        if (i != NSNotFound) {
+            [_items addObject: [unused objectAtIndex: i]];
+            [unused removeObjectAtIndex: i];
+            continue;
+        }
+        i = indexOfItemWithIdentifier(_items, identifier);
+        // macOS drops duplicates only outside a window and raises in one; Darling always drops them.
+        if (i != NSNotFound && ![[_items objectAtIndex: i] allowsDuplicatesInToolbar])
+            continue;
+        NSToolbarItem *item = [self _itemForItemIdentifier: identifier
+                                 willBeInsertedIntoToolbar: YES];
+        if (item != nil)
+            [self _insertItem: item atIndex: [_items count]];
+    }
+
+    // Only the views of removed items leave: a kept one may hold the focus.
+    for (NSToolbarItem *item in unused) {
+        [[item _enclosingView] removeFromSuperview];
+
+        // As on macOS, the delegate is asked again if the item comes back. Items from a nib stay cached: the
+        // cache is their only source.
+        NSString *identifier = [item itemIdentifier];
+        if ([NS_EXTRA(NSToolbar, self)->_delegateItemIdentifiers containsObject: identifier] &&
+            indexOfItemWithIdentifier(_items, identifier) == NSNotFound)
+            [_identifiedItems removeObjectForKey: identifier];
+    }
+    // Layout leaves the views it already has where they are, and customizing takes a view's index for its item's.
+    NSMutableArray *itemViews = [NSMutableArray array];
+    for (NSToolbarItem *item in _items)
+        [itemViews addObject: [item _enclosingView]];
+    [_view sortSubviewsUsingFunction: compareItemViews context: itemViews];
+    [_view layoutViews];
+
+    for (NSToolbarItem *item in unused)
+        [self _postDidRemoveItem: item atIndex: [oldItems indexOfObjectIdenticalTo: item]];
 
     if ([self autosavesConfiguration])
         [self saveConfiguration];
 }
 
 - (NSArray *) _defaultToolbarItems {
+    return [self _defaultToolbarItemsToBeInserted: NO];
+}
+
+- (NSArray *) _defaultToolbarItemsToBeInserted: (BOOL) intoToolbar {
     NSArray *result = nil;
 
     if ([_delegate
                 respondsToSelector: @selector(toolbarDefaultItemIdentifiers:)])
         result = [self _itemsWithIdentifiers:
-                               [_delegate toolbarDefaultItemIdentifiers: self]];
+                               [_delegate toolbarDefaultItemIdentifiers: self]
+                   willBeInsertedIntoToolbar: intoToolbar];
 
     if (result == nil)
         result = _defaultItems;
@@ -409,7 +541,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     if (_loadDefaultItems) {
         _loadDefaultItems = NO;
 
-        NSArray *items = [self _defaultToolbarItems];
+        NSArray *items = [self _defaultToolbarItemsToBeInserted: YES];
 
         while ([_items count])
             [self _removeItemAtIndex: 0];
@@ -429,7 +561,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
         return;
 
     _sizeMode = [toolbar sizeMode];
-    _displayMode = [toolbar displayMode];
+    _displayMode = toolbar->_displayMode;
 
     [_window _toolbarSizeDidChangeFromOldHeight: [self visibleHeight]];
 }
@@ -446,6 +578,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
         return;
     laidOut = YES;
     [_view layoutViews];
+    [self _itemsChanged];
     laidOut = NO;
 }
 
@@ -553,7 +686,7 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     [self setDisplayMode: displayMode];
     [self setSizeMode: sizeMode];
 
-    _items = [[self _itemsWithIdentifiers: identifiers] mutableCopy];
+    _items = [[self _itemsWithIdentifiers: identifiers willBeInsertedIntoToolbar: YES] mutableCopy];
 
     [self setVisible: visible];
     [self setAutosavesConfiguration: autosavesConfiguration];
@@ -616,6 +749,16 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
 
 - (void) setPreferredPrincipalItemWidthRatio: (CGFloat) ratio {
     NS_EXTRA(NSToolbar, self)->_preferredPrincipalItemWidthRatio = ratio;
+}
+
+// Private and undocumented. GUESS from the name: the least width kept for the window title when it is on one line with
+// the toolbar items. The CGFloat type and the default of 0 are guesses too. Only stored: the layout does not use it.
+- (CGFloat) minimumInlineWindowTitleWidth {
+    return NS_EXTRA(NSToolbar, self)->_minimumInlineWindowTitleWidth;
+}
+
+- (void) setMinimumInlineWindowTitleWidth: (CGFloat) width {
+    NS_EXTRA(NSToolbar, self)->_minimumInlineWindowTitleWidth = width;
 }
 
 - (NSToolbarItemIdentifier) centeredItemIdentifier {
@@ -684,17 +827,14 @@ static BOOL isStandardItemIdentifier(NSString *identifier) {
     }
 }
 
+- (BOOL) _isSelectableItemIdentifier: (NSString *) identifier {
+    return [_delegate respondsToSelector: @selector(toolbarSelectableItemIdentifiers:)] &&
+            [[_delegate toolbarSelectableItemIdentifiers: self] containsObject: identifier];
+}
+
 - (void) didSelectToolbarItem: (NSString *) identifier {
-    // Cocoa says the selectedItemIdentifier is updated only if the item is in
-    // the selectableItems
-    if ([_delegate respondsToSelector: @selector
-                   (toolbarSelectableItemIdentifiers:)]) {
-        NSArray *selectableIdentifiers =
-                [_delegate toolbarSelectableItemIdentifiers: self];
-        if ([selectableIdentifiers containsObject: identifier]) {
-            [self setSelectedItemIdentifier: identifier];
-        }
-    }
+    if ([self _isSelectableItemIdentifier: identifier])
+        [self setSelectedItemIdentifier: identifier];
 }
 
 - (BOOL) customizationPaletteIsRunning {

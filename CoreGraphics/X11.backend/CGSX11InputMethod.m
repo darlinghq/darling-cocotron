@@ -24,6 +24,7 @@ along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 #include <math.h>
 #include <string.h>
 #include <wchar.h>
+#include <elfcalls.h>
 
 // Whether the locale modifiers (XMODIFIERS, as XSetLocaleModifiers("") returns them) name an input method other
 // than Xlib's own: "@im=none" and "@im=local" are the built-in one, and so is no @im at all.
@@ -192,6 +193,12 @@ static XIC createInputContext(XIM xim, Window window, XIMCallback callbacks[4], 
 #endif
 }
 
+@interface CGSX11InputContext ()
+-(void) preeditReplaceCharactersFrom:(int) first length:(int) length withText:(NSString*) text caret:(int) caret;
+-(void) preeditMoveCaretTo:(int) position direction:(XIMCaretDirection) direction;
+-(void) preeditDone;
+@end
+
 // The composition is held as the code points the input method sent: its draw callback replaces a range of
 // characters, counted in characters, not UTF-16 units.
 
@@ -244,12 +251,6 @@ static void preeditCaretCallback(XIC ic, XPointer clientData, XPointer callData)
 		[(CGSX11InputContext*) clientData preeditMoveCaretTo: caret->position direction: caret->direction];
 }
 
-@interface CGSX11InputContext ()
--(void) preeditReplaceCharactersFrom:(int) first length:(int) length withText:(NSString*) text caret:(int) caret;
--(void) preeditMoveCaretTo:(int) position direction:(XIMCaretDirection) direction;
--(void) preeditDone;
-@end
-
 @implementation CGSX11InputContext
 
 -(instancetype) initWithWindow:(CGSWindowX11*) window method:(CGSX11InputMethod*) method
@@ -278,10 +279,10 @@ static void preeditCaretCallback(XIC ic, XPointer clientData, XPointer callData)
 	if (xim == NULL)
 		return;
 
-	_callbacks[0] = (XIMCallback) { (XPointer) self, (XIMProc) preeditStartCallback };
-	_callbacks[1] = (XIMCallback) { (XPointer) self, (XIMProc) preeditDoneCallback };
-	_callbacks[2] = (XIMCallback) { (XPointer) self, (XIMProc) preeditDrawCallback };
-	_callbacks[3] = (XIMCallback) { (XPointer) self, (XIMProc) preeditCaretCallback };
+	_callbacks[0] = (XIMCallback) { (XPointer) self, (XIMProc) ELFCALLS_STRIP(preeditStartCallback) };
+	_callbacks[1] = (XIMCallback) { (XPointer) self, (XIMProc) ELFCALLS_STRIP(preeditDoneCallback) };
+	_callbacks[2] = (XIMCallback) { (XPointer) self, (XIMProc) ELFCALLS_STRIP(preeditDrawCallback) };
+	_callbacks[3] = (XIMCallback) { (XPointer) self, (XIMProc) ELFCALLS_STRIP(preeditCaretCallback) };
 	_ic = createInputContext(xim, _window->_window, _callbacks, &_onTheSpot);
 	if (_ic == NULL)
 		return;

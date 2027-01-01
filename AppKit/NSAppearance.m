@@ -26,8 +26,10 @@
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorSpace.h>
 #import <CoreGraphics/CoreGraphics.h>
+#import <AppKit/NSPrivateConstants.h>
 
 NSString *const NSAppearanceNameAqua = @"NSAppearanceNameAqua";
+NSString *const NSAppearanceNameFunctionRow = @"NSAppearanceNameFunctionRow"; // Undocumented
 NSString *const NSAppearanceNameDarkAqua = @"NSAppearanceNameDarkAqua";
 NSString *const NSAppearanceNameSystem = @"NSAppearanceNameSystem";
 NSString *const NSAppearanceNameTouchBar = @"NSAppearanceNameTouchBar";
@@ -330,3 +332,6 @@ static const CGFloat NSAppearanceTrackCornerSize = 15;
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const NSAppleNoRedisplayAppearancePreferenceChanged = @"AppleNoRedisplayAppearancePreferenceChanged";

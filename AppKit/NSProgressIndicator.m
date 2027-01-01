@@ -173,7 +173,7 @@ static char progressIndicatorFontKey;
 
 - (void) drawIndeterminateCircular {
     // the leading spoke moves clockwise as the animation runs; at rest it is at the top
-    NSInteger phase = lround(_animationValue * 11);
+    NSInteger phase = [[self graphicsStyle] spinningProgressPhaseForAnimation: _animationValue];
 
     [[self graphicsStyle] drawSpinningProgressIndicatorInRect: [self _spinnerRect] phase: phase];
 }
@@ -262,12 +262,14 @@ static char progressIndicatorFontKey;
 
 - (void) setStyle: (NSProgressIndicatorStyle) value {
     _style = value;
+    [self invalidateIntrinsicContentSize];
     [self sizeToFit];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setControlSize: (NSControlSize) value {
     _size = value;
+    [self invalidateIntrinsicContentSize];
     [self sizeToFit];
     [self setNeedsDisplay: YES];
 }
@@ -310,12 +312,16 @@ static char progressIndicatorFontKey;
 
 - (void) setAnimationDelay: (double) delay {
     _animationDelay = delay;
-    [self _invalidateTimer];
-    [self _buildTimer];
+    // a stopped indicator stays stopped
+    if (_animationTimer != nil) {
+        [self _invalidateTimer];
+        [self _buildTimer];
+    }
 }
 
 - (void) setIndeterminate: (BOOL) flag {
     _isIndeterminate = flag;
+    [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
 
@@ -342,6 +348,18 @@ static char progressIndicatorFontKey;
 
         [self setFrameSize: NSMakeSize(side, side)];
     }
+}
+
+// QUIRK: a bar has a natural height of 20 points, or 12 for the small and mini control sizes, and no natural width; a
+// spinning indicator is the square of -sizeToFit, except that a determinate one is not smaller than 16 points. Not
+// documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: appkit-progress-intrinsic-size.m
+- (NSSize) intrinsicContentSize {
+    BOOL isSmall = _size == NSSmallControlSize || _size == NSMiniControlSize;
+
+    if (_style != NSProgressIndicatorSpinningStyle)
+        return NSMakeSize(NSViewNoIntrinsicMetric, isSmall ? 12 : 20);
+    CGFloat side = _size == NSMiniControlSize && _isIndeterminate ? 10 : (isSmall ? 16 : 32);
+    return NSMakeSize(side, side);
 }
 
 - (void) _runThreadedAnimation: (id) arg {
@@ -397,10 +415,9 @@ static char progressIndicatorFontKey;
 }
 
 - (void) animate: sender {
-    _animationValue += 1.0 / [self bounds].size.width;
-
-    if (_animationValue > 1)
-        _animationValue = 0;
+    _animationValue = [[self graphicsStyle] progressAnimationAfter: _animationValue
+                                                             width: [self bounds].size.width
+                                                          spinning: _style == NSProgressIndicatorSpinningStyle];
 
     [self setNeedsDisplay: YES];
 }

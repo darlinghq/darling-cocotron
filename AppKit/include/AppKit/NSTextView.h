@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSText.h>
+#import <AppKit/NSTextContent.h>
 #import <AppKit/NSTextInput.h>
 #import <AppKit/NSTextInputClient.h>
 #import <AppKit/NSLayoutManager.h>
@@ -38,7 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSTextStorage, NSLayoutManager, NSTextContainer, NSUndoManager;
+@class NSTextFinder, NSTextStorage, NSLayoutManager, NSTextContainer, NSUndoManager;
 @class NSRulerView, NSRulerMarker, NSOrthography, NSSharingServicePicker, NSTextAttachment, NSMenu, NSEvent;
 @protocol NSTextAttachmentCell;
 
@@ -83,6 +84,7 @@ APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextStyle;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextAlignment;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextColorPicker;
 APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextList;
+APPKIT_EXPORT NSString *const NSTouchBarItemIdentifierTextFormat;
 
 @class NSUndoTyping;
 
@@ -105,7 +107,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 // Legacy ObjC ABI (i386): instance size must stay 0x54, Apple's. All state
 // is in the extra struct, which NSText holds the pointer to. Add new state to
 // the extra struct, never as an ivar.
-@interface NSTextView : NSText <NSTextInput, NSTextInputClient, NSTextLayoutOrientationProvider, NSUserInterfaceValidations> {
+@interface NSTextView : NSText <NSTextInput, NSTextInputClient, NSTextLayoutOrientationProvider, NSUserInterfaceValidations,
+        NSTextContent> {
     NS_EXTRA_IVARS_BEGIN(NSTextView)
         NSTextStorage *_textStorage;
         NSTextContainer *_textContainer;
@@ -138,6 +141,9 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _usesFontPanel;
         BOOL _usesFindBar;
         BOOL _allowsUndo;
+        // Set while a method changes the text for the application, which records no undo
+        int _programmaticChange;
+        BOOL _commandRecordsUndo;
 
         NSMutableArray *_selectedRanges;
         NSArray *_initialRanges; // selected ranges at the start of a selection
@@ -151,6 +157,8 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         BOOL _didSendTextDidEndNotification;
         NSUInteger _selectionOrigin; // for keyboard selection sanity.
+        BOOL _hasVerticalGoal; // the last command moved up or down
+        CGFloat _verticalGoal; // the x position it keeps on the way
         NSInteger _killSequenceKind; // the last kill command's kind, 0 after anything else
         NSUInteger _killSequenceLocation; // insertion point it left behind
 
@@ -163,7 +171,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
         NSUndoManager *_fieldEditorUndoManager;
         BOOL _processingKeyEvent;
-        BOOL _firstResponderButNotEditingYet;
+        BOOL _editing; // the user has begun to edit: see -_beginEditing
 
         NSInteger _spellCheckerDocumentTag;
         BOOL _isContinuousSpellCheckingEnabled;
@@ -204,7 +212,12 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _pendingTypedRangeValid;
         NSRange _pendingTypedRange;
         BOOL _applyAllTextCheckingResults;
-        NSWritingToolsBehavior _writingToolsBehavior;
+        NSInteger _writingToolsBehavior;
+        NSUInteger _writingToolsAllowedInputOptions;
+        NSInteger _mathExpressionCompletionType;
+        NSTextFinder *_textFinder;
+        NSAttributedString *_placeholderForEmptyText;
+        NSString *_contentType;
     NS_EXTRA_IVARS_END_IN_SUPER(NSTextView)
 }
 
@@ -218,6 +231,11 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 
 // Stored only: there are no Writing Tools. The default is NSWritingToolsBehaviorDefault (also on a field editor).
 @property(nonatomic) NSWritingToolsBehavior writingToolsBehavior API_AVAILABLE(macos(15.0));
+// Private AppKit query (macOS 15+); Writing Tools are unsupported.
++ (BOOL) _supportsWritingTools;
+// Stored only, default 0: an NSWritingToolsAllowedInputOptions set and an NSTextView.MathExpressionCompletionType (GUESS: the first is an NS_OPTIONS set, so NSUInteger; the second is an NSInteger-sized enum).
+@property(nonatomic) NSUInteger writingToolsAllowedInputOptions API_AVAILABLE(macos(15.0));
+@property(nonatomic) NSInteger mathExpressionCompletionType API_AVAILABLE(macos(15.0));
 
 - (void) setNeedsDisplayInRect: (NSRect) rect avoidAdditionalLayout: (BOOL) avoidLayout;
 
@@ -264,6 +282,14 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 - (void) orderFrontSpacingPanel: (nullable id) sender;
 - (void) orderFrontListPanel: (nullable id) sender;
 - (void) orderFrontTablePanel: (nullable id) sender;
+
+// Writing direction commands
+- (void) makeBaseWritingDirectionNatural: (nullable id) sender;
+- (void) makeBaseWritingDirectionLeftToRight: (nullable id) sender;
+- (void) makeBaseWritingDirectionRightToLeft: (nullable id) sender;
+- (void) makeTextWritingDirectionNatural: (nullable id) sender;
+- (void) makeTextWritingDirectionLeftToRight: (nullable id) sender;
+- (void) makeTextWritingDirectionRightToLeft: (nullable id) sender;
 
 // Override points
 - (void) drawViewBackgroundInRect: (NSRect) rect;
@@ -424,6 +450,17 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 @property(nonatomic) BOOL usesFindBar;
 @property(nonatomic) BOOL usesInspectorBar;
 - (void) performFindPanelAction: (id) sender;
+// With usesFindBar the sender's tag is an NSTextFinderAction and the find bar of the enclosing scroll view is used;
+// without it the find panel.
+- (void) performTextFinderAction: (nullable id) sender;
+
+// The NSTextFinderClient methods that NSText does not already have.
+@property(nonatomic, readonly) NSRange firstSelectedRange;
+@property(nonatomic, readonly) BOOL allowsMultipleSelection;
+- (NSView *) contentViewAtIndex: (NSUInteger) index effectiveCharacterRange: (nullable NSRangePointer) outRange;
+- (NSArray<NSValue *> *) rectsForCharacterRange: (NSRange) range;
+- (BOOL) shouldReplaceCharactersInRanges: (NSArray<NSValue *> *) ranges withStrings: (NSArray<NSString *> *) strings;
+- (void) didReplaceCharacters;
 
 - (void) setLayoutOrientation:(NSTextLayoutOrientation)orientation;
 
@@ -441,35 +478,6 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 // Text views for document contents, rich and plain, in a scroll view (10.14)
 + (NSScrollView *) scrollableDocumentContentTextView;
 + (NSScrollView *) scrollablePlainDocumentContentTextView;
-
-@end
-
-@interface NSObject (NSTextView_undoManager)
-- (NSUndoManager *) undoManagerForTextView: (NSTextView *) textView;
-@end
-
-@interface NSObject (NSTextView_delegate)
-
-- (BOOL) textView: (NSTextView *) textView doCommandBySelector: (SEL) selector;
-- (NSArray *) textView: (NSTextView *) textView
-                completions: (NSArray *) words
-        forPartialWordRange: (NSRange) range
-        indexOfSelectedItem: (NSInteger *) index;
-
-- (void) textViewDidChangeSelection: (NSNotification *) note;
-
-- (NSRange) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRange: (NSRange) oldSelectedCharRange
-                             toCharacterRange: (NSRange) newSelectedCharRange;
-- (NSArray *) textView: (NSTextView *) textView
-        willChangeSelectionFromCharacterRanges:
-                (NSArray *) oldSelectedCharRanges
-                             toCharacterRanges:
-                                     (NSArray *) newSelectedCharRanges;
-
-- (BOOL) textView: (NSTextView *) textView
-        shouldChangeTextInRange: (NSRange) affectedCharRange
-              replacementString: (NSString *) replacementString;
 
 @end
 

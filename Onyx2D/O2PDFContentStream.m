@@ -24,6 +24,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFDictionary.h>
 #import <Onyx2D/O2PDFPage.h>
 
+// A chain of forms that each draw the next one twice is exponential in its length, so the depth alone does not bound
+// the work: the forms drawn from inside a form are counted too. Those the page draws itself are in proportion to its size.
+// Much more than maxNestedForms and a hostile file holds up the program for long.
+static const NSUInteger maxFormDepth = 32;
+static const NSUInteger maxNestedForms = 100000;
+
 @implementation O2PDFContentStream
 
 - initWithStreams: (NSArray *) streams
@@ -33,16 +39,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _streams = [streams retain];
     _resources = [resources retain];
     _parent = [parent retain];
+    _document = [[parent document] retain];
     return self;
 }
 
 - initWithPage: (O2PDFPage *) page {
     O2PDFDictionary *dictionary = [page dictionary];
     O2PDFDictionary *resources;
+    O2PDFObject *inherited;
     O2PDFObject *contents;
     NSMutableArray *streams = [NSMutableArray array];
 
-    if (![dictionary getDictionaryForKey: "Resources" value: &resources])
+    // a page takes Resources from its ancestors (PDF 32000-1 7.7.3.4)
+    if (!O2PDFGetPageObjectForKey(page, "Resources", &inherited) ||
+        ![inherited checkForType: kO2PDFObjectTypeDictionary value: &resources])
         resources = nil;
     if (![dictionary getObjectForKey: "Contents" value: &contents])
         contents = nil;
@@ -64,7 +74,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSLog(@"contents is not an array or stream, got %@", contents);
     }
 
-    return [self initWithStreams: streams resources: resources parent: nil];
+    [self initWithStreams: streams resources: resources parent: nil];
+    _document = [[page document] retain];
+    return self;
 }
 
 - initWithStream: (O2PDFStream *) stream
@@ -80,11 +92,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_streams release];
     [_resources release];
     [_parent release];
+    [_document release];
     [super dealloc];
 }
 
 - (NSArray *) streams {
     return _streams;
+}
+
+- (O2PDFDocument *) document {
+    return _document;
 }
 
 - (id) resourceForCategory: (const char *) category name: (const char *) name {
@@ -98,24 +115,36 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [_parent resourceForCategory: category name: name];
 }
 
-- (void) replaceResource: (O2PDFObject *) object
-             forCategory: (const char *) category
-                    name: (const char *) name
-              withObject: (id) replacement
-{
-    O2PDFObject *result;
-    O2PDFDictionary *sub;
+- (BOOL) mayDrawForm: (O2PDFStream *) form {
+    O2PDFContentStream *page = self;
+    NSUInteger depth = 0;
 
-    if ([_resources getDictionaryForKey: category value: &sub])
-        if ([sub getObjectForKey: name value: &result]) {
-            if (result == object)
-                [sub setObjectForKey: name value: replacement];
-        }
+    for (O2PDFContentStream *stream = self; stream != nil; stream = stream->_parent) {
+        if ([stream->_streams indexOfObjectIdenticalTo: form] != NSNotFound)
+            return NO;
+        page = stream;
+        depth++;
+    }
+    // depth counts the page's own stream
+    if (depth > maxFormDepth)
+        return NO;
+    if (depth == 1 || page->_nestedForms++ < maxNestedForms)
+        return YES;
+    if (page->_nestedForms == maxNestedForms + 1)
+        NSLog(@"PDF page draws more than %lu forms inside forms, the rest of them are left out",
+              (unsigned long) maxNestedForms);
+    return NO;
+}
 
-    return [_parent replaceResource: object
-                        forCategory: category
-                               name: name
-                         withObject: replacement];
+- (void) saveState {
+    _savedStates++;
+}
+
+- (BOOL) restoreState {
+    if (_savedStates == 0)
+        return NO;
+    _savedStates--;
+    return YES;
 }
 
 @end

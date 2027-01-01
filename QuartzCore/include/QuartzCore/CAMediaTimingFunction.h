@@ -20,12 +20,12 @@ CA_EXPORT CAMediaTimingFunctionName const kCAMediaTimingFunctionDefault;
 }
 
 - (id) initWithControlPoints: (float)
-                         c1x: (float) c1y
+                         c1x :(float) c1y
                             :(float) c2x
                             :(float) c2y;
 
 + (instancetype) functionWithControlPoints: (float)
-                        c1x: (float) c1y
+                        c1x :(float) c1y
                            :(float) c2x
                            :(float) c2y;
 

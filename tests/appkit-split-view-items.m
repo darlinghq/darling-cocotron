@@ -50,8 +50,9 @@ int main(void)
         expect(childrenMatchItems(split), @"items' controllers are the children");
         expect(listController.parentViewController == split, @"item controller parent");
 
-        NSSplitView *splitView = (NSSplitView *)split.view;
-        expect(splitView == split.splitView, @"the view is the split view");
+        (void)split.view;
+        NSSplitView *splitView = split.splitView;
+        expect(splitView.superview == split.view, @"the split view is inside the controller's view");
         expect([splitView.subviews isEqual:(@[ sidebarController.view.superview, listController.view.superview, detailController.view.superview ])],
                @"loading the view adds the wrappers of the item views in order");
 

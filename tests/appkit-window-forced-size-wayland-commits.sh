@@ -12,8 +12,13 @@ fail() { echo "FAIL: $mode: $1"; status=1; }
 grep -q '^CONFIGURED' "$server_out" || fail "the window was never configured"
 case $mode in
 plain) ! grep -q '^COMMIT 1000 ' "$server_out" || fail "a surface of the configured size was committed" ;;
-maximized|sequence|fullscreen|borderless)
+maximized|maximized-setframe|sequence|fullscreen|borderless)
     grep -q '^COMMIT 1000 600$' "$server_out" || fail "no surface of 1000x600 was committed" ;;
+esac
+case $mode in
+maximized-setframe)
+    last_commit=$(grep '^COMMIT ' "$server_out" | tail -n 1)
+    [ "$last_commit" = "COMMIT 1000 600" ] || fail "last committed surface changed after setFrame: $last_commit" ;;
 esac
 case $mode in
 maximized|sequence)

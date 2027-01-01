@@ -95,6 +95,13 @@ extern void *CGContextDelegateGetInfo(CGContextDelegateRef delegate);
 // Sets (or, with NULL, removes) the callback of a kind.
 extern void CGContextDelegateSetCallback(CGContextDelegateRef delegate,
         CGContextDelegateCallbackName name, CGContextDelegateCallback callback);
+// Sets several callbacks from a table of count {kind, callback} entries. The
+// shape is inferred from what a client passes at run time (a table pointer and
+// a count; each entry a callback kind in the low 32 bits of its first word and
+// the callback in its second). A table any of whose entries does not look like
+// that sets nothing.
+extern void CGContextDelegateSetCallbacks(CGContextDelegateRef delegate,
+        const void *table, size_t count);
 
 // A context that hands its drawing to the delegate's callbacks and draws
 // nothing itself. type is what CGContextGetType reports for it. The graphics

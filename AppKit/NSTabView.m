@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpButton.h> // for indexOfSelectedItem definition
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTabView.h>
+#import <AppKit/NSTabViewController.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSWindow.h>
@@ -35,6 +36,11 @@ id _NSTabViewFloatingCell = nil;
 @interface NSTabViewItem (NSTabViewItem_private)
 - (void) setTabView: (NSTabView *) tabView;
 - (void) setTabState: (NSTabState) tabState;
+@end
+
+@interface NSTabViewController (NSTabViewPrivate)
+- (void) _tabViewDidMoveToWindow;
+- (void) _tabViewItem: (NSTabViewItem *) item didChange: (NSString *) key;
 @end
 
 // QUIRK: a tab view holds a tab position and a border type, and its tab view type follows them.
@@ -187,6 +193,10 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
 }
 
 - (void) dealloc {
+    // An item must not keep pointing at a freed tab view (its setLabel: and setView: message it).
+    for (NSTabViewItem *item in _items)
+        if ([item tabView] == self)
+            [item setTabView: nil];
     [_items release];
     _selectedItem = nil;
     [_font release];
@@ -209,6 +219,7 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
     }
     _controlSize = controlSize;
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (NSSize) minimumSize {
@@ -310,6 +321,26 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     return YES;
 }
 
+// QUIRK: the alignment rectangle is what the view draws, not its frame, so a tab view's frame is larger than the size its
+// constraints give (VLC 3.0 Open.xib: frame 576x278, height constraint 262). By type and control size (regular, small,
+// mini); large has none. Not affected by frame size, drawsBackground or tabViewBorderType. Mac probe P9, black-box on
+// macOS 26.1. Test: appkit-tabview-alignment-insets.
+- (NSEdgeInsets) alignmentRectInsets {
+    // top, left, bottom, right
+    static const CGFloat insets[5][3][4] = {
+        {{6, 7, 10, 7}, {3, 7, 10, 7}, {2, 7, 10, 7}}, // top tabs
+        {{4, 5, 10, 7}, {4, 3, 10, 7}, {4, 2, 10, 7}}, // left tabs
+        {{4, 7, 6, 7}, {4, 7, 5, 7}, {4, 7, 2, 7}},    // bottom tabs
+        {{4, 7, 10, 6}, {4, 7, 10, 5}, {4, 7, 10, 2}}, // right tabs
+        {{2, 4, 4, 4}, {2, 3, 4, 3}, {2, 3, 4, 3}},    // no tabs, bezel
+    };
+
+    if ((NSUInteger) _type >= 5 || (NSUInteger) _controlSize >= 3)
+        return NSEdgeInsetsMake(0, 0, 0, 0);
+    const CGFloat *i = insets[_type][_controlSize];
+    return NSEdgeInsetsMake(i[0], i[1], i[2], i[3]);
+}
+
 - (NSRect) contentRect {
     NSTabViewMargins m = NSTabViewContentMargins(_type, _controlSize);
     NSRect bounds = [self bounds];
@@ -369,6 +400,8 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (void) setDelegate: delegate {
     _delegate = delegate;
+    // Remembered, because the delegate is not retained: any other one can be gone when the tab view leaves its window.
+    NS_EXTRA(NSTabView, self)->_delegateIsController = [delegate isKindOfClass: [NSTabViewController class]];
 }
 
 - (void) setFont: (NSFont *) font {
@@ -382,12 +415,14 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     _position = NSTabViewDefaultPosition(type);
     NS_EXTRA(NSTabView, self)->_borderType = NSTabViewDefaultBorderType(type);
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (void) setTabPosition: (NSTabPosition) position {
     _position = position;
     _type = NSTabViewTypeForPositionAndBorder(_type, position, NS_EXTRA(NSTabView, self)->_borderType);
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (void) setTabViewBorderType: (NSTabViewBorderType) borderType {
@@ -395,6 +430,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     if (_position == NSTabPositionNone)
         _type = NSTabViewTypeForPositionAndBorder(_type, _position, borderType);
     [self setNeedsDisplay: YES];
+    [self invalidateIntrinsicContentSize]; // the alignment insets follow the type and size
 }
 
 - (void) setDrawsBackground: (BOOL) flag {
@@ -483,15 +519,20 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
             }
         }
 
-        if (newIndex == NSNotFound) {
-            [[_selectedItem view] removeFromSuperview];
-            _selectedItem = nil;
-        } else {
+        if (newIndex != NSNotFound)
             [self selectTabViewItemAtIndex: newIndex];
+        // No other item, or the delegate refused it: macOS 26.7.3 then has no selected item.
+        if (_selectedItem == item) {
+            [[item view] removeFromSuperview];
+            _selectedItem = nil;
         }
     }
 
+    [item retain];
     [_items removeObject: item];
+    if ([item tabView] == self)
+        [item setTabView: nil];
+    [item release];
 
     if ([_delegate respondsToSelector: @selector
                    (tabViewDidChangeNumberOfTabViewItems:)])
@@ -529,16 +570,45 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         [[_selectedItem view] setFrame: [self contentRect]];
 }
 
+// The view of the selected tab follows the size of the tab view, and its constraints reach the window through the
+// autoresizing mask (macOS 26.7.3 gives the view this mask when it is shown, black-box probe).
+// Test: tests/appkit-view-controller-preferred-size.m
+- (void) _addItemView: (NSView *) view {
+    [self addSubview: view];
+    [view setFrame: [self contentRect]];
+    [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+}
+
+// The selected view of a tab view from a nib is among the decoded subviews and did not pass through -_addItemView:.
+- (void) viewWillMoveToWindow: (NSWindow *) window {
+    [super viewWillMoveToWindow: window];
+    if (window != nil)
+        [[_selectedItem view] setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+}
+
 - (void) _itemViewDidChange: (NSTabViewItem *) item {
     if (item == _selectedItem) {
         NSView *itemView = [item view];
 
         if (itemView != nil) {
-            [self addSubview: itemView];
-            [itemView setFrame: [self contentRect]];
+            [self _addItemView: itemView];
         }
         [self setNeedsDisplay: YES];
     }
+}
+
+// Tells a delegate that gives the window something of its own (the toolbar of an NSTabViewController).
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    if (NS_EXTRA(NSTabView, self)->_delegateIsController)
+        [_delegate _tabViewDidMoveToWindow];
+}
+
+// A tab's identifier, label, image or tool tip changed: redraw, and tell a delegate that keeps a copy of them (NSTabViewController).
+- (void) _item: (NSTabViewItem *) item didChange: (NSString *) key {
+    if (NS_EXTRA(NSTabView, self)->_delegateIsController)
+        [_delegate _tabViewItem: item didChange: key];
+    [self setNeedsDisplay: YES];
 }
 
 // delegate methods go here
@@ -558,8 +628,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
             [[_selectedItem view] removeFromSuperview];
             if ([item view] != nil) {
-                [self addSubview: [item view]];
-                [[item view] setFrame: [self contentRect]];
+                [self _addItemView: [item view]];
             }
             [self setNeedsDisplay: YES];
             _selectedItem = item;
@@ -631,11 +700,12 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         if (count > 0) {
             NSInteger selected = [_items indexOfObjectIdenticalTo: _selectedItem];
 
-            [style drawTabStripInRect: strip];
+            [style drawTabStripInRect: strip enabled: YES];
             if (selected != (NSInteger) NSNotFound)
                 [style drawSelectedTabInRect: [self rectForItemBorderAtIndex: selected]
                                    stripRect: strip
-                                      active: active];
+                                      active: active
+                                     enabled: YES];
             for (i = 1; i < count; i++) {
                 // no divider next to the selected tab
                 if (i == selected || i - 1 == selected)
@@ -658,7 +728,7 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
         break;
 
     case NSNoTabsLineBorder:
-        [[NSColor blackColor] setStroke];
+        [[NSColor blackColor] setFill];
         NSFrameRect([self rectForBorder]);
         break;
 

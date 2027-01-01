@@ -20,6 +20,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGLayer.h>
 #import <Onyx2D/O2Layer.h>
 
+@implementation O2Layer (CGLayer)
+
+- (CFTypeID) _cfTypeID {
+    return CGLayerGetTypeID();
+}
+
+@end
+
+CFTypeID CGLayerGetTypeID(void) {
+    return (CFTypeID) [O2Layer self];
+}
+
 CGLayerRef CGLayerRetain(CGLayerRef self) {
     return (CGLayerRef)O2LayerRetain((O2LayerRef)self);
 }

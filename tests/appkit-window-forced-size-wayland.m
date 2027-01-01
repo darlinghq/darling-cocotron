@@ -8,6 +8,9 @@
 // of the content view staying at the window's maximum size in a corner of the larger surface; and it goes back to
 // its own size when it is not maximized any more. The compositor is wayland-suspended-server, configuring 1000x600:
 //   appkit-window-forced-size-wayland maximized    a 400x300 fixed-size window: 1000x600, then 400x300 again
+//   appkit-window-forced-size-wayland maximized-setframe
+//                                                  a borderless 400x300 fixed-size window stays 1000x600 when the app
+//                                                  calls -setFrame:400x300 after the forced resize
 //   appkit-window-forced-size-wayland sequence     maximized, fullscreen, maximized, none: 400x300 again
 //   appkit-window-forced-size-wayland fullscreen   1000x600, fullscreen (a titled window is also promoted to the
 //                                                  fullscreen style, which is exempt from the limits anyway)
@@ -17,7 +20,7 @@
 // plain and resizable are negative controls: they pass without the fix too, and show the fix is not applied to a
 // window the compositor did not force. fullscreen is informational: a titled fullscreen window is exempt from the
 // limits before the fix as well. sequence is informational too: its fullscreen step reaches 1000x600 before the
-// fix, so it is not A/B evidence. maximized and borderless are the ones the fix changes.
+// fix, so it is not A/B evidence. maximized, maximized-setframe and borderless are the ones the fix changes.
 // Run by appkit-window-forced-size-wayland.sh. Prints PASS on success.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -80,19 +83,19 @@ static BOOL waitFor(NSWindow *window, int want, NSTimeInterval seconds) {
 }
 
 int main(int argc, char **argv) {
-    static const char *modes[] = {"maximized", "sequence", "fullscreen", "borderless", "plain", "resizable"};
+    static const char *modes[] = {"maximized", "sequence", "fullscreen", "borderless", "plain", "resizable", "maximized-setframe"};
     int mode = -1;
-    for (int i = 0; argc == 2 && i < 6; i++)
+    for (int i = 0; argc == 2 && i < 7; i++)
         if (!strcmp(argv[1], modes[i]))
             mode = i;
     if (mode < 0) {
-        fprintf(stderr, "usage: %s maximized|sequence|fullscreen|borderless|plain|resizable\n", argv[0]);
+        fprintf(stderr, "usage: %s maximized|sequence|fullscreen|borderless|plain|resizable|maximized-setframe\n", argv[0]);
         return 2;
     }
     int failures = 0;
     @autoreleasepool {
         [NSApplication sharedApplication];
-        NSUInteger style = mode == 3 ? NSWindowStyleMaskBorderless
+        NSUInteger style = (mode == 3 || mode == 6) ? NSWindowStyleMaskBorderless
                          : NSWindowStyleMaskTitled | (mode == 5 ? NSWindowStyleMaskResizable : 0);
         NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 400, 300)
                                                        styleMask: style
@@ -100,7 +103,7 @@ int main(int argc, char **argv) {
                                                            defer: NO];
         if (mode == 5)
             [window setMaxSize: NSMakeSize(500, 400)];
-        if (mode <= 3) { // what a fixed-size app does: the window's own limits are what the forced size must get past
+        if (mode <= 3 || mode == 6) { // what a fixed-size app does: the window's own limits are what the forced size must get past
             [window setContentMinSize: NSMakeSize(400, 300)];
             [window setContentMaxSize: NSMakeSize(400, 300)];
         }
@@ -110,9 +113,28 @@ int main(int argc, char **argv) {
                                                      name: NSWindowDidResizeNotification object: window];
         record(window);
         [window makeKeyAndOrderFront: nil];
-        if (mode <= 3 && !waitFor(window, 0, 15)) {
+        if ((mode <= 3 || mode == 6) && !waitFor(window, 0, 15)) {
             printf("FAIL: the content view did not get the forced size\n");
             failures++;
+        }
+        if (mode == 6) {
+            [window setFrame: NSMakeRect(100, 100, 400, 300) display: YES];
+            NSDate *settle = [NSDate dateWithTimeIntervalSinceNow: 1.5];
+            while ([settle timeIntervalSinceNow] > 0) {
+                [window displayIfNeeded];
+                NSEvent *e = [NSApp nextEventMatchingMask: NSAnyEventMask untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
+                                                   inMode: NSDefaultRunLoopMode dequeue: YES];
+                if (e)
+                    [NSApp sendEvent: e];
+            }
+            NSSize winSize = [window frame].size;
+            NSSize contentSize = [[window contentView] frame].size;
+            if (winSize.width != 1000 || winSize.height != 600 ||
+                contentSize.width != 1000 || contentSize.height != 600) {
+                printf("FAIL: after setFrame back to fixed size, window %g x %g content view %g x %g, expected 1000 x 600\n",
+                       winSize.width, winSize.height, contentSize.width, contentSize.height);
+                failures++;
+            }
         }
         if (mode <= 1 && !waitFor(window, 1, 20)) {
             printf("FAIL: the content view did not go back to 400x300\n");
@@ -128,7 +150,7 @@ int main(int argc, char **argv) {
                     [NSApp sendEvent: e];
             }
         }
-        if (mode >= 4 && !waitFor(window, mode == 4 ? 3 : 2, 4)) {
+        if ((mode == 4 || mode == 5) && !waitFor(window, mode == 4 ? 3 : 2, 4)) {
             printf("FAIL: the content view is not as it should be for a window the compositor did not force\n");
             failures++;
         }

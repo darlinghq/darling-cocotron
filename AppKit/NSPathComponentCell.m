@@ -54,7 +54,10 @@
     [title drawAtPoint: frame.origin withAttributes: [self textAttributes]];
 }
 
-- (NSSize) cellSize {
+// Inherits -[NSTextFieldCell cellSize] -> -cellSizeForBounds:{{0, 0}, {40000, 40000}},
+// so subclasses overriding only -cellSizeForBounds: drive both -cellSize and
+// -[NSPathCell rectOfPathComponentCell:withFrame:inView:].
+- (NSSize) cellSizeForBounds: (NSRect) rect {
     NSSize textSize =
             [[self stringValue] sizeWithAttributes: [self textAttributes]];
 
@@ -63,7 +66,9 @@
 
     textSize.width += 14;
 
-    return textSize;
+    CGFloat width = rect.size.width > 0 ? MIN(textSize.width, rect.size.width) : 0;
+    CGFloat height = rect.size.height > 0 ? MIN(rect.size.height, (CGFloat) 40000.0) : 0;
+    return NSMakeSize(width, height);
 }
 
 @end

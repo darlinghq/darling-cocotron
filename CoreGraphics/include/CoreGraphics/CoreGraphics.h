@@ -18,6 +18,7 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #import <CoreGraphics/CGDataConsumer.h>
 #import <CoreGraphics/CGDataProvider.h>
 #import <CoreGraphics/CGDirectDisplay.h>
+#import <CoreGraphics/CGDisplayList.h>
 #import <CoreGraphics/CGDirectPalette.h>
 #import <CoreGraphics/CGDisplayFade.h>
 #import <CoreGraphics/CGDisplayConfiguration.h>
@@ -49,5 +50,6 @@ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLI
 #include <CoreGraphics/CGEvent.h>
 #include <CoreGraphics/CGEventSource.h>
 #include <CoreGraphics/CGPDFContext.h>
+#include <CoreGraphics/CGSession.h>
 
 #endif /* COREGRAPHICS_H */

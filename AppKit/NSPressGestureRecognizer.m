@@ -19,6 +19,7 @@
 
 #import "NSGestureRecognizer-Private.h"
 #import <AppKit/NSPressGestureRecognizer.h>
+#import "NSStubForwarding-Private.h"
 
 @implementation NSPressGestureRecognizer
 
@@ -26,14 +27,17 @@
     return _NSGestureRecognizerDelaysPrimaryMouseButtonEvents;
 }
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
-{
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+- (NSTimeInterval) minimumPressDuration {
+    if (!NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDurationSet)
+        return 0.5; // GUESS: the default is not documented
+    return NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDuration;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
+- (void) setMinimumPressDuration: (NSTimeInterval) duration {
+    NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDuration = duration;
+    NS_EXTRA(NSPressGestureRecognizer, self)->_minimumPressDurationSet = YES;
 }
+
+NS_STUB_FORWARDING
 
 @end

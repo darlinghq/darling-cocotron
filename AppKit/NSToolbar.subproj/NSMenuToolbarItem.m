@@ -18,6 +18,7 @@
 */
 
 #import <AppKit/NSMenuToolbarItem.h>
+#import <AppKit/NSToolbar-Private.h>
 #import <AppKit/NSMenu.h>
 
 // Keeps the menu and indicator flag it is given; the menu is not yet shown by

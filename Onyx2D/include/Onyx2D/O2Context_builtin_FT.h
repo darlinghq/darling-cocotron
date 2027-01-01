@@ -17,7 +17,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Context_builtin.h>
+#include <stdint.h>
 
-@interface O2Context_builtin_FT : O2Context_builtin
+@interface O2Context_builtin_FT : O2Context_builtin {
+    uint8_t _fontSmoothingCached; // Cached per context on first smoothed draw: 0 = unset, 1..4 = level + 1.
+}
 
 @end

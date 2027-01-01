@@ -20,6 +20,19 @@
 #import <AppKit/NSTableRowView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
+#import "NSTableViewStyleData.h"
+
+// QUIRK: in the dark appearance the selected row of a source list that has no focus is the grey 81, while that of any other
+// table is unemphasizedSelectedContentBackgroundColor (70). Evidence: window images of cell-based and view-based tables and
+// outline views on macOS 10.14.4, in a program built with the 10.14 SDK (tier 2, black-box).
+// Test: appkit-table-selection-colour.m (test_quirk_dark_source_list)
+NSColor *_NSTableSelectionColor(NSTableViewSelectionHighlightStyle style, BOOL emphasized) {
+    if (emphasized)
+        return [NSColor alternateSelectedControlColor];
+    if (style == NSTableViewSelectionHighlightStyleSourceList)
+        return [NSColor colorWithCatalogName: @"System" colorName: @"_sourceListUnemphasizedSelectionColor"];
+    return [NSColor secondarySelectedControlColor];
+}
 
 @implementation NSTableRowView
 
@@ -73,6 +86,12 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSCo
         [(id) subview setBackgroundStyle: [self interiorBackgroundStyle]];
 }
 
+- (void) _invalidateRowDisplay {
+    [self setNeedsDisplay: YES];
+    if ([[self superview] isKindOfClass: [NSTableView class]])
+        [[self superview] setNeedsDisplayInRect: [self frame]];
+}
+
 - (NSTableViewSelectionHighlightStyle) selectionHighlightStyle {
     return NS_EXTRA(NSTableRowView, self)->_selectionHighlightStyle;
 }
@@ -81,7 +100,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSCo
     if (NS_EXTRA(NSTableRowView, self)->_selectionHighlightStyle != value) {
         NS_EXTRA(NSTableRowView, self)->_selectionHighlightStyle = value;
         [self _syncInteriorBackgroundStyle];
-        [self setNeedsDisplay: YES];
+        [self _invalidateRowDisplay];
     }
 }
 
@@ -93,7 +112,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSCo
     if (NS_EXTRA(NSTableRowView, self)->_emphasized != value) {
         NS_EXTRA(NSTableRowView, self)->_emphasized = value;
         [self _syncInteriorBackgroundStyle];
-        [self setNeedsDisplay: YES];
+        [self _invalidateRowDisplay];
     }
 }
 
@@ -101,7 +120,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSCo
     if (NS_EXTRA(NSTableRowView, self)->_selected != selected) {
         NS_EXTRA(NSTableRowView, self)->_selected = selected;
         [self _syncInteriorBackgroundStyle];
-        [self setNeedsDisplay: YES];
+        [self _invalidateRowDisplay];
     }
 }
 
@@ -138,9 +157,16 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSCo
     }
 }
 
-// The table draws the selection of its rows behind the row views; a subclass
-// draws its own selection here.
+// The table draws default selection behind row views (and outline disclosure
+// cells) from each row view's selection/emphasis/highlight-style state; a
+// subclass overriding this method draws its own selection and can invoke super
+// to paint the standard selection fill first.
 - (void) drawSelectionInRect: (NSRect) dirtyRect {
+    if ([self methodForSelector: _cmd] ==
+        [NSTableRowView instanceMethodForSelector: _cmd])
+        return;
+    [_NSTableSelectionColor([self selectionHighlightStyle], [self isEmphasized]) setFill];
+    NSRectFill(dirtyRect);
 }
 
 - (void) drawSeparatorInRect: (NSRect) dirtyRect {

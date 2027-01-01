@@ -19,6 +19,8 @@
 #include "CGEventObjC.h"
 #include <CoreGraphics/CGEventSource.h>
 #include <CoreGraphics/CGSConnection.h>
+#include <CoreGraphics/CGEvent.h>
+#include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <pthread.h>
 #include <stdlib.h>
 #include <time.h>
@@ -36,11 +38,15 @@
 typedef struct {
 	int32_t id;
 	uint32_t flags;
+	// The flags are those of an event of the window system.
+	bool windowSystemFlags;
 	uint64_t keys[4];
 	// The keys among those down that the window system reported as pressed (and that no posted event has
 	// touched since): its word, not the program's, is the last on whether they are still down.
 	uint64_t windowSystemKeys[4];
 	uint32_t buttons;
+	// The buttons among those down that the window system reported as pressed, as windowSystemKeys for the keys.
+	uint32_t windowSystemButtons;
 	uint64_t lastTime[kTypeSlots + 1];
 	uint32_t counter[kTypeSlots + 1];
 } StateTable;
@@ -157,13 +163,22 @@ static void recordInTable(StateTable* t, CGEvent* e)
 		case kCGEventRightMouseDown:
 		case kCGEventOtherMouseDown:
 			if (button < 32)
+			{
 				t->buttons |= 1u << button;
+				if (t_postingWindowSystemEvent)
+					t->windowSystemButtons |= 1u << button;
+				else
+					t->windowSystemButtons &= ~(1u << button);
+			}
 			break;
 		case kCGEventLeftMouseUp:
 		case kCGEventRightMouseUp:
 		case kCGEventOtherMouseUp:
 			if (button < 32)
+			{
 				t->buttons &= ~(1u << button);
+				t->windowSystemButtons &= ~(1u << button);
+			}
 			break;
 		default:
 			break;
@@ -171,7 +186,10 @@ static void recordInTable(StateTable* t, CGEvent* e)
 
 	// The modifier flags a key, button or flags event reports are those of the state.
 	if (type == kCGEventKeyDown || type == kCGEventKeyUp || type == kCGEventFlagsChanged || _CGEventClassOfType(type) == CGEventClassMouse)
+	{
 		t->flags = e->_flags & 0x00FF0000u;
+		t->windowSystemFlags = t_postingWindowSystemEvent;
+	}
 
 	if (type != kCGEventNull && type < kTypeSlots)
 	{
@@ -229,6 +247,22 @@ void _CGEventStateSyncWindowSystemKeys(const uint8_t bitmap[32])
 	pthread_mutex_unlock(&g_tablesLock);
 }
 
+// A release can go unheard of for a button too: the buttons the window system reported as pressed go up.
+void _CGEventStateReleaseWindowSystemButtons(void)
+{
+	pthread_mutex_lock(&g_tablesLock);
+
+	StateTable* tables[2] = { &g_hid, &g_combined };
+
+	for (int n = 0; n < 2; n++)
+	{
+		tables[n]->buttons &= ~tables[n]->windowSystemButtons;
+		tables[n]->windowSystemButtons = 0;
+	}
+
+	pthread_mutex_unlock(&g_tablesLock);
+}
+
 bool _CGEventStateKeyDown(int32_t tableId, CGKeyCode key, bool* known)
 {
 	bool down = false;
@@ -280,14 +314,15 @@ bool _CGEventStateButtonDown(int32_t tableId, CGMouseButton button, bool* known)
 	return down;
 }
 
-bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags)
+// Without those of `notFromWindowSystem` when the flags are of an event of the window system.
+bool _CGEventStateFlags(int32_t tableId, CGEventFlags* flags, CGEventFlags notFromWindowSystem)
 {
 	pthread_mutex_lock(&g_tablesLock);
 
 	StateTable* t = findTableLocked(tableId);
 
 	if (t)
-		*flags = t->flags;
+		*flags = t->windowSystemFlags ? t->flags & ~notFromWindowSystem : t->flags;
 
 	pthread_mutex_unlock(&g_tablesLock);
 	return t != NULL;
@@ -402,7 +437,11 @@ CGEventFlags CGEventSourceFlagsState(CGEventSourceStateID stateID) {
     CGEventFlags flags = 0;
     CGSConnection *connection = hardwareStateConnection(stateID);
 
-    _CGEventStateFlags(stateID, &flags);
+    // The table's modifiers of a window system event can be old, so the connection alone says what is held. A tap's
+    // callback keeps the state of its event.
+    const CGEventFlags modifiers = kCGEventFlagMaskAlphaShift | kCGEventFlagMaskShift | kCGEventFlagMaskControl |
+        kCGEventFlagMaskAlternate | kCGEventFlagMaskCommand | kCGEventFlagMaskSecondaryFn;
+    _CGEventStateFlags(stateID, &flags, connection == nil || _CGEventThreadInTapCallback() ? 0 : modifiers);
     return flags | (CGEventFlags) [connection hardwareModifierFlags];
 }
 
@@ -503,6 +542,8 @@ void _CGEventSourceGetKeyBitmap(CGEventSourceStateID stateID, uint8_t bitmap[32]
 bool CGEventSourceButtonState(CGEventSourceStateID stateID, CGMouseButton button) {
     CGSConnection *connection = hardwareStateConnection(stateID);
 
+    // the tables hold a button down until its release event comes
+    [connection releaseLostButtons];
     if (_CGEventStateButtonDown(stateID, button, NULL))
         return true;
     return [connection isMouseButtonDown: button];
@@ -558,4 +599,26 @@ double _CGSDoubleClickInterval(void)
 		CFRelease(value);
 	}
 	return interval;
+}
+
+// Window server calls that Xcode imports; arguments and results follow what macOS 26.1 did when called with them
+// (probe X81).
+
+// Probe X81: the pointer's global position, the same point CGEventGetLocation reports, with a zero result.
+// GUESS: a NULL point gives kCGErrorIllegalArgument (macOS was not asked).
+CGError CGSGetCurrentCursorLocation(CGSConnectionID connection, CGPoint *location) {
+    if (location == NULL)
+        return kCGErrorIllegalArgument;
+    CGEventRef event = CGEventCreate(NULL);
+    *location = CGEventGetLocation(event);
+    if (event != NULL)
+        CFRelease(event);
+    return kCGErrorSuccess;
+}
+
+// Probe X81: 0 for the button numbers 0, 1 and 2 with no button down, as CGEventSourceButtonState does. What the
+// number means is not known (macOS was only called with no button down). GUESS: it is a CGMouseButton and the result
+// is whether that button is down.
+uint32_t CGSInputButtonState(int button) {
+    return CGEventSourceButtonState(kCGEventSourceStateCombinedSessionState, (CGMouseButton) button) ? 1 : 0;
 }

@@ -18,17 +18,16 @@
 */
 
 #import <AppKit/NSTouchDevice.h>
+#import "NSStubForwarding-Private.h"
 
 @implementation NSTouchDevice
 
-- (NSMethodSignature *)methodSignatureForSelector:(SEL)aSelector
+// Touches carry no device here, so no ID has one. Xcode asks when its Run button is pressed.
++ (instancetype)touchDeviceFromDeviceID:(NSInteger)deviceID
 {
-    return [NSMethodSignature signatureWithObjCTypes: "v@:"];
+    return nil;
 }
 
-- (void)forwardInvocation:(NSInvocation *)anInvocation
-{
-    NSLog(@"Stub called: %@ in %@", NSStringFromSelector([anInvocation selector]), [self class]);
-}
+NS_STUB_FORWARDING
 
 @end

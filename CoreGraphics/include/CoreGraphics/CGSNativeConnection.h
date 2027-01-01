@@ -19,6 +19,7 @@
 #ifndef CGSNATIVECONNECTION_H
 #define CGSNATIVECONNECTION_H
 #import <Foundation/NSObject.h>
+#import <CoreGraphics/CGSPresentation.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <CoreGraphics/CGGeometry.h>
@@ -53,6 +54,9 @@ typedef enum {
 // -createScreens rebuilds them with the new description; the observer posts the color change
 // notification.
 - (void) nativeConnectionDisplayColorSpaceChanged;
+// What the desktop's panels leave free of a display that changed (_CGSDisplayFreeArea()) is known. A change of the panels alone is
+// not told.
+- (void) nativeConnectionDisplayFreeAreaKnown;
 // Another process asked for the windows of this one to be activated and the window system offers
 // no request for that, so only the process can do it (Wayland). Called on the main thread.
 - (void) nativeConnectionActivationRequested;
@@ -150,6 +154,11 @@ extern void _CGSProcessNativeConnectionEvents(void);
 // The window system's object with the keyboard focus (the wl_surface on Wayland), NULL when none of the
 // process' objects has it or the window system does not say (X11).
 extern void *_CGSNativeConnectionKeyboardFocus(void);
+// Whether the compositor lists another client's toplevel as the activated one. NO where it has no such list.
+extern BOOL _CGSNativeConnectionAnotherClientIsActivated(void);
+// Whether the keyboard focus is in a window, of any process, that does not activate its application (see
+// CGSToplevelHints). NO where the window system does not tell.
+extern BOOL _CGSNativeConnectionNonactivatingWindowHasFocus(void);
 // The modifier flags in effect, with the device-dependent bits of the keys held down (CGEventFlags bits).
 extern uint64_t _CGSNativeConnectionModifierFlags(void);
 // A window system object the process created has been destroyed: the keyboard focus on it ends.
@@ -174,22 +183,37 @@ extern BOOL _CGSNativeConnectionGlobalMenuAvailable(void);
 extern void _CGSNativeConnectionSetGlobalMenuAvailable(BOOL available);
 
 // Where the application's menu bar is shown, a setting shared by every framework that has a menu bar (AppKit, and
-// the Menu Manager of HIToolbox). The DarlingMenuBarStyle preference (a string: window, screen or auto, looked up in
-// the application's preferences, NSGlobalDomain and the org.darlinghq.AppKit domain) with the older boolean
+// the Menu Manager of HIToolbox). The DarlingMenuBarStyle preference (a string: main, window, screen or auto, looked
+// up in the application's preferences, NSGlobalDomain and the org.darlinghq.AppKit domain) with the older boolean
 // DarlingInWindowMenuBar, which means window when the style is not set.
 typedef enum {
 	kCGSMenuBarStyleAuto = 0,
-	kCGSMenuBarStyleWindow,
+	kCGSMenuBarStyleWindow,       // a strip in each window that can carry one
 	kCGSMenuBarStyleScreen,
+	kCGSMenuBarStyleMainWindow,   // a strip in the application's main window only
 } CGSMenuBarStyle;
 extern CGSMenuBarStyle _CGSMenuBarStyle(void);
 // Whether the menu is drawn as a strip inside the windows that can carry one, rather than outside the windows (in the
-// desktop's global menu or in a menu bar along the top of the screen): always for the window style; for screen,
+// desktop's global menu or in a menu bar along the top of the screen): always for the window and main styles; for screen,
 // when the window system places no menu bar and the desktop has no global menu; for auto, when the desktop has no
 // global menu. A process that exports its menu to the desktop (AppKit) has to look for the desktop first and say so
 // with _CGSNativeConnectionSetGlobalMenuAvailable(), because the answer depends on it. Not cached: the callers that
 // need a stable answer for the frames of their windows keep it.
 extern BOOL _CGSMenuBarUsesWindows(void);
+// Whether the strip, where the menu is drawn in the windows, is in the application's main window only (and stays in
+// the last main window while there is none): for every style but window, which puts it in each window that can carry
+// one.
+extern BOOL _CGSMenuStripOnMainWindowOnly(void);
+// With the strip in the main window only, an application with windows of more than one framework still shows one
+// strip: the frameworks tell here when one of their windows is made main (by the program or the user), and whether
+// they have a window for the strip now (the main window, or the last main window while it is still shown). The strip
+// goes to the window of the framework whose window was made main most recently, of those that have one:
+// _CGSMenuStripGoesToOwner() is whether that is the given owner. A change wakes the main run loop, where each
+// framework checks its windows again. Owner: any address that is the framework's alone, as for
+// _CGSMenuStripSetCarried().
+extern void _CGSMenuStripWindowMadeMain(const void *owner);
+extern void _CGSMenuStripSetHasMainWindow(const void *owner, BOOL has);
+extern BOOL _CGSMenuStripGoesToOwner(const void *owner);
 // The frameworks of one process that draw the menu as a strip inside windows say here whether any of their visible
 // windows carries one (owner: any address that is theirs alone), so that none of them shows a menu bar of its own
 // along the top of the screen as well. _CGSMenuStripCarriedByOthers() is whether an owner other than the given one
@@ -201,6 +225,12 @@ extern BOOL _CGSMenuStripCarriedByOthers(const void *owner);
 // once. _CGSMenuBarWindowShownByOthers() is whether an owner other than the given one shows a menu bar window.
 extern void _CGSMenuBarWindowSetShown(const void *owner, BOOL shown);
 extern BOOL _CGSMenuBarWindowShownByOthers(const void *owner);
+// The backend says that a menu bar window of this process reserves space on the screen, or gives it back, when it tells the
+// window system so. _CGSMenuBarWindowCount() is the number of processes that reserve such a space (two for a moment, when the
+// menu bar goes from one to another).
+extern void _CGSMenuBarWindowReservesSpace(BOOL reserves);
+extern unsigned _CGSMenuBarWindowCount(void);
+#define kCGSMenuBarWindowHeight 22
 // X11: the windows the pointer can be grabbed for changed (a display overlay appeared or went): a wanted
 // grab that is not held is retried.
 extern void _CGSNativeConnectionPointerWindowsChanged(void);

@@ -22,7 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <Foundation/Foundation.h>
 
-@class NSColorSpace;
+@class CADisplayLink, NSColorSpace;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -44,11 +44,16 @@ typedef NSString *NSDeviceDescriptionKey;
 }
 
 @property(readonly) NSWindowDepth depth;
+// Zero-terminated.
+- (const NSWindowDepth *) supportedWindowDepths NS_RETURNS_INNER_POINTER;
 @property(readonly, copy) NSDictionary<NSDeviceDescriptionKey, id> *deviceDescription;
 
 @property (nullable, class, readonly, retain) NSScreen *mainScreen;
+@property (nullable, class, readonly, retain) NSScreen *deepestScreen;
 
 @property(class, readonly, retain, nonnull) NSArray<NSScreen *> *screens;
+
+@property(class, readonly) BOOL screensHaveSeparateSpaces API_AVAILABLE(macos(10.9));
 
 - (null_unspecified instancetype) initWithFrame: (NSRect) frame visibleFrame: (NSRect) visibleFrame;
 
@@ -73,6 +78,9 @@ typedef NSString *NSDeviceDescriptionKey;
 @property(readonly) NSRect auxiliaryTopLeftArea;
 @property(readonly) NSRect auxiliaryTopRightArea;
 @property(nonatomic, readonly) NSTimeInterval displayUpdateGranularity;
+
+// The link calls back at the screen's refresh rate, whether or not a window is on the screen.
+- (CADisplayLink *) displayLinkWithTarget: (id) target selector: (SEL) selector API_AVAILABLE(macos(14.0));
 
 - (BOOL) canRepresentDisplayGamut: (NSDisplayGamut) displayGamut;
 - (NSRect) convertRectToBacking: (NSRect) rect;

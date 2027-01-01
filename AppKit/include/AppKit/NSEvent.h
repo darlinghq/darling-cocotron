@@ -357,7 +357,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 // Legacy ObjC ABI (i386): instance size must stay 0x3c, Apple's; an
 // application's subclass is laid out right after it. New state goes to a
 // side structure, never to a larger ivar block.
-@interface NSEvent : NSObject {
+@interface NSEvent : NSObject <NSCopying> {
     NSEventType _type;
     NSPoint _locationInWindow;
     NSEventModifierFlags _modifierFlags;
@@ -370,6 +370,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
         // as, or NULL
         CGEventRef _cgEvent;
         void *_eventRef;
+        NSGraphicsContext *_context;
     NS_EXTRA_IVARS_END(NSEvent)
 }
 
@@ -464,6 +465,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 @property (readonly) NSEventModifierFlags modifierFlags;
 @property (nullable, readonly, weak) NSWindow *window;
 @property(nonatomic, readonly) NSInteger windowNumber;
+@property (nullable, readonly, strong) NSGraphicsContext *context;
 
 @property (readonly) NSInteger clickCount;
 @property (readonly) NSInteger eventNumber;
@@ -513,6 +515,7 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 
 @property(nullable, nonatomic, readonly) NSString *characters;
 @property(nullable, readonly, copy) NSString *charactersIgnoringModifiers;
+- (nullable NSString *) charactersByApplyingModifiers: (NSEventModifierFlags) modifiers API_AVAILABLE(macos(10.15));
 @property(nonatomic, readonly) unsigned short keyCode;
 
 + (void) startPeriodicEventsAfterDelay: (NSTimeInterval) delay

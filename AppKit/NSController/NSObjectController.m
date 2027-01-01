@@ -45,6 +45,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _setFetchedObjects: (NSArray *) objects merge: (BOOL) merge;
 - (void) _performFetch;
 - (BOOL) _contentIsBound;
+- (void) _contentWasSet;
 @end
 
 @implementation NSObjectController
@@ -214,16 +215,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [[_content retain] autorelease];
 }
 
+// Hook for the controllers that arrange their content: called once the content is stored (also when the same content
+// is set again, without notifications), before "content" is posted, so an observer of "content" sees the new arrangement.
+// Evidence: black-box observation on macOS 26.1 (tier 2), probe P32: arrangedObjects already hold the new content inside
+// the one "content" callback. Test: tests/appkit-controller-content-arranged.m
+- (void) _contentWasSet {
+}
+
 - (void) setContent: (id) value {
     if (value != _content) {
         [self willChangeValueForKey: @"content"];
-        [self _selectionWillChange];
+        if (![self _holdsMultipleObjects])
+            [self _selectionWillChange];
 
         [_content release];
         _content = [value retain];
 
-        [self _selectionDidChange];
+        if (![self _holdsMultipleObjects])
+            [self _selectionDidChange];
+        [self _contentWasSet];
         [self didChangeValueForKey: @"content"];
+    } else {
+        [self _contentWasSet];
     }
 }
 
@@ -376,6 +389,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super removeObserver: observer forKeyPath: keyPath];
 }
 
+- (void) removeObserver: (NSObject *) observer
+             forKeyPath: (NSString *) keyPath
+                context: (void *) context
+{
+    [super removeObserver: observer forKeyPath: keyPath context: context];
+    [_observedKeys removeObject: keyPath];
+}
+
 #pragma mark Core Data support
 
 - (NSManagedObjectContext *) managedObjectContext {
@@ -436,20 +457,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 // Black-box probes on macOS 26.7.3 (tier 2): without a context the default request raises
-// NSInternalInconsistencyException "Cannot perform operation without a managed object context"; with a context but no
-// entity name, or a name the model does not have, it raises NSInternalInconsistencyException "Cannot perform operation
-// since entity with name '<name>' cannot be found" ((null) for no name).
+// NSInternalInconsistencyException; with a context but no entity name, or a name the model does not have, it raises
+// the same exception. The texts are our own.
 // Test: tests/appkit-object-controller-core-data.m
 - (NSFetchRequest *) defaultFetchRequest {
     if (NS_EXTRA(NSObjectController, self)->_managedObjectContext == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"Cannot perform operation without a managed object context"];
+                    format: @"The controller has no managed object context to fetch from"];
     NSString *name = NS_EXTRA(NSObjectController, self)->_entityName;
     NSEntityDescription *entity = name == nil ? nil : [NSEntityDescription entityForName: name
                                                                   inManagedObjectContext: NS_EXTRA(NSObjectController, self)->_managedObjectContext];
     if (entity == nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"Cannot perform operation since entity with name '%@' cannot be found", name];
+                    format: @"The managed object context knows no entity called %@", name];
     NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
     [request setEntity: entity];
     [request setPredicate: NS_EXTRA(NSObjectController, self)->_fetchPredicate];

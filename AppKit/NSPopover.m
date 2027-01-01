@@ -23,17 +23,94 @@
 #import <AppKit/NSPopover.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
+#import "NSPopover-Private.h"
+#import <objc/runtime.h>
 
 NSNotificationName const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification";
 NSNotificationName const NSPopoverWillCloseNotification = @"NSPopoverWillCloseNotification";
 NSNotificationName const NSPopoverWillShowNotification = @"NSPopoverWillShowNotification";
 NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotification";
 
+// The shown popovers that close on their own (transient and semitransient), each with the window of the view
+// it was shown next to. Neither is retained: a popover leaves the table when it closes or goes away.
+static CFMutableDictionaryRef closingPopovers;
+
+@interface NSWindow (DarlingPopover)
+- (void) _establishFirstResponder;
+- (void) _keepFirstResponderWhenMadeKey;
+- (NSView *) _firstKeyViewInReadingOrder;
+- (void) _passKeyToFrontmostWindow;
+- (BOOL) _withholdsFirstMouseEvent: (NSEvent *) event fromView: (NSView *) view;
+@end
+
+// QUIRK: the window of a popover can become the key window, although it is borderless, but not the main window. Not
+// documented. Evidence: black-box observation on macOS 26.7.3 (tier 2). Test: tests/appkit-popover-keyboard.m
+//
+// Different from macOS on purpose: there the key window of the application stays the window the popover was shown from,
+// and the popover gets the keys all the same. Here keys go to the key window only, so the popover becomes it, but AppKit
+// asks for that only if a view in the popover needs the keyboard.
+__attribute__((visibility("hidden")))
+@interface DarlingPopoverPanel : NSPanel {
+    NSWindow *_shownFrom; // weak
+    NSPopover *_popover;
+    BOOL _isShown, _isAsking, _isClosing;
+}
+@property(assign) NSWindow *shownFrom;
+@property(assign) NSPopover *popover; // clears it when it goes away
+@property BOOL isShown, isAsking, isClosing;
+@end
+
+@implementation DarlingPopoverPanel
+
+@synthesize popover = _popover;
+@synthesize isShown = _isShown;
+@synthesize isAsking = _isAsking;
+@synthesize isClosing = _isClosing;
+
+- (NSWindow *) shownFrom {
+    return objc_loadWeak((id *) &_shownFrom);
+}
+
+- (void) setShownFrom: (NSWindow *) window {
+    objc_storeWeak((id *) &_shownFrom, window);
+}
+
+- (void) dealloc {
+    objc_storeWeak((id *) &_shownFrom, nil);
+    [super dealloc];
+}
+
+- (BOOL) canBecomeKeyWindow {
+    return YES;
+}
+
+// A click never has to activate a popover first (observed on macOS 26.7.3).
+- (BOOL) _withholdsFirstMouseEvent: (NSEvent *) event fromView: (NSView *) view {
+    return NO;
+}
+
+// The menu's Close Window is for the window the popover belongs to, which is the key window on macOS.
+- (void) performClose: (id) sender {
+    [[self shownFrom] performClose: sender];
+}
+
+// The key status goes back to the window the popover was shown from; past a popover that is gone, to the window of that one.
+- (void) _passKeyToFrontmostWindow {
+    NSWindow *window = [self shownFrom];
+    for (int depth = 0; depth < 16 && [window isKindOfClass: [DarlingPopoverPanel class]] && ![window isVisible]; depth++)
+        window = [(DarlingPopoverPanel *) window shownFrom];
+    if ([window isVisible] && [window canBecomeKeyWindow])
+        [window becomeKeyWindow];
+    else
+        [super _passKeyToFrontmostWindow];
+}
+
+@end
+
 @implementation NSPopover
 
 @synthesize behavior = _behavior;
 @synthesize animates = _animates;
-@synthesize contentSize = _contentSize;
 @synthesize contentViewController = _contentViewController;
 @synthesize positioningRect = _positioningRect;
 
@@ -58,6 +135,23 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
     return self;
 }
 
+// The size the content view controller prefers, if it has a full one, or else NSZeroSize.
+- (NSSize) _preferredSize {
+    NSSize size = [_contentViewController preferredContentSize];
+    return size.width > 0 && size.height > 0 ? size : NSZeroSize;
+}
+
+// Observed on macOS 26.7.3 (tier 2, black-box probe): while the popover is shown, the size its controller prefers wins.
+// Test: tests/appkit-view-controller-preferred-size.m
+- (NSSize) contentSize {
+    NSSize preferred = [self isShown] ? [self _preferredSize] : NSZeroSize;
+    return NSEqualSizes(preferred, NSZeroSize) ? _contentSize : preferred;
+}
+
+- (void) setContentSize: (NSSize) size {
+    _contentSize = size;
+}
+
 - (id<NSPopoverDelegate>) delegate {
     return _delegate;
 }
@@ -76,7 +170,11 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
 }
 
 - (void) dealloc {
+    if (closingPopovers != NULL)
+        CFDictionaryRemoveValue(closingPopovers, self);
     [self setDelegate: nil];
+    [(DarlingPopoverPanel *) _panel setPopover: nil];
+    [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_panel orderOut: nil];
     [_panel release];
     [_appearance release];
@@ -119,11 +217,47 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
 }
 
 - (BOOL) isShown {
-    return [_panel isVisible];
+    return [(DarlingPopoverPanel *) _panel isShown];
 }
 
 - (void) _notify: (NSNotificationName) name delegateSelector: (SEL) selector {
     [[NSNotificationCenter defaultCenter] postNotificationName: name object: self];
+}
+
+- (void) _chooseFocus {
+    if ([_panel firstResponder] == _panel) // or else the content's -viewDidAppear has chosen
+        [_panel _establishFirstResponder];
+    // The program may have linked the views to each other, but not the content view to the first one.
+    if ([_panel firstResponder] == _panel)
+        [_panel makeFirstResponder: [_panel _firstKeyViewInReadingOrder]];
+    [_panel _keepFirstResponderWhenMadeKey];
+    NSResponder *first = [_panel firstResponder];
+    if ([first isKindOfClass: [NSView class]] && [(NSView *) first needsPanelToBecomeKey])
+        [_panel makeKeyWindow];
+}
+
+- (NSRect) _frameForSize: (NSSize) size {
+    NSPoint origin;
+    switch (_anchorEdge) {
+    case NSMinXEdge:
+        origin = NSMakePoint(NSMinX(_anchor) - size.width, NSMidY(_anchor) - size.height / 2);
+        break;
+    case NSMaxXEdge:
+        origin = NSMakePoint(NSMaxX(_anchor), NSMidY(_anchor) - size.height / 2);
+        break;
+    case NSMinYEdge:
+        origin = NSMakePoint(NSMidX(_anchor) - size.width / 2, NSMinY(_anchor) - size.height);
+        break;
+    default:
+        origin = NSMakePoint(NSMidX(_anchor) - size.width / 2, NSMaxY(_anchor));
+        break;
+    }
+    return NSMakeRect(origin.x, origin.y, size.width, size.height);
+}
+
+// The content asked for another size: the popover stays next to what it is shown for.
+- (void) _panelDidResize: (NSNotification *) notification {
+    [_panel setFrameOrigin: [self _frameForSize: [_panel frame].size].origin];
 }
 
 - (void) showRelativeToRect: (NSRect) positioningRect
@@ -132,14 +266,16 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
 {
     NSWindow *window = [positioningView window];
     if (window == nil)
-        [NSException raise: NSInternalInconsistencyException
+        [NSException raise: NSInvalidArgumentException // as observed on macOS 26.7.3
                     format: @"NSPopover positioning view %@ is not in a window", positioningView];
     if (_contentViewController == nil)
         [NSException raise: NSInternalInconsistencyException
                     format: @"NSPopover %@ has no content view controller", self];
 
     NSView *content = [_contentViewController view];
-    NSSize size = NSEqualSizes(_contentSize, NSZeroSize) ? [content frame].size : _contentSize;
+    NSSize size = [self _preferredSize];
+    if (NSEqualSizes(size, NSZeroSize))
+        size = NSEqualSizes(_contentSize, NSZeroSize) ? [content frame].size : _contentSize;
     if (NSIsEmptyRect(positioningRect))
         positioningRect = [positioningView bounds];
     _positioningRect = positioningRect;
@@ -148,54 +284,144 @@ NSNotificationName const NSPopoverDidShowNotification = @"NSPopoverDidShowNotifi
     if ([positioningView isFlipped] && (preferredEdge == NSMinYEdge || preferredEdge == NSMaxYEdge))
         preferredEdge = preferredEdge == NSMinYEdge ? NSMaxYEdge : NSMinYEdge;
     NSRect anchor = [window convertRectToScreen: [positioningView convertRect: positioningRect toView: nil]];
-    NSPoint origin;
-    switch (preferredEdge) {
-    case NSMinXEdge:
-        origin = NSMakePoint(NSMinX(anchor) - size.width, NSMidY(anchor) - size.height / 2);
-        break;
-    case NSMaxXEdge:
-        origin = NSMakePoint(NSMaxX(anchor), NSMidY(anchor) - size.height / 2);
-        break;
-    case NSMinYEdge:
-        origin = NSMakePoint(NSMidX(anchor) - size.width / 2, NSMinY(anchor) - size.height);
-        break;
-    default:
-        origin = NSMakePoint(NSMidX(anchor) - size.width / 2, NSMaxY(anchor));
-        break;
-    }
+    _anchor = anchor;
+    _anchorEdge = preferredEdge;
 
     if (_panel == nil) {
-        _panel = [[NSPanel alloc] initWithContentRect: NSMakeRect(0, 0, size.width, size.height)
-                                            styleMask: NSWindowStyleMaskBorderless
-                                              backing: NSBackingStoreBuffered
-                                                defer: NO];
+        _panel = [[DarlingPopoverPanel alloc] initWithContentRect: NSMakeRect(0, 0, size.width, size.height)
+                                                       styleMask: NSWindowStyleMaskBorderless
+                                                         backing: NSBackingStoreBuffered
+                                                           defer: NO];
         [_panel setReleasedWhenClosed: NO];
         [_panel setLevel: NSPopUpMenuWindowLevel];
+        [_panel setBecomesKeyOnlyIfNeeded: YES];
+        [[NSNotificationCenter defaultCenter] addObserver: self
+                                                 selector: @selector(_panelDidResize:)
+                                                     name: NSWindowDidResizeNotification
+                                                   object: _panel];
     }
     [_panel setAppearance: [self effectiveAppearance]];
-    [_panel setContentView: content];
-    [_panel setFrame: NSMakeRect(origin.x, origin.y, size.width, size.height) display: NO];
+    // One that is shown already keeps its focus. Setting even the same content view again would end the editing.
+    // (Another popover may have taken the view since.)
+    BOOL hasContent = [_panel contentView] == content && [content window] == _panel;
+    BOOL keepsFocus = [self isShown] && [_panel isVisible] && hasContent;
+    if (!hasContent) {
+        [_panel setInitialFirstResponder: nil]; // may be a view of the content before
+        [_panel setContentView: content];
+    }
+    [(DarlingPopoverPanel *) _panel setShownFrom: window];
+    [(DarlingPopoverPanel *) _panel setPopover: self];
+    [_panel setFrame: [self _frameForSize: size] display: NO];
+
+    if (closingPopovers == NULL)
+        closingPopovers = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, NULL, NULL);
+    if (_behavior == NSPopoverBehaviorTransient || _behavior == NSPopoverBehaviorSemitransient)
+        CFDictionarySetValue(closingPopovers, self, window);
+    else
+        CFDictionaryRemoveValue(closingPopovers, self);
 
     [self _notify: NSPopoverWillShowNotification delegateSelector: @selector(popoverWillShow:)];
+    // QUIRK: a text field in a popover is edited as soon as the popover is shown, whatever got the focus in
+    // popoverWillShow:. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/appkit-popover-keyboard.m
+    if (!keepsFocus)
+        [_panel makeFirstResponder: nil];
+    [(DarlingPopoverPanel *) _panel setIsShown: YES];
     [_panel orderFront: nil];
+    if (!keepsFocus && [self isShown])
+        [self _chooseFocus];
     [self _notify: NSPopoverDidShowNotification delegateSelector: @selector(popoverDidShow:)];
 }
 
 - (void) performClose: (id) sender {
-    if ([_delegate respondsToSelector: @selector(popoverShouldClose:)] &&
-        ![_delegate popoverShouldClose: self])
+    DarlingPopoverPanel *panel = (DarlingPopoverPanel *) _panel;
+    if ([panel isAsking] || [panel isClosing])
         return;
-    [self close];
+    // The delegate may close the popover or its window while it is asked.
+    [panel setIsAsking: YES];
+    BOOL refused = NO;
+    @try {
+        refused = [_delegate respondsToSelector: @selector(popoverShouldClose:)] && ![_delegate popoverShouldClose: self];
+    } @finally {
+        [panel setIsAsking: NO];
+    }
+    if (!refused)
+        [self close];
 }
 
 - (void) close {
-    if (![self isShown])
+    DarlingPopoverPanel *panel = (DarlingPopoverPanel *) _panel;
+    if (![self isShown] || [panel isClosing])
         return;
-    [self _notify: NSPopoverWillCloseNotification delegateSelector: @selector(popoverWillClose:)];
-    [_panel orderOut: nil];
+    [panel setIsClosing: YES];
+    if (closingPopovers != NULL)
+        CFDictionaryRemoveValue(closingPopovers, self);
+    @try {
+        [self _notify: NSPopoverWillCloseNotification delegateSelector: @selector(popoverWillClose:)];
+        // Before the key status moves: a program that closes the popover because of that has nothing left to close.
+        [panel setIsShown: NO];
+        [panel orderOut: nil];
+    } @finally {
+        [panel setIsClosing: NO];
+    }
     [self _notify: NSPopoverDidCloseNotification delegateSelector: @selector(popoverDidClose:)];
+}
+
+// QUIRK: a popover disappears with the window it was shown from. A transient one is closed, after its delegate was asked;
+// any other gets no message and still says that it is shown. Not documented. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2). Test: tests/appkit-popover-keyboard.m
+// GUESS: it does not come back with the window.
++ (void) _windowWasOrderedOut: (NSWindow *) window {
+    for (NSWindow *panel in [[[NSApp windows] copy] autorelease]) {
+        if (![panel isKindOfClass: [DarlingPopoverPanel class]] || ![panel isVisible] ||
+            [(DarlingPopoverPanel *) panel shownFrom] != window)
+            continue;
+        NSPopover *popover = [[[(DarlingPopoverPanel *) panel popover] retain] autorelease];
+        if ([popover behavior] == NSPopoverBehaviorTransient)
+            [popover performClose: nil];
+        if ([(DarlingPopoverPanel *) panel shownFrom] != window)
+            continue; // the delegate has shown it elsewhere
+        if (popover != nil && closingPopovers != NULL)
+            CFDictionaryRemoveValue(closingPopovers, popover); // no click has to close it any more
+        [panel orderOut: nil];
+    }
+}
+
+// The popover's own window, or the window of a popover shown (at any depth) from a view in it.
+- (BOOL) _ownsWindow: (NSWindow *) window {
+    for (int depth = 0; window != nil && depth < 16; depth++) {
+        if (window == _panel)
+            return YES;
+        NSWindow *next = nil;
+        for (NSPopover *other in [(NSDictionary *) closingPopovers allKeys])
+            if (other->_panel == window)
+                next = (NSWindow *) CFDictionaryGetValue(closingPopovers, other);
+        window = next;
+    }
+    return NO;
+}
+
+// A transient popover closes when the user interacts with something outside it, a semitransient one when that is
+// in the window of the view it was shown next to; the delegate may keep it open (popoverShouldClose:). The event
+// goes on to its target either way.
++ (void) _closeForMouseDown: (NSEvent *) event {
+    if (closingPopovers == NULL || CFDictionaryGetCount(closingPopovers) == 0)
+        return;
+    NSWindow *window = [event window];
+    NSArray *popovers = [(NSDictionary *) closingPopovers allKeys];
+    for (NSPopover *popover in popovers) {
+        if (CFDictionaryGetValue(closingPopovers, popover) == NULL || ![popover isShown] || [popover _ownsWindow: window])
+            continue;
+        if (popover->_behavior == NSPopoverBehaviorSemitransient && window != CFDictionaryGetValue(closingPopovers, popover))
+            continue;
+        [popover performClose: nil];
+    }
 }
 
 @end
 
 NSString * const NSPopoverCloseReasonKey = @"NSPopoverCloseReasonKey";
+
+// Values observed on macOS 26.1 (black-box probe of the public constants).
+NSPopoverCloseReasonValue const NSPopoverCloseReasonStandard = @"NSPopoverCloseReasonStandard";
+NSPopoverCloseReasonValue const NSPopoverCloseReasonDetachToWindow = @"NSPopoverCloseReasonDetachToWindow";

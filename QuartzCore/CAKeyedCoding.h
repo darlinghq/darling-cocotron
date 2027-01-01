@@ -27,6 +27,13 @@
 #import <CoreGraphics/CoreGraphics.h>
 #import <QuartzCore/CATransform3D.h>
 
+// Wraps an archived dictionary: a filter's inputs, an emitter cell's style.
+@interface LKNSDictionaryCodingProxy : NSObject <NSSecureCoding> {
+@public
+    NSDictionary *dict;
+}
+@end
+
 // Writes one layer's keys and records their names.
 @interface CAArchiveWriter : NSObject {
     NSCoder *_coder;
@@ -35,6 +42,7 @@
 + (instancetype) writerWithCoder: (NSCoder *) coder;
 - (void) encodeBool: (BOOL) value forKey: (NSString *) key;
 - (void) encodeInt: (int) value forKey: (NSString *) key;
+- (void) encodeUnsignedInt: (unsigned int) value forKey: (NSString *) key;
 - (void) encodeFloat: (float) value forKey: (NSString *) key;
 - (void) encodeDouble: (double) value forKey: (NSString *) key;
 - (void) encodeObject: (id) object forKey: (NSString *) key;
@@ -62,6 +70,7 @@
 - (BOOL) containsKey: (NSString *) key;
 - (BOOL) decodeBool: (BOOL *) value forKey: (NSString *) key;
 - (BOOL) decodeInt: (int *) value forKey: (NSString *) key;
+- (BOOL) decodeUnsignedInt: (unsigned int *) value forKey: (NSString *) key;
 - (BOOL) decodeFloat: (float *) value forKey: (NSString *) key;
 - (BOOL) decodeDouble: (double *) value forKey: (NSString *) key;
 - (BOOL) decodePoint: (CGPoint *) value forKey: (NSString *) key;

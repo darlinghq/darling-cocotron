@@ -40,7 +40,10 @@
 #import <Onyx2D/O2MutablePath.h>
 #import <Onyx2D/O2PDFContext.h>
 #import <Onyx2D/O2Surface.h>
+#include <math.h>
 #include <pthread.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 // Callback kinds are small numbers; a kind outside the table is accepted and
@@ -101,6 +104,36 @@ void CGContextDelegateSetCallback(CGContextDelegateRef delegate,
     if (delegate == NULL || name < 0 || name >= CGContextDelegateCallbackCount)
         return;
     __atomic_store_n(&delegate->callbacks[name], callback, __ATOMIC_RELEASE);
+}
+
+// The table layout is inferred from register values seen at run time, not from
+// a disassembly, so a table that does not fit it is rejected whole rather than
+// half installed.
+void CGContextDelegateSetCallbacks(CGContextDelegateRef delegate,
+        const void *table, size_t count)
+{
+    if (delegate == NULL || table == NULL)
+        return;
+    // No more entries than there are kinds, so a count that large is not a table.
+    if (count > CGContextDelegateCallbackCount) {
+        static int reportedCount;
+        if (!__atomic_exchange_n(&reportedCount, 1, __ATOMIC_RELAXED))
+            fprintf(stderr, "CGContextDelegateSetCallbacks: count %zu is more than the %d callback kinds; table ignored\n",
+                    count, CGContextDelegateCallbackCount);
+        return;
+    }
+    const uint64_t *words = (const uint64_t *) table;
+    for (size_t i = 0; i < count; i++) {
+        if ((uint32_t) words[2 * i] >= CGContextDelegateCallbackCount || words[2 * i + 1] == 0) {
+            static int reported;
+            if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))
+                fprintf(stderr, "CGContextDelegateSetCallbacks: entry %zu is not a {kind, callback} pair; table ignored\n", i);
+            return;
+        }
+    }
+    for (size_t i = 0; i < count; i++)
+        CGContextDelegateSetCallback(delegate, (CGContextDelegateCallbackName) (uint32_t) words[2 * i],
+                (CGContextDelegateCallback) (uintptr_t) words[2 * i + 1]);
 }
 
 static CGContextDelegateCallback callbackFor(CGContextDelegateRef delegate,
@@ -306,6 +339,10 @@ static CGContextDelegateCallback callbackFor(CGContextDelegateRef delegate,
 
 - (void) beginTransparencyLayerWithInfo: (NSDictionary *) info {
     [self beginLayerInRect: O2ContextGetClipBoundingBox(self) info: info];
+}
+
+- (BOOL) hasOpenTransparencyLayer {
+    return _layerDepth > 0;
 }
 
 - (void) endTransparencyLayer {
@@ -612,7 +649,7 @@ bool CGGStateGetStrokeAdjust(CGGStateRef gstate) {
 }
 
 float CGGStateGetEDRTargetHeadroom(CGGStateRef gstate) {
-    return gstate != NULL ? 1.0f : 0.0f;
+    return gstate != NULL ? ((O2GState *) gstate)->_edrTargetHeadroom : 0.0f;
 }
 
 void *CGGStateGetContentToneMappingInfo(CGGStateRef gstate) {
@@ -685,6 +722,26 @@ bool CGContextGetAlphaIsShape(CGContextRef context) { return CGGStateGetAlphaIsS
 void *CGContextGetSoftMask(CGContextRef context) { return CGGStateGetSoftMask(CGContextGetGState(context)); }
 void CGContextSetSoftMask(CGContextRef context, void *softMask) { (void) context; (void) softMask; }
 float CGContextGetEDRTargetHeadroom(CGContextRef context) { return CGGStateGetEDRTargetHeadroom(CGContextGetGState(context)); }
+// Not public. GUESS: the argument types, from the name. What the threshold changes is not known: it is ignored.
+void CGContextSetLineWidthThreshold(CGContextRef context, CGFloat threshold) {
+}
+
+// Public CoreGraphics API (macOS 15.0+): matches the CGContext.h formula
+// (headroom < 0.0f) ? 0.0f : (headroom > 0.0f && headroom < 1.0f) ? 1.0f : headroom.
+// GUESS: NaN and +INFINITY behavior is unprobed on macOS; rejected as false without
+// modifying the current gstate.
+// Test: tests/coregraphics-edr-target-headroom.c
+bool CGContextSetEDRTargetHeadroom(CGContextRef context, float headroom) {
+    CGGStateRef gs = CGContextGetGState(context);
+    if (gs == NULL || isnan(headroom) || headroom == INFINITY)
+        return false;
+    if (headroom < 0.0f)
+        headroom = 0.0f;
+    else if (headroom > 0.0f && headroom < 1.0f)
+        headroom = 1.0f;
+    ((O2GState *) gs)->_edrTargetHeadroom = headroom;
+    return true;
+}
 void *CGContextGetContentToneMappingInfo(CGContextRef context) { return CGGStateGetContentToneMappingInfo(CGContextGetGState(context)); }
 
 CGColorSpaceRef CGContextGetFillColorSpace(CGContextRef context) {

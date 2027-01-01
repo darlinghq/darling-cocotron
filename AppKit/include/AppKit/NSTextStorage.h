@@ -75,9 +75,28 @@ APPKIT_EXPORT NSString *const NSTextStorageDidProcessEditingNotification;
 // property). Setting it has no effect (observed on macOS 26.7.3 and Mac OS X 10.14.4).
 @property(copy) NSArray<NSTextStorage *> *attributeRuns;
 
+// The paragraphs, words and UTF-16 units, each as a text storage of its own like an attribute run. Setting them has no
+// effect.
+@property(copy) NSArray<NSTextStorage *> *paragraphs;
+@property(copy) NSArray<NSTextStorage *> *words;
+@property(copy) NSArray<NSTextStorage *> *characters;
+
 @end
 
 @protocol NSTextStorageDelegate <NSObject>
+@optional
+- (void) textStorage: (NSTextStorage *) textStorage
+    willProcessEditing: (NSTextStorageEditActions) editedMask
+                 range: (NSRange) editedRange
+        changeInLength: (NSInteger) delta;
+- (void) textStorage: (NSTextStorage *) textStorage
+    didProcessEditing: (NSTextStorageEditActions) editedMask
+                range: (NSRange) editedRange
+       changeInLength: (NSInteger) delta;
+@end
+
+// The notification forms, which predate the protocol methods, are an informal protocol.
+@interface NSObject (NSTextStorageDelegate)
 - (void) textStorageWillProcessEditing: (NSNotification *) note;
 - (void) textStorageDidProcessEditing: (NSNotification *) note;
 @end

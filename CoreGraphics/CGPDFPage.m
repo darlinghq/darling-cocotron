@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "CGConversions.h"
 #import <CoreGraphics/CGPDFPage.h>
+#import <CoreGraphics/CGColorSpace.h>
 #import <Onyx2D/O2PDFPage.h>
 
 CGPDFPageRef CGPDFPageRetain(CGPDFPageRef self) {
@@ -27,6 +28,11 @@ CGPDFPageRef CGPDFPageRetain(CGPDFPageRef self) {
 
 void CGPDFPageRelease(CGPDFPageRef self) {
     [self release];
+}
+
+// The document is not retained for the caller; NULL for a NULL page.
+CGPDFDocumentRef CGPDFPageGetDocument(CGPDFPageRef page) {
+    return (CGPDFDocumentRef)[(O2PDFPage *)page document];
 }
 
 size_t CGPDFPageGetPageNumber(CGPDFPageRef self) {
@@ -45,6 +51,14 @@ CGRect CGPDFPageGetBoxRect(CGPDFPageRef self, CGPDFBox box) {
 // The page's own dictionary, not retained for the caller; NULL for a NULL page.
 CGPDFDictionaryRef CGPDFPageGetDictionary(CGPDFPageRef page) {
     return (CGPDFDictionaryRef)[(O2PDFPage *)page dictionary];
+}
+
+CGColorSpaceRef CGPDFPageGetColorSpace(CGPDFPageRef page) {
+    return (CGColorSpaceRef)[(O2PDFPage *)page groupColorSpace];
+}
+
+bool CGPDFPageContainsWideGamutContent(CGPDFPageRef page) {
+    return [(O2PDFPage *)page containsWideGamutContent];
 }
 
 CGAffineTransform CGPDFPageGetDrawingTransform(CGPDFPageRef self, CGPDFBox box,

@@ -16,21 +16,46 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
-#import <AppKit/NSRaise.h>
-#import <AppKit/NSTextAttachmentCell.h>
+#import <AppKit/NSAttributedString.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSLayoutManager.h>
+#import <AppKit/NSRaise.h>
 #import <AppKit/NSTextAttachment.h>
+#import <AppKit/NSTextAttachmentCell.h>
+#import <AppKit/NSTextStorage.h>
+#import <objc/runtime.h>
+#import "NSImage+TemplateDrawing.h"
+
+static const char cachedContentsKey;
 
 @implementation NSTextAttachmentCell
 
-/* The attachment carries raw bytes; it never builds an NSImage for us (`initWithData:ofType:` leaves
- * `_attachmentImage` nil and `_bounds` zero), so the cell decodes and caches one. Cached because -cellSize is called
- * repeatedly by the layout manager while it measures a line fragment. */
+/* Resolve in order: cell's own image (initImageCell:/setImage:), NSTextAttachment.image,
+ * and decoded NSTextAttachment.contents (cached because -cellSize runs per fragment). */
 - (NSImage *) attachmentImage {
-    if (NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage == nil) {
-        NSData *contents = [_attachment contents];
-        if (contents != nil && [contents length] > 0)
-            NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage = [[NSImage alloc] initWithData: contents];
+    NSImage *image = [super image];
+    if (image != nil)
+        return image;
+    if ([_attachment respondsToSelector: @selector(image)]) {
+        image = [_attachment image];
+        if (image != nil)
+            return image;
+    }
+    NSData *contents = [_attachment contents];
+    if (contents == nil || [contents length] == 0) {
+        [NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage release];
+        NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage = nil;
+        objc_setAssociatedObject(self, &cachedContentsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return nil;
+    }
+    NSData *cached = objc_getAssociatedObject(self, &cachedContentsKey);
+    if (NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage == nil ||
+        (contents != cached && ![contents isEqualToData: cached])) {
+        [NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage release];
+        NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage = [[NSImage alloc] initWithData: contents];
+        objc_setAssociatedObject(self, &cachedContentsKey, contents, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage;
 }
@@ -39,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (attachment != _attachment) {
         [NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage release];
         NS_EXTRA(NSTextAttachmentCell, self)->_attachmentImage = nil;
+        objc_setAssociatedObject(self, &cachedContentsKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     /* Unretained on purpose: the attachment owns the cell, so a strong reference back would be a
      * retain cycle and -dealloc would never run. The cell only reads the attachment while the
@@ -50,13 +76,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _attachment;
 }
 
+// The size of the image; the attachment's bounds apply only when there is no image to show. The bounds of an
+// attachment do not change the size or the baseline offset of a cell that is set on it (observed on macOS 10.14.4
+// and 26.7.3).
 - (NSSize) cellSize {
     NSImage *image = [self attachmentImage];
-    if (image == nil) {
-        /* No decodable image: fall back to whatever bounds the attachment declares, else nothing. */
+    if (image != nil)
+        return [image size];
+    if (_attachment != nil)
         return [_attachment bounds].size;
-    }
-    return [image size];
+    return NSZeroSize;
 }
 
 - (NSPoint) cellBaselineOffset {
@@ -120,16 +149,41 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
          layoutManager: (NSLayoutManager *) layoutManager
 {
     NSImage *image = [self attachmentImage];
-    if (image == nil || NSIsEmptyRect(frame))
+    NSGraphicsContext *gc = [NSGraphicsContext currentContext];
+    if (image == nil || NSIsEmptyRect(frame) || gc == nil)
         return;
-    /* Draw the representation rather than the NSImage: -[NSImage drawInRect:] is not registered in
-     * this AppKit (the runtime raises "unrecognized selector" for it), while NSImageRep's
-     * drawInRect: is what NSImage's own drawing path calls internally. */
-    NSImageRep *rep = [[image representations] lastObject];
-    if (rep != nil)
-        [rep drawInRect: frame];
-    else
-        [image drawInRect: frame];
+
+    if ([image isTemplate]) {
+        NSColor *color = nil;
+        NSTextStorage *storage = [layoutManager textStorage];
+        if (storage != nil && characterIndex < [storage length]) {
+            id attr = [storage attribute: NSForegroundColorAttributeName
+                                 atIndex: characterIndex
+                          effectiveRange: NULL];
+            if ([attr isKindOfClass: [NSColor class]])
+                color = (NSColor *) attr;
+        }
+        if (color == nil)
+            color = [NSColor textColor];
+
+        if ([gc isFlipped]) {
+            CGContextRef ctx = [gc graphicsPort];
+            CGContextSaveGState(ctx);
+            CGContextTranslateCTM(ctx, 0, NSMinY(frame) + NSMaxY(frame));
+            CGContextScaleCTM(ctx, 1, -1);
+            [image _drawTemplateInRect: frame color: color fraction: 1.0];
+            CGContextRestoreGState(ctx);
+        } else {
+            [image _drawTemplateInRect: frame color: color fraction: 1.0];
+        }
+    } else {
+        [image drawInRect: frame
+                 fromRect: NSZeroRect
+                operation: NSCompositeSourceOver
+                 fraction: 1.0
+           respectFlipped: YES
+                    hints: nil];
+    }
 }
 
 - (void) drawWithFrame: (NSRect) frame

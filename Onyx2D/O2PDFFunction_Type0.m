@@ -26,35 +26,67 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation O2PDFFunction_Type0
 
+static void zeroOutputs(O2PDFFunction_Type0 *self, O2Float *output) {
+    NSUInteger i, numberOfOutputs = self->_rangeCount / 2;
+    for (i = 0; i < numberOfOutputs; i++)
+        output[i] = 0;
+}
+
 static void evaluate(void *info, const O2Float *input, O2Float *output) {
     O2PDFFunction_Type0 *self = info;
 
     if (self->_sizeCount != 1) {
+        zeroOutputs(self, output);
         O2PDFError(__FILE__, __LINE__, @"Type0 can not handle size count!=1");
         return;
     }
 
     if (self->_domainCount / 2 != 1) {
+        zeroOutputs(self, output);
         O2PDFError(__FILE__, __LINE__,
                    @"Type0 can not handle size more than one input");
         return;
     }
 
     if (self->_bitsPerSample != 8) {
+        zeroOutputs(self, output);
         O2PDFError(__FILE__, __LINE__, @"Type0 can not handle bps!=8");
         return;
     }
     if (self->_order != 1) {
+        zeroOutputs(self, output);
         O2PDFError(__FILE__, __LINE__, @"Type0 can not handle order!=1");
         return;
     }
     // FIXME, scale input to domain, more bounds checking
-    int i, numberOfOutputs = self->_rangeCount / 2;
+    NSUInteger i, numberOfOutputs = self->_rangeCount / 2;
 
-    int inputIndex = MIN(MAX(0, input[0] * (self->_size[0] - 1)),
-                         self->_size[self->_sizeCount - 1]);
-    int bytesPerSample = self->_bitsPerSample / 8;
-    int sampleOffset = inputIndex * (bytesPerSample * numberOfOutputs);
+    if (self->_sizeCount < 1 || self->_size[0] <= 0 || numberOfOutputs == 0) {
+        zeroOutputs(self, output);
+        return;
+    }
+
+    size_t maxIdx = (size_t) (self->_size[0] - 1);
+    O2Float scaled = input[0] * (O2Float) maxIdx;
+    size_t inputIndex;
+    if (!(scaled >= 0))
+        inputIndex = 0;
+    else if (scaled >= (O2Float) maxIdx)
+        inputIndex = maxIdx;
+    else {
+        inputIndex = (size_t) scaled;
+        if (inputIndex > maxIdx)
+            inputIndex = maxIdx;
+    }
+
+    size_t bytesPerSample = (size_t) (self->_bitsPerSample / 8);
+    size_t sampleSize = bytesPerSample * numberOfOutputs;
+    if (sampleSize > self->_dataLength ||
+        inputIndex > (self->_dataLength - sampleSize) / sampleSize) {
+        zeroOutputs(self, output);
+        return;
+    }
+    size_t sampleOffset = inputIndex * sampleSize;
 
     const uint8_t *samples = self->_bytes + sampleOffset;
 
@@ -75,6 +107,11 @@ static void evaluate(void *info, const O2Float *input, O2Float *output) {
 {
     if ([super initWithDomain: domain range: range] == nil)
         return nil;
+
+    if (_domainCount != 2) {
+        [self dealloc];
+        return nil;
+    }
 
     _info = self;
     _callbacks.evaluate = evaluate;

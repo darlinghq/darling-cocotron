@@ -23,13 +23,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CoreGraphicsExport.h>
 #import <CoreFoundation/CFBase.h>
 
-// DARLING: SDK consumers get the struct tag macOS's SDK has, which code that
-// forward-declares the type relies on; Darling's own build keeps its own.
-#ifdef DARLING
-typedef struct CF_BRIDGED_TYPE(id) O2Context *CGContextRef;
-#else
 typedef struct CF_BRIDGED_TYPE(id) CGContext *CGContextRef;
-#endif
 
 #import <CoreGraphics/CGAffineTransform.h>
 #import <CoreGraphics/CGColor.h>
@@ -76,8 +70,8 @@ typedef CF_ENUM(int32_t, CGBlendMode) {
     kCGBlendModeLighten,
     kCGBlendModeColorDodge,
     kCGBlendModeColorBurn,
-    kCGBlendModeHardLight,
     kCGBlendModeSoftLight,
+    kCGBlendModeHardLight,
     kCGBlendModeDifference,
     kCGBlendModeExclusion,
     // nonseperable
@@ -313,6 +307,11 @@ COREGRAPHICS_EXPORT void CGContextSetLineDash(CGContextRef context,
 COREGRAPHICS_EXPORT void
 CGContextSetRenderingIntent(CGContextRef context,
                             CGColorRenderingIntent renderingIntent);
+// Not public; does nothing
+COREGRAPHICS_EXPORT void CGContextSetLineWidthThreshold(CGContextRef context, CGFloat threshold);
+COREGRAPHICS_EXPORT bool CGContextSetEDRTargetHeadroom(CGContextRef context,
+                                                       float headroom);
+COREGRAPHICS_EXPORT float CGContextGetEDRTargetHeadroom(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSetBlendMode(CGContextRef context,
                                                CGBlendMode blendMode);
 
@@ -389,6 +388,8 @@ COREGRAPHICS_EXPORT void
 CGContextDrawLayerInRect(CGContextRef context, CGRect rect, CGLayerRef layer);
 COREGRAPHICS_EXPORT void CGContextDrawPDFPage(CGContextRef context,
                                               CGPDFPageRef page);
+COREGRAPHICS_EXPORT void CGContextDrawPDFDocument(CGContextRef context, CGRect rect,
+                                                  CGPDFDocumentRef document, int page);
 
 COREGRAPHICS_EXPORT void CGContextFlush(CGContextRef context);
 COREGRAPHICS_EXPORT void CGContextSynchronize(CGContextRef context);

@@ -42,29 +42,10 @@
 #include <stdlib.h>
 #include <string.h>
 
-// The CGEventFlags the X server's modifier state stands for. Mod1 is Alt (Option), Mod4 the logo key
-// (Command) and Mod5 the third-level shift (AltGr), which is reported as the Fn flag.
-static uint64_t flagsForState(unsigned int state) {
-    uint64_t flags = 0;
-    if (state & ShiftMask)
-        flags |= kCGEventFlagMaskShift;
-    if (state & ControlMask)
-        flags |= kCGEventFlagMaskControl;
-    if (state & LockMask)
-        flags |= kCGEventFlagMaskAlphaShift;
-    if (state & Mod4Mask)
-        flags |= kCGEventFlagMaskCommand;
-    if (state & Mod1Mask)
-        flags |= kCGEventFlagMaskAlternate;
-    if (state & Mod5Mask)
-        flags |= kCGEventFlagMaskSecondaryFn;
-    return flags;
-}
-
 // A modifier key is reported as a flags changed event and never as a key down or up, so each modifier
-// keysym is mapped to the virtual key code the event carries and the X mask bit it drives. `toggle`
-// marks the lock keys, whose press flips the bit and whose release changes nothing. A key code of -1
-// means the keysym is not a modifier at all.
+// keysym is mapped to the virtual key code the event carries. The X bits it drives are those of the server's
+// modifier mapping (X11ModifierMap.h). `toggle` marks a lock key, whose press flips the bit and whose release
+// changes nothing. A key code of -1 means the key is not a modifier at all.
 typedef struct {
     int keyCode;
     unsigned int xMask;
@@ -74,29 +55,23 @@ typedef struct {
 static ModifierKey modifierKeyForKeysym(KeySym keySym) {
     ModifierKey notAModifier = {-1, 0, NO};
     switch (keySym) {
-    case XK_Shift_L: return (ModifierKey){kVK_Shift, ShiftMask, NO};
-    case XK_Shift_R: return (ModifierKey){kVK_RightShift, ShiftMask, NO};
-    case XK_Control_L: return (ModifierKey){kVK_Control, ControlMask, NO};
-    case XK_Control_R: return (ModifierKey){kVK_RightControl, ControlMask, NO};
-    case XK_Alt_L: return (ModifierKey){kVK_Option, Mod1Mask, NO};
-    case XK_Alt_R: return (ModifierKey){kVK_RightOption, Mod1Mask, NO};
-    case XK_Super_L: return (ModifierKey){kVK_Command, Mod4Mask, NO};
-    case XK_Super_R: return (ModifierKey){0x36, Mod4Mask, NO};
-    case XK_ISO_Level3_Shift: return (ModifierKey){kVK_Function, Mod5Mask, NO};
-    case XK_Caps_Lock: return (ModifierKey){kVK_CapsLock, LockMask, YES};
-    case XK_Num_Lock: return (ModifierKey){kVK_ANSI_KeypadClear, Mod2Mask, NO};
+    case XK_Shift_L: return (ModifierKey){kVK_Shift, 0, NO};
+    case XK_Shift_R: return (ModifierKey){kVK_RightShift, 0, NO};
+    case XK_Control_L: return (ModifierKey){kVK_Control, 0, NO};
+    case XK_Control_R: return (ModifierKey){kVK_RightControl, 0, NO};
+    case XK_Alt_L: return (ModifierKey){kVK_Option, 0, NO};
+    case XK_Alt_R: return (ModifierKey){kVK_RightOption, 0, NO};
+    case XK_Super_L: return (ModifierKey){kVK_Command, 0, NO};
+    case XK_Super_R: return (ModifierKey){0x36, 0, NO};
+    case XK_ISO_Level3_Shift: return (ModifierKey){kVK_Function, 0, NO};
+    case XK_Caps_Lock: return (ModifierKey){kVK_CapsLock, 0, NO};
+    case XK_Num_Lock: return (ModifierKey){kVK_ANSI_KeypadClear, 0, NO};
     default: return notAModifier;
     }
 }
 
-// The server fills `state` with the modifier and button state as it was *before* the event, so the key's
-// own contribution has to be applied to reach the state after it.
-static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int state, BOOL pressed) {
-    if (pressed)
-        return key->toggle ? (state ^ key->xMask) : (state | key->xMask);
-    if (key->toggle)
-        return state;
-    return state & ~key->xMask;
+static KeySym keysymOfKeycode(void *display, KeyCode keycode, int column) {
+    return XKeycodeToKeysym((Display *) display, keycode, column);
 }
 
 @implementation CGSX11Keyboard
@@ -107,7 +82,7 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
         return nil;
     _connection = connection;
     _display = connection->_display;
-    memset(_heldKeyCode, 0xFF, sizeof(_heldKeyCode)); // -1: no key held
+    X11HeldModifiersInit(&_held);
     // The keyboard is hardware: the events it posts change the state the hardware state functions report.
     _source = (void *) CGEventSourceCreate(kCGEventSourceStateHIDSystemState);
     return self;
@@ -125,43 +100,73 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
 
 #pragma mark - Modifier state
 
-+ (uint64_t) flagsForState: (unsigned int) state {
-    return flagsForState(state);
+// The server's modifier mapping, read again after it changed (-keymapChanged). The hardware state functions ask off
+// the main thread, so the cache is read and written under a lock and handed out as a copy.
+- (X11ModifierMap) modifierMap {
+    @synchronized (self) {
+        if (!_modifierMapValid) {
+            XModifierKeymap *keymap = XGetModifierMapping(_display);
+            if (keymap != NULL) {
+                X11ModifierMapBuild(&_modifierMap, keymap, keysymOfKeycode, _display);
+                XFreeModifiermap(keymap);
+                _modifierMapValid = YES;
+            }
+        }
+        return _modifierMap;
+    }
 }
 
-- (uint64_t) modifierFlags {
-    uint64_t flags = _flags;
+- (void) keymapChanged {
+    [self resetComposition];
+    @synchronized (self) {
+        _modifierMapValid = NO;
+    }
+}
+
+// The CGEventFlags the X server's modifier state stands for. The third level (AltGr) is reported as the Fn flag.
+- (uint64_t) flagsForState: (unsigned int) state {
+    X11ModifierMap map = [self modifierMap];
+    unsigned modifiers = X11ModifiersForState(&map, state);
+    uint64_t flags = 0;
+    if (modifiers & X11ModifierShift)
+        flags |= kCGEventFlagMaskShift;
+    if (modifiers & X11ModifierControl)
+        flags |= kCGEventFlagMaskControl;
+    if (modifiers & X11ModifierCapsLock)
+        flags |= kCGEventFlagMaskAlphaShift;
+    if (modifiers & X11ModifierCommand)
+        flags |= kCGEventFlagMaskCommand;
+    if (modifiers & X11ModifierOption)
+        flags |= kCGEventFlagMaskAlternate;
+    if (modifiers & X11ModifierThirdLevel)
+        flags |= kCGEventFlagMaskSecondaryFn;
+    return flags;
+}
+
+// The device bits of the held keys.
+- (uint64_t) heldDeviceFlags {
+    uint64_t flags = 0;
     for (unsigned int code = 0; code < 256; code++) {
-        if (_heldKeyCode[code] >= 0)
-            flags |= CGSModifierDeviceMask(_heldKeyCode[code]);
+        if (_held.virtualKey[code] >= 0)
+            flags |= CGSModifierDeviceMask(_held.virtualKey[code]);
     }
     return flags;
 }
 
-- (void) holdModifier: (const ModifierKey *) key atKeycode: (unsigned int) code {
-    if (code >= 256)
-        return;
-    _heldKeyCode[code] = (short) key->keyCode;
-    // The X masks are the eight modifier bits.
-    _heldMask[code] = (unsigned char) key->xMask;
+- (uint64_t) modifierFlags {
+    return _flags | [self heldDeviceFlags];
 }
 
-- (void) releaseModifierAtKeycode: (unsigned int) code {
-    if (code >= 256)
-        return;
-    _heldKeyCode[code] = -1;
-    _heldMask[code] = 0;
-}
-
-// The X masks still driven by held modifier keys other than `keycode`. A key's release only drops a mask
-// when no other key drives it: releasing one Shift key leaves Shift down because the other one is held.
-- (unsigned int) maskOfHeldModifierKeysExcept: (unsigned int) keycode {
-    unsigned int mask = 0;
-    for (unsigned int code = 0; code < 256; code++) {
-        if (code != keycode && _heldKeyCode[code] >= 0)
-            mask |= _heldMask[code];
+// The modifier key a key code is now, with the bits it drives.
+- (ModifierKey) modifierKeyAtKeycode: (unsigned int) code {
+    KeySym keySym = XKeycodeToKeysym(_display, code, 0);
+    ModifierKey key = modifierKeyForKeysym(keySym);
+    if (key.keyCode >= 0) {
+        X11ModifierMap map = [self modifierMap];
+        key.xMask = X11ModifierMaskForKey(&map, code, keySym);
+        key.toggle = X11ModifierKeyToggles(keySym, key.xMask);
     }
-    return mask;
+    return key;
 }
 
 #pragma mark - Posting
@@ -234,14 +239,14 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
 #pragma mark - Pointer events and focus
 
 - (void) resyncWithState: (unsigned int) state window: (Window) window root: (CGPoint) root {
-    uint64_t flags = flagsForState(state);
+    uint64_t flags = [self flagsForState: state];
     if (flags == _flags)
         return;
 
     // A held modifier key whose mask the server no longer has set went up unseen.
     for (unsigned int code = 0; code < 256; code++) {
-        if (_heldKeyCode[code] >= 0 && !(state & _heldMask[code]))
-            [self releaseModifierAtKeycode: code];
+        if (_held.virtualKey[code] >= 0 && !(state & _held.mask[code]))
+            X11HeldModifiersRelease(&_held, code);
     }
     _flags = flags;
     [self postFlagsChanged: 0xFFFF window: window root: root];
@@ -257,11 +262,11 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
     XQueryKeymap(_display, keys);
     for (unsigned int code = 0; code < 256; code++) {
         BOOL down = (keys[code / 8] & (1 << (code % 8))) != 0;
-        ModifierKey key = modifierKeyForKeysym(XKeycodeToKeysym(_display, code, 0));
+        ModifierKey key = [self modifierKeyAtKeycode: code];
         if (down && key.keyCode >= 0 && !key.toggle)
-            [self holdModifier: &key atKeycode: code];
+            X11HeldModifiersHold(&_held, code, key.keyCode, key.xMask);
         else
-            [self releaseModifierAtKeycode: code];
+            X11HeldModifiersRelease(&_held, code);
     }
 
     if (XQueryPointer(_display, DefaultRootWindow(_display), &rootWindow, &child, &rootX, &rootY, &winX, &winY, &state))
@@ -347,7 +352,7 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
     char ignored[32];
     XLookupString(event, ignored, sizeof(ignored), &symbol, NULL);
     // A shortcut is not text: a key with Control or Command is no part of a sequence and ends one.
-    BOOL shortcut = (event->state & (ControlMask | Mod4Mask)) != 0;
+    BOOL shortcut = ([self flagsForState: event->state] & (kCGEventFlagMaskControl | kCGEventFlagMaskCommand)) != 0;
     if (CGSKeyComposeFeed(_compose, (uint32_t) symbol, shortcut, text) != CGSKeyComposeConsumed)
         return NO;
     [_composingKeys addObject: key];
@@ -373,7 +378,12 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
     // copy it forwards back updates the flags and is posted as a flags changed event, and one it keeps is
     // corrected by the modifier state of the next key or pointer event, with the key code that means
     // that no single key is responsible.
-    ModifierKey modifier = modifierKeyForKeysym(XKeycodeToKeysym(_display, keycode, 0));
+    ModifierKey modifier = [self modifierKeyAtKeycode: keycode];
+    // A held key comes up as the modifier it went down as, whatever the mapping says now.
+    int heldKey;
+    unsigned int heldMask;
+    if (!pressed && X11HeldModifiersFind(&_held, keycode, &heldKey, &heldMask))
+        modifier = (ModifierKey){heldKey, heldMask, NO};
     X11KeyEventPlan plan = X11KeyEventPlanFor(modifier.keyCode >= 0, filtered, ev->xany.send_event);
     if (modifier.keyCode >= 0) {
         if (!plan.trackModifier)
@@ -381,17 +391,9 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
         // A lock key changes the state on its press only.
         if (modifier.toggle && !pressed)
             return;
-        unsigned int after = stateAfterKeyEvent(&modifier, ev->xkey.state, pressed);
-        if (!modifier.toggle) {
-            if (pressed)
-                [self holdModifier: &modifier atKeycode: keycode];
-            else
-                [self releaseModifierAtKeycode: keycode];
-            // The other key of a pair keeps the mask down.
-            if (!pressed)
-                after |= [self maskOfHeldModifierKeysExcept: keycode] & modifier.xMask;
-        }
-        _flags = flagsForState(after);
+        unsigned int after = X11StateAfterModifierKey(&_held, keycode, modifier.keyCode, modifier.xMask,
+                                                      modifier.toggle, pressed, ev->xkey.state);
+        _flags = [self flagsForState: after];
         [self postFlagsChanged: (unsigned short) modifier.keyCode window: window root: root];
         return; // Modifiers are neither text nor repeatable keys.
     }
@@ -449,11 +451,7 @@ static unsigned int stateAfterKeyEvent(const ModifierKey *key, unsigned int stat
     }
 
     // The event's own state, which the server filled in, has the flags of the keyboard as a whole.
-    uint64_t flags = flagsForState(ev->xkey.state);
-    for (unsigned int code = 0; code < 256; code++) {
-        if (_heldKeyCode[code] >= 0)
-            flags |= CGSModifierDeviceMask(_heldKeyCode[code]);
-    }
+    uint64_t flags = [self flagsForState: ev->xkey.state] | [self heldDeviceFlags];
     [self postEventOfType: pressed ? kCGEventKeyDown : kCGEventKeyUp
                   keyCode: keyCode
                     flags: flags

@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <AppKit/NSPrivateConstants.h>
 
 @interface NSBrowser (Private)
 - (NSRect) frameOfScroller;
@@ -799,6 +800,21 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     }
 }
 
+// Moves the selection by an arrow key; with Shift the rows that are selected stay so.
+- (void) _moveToRow: (NSInteger) row {
+    NSInteger column = NS_EXTRA(NSBrowser, self)->_selectedColumn;
+    NSMatrix *matrix = [self matrixInColumn: column];
+
+    if ([matrix mode] == NSListModeMatrix && ([[[self window] currentEvent] modifierFlags] & NSShiftKeyMask)) {
+        [matrix setSelectionFrom: row to: row anchor: row highlight: YES];
+        [matrix scrollRectToVisible: [matrix cellFrameAtRow: row column: 0]];
+        [self _reloadSelectionInColumn: column];
+    } else {
+        [self selectRow: row inColumn: column];
+    }
+    [self doClick: matrix];
+}
+
 - (void) setPath: (NSString *) path {
     NSUnimplementedMethod();
 }
@@ -915,6 +931,9 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
               selectedColumn = [matrix selectedColumn];
     id title = [NSNull null];
 
+    // Loading a column selects nothing, also where the user cannot empty the selection.
+    BOOL allowsEmptySelection = [matrix allowsEmptySelection];
+    [matrix setAllowsEmptySelection: YES];
     [matrix renewRows: 0 columns: 1];
 
     if ([_delegate respondsToSelector: @selector(browser:
@@ -974,6 +993,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [matrix selectCellAtRow: selectedRow column: selectedColumn];
     else
         [self _unloadAfterColumn: column];
+    [matrix setAllowsEmptySelection: allowsEmptySelection];
 
     [matrix setNeedsDisplay: YES];
 
@@ -1229,11 +1249,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     NSInteger selectedRow = [self selectedRowInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
 
     if (selectedRow > 0) {
-        if (!([[[self window] currentEvent] modifierFlags] & NSShiftKeyMask))
-            [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] deselectAllCells];
-
-        [self selectRow: selectedRow - 1 inColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
-        [self doClick: [self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn]];
+        [self _moveToRow: selectedRow - 1];
     }
 }
 
@@ -1241,11 +1257,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     NSInteger selectedRow = [self selectedRowInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
     if (selectedRow <
         [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] numberOfRows] - 1) {
-        if (!([[[self window] currentEvent] modifierFlags] & NSShiftKeyMask))
-            [[self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn] deselectAllCells];
-
-        [self selectRow: selectedRow + 1 inColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn];
-        [self doClick: [self matrixInColumn: NS_EXTRA(NSBrowser, self)->_selectedColumn]];
+        [self _moveToRow: selectedRow + 1];
     }
 }
 
@@ -1282,3 +1294,6 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 @end
+
+// Values observed on macOS 26.1 (black-box probe of the exported symbols).
+NSString *const _NSBrowserDidUserResizeColumns = @"_NSBrowserDidUserResizeColumns";

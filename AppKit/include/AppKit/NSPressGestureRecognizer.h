@@ -22,8 +22,16 @@
 #import <Foundation/Foundation.h>
 #import <AppKit/NSGestureRecognizer.h>
 
+#define _NS_SIDE_NSPressGestureRecognizer 0, 1,
 @interface NSPressGestureRecognizer : NSGestureRecognizer <NSCoding> {
     NS_LEGACY_IVAR_PAD(_NSPressGestureRecognizerReserved, 36)
+    NS_EXTRA_IVARS_BEGIN(NSPressGestureRecognizer)
+        NSTimeInterval _minimumPressDuration;
+        BOOL _minimumPressDurationSet;
+    NS_SIDE_IVARS_END(NSPressGestureRecognizer)
 }
+
+// Kept and returned; no events are recognized yet.
+@property NSTimeInterval minimumPressDuration;
 
 @end

@@ -5,6 +5,7 @@
 
 typedef struct O2PNGEncoder {
     O2DataConsumerRef _consumer;
+    bool _failed; // an image was not written; Finalize returns it
 } * O2PNGEncoderRef;
 
 O2PNGEncoderRef O2PNGEncoderCreate(O2DataConsumerRef consumer);

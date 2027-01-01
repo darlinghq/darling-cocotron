@@ -17,6 +17,8 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <Onyx2D/O2ColorICC.h>
+#import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFContentStream.h>
 #import <Onyx2D/O2PDFDictionary.h>
@@ -24,6 +26,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFOperatorTable.h>
 #import <Onyx2D/O2PDFPage.h>
 #import <Onyx2D/O2PDFScanner.h>
+#import <Onyx2D/O2PDFStream.h>
+#include <string.h>
 #include <limits.h>
 #include <math.h>
 
@@ -40,6 +44,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    O2ColorSpaceRelease(_groupColorSpace);
     [_document release];
     [_dictionary release];
     [super dealloc];
@@ -66,22 +71,204 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _dictionary;
 }
 
+// Looks for key on the page, then on its ancestors. A null value is an absent one
+// (PDF 32000-1 7.3.9). With integerOnly, entries of another type are passed over.
+static BOOL findPageObject(O2PDFPage *page, const char *key, BOOL integerOnly,
+                           O2PDFObject **object)
+{
+    O2PDFDictionary *dictionary = [page dictionary];
+    CFMutableSetRef visited = NULL;
+    BOOL found = NO;
+
+    while (dictionary != nil) {
+        O2PDFObject *value;
+        O2PDFInteger integer;
+        if ([dictionary getObjectForKey: key value: &value] &&
+            [value objectType] != kO2PDFObjectTypeNull &&
+            (!integerOnly || [value checkForType: kO2PDFObjectTypeInteger value: &integer])) {
+            *object = value;
+            found = YES;
+            break;
+        }
+
+        O2PDFDictionary *parent;
+        if (![dictionary getDictionaryForKey: "Parent" value: &parent])
+            break;
+        if (visited == NULL)
+            visited = CFSetCreateMutable(NULL, 0, NULL);
+        if (CFSetContainsValue(visited, parent))
+            break;
+        CFSetAddValue(visited, parent);
+        dictionary = parent;
+    }
+
+    if (visited != NULL)
+        CFRelease(visited);
+    return found;
+}
+
 BOOL O2PDFGetPageObjectForKey(O2PDFPage *page, const char *key,
                               O2PDFObject **object)
 {
-    O2PDFDictionary *dictionary = [page dictionary];
+    return findPageObject(page, key, NO, object);
+}
 
-    do {
-        O2PDFObject *check;
+static NSData *ICCProfileFromArray(O2PDFArray *array, O2PDFInteger *components) {
+    O2PDFStream *stream;
+    if (![array getStreamAtIndex: 1 value: &stream] ||
+        ![[stream dictionary] getIntegerForKey: "N" value: components])
+        return nil;
+    return [stream data];
+}
 
-        if ([dictionary getObjectForKey: key value: &check]) {
-            *object = check;
-            return YES;
+static BOOL readPDFColorValues(O2PDFDictionary *dict, const char *key,
+                               O2Float *values, NSUInteger count, BOOL required) {
+    O2PDFObject *object;
+    if (![dict getObjectForKey: key value: &object])
+        return !required;
+    O2PDFArray *array;
+    if (![object checkForType: kO2PDFObjectTypeArray value: &array] || [array count] != count)
+        return NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        if (![array getNumberAtIndex: i value: &values[i]] || !isfinite(values[i]))
+            return NO;
+    }
+    return YES;
+}
+
+static O2ColorSpaceRef createTransparencyColorSpace(O2PDFObject *object) {
+    const char *name;
+    if ([object checkForType: kO2PDFObjectTypeName value: &name]) {
+        if (strcmp(name, "DeviceGray") == 0)
+            return O2ColorSpaceCreateDeviceGray();
+        if (strcmp(name, "DeviceRGB") == 0)
+            return O2ColorSpaceCreateDeviceRGB();
+        if (strcmp(name, "DeviceCMYK") == 0)
+            return O2ColorSpaceCreateDeviceCMYK();
+        return nil;
+    }
+
+    O2PDFArray *array;
+    if (![object checkForType: kO2PDFObjectTypeArray value: &array] ||
+        ![array getNameAtIndex: 0 value: &name])
+        return nil;
+    if (strcmp(name, "ICCBased") == 0) {
+        O2PDFInteger components = 0;
+        NSData *profile = ICCProfileFromArray(array, &components);
+        O2ColorSpaceRef space = O2ColorSpaceCreateWithICCData((CFDataRef)profile);
+        if (space && O2ColorSpaceGetNumberOfComponents(space) != components) {
+            O2ColorSpaceRelease(space);
+            return nil;
         }
+        return space;
+    }
 
-    } while ([dictionary getDictionaryForKey: "Parent" value: &dictionary]);
+    O2PDFDictionary *parameters;
+    O2Float white[3], black[3] = {0, 0, 0};
+    if (![array getDictionaryAtIndex: 1 value: &parameters] ||
+        !readPDFColorValues(parameters, "WhitePoint", white, 3, YES) ||
+        !readPDFColorValues(parameters, "BlackPoint", black, 3, NO))
+        return nil;
 
-    return NO;
+    if (strcmp(name, "CalGray") == 0) {
+        O2Float gamma = 1;
+        [parameters getNumberForKey: "Gamma" value: &gamma];
+        return isfinite(gamma) && gamma > 0
+            ? O2ColorSpaceCreateCalibratedGray(white, black, gamma) : nil;
+    }
+    if (strcmp(name, "CalRGB") == 0) {
+        O2Float gamma[3] = {1, 1, 1};
+        O2Float matrix[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1};
+        if (readPDFColorValues(parameters, "Gamma", gamma, 3, NO) &&
+            readPDFColorValues(parameters, "Matrix", matrix, 9, NO) &&
+            gamma[0] > 0 && gamma[1] > 0 && gamma[2] > 0)
+            return O2ColorSpaceCreateCalibratedRGB(white, black, gamma, matrix);
+    }
+    return nil;
+}
+
+- (O2ColorSpace *) groupColorSpace {
+    @synchronized (self) {
+        if (!_groupColorSpaceResolved) {
+            O2PDFDictionary *group;
+            const char *subtype;
+            O2PDFObject *space;
+            if ([_dictionary getDictionaryForKey: "Group" value: &group] &&
+                [group getNameForKey: "S" value: &subtype] && strcmp(subtype, "Transparency") == 0 &&
+                [group getObjectForKey: "CS" value: &space])
+                _groupColorSpace = createTransparencyColorSpace(space);
+            _groupColorSpaceResolved = YES;
+        }
+        return _groupColorSpace;
+    }
+}
+
+static BOOL isWidePDFColorSpace(O2PDFObject *object) {
+    O2PDFArray *array;
+    const char *name;
+    if (![object checkForType: kO2PDFObjectTypeArray value: &array] ||
+        ![array getNameAtIndex: 0 value: &name] || strcmp(name, "ICCBased") != 0)
+        return NO;
+    O2PDFInteger components = 0;
+    NSData *profile = ICCProfileFromArray(array, &components);
+    return profile != nil && components == 3 && O2ICCProfileIsWideGamutRGB((CFDataRef)profile);
+}
+
+static void checkNamedColorSpace(const char *key, O2PDFObject *object, void *context) {
+    (void)key;
+    BOOL *wide = context;
+    if (!*wide)
+        *wide = isWidePDFColorSpace(object);
+}
+
+static void collectResourceDictionaries(const char *key, O2PDFObject *object, void *context) {
+    (void)key;
+    O2PDFStream *stream;
+    O2PDFDictionary *dictionary;
+    if ([object checkForType: kO2PDFObjectTypeStream value: &stream])
+        dictionary = [stream dictionary];
+    else if (![object checkForType: kO2PDFObjectTypeDictionary value: &dictionary])
+        return;
+    [(NSMutableArray *)context addObject: dictionary];
+}
+
+- (BOOL) containsWideGamutContent {
+    O2PDFObject *object;
+    O2PDFDictionary *resources;
+    if (!O2PDFGetPageObjectForKey(self, "Resources", &object) ||
+        ![object checkForType: kO2PDFObjectTypeDictionary value: &resources])
+        return NO;
+
+    // Resources can refer back to forms already visited. Track dictionary
+    // identity and traverse the graph without using the call stack.
+    CFMutableSetRef visited = CFSetCreateMutable(NULL, 0, NULL);
+    NSMutableArray *pending = [NSMutableArray arrayWithObject: resources];
+    BOOL wide = NO;
+    while (!wide && [pending count] > 0) {
+        O2PDFDictionary *dict = [[pending lastObject] retain];
+        [pending removeLastObject];
+        if (CFSetContainsValue(visited, dict)) {
+            [dict release];
+            continue;
+        }
+        CFSetAddValue(visited, dict);
+
+        O2PDFDictionary *colorSpaces;
+        O2PDFObject *colorSpace;
+        if ([dict getDictionaryForKey: "ColorSpace" value: &colorSpaces])
+            [colorSpaces applyFunction: checkNamedColorSpace info: &wide];
+        else if ([dict getObjectForKey: "ColorSpace" value: &colorSpace])
+            wide = isWidePDFColorSpace(colorSpace);
+
+        O2PDFDictionary *children;
+        if (!wide && [dict getDictionaryForKey: "Resources" value: &children])
+            [pending addObject: children];
+        if (!wide && [dict getDictionaryForKey: "XObject" value: &children])
+            [children applyFunction: collectResourceDictionaries info: pending];
+        [dict release];
+    }
+    CFRelease(visited);
+    return wide;
 }
 
 BOOL O2PDFGetPageArrayForKey(O2PDFPage *page, const char *key,
@@ -156,13 +343,18 @@ BOOL O2PDFGetPageArrayForKey(O2PDFPage *page, const char *key,
     return YES;
 }
 
+// QUIRK: /Rotate is returned as written (45, -45, 450), although the PDF
+// specification allows only multiples of 90. It is the first integer on the page
+// or its ancestors; an entry of another type, a real number included, is passed
+// over, and an integer outside the range of int reads as 0 without looking
+// further. Evidence: black-box observation of CGPDFPageGetRotationAngle on Mac OS
+// X 10.14.4 and macOS 26.7.3 (tier 2). Test: tests/coregraphics-pdf-page-rotation.m.
 - (int) rotationAngle {
     O2PDFObject *object;
-    if (!O2PDFGetPageObjectForKey(self, "Rotate", &object)) return 0;
     O2PDFInteger rotation;
-    if (![object checkForType:kO2PDFObjectTypeInteger value:&rotation] ||
-        rotation < INT_MIN || rotation > INT_MAX || rotation % 90 != 0)
-        [NSException raise:NSInvalidArgumentException format:@"Invalid PDF page rotation"];
+    if (!findPageObject(self, "Rotate", YES, &object)) return 0;
+    [object checkForType: kO2PDFObjectTypeInteger value: &rotation];
+    if (rotation < INT_MIN || rotation > INT_MAX) return 0;
     return (int)rotation;
 }
 
@@ -177,11 +369,13 @@ O2AffineTransform O2PDFPageGetDrawingTransform(O2PDFPageRef self, O2PDFBox box,
         pageBox.size.width <= 0 || pageBox.size.height <= 0)
         return O2AffineTransformIdentity;
 
-    // macOS uses the unrotated box if the requested angle is not a quarter turn.
-    int turns = 0;
-    if (clockwiseDegrees % 90 == 0) {
-        turns = ([self rotationAngle] / 90 % 4 + clockwiseDegrees / 90 % 4 + 8) % 4;
-    }
+    // QUIRK: the page's rotation and the requested one are added, and the
+    // unrotated box is used if the sum is not a multiple of 90 (a page at 45
+    // turns by a quarter when 45 is requested, and not at all when 90 is).
+    // Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/coregraphics-pdf-page-rotation.m.
+    int angle = ([self rotationAngle] % 360 + clockwiseDegrees % 360) % 360;
+    int turns = angle % 90 == 0 ? (angle / 90 + 4) % 4 : 0;
 
     O2Float sourceWidth = turns % 2 ? pageBox.size.height : pageBox.size.width;
     O2Float sourceHeight = turns % 2 ? pageBox.size.width : pageBox.size.height;

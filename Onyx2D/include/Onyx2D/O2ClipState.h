@@ -2,7 +2,7 @@
 #import <Onyx2D/O2AffineTransform.h>
 #import <Onyx2D/O2Geometry.h>
 
-@class NSArray, NSMutableArray, O2Path, O2Image, O2ClipMask;
+@class NSArray, NSMutableArray, O2Path, O2Image, O2ClipMask, O2ClipPhase;
 
 typedef enum {
     O2ClipStateTypeNone,
@@ -20,6 +20,7 @@ typedef enum {
     BOOL _evenOdd;
     O2Path *_path;
     NSMutableArray *_phases;
+    O2ClipPhase *_softMask;
     O2Rect _integralRect;
     O2ClipMask *_integralMask;
 }
@@ -36,10 +37,14 @@ O2Rect O2ClipStateIntegralRect(O2ClipState *self);
 O2ClipMask *O2ClipStateIntegralMask(O2ClipState *self);
 
 - (NSArray *) clipPhases;
+- (O2ClipPhase *) softMask;
 - (void) addNonZeroWindingPath: (O2Path *) path;
 - (void) addEvenOddWindingPath: (O2Path *) path;
 - (void) addMask: (O2Image *) image
            inRect: (O2Rect) rect
         transform: (O2AffineTransform) transform;
+- (void) setSoftMask: (O2Image *) image
+              inRect: (O2Rect) rect
+           transform: (O2AffineTransform) transform;
 
 @end

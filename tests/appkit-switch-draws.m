@@ -27,9 +27,21 @@ static void expect(const char *name, BOOL ok)
 
 static NSColor *pixel(NSSwitch *control, NSInteger x, NSInteger y)
 {
-	NSBitmapImageRep *rep = [control bitmapImageRepForCachingDisplayInRect: [control bounds]];
-	[control cacheDisplayInRect: [control bounds] toBitmapImageRep: rep];
-	return [[rep colorAtX: x y: y] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
+	NSRect bounds = [control bounds];
+	NSBitmapImageRep *rep = [control bitmapImageRepForCachingDisplayInRect: bounds];
+	[control cacheDisplayInRect: bounds toBitmapImageRep: rep];
+	NSInteger pw = [rep pixelsWide], ph = [rep pixelsHigh];
+	if (pw <= 0 || ph <= 0)
+		return nil;
+	double sx = NSWidth(bounds) > 0 ? (double) pw / NSWidth(bounds) : 1.0;
+	double sy = NSHeight(bounds) > 0 ? (double) ph / NSHeight(bounds) : 1.0;
+	NSInteger px = (NSInteger) floor(x * sx);
+	NSInteger py = (NSInteger) floor(y * sy);
+	if (px < 0) px = 0;
+	if (px >= pw) px = pw - 1;
+	if (py < 0) py = 0;
+	if (py >= ph) py = ph - 1;
+	return [[rep colorAtX: px y: py] colorUsingColorSpaceName: NSCalibratedRGBColorSpace];
 }
 
 @interface Counter : NSObject {

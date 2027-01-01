@@ -93,7 +93,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSCollectionViewItem, self)->_textField = field;
 }
 
+// macOS 26.1 (probe P19 Part C): resets selection, highlight state, and representedObject.
+// Test: tests/appkit-collectionview-item-prepare-for-reuse.m
 - (void) prepareForReuse {
+    [self setSelected: NO];
+    [self setHighlightState: NSCollectionViewItemHighlightNone];
+    [self setRepresentedObject: nil];
 }
 
 // Set by the collection view that shows the item; it doesn't retain the collection view

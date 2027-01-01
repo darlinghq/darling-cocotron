@@ -4,6 +4,7 @@
 #import <AppKit/NSPathComponentCell.h>
 
 #import "AppKit/NSRaise.h"
+#include <math.h>
 
 @implementation NSPathCell
 
@@ -84,14 +85,17 @@
 - (void) setObjectValue: (id<NSCopying>) valueX {
     id value = (id) valueX;
 
-    if ([(id) value isKindOfClass: [NSURL class]])
-        [self setURL: (id) value];
-    else if ([(id) value isKindOfClass: [NSString class]])
-        [self setURL: [NSURL fileURLWithPath: (id) value]];
-
-    [NSException raise: NSInvalidArgumentException
-                format: @"-[%@ %s] only accepts URL's and strings, class=%@",
-                        [self class], _cmd, [(id) value class]];
+    // nil clears the URL, and another class raises NSInternalInconsistencyException (observed on
+    // macOS 26.7.3; test: tests/appkit-pathcell-set-object-value.m).
+    if (value == nil || [value isKindOfClass: [NSURL class]])
+        [self setURL: value];
+    else if ([value isKindOfClass: [NSString class]])
+        [self setURL: [NSURL fileURLWithPath: value]];
+    else
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"-[%@ %@] only accepts URL's and strings, class=%@",
+                            [self class], NSStringFromSelector(_cmd),
+                            [value class]];
 }
 
 // A cell has one placeholder, a plain string or an attributed string: setting either replaces what was there (a
@@ -137,31 +141,38 @@
     return [NSPathComponentCell class];
 }
 
+static CGFloat sanitizedComponentWidth(NSPathComponentCell *cell) {
+    CGFloat w = [cell cellSize].width;
+    return (isfinite(w) && w > 0) ? w : 0;
+}
+
 - (NSRect) rectOfPathComponentCell: (NSPathComponentCell *) cell
                          withFrame: (NSRect) frame
                             inView: (NSView *) view
 {
+    if (cell == nil)
+        return NSZeroRect;
+
+    // In NSPathStylePopUp only the last component cell has a visible rect;
+    // preceding cells return NSZeroRect.
+    if ([self pathStyle] == NSPathStylePopUp) {
+        NSPathComponentCell *last = [_pathComponentCells lastObject];
+        if (cell != last)
+            return NSZeroRect;
+        NSRect rect = frame;
+        rect.size.width = sanitizedComponentWidth(last);
+        return rect;
+    }
+
     NSRect rect = frame;
 
     for (NSPathComponentCell *check in _pathComponentCells) {
-        rect.size.width = [check cellSize].width;
+        rect.size.width = sanitizedComponentWidth(check);
 
         if (cell == check)
             return rect;
 
-        switch ([self pathStyle]) {
-        case NSPathStyleStandard:
-            rect.origin.x += rect.size.width;
-            break;
-
-        case NSPathStyleNavigationBar:
-            // Navigation style components butt up against each other
-            rect.origin.x += rect.size.width;
-            break;
-
-        case NSPathStylePopUp:
-            break;
-        }
+        rect.origin.x += rect.size.width;
     }
 
     return NSZeroRect;
@@ -317,7 +328,8 @@
         NSRect cellFrame = [self rectOfPathComponentCell: cell
                                                withFrame: frame
                                                   inView: view];
-        [cell drawWithFrame: cellFrame inView: view];
+        if (!NSIsEmptyRect(cellFrame))
+            [cell drawWithFrame: cellFrame inView: view];
     }
 }
 

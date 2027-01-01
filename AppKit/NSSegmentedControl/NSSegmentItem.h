@@ -18,9 +18,10 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSImageCell.h>
+#import <AppKit/NSText.h>
 #import <Foundation/NSObject.h>
 
-@class NSImage, NSMenu;
+@class NSArray, NSImage, NSMenu;
 
 @interface NSSegmentItem : NSObject {
     NSInteger _tag;
@@ -32,9 +33,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _showsMenuIndicator;
     NSString *_toolTip;
     NSString *_accessibilityLabel;
+    NSString *_accessibilityIdentifier;
+    NSArray *_accessibilityUserInputLabels;
     CGFloat _width;
     NSImageScaling _imageScaling;
+    NSTextAlignment _alignment;
+    id _accessibilityElement; // made when first asked for
 }
+
+- (id) accessibilityElement;
+- (void) setAccessibilityElement: (id) element;
 
 - (NSInteger) tag;
 - (NSImage *) image;
@@ -45,8 +53,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) showsMenuIndicator;
 - (NSString *) toolTip;
 - (NSString *) accessibilityLabel;
+- (NSString *) accessibilityIdentifier;
+- (NSArray *) accessibilityUserInputLabels;
 - (CGFloat) width;
 - (NSImageScaling) imageScaling;
+- (NSTextAlignment) alignment;
 
 - (void) setTag: (NSInteger) tag;
 - (void) setImage: (NSImage *) image;
@@ -57,7 +68,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setShowsMenuIndicator: (BOOL) flag;
 - (void) setToolTip: (NSString *) toolTip;
 - (void) setAccessibilityLabel: (NSString *) label;
+- (void) setAccessibilityIdentifier: (NSString *) identifier;
+- (void) setAccessibilityUserInputLabels: (NSArray *) labels;
 - (void) setWidth: (CGFloat) width;
 - (void) setImageScaling: (NSImageScaling) value;
+- (void) setAlignment: (NSTextAlignment) alignment;
 
 @end

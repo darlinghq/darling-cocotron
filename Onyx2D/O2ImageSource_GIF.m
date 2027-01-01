@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2DataProvider.h>
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_GIF.h>
+#include <elfcalls.h>
 
 static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     NSInputStream *stream = (NSInputStream *) ft->UserData;
@@ -52,7 +53,7 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     [super initWithDataProvider: provider options: options];
 
     NSInputStream *stream = [_provider inputStream];
-    if ((_gif = DGifOpen(stream, readCallback, NULL)) == NULL) {
+    if ((_gif = DGifOpen(stream, ELFCALLS_STRIP(readCallback), NULL)) == NULL) {
         [self dealloc];
         return nil;
     }
@@ -85,12 +86,28 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     // The pixel size is that of the image createImageAtIndex: makes for this
     // frame.
     GifImageDesc *desc = &_gif->SavedImages[index].ImageDesc;
-    return (CFDictionaryRef)[[NSDictionary dictionaryWithObjectsAndKeys:
+    GraphicsControlBlock gcb = {.TransparentColor = NO_TRANSPARENT_COLOR};
+    DGifSavedExtensionToGCB(_gif, index, &gcb);
+
+    // The delay is in hundredths of a second. DelayTime is what a player waits: a tenth of a second for the delays
+    // below 0.02 s (observed on macOS 26.7.3 for 0 and 0.01 s; 0.02 s and longer are kept).
+    double unclamped = gcb.DelayTime / 100.0;
+    NSDictionary *gif = [NSDictionary dictionaryWithObjectsAndKeys:
+        [NSNumber numberWithDouble: gcb.DelayTime < 2 ? 0.1 : unclamped], @"DelayTime",
+        [NSNumber numberWithDouble: unclamped], @"UnclampedDelayTime",
+        nil];
+    NSMutableDictionary *properties = [[NSMutableDictionary alloc] initWithObjectsAndKeys:
         [NSNumber numberWithInt: desc->Width], kO2ImagePropertyPixelWidth,
         [NSNumber numberWithInt: desc->Height], kO2ImagePropertyPixelHeight,
         [NSNumber numberWithInt: 72], kO2ImagePropertyDPIWidth,
         [NSNumber numberWithInt: 72], kO2ImagePropertyDPIHeight,
-        nil] retain];
+        @"RGB", @"ColorModel",
+        [NSNumber numberWithInt: 8], @"Depth",
+        gif, @"{GIF}",
+        nil];
+    if (gcb.TransparentColor != NO_TRANSPARENT_COLOR)
+        [properties setObject: [NSNumber numberWithBool: YES] forKey: @"HasAlpha"];
+    return (CFDictionaryRef) properties;
 }
 
 - (O2Image *) createImageAtIndex: (NSUInteger) index
