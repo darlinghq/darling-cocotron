@@ -5,7 +5,8 @@
 */
 // NSComboBox -deselectItemAtIndex: drops the list selection of that item and leaves the text, and a
 // combo box cell keeps its list and settings through a keyed archive. Keys in a list with no row
-// highlighted start at an end. No window is shown.
+// highlighted start at an end. A list longer than its visible items scrolls. No window is shown.
+// Drawing, the wheel, scroller clicks, dragging and a scroll asked for before a click need a picture.
 // https://developer.apple.com/documentation/appkit/nscombobox/deselectitem(at:)
 // CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
@@ -53,7 +54,75 @@ static void test_deselect(void) {
 - (instancetype) initWithFrame: (NSRect) frame;
 - (void) setObjectArray: (NSArray *) objects;
 - (void) setSelectedIndex: (NSInteger) index;
+- (void) layoutListWithVisibleItems: (NSInteger) visibleItems scroller: (BOOL) hasScroller;
+- (void) scrollItemAtIndex: (NSInteger) index toTop: (BOOL) toTop;
+- (BOOL) autoscrollTowardPoint: (NSPoint) point;
 @end
+
+static NSWindow *openList(NSUInteger count, NSInteger visible) {
+    NSMutableArray *items = [NSMutableArray array];
+    NSWindow *list = [[[NSClassFromString(@"NSComboBoxWindow") alloc] initWithFrame: NSMakeRect(0, 0, 120, 22)] autorelease];
+
+    for (NSUInteger i = 0; i < count; i++)
+        [items addObject: @"item"];
+    [list setReleasedWhenClosed: NO];
+    [list setObjectArray: items];
+    if (![list respondsToSelector: @selector(layoutListWithVisibleItems:scroller:)])
+        return nil;
+    [list layoutListWithVisibleItems: visible scroller: YES];
+    return list;
+}
+
+static void test_list_length(void) {
+    NSWindow *list = openList(3, 5);
+
+    if (list == nil) {
+        expect(NO, "the list window limits its length");
+        return;
+    }
+    NSView *view = [list valueForKey: @"view"];
+    NSScrollView *scrollView = [list valueForKey: @"scrollView"];
+    CGFloat row = [[view valueForKey: @"rowHeight"] doubleValue];
+
+    expect(row == 20, "a row is 20 points high");
+    expect(NSEqualSizes([list frame].size, NSMakeSize(120, 62)) && ![scrollView hasVerticalScroller],
+           "a short list shows all");
+    expect(NSEqualSizes([[scrollView contentView] bounds].size, NSMakeSize(118, 60)), "all its rows are whole");
+    expect(NSEqualSizes([view frame].size, NSMakeSize(118, 60)), "a short list is as wide as the window");
+    expect(![[view valueForKey: @"scrolls"] boolValue], "a short list does not scroll");
+
+    list = openList(20, 5);
+    view = [list valueForKey: @"view"];
+    scrollView = [list valueForKey: @"scrollView"];
+    NSClipView *clip = [scrollView contentView];
+
+    expect(NSEqualSizes([list frame].size, NSMakeSize(120, 102)), "a long list shows the visible items");
+    expect(NSEqualSizes([clip bounds].size, NSMakeSize(103, 100)), "its last visible row is whole");
+    expect([scrollView hasVerticalScroller] && NSEqualSizes([view frame].size, NSMakeSize(103, 400)),
+           "a long list has a scroller");
+    expect([[view valueForKey: @"scrolls"] boolValue] && NSMinY([clip bounds]) == 0, "it starts at the top");
+    [list scrollItemAtIndex: 10 toTop: YES];
+    expect(NSMinY([clip bounds]) == 10 * row, "to the top");
+    [list scrollItemAtIndex: 12 toTop: NO];
+    [list scrollItemAtIndex: -1 toTop: YES];
+    [list scrollItemAtIndex: 20 toTop: YES];
+    expect(NSMinY([clip bounds]) == 10 * row, "a visible or missing item does not scroll");
+    [list scrollItemAtIndex: 16 toTop: NO];
+    expect(NSMinY([clip bounds]) == 12 * row, "to visible scrolls as little as it can");
+    [list scrollItemAtIndex: 19 toTop: YES];
+    expect(NSMinY([clip bounds]) == 15 * row, "the last item cannot reach the top");
+    expect([view autoscrollTowardPoint: NSMakePoint(5, 15 * row - 3)] && NSMinY([clip bounds]) == 14 * row,
+           "past the top scrolls a row up");
+    expect([view autoscrollTowardPoint: NSMakePoint(5, 19 * row + 3)] && NSMinY([clip bounds]) == 15 * row,
+           "past the bottom scrolls a row down");
+    [list setSelectedIndex: 0];
+    [view performSelector: @selector(moveDown:) withObject: nil];
+    expect(NSMinY([clip bounds]) == row, "a key keeps its row visible");
+
+    list = openList(2000, 2000);
+    expect(NSHeight([list frame]) <= NSHeight([[NSScreen mainScreen] visibleFrame]), "the screen limits the list");
+    expect([[[[NSComboBox alloc] init] autorelease] hasVerticalScroller], "a new combo box has a scroller");
+}
 
 static void test_keys_in_a_list_without_a_selection(void) {
     NSArray *items = [NSArray arrayWithObjects: @"one", @"two", @"three", nil];
@@ -134,6 +203,7 @@ int main(void) {
         test_deselect();
         test_keys_in_a_list_without_a_selection();
         test_data_source_archive();
+        test_list_length();
         test_keyed_archive();
     }
     printf("combo box deselect and coding: %s\n", failures ? "FAIL" : "PASS");

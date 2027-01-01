@@ -32,6 +32,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setFont: (NSFont *) font;
 - (void) setSelectedIndex: (NSInteger) index;
 
+- (void) layoutListWithVisibleItems: (NSInteger) visibleItems scroller: (BOOL) hasScroller;
+- (void) scrollItemAtIndex: (NSInteger) index toTop: (BOOL) toTop;
+
 - (NSInteger) runTrackingWithEvent: (NSEvent *) event;
 
 @end

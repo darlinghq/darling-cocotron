@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSTableView.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSLegacyIvarAccess.h>
 
 @interface NSTextView (NSComboBoxEditing)
 - (BOOL) _beginEditing;
@@ -52,6 +53,7 @@ _Static_assert(sizeof(NSComboBoxCell) == 88, "NSComboBoxCell must keep Apple's i
         [self setScrollable: YES];
         _objectValues = [NSMutableArray new];
         _numberOfVisibleItems = 5;
+        _hasVerticalScroller = YES; // the documented default
         _isButtonBordered = YES;
         _buttonEnabled = YES;
         _buttonPressed = NO;
@@ -63,6 +65,7 @@ _Static_assert(sizeof(NSComboBoxCell) == 88, "NSComboBoxCell must keep Apple's i
     if ((self = [super initImageCell: image])) {
         _objectValues = [NSMutableArray new];
         _numberOfVisibleItems = 5;
+        _hasVerticalScroller = YES; // the documented default
         _isButtonBordered = YES;
         _buttonEnabled = YES;
         _buttonPressed = NO;
@@ -146,6 +149,7 @@ _Static_assert(sizeof(NSComboBoxCell) == 88, "NSComboBoxCell must keep Apple's i
 
 - (void) dealloc {
     [_objectValues release];
+    NS_EXTRA_FREE(NSComboBoxCell, self);
     [super dealloc];
 }
 
@@ -153,6 +157,8 @@ _Static_assert(sizeof(NSComboBoxCell) == 88, "NSComboBoxCell must keep Apple's i
     NSComboBoxCell *copy = [super copyWithZone: zone];
 
     copy->_objectValues = [_objectValues mutableCopy];
+    NS_EXTRA_COPY(NSComboBoxCell, copy, self);
+    NS_EXTRA(NSComboBoxCell, copy)->_list = nil;
 
     return copy;
 }
@@ -400,12 +406,24 @@ _Static_assert(sizeof(NSComboBoxCell) == 88, "NSComboBoxCell must keep Apple's i
         _listDeselected = YES;
 }
 
+// The open list scrolls now; otherwise the last request is applied when it opens.
+- (void) _scrollListToItemAtIndex: (NSInteger) index toTop: (BOOL) toTop {
+    NSComboBoxWindow *list = NS_EXTRA(NSComboBoxCell, self)->_list;
+
+    if (list != nil) {
+        [list scrollItemAtIndex: index toTop: toTop];
+    } else {
+        NS_EXTRA(NSComboBoxCell, self)->_scrollIndex = index;
+        NS_EXTRA(NSComboBoxCell, self)->_scrollRequest = toTop ? 1 : 2;
+    }
+}
+
 - (void) scrollItemAtIndexToTop: (NSInteger) index {
-    NSUnimplementedMethod();
+    [self _scrollListToItemAtIndex: index toTop: YES];
 }
 
 - (void) scrollItemAtIndexToVisible: (NSInteger) index {
-    NSUnimplementedMethod();
+    [self _scrollListToItemAtIndex: index toTop: NO];
 }
 
 - (void) noteNumberOfItemsChanged {
@@ -522,7 +540,19 @@ _Static_assert(sizeof(NSComboBoxCell) == 88, "NSComboBoxCell must keep Apple's i
     _buttonPressed = YES;
     [nc postNotificationName: NSComboBoxWillPopUpNotification object: controlView];
     [window makeKeyAndOrderFront: self];
-    selectedIndex = [window runTrackingWithEvent: event];
+    [window layoutListWithVisibleItems: _numberOfVisibleItems scroller: _hasVerticalScroller];
+    if (selectedIndex != NSNotFound)
+        [window scrollItemAtIndex: selectedIndex toTop: NO];
+    if (NS_EXTRA(NSComboBoxCell, self)->_scrollRequest != 0)
+        [window scrollItemAtIndex: NS_EXTRA(NSComboBoxCell, self)->_scrollIndex
+                            toTop: NS_EXTRA(NSComboBoxCell, self)->_scrollRequest == 1];
+    NS_EXTRA(NSComboBoxCell, self)->_scrollRequest = 0;
+    NS_EXTRA(NSComboBoxCell, self)->_list = window;
+    @try {
+        selectedIndex = [window runTrackingWithEvent: event];
+    } @finally {
+        NS_EXTRA(NSComboBoxCell, self)->_list = nil;
+    }
     [nc postNotificationName: NSComboBoxWillDismissNotification object: controlView];
     [window close]; // release when closed=YES
     _buttonPressed = NO;
