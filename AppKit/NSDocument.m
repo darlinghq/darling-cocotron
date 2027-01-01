@@ -741,7 +741,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 }
 
 - (void) showWindows {
-    NS_EXTRA(NSDocument, self)->_closed = NO;
+    NS_EXTRA(NSDocument, self)->_closedDocument = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers makeObjectsPerformSelector: @selector(showWindow:)
                                         withObject: self];
 }
@@ -772,7 +772,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 }
 
 - (void) addWindowController: (NSWindowController *) controller {
-    NS_EXTRA(NSDocument, self)->_closed = NO;
+    NS_EXTRA(NSDocument, self)->_closedDocument = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers addObject: controller];
     if ([controller document] == nil)
         [controller setDocument: self];
@@ -899,7 +899,7 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     // reschedule an autosave after every save.
     // A closed document is not autosaved: an application that ends text editing
     // while the windows close would otherwise write what was just discarded.
-    BOOL wanted = !NS_EXTRA(NSDocument, self)->_closed && delay > 0 &&
+    BOOL wanted = !NS_EXTRA(NSDocument, self)->_closedDocument && delay > 0 &&
                   [self hasUnautosavedChanges] &&
                   NS_EXTRA(NSDocument, self)->_changeCount != 0;
 
@@ -1796,7 +1796,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 
 - (void) close {
     // Before the windows close: nothing is scheduled from here on.
-    NS_EXTRA(NSDocument, self)->_closed = YES;
+    NS_EXTRA(NSDocument, self)->_closedDocument = YES;
     if (NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
         [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];
