@@ -1780,9 +1780,10 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                 if (_editedRow == i && _editingCell != nil)
                     [self _finishEditingWithTextMovement: NSIllegalTextMovement];
 
-                [self setNeedsDisplay: YES];
+                // Once for all rows: a new selection of a long table would take seconds.
+                if (!changed)
+                    [self setNeedsDisplay: YES];
                 changed = YES;
-                // NSLog(@"NSTableView row %d for redraw.", i);
             }
 
     if (changed)
