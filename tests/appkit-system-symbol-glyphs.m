@@ -294,6 +294,20 @@ static void checkRedrawnNames(void) {
         { "emoji.face.grinning", { {11, 13}, {2, 15}, {16, 17}, {16, 24} }, { {16, 20}, {16, 13}, {2, 2} } },
         // A capital A: apex, crossbar and feet.
         { "textformat", { {16, 6}, {16, 18}, {6, 24}, {26, 24} }, { {16, 12}, {16, 24}, {6, 6} } },
+        // A calculator: its sides, the display and a key, with gaps below the display and between keys.
+        { "calculator", { {5, 16}, {26, 16}, {16, 8}, {16, 25} }, { {16, 12}, {13, 25}, {2, 16} } },
+        // Its outer columns and all three rows of keys.
+        { "calculator", { {10, 16}, {21, 16}, {10, 20}, {16, 25} }, { {13, 20}, {18, 16}, {2, 2} } },
+        // Three rings that overlap.
+        { "camera.filters", { {16, 3}, {3, 20}, {28, 20}, {16, 26} }, { {16, 8}, {8, 20}, {2, 4} } },
+        // An arrow towards the top left in a ring, and cut out of a filled circle.
+        { "arrow.up.backward.circle", { {12, 17}, {19, 19}, {17, 12}, {2, 16} }, { {22, 11}, {11, 22}, {23, 16} } },
+        { "arrow.up.backward.circle.fill", { {22, 11}, {11, 22}, {23, 16}, {16, 3} }, { {13, 12}, {16, 16}, {19, 19} } },
+        // Two pause bars cut out of a filled circle.
+        { "pause.circle.fill", { {16, 16}, {16, 3}, {4, 16}, {27, 16} }, { {13, 16}, {19, 16}, {2, 2} } },
+        // A curve between two points, asked for by its filled name.
+        { "point.fill.topleft.down.curvedto.point.fill.bottomright.up", { {7, 6}, {25, 25}, {16, 16}, {8, 13} },
+          { {25, 6}, {6, 25}, {16, 6} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -313,6 +327,7 @@ static void checkRedrawnNames(void) {
     }
     CHECK(!sameBitmap(render(@"arrow.up.left.circle"), render(@"arrow.up.left")));
     CHECK(!sameBitmap(render(@"bell.and.waves.left.and.right"), render(@"bell")));
+    CHECK(!sameBitmap(render(@"arrow.up.backward.circle"), render(@"arrow.up.backward.circle.fill")));
 }
 
 static void checkSymbolNames(void) {

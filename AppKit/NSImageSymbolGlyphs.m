@@ -641,6 +641,25 @@ static NSRect squareOf(NSRect box) {
     return NSMakeRect(NSMidX(box) - side / 2, NSMidY(box) - side / 2, side, side);
 }
 
+// A pocket calculator: a display over three rows of three keys.
+static void drawCalculator(NSRect box, CGFloat line) {
+    strokeBox(part(box, 0.1, 0, 0.9, 1), line);
+    [NSBezierPath fillRect: part(box, 0.24, 0.68, 0.76, 0.85)];
+    for (int row = 0; row < 3; row++)
+        for (int column = 0; column < 3; column++) {
+            CGFloat x = 0.24 + 0.2 * column, y = 0.12 + 0.17 * row;
+            [NSBezierPath fillRect: part(box, x, y, x + 0.12, y + 0.1)];
+        }
+}
+
+// Three overlapping rings, one above two.
+static void drawThreeFilters(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    strokeOval(part(sq, 0.2, 0.4, 0.8, 1), line);
+    strokeOval(part(sq, 0, 0.05, 0.6, 0.65), line);
+    strokeOval(part(sq, 0.4, 0.05, 1, 0.65), line);
+}
+
 // A line with an arrow head at each end, from (x0, y0) to (x1, y1) along a 45 degree diagonal.
 static void strokeDiagonalArrows(NSRect box, CGFloat line, CGFloat x0, CGFloat y0, CGFloat x1, CGFloat y1, CGFloat back) {
     strokeLine(box, line, x0, y0, x1, y1);
@@ -1616,6 +1635,8 @@ static const struct {
     { "bubbles.and.sparkles", drawBubbleSparkles },
     { "building.columns", drawColumns },
     { "building.columns.fill", drawColumnsFill },
+    { "calculator", drawCalculator },
+    { "camera.filters", drawThreeFilters },
     { "camera.viewfinder", drawViewfinder },
     { "car", drawCar },
     { "character.textbox", drawCharacterTextbox },
@@ -1686,6 +1707,7 @@ static const struct {
     { "plus.rectangle.on.rectangle", drawOverlapPlus },
     { "plus.square", drawPlusSquare },
     { "plus.square.on.square", drawOverlapPlus },
+    { "point.fill.topleft.down.curvedto.point.fill.bottomright.up", drawCurveBetweenPoints },
     { "point.topleft.down.curvedto.point.bottomright.up", drawCurveBetweenPoints },
     { "radar", drawRadar },
     { "rectangle", drawRectangle },
@@ -2306,6 +2328,8 @@ static const struct {
     { "arrow.up.arrow.down.circle", "tabler-arrows-down-up", kRing, NULL },
     { "arrow.up.arrow.down.circle.fill", "tabler-arrows-down-up", kDisc, NULL },
     { "arrow.up.backward.and.arrow.down.forward", "view-fullscreen-symbolic", kMirror, NULL },
+    { "arrow.up.backward.circle", "tabler-arrow-up-left", kRing, NULL },
+    { "arrow.up.backward.circle.fill", "tabler-arrow-up-left", kDisc, NULL },
     { "arrow.up.forward.square.fill", "tabler-square-filled", kCentre | kCut, "tabler-arrow-up-right" },
     { "arrow.up.left.circle", "tabler-arrow-up-left", kRing, NULL },
     { "arrow.up.left.and.arrow.down.right", "view-fullscreen-symbolic", kMirror, NULL },
@@ -2457,6 +2481,7 @@ static const struct {
     { "minus.circle.fill", "list-remove-symbolic", kDisc, NULL },
     { "music.note.circle", "music.note", kRing, NULL },
     { "music.note.circle.fill", "music.note", kDisc, NULL },
+    { "pause.circle.fill", "media-playback-pause-symbolic", kDisc, NULL },
     { "person.2.badge.plus", "system-users-symbolic", 0, "list-add-symbolic" },
     { "person.2.badge.plus.fill", "system-users-symbolic", 0, "list-add-symbolic" },
     { "person.2.crop.square.stack", "tabler-square-rounded", kCentre, "system-users-symbolic" },
