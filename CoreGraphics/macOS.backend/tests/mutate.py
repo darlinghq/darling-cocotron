@@ -24,6 +24,8 @@ for name, edits in groups.items():
         for f in os.listdir(src):
             if f.endswith((".c", ".h", ".m")):
                 shutil.copy(os.path.join(src, f), tmp)
+        for extra in ("CGEvent.m", "CGEventObjC.m"):  # sections of these are compiled by test_nochars.m
+            shutil.copy(os.path.join(os.path.dirname(src), extra), tmp)
         missing = False
         for fname, search, replace in edits:
             search, replace = search.replace("\\n", "\n"), replace.replace("\\n", "\n")

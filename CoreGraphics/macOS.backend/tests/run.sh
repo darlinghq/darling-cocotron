@@ -15,9 +15,24 @@ CC=${CC:-cc}
 flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$DH_INCLUDE $SAN"
 sources="$SRC/CGSMacOSGeom.c"
 for f in CGSMacOSEvent CGSMacOSPresent CGSMacOSHost CGSMacOSOrder; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
-tests=${*:-$(cd "$here" && ls test_*.c | sed 's/\.c$//')}
+tests=${*:-$(cd "$here" && ls test_*.c test_*.m | sed 's/\.[cm]$//')}
 status=0
 for t in $tests; do
+    # A test of Objective-C source: test_X.m compiles sections of CGEvent.m and CGEventObjC.m (cut out as nochars.inc and
+    # setstr.inc) against stand-ins, with the host's Foundation.
+    if [ -f "$here/$t.m" ]; then
+        ev=$SRC/CGEvent.m; evo=$SRC/CGEventObjC.m
+        [ -f "$ev" ] || ev=$SRC/../CGEvent.m
+        [ -f "$evo" ] || evo=$SRC/../CGEventObjC.m
+        awk '/^size_t _CGEventGetKeyCharacters/{on=1} /^CGEventRef CGEventCreateMouseEvent\(/{on=0} on' "$ev" > "$out/nochars.inc"
+        awk '/^-\(void\) setUnicodeString:/{on=1} on{print} on && /^}/{exit}' "$evo" > "$out/setstr.inc"
+        { [ -s "$out/nochars.inc" ] && [ -s "$out/setstr.inc" ]; } || { echo "ERROR (sections not found) $t"; status=1; continue; }
+        clang -fno-objc-arc -Wall -Werror -Wno-unused-parameter -I"$out" -o "$out/$t" "$here/$t.m" -framework Foundation || { echo "ERROR (build) $t"; status=1; continue; }
+        (ulimit -t 60 2>/dev/null; "$out/$t")
+        rc=$?
+        if [ $rc -eq 0 ]; then echo "ok   $t"; elif [ $rc -eq 1 ]; then echo "FAIL $t"; status=1; else echo "ERROR ($rc) $t"; status=1; fi
+        continue
+    fi
     [ -f "$here/$t.c" ] || continue
     if grep -q fake_ "$here/$t.c"; then
         $CC $flags -shared -fPIC -o "$out/fake_dh.dylib" "$here/fake_dh.c" -lpthread || exit 2
