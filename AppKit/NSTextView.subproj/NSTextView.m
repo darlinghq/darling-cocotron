@@ -59,6 +59,7 @@
 
 #import "NSRulerMarker+NSTextExtensions.h"
 #import <AppKit/NSTextView+Placeholder.h>
+#import "NSTextInspectorBarView.h"
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
 #import <AppKit/NSPrivateConstants.h>
@@ -91,6 +92,8 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 @end
 
 @interface NSTextView ()
+- (void) _updateInspectorBar;
+- (void) _detachInspectorBar;
 // NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
@@ -678,6 +681,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [NS_EXTRA(NSTextView, self)->_undoTyping release];
     [NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales release];
     [_NSFindPanelController forgetTarget: self];
+    // The scroll view can outlive this view.
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView removeTextView: self];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView release];
     [NS_EXTRA(NSTextView, self)->_textFinder setClient: nil];
     [NS_EXTRA(NSTextView, self)->_textFinder release];
     NS_EXTRA_FREE(NSTextView, self);
@@ -3312,6 +3318,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (flag)
         NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     [self updateDragTypeRegistration];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setSelectable: (BOOL) flag {
@@ -3320,14 +3327,17 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         NS_EXTRA(NSTextView, self)->_isEditable = NO;
         [self updateDragTypeRegistration];
     }
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setRichText: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isRichText = flag;
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setFieldEditor: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isFieldEditor = flag;
+    [self _updateInspectorBar];
 }
 
 - (void) setFont: (NSFont *) font {
@@ -3693,6 +3703,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (BOOL) becomeFirstResponder {
+    [self _updateInspectorBar];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView setClient: self];
     [self updateInsertionPointStateAndRestartTimer: YES];
     if (![self needsDisplay] && [self shouldDrawInsertionPoint])
         [self _displayInsertionPointWithState: YES];
@@ -5504,6 +5516,69 @@ enum {
 
 - (void) setUsesInspectorBar: (BOOL) value {
     NS_EXTRA(NSTextView, self)->_usesInspectorBar = value;
+    [self _updateInspectorBar];
+}
+
+- (void) _detachInspectorBar {
+    _NSTextInspectorBarView *bar = NS_EXTRA(NSTextView, self)->_inspectorBarView;
+    if (bar == nil)
+        return;
+
+    NS_EXTRA(NSTextView, self)->_inspectorBarView = nil;
+    [bar removeTextView: self];
+    // The bar passes to another text view of the scroll view that uses it, and goes away with the last one.
+    if ([bar client] == nil) {
+        if ([bar anyTextView] != nil)
+            [bar setClient: [bar anyTextView]];
+        else if ([[bar superview] isKindOfClass: [NSScrollView class]])
+            [(NSScrollView *) [bar superview] _setInspectorBarView: nil];
+    }
+    [bar release];
+}
+
+// One bar per scroll view. Of several text views in it, the one that last became first responder drives it.
+- (void) _updateInspectorBar {
+    NSScrollView *scrollView = [self enclosingScrollView];
+    _NSTextInspectorBarView *bar = [scrollView _inspectorBarView];
+
+    if (scrollView == nil || [self isFieldEditor] || ![self usesInspectorBar]) {
+        [self _detachInspectorBar];
+        return;
+    }
+    if (bar == nil) {
+        bar = [[[_NSTextInspectorBarView alloc]
+                initWithFrame: NSMakeRect(0, 0, 0, [_NSTextInspectorBarView barHeight])] autorelease];
+        [scrollView _setInspectorBarView: bar];
+    }
+    if (NS_EXTRA(NSTextView, self)->_inspectorBarView != bar) {
+        [self _detachInspectorBar];
+        NS_EXTRA(NSTextView, self)->_inspectorBarView = [bar retain];
+        [bar addTextView: self];
+    }
+    if ([bar client] == nil || [[self window] firstResponder] == self)
+        [bar setClient: self];
+    [bar update];
+}
+
+- (void) viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    [self _updateInspectorBar];
+}
+
+// A window that is deallocated takes its views out when their text storage may be gone already. With no window, a view
+// that keeps its bar must therefore not update it.
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    _NSTextInspectorBarView *bar = NS_EXTRA(NSTextView, self)->_inspectorBarView;
+
+    if ([self window] != nil || [[self enclosingScrollView] _inspectorBarView] != bar)
+        [self _updateInspectorBar];
+}
+
+- (void) viewWillMoveToSuperview: (NSView *) superview {
+    if (superview == nil)
+        [self _detachInspectorBar];
+    [super viewWillMoveToSuperview: superview];
 }
 
 - (BOOL) isGrammarCheckingEnabled {
