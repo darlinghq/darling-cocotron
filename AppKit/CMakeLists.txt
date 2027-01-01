@@ -1264,7 +1264,7 @@ function(add_backend name)
 	endif (BACKEND_RESOURCES)
 endfunction(add_backend)
 
-# Not indented, to keep the change small: the block ends at the endif() before the Wayland backend.
+# Not indented, to keep the change small: the block ends at the last endif() before the macOS backend.
 if (DARLING_X11_BACKEND)
 add_backend(X11
 	SOURCES
