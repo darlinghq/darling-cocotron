@@ -758,10 +758,26 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     if ([self _isSelectorOverridden: @selector(loadFileWrapperRepresentation:
                                                                       ofType:)])
         return [self loadFileWrapperRepresentation: fileWrapper ofType: type];
-    else
-        return [self readFromData: [fileWrapper regularFileContents]
-                           ofType: type
-                            error: error];
+    else {
+        // nil for a file that cannot be read. A reader given nil may take it
+        // for an empty file and drop what the document holds.
+        NSData *data = [fileWrapper regularFileContents];
+        if (data == nil) {
+            if (error != NULL) {
+                NSString *reason = NSLocalizedStringFromTableInBundle(
+                        @"The file could not be read.", nil,
+                        [NSBundle bundleForClass: [NSDocument class]], @"");
+                *error = [NSError
+                        errorWithDomain: NSCocoaErrorDomain
+                                   code: NSFileReadUnknownError
+                               userInfo: [NSDictionary
+                                                 dictionaryWithObject: reason
+                                                               forKey: NSLocalizedDescriptionKey]];
+            }
+            return NO;
+        }
+        return [self readFromData: data ofType: type error: error];
+    }
 }
 
 // https://developer.apple.com/documentation/appkit/nsdocument/read(from:oftype:)-22v3a
@@ -1586,6 +1602,10 @@ struct CloseQuestion {
 }
 
 - (void) revertDocumentToSaved: sender {
+    // Nothing to read.
+    if ([self fileURL] == nil)
+        return;
+
     int result = NSRunAlertPanel(
             nil,
             NSLocalizedStringFromTableInBundle(
@@ -1604,17 +1624,28 @@ struct CloseQuestion {
         for (id editor in [[NS_EXTRA(NSDocument, self)->_activeEditors copy] autorelease])
             [editor discardEditing];
         // The documented method, which reads with the reader the document has.
-        // An override of the old one is still used.
+        // An override of the old one is used where this one is not overridden.
         NSError *error = nil;
-        BOOL reverted =
-                [self _isSelectorOverridden: @selector(revertToSavedFromFile:
-                                                                      ofType:)]
-                        ? [self revertToSavedFromFile: [self fileName]
-                                               ofType: [self fileType]]
-                        : [self revertToContentsOfURL: [self fileURL]
-                                               ofType: [self fileType]
-                                                error: &error];
-        if (!reverted)
+        BOOL reverted;
+        if ([self _isSelectorOverridden: @selector(revertToSavedFromFile:
+                                                                      ofType:)] &&
+            ![self _isSelectorOverridden: @selector(revertToContentsOfURL:
+                                                                      ofType:
+                                                                       error:)]) {
+            reverted = [self revertToSavedFromFile: [self fileName]
+                                            ofType: [self fileType]];
+            // It need not call super; an unrecorded date would look like
+            // another program's change at the next save.
+            if (reverted)
+                [self _updateFileModificationDate];
+        } else {
+            reverted = [self revertToContentsOfURL: [self fileURL]
+                                            ofType: [self fileType]
+                                             error: &error];
+        }
+        if (!reverted &&
+            !([[error domain] isEqualToString: NSCocoaErrorDomain] &&
+              [error code] == NSUserCancelledError))
             [self presentError: error != nil ? error : [self _revertFailedError]];
     }
 }
@@ -1791,9 +1822,11 @@ struct CloseQuestion {
                                 ofType: (NSString *) type
 {
 
-    if ([fileWrapper isRegularFile])
-        return [self loadDataRepresentation: [fileWrapper regularFileContents]
-                                     ofType: type];
+    NSData *data = [fileWrapper isRegularFile]
+            ? [fileWrapper regularFileContents]
+            : nil;
+    if (data != nil)
+        return [self loadDataRepresentation: data ofType: type];
 
     return NO;
 }
@@ -1824,7 +1857,8 @@ struct CloseQuestion {
 - (BOOL) revertToSavedFromFile: (NSString *) path ofType: (NSString *) type {
     // Reads with -readFromFile:ofType: where that is overridden, and with the
     // reader the document has otherwise.
-    if ([self readFromURL: [NSURL fileURLWithPath: path]
+    if (path != nil &&
+        [self readFromURL: [NSURL fileURLWithPath: path]
                    ofType: type
                     error: NULL]) {
         [self _updateFileModificationDate];
@@ -1836,6 +1870,9 @@ struct CloseQuestion {
 }
 
 - (BOOL) revertToSavedFromURL: (NSURL *) url ofType: (NSString *) type {
+    if (url == nil)
+        return NO;
+
     if ([self _isSelectorOverridden: @selector(readFromURL:ofType:)]
                 ? [self readFromURL: url ofType: type]
                 : [self readFromURL: url ofType: type error: NULL]) {
