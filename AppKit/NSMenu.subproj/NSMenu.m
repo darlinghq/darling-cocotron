@@ -955,7 +955,31 @@ BOOL itemIsEnabled(NSMenuItem *item) {
         [[item submenu] update];
 }
 
-// The delegate's -menuNeedsUpdate:, which may add, remove or change items.
+// The delegate's other way to fill a menu: it names the number of items, then fills each one.
+static void askDelegateForItems(NSMenu *menu, id delegate) {
+    // A callback may release the delegate, which the menu does not retain.
+    [[delegate retain] autorelease];
+
+    NSInteger count = [delegate numberOfItemsInMenu: menu];
+
+    // Apple documents a negative count as "leave the items"; taking zero as "no items" is a guess.
+    if (count < 0)
+        return;
+    while ([menu numberOfItems] > count)
+        [menu removeItemAtIndex: [menu numberOfItems] - 1];
+    while ([menu numberOfItems] < count)
+        [menu addItemWithTitle: @"" action: NULL keyEquivalent: @""];
+
+    if (![delegate respondsToSelector: @selector(menu:updateItem:atIndex:shouldCancel:)])
+        return;
+    for (NSInteger i = 0; i < count && i < [menu numberOfItems]; i++) {
+        if (![delegate menu: menu updateItem: [menu itemAtIndex: i] atIndex: i shouldCancel: NO])
+            break;
+    }
+}
+
+// The delegate's -menuNeedsUpdate:, which may add, remove or change items; without that method, the item count and
+// the items one by one. Which one macOS prefers when a delegate has both is a guess.
 static void askDelegateToUpdate(NSMenu *menu) {
     id delegate = NS_EXTRA(NSMenu, menu)->_delegate;
 
@@ -969,6 +993,8 @@ static void askDelegateToUpdate(NSMenu *menu) {
         } @finally {
             NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = previous;
         }
+    } else if ([delegate respondsToSelector: @selector(numberOfItemsInMenu:)]) {
+        askDelegateForItems(menu, delegate);
     }
 }
 
