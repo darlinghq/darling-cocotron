@@ -342,7 +342,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) _selectedLabel {
-    return [_cell labelForSegment: [_cell selectedSegment]];
+    NSInteger selected = [_cell selectedSegment];
+
+    return selected < 0 ? nil : [_cell labelForSegment: selected];
 }
 
 - (void) _setSelectedLabel: (id) label {
