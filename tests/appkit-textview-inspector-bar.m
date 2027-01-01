@@ -1,7 +1,8 @@
 // CFLAGS: -framework AppKit
 /*
 Guest test: the formatting bar of a text view with usesInspectorBar, which Apple's TextEdit sample sets on rich text
-views (src/external/TextEdit/DocumentWindowController.m:397). No bar without usesInspectorBar.
+views (src/external/TextEdit/DocumentWindowController.m:397). Its controls change the text storage through the text view,
+so undo works, and show the attributes at the selection. No bar without usesInspectorBar.
 Deletion probe: drop -_updateInspectorBar from setUsesInspectorBar: and "the bar is there with usesInspectorBar"
 reports FAIL and the test stops.
 */
@@ -36,6 +37,47 @@ static NSView *barOf(NSScrollView *scrollView) {
         if ([view isKindOfClass: NSClassFromString(@"_NSTextInspectorBarView")])
             return view;
     return nil;
+}
+
+static id control(NSView *bar, NSString *toolTip) {
+    for (NSView *view in [bar subviews])
+        if ([[view toolTip] isEqualToString: toolTip])
+            return view;
+    return nil;
+}
+
+static void choose(NSPopUpButton *popUp, NSString *title) {
+    [popUp selectItemWithTitle: title];
+    [popUp sendAction: [popUp action] to: [popUp target]];
+}
+
+static id attribute(NSTextView *view, NSString *name, NSUInteger index) {
+    return [[view textStorage] attribute: name atIndex: index effectiveRange: NULL];
+}
+
+static BOOL isBold(NSTextView *view, NSUInteger index) {
+    return ([[NSFontManager sharedFontManager] traitsOfFont: attribute(view, NSFontAttributeName, index)] &
+            NSBoldFontMask) != 0;
+}
+
+static NSTextView *textView(NSString *string) {
+    NSTextView *view = [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 600, 100)] autorelease];
+    [view setString: string];
+    [[view textStorage] addAttribute: NSFontAttributeName
+                               value: [NSFont fontWithName: @"Helvetica" size: 12]
+                               range: NSMakeRange(0, [string length])];
+    return view;
+}
+
+// A scroll view whose document holds the two views.
+static NSScrollView *scrollViewOfTwo(NSTextView *first, NSTextView *second) {
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease];
+    NSView *pages = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 600, 200)] autorelease];
+    [second setFrameOrigin: NSMakePoint(0, 100)];
+    [pages addSubview: first];
+    [pages addSubview: second];
+    [scrollView setDocumentView: pages];
+    return scrollView;
 }
 
 // A scroll view so low that the title bar of a full size content window leaves less than the bar's height.
@@ -80,6 +122,117 @@ static void testNib(void) {
     expect(view != nil && [view usesInspectorBar] && barOf(scrollView) != nil, "a text view from a nib gets its bar");
 }
 
+// Two texts in one scroll view: the bar passes on when its view leaves or stops using it.
+static void testHandOver(void) {
+    NSTextView *first = textView(@"first");
+    NSTextView *second = textView(@"second");
+    NSScrollView *scrollView = scrollViewOfTwo(first, second);
+    [first setUsesInspectorBar: YES];
+    [second setUsesInspectorBar: YES];
+    [first setUsesInspectorBar: NO];
+    expect(barOf(scrollView) != nil, "the bar stays for the other view");
+    [second setSelectedRange: NSMakeRange(0, 6)];
+    [(NSButton *) control(barOf(scrollView), @"Bold") performClick: nil];
+    expect(isBold(second, 0) && !isBold(first, 0), "and drives it");
+    [first setUsesInspectorBar: YES];
+    [second removeFromSuperview];
+    expect(barOf(scrollView) != nil, "the bar stays when its view leaves");
+    [first setSelectedRange: NSMakeRange(0, 5)];
+    [(NSButton *) control(barOf(scrollView), @"Bold") performClick: nil];
+    expect(isBold(first, 0), "and drives the one that is left");
+    [first removeFromSuperview];
+    expect(barOf(scrollView) == nil, "and goes with the last one");
+}
+
+// Outside a window the bar passes on without an update: seen as in testLeavingWindow. A low scroll view holds its bar.
+static void testHandOverOutsideWindow(void) {
+    NSTextView *first = textView(@"first");
+    NSTextView *second = textView(@"second");
+    NSScrollView *scrollView = scrollViewOfTwo(first, second);
+    [first setUsesInspectorBar: YES];
+    [second setUsesInspectorBar: YES];
+    [second setSelectedRange: NSMakeRange(0, 6)];
+    [[second textStorage] addAttribute: NSFontAttributeName
+                                 value: [NSFont fontWithName: @"Helvetica-Bold" size: 12]
+                                 range: NSMakeRange(0, 6)];
+    [first removeFromSuperview];
+    expect([barOf(scrollView) performSelector: @selector(client)] == second &&
+                   [(NSButton *) control(barOf(scrollView), @"Bold") state] == NSOffState,
+           "no update of a bar handed over outside a window");
+
+    [scrollView setFrameSize: NSMakeSize(600, 20)];
+    NSRect frame = [barOf(scrollView) frame];
+    expect(NSMinY(frame) >= 0 && NSMaxY(frame) <= 20, "the bar stays inside a low scroll view");
+}
+
+// Both views leave the window together with the view that holds them. The bar passes from the first to the second on the
+// way, which has its window still but no scroll view, and must not update from it.
+static void testViewsLeaveWindow(void) {
+    NSTextView *first = textView(@"first");
+    NSTextView *second = textView(@"second");
+    NSScrollView *scrollView = scrollViewOfTwo(first, second);
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 600, 300)
+                                                    styleMask: NSTitledWindowMask
+                                                      backing: NSBackingStoreBuffered
+                                                        defer: YES] autorelease];
+    [window setReleasedWhenClosed: NO];
+    [window setContentView: scrollView];
+    [first setUsesInspectorBar: YES];
+    [second setUsesInspectorBar: YES];
+    [second setSelectedRange: NSMakeRange(0, 6)];
+    [[second textStorage] addAttribute: NSFontAttributeName
+                                 value: [NSFont fontWithName: @"Helvetica-Bold" size: 12]
+                                 range: NSMakeRange(0, 6)];
+    NSView *bar = [[barOf(scrollView) retain] autorelease];
+    NSButton *bold = control(bar, @"Bold");
+
+    [scrollView setDocumentView: [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 600, 200)] autorelease]];
+    expect(barOf(scrollView) == nil && [bold state] == NSOffState,
+           "no update from a view that is leaving the scroll view");
+}
+
+// A view deallocated inside its clip view, without leaving it first: the bar must forget it.
+static void testViewGoesFirst(void) {
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSScrollView *scrollView = [[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)];
+    NSTextView *view = textView(@"first");
+    [scrollView setDocumentView: view];
+    [view setUsesInspectorBar: YES];
+    [scrollView setContentView: [[[NSClipView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease]];
+    [pool drain];
+
+    NSView *bar = barOf(scrollView);
+    expect(bar != nil, "the scroll view still has the bar");
+    expect([bar performSelector: @selector(client)] == nil, "and the bar has forgotten the view that is gone");
+    [(NSButton *) control(bar, @"Bold") performClick: nil];
+    [scrollView release];
+}
+
+// A window that goes takes its views out while their storage may be gone, so the bar is not updated then. Seen here
+// through a change of the storage that sends no notification: the button must not follow it yet.
+static void testLeavingWindow(void) {
+    NSTextView *view = textView(@"first");
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease];
+    NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 600, 300)
+                                                    styleMask: NSTitledWindowMask
+                                                      backing: NSBackingStoreBuffered
+                                                        defer: YES] autorelease];
+    [window setReleasedWhenClosed: NO];
+    [window setContentView: scrollView];
+    [scrollView setDocumentView: view];
+    [view setUsesInspectorBar: YES];
+    [view setSelectedRange: NSMakeRange(0, 5)];
+    NSButton *bold = control(barOf(scrollView), @"Bold");
+
+    [[view textStorage] addAttribute: NSFontAttributeName
+                               value: [NSFont fontWithName: @"Helvetica-Bold" size: 12]
+                               range: NSMakeRange(0, 5)];
+    [window setContentView: [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease]];
+    expect([bold state] == NSOffState, "no update of the bar when the window goes away");
+    [window setContentView: scrollView];
+    expect([bold state] == NSOnState, "and one when there is a window again");
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
@@ -106,14 +259,45 @@ int main(void) {
     }
     expect(NSMinY([[scrollView contentView] frame]) >= top + NSHeight([bar frame]), "the text starts below the bar");
 
+    NSButton *bold = control(bar, @"Bold");
+    [view setSelectedRange: NSMakeRange(0, 5)];
+    expect([bold state] == NSOffState, "Bold is off on plain text");
+    [bold performClick: nil];
+    expect(isBold(view, 0) && isBold(view, 4) && !isBold(view, 6), "Bold makes the selection bold, and nothing else");
+    [view setSelectedRange: NSMakeRange(6, 6)];
+    expect([bold state] == NSOffState, "Bold follows the selection off");
+    [view setSelectedRange: NSMakeRange(0, 5)];
+    expect([bold state] == NSOnState, "Bold follows the selection on");
+    [[delegate undoManagerForTextView: view] undo];
+    expect(!isBold(view, 0), "undo takes the bold away");
+    expect([bold state] == NSOffState, "Bold follows undo");
+
+    [view setSelectedRange: NSMakeRange(2, 0)];
+    [bold performClick: nil];
+    expect(([[NSFontManager sharedFontManager]
+                   traitsOfFont: [[view typingAttributes] objectForKey: NSFontAttributeName]] & NSBoldFontMask) != 0,
+           "Bold at a caret changes the typing attributes");
+
+    [view setSelectedRange: NSMakeRange(0, 5)];
+    choose(control(bar, @"Size"), @"24");
+    expect([attribute(view, NSFontAttributeName, 0) pointSize] == 24, "Size changes the selection");
+
+    [view setEditable: NO];
+    expect(![bold isEnabled], "the controls are off for a view that cannot be edited");
+
     [view setRulerVisible: NO];
     expect(barOf(scrollView) != nil, "hiding the ruler keeps the bar");
     [view setUsesInspectorBar: NO];
     expect(barOf(scrollView) == nil, "no bar once the view stops using it");
     expect(NSMinY([[scrollView contentView] frame]) == top, "and the text gets the room back");
 
+    testLeavingWindow();
     testUnderTitleBar();
     testNib();
+    testHandOver();
+    testHandOverOutsideWindow();
+    testViewsLeaveWindow();
+    testViewGoesFirst();
 
     fprintf(stderr, "%d failures\n", failures);
     [pool drain];

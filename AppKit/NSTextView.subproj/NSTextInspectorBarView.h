@@ -7,6 +7,14 @@
 @interface _NSTextInspectorBarView : NSView {
     NSTextView *_client;        // not retained; the client detaches itself
     NSMutableArray *_textViews; // the views that use this bar, not retained; each removes itself
+    NSPopUpButton *_familyPopUp;
+    NSPopUpButton *_facePopUp;
+    NSPopUpButton *_sizePopUp;
+    NSButton *_boldButton;
+    NSButton *_italicButton;
+    NSButton *_underlineButton;
+    NSString *_faceFamily; // the family the face menu was filled for
+    int _fontChange;       // what -convertFont: does while a control acts
 }
 + (CGFloat) barHeight;
 - (NSTextView *) client;
