@@ -43,7 +43,8 @@ typedef struct {
 } O2TIFFDecoded;
 
 /* Darwin arm64 and the host have different variadic calling conventions. */
-#if defined(DARLING) && defined(__arm64__)
+// A libtiff built as Mach-O for arm64 (DARLING_NATIVE_MACHO) reads them from the stack, as the plain call passes them.
+#if defined(DARLING) && defined(__arm64__) && !defined(DARLING_NATIVE_MACHO)
 #define O2TIFFDefaultShort(t, tag, v) ((int (*)(TIFF *, uint32_t, uint16_t *)) TIFFGetFieldDefaulted)(t, tag, v)
 #define O2TIFFGetLong(t, tag, v) ((int (*)(TIFF *, uint32_t, uint32_t *)) TIFFGetField)(t, tag, v)
 #define O2TIFFGetShort(t, tag, v) ((int (*)(TIFF *, uint32_t, uint16_t *)) TIFFGetField)(t, tag, v)
@@ -157,7 +158,7 @@ static bool O2TIFFReadSamples(TIFF *tif, uint32_t width, uint32_t height, O2TIFF
             return false;
         inputRow = TIFFTileRowSize64(tif);
     } else {
-#if defined(DARLING) && defined(__arm64__)
+#if defined(DARLING) && defined(__arm64__) && !defined(DARLING_NATIVE_MACHO)
         if (!((int (*)(TIFF *, uint32_t, uint32_t *)) TIFFGetFieldDefaulted)(tif, TIFFTAG_ROWSPERSTRIP, &blockHeight))
 #else
         if (!TIFFGetFieldDefaulted(tif, TIFFTAG_ROWSPERSTRIP, &blockHeight))
