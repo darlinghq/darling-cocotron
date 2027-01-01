@@ -222,6 +222,7 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
         [self tellParentOfChange];
     }
     [_backdropPixels release];
+    free(_drawnRects);
     [_parent forgetSubWindow: self];
     [_parent release];
     [super dealloc];
@@ -403,6 +404,57 @@ static BOOL rectsOverlap(CGRect a, CGRect b) {
     return CGSizeMake(device.width, device.height);
 }
 
+- (BOOL) wantsDrawnMask {
+    return [_parent takesMouseWhereDrawn];
+}
+
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows {
+    // One of a drawable that has another size by now says nothing.
+    if (mask != NULL && !CGSizeEqualToSize(size, [self drawablePixelSize]))
+        return;
+    free(_drawnRects);
+    _drawnRects = NULL;
+    _drawnRectsSize = size;
+    if (mask != NULL)
+        _drawnRects = CGSDrawnMaskCopyRects(mask, ((size_t) size.width + cell - 1) / cell, ((size_t) size.height + cell - 1) / cell,
+                                            (double) cell * _drawableFrame.size.width / size.width, &_drawnRectCount);
+    [_parent updateDrawnRects];
+}
+
+static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
+    if (CGRectIsNull(rect) || CGRectIsEmpty(rect))
+        return;
+    CGSDrawnRect drawn = {(int32_t) floor(rect.origin.x), (int32_t) floor(rect.origin.y), 0, 0};
+    drawn.width = (int32_t) ceil(CGRectGetMaxX(rect)) - drawn.x;
+    drawn.height = (int32_t) ceil(CGRectGetMaxY(rect)) - drawn.y;
+    [rects appendBytes: &drawn length: sizeof(drawn)];
+}
+
+// The child windows of Metal layers lie inside this one. What they show is not in the mask: all of them counts.
+- (void) appendDrawnRectsTo: (NSMutableData *) rects {
+    if (!_visible || _awaitsFirstPresent)
+        return;
+    CGRect shown = CGRectIsInfinite(_clipRect) ? _frame : CGRectIntersection(_frame, _clipRect);
+    if (CGRectIsNull(shown) || CGRectIsEmpty(shown))
+        return;
+    shown = [self convertFrame: shown];
+    if (_drawnRects == NULL || !CGSizeEqualToSize(_drawnRectsSize, [self drawablePixelSize])) {
+        appendDrawnRect(rects, shown);
+        return;
+    }
+    for (size_t i = 0; i < _drawnRectCount; i++)
+        appendDrawnRect(rects, CGRectIntersection(shown, CGRectMake(_drawableFrame.origin.x + _drawnRects[i].x,
+                                                                    _drawableFrame.origin.y + _drawnRects[i].y,
+                                                                    _drawnRects[i].width, _drawnRects[i].height)));
+    @synchronized(self) {
+        for (NSValue *value in [_metalFrames objectEnumerator]) {
+            CGRect frame = NSRectToCGRect([value rectValue]);
+            frame.origin.x += _drawableFrame.origin.x;
+            frame.origin.y = CGRectGetMaxY(_drawableFrame) - CGRectGetMaxY(frame);
+            appendDrawnRect(rects, CGRectIntersection(shown, frame));
+        }
+    }
+}
 
 // A Metal layer's surface is a child window of this one, where the layer is in the tree.
 
