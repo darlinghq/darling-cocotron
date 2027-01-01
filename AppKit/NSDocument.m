@@ -144,7 +144,10 @@ static int untitled_document_number = 0;
 - (void) _updateFileModificationDate {
     if (NS_EXTRA(NSDocument, self)->_fileURL == nil)
         return;
-    NSDate *date = [self _dateOfFile];
+    [self _recordFileModificationDate: [self _dateOfFile]];
+}
+
+- (void) _recordFileModificationDate: (NSDate *) date {
     [self setFileModificationDate: date];
     [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
     NS_EXTRA(NSDocument, self)->_recordedFileDate = [date copy];
@@ -1632,12 +1635,14 @@ struct CloseQuestion {
             ![self _isSelectorOverridden: @selector(revertToContentsOfURL:
                                                                       ofType:
                                                                        error:)]) {
+            // It need not call super; an unrecorded date would look like
+            // another program's change at the next save. Taken before it
+            // runs, so that a change made meanwhile is still noticed.
+            NSDate *date = [self _dateOfFile];
             reverted = [self revertToSavedFromFile: [self fileName]
                                             ofType: [self fileType]];
-            // It need not call super; an unrecorded date would look like
-            // another program's change at the next save.
             if (reverted)
-                [self _updateFileModificationDate];
+                [self _recordFileModificationDate: date];
         } else {
             reverted = [self revertToContentsOfURL: [self fileURL]
                                             ofType: [self fileType]
