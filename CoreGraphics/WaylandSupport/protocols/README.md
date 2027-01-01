@@ -30,6 +30,18 @@ session bus the `com.canonical.dbusmenu` object with a window's menu is.
 The AppKit Wayland backend uses it to put the application's main menu in the global menu of Plasma (the
 Global Menu applet and the application menu button of window title bars).
 
+## kde-output-device-v2 and kde-output-management-v2
+
+KDE's protocols for the outputs, their modes and changes of the mode. KWin offers these and not the wlroots protocol
+above; CoreGraphics' Wayland backend lists and switches display modes with them there. Both are kept byte for byte.
+
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols, `src/protocols/kde-output-device-v2.xml` and
+  `src/protocols/kde-output-management-v2.xml`
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2008-2011 Kristian Høgsberg, 2010-2011 Intel Corporation, 2012-2013 Collabora, Ltd., 2015 Sebastian
+  Kügler, 2021 Méven Car, 2023 Xaver Hugl (the second file)
+- Licence: MIT-CMU (`SPDX-License-Identifier` in the files), permissive and compatible with this project's MIT licence.
+
 ## server-decoration-palette
 
 `server-decoration-palette.xml` is KDE's `org_kde_kwin_server_decoration_palette_manager` protocol, kept unmodified: a

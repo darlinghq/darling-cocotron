@@ -623,6 +623,14 @@ static void drawCircleFill(NSRect box, CGFloat line) {
     [[NSBezierPath bezierPathWithOvalInRect: squareOf(box)] fill];
 }
 
+// A ring with a large disc in it.
+static void drawLargeCircleFillCircle(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+
+    strokeOval(sq, line);
+    [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(sq, NSWidth(sq) * 0.22, NSWidth(sq) * 0.22)] fill];
+}
+
 // A filled clock face: the two hands are cut out of the disc.
 static void drawClockFill(NSRect box, CGFloat line) {
     NSRect sq = squareOf(box);
@@ -1374,6 +1382,7 @@ static const struct {
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "ipad.landscape.and.iphone", drawIpadAndIphone },
     { "laptopcomputer", drawLaptop },
+    { "largecircle.fill.circle", drawLargeCircleFillCircle },
     { "list.triangle", drawListTriangle },
     { "location", drawLocation },
     { "lock.fill", drawLockFill },
