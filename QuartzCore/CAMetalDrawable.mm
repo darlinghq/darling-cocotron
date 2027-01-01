@@ -167,6 +167,27 @@ static bool glAcceptsLinearTiling() {
 	return linear;
 };
 
+// OpenGL refused the memory of a drawable's Vulkan image (or the device would not export it). The drawable is made again
+// for the CPU upload, and so is every later one: a texture without its storage samples as black and no later call says so.
+struct CAMetalDrawableImportFailure {
+	std::string what;
+};
+
+static std::atomic<bool> memoryImportFailed { false };
+
+// Whether the OpenGL call before this one raised an error. Unlike reportGLErrors() it always asks.
+static void requireImportStep(const char* after) {
+	GLenum err = glGetError();
+	if (err == GL_NO_ERROR) {
+		return;
+	}
+	for (int i = 0; i < 16 && glGetError() != GL_NO_ERROR; ++i) {
+	}
+	char what[96];
+	snprintf(what, sizeof(what), "OpenGL error 0x%04x after %s", err, after);
+	throw CAMetalDrawableImportFailure { what };
+};
+
 // The memory type Indium would use for a resource of the given storage mode, so
 // the drawable's images are placed like the textures Metal creates itself:
 // GPU-only images in device memory, and images the CPU may access in host
@@ -304,13 +325,30 @@ CAMetalDrawableTexture::CAMetalDrawableTexture(CGSize size, Indium::PixelFormat 
 		// Whatever the zero-copy path could not do, the drawable is made for the CPU path, and so is every later one.
 		// A failure that has nothing to do with zero-copy (the device cannot hold the pixel format) happens again
 		// below and is thrown from there, without blaming the zero-copy path.
-		_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice) || !glImportsMemoryObjects(privateDevice);
-		build();
+		_usesCPUUpload = memoryImportFailed || !CAMetalDrawableGLMatchesDevice(privateDevice) || !glImportsMemoryObjects(privateDevice);
+		buildOrUpload();
 		CAMetalZeroCopyFail(why);
 		return;
 	}
-	_usesCPUUpload = !CAMetalDrawableGLMatchesDevice(privateDevice) || !glImportsMemoryObjects(privateDevice);
-	build();
+	_usesCPUUpload = memoryImportFailed || !CAMetalDrawableGLMatchesDevice(privateDevice) || !glImportsMemoryObjects(privateDevice);
+	buildOrUpload();
+};
+
+// build(), and for the CPU upload instead when OpenGL turns out not to take the image's memory. The layer's GL context
+// is current.
+void CAMetalDrawableTexture::buildOrUpload() {
+	try {
+		build();
+	} catch (const CAMetalDrawableImportFailure& failure) {
+		destroyGLObjects();
+		destroyVulkanObjects();
+		_usesCPUUpload = true;
+		if (!memoryImportFailed.exchange(true)) {
+			NSLog(@"CAMetalLayer: OpenGL cannot import the memory of the Metal device \"%s\" (%s); "
+				"using CPU readback fallback.", _device->name().c_str(), failure.what.c_str());
+		}
+		build();
+	}
 };
 
 // The host-visible buffer that the CPU upload reads: the internal image copied tightly packed.
@@ -649,8 +687,7 @@ void CAMetalDrawableTexture::build() {
 		int fd = -1;
 
 		if (DynamicVK::vkGetMemoryFdKHR(_device->device(), &getFDInfo, &fd) != VK_SUCCESS) {
-			// TODO
-			abort();
+			throw CAMetalDrawableImportFailure { "vkGetMemoryFdKHR failed" };
 		}
 
 		// an error that an earlier call left pending is not this import's
@@ -667,10 +704,12 @@ void CAMetalDrawableTexture::build() {
 		glMemoryObjectParameterivEXT(_memoryObject, GL_DEDICATED_MEMORY_OBJECT_EXT, &dedicated);
 		reportGLErrors("glMemoryObjectParameterivEXT");
 
-		// this transfers ownership of the FD to OpenGL
+		// a successful import transfers ownership of the FD to OpenGL. After a failed one it is not said who owns it, so
+		// it is not closed here: one descriptor per process is better than closing one that was opened again meanwhile.
+		CAMetalDrawableGLClearErrors();
 		glImportMemoryFdEXT(_memoryObject, reqs.size, GL_HANDLE_TYPE_OPAQUE_FD_EXT, fd);
 		fd = -1;
-		reportGLErrors("glImportMemoryFdEXT");
+		requireImportStep("glImportMemoryFdEXT");
 
 		GLint prevTex = 0;
 		glGetIntegerv(GL_TEXTURE_BINDING_2D, &prevTex);
@@ -684,10 +723,10 @@ void CAMetalDrawableTexture::build() {
 		glTextureParameteri(_textureID, GL_TEXTURE_WRAP_T, GL_REPEAT);
 		reportGLErrors("glTextureParameteri (tiling, filter, wrap)");
 
+		CAMetalDrawableGLClearErrors();
 		glTextureStorageMem2DEXT(_textureID, 1, GL_RGBA8, _size.width, _size.height, _memoryObject, 0);
-		reportGLErrors("glTextureStorageMem2DEXT");
-
 		glBindTexture(GL_TEXTURE_2D, prevTex);
+		requireImportStep("glTextureStorageMem2DEXT");
 	}
 };
 
@@ -696,6 +735,15 @@ void CAMetalDrawableTexture::destroyGLObjects() {
 		CAMetalZeroCopyDestroy(*_egl, _glImage);
 		_textureID = 0;
 		CAMetalZeroCopyNoteImageDestroyed();
+	}
+	// what a failed import of the image's memory made
+	if (_textureID != 0) {
+		glDeleteTextures(1, &_textureID);
+		_textureID = 0;
+	}
+	if (_memoryObject != 0) {
+		glDeleteMemoryObjectsEXT(1, &_memoryObject);
+		_memoryObject = 0;
 	}
 };
 
