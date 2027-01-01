@@ -81,6 +81,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _accessibilityElement = element;
 }
 
+// The image and menu are shared. The accessibility element belongs to the original cell; the copy makes its own.
+- (id) copyWithZone: (NSZone *) zone {
+    NSSegmentItem *copy = NSCopyObject(self, 0, zone);
+
+    [copy->_image retain];
+    [copy->_menu retain];
+    copy->_label = [_label copy];
+    copy->_toolTip = [_toolTip copy];
+    copy->_accessibilityLabel = [_accessibilityLabel copy];
+    copy->_accessibilityIdentifier = [_accessibilityIdentifier copy];
+    copy->_accessibilityUserInputLabels = [_accessibilityUserInputLabels copy];
+    copy->_accessibilityElement = nil;
+    return copy;
+}
+
 - (void) dealloc {
     [_image release];
     [_label release];
