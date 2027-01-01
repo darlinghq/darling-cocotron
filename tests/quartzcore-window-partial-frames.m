@@ -5,6 +5,8 @@
  * a renderer of its own, though most frames draw only what changed. Small changes, then all that the layers do not
  * tell: a resized and a hidden view, a lost surface, another layer, other pixels behind the layers, in an IOSurface,
  * in a filter, an OpenGL and a Metal layer's frames, animations that start late. A frame of a small change must draw a small part.
+ * A Metal layer, and a subclass of it, goes onto a surface of its own and back into the tree, which changes what the tree
+ * draws in its place though the layer itself may not have changed.
  *
  * Usage: quartzcore-window-partial-frames [changes [seed]]. Exit 77: no window system.
  */
@@ -58,6 +60,11 @@
     glClear(GL_COLOR_BUFFER_BIT);
     glFlush();
 }
+@end
+
+@interface OwnMetalLayer : CAMetalLayer
+@end
+@implementation OwnMetalLayer
 @end
 
 static int failures;
@@ -214,6 +221,79 @@ static void present(CAMetalLayer *layer, id<MTLCommandQueue> queue, double red) 
     [buffer waitUntilCompleted];
 }
 
+static BOOL onSurface(CAMetalLayer *layer) {
+    SEL sel = NSSelectorFromString(@"presentsThroughSwapchain"); // Darling's own
+    return [layer respondsToSelector: sel] && ((BOOL (*)(id, SEL)) objc_msgSend)(layer, sel);
+}
+
+// A frame with the Metal layer where it has to be after a change, then others with a new drawable and without one
+static void placed(CAMetalLayer *metal, id<MTLCommandQueue> queue, CALayer *caret, BOOL surface, const char *what) {
+    need(frame(what), what);
+    if (onSurface(metal) != surface) {
+        fprintf(stderr, "FAIL: %s: %s\n", what, surface ? "no surface of its own" : "still on its surface");
+        failures++;
+    }
+    for (int i = 0; i < 3; i++) {
+        present(metal, queue, (i % 3) / 2.0);
+        run(0.03);
+        color(caret, 1, i % 2, 0.5);
+        frame(what);
+    }
+}
+
+// Returns NO when the driver gives no layer a surface of its own.
+static BOOL switchSurfaces(Class class, CALayer *tree, id<MTLDevice> device, id<MTLCommandQueue> queue) {
+    CALayer *parent = box(66, 246, 60, 46), *cover = box(20, 10, 12, 12), *caret = box(140, 250, 2, 18);
+    CAMetalLayer *metal = [class layer];
+    metal.device = device;
+    metal.drawableSize = CGSizeMake(40, 30);
+    metal.frame = CGRectMake(4, 4, 40, 30);
+    [parent addSublayer: metal];
+    [tree addSublayer: parent];
+    [tree addSublayer: caret];
+    frame("a Metal layer that may have a surface");
+    for (int i = 0; i < 20 && !onSurface(metal); i++) {
+        present(metal, queue, 1);
+        run(0.05);
+    }
+    BOOL surface = onSurface(metal);
+    if (surface) {
+        unsigned before = parts;
+        color(parent, 0.9, 0.2, 0.9);
+        placed(metal, queue, caret, YES, "a Metal layer on its surface");
+        for (int i = 0; i < 2; i++) {
+            [parent addSublayer: cover];
+            placed(metal, queue, caret, NO, "a covered Metal layer");
+            [cover removeFromSuperlayer];
+            placed(metal, queue, caret, YES, "a Metal layer that is uncovered");
+        }
+        metal.cornerRadius = 8;
+        metal.masksToBounds = YES;
+        placed(metal, queue, caret, NO, "a Metal layer with round corners");
+        metal.cornerRadius = 0;
+        metal.masksToBounds = NO;
+        placed(metal, queue, caret, YES, "a Metal layer without round corners");
+        // Only the parent changes here.
+        parent.cornerRadius = 12;
+        parent.masksToBounds = YES;
+        placed(metal, queue, caret, NO, "a Metal layer in round corners");
+        parent.cornerRadius = 0;
+        parent.masksToBounds = NO;
+        placed(metal, queue, caret, YES, "a Metal layer out of round corners");
+        parent.geometryFlipped = YES;
+        placed(metal, queue, caret, YES, "a Metal layer in a flipped parent");
+        [parent addSublayer: cover];
+        placed(metal, queue, caret, NO, "a covered Metal layer in a flipped parent");
+        [cover removeFromSuperlayer];
+        placed(metal, queue, caret, YES, "an uncovered Metal layer in a flipped parent");
+        need(parts - before > 30, "these frames are drawn in part");
+    }
+    [parent removeFromSuperlayer];
+    [caret removeFromSuperlayer];
+    frame("without the Metal layer and its parent");
+    return surface;
+}
+
 int main(int argc, char **argv) {
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
     int changes = argc > 1 ? atoi(argv[1]) : 150;
@@ -356,6 +436,15 @@ int main(int argc, char **argv) {
         }
         [metal removeFromSuperlayer];
         frame("without the Metal layer");
+
+        // A surface of its own is above the window, so no layer may be at another depth.
+        for (size_t i = 0; i < sizeof(all) / sizeof(all[0]); i++)
+            all[i].zPosition = 0;
+        frame("all layers at one depth");
+        BOOL plain = switchSurfaces([CAMetalLayer class], tree, device, queue);
+        BOOL derived = switchSurfaces([OwnMetalLayer class], tree, device, queue);
+        need(plain == derived, "a subclass of CAMetalLayer gets a surface like the class itself");
+        printf("Metal layers on surfaces of their own: %s\n", plain ? "yes" : "no, the driver has none here");
     }
 
     for (int i = 0; i < 4; i++) {
