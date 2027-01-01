@@ -17,6 +17,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <Foundation/FoundationErrors.h>
+#if __BLOCKS__
+#import <dispatch/dispatch.h>
+#endif
+
 #import "NSFilePromise-Private.h"
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSPasteboardItem.h>
@@ -463,6 +468,22 @@ static const CFPasteboardProviderCallbacks providerCallbacks = {
 // The CoreFoundation pasteboard behind an object, without creating the extras of one that has none
 // (the read-only pasteboards of drag sessions are subclasses that never set it).
 #define CF_STATE(obj) (NS_EXTRA_ALLOCATED(NSPasteboard, obj) ? NS_EXTRA(NSPasteboard, obj)->_cfState : nil)
+
+#if __BLOCKS__
+// There is no service that looks for patterns. Without anything to look for, or
+// to look in, the answer is known at once, as on macOS (26.7.3, 27.3).
+void NSPasteboardDetect(BOOL nothing, id empty, void (^handler)(id result, NSError *error)) {
+    if (handler == nil)
+        return;
+    if (nothing) {
+        handler(empty, nil);
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        handler(nil, [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil]);
+    });
+}
+#endif
 
 @implementation NSPasteboard
 
@@ -1226,6 +1247,23 @@ static BOOL urlPassesReadingOptions(NSURL *url, NSDictionary *options)
     }
     return NO;
 }
+
+#if __BLOCKS__
+- (void) detectPatternsForPatterns: (NSSet *) patterns
+                completionHandler: (void (^)(NSSet<NSPasteboardDetectionPattern> *, NSError *)) handler {
+    NSPasteboardDetect([[self types] count] == 0 || [patterns count] == 0, [NSSet set], handler);
+}
+
+- (void) detectMetadataForTypes: (NSSet *) types
+             completionHandler: (void (^)(NSDictionary<NSPasteboardMetadataType, id> *, NSError *)) handler {
+    NSPasteboardDetect([[self types] count] == 0 || [types count] == 0, [NSDictionary dictionary], handler);
+}
+
+- (void) detectValuesForPatterns: (NSSet *) patterns
+              completionHandler: (void (^)(NSDictionary<NSPasteboardDetectionPattern, id> *, NSError *)) handler {
+    NSPasteboardDetect([[self types] count] == 0 || [patterns count] == 0, [NSDictionary dictionary], handler);
+}
+#endif
 
 @end
 

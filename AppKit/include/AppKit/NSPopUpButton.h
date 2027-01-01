@@ -85,6 +85,12 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 
 - (void) synchronizeTitleAndSelectedItem;
 
++ (instancetype) popUpButtonWithMenu: (NSMenu *) menu target: (nullable id) target action: (nullable SEL) action API_AVAILABLE(macos(10.15));
++ (instancetype) pullDownButtonWithTitle: (NSString *) title image: (nullable NSImage *) image menu: (NSMenu *) menu API_AVAILABLE(macos(10.15));
++ (instancetype) pullDownButtonWithTitle: (NSString *) title menu: (NSMenu *) menu API_AVAILABLE(macos(10.15));
++ (instancetype) pullDownButtonWithImage: (NSImage *) image menu: (NSMenu *) menu API_AVAILABLE(macos(10.15));
+@property BOOL altersStateOfSelectedItem;
+@property BOOL usesItemFromMenu;
 @end
 
 NS_ASSUME_NONNULL_END

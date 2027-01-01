@@ -110,6 +110,7 @@ APPKIT_EXPORT NSString *const NSColorPanelColorDidChangeNotification;
 - (void) attachColorList: (NSColorList *) colorList;
 - (void) detachColorList: (NSColorList *) colorList;
 
+@property CGFloat maximumLinearExposure API_AVAILABLE(macos(15.0));
 @end
 
 @interface NSObject (NSColorPanel_responder)

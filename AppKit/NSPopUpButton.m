@@ -641,6 +641,54 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInt
         [self performClick: self];
 }
 
++ (instancetype) popUpButtonWithMenu: (NSMenu *) menu target: (id) target action: (SEL) action {
+    NSPopUpButton *button = [[[self alloc] initWithFrame: NSZeroRect pullsDown: NO] autorelease];
+    [button setMenu: menu];
+    [button setTarget: target];
+    [button setAction: action];
+    [button sizeToFit];
+    return button;
+}
+
++ (instancetype) pullDownButtonWithTitle: (NSString *) title image: (NSImage *) image menu: (NSMenu *) menu {
+    NSPopUpButton *button = [[[self alloc] initWithFrame: NSZeroRect pullsDown: YES] autorelease];
+    [button setMenu: menu];
+    // The button shows an item of its own, and every item of the menu is in the list.
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: title != nil ? title : @"" action: NULL keyEquivalent: @""] autorelease];
+    [item setImage: image];
+    [button setUsesItemFromMenu: NO];
+    [(NSPopUpButtonCell *) [button cell] setMenuItem: item];
+    if (image != nil)
+        [button setImagePosition: [title length] == 0 ? NSImageOnly : NSImageLeft];
+    [button sizeToFit];
+    return button;
+}
+
++ (instancetype) pullDownButtonWithTitle: (NSString *) title menu: (NSMenu *) menu {
+    return [self pullDownButtonWithTitle: title image: nil menu: menu];
+}
+
++ (instancetype) pullDownButtonWithImage: (NSImage *) image menu: (NSMenu *) menu {
+    return [self pullDownButtonWithTitle: @"" image: image menu: menu];
+}
+
+- (BOOL) altersStateOfSelectedItem {
+    return [(NSPopUpButtonCell *) [self cell] altersStateOfSelectedItem];
+}
+
+- (void) setAltersStateOfSelectedItem: (BOOL) flag {
+    [(NSPopUpButtonCell *) [self cell] setAltersStateOfSelectedItem: flag];
+}
+
+- (BOOL) usesItemFromMenu {
+    return [(NSPopUpButtonCell *) [self cell] usesItemFromMenu];
+}
+
+- (void) setUsesItemFromMenu: (BOOL) flag {
+    [(NSPopUpButtonCell *) [self cell] setUsesItemFromMenu: flag];
+    [self setNeedsDisplay: YES];
+}
+
 @end
 
 @implementation NSPopUpButton (BindingSupport)

@@ -1007,6 +1007,13 @@ static NSView *copyToolbarItemView(NSView *view) {
     if ([control isKindOfClass: [NSSegmentedControl class]] && segment >= 0 && segment < [control segmentCount])
         [control setShowsMenuIndicator: shown forSegment: segment];
 }
+
+- (BOOL) isVisible {
+    NSToolbar *toolbar = NS_EXTRA(NSToolbarItem, self)->_toolbar;
+    NSArray *visibleItems = [toolbar visibleItems];
+    return [toolbar isVisible] && visibleItems != nil && [visibleItems indexOfObjectIdenticalTo: self] != NSNotFound;
+}
+
 @end
 
 @interface NSToolbarSpaceItem : NSToolbarItem

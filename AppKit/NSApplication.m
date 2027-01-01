@@ -905,6 +905,8 @@ static NSMutableArray *pendingOpenURLs = nil;
                     printFiles: paths
                   withSettings: [NSDictionary dictionary]
                showPrintPanels: YES];
+    } else if ([_delegate respondsToSelector: @selector(application:printFiles:)]) {
+        [_delegate application: self printFiles: paths];
     } else if ([_delegate respondsToSelector: @selector(application:printFile:)]) {
         for (NSString *path in paths)
             [_delegate application: self printFile: path];
@@ -4138,6 +4140,23 @@ static NSTimeInterval lastActivationTime;
     [NSWindow _updateMenuStripsForMenuBarVisibility];
 }
 
+- (NSModalSession) beginModalSessionForWindow: (NSWindow *) window
+                             relativeToWindow: (NSWindow *) parent {
+    // GUESS: the existing modal engine has application scope.
+    return [self beginModalSessionForWindow: window];
+}
+
+- (NSInteger) runModalForWindow: (NSWindow *) window
+                 relativeToWindow: (NSWindow *) parent {
+    // The legacy entry point uses the application-modal engine.
+    return [self runModalForWindow: window];
+}
+
+- (BOOL) isProtectedDataAvailable {
+    // Darling has no device-lock data protection state.
+    return YES;
+}
+
 @end
 
 // argc and argv are not read: the documents to open come from the process
@@ -4192,6 +4211,61 @@ BOOL NSApplicationLoad(void) {
 }
 
 @implementation NSApplication (NSUserInterfaceItemSearching)
+
+static BOOL isSearchWordCharacter(unichar character) {
+    return character == '_' || [[NSCharacterSet alphanumericCharacterSet] characterIsMember: character];
+}
+
+// QUIRK: each word of the search string has to be the beginning of a word of the
+// item, in any order, ignoring case but not diacritics; the found range is the
+// whole first word that matches, and {NSNotFound, 0} without a match. The
+// documentation only speaks of a search string. Evidence: black-box observation
+// on macOS 10.14.4, 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-panel-and-print-settings.m (test_quirk_search_matches_word_beginnings)
+- (BOOL) searchString: (NSString *) searchString
+    inUserInterfaceItemString: (NSString *) itemString
+                  searchRange: (NSRange) range
+                   foundRange: (NSRange *) foundRange {
+    NSUInteger length = [itemString length];
+    NSRange first = NSMakeRange(NSNotFound, 0);
+    if (foundRange != NULL)
+        *foundRange = first;
+    if (range.location > length || range.length > length - range.location)
+        return NO;
+
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSString *word in [searchString componentsSeparatedByCharactersInSet:
+                                                 [NSCharacterSet whitespaceAndNewlineCharacterSet]])
+        if ([word length] != 0)
+            [words addObject: word];
+    if ([words count] == 0)
+        return NO;
+
+    NSMutableSet *missing = [NSMutableSet setWithArray: words];
+    NSUInteger end = NSMaxRange(range);
+    for (NSUInteger i = range.location; i < end; i++) {
+        if (!isSearchWordCharacter([itemString characterAtIndex: i]) ||
+            (i != 0 && isSearchWordCharacter([itemString characterAtIndex: i - 1])))
+            continue;
+        NSUInteger wordEnd = i;
+        while (wordEnd < end && isSearchWordCharacter([itemString characterAtIndex: wordEnd]))
+            wordEnd++;
+        for (NSString *word in words) {
+            if ([word length] > end - i ||
+                [itemString compare: word options: NSCaseInsensitiveSearch range: NSMakeRange(i, [word length])] !=
+                        NSOrderedSame)
+                continue;
+            [missing removeObject: word];
+            if (first.location == NSNotFound)
+                first = NSMakeRange(i, wordEnd - i);
+        }
+    }
+    if ([missing count] != 0)
+        return NO;
+    if (foundRange != NULL)
+        *foundRange = first;
+    return YES;
+}
 
 // There is no system search service to forward the handler's results to, so
 // registration is accepted and has no effect.
