@@ -418,7 +418,7 @@ static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
     if (color == NULL || _colorSurface == NULL || _surface == NULL)
         return;
     CGColorSpaceRef space = ExtendedSpaceForEDR([[_parent contentColorSpace] CGColorSpace],
-                                                [_edrLayers count] > 0);
+                                                [_edrLayers anyObject] != nil);
     if (space == NULL)
         return;
     NSDictionary *info = [self colorInfoForFeedback: _surfaceFeedback];
