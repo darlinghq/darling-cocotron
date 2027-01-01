@@ -31,10 +31,14 @@ static void expect(int ok, const char *what) {
 }
 @end
 
-@interface Entry : NSObject
+// The instance variables are written out: the i386 runtime does not synthesize properties by itself.
+@interface Entry : NSObject {
+    NSNumber *_flag;
+}
 @property(strong) NSNumber *flag;
 @end
 @implementation Entry
+@synthesize flag = _flag;
 @end
 
 @interface FixedEntry : NSObject
@@ -46,10 +50,13 @@ static void expect(int ok, const char *what) {
 }
 @end
 
-@interface Holder : NSObject
+@interface Holder : NSObject {
+    Entry *_entry;
+}
 @property(strong) Entry *entry;
 @end
 @implementation Holder
+@synthesize entry = _entry;
 @end
 
 static CountingIndicator *makeIndicator(void) {
