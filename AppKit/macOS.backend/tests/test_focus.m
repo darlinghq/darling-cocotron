@@ -193,6 +193,15 @@ int main(void) {
     runDeferred();
     CHECK([joined() isEqual: @"A+ A-"] && NSApp->keyWindow == a->_delegate); // still key, as in AppKit
 
+    // applyPendingFocusGain says whether the host's focus is with the window as AppKit knows it.
+    reset();
+    a = makeWindow(@"A", 11);
+    CHECK(![a applyPendingFocusGain]);
+    [a hostChangedFocus: YES];
+    CHECK([a applyPendingFocusGain]);
+    [a hostChangedFocus: NO];
+    CHECK([a applyPendingFocusGain]); // the loss is pending: the keys before it are still its own
+
     // A window that is not shown is not made key (FOCUS 1 and then the program's orderOut:).
     reset();
     a = makeWindow(@"A", 11);
@@ -243,8 +252,8 @@ int main(void) {
     a = makeWindow(@"A", 11);
     b = makeWindow(@"B", 22);
     NSApp->keyWindow = b->_delegate;
-    CHECK(keyFor(11) == 22);
-    CHECK(keyFor(22) == 22);
+    CHECK(keyFor(11) == 22 && lastLoc.x == -1); // the display's own answer
+    CHECK(keyFor(22) == 22 && lastLoc.x == 22); // the named window is the one that has it: its own place
     // ... until a report of the host's focus makes a window key: then the named window wins.
     [a hostChangedFocus: YES];
     CHECK(keyFor(11) == 11);

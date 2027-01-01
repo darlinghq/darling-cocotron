@@ -17,6 +17,7 @@
  SOFTWARE. */
 
 #import "MacOSWindow.h"
+#import "MacOSDisplay.h"
 
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>

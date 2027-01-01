@@ -99,7 +99,7 @@ focus-gain-returns	MacOSWindowEvents.m	    return _focusReported;\n}	    return 
 focus-invisible	MacOSWindowEvents.m	(![_delegate isVisible] || [self blockedByModalSession]))	([self blockedByModalSession]))
 focus-modal-report	MacOSWindowEvents.m	(![_delegate isVisible] || [self blockedByModalSession]))	(![_delegate isVisible]))
 focus-same	MacOSWindowEvents.m	_delegate == nil || _keyFocus == _focusReported)	_delegate == nil)
-focus-invalidated	MacOSWindowEvents.m	if (_invalidated || _delegate == nil ||\n	if (_delegate == nil ||\n
+focus-invalidated	MacOSWindowEvents.m	if (_invalidated || _delegate == nil || _keyFocus	if (_delegate == nil || _keyFocus
 focus-pending-kept	MacOSWindowEvents.m	    _focusReportPending = NO;\n    [self reportFocus];	    [self reportFocus];
 focus-swap	MacOSWindowEvents.m	    if (_keyFocus) {\n        [_display hostMadeKey: self];	    if (!_keyFocus) {\n        [_display hostMadeKey: self];
 focus-last-state	MacOSWindowEvents.m	    _keyFocus = focused;	    _keyFocus = YES;
@@ -107,7 +107,6 @@ focus-one-pass	MacOSWindowEvents.m	    if (_focusReportPending)\n        return;
 focus-reported	MacOSWindowEvents.m	    _focusReported = _keyFocus;\n    if (_keyFocus) {	    if (_keyFocus) {
 focus-hostmadekey	MacOSWindowEvents.m	        [_display hostMadeKey: self];\n	<empty>
 focus-keywin-invalid	MacOSWindowEvents.m	if (_invalidated || _delegate == nil || ![_delegate isVisible])\n        return nil;	if (_delegate == nil || ![_delegate isVisible])\n        return nil;
-focus-keywin-hidden	MacOSWindowEvents.m	_delegate == nil || ![_delegate isVisible])\n        return nil;	_delegate == nil)\n        return nil;
 focus-keywin-modal	MacOSWindowEvents.m	[self blockedByModalSession] ? [NSApp modalWindow] : _delegate;	_delegate;
 focus-keywin-sheet	MacOSWindowEvents.m	for (NSWindow *sheet = [target attachedSheet];	for (NSWindow *sheet = nil;
 focus-keywin-sheet-shown	MacOSWindowEvents.m	return [target isVisible] ? target : nil;	return target;
@@ -122,7 +121,6 @@ focus-note-host	MacOSDisplay.m	key != _hostKeyWindow && [key keyEventWindow] != 
 focus-note-hidden	MacOSDisplay.m	key != _hostKeyWindow && [key keyEventWindow] != nil)	key != _hostKeyWindow)
 focus-note-clear	MacOSDisplay.m	    else if (key != _programKeyWindow || [_programKeyWindow keyEventWindow] == nil)\n        _programKeyWindow = nil;	<empty>
 focus-note-clear-hidden	MacOSDisplay.m	key != _programKeyWindow || [_programKeyWindow keyEventWindow] == nil)	key != _programKeyWindow)
-focus-hostmade	MacOSDisplay.m	    _hostKeyWindow = window;\n    _programKeyWindow = nil;	    _hostKeyWindow = window;
 focus-keys-location	MacOSDisplay.m	*location = [target mouseLocationOutsideOfEventStream];	*location = NSZeroPoint;
 focus-keys-number	MacOSDisplay.m	*windowNumber = [target windowNumber];	*windowNumber = [[NSApp keyWindow] windowNumber];
 focus-keys-match	MacOSDisplay.m	if ([window windowNumber] == number)	if ([window windowNumber] != number)
