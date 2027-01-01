@@ -118,9 +118,12 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
         return nil;
 
     SavedImage *gifImage = _gif->SavedImages + index;
-    ColorMapObject *colorMap = _gif->SColorMap;
+    // The frame's own table comes before the one of the file.
+    ColorMapObject *colorMap = gifImage->ImageDesc.ColorMap;
     if (colorMap == NULL)
-        colorMap = gifImage->ImageDesc.ColorMap;
+        colorMap = _gif->SColorMap;
+    if (colorMap == NULL || gifImage->RasterBits == NULL)
+        return nil;
     int colorCount = colorMap->ColorCount;
     GifColorType *colorLUT = colorMap->Colors;
     unsigned char *gifRaster = gifImage->RasterBits;

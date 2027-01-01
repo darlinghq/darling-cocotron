@@ -1,5 +1,5 @@
-// The rows and colours of GIF frames: interlaced frames of every height from 1 to 17, a frame with its own colour table
-// and a transparent colour. The files are built here. Runs on macOS as well.
+// The rows and colours of GIF frames: interlaced frames of every height from 1 to 17, a frame with its own colour table,
+// a transparent colour, and a file without any colour table. The files are built here. Runs on macOS as well.
 // cc -o t imageio-gif-rows-and-colors.c -framework ImageIO -framework CoreGraphics -framework CoreFoundation
 #include <CoreGraphics/CoreGraphics.h>
 #include <ImageIO/ImageIO.h>
@@ -114,8 +114,14 @@ int main(void) {
     for (int height = 1; height <= kMaxHeight; height++)
         check("interlaced", height, kInterlaced | kFileTable);
     check("rows in order", 9, kFileTable);
+    check("the frame's own table", 9, kFileTable | kFrameTable);
     check("only the frame's table", 9, kFrameTable);
     check("transparent", 9, kFileTable | kTransparent);
+
+    // No colour is defined, so only the survival is checked: macOS gives an image, Onyx2D none.
+    unsigned char pixels[kWidth * 4 * kMaxHeight];
+    makeGIF(9, 0);
+    draw(pixels, 9);
 
     if (failures == 0)
         puts("PASS: GIF rows and colours");
