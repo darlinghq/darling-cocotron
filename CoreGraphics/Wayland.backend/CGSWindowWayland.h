@@ -423,9 +423,9 @@ typedef enum {
 - (CGSWindowListing) listing;
 - (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
 - (void) commitUISurface;
-// The commit alone. NO: another thread is in the middle of a frame, and nothing was committed. Its commit applies what is
-// pending, unless it is out already.
-- (BOOL) commitSurfaceOutsideFrame;
+// Commits what is pending for the surface. NO if another thread is in the middle of a frame: the commit of that one may
+// apply it, or may be out already, so the caller has to come back. Waits for nothing.
+- (BOOL) commitPendingState;
 
 @end
 
