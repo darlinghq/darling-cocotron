@@ -224,7 +224,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super encodeWithCoder: coder];
 
     if (coder.allowsKeyedCoding) {
-        [coder encodeObject: objc_loadWeak(&_delegate) forKey: @"NSDelegate"];
+        id delegate = objc_loadWeak(&_delegate);
+        // A delegate that can be archived goes with the field; one that cannot is kept only where something else
+        // encodes it, so that copying the field does not raise
+        if ([delegate conformsToProtocol: @protocol(NSCoding)])
+            [coder encodeObject: delegate forKey: @"NSDelegate"];
+        else
+            [coder encodeConditionalObject: delegate forKey: @"NSDelegate"];
         [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTextField, self)->_errorAction)
                      forKey: @"NSErrorAction"];
         [coder encodeDouble: NS_EXTRA(NSTextField, self)->_preferredMaxLayoutWidth
