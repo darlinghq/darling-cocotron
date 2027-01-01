@@ -205,6 +205,25 @@ static void testWidths(void) {
     EXPECT([copy pathSeparator], @"/");
 }
 
+// A browser that was never resized shows the columns that it loads beside the first one.
+static void testColumnsShown(void) {
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 500, 300) styleMask: NSTitledWindowMask
+                                                     backing: NSBackingStoreBuffered defer: NO];
+    NSBrowser *browser = [[[NSBrowser alloc] initWithFrame: NSMakeRect(0, 0, 500, 300)] autorelease];
+    MatrixSource *source = [[[MatrixSource alloc] init] autorelease];
+    [browser setDelegate: (id) source];
+    [[window contentView] addSubview: browser];
+    [browser loadColumnZero];
+    [browser selectRow: 0 inColumn: 0];
+    CHECK([browser lastColumn] == 1);
+    NSMatrix *matrix = [browser matrixInColumn: 1];
+    CHECK([matrix window] == window);
+    CHECK(NSIntersectsRect([browser convertRect: [matrix visibleRect] fromView: matrix], [browser frameOfColumn: 1]));
+    CHECK(!NSIntersectsRect([browser convertRect: [matrix visibleRect] fromView: matrix], [browser frameOfColumn: 0]));
+    [browser setDelegate: nil];
+    [window release];
+}
+
 int main(void) {
     setvbuf(stdout, NULL, _IONBF, 0);
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
@@ -212,6 +231,7 @@ int main(void) {
     testPaths();
     testIndexPaths();
     testWidths();
+    testColumnsShown();
     [pool drain];
     if (failures == 0)
         printf("OK\n");

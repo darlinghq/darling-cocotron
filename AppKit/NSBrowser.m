@@ -1543,12 +1543,12 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [NS_EXTRA(NSBrowser, self)->_matrices addObject: matrix];
     }
 
-    // -lastVisibleColumn counts the columns that were asked for, -tile makes only as many scroll views as fit the width
+    // -lastVisibleColumn counts the columns that were asked for, only as many as fit the width have a scroll view. A browser that
+    // was not tiled yet has none for this column.
     if (column >= [self firstVisibleColumn] &&
         column <= [self lastVisibleColumn] &&
-        column - [self firstVisibleColumn] < [NS_EXTRA(NSBrowser, self)->_scrollViews count]) {
-        NSScrollView *scrollView = [NS_EXTRA(NSBrowser, self)->_scrollViews
-                objectAtIndex: column - [self firstVisibleColumn]];
+        column - [self firstVisibleColumn] < [self _effectiveVisibleColumns]) {
+        NSScrollView *scrollView = [self createScrollViewAtIndex: column - [self firstVisibleColumn]];
 
         [scrollView setDocumentView: [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: column]];
         [scrollView setLineScroll: [[NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: column] cellSize]
