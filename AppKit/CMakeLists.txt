@@ -1049,7 +1049,8 @@ endif ()
 
 
 # Wayland backend. It is used when a compositor is advertised unless the backend is chosen
-# explicitly (see WaylandBackendSelected()); otherwise AppKit falls through to X11.
+# explicitly (see WaylandBackendSelected()); otherwise AppKit falls through to X11, when that backend is built
+# (DARLING_X11_BACKEND is ON, the default).
 # libwayland-client and libxkbcommon are loaded with dlopen() only when it is
 # selected, so building it needs just their headers, wayland-scanner and the
 # protocol files (see WaylandProtocols.cmake). It is skipped when any of them is missing.
