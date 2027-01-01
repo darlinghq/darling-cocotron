@@ -559,6 +559,10 @@ bool CGColorSpaceEqualToColorSpace(CGColorSpaceRef space1, CGColorSpaceRef space
     if (CGColorSpaceGetModel(space1) != CGColorSpaceGetModel(space2))
         return false;
 
+    // A profile does not hold the range, and an extended-range space has the profile of its standard form.
+    if (CGColorSpaceUsesExtendedRange(space1) != CGColorSpaceUsesExtendedRange(space2))
+        return false;
+
     // Spaces made in different ways (by name, from ICC data) are the same
     // space when their profiles are the same.
     CFDataRef data1 = CGColorSpaceCopyICCData(space1);

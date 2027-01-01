@@ -9,6 +9,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+// Exported by CoreGraphics; declared here because no public header of macOS has it.
+bool CGColorSpaceEqualToColorSpace(CGColorSpaceRef space1, CGColorSpaceRef space2);
+
 static int failures;
 #define CHECK(cond, ...) do { if (!(cond)) { failures++; printf("FAIL line %d: ", __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
 
@@ -86,6 +89,10 @@ static void namedProfile(CFStringRef profileName, CFStringRef spaceName, CFStrin
     if (extendedName != NULL) {
         CHECK(hasName(extended, extendedName), "%s: extended name", text);
         CHECK(hasData(extended, profile), "%s: ICC data of the extended space", text);
+        CGColorSpaceRef standard = CGColorSpaceCreateWithName(spaceName);
+        CHECK(extended != NULL && standard != NULL && !CGColorSpaceEqualToColorSpace(extended, standard),
+              "%s: the extended space equals the standard one", text);
+        CGColorSpaceRelease(standard);
     }
     CGColorSpaceRelease(extended);
     CFRelease(profile);
