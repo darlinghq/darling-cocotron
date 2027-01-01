@@ -1318,7 +1318,8 @@ static BOOL isRecent(uint64_t since) {
 
 - (void) activationDeferred {
     NSWindow *delegate = _delegate;
-    if (_invalidated || delegate == nil || [delegate isKeyWindow])
+    // A window that was ordered out since must not become key now.
+    if (_invalidated || !_shouldBeMapped || delegate == nil || [delegate isKeyWindow])
         return;
     if (!_fullyTransparent && !_activated)
         return;

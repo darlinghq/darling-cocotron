@@ -3,7 +3,8 @@
 // A window that is ordered out before the application has heard of the focus it got does not become the key window
 // afterwards. A window that shows progress for a moment is one: with no visible key window the next click on the menu of
 // the window below only made that one key. The focus is reported in a pass of the event handling of its own, so the
-// window is ordered out between two of them.
+// window is ordered out between two of them. A window that is still fully transparent, to be faded in, gets no focus from the
+// compositor and is reported in a pass of its own too.
 #import <AppKit/AppKit.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #include <stdio.h>
@@ -69,7 +70,7 @@ int main(void) {
         return 0;
     }
 
-    for (int i = 0; i < 12; i++) {
+    for (int i = 0; i < 16; i++) {
         // The window before it had the keys and gives them back.
         NSWindow *before = makeWindow([NSPanel class], @"before", NSMakeRect(200, 200, 250, 150));
         [main addChildWindow: before ordered: NSWindowAbove];
@@ -81,6 +82,8 @@ int main(void) {
         NSWindow *brief = makeWindow([NSPanel class], @"brief", NSMakeRect(220, 220, 200, 100));
         if (i & 4)
             [main addChildWindow: brief ordered: NSWindowAbove];
+        if (i >= 12)
+            [brief setAlphaValue: 0];
         [brief makeKeyAndOrderFront: nil];
         for (int pass = 0; pass < i % 4; pass++)
             _CGSProcessNativeConnectionEvents();
