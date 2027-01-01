@@ -20,6 +20,19 @@
 #import <AppKit/NSTableRowView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
+#import "NSTableViewStyleData.h"
+
+// QUIRK: in the dark appearance the selected row of a source list that has no focus is the grey 81, while that of any other
+// table is unemphasizedSelectedContentBackgroundColor (70). Evidence: window images of cell-based and view-based tables and
+// outline views on macOS 10.14.4, in a program built with the 10.14 SDK (tier 2, black-box).
+// Test: appkit-table-selection-colour.m (test_quirk_dark_source_list)
+NSColor *_NSTableSelectionColor(NSTableViewSelectionHighlightStyle style, BOOL emphasized) {
+    if (emphasized)
+        return [NSColor alternateSelectedControlColor];
+    if (style == NSTableViewSelectionHighlightStyleSourceList)
+        return [NSColor colorWithCatalogName: @"System" colorName: @"_sourceListUnemphasizedSelectionColor"];
+    return [NSColor secondarySelectedControlColor];
+}
 
 @implementation NSTableRowView
 
@@ -152,10 +165,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTableRowView, backgroundColor, _backgroundColor, NSCo
     if ([self methodForSelector: _cmd] ==
         [NSTableRowView instanceMethodForSelector: _cmd])
         return;
-    NSColor *color = [self isEmphasized]
-            ? [NSColor alternateSelectedControlColor]
-            : [NSColor secondarySelectedControlColor];
-    [color setFill];
+    [_NSTableSelectionColor([self selectionHighlightStyle], [self isEmphasized]) setFill];
     NSRectFill(dirtyRect);
 }
 

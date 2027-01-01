@@ -198,11 +198,6 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return [NSColor colorWithGenericGamma22White: 0.0f alpha: 1.0f];
     if ([colorName isEqual: @"alternateSelectedControlTextColor"])
         return [NSColor colorWithGenericGamma22White: 1.0f alpha: 1.0f];
-    if ([colorName isEqual: @"alternateSelectedControlColor"])
-        return [NSColor colorWithSRGBRed: 0.0f
-                                   green: 0.388235f
-                                    blue: 0.882353f
-                                    alpha: 1.0f];
     if ([colorName isEqual: @"controlDarkShadowColor"])
         return [NSColor colorWithCalibratedRed: 0.0f
                                          green: 0.0f
@@ -222,11 +217,6 @@ static NSColor *dynamicMenuColor(NSColorName name, NSColor *light, NSColor *dark
         return [NSColor colorWithSRGBRed: 0.666667f
                                    green: 0.666667f
                                     blue: 0.666667f
-                                    alpha: 1.0f];
-    if ([colorName isEqual: @"secondarySelectedControlColor"])
-        return [NSColor colorWithSRGBRed: 0.862745f
-                                   green: 0.862745f
-                                    blue: 0.862745f
                                     alpha: 1.0f];
     if ([colorName isEqual: @"selectedKnobColor"])
         return [NSColor colorWithSRGBRed: 0.40f
