@@ -420,6 +420,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The last size the content asked for, what the window had before, and how often the window system went back to that.
         NSSize _fitSize, _fitFromSize;
         NSUInteger _fitRefusals;
+        // The window is taking the size its constraints ask for; the pass that asked lays the views out.
+        BOOL _inContentSizeFit;
         NSNotificationName _fullScreenNotificationPending; // a constant: not retained
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
