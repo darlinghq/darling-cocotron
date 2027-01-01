@@ -165,6 +165,14 @@ static NSSpellChecker *shared = nil;
     return [[NSLocale currentLocale] localeIdentifier];
 }
 
+// A nil language is the one set on the checker, else the user's locale.
+- (NSString *) _languageOrDefault: (NSString *) language {
+    if (language != nil)
+        return language;
+
+    return _language ? _language : [self currentLanguage];
+}
+
 - (NSArray *) availableLanguages {
     static NSMutableArray *availableLanguages = nil;
     if (availableLanguages == nil) {
@@ -184,7 +192,7 @@ static NSSpellChecker *shared = nil;
 - (NSArray *) userPreferredLanguages {
     static NSMutableArray *userPreferredLanguages = nil;
     if (userPreferredLanguages == nil) {
-        NSMutableArray *userPreferredLanguages = [[NSMutableArray alloc] init];
+        userPreferredLanguages = [[NSMutableArray alloc] init];
         NSArray *availableLanguages = [self availableLanguages];
         NSArray *allPreferredLanguages = [NSLocale preferredLanguages];
 
@@ -329,7 +337,7 @@ static NSSpellChecker *shared = nil;
     return [self
              checkSpellingOfString: string
                         startingAt: offset
-                          language: [[NSLocale currentLocale] localeIdentifier]
+                          language: nil
                               wrap: NO
             inSpellDocumentWithTag: 0
                          wordCount: NULL];
@@ -342,9 +350,7 @@ static NSSpellChecker *shared = nil;
            inSpellDocumentWithTag: (NSInteger) tag
                         wordCount: (NSInteger *) wordCount
 {
-    if (language == nil) {
-        language = [self currentLanguage];
-    }
+    language = [self _languageOrDefault: language];
 
     NSDictionary *options = language ? languageOptions(language)
                                      : [NSDictionary dictionary];
@@ -620,9 +626,7 @@ static NSString *candidateReplacement(NSString *word) {
     // Before the engine sees it.
     checkRange(string, partialWordRange);
 
-    // A nil language is the one selected in the Spelling panel.
-    if (language == nil)
-        language = [self language] ? [self language] : [self currentLanguage];
+    language = [self _languageOrDefault: language];
 
     // The words and their order are the engine's; without one there are none.
     NSArray *completions = [[[self class] _currentSpellEngine]
@@ -731,8 +735,7 @@ static NSString *candidateReplacement(NSString *word) {
         [[self ignoredWordsInSpellDocumentWithTag: tag] containsObject: word])
         return nil;
 
-    if (language == nil)
-        language = [self language] ? [self language] : [self currentLanguage];
+    language = [self _languageOrDefault: language];
 
     // Only what the engine's text checking calls a correction of exactly this
     // word; a misspelling or a guess is not one.
