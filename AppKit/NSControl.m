@@ -157,7 +157,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (NS_EXTRA(NSControl, self)->_ignoresMultiClick)
             [coder encodeBool: YES forKey: @"NSIgnoreMultiClick"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
-        [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
+        [coder encodeConditionalObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
             [coder encodeObject: NSStringFromSelector(_aux.action)
                          forKey: @"NSControlAction"];

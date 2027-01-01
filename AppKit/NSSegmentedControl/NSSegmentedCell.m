@@ -46,6 +46,16 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     self->_trackingMode = NSSegmentSwitchTrackingSelectOne; // default
 }
 
+// Keyed only: NSCell raises for any other coder.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeObject: _segments forKey: @"NSSegmentImages"];
+    if (_selectedSegment != NSNotFound)
+        [coder encodeInt: (int) _selectedSegment forKey: @"NSSelectedSegment"];
+    [coder encodeInt: (int) _trackingMode forKey: @"NSTrackingMode"];
+    [coder encodeInt: (int) _style forKey: @"DarlingSegmentStyle"];
+}
+
 // For manually created segment cells. Like -[NSCell init], this does not go through
 // -initImageCell: or -initTextCell:.
 - (id) init {
@@ -100,6 +110,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         _selectedSegment = NSNotFound;
 
     _trackingMode = [coder decodeIntForKey: @"NSTrackingMode"];
+    _style = [coder decodeIntForKey: @"DarlingSegmentStyle"];
 
     [self _recomputeSegmentWidths];
 

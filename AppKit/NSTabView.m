@@ -174,8 +174,20 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
     return self;
 }
 
+// Keyed only; the keys -initWithCoder: reads, and Darling ones for the rest.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    unsigned flags = (((unsigned) _controlSize << 27) & 0x18000000) | (_type & 0x7);
+    [coder encodeInt: (int) flags forKey: @"NSTvFlags"];
+    [coder encodeObject: _items forKey: @"NSTabViewItems"];
+    [coder encodeObject: _selectedItem forKey: @"NSSelectedTabViewItem"];
+    [coder encodeBool: _allowsTruncatedLabels forKey: @"NSAllowTruncatedLabels"];
+    [coder encodeBool: _drawsBackground forKey: @"NSDrawsBackground"];
+    [coder encodeObject: _font forKey: @"NSFont"];
 }
 
 - initWithFrame: (NSRect) frame {
