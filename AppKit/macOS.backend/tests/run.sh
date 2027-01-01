@@ -11,10 +11,11 @@ SRC=${SRC:-$here/..} # the sources under test
 out=$(mktemp -d) || exit 2
 trap 'rm -rf "$out"' EXIT
 CC=${CC:-cc}
+DH_INCLUDE=${DH_INCLUDE:-$here/../../../../../../src/desktop-integration/darlinghost/include} # darlinghost.h, and the host's own check of a menu
 # SAN=address,undefined builds the tests with a sanitizer. Every report ends the test (UBSan alone would go on and exit with 0).
-flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$cg_tests ${SAN:+-fsanitize=$SAN -fno-sanitize-recover=all}"
+flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$cg_tests -I$DH_INCLUDE ${SAN:+-fsanitize=$SAN -fno-sanitize-recover=all}"
 sources=""
-for f in MacOSGeometry MacOSProps; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
+for f in MacOSGeometry MacOSMenuTable MacOSProps; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
 tests=${*:-$(cd "$here" && ls test_*.c test_*.m | sed 's/\.[cm]$//')}
 status=0
 for t in $tests; do

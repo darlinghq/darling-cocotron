@@ -142,3 +142,24 @@ menu-window-hidden	MacOSProps.c	 && !state->hidden
 menu-window-twice	MacOSProps.c	 && !state->strip_shown	
 menu-window-empty	MacOSProps.c	state->items > 0	state->items >= 0
 menu-window-wide	MacOSProps.c	width > screen ? screen : width	width
+menu-items	MacOSMenuTable.c	table->count == MAB_MENU_ITEMS	table->count == MAB_MENU_ITEMS - 1
+menu-depth	MacOSMenuTable.c	depth > MAB_MENU_DEPTH	depth > MAB_MENU_DEPTH + 1
+menu-bar	MacOSMenuTable.c	table->bar >= MAB_MENU_BAR	table->bar > MAB_MENU_BAR
+menu-bar-count	MacOSMenuTable.c	table->bar += parent == 0;	table->bar++;
+menu-key-kind	MacOSMenuTable.c	kind == DH_MENU_ITEM && key_ok(key)	key_ok(key)
+menu-key-ok	MacOSMenuTable.c	return (key > 0x20 && key <= 0x7F)	return (key > 0x20 && key <= 0xFF)
+menu-key-command	MacOSMenuTable.c	 && (flags & (1u << 20)) != 0	<empty>
+menu-key-shift	MacOSMenuTable.c	(flags & (1u << 17)) != 0 ? DH_MOD_SHIFT : 0	0
+menu-title-limit	MacOSMenuTable.c	item->title_len + size > MAB_MENU_TITLE	item->title_len >= MAB_MENU_TITLE
+menu-text-limit	MacOSMenuTable.c	 || table->text_len + size > MAB_MENU_TEXT	 || table->text_len >= MAB_MENU_TEXT + 64
+menu-control	MacOSMenuTable.c	if (n == 0 || c < 0x20 || c == 0x7F)	if (n == 0 || c < 0x20)
+menu-c1	MacOSMenuTable.c	(n == 2 && c < 0xA0) || 	<empty>
+menu-surrogate	MacOSMenuTable.c	 || (c >= 0xD800 && c < 0xE000)	<empty>
+menu-overlong	MacOSMenuTable.c	c < 0x10000 || 	<empty>
+menu-past-unicode	MacOSMenuTable.c	 || c > 0x10FFFF	<empty>
+menu-continuation	MacOSMenuTable.c	(s[i] & 0xC0) != 0x80	s[i] == 0
+menu-parent	MacOSMenuTable.c	item->parent = parent;	<empty>
+menu-equal-items	MacOSMenuTable.c	memcmp(a->items, b->items, a->count * sizeof a->items[0]) == 0 && 	<empty>
+menu-equal-text	MacOSMenuTable.c	 && memcmp(a->text, b->text, a->text_len) == 0	<empty>
+menu-equal-count	MacOSMenuTable.c	a->count == b->count && 	<empty>
+menu-clear	MacOSMenuTable.c	table->count = table->bar = table->text_len = 0;	table->count = table->text_len = 0;
