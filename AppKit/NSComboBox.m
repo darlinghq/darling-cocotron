@@ -207,6 +207,10 @@ NSString *const NSComboBoxWillPopUpNotification =
 }
 
 - (void) mouseDown: (NSEvent *) event {
+    // A disabled control does not react to the mouse.
+    // https://developer.apple.com/documentation/appkit/nscontrol/isenabled
+    if (![self isEnabled])
+        return;
     if (![[self cell] trackMouse: event
                           inRect: [self bounds]
                           ofView: self

@@ -1,5 +1,6 @@
 #import <Onyx2D/O2ColorSpace+PDF.h>
 #import <Onyx2D/O2DataProvider.h>
+#import <Onyx2D/O2EncoderPixels.h>
 #import <Onyx2D/O2Image+PDF.h>
 #import <Onyx2D/O2PDFArray.h>
 #import <Onyx2D/O2PDFContext.h>
@@ -10,6 +11,9 @@
 #else
 #import <Onyx2D/O2Defines_zlib.h>
 #endif
+
+#include <limits.h>
+#include "O2PixelSamples.h"
 
 #if ZLIB_PRESENT
 #import <zlib.h>
@@ -52,6 +56,27 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
     }
 }
 
+static void appendImageData(O2PDFStream *stream, const uint8_t *bytes, size_t length) {
+#if ZLIB_PRESENT
+    if (length <= ULONG_MAX) {
+        uLongf capacity = compressBound((uLong) length);
+        if (capacity >= length && capacity <= SIZE_MAX) {
+            uint8_t *compressed = malloc(capacity);
+            if (compressed != NULL) {
+                if (compress2(compressed, &capacity, bytes, (uLong) length, Z_DEFAULT_COMPRESSION) == Z_OK) {
+                    [[stream mutableData] appendBytes: compressed length: capacity];
+                    [[stream dictionary] setNameForKey: "Filter" value: "FlateDecode"];
+                    free(compressed);
+                    return;
+                }
+                free(compressed);
+            }
+        }
+    }
+#endif
+    [[stream mutableData] appendBytes: bytes length: length];
+}
+
 - (O2PDFObject *) encodeReferenceWithContext: (O2PDFContext *) context {
     O2PDFStream *result = [O2PDFStream pdfStream];
     O2PDFDictionary *dictionary = [result dictionary];
@@ -69,12 +94,7 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
     [dictionary setNameForKey: "Intent"
                         value: O2ImageNameWithIntent(_renderingIntent)];
     [dictionary setBooleanForKey: "ImageMask" value: _isMask];
-    if (_mask != nil) {
-        O2PDFObject *mask = [_mask encodeReferenceWithContext: context];
-        if (mask == nil)
-            return nil;
-        [dictionary setObjectForKey: "Mask" value: mask];
-    }
+    BOOL hasSoftMask = NO;
     if (_decode != NULL)
         [dictionary
                 setObjectForKey: "Decode"
@@ -97,147 +117,91 @@ const char *O2ImageNameWithIntent(O2ColorRenderingIntent intent) {
         [[result mutableData] appendData: (NSData *) dctData];
         CFRelease(dctData);
     } else {
-        // A row too wide to count its bits, or to allocate, is refused.
-        if (_bitsPerPixel != 0 && _width > (SIZE_MAX - 7) / _bitsPerPixel)
-            return nil;
-        size_t rowBytes = (_width * _bitsPerPixel + 7) / 8;
-        // Each row is read from a copy: one the data does not hold stays zero, and the zeros after it take the reads
-        // of three bytes from pixels that are narrower. calloc: NSMutableData raises for a row of 2 GiB or more.
-        uint8_t *row = calloc(1, rowBytes + 4);
-        if (row == NULL)
-            return nil;
-#define CHUNK 65536
+        O2ColorSpaceModel model = _colorSpace != NULL ? O2ColorSpaceGetModel(_colorSpace) : (O2ColorSpaceModel) -1;
+        BOOL packed = _isMask || (model == kO2ColorSpaceModelIndexed && _bitsPerPixel == _bitsPerComponent) ||
+                      (model == kO2ColorSpaceModelMonochrome && _bitsPerComponent < 8 &&
+                       _bitsPerPixel == _bitsPerComponent) ||
+                      (model == kO2ColorSpaceModelCMYK && _bitsPerComponent == 8 && _bitsPerPixel == 32 &&
+                       O2ImageGetAlphaInfo(self) == kO2ImageAlphaNone);
+        if (packed) {
+            if (_bitsPerPixel == 0 || _width > (SIZE_MAX - 7) / _bitsPerPixel)
+                return nil;
+            size_t rowBytes = (_width * _bitsPerPixel + 7) / 8;
+            if (rowBytes == 0 || _height > SIZE_MAX / rowBytes)
+                return nil;
+            const uint8_t *source = [self directBytes];
+            uint8_t *bytes = calloc(_height, rowBytes);
+            if (bytes == NULL)
+                return nil;
+            for (size_t y = 0; y < _height; y++)
+                if (rowBytes <= _directLength && (y == 0 || _bytesPerRow <= (_directLength - rowBytes) / y))
+                    memcpy(bytes + y * rowBytes, source + y * _bytesPerRow, rowBytes);
+            appendImageData(result, bytes, rowBytes * _height);
+            free(bytes);
+        } else {
+            O2EncoderSamples samples;
+            if (!O2ImageCopyPDFSamples(self, &samples))
+                return nil;
+            [dictionary setIntegerForKey: "BitsPerComponent" value: samples.depth];
+            if (model != kO2ColorSpaceModelMonochrome && model != kO2ColorSpaceModelRGB)
+                [dictionary setNameForKey: "ColorSpace" value: "DeviceRGB"];
 
-        // Input buffer for image data
-        uint8_t in[CHUNK + 3]; // CHUNK size + some additional room for rgb
-        int idx = 0;
-
-#if ZLIB_PRESENT
-        // Put ZLIB compressed data in the PDF, using a DCTDecode filter
-        [dictionary setNameForKey: "Filter" value: "FlateDecode"];
-
-        // allocate deflate state
-        NSUInteger have;
-        z_stream strm;
-        strm.zalloc = Z_NULL;
-        strm.zfree = Z_NULL;
-        strm.opaque = Z_NULL;
-
-        deflateInit(&strm, 9);
-
-        // Compressed output buffer
-        uint8_t out[CHUNK + 3];
-#else
-        // No compression : out buffer = in buffer
-        uint8_t *out = in;
-#endif
-
-        const uint8_t *bytes = [self directBytes];
-
-        /* FIX, generate soft mask for alpha data
-         [dictionary setObjectForKey:"SMask" value:[softMask
-         encodeReferenceWithContext:context]];
-         */
-
-        // It would be nice if jpg data would stay jpg data (instead of an
-        // uncompress stream), as it does with Quartz and CGImage
-
-        // Export RGB bytes, without the alpha data, in the expected order
-        // TODO : support non 32 bits pixels, respect the premultiplied state,
-        // non-RGB pixels...
-        int alphaInfo = _bitmapInfo & kO2BitmapAlphaInfoMask;
-        BOOL hasAlpha = alphaInfo != kO2ImageAlphaNone;
-        BOOL alphaFirst = alphaInfo == kO2ImageAlphaPremultipliedFirst ||
-                          alphaInfo == kO2ImageAlphaFirst ||
-                          alphaInfo == kO2ImageAlphaNoneSkipFirst;
-        BOOL alphaLast = hasAlpha && (alphaFirst == NO);
-        // The default byte order is component order (R before B), like the
-        // 32-bit big-endian one.
-        O2BitmapInfo byteOrder = _bitmapInfo & kO2BitmapByteOrderMask;
-        BOOL littleEndian = byteOrder == kO2BitmapByteOrder16Little ||
-                            byteOrder == kO2BitmapByteOrder32Little;
-        BOOL bigEndian = littleEndian == NO;
-        int bytesPerPixel = _bitsPerPixel / 8;
-        // Pixels of one component alone are written as they are packed in the data, which is what the color space
-        // and bits per component of the image dictionary say; gray with alpha loses the alpha. Others become RGB.
-        BOOL oneComponent = _colorSpace != nil && O2ColorSpaceGetNumberOfComponents(_colorSpace) == 1;
-        BOOL packed = oneComponent && _bitsPerPixel == _bitsPerComponent && _bitsPerComponent <= 16;
-        BOOL grayPixels = oneComponent && _bitsPerComponent == 8 && bytesPerPixel >= 1;
-        // PDF samples are big-endian
-        int swap = packed && _bitsPerComponent == 16 && littleEndian;
-        size_t count = packed ? rowBytes : _width;
-        for (size_t i = 0; i < _height; i++) {
-            // The last row need not be padded to bytesPerRow. Divided, so that the product below cannot wrap.
-            if (rowBytes <= _directLength && (i == 0 || _bytesPerRow <= (_directLength - rowBytes) / i))
-                memcpy(row, bytes + i * _bytesPerRow, rowBytes);
-            else
-                memset(row, 0, rowBytes);
-            const uint8_t *linePtr = row;
-            for (size_t j = 0; j < count; j++, linePtr += bytesPerPixel) {
-                const uint8_t *pixelPtr = linePtr;
-                /*
-                 AlphaFirst => The Alpha channel is next to the Red channel
-                 (ARGB and BGRA are both Alpha First formats)
-                 AlphaLast => The Alpha channel is next to the Blue channel
-                 (RGBA and ABGR are both Alpha Last formats)
-
-                 LittleEndian => Blue comes before Red
-                 (BGRA and ABGR are Little endian formats)
-                 BigEndian => Red comes before Blue
-                 (ARGB and RGBA are Big endian formats).
-                 */
-                uint8_t r = 0, g = 0, b = 0;
-                if ((alphaFirst && bigEndian) || (alphaLast && littleEndian)) {
-                    // Skip the alpha
-                    ++pixelPtr;
+            size_t pixels = _width * _height;
+            unsigned step = samples.depth / 8;
+            size_t colorBytes = samples.colors * step;
+            if (samples.hasAlpha) {
+                uint8_t *alpha = malloc(pixels * step);
+                if (alpha == NULL) {
+                    NSZoneFree(NULL, samples.bytes);
+                    return nil;
                 }
-                if (packed) {
-                    in[idx++] = row[j ^ swap];
-                } else if (grayPixels) {
-                    in[idx++] = *pixelPtr;
-                } else if (bigEndian) {
-                    r = *pixelPtr++;
-                    g = *pixelPtr++;
-                    b = *pixelPtr++;
-                } else {
-                    b = *pixelPtr++;
-                    g = *pixelPtr++;
-                    r = *pixelPtr++;
+                for (size_t i = 0; i < pixels; i++) {
+                    const uint8_t *pixel = samples.bytes + i * (colorBytes + step);
+                    memcpy(alpha + i * step, pixel + colorBytes, step);
+                    memmove(samples.bytes + i * colorBytes, pixel, colorBytes);
                 }
-                if (!packed && !grayPixels) {
-                    in[idx++] = r;
-                    in[idx++] = g;
-                    in[idx++] = b;
+                if (_mask != nil) {
+                    O2AffineTransform scale = O2AffineTransformMakeScale(
+                            (O2Float) O2ImageGetWidth(_mask) / _width, (O2Float) O2ImageGetHeight(_mask) / _height);
+                    O2argb8u coverage[64];
+                    for (size_t y = 0; y < _height; y++)
+                        for (size_t x = 0; x < _width; x += 64) {
+                            int count = MIN(64, _width - x);
+                            if (O2ImageGetShouldInterpolate(_mask))
+                                O2ImageBilinear_largb8u_PRE(_mask, x, y, coverage, count, scale);
+                            else
+                                O2ImagePointSampling_largb8u_PRE(_mask, x, y, coverage, count, scale);
+                            for (int i = 0; i < count; i++) {
+                                uint8_t *sample = alpha + (y * _width + x + i) * step;
+                                if (step == 2)
+                                    O2WriteSample16BE(sample, (O2ReadSample16(sample, 0) * coverage[i].r + 127) / 255);
+                                else
+                                    *sample = O2Image_8u_mul_8u_div_255(*sample, coverage[i].r);
+                            }
+                        }
                 }
-                BOOL flush =
-                        (i == _height - 1 && j == count - 1) || (idx > CHUNK);
-                if (flush) {
-#if ZLIB_PRESENT
-                    strm.avail_in = idx;
-                    // not in flush: Z_FINISH does not fit in a BOOL that is a bool
-                    int mode = (i == _height - 1 && j == count - 1) ? Z_FINISH : Z_NO_FLUSH;
-                    strm.next_in = in;
-
-                    // run deflate() on input until the output buffer is not
-                    // full
-                    do {
-                        strm.avail_out = idx;
-                        strm.next_out = out;
-                        deflate(&strm, mode);
-                        have = idx - strm.avail_out;
-                        [[result mutableData] appendBytes: out length: have];
-                    } while (strm.avail_out == 0);
-#else
-                    [[result mutableData] appendBytes: out length: idx];
-#endif
-                    idx = 0;
-                }
+                O2PDFStream *softMask = [O2PDFStream pdfStream];
+                O2PDFDictionary *maskInfo = [softMask dictionary];
+                [maskInfo setNameForKey: "Type" value: "XObject"];
+                [maskInfo setNameForKey: "Subtype" value: "Image"];
+                [maskInfo setIntegerForKey: "Width" value: _width];
+                [maskInfo setIntegerForKey: "Height" value: _height];
+                [maskInfo setIntegerForKey: "BitsPerComponent" value: samples.depth];
+                [maskInfo setNameForKey: "ColorSpace" value: "DeviceGray"];
+                appendImageData(softMask, alpha, pixels * step);
+                free(alpha);
+                [dictionary setObjectForKey: "SMask" value: [context encodeIndirectPDFObject: softMask]];
+                hasSoftMask = YES;
             }
+            appendImageData(result, samples.bytes, pixels * colorBytes);
+            NSZoneFree(NULL, samples.bytes);
         }
-#if ZLIB_PRESENT
-        deflateEnd(&strm);
-#endif
-        free(row);
+    }
+    if (_mask != nil && !hasSoftMask) {
+        O2PDFObject *mask = [_mask encodeReferenceWithContext: context];
+        if (mask == nil)
+            return nil;
+        [dictionary setObjectForKey: O2ImageIsMask(_mask) ? "Mask" : "SMask" value: mask];
     }
     return [context encodeIndirectPDFObject: result];
 }
@@ -410,10 +374,9 @@ static BOOL hasDCTFilter(O2PDFDictionary *dictionary) {
     O2BitmapInfo bitmapInfo = 0;
     BOOL dct = hasDCTFilter(dictionary);
 
-    // The DCT (JPEG) decoder always returns 8-bit RGBA (4 bytes per pixel), while the
-    // image samples are what /ColorSpace says: 3 bytes for DeviceRGB, 1 for DeviceGray.
-    // Repack them, otherwise every row is read with the wrong pixel stride.
-    if (bitsPerComponent == 8 && (componentsPerPixel == 1 || componentsPerPixel == 3) &&
+    // Color DCT data is returned in RGBX. Repack it for the declared RGB or gray space.
+    // A grayscale JPEG already has one byte per sample.
+    if (dct && bitsPerComponent == 8 && (componentsPerPixel == 1 || componentsPerPixel == 3) &&
         bytesPerRow == (uint64_t) width * 4 && (uint64_t) height <= length / bytesPerRow) {
         size_t packedRow = width * componentsPerPixel;
         NSMutableData *packed = [NSMutableData dataWithLength: height * packedRow];

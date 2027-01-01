@@ -26,12 +26,12 @@ XHANDLER = "CoreGraphics/X11.backend/CGSConnectionX11.m"
 # file, function or method, callbacks that must be stripped, host pointers that must be signed
 SITES = (
     ("Onyx2D/O2Encoder_PNG.m", "O2PNGEncoderWriteImage", "O2PNGEncoderError o2png_write_data longjmp", ""),
-    ("Onyx2D/O2ImageSource_PNG.m", "load_png_image", "png_read_data longjmp", ""),
-    ("Onyx2D/O2TIFFImageDirectory.m", "readImage:directory:",
+    ("Onyx2D/O2PNGDecode.h", "load_png_image", "png_read_data longjmp", ""),
+    ("Onyx2D/O2TIFFImageDirectory.m", "openTIFF",
      "sTIFFReadProc sTIFFWriteProc sTIFFSeekProc sTIFFCloseProc sTIFFSizeProc sTIFFMapFileProc "
      "sTIFFUnmapFileProc", ""),
     ("Onyx2D/O2ImageSource_GIF.m", "initWithDataProvider:options:", "readCallback", ""),
-    ("Onyx2D/O2ImageDecoder_JPEG_libjpeg.m", "O2JPEGGetDimensions", "o2error_exit", ""),
+    ("Onyx2D/O2ImageDecoder_JPEG_libjpeg.m", "O2JPEGGetHeader", "o2error_exit", ""),
     ("Onyx2D/O2ImageDecoder_JPEG_libjpeg.m", "stbi_jpeg_load_from_memory", "o2error_exit", ""),
     ("Onyx2D/O2ImageDecoder_JPEG_libjpeg.m", "o2error_exit", "", "output_message"),
     ("Onyx2D/O2Path.m", "O2PathCreateCopyByStrokingPath",

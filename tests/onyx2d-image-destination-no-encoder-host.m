@@ -76,7 +76,7 @@ __attribute__((objc_root_class))
 @end
 
 __attribute__((objc_root_class))
-@interface Consumer { @public Class isa; NSData *data; int references; BOOL refuses; }
+@interface Consumer { @public Class isa; NSData *data; int references; BOOL refuses, _failed; }
 + (Class) class;
 - (void) release;
 @end
@@ -182,6 +182,7 @@ static void pngEncoderDealloc(void *encoder) {
     encoderDealloc(encoder);
     free(encoder);
 }
+typedef Consumer *O2TIFFEncoderRef;
 #define O2TIFFEncoderCreate encoderCreate
 #define O2BMPEncoderCreate encoderCreate
 #define O2GIFEncoderCreate encoderCreate

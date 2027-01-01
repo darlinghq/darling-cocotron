@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+# Copyright (C) 2026 Lubos Dolezel
+#
+# Build the baseline and current benchmarks at -O2.
+# Usage: coreautolayout-solve-bench baseline-tree output-directory [views mode change samples]
+# Run each binary as: bench-{old,new} views layout|fit change samples
+set -euo pipefail
+tests=$(cd "$(dirname "$0")" && pwd)
+baseline=$1
+out=$2
+mkdir -p "$out"
+shift 2
+if [ "$#" != 0 ] && [ "$#" != 4 ]; then
+    echo "expected views mode change samples" >&2
+    exit 2
+fi
+for version in old new; do
+    source=$baseline
+    if [ "$version" = new ]; then source=$tests/..; fi
+    "$tests/coreautolayout-engine-host/build.sh" "$source" "$tests/coreautolayout-solve-bench.mm" \
+        "$out/bench-$version" -O2 -g -fno-omit-frame-pointer
+done
+if [ "$#" = 4 ]; then
+    for version in old new; do
+        printf '%s ' "$version"
+        "$out/bench-$version" "$@"
+    done
+fi

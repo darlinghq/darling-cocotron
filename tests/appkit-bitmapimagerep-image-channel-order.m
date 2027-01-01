@@ -102,13 +102,20 @@ int main(void) {
         CGColorSpaceRelease(space);
         CHECK(rep != nil && memcmp([rep bitmapData], cmyk, 4) == 0, "CMYK samples moved");
 
+        // 16-bit samples are in the byte order of the host in a rep, and big-endian in an image without byte order
+        // bits (black-box observation, macOS 10.14.4, 26.7.3 and 27.3).
         static const unsigned char gray16[4] = {1, 2, 3, 4};
+#ifdef __BIG_ENDIAN__
+        static const unsigned char host16[4] = {1, 2, 3, 4};
+#else
+        static const unsigned char host16[4] = {2, 1, 4, 3};
+#endif
         space = CGColorSpaceCreateDeviceGray();
         rep = repFromBytes(gray16, 16, space, kCGImageAlphaPremultipliedLast);
-        CHECK(rep != nil && memcmp([rep bitmapData], gray16, 4) == 0, "16-bit gray and alpha bytes moved");
+        CHECK(rep != nil && memcmp([rep bitmapData], host16, 4) == 0, "16-bit gray and alpha not in host order");
         rep = repFromBytes(gray16, 16, space, kCGImageAlphaLast);
         CGColorSpaceRelease(space);
-        CHECK(rep != nil && memcmp([rep bitmapData], gray16, 4) == 0, "16-bit straight gray and alpha bytes moved");
+        CHECK(rep != nil && memcmp([rep bitmapData], host16, 4) == 0, "16-bit straight gray and alpha not in host order");
 #ifdef DARLING
         space = CGColorSpaceCreateDeviceGray();
         rep = repFromBytes(gray16, 16, space, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little);

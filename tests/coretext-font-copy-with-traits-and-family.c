@@ -88,6 +88,28 @@ static void release(CTFontRef f)
 		CFRelease(f);
 }
 
+static CFIndex cascadeCount(CTFontRef f)
+{
+	if (f == NULL)
+		return 0;
+	CTFontDescriptorRef descriptor = CTFontCopyFontDescriptor(f);
+	CFArrayRef cascade = CTFontDescriptorCopyAttribute(descriptor, kCTFontCascadeListAttribute);
+	CFIndex count = cascade != NULL ? CFArrayGetCount(cascade) : 0;
+	if (cascade != NULL)
+		CFRelease(cascade);
+	CFRelease(descriptor);
+	return count;
+}
+
+static CFIndex featureCount(CTFontRef f)
+{
+	CFArrayRef settings = f != NULL ? CTFontCopyAttribute(f, kCTFontFeatureSettingsAttribute) : NULL;
+	CFIndex count = settings != NULL ? CFArrayGetCount(settings) : 0;
+	if (settings != NULL)
+		CFRelease(settings);
+	return count;
+}
+
 static CGFloat weightOf(CTFontRef f)
 {
 	CGFloat weight = 0;
@@ -144,6 +166,30 @@ static void releaseFaces(FaceInfo *infos, CFIndex count)
 static int sameFamilyInfo(const FaceInfo *a, const FaceInfo *b)
 {
 	return a->family != NULL && b->family != NULL && CFEqual(a->family, b->family);
+}
+
+// The faces of the family with the same name as that of `member`. These are not only the faces that report it as their
+// family: a face can have a second family name, for programs that expect at most four styles in a family, and is found by both
+// (observed on macOS 26.7.3 and 10.14.4 with a "Condensed" face of the family "X" that is also in the family "X Condensed").
+static CFSetRef copyNamesInFamily(const FaceInfo *member)
+{
+	CFMutableSetRef names = CFSetCreateMutable(NULL, 0, &kCFTypeSetCallBacks);
+	CFDictionaryRef attributes = CFDictionaryCreate(NULL, (const void **) &kCTFontFamilyNameAttribute,
+			(const void **) &member->family, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+	CTFontDescriptorRef query = CTFontDescriptorCreateWithAttributes(attributes);
+	CFArrayRef found = CTFontDescriptorCreateMatchingFontDescriptors(query, NULL);
+	for (CFIndex i = 0; found != NULL && i < CFArrayGetCount(found); i++) {
+		CFStringRef name = CTFontDescriptorCopyAttribute(CFArrayGetValueAtIndex(found, i), kCTFontNameAttribute);
+		if (name != NULL) {
+			CFSetAddValue(names, name);
+			CFRelease(name);
+		}
+	}
+	if (found != NULL)
+		CFRelease(found);
+	CFRelease(query);
+	CFRelease(attributes);
+	return names;
 }
 
 // Whether some face of the family of `member` has the bit.
@@ -226,7 +272,7 @@ static void checkBoldWeightTarget(const FaceInfo *infos, CFIndex count, int turn
 	int discriminating = 0, wrong = 0;
 	for (CFIndex i = 0; i < count; i++) {
 		const FaceInfo *f = &infos[i];
-		if (f->font == NULL || ((f->traits & kCTFontTraitBold) != 0) != !turnOn)
+		if (f->font == NULL || f->family == NULL || ((f->traits & kCTFontTraitBold) != 0) != !turnOn)
 			continue;
 		CTFontRef copy = CTFontCreateCopyWithSymbolicTraits(f->font, 0, NULL, turnOn ? kCTFontTraitBold : 0,
 				kCTFontTraitBold);
@@ -234,9 +280,11 @@ static void checkBoldWeightTarget(const FaceInfo *infos, CFIndex count, int turn
 			continue;
 		CTFontSymbolicTraits wanted = CTFontGetSymbolicTraits(copy) & comparedBits;
 		CGFloat best = 9, nearOriginal = 9, weightNearOriginal = 0;
+		CFSetRef names = copyNamesInFamily(f);
 		for (CFIndex j = 0; j < count; j++) {
 			const FaceInfo *g = &infos[j];
-			if (g->font == NULL || !sameFamilyInfo(f, g) || (g->traits & comparedBits) != wanted)
+			if (g->font == NULL || g->postScriptName == NULL || !CFSetContainsValue(names, g->postScriptName)
+					|| (g->traits & comparedBits) != wanted)
 				continue;
 			if (fabs(g->weight - target) < best)
 				best = fabs(g->weight - target);
@@ -245,6 +293,7 @@ static void checkBoldWeightTarget(const FaceInfo *infos, CFIndex count, int turn
 				weightNearOriginal = g->weight;
 			}
 		}
+		CFRelease(names);
 		if (fabs(fabs(weightOf(copy) - target) - best) > 1e-6)
 			wrong++;
 		if (fabs(fabs(weightNearOriginal - target) - best) > 1e-6)
@@ -451,7 +500,7 @@ int main(void)
 				"observed: the monospace trait is not compared within a family");
 		release(copy);
 
-		// Observed: the cascade list of the original is carried over to the copy, by both functions.
+		// Observed: the cascade list of the original is carried over to the copy with traits, not to the copy with a family.
 		CFStringRef family = CTFontCopyFamilyName(plain);
 		CTFontDescriptorRef fallback = CTFontDescriptorCreateWithNameAndSize(CFSTR("Courier"), 12);
 		CFArrayRef list = CFArrayCreate(NULL, (const void **) &fallback, 1, &kCFTypeArrayCallBacks);
@@ -462,19 +511,46 @@ int main(void)
 		CTFontRef carrier = CTFontCreateCopyWithAttributes(withCascade, 14, NULL, descriptor);
 		CTFontRef byTraits = CTFontCreateCopyWithSymbolicTraits(carrier, 20, NULL, 0, 0);
 		CTFontRef byFamily = CTFontCreateCopyWithFamily(carrier, 0, NULL, family);
-		CTFontRef fonts[2] = { byTraits, byFamily };
-		for (int i = 0; i < 2; i++) {
-			CTFontDescriptorRef copied = fonts[i] != NULL ? CTFontCopyFontDescriptor(fonts[i]) : NULL;
-			CFArrayRef cascade = copied != NULL
-					? CTFontDescriptorCopyAttribute(copied, kCTFontCascadeListAttribute) : NULL;
-			expect(cascade != NULL && CFArrayGetCount(cascade) == 1,
-					i == 0 ? "observed: the cascade list is carried over by CreateCopyWithSymbolicTraits"
-					       : "observed: the cascade list is carried over by CreateCopyWithFamily");
-			if (cascade != NULL)
-				CFRelease(cascade);
-			if (copied != NULL)
-				CFRelease(copied);
-		}
+		expect(cascadeCount(byTraits) == 1,
+				"observed: the cascade list is carried over by CreateCopyWithSymbolicTraits");
+		expect(byFamily != NULL && cascadeCount(byFamily) == 0,
+				"observed: the cascade list is not carried over by CreateCopyWithFamily");
+
+		// Observed: so it is with the feature settings.
+		int selector = 3, type = 1; // ligatures: common ligatures off
+		CFNumberRef numbers[2] = { CFNumberCreate(NULL, kCFNumberIntType, &type),
+				CFNumberCreate(NULL, kCFNumberIntType, &selector) };
+		const void *settingKeys[2] = { kCTFontFeatureTypeIdentifierKey, kCTFontFeatureSelectorIdentifierKey };
+		CFDictionaryRef setting = CFDictionaryCreate(NULL, settingKeys, (const void **) numbers, 2,
+				&kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		CFArrayRef settings = CFArrayCreate(NULL, (const void **) &setting, 1, &kCFTypeArrayCallBacks);
+		CFDictionaryRef withFeature = CFDictionaryCreate(NULL, (const void **) &kCTFontFeatureSettingsAttribute,
+				(const void **) &settings, 1, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+		CTFontDescriptorRef featureDescriptor = CTFontDescriptorCreateWithAttributes(withFeature);
+		CTFontRef helvetica = CTFontCreateWithName(CFSTR("Helvetica"), 14, NULL);
+		CFStringRef helveticaFamily = CTFontCopyFamilyName(helvetica);
+		CTFontRef featured = CTFontCreateCopyWithAttributes(helvetica, 14, NULL, featureDescriptor);
+		CTFontRef featuredByTraits = CTFontCreateCopyWithSymbolicTraits(featured, 20, NULL, 0, 0);
+		CTFontRef featuredByFamily = CTFontCreateCopyWithFamily(featured, 0, NULL, helveticaFamily);
+		if (featureCount(featured) == 1) {
+			expect(featureCount(featuredByTraits) == 1,
+					"observed: the feature settings are carried over by CreateCopyWithSymbolicTraits");
+			expect(featuredByFamily != NULL && featureCount(featuredByFamily) == 0,
+					"observed: the feature settings are not carried over by CreateCopyWithFamily");
+		} else
+			printf("SKIP the font does not keep the feature setting\n");
+		release(featuredByFamily);
+		release(featuredByTraits);
+		release(featured);
+		CFRelease(helveticaFamily);
+		release(helvetica);
+		CFRelease(featureDescriptor);
+		CFRelease(withFeature);
+		CFRelease(settings);
+		CFRelease(setting);
+		CFRelease(numbers[0]);
+		CFRelease(numbers[1]);
+
 		release(byTraits);
 		release(byFamily);
 		release(carrier);

@@ -623,6 +623,14 @@ static void drawCircleFill(NSRect box, CGFloat line) {
     [[NSBezierPath bezierPathWithOvalInRect: squareOf(box)] fill];
 }
 
+// A ring with a large disc in it.
+static void drawLargeCircleFillCircle(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+
+    strokeOval(sq, line);
+    [[NSBezierPath bezierPathWithOvalInRect: NSInsetRect(sq, NSWidth(sq) * 0.22, NSWidth(sq) * 0.22)] fill];
+}
+
 // A filled clock face: the two hands are cut out of the disc.
 static void drawClockFill(NSRect box, CGFloat line) {
     NSRect sq = squareOf(box);
@@ -652,6 +660,61 @@ static void drawPlusMinusCircleFill(NSRect box, CGFloat line) {
     [disc appendBezierPathWithRect: part(sq, 0.31, 0.26, 0.69, 0.34)];
     [disc setWindingRule: NSEvenOddWindingRule];
     [disc fill];
+}
+
+// An octagon with flat sides at the top, bottom, left and right.
+static const CGFloat kOctagon[8][2] = {{0.29, 1}, {0.71, 1}, {1, 0.71}, {1, 0.29}, {0.71, 0}, {0.29, 0}, {0, 0.29}, {0, 0.71}};
+
+// An octagon with an exclamation mark in it.
+static void drawExclamationOctagon(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    [polyline(sq, line, kOctagon, 8, YES) stroke];
+    strokeLine(sq, line, 0.5, 0.78, 0.5, 0.44);
+    [[NSBezierPath bezierPathWithOvalInRect: part(sq, 0.43, 0.19, 0.57, 0.33)] fill];
+}
+
+// The same, filled: the mark is cut out of the octagon.
+static void drawExclamationOctagonFill(NSRect box, CGFloat line) {
+    NSRect sq = squareOf(box);
+    static const CGFloat mark[4][2] = {{0.42, 0.82}, {0.58, 0.82}, {0.56, 0.42}, {0.44, 0.42}};
+    NSBezierPath *path = polyline(sq, line, kOctagon, 8, YES);
+    [path appendBezierPath: polyline(sq, line, mark, 4, YES)];
+    [path appendBezierPathWithOvalInRect: part(sq, 0.42, 0.17, 0.58, 0.33)];
+    [path setWindingRule: NSEvenOddWindingRule];
+    [path fill];
+}
+
+// A star with twelve short points.
+static NSBezierPath *burstPath(NSRect box, CGFloat line) {
+    CGFloat points[24][2];
+    for (int i = 0; i < 24; i++) {
+        CGFloat radius = i % 2 == 0 ? 0.5 : 0.36, angle = M_PI / 2 + i * M_PI / 12;
+        points[i][0] = 0.5 + radius * cos(angle);
+        points[i][1] = 0.5 + radius * sin(angle);
+    }
+    return polyline(squareOf(box), line, points, 24, YES);
+}
+
+static void drawBurst(NSRect box, CGFloat line) { [burstPath(box, line) stroke]; }
+static void drawBurstFill(NSRect box, CGFloat line) { [burstPath(box, line) fill]; }
+
+// A picture with a hill in it, in front of a second one that is tilted.
+static void drawPhotoAngled(NSRect box, CGFloat line) {
+    static const CGFloat back[4][2] = {{0.12, 0.5}, {0.2, 0.92}, {0.86, 0.8}, {0.83, 0.68}};
+    static const CGFloat hill[4][2] = {{0.2, 0.16}, {0.48, 0.42}, {0.64, 0.28}, {0.94, 0.52}};
+    [polyline(box, line, back, 4, NO) stroke];
+    strokeBox(part(box, 0.2, 0.1, 1, 0.66), line);
+    [polyline(box, line, hill, 4, NO) stroke];
+}
+
+// A filled tile seen from above at an angle, with the edges of two more below it.
+static void drawTileStackFill(NSRect box, CGFloat line) {
+    static const CGFloat tile[4][2] = {{0.5, 0.98}, {1, 0.72}, {0.5, 0.46}, {0, 0.72}};
+    static const CGFloat middle[3][2] = {{0, 0.5}, {0.5, 0.24}, {1, 0.5}};
+    static const CGFloat bottom[3][2] = {{0, 0.28}, {0.5, 0.02}, {1, 0.28}};
+    [polyline(box, line, tile, 4, YES) fill];
+    [polyline(box, line, middle, 3, NO) stroke];
+    [polyline(box, line, bottom, 3, NO) stroke];
 }
 
 // A circle with its right half filled.
@@ -1249,6 +1312,12 @@ static const struct {
     { "clock.fill", drawClockFill },
     { "plusminus.circle", drawPlusMinusCircle },
     { "plusminus.circle.fill", drawPlusMinusCircleFill },
+    { "burst", drawBurst },
+    { "burst.fill", drawBurstFill },
+    { "exclamationmark.octagon", drawExclamationOctagon },
+    { "exclamationmark.octagon.fill", drawExclamationOctagonFill },
+    { "photo.on.rectangle.angled", drawPhotoAngled },
+    { "square.stack.3d.up.fill", drawTileStackFill },
     { "align.horizontal.left", drawAlignHorizontalLeft },
     { "appearance", drawAppearance },
     { "applewatch", drawWatch },
@@ -1313,6 +1382,7 @@ static const struct {
     { "inset.filled.righthalf.rectangle", drawPanelRight },
     { "ipad.landscape.and.iphone", drawIpadAndIphone },
     { "laptopcomputer", drawLaptop },
+    { "largecircle.fill.circle", drawLargeCircleFillCircle },
     { "list.triangle", drawListTriangle },
     { "location", drawLocation },
     { "lock.fill", drawLockFill },

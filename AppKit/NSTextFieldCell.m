@@ -635,8 +635,13 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
     [[control graphicsStyle] drawTextFieldBorderInRect: frame bezeledNotLine: YES enabled: [self isEnabled]];
 }
 
+// Where the bezel is drawn in the frame
+- (NSRect) _bezelRectForFrame: (NSRect) frame inView: (NSView *) control {
+    return [self bezelStyle] == NSTextFieldRoundedBezel ? [self _aquaRoundedBezelRectForFrame: frame inView: control] : frame;
+}
+
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) control {
-    // What the background fills inside the border.
+    // What the background fills inside a border that is not a bezel.
     NSRect backRect = frame;
 
     _controlView = control;
@@ -646,7 +651,6 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
         default:
         case NSTextFieldSquareBezel:
             [self _drawSquareBezelInRect: frame inView: control];
-            backRect = NSInsetRect(frame, 2, 2);
             break;
 
         case NSTextFieldRoundedBezel:
@@ -671,12 +675,14 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
     }
 
     if ([self drawsBackground]) {
-        if (!([self isBezeled] &&
-              [self bezelStyle] == NSTextFieldRoundedBezel) &&
-            !NSIsEmptyRect(backRect)) {
-            NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor]
-                                                       : _backgroundColor;
+        NSColor *color = (_backgroundColor == nil) ? [NSColor controlColor] : _backgroundColor;
 
+        if ([self isBezeled])
+            [[control graphicsStyle] drawTextFieldBackground: color
+                                                     inFrame: frame
+                                                   bezelRect: [self _bezelRectForFrame: frame inView: control]
+                                                     rounded: [self bezelStyle] == NSTextFieldRoundedBezel];
+        else if (!NSIsEmptyRect(backRect)) {
             [color setFill];
             NSRectFillUsingOperation(backRect, NSCompositeSourceOver);
         }

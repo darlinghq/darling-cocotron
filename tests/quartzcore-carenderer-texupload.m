@@ -161,6 +161,59 @@ static void verifyRejectedAsTransparent(CARenderer *renderer, CGImageRef invalid
     CHECK(approxPixel(got, 20, 40, 220), "%s: expected transparent fallback (20,40,220), got (%u,%u,%u)", label, got[0], got[1], got[2]);
 }
 
+// A 2x2 image of one color in the given layout, over a blue background. The color is compared with a tolerance,
+// as the conversion to the space of the screen depends on the color space.
+static void checkLayout(CARenderer *renderer, CGColorSpaceRef space, size_t bpc, size_t samples, CGBitmapInfo info,
+                        const void *pixel, int r, int g, int b, const char *label) {
+    size_t bpp = bpc * samples, bytes = bpp / 8;
+    uint8_t buffer[4 * 16], got[4] = {0};
+
+    for (size_t i = 0; i < 4; i++)
+        memcpy(buffer + i * bytes, pixel, bytes);
+    CGImageRef image = makeImageWithSpace(2, 2, bpc, bpp, 2 * bytes, space, info, buffer, 4 * bytes);
+    CHECK(image != NULL, "%s: CGImageCreate returned NULL", label);
+    if (image == NULL)
+        return;
+    renderImageLayer(renderer, image, 2, 2, 20.0 / 255.0, 40.0 / 255.0, 220.0 / 255.0, 1.0);
+    readCanvasPixel(1, 1, got);
+    CHECK(abs((int)got[0] - r) <= 6 && abs((int)got[1] - g) <= 6 && abs((int)got[2] - b) <= 6,
+          "%s: got (%u,%u,%u), expected (%d,%d,%d)", label, got[0], got[1], got[2], r, g, b);
+    CGImageRelease(image);
+}
+
+static void checkOtherLayouts(CARenderer *renderer) {
+    CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
+    CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+    CGColorSpaceRef cmyk = CGColorSpaceCreateDeviceCMYK();
+    const uint8_t white8[1] = {255}, black8[1] = {0}, clear8[2] = {255, 0}, half8[2] = {255, 128};
+    const uint8_t premultiplied8[2] = {128, 128}, white32[4] = {0, 0, 0, 0};
+    const uint16_t white16[1] = {0xFFFF}, clear16[2] = {0xFFFF, 0}, red16[4] = {0xFFFF, 0, 0, 0xFFFF};
+    const uint16_t skipped16[4] = {0xFFFF, 0, 0, 0}, half16[4] = {0xFFFF, 0, 0, 0x8000};
+    const float redFloat[4] = {1, 0, 0, 1};
+
+    checkLayout(renderer, gray, 8, 1, kCGImageAlphaNone, white8, 255, 255, 255, "gray 8, white");
+    checkLayout(renderer, gray, 8, 1, kCGImageAlphaNone, black8, 0, 0, 0, "gray 8, black");
+    checkLayout(renderer, gray, 8, 2, kCGImageAlphaLast, clear8, 20, 40, 220, "gray and alpha 8, transparent");
+    checkLayout(renderer, gray, 8, 2, kCGImageAlphaLast, half8, 138, 148, 237, "gray and alpha 8, half");
+    checkLayout(renderer, gray, 8, 2, kCGImageAlphaPremultipliedLast, premultiplied8, 138, 148, 237,
+                "gray and alpha 8, premultiplied");
+    checkLayout(renderer, gray, 16, 1, kCGImageAlphaNone | kCGBitmapByteOrder16Host, white16, 255, 255, 255, "gray 16");
+    checkLayout(renderer, gray, 16, 2, kCGImageAlphaLast | kCGBitmapByteOrder16Host, clear16, 20, 40, 220,
+                "gray and alpha 16, transparent");
+    checkLayout(renderer, rgb, 16, 3, kCGImageAlphaNone | kCGBitmapByteOrder16Host, red16, 255, 0, 0, "RGB 16");
+    checkLayout(renderer, rgb, 16, 4, kCGImageAlphaLast | kCGBitmapByteOrder16Host, red16, 255, 0, 0, "RGBA 16");
+    checkLayout(renderer, rgb, 16, 4, kCGImageAlphaLast | kCGBitmapByteOrder16Host, half16, 138, 20, 110,
+                "RGBA 16, half");
+    checkLayout(renderer, rgb, 16, 4, kCGImageAlphaNoneSkipLast | kCGBitmapByteOrder16Host, skipped16, 255, 0, 0,
+                "RGBX 16");
+    checkLayout(renderer, rgb, 32, 4, kCGImageAlphaPremultipliedLast | kCGBitmapFloatComponents | kCGBitmapByteOrder32Host,
+                redFloat, 255, 0, 0, "RGBA float");
+    checkLayout(renderer, cmyk, 8, 4, kCGImageAlphaNone, white32, 255, 255, 255, "CMYK, no ink");
+    CGColorSpaceRelease(gray);
+    CGColorSpaceRelease(rgb);
+    CGColorSpaceRelease(cmyk);
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -321,33 +374,28 @@ int main(void) {
         CGImageRelease(backdrop);
 
         // 7. Non-vacuous invalid & unsupported input rejections.
-        uint8_t smallBuf[64] = {0}, onePx[4] = {255, 0, 0, 255}, grayPx[4] = {255, 255, 255, 255};
-        uint8_t cmykPx[16] = {255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0};
+        uint8_t smallBuf[64] = {0}, onePx[4] = {255, 0, 0, 255};
         uint8_t badFmtPx[16];
         memset(badFmtPx, 0xFF, sizeof(badFmtPx));
-        uint16_t u16Px[4] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF};
-        float floatPx[16] = {1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1, 1, 0, 0, 1};
-        CGColorSpaceRef gray = CGColorSpaceCreateDeviceGray();
-        CGColorSpaceRef cmyk = CGColorSpaceCreateDeviceCMYK();
         CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
+        // A row too short for its pixels never becomes an image (black-box observation, macOS 26.7.3).
+        CGImageRef shortRows = makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf));
+        CHECK(shortRows == NULL, "an image was made of rows shorter than its pixels");
+        CGImageRelease(shortRows);
         struct { CGImageRef img; CGFloat w, h; const char *name; } rejects[] = {
-            {makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf)), 13, 2, "undersized bpr"},
             {makeImageWithSpace(0, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, sizeof(onePx)), 4, 4, "zero width"},
             {makeImageWithSpace(4, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, 0), 4, 4, "empty CFData"},
-            {makeImageWithSpace(2, 2, 32, 128, 32, rgb, kCGBitmapFloatComponents | kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, floatPx, sizeof(floatPx)), 2, 2, "float components"},
-            {makeImageWithSpace(2, 2, 4, 16, 4, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big, u16Px, sizeof(u16Px)), 2, 2, "4bpc/16bpp RGB4444"},
-            {makeImageWithSpace(2, 2, 8, 8, 2, gray, kCGImageAlphaNone, grayPx, sizeof(grayPx)), 2, 2, "8bpp gray"},
-            {makeImageWithSpace(2, 2, 8, 32, 8, cmyk, kCGBitmapByteOrder32Big | kCGImageAlphaNone, cmykPx, sizeof(cmykPx)), 2, 2, "32bpp CMYK"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGBitmapByteOrder16Little | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "16Little byteOrder on 32bpp"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGImagePixelFormatRGB101010 | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "non-packed pixel format"},
         };
-        CGColorSpaceRelease(gray);
-        CGColorSpaceRelease(cmyk);
         CGColorSpaceRelease(rgb);
         for (size_t i = 0; i < sizeof(rejects) / sizeof(rejects[0]); i++) {
             verifyRejectedAsTransparent(renderer, rejects[i].img, rejects[i].w, rejects[i].h, rejects[i].name);
             CGImageRelease(rejects[i].img);
         }
+
+        // 8. Images that are not RGB with 8 bits a sample are drawn as well.
+        checkOtherLayouts(renderer);
 
         CHECK(glGetError() == GL_NO_ERROR, "unexpected GL error");
         [view unlockFocus];

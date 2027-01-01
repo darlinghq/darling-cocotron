@@ -1,5 +1,6 @@
 #import <Onyx2D/O2Decoder_TIFF.h>
 #import <Onyx2D/O2Encoder_TIFF.h>
+#import <Onyx2D/O2EncoderPixels.h>
 #import <Onyx2D/O2ImageMetadata.h>
 
 O2TIFFEncoderRef O2TIFFEncoderCreate(O2DataConsumerRef consumer) {
@@ -29,8 +30,9 @@ static void beginBuffering(O2TIFFEncoderRef self) {
 }
 
 static void endBuffering(O2TIFFEncoderRef self) {
-    O2DataConsumerPutBytes(self->_consumer, self->_mutableBytes,
-                           self->_bufferCount);
+    if (!self->_failed && O2DataConsumerPutBytes(self->_consumer, self->_mutableBytes,
+                                                 self->_bufferCount) != self->_bufferCount)
+        self->_failed = true;
 
     NSZoneFree(NULL, self->_mutableBytes);
     self->_mutableBytes = NULL;
@@ -41,20 +43,23 @@ static uint32_t currentPosition(O2TIFFEncoderRef self) {
     return self->_consumerPosition;
 }
 
-static void ensureByteCount(O2TIFFEncoderRef self, size_t count) {
-    if (self->_bufferCount + count > self->_bufferCapacity) {
-        while (self->_bufferCount + count > self->_bufferCapacity)
-            self->_bufferCapacity *= 2;
-
-        self->_mutableBytes =
-                NSZoneRealloc(NULL, self->_mutableBytes, self->_bufferCapacity);
-    }
-}
-
 static void putBytes(O2TIFFEncoderRef self, const uint8_t *values, uint32_t count) {
-    ensureByteCount(self, count);
+    if (self->_failed || count > UINT32_MAX - self->_consumerPosition) {
+        self->_failed = true;
+        return;
+    }
+    size_t needed = self->_bufferCount + count;
+    if (self->_mutableBytes == NULL || needed > self->_bufferCapacity) {
+        uint8_t *bytes = NSZoneRealloc(NULL, self->_mutableBytes, needed);
+        if (bytes == NULL) {
+            self->_failed = true;
+            return;
+        }
+        self->_mutableBytes = bytes;
+        self->_bufferCapacity = needed;
+    }
     memcpy(self->_mutableBytes + self->_bufferCount, values, count);
-    self->_bufferCount += count;
+    self->_bufferCount = needed;
     self->_consumerPosition += count;
 }
 
@@ -85,29 +90,6 @@ void O2TIFFEncoderBegin(O2TIFFEncoderRef self) {
     endBuffering(self);
 }
 
-void pack_argb8u_as_rgb8u(O2argb8u *imageRow, size_t width, uint8_t *tiffRow) {
-    int i, byteIndex = 0;
-
-    for (i = 0; i < width; i++) {
-        O2argb8u pixel = imageRow[i];
-        tiffRow[byteIndex++] = pixel.r;
-        tiffRow[byteIndex++] = pixel.g;
-        tiffRow[byteIndex++] = pixel.b;
-    }
-}
-
-void pack_argb8u_as_rgba8u(O2argb8u *imageRow, size_t width, uint8_t *tiffRow) {
-    int i, byteIndex = 0;
-
-    for (i = 0; i < width; i++) {
-        O2argb8u pixel = imageRow[i];
-        tiffRow[byteIndex++] = pixel.r;
-        tiffRow[byteIndex++] = pixel.g;
-        tiffRow[byteIndex++] = pixel.b;
-        tiffRow[byteIndex++] = pixel.a;
-    }
-}
-
 static O2TIFFEntry *dimensionEntry(uint16_t tag, uint32_t value) {
     if (value <= 0xFFFF)
         return [O2TIFFEntry shortEntryWithTag: tag value: value];
@@ -119,38 +101,37 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self, O2ImageRef image,
 {
     size_t imageWidth = O2ImageGetWidth(image);
     size_t imageHeight = O2ImageGetHeight(image);
-    O2ImageAlphaInfo imageAlphaInfo = O2ImageGetAlphaInfo(image);
-    // FIX, needs to premultiply
-    bool imageHasAlpha = (imageAlphaInfo == kO2ImageAlphaPremultipliedLast ||
-                          imageAlphaInfo == kO2ImageAlphaPremultipliedFirst ||
-                          imageAlphaInfo == kO2ImageAlphaLast ||
-                          imageAlphaInfo == kO2ImageAlphaFirst);
-
-    int tiffBitsPerComponent = 8;
-    int tiffSamplesPerPixel = imageHasAlpha ? 4 : 3;
-    int tiffBitsPerPixel = tiffBitsPerComponent * tiffSamplesPerPixel;
-    int tiffBytesPerRow = (tiffBitsPerPixel * imageWidth) / 8;
-
-    size_t tiffPixelByteCount = imageHeight * tiffBytesPerRow;
-
-    uint32_t idealStripSize =
-            MAX(8192, tiffBytesPerRow); // 8k recommended by spec.
-    uint32_t rowsPerStrip = (idealStripSize / tiffBytesPerRow);
-    uint32_t stripSize = rowsPerStrip * tiffBytesPerRow;
-    uint32_t stripCount = (tiffPixelByteCount + (stripSize - 1)) / stripSize;
-    uint32_t stripOffsets[stripCount];
-    uint32_t stripByteCounts[stripCount];
-    O2argb8u imageRowBuffer[imageWidth];
-    O2argb8u *imageRow;
-    uint8_t tiffRowBuffer[tiffBytesPerRow];
-
-    int strip, y = 0;
-
-    for (strip = 0; strip < stripCount; strip++) {
-        stripOffsets[strip] = 0;
-        stripByteCounts[strip] =
-                MIN(rowsPerStrip, imageHeight - (strip * rowsPerStrip)) * tiffBytesPerRow;
+    O2EncoderSamples samples;
+    if (self->_failed)
+        return;
+    if (imageWidth > UINT32_MAX || imageHeight > UINT32_MAX ||
+        !O2ImageCopyEncoderSamples(image, 16, true, &samples)) {
+        self->_failed = true;
+        return;
     }
+
+    size_t tiffBytesPerRow = samples.rowBytes;
+    size_t tiffPixelByteCount = imageHeight * tiffBytesPerRow;
+    if (tiffPixelByteCount > UINT32_MAX - self->_consumerPosition) {
+        NSZoneFree(NULL, samples.bytes);
+        self->_failed = true;
+        return;
+    }
+    uint32_t rowsPerStrip = MAX(8192, tiffBytesPerRow) / tiffBytesPerRow;
+    uint32_t stripSize = rowsPerStrip * tiffBytesPerRow;
+    uint32_t stripCount = (imageHeight - 1) / rowsPerStrip + 1;
+    uint32_t *stripOffsets = NSZoneCalloc(NULL, stripCount, sizeof(uint32_t));
+    uint32_t *stripByteCounts = NSZoneCalloc(NULL, stripCount, sizeof(uint32_t));
+    if (stripOffsets == NULL || stripByteCounts == NULL) {
+        NSZoneFree(NULL, stripOffsets);
+        NSZoneFree(NULL, stripByteCounts);
+        NSZoneFree(NULL, samples.bytes);
+        self->_failed = true;
+        return;
+    }
+    for (uint32_t strip = 0; strip < stripCount; strip++)
+        stripByteCounts[strip] = MIN(rowsPerStrip, imageHeight - (strip * rowsPerStrip)) * tiffBytesPerRow;
+    unsigned tiffSamplesPerPixel = samples.colors + samples.hasAlpha;
 
     beginBuffering(self);
 
@@ -164,26 +145,31 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self, O2ImageRef image,
     NSMutableArray *entries = O2ImageMetadataEntries(dictionary, imageWidth, imageHeight, NO);
     // Without an orientation of its own the image is upright, and the file says so
     BOOL oriented = NO;
-    for (O2TIFFEntry *entry in entries)
+    for (NSUInteger i = 0; i < [entries count]; i++) {
+        O2TIFFEntry *entry = [entries objectAtIndex: i];
         oriented = oriented || entry->_tag == NSTIFFTagOrientation;
+    }
     if (!oriented)
         [entries addObject: [O2TIFFEntry shortEntryWithTag: NSTIFFTagOrientation value: 1]];
     [entries addObject: dimensionEntry(NSTIFFTagImageWidth, imageWidth)];
     [entries addObject: dimensionEntry(NSTIFFTagImageLength, imageHeight)];
 
     NSMutableData *bps = [NSMutableData data];
-    for (int sample = 0; sample < tiffSamplesPerPixel; sample++)
-        [bps appendBytes: "\0\10" length: 2];
+    uint8_t sampleDepth[] = {0, samples.depth};
+    for (unsigned sample = 0; sample < tiffSamplesPerPixel; sample++)
+        [bps appendBytes: sampleDepth length: 2];
     [entries addObject: [O2TIFFEntry entryWithTag: NSTIFFTagBitsPerSample
                                              type: NSTIFFTypeSHORT
                                             count: tiffSamplesPerPixel
                                             value: bps]];
     [entries addObject: [O2TIFFEntry shortEntryWithTag: NSTIFFTagCompression value: NSTIFFCompression_none]];
-    if (imageHasAlpha)
+    if (samples.hasAlpha)
         [entries addObject: [O2TIFFEntry shortEntryWithTag: NSTIFFTagExtraSamples
-                                                     value: NSTIFFExtraSamples_associatedAlpha]];
+                                                     value: samples.premultiplied ? NSTIFFExtraSamples_associatedAlpha
+                                                                               : NSTIFFExtraSamples_unassociatedAlpha]];
     [entries addObject: [O2TIFFEntry shortEntryWithTag: NSTIFFTagPhotometricInterpretation
-                                                 value: NSTIFFPhotometricInterpretationRGB]];
+                                                 value: samples.colors == 1 ? NSTIFFPhotometricInterpretationBlackIsZero
+                                                                           : NSTIFFPhotometricInterpretationRGB]];
     [entries addObject: [O2TIFFEntry shortEntryWithTag: NSTIFFTagSamplesPerPixel value: tiffSamplesPerPixel]];
     [entries addObject: [O2TIFFEntry longsEntryWithTag: NSTIFFTagRowsPerStrip values: &rowsPerStrip count: 1]];
     [entries addObject: [O2TIFFEntry longsEntryWithTag: NSTIFFTagStripByteCounts
@@ -205,43 +191,40 @@ void O2TIFFEncoderWriteImage(O2TIFFEncoderRef self, O2ImageRef image,
                                                          count: stripCount];
     [entries addObject: offsetsEntry];
     uint32_t directoryOffset = currentPosition(self);
-    uint32_t pixelsOffset = directoryOffset + [O2TIFFDirectoryData(entries, directoryOffset, 0) length];
+    size_t directoryLength = [O2TIFFDirectoryData(entries, directoryOffset, 0) length];
+    size_t pad = tiffPixelByteCount & 1;
+    if (directoryLength > UINT32_MAX - directoryOffset ||
+        tiffPixelByteCount > UINT32_MAX - directoryOffset - directoryLength ||
+        pad > UINT32_MAX - directoryOffset - directoryLength - tiffPixelByteCount) {
+        self->_failed = true;
+        endBuffering(self);
+        goto done;
+    }
+    uint32_t pixelsOffset = directoryOffset + directoryLength;
 
-    for (strip = 0; strip < stripCount; strip++)
+    for (uint32_t strip = 0; strip < stripCount; strip++)
         stripOffsets[strip] = pixelsOffset + strip * stripSize;
     [entries removeObject: offsetsEntry];
     [entries addObject: [O2TIFFEntry longsEntryWithTag: NSTIFFTagStripOffsets
                                                 values: stripOffsets
                                                  count: stripCount]];
 
-    // A following directory begins on a word boundary
-    size_t pad = tiffPixelByteCount & 1;
+    // A following directory begins on a word boundary.
     NSData *directory = O2TIFFDirectoryData(entries, directoryOffset,
                                             lastImage ? 0 : pixelsOffset + tiffPixelByteCount + pad);
     putBytes(self, [directory bytes], [directory length]);
-
-    for (strip = 0; strip < stripCount; strip++) {
-        int row, rowCount = stripByteCounts[strip] / tiffBytesPerRow;
-
-        for (row = 0; row < rowCount; row++, y++) {
-
-            imageRow = image->_read_argb8u(image, 0, y, imageRowBuffer,
-                                           imageWidth);
-            if (imageRow == NULL)
-                imageRow = imageRowBuffer;
-
-            if (imageHasAlpha)
-                pack_argb8u_as_rgba8u(imageRow, imageWidth, tiffRowBuffer);
-            else
-                pack_argb8u_as_rgb8u(imageRow, imageWidth, tiffRowBuffer);
-
-            putBytes(self, tiffRowBuffer, tiffBytesPerRow);
-        };
-    }
-    if (pad)
-        putUnsigned8(self, 0);
-
     endBuffering(self);
+    if (!self->_failed && O2DataConsumerPutBytes(self->_consumer, samples.bytes, tiffPixelByteCount) != tiffPixelByteCount)
+        self->_failed = true;
+    if (!self->_failed && pad && O2DataConsumerPutBytes(self->_consumer, "\0", 1) != 1)
+        self->_failed = true;
+    self->_consumerPosition += tiffPixelByteCount + pad;
+    self->_consumerOffset += tiffPixelByteCount + pad;
+
+done:
+    NSZoneFree(NULL, stripOffsets);
+    NSZoneFree(NULL, stripByteCounts);
+    NSZoneFree(NULL, samples.bytes);
 }
 
 void O2TIFFEncoderEnd(O2TIFFEncoderRef self) {

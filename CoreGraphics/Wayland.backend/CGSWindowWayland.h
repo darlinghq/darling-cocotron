@@ -120,6 +120,8 @@ typedef enum {
     NSString *_titleDrawn;
     CGSToplevelConfigure _lastConfigure; // the last configure the compositor sent a toplevel, for reporting it again
     CGSWaylandRole _role;
+    // While a thread that is not the main one makes the role: the queue the events of the role's objects come on.
+    struct wl_event_queue *_roleQueue;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
     CGSWindowWayland *_popupParent;
     // A menu that is tracked (-setToplevelHoldsInputForMenu:): its pop-up takes a grab, with the serial it was taken with.
@@ -189,6 +191,10 @@ typedef enum {
     // org_kde_kwin_appmenu object that tells the compositor, while the window is a toplevel and there is a manager.
     NSString *_uiMenuService, *_uiMenuPath;
     struct wl_proxy *_uiAppMenu;
+    // Whether the compositor is asked for a dark frame (see -setToplevelDarkFrame:), and the
+    // org_kde_kwin_server_decoration_palette object that asks, while the window is a toplevel and there is a manager.
+    BOOL _uiDarkFrame;
+    struct wl_proxy *_uiPalette;
     // What the window shows of a title bar and who draws the frame (see -setToplevelTitlebarKind:), and the frame the
     // UI layer draws inside the surface (see -setToplevelClientDecorationLayout:).
     CGSToplevelTitlebarKind _uiTitlebarKind;
@@ -397,6 +403,8 @@ typedef enum {
 - (void) setToplevelContentOffset: (CGPoint) offset;
 // Tells the compositor where the window's application menu is, or that there is none (the appmenu manager came or went).
 - (void) applyApplicationMenu;
+// Asks the compositor for a dark frame, or takes the request back (also when the palette manager came or went).
+- (void) applyDarkFrame;
 // Replaces CGSWindow's -setToplevelFrame: for a frame the window system itself reported (the UI layer's window
 // follows it): remembers it without asking the window system for it.
 - (void) noteToplevelFrame: (CGRect) frame;

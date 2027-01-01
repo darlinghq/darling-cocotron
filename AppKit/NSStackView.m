@@ -317,9 +317,16 @@ static const CGFloat DefaultSpacing = 8;
     return _orientation;
 }
 
+// The arranged views or how they are to be arranged changed, and with that the size of a stack view that places them by frames.
+- (void) _settingsChanged {
+    [self _arrangeViews];
+    if (![self _constraintArrangementIsActive])
+        [self invalidateIntrinsicContentSize];
+}
+
 - (void) setOrientation: (NSUserInterfaceLayoutOrientation) orientation {
     _orientation = orientation;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 // NotAnAttribute stands for the orientation's documented default.
@@ -332,7 +339,7 @@ static const CGFloat DefaultSpacing = 8;
 
 - (void) setAlignment: (NSLayoutAttribute) alignment {
     _alignment = alignment;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (NSStackViewDistribution) distribution {
@@ -341,7 +348,7 @@ static const CGFloat DefaultSpacing = 8;
 
 - (void) setDistribution: (NSStackViewDistribution) distribution {
     _distribution = distribution;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 static const char huggingKey;
@@ -404,7 +411,7 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
 
 - (void) setSpacing: (CGFloat) spacing {
     _spacing = spacing;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (NSEdgeInsets) edgeInsets {
@@ -413,7 +420,7 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
 
 - (void) setEdgeInsets: (NSEdgeInsets) insets {
     _edgeInsets = insets;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (BOOL) detachesHiddenViews {
@@ -514,7 +521,7 @@ typedef enum {
     else if (entry->detached && [view superview] != nil)
         [view removeFromSuperview];
     _changingViews = NO;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (void) addView: (NSView *) view inGravity: (NSStackViewGravity) gravity {
@@ -553,7 +560,7 @@ typedef enum {
         _changingViews = NO;
     }
     [self _forgetView: view];
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (void) addArrangedSubview: (NSView *) view {
@@ -592,7 +599,7 @@ typedef enum {
     if ([self _entryForView: view] == nil)
         return;
     [self _forgetView: view];
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 // Cocotron's removeFromSuperview reports to the superview here, not through
@@ -606,14 +613,14 @@ typedef enum {
     }
     [super _removeViewWithoutDisplay: view];
     if (managed)
-        [self _arrangeViews];
+        [self _settingsChanged];
 }
 
 #pragma mark - Spacing and visibility
 
 - (void) setCustomSpacing: (CGFloat) spacing afterView: (NSView *) view {
     [self _requiredEntryForView: view]->spacingAfter = spacing;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (CGFloat) customSpacingAfterView: (NSView *) view {

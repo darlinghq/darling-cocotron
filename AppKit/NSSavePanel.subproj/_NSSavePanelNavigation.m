@@ -3,6 +3,7 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSTextFieldCell.h>
@@ -26,6 +27,11 @@ static const CGFloat contentWidth = 660, contentHeight = 460;
 static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
 // Our own choice: the Kind column's starting width, and its widest, beyond which names get the room.
 static const CGFloat kindColumnWidth = 180, kindColumnMaxWidth = 260;
+// The message: measured on macOS 10.14.4, 16 points below the top of the content and 18 from each side, centred,
+// in the small system font.
+static const CGFloat messageTop = 16, messageInset = 18, messageSidebarGap = 8;
+// The file list is never made lower than this for a long message; the message is cut off instead.
+static const CGFloat messageListHeight = 100;
 
 // The sidebar's table: a source list, whose selected row is a soft gray band
 // with the text staying dark, on a light gray background, as in macOS's panels.
@@ -167,6 +173,11 @@ static const CGFloat sidebarTextCellInset = 2;
     _content = nil;
     _listScroll = nil;
     _sidebarScroll = nil;
+    _messageLabel = nil;
+    [_topViews release];
+    [_topInsets release];
+    _topViews = nil;
+    _topInsets = nil;
     [_list setDataSource: nil];
     [_list setDelegate: nil];
     [_list setTarget: nil];
@@ -400,6 +411,15 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
     _sidebarScroll = sidebarScroll;
     _baseSize = NSMakeSize(contentWidth, contentHeight);
     _listTopInset = contentHeight - NSMaxY([listScroll frame]);
+    // The views that keep their distance from the top, and that distance without a message.
+    _topViews = [[NSMutableArray alloc] init];
+    _topInsets = [[NSMutableArray alloc] init];
+    for (NSView *view in [content subviews]) {
+        if (([view autoresizingMask] & NSViewMinYMargin) == 0)
+            continue;
+        [_topViews addObject: view];
+        [_topInsets addObject: [NSNumber numberWithDouble: contentHeight - NSMaxY([view frame])]];
+    }
     // The window system may answer a resize later than the call (Wayland): the layout is applied again
     // whenever the panel's size changes.
     [[NSNotificationCenter defaultCenter] addObserver: self
@@ -407,7 +427,55 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
                                                  name: NSWindowDidResizeNotification
                                                object: _panel];
 
+    [self messageDidChange];
     [self directoryDidChange];
+}
+
+#pragma mark - The message
+
+// NSSavePanel.message: text across the top of the panel, above everything else, wrapped to the panel's width. An
+// empty or nil message takes no room. The panel keeps its size and the file list gives up the height.
+// GUESS: macOS 10.14.4 instead widens the panel until a long message fits on one line, without limit (3361 points
+// for 540 characters on a 1280 point screen); wrapping keeps the panel and its buttons on the screen.
+- (void) messageDidChange {
+    if (_content == nil)
+        return;
+    NSString *message = [_panel message];
+    if ([message length] > 0) {
+        if (_messageLabel == nil) {
+            _messageLabel = [[[NSTextField alloc] initWithFrame: NSZeroRect] autorelease];
+            [_messageLabel setEditable: NO];
+            [_messageLabel setSelectable: NO];
+            [_messageLabel setBezeled: NO];
+            [_messageLabel setDrawsBackground: NO];
+            [_messageLabel setFont: [NSFont systemFontOfSize: [NSFont smallSystemFontSize]]];
+            [_messageLabel setTextColor: [NSColor controlTextColor]];
+            [_messageLabel setAlignment: NSCenterTextAlignment];
+            [[_messageLabel cell] setLineBreakMode: NSLineBreakByWordWrapping];
+            [_content addSubview: _messageLabel];
+        }
+        [_messageLabel setStringValue: message];
+    } else if (_messageLabel != nil) {
+        [_messageLabel removeFromSuperview];
+        _messageLabel = nil;
+    }
+    [self _placeViews];
+}
+
+// Places the message and returns the height it takes from the top of the panel.
+- (CGFloat) _placeMessage: (NSSize) content listBottom: (CGFloat) listBottom {
+    if (_messageLabel == nil)
+        return 0;
+    CGFloat width = MAX(content.width - 2 * messageInset, 1);
+    CGFloat height = ceil([[_messageLabel cell] cellSizeForBounds: NSMakeRect(0, 0, width, 10000)].height);
+    CGFloat room = content.height - listBottom - _listTopInset - messageListHeight - messageTop;
+    height = MAX(MIN(height, room), 0);
+    NSRect frame = NSMakeRect(messageInset, content.height - messageTop - height, width, height);
+    if (!NSEqualRects(frame, [_messageLabel frame])) {
+        [_messageLabel setFrame: frame];
+        [_messageLabel setNeedsDisplay: YES];
+    }
+    return messageTop + height;
 }
 
 #pragma mark - The accessory view
@@ -476,14 +544,24 @@ static CGFloat accessoryAreaBottom(void) {
     BOOL shown = [self _accessoryIsShown];
     NSSize content = [_content frame].size;
     CGFloat listBottom = accessoryAreaBottom() + _reservedSize.height;
+    CGFloat message = [self _placeMessage: content listBottom: listBottom];
+    NSUInteger i, count = [_topViews count];
+    for (i = 0; i < count; i++) {
+        NSView *view = [_topViews objectAtIndex: i];
+        NSRect frame = [view frame];
+        frame.origin.y = content.height - message - [[_topInsets objectAtIndex: i] doubleValue] - NSHeight(frame);
+        if (!NSEqualRects(frame, [view frame]))
+            [view setFrame: frame];
+    }
     NSRect listFrame = [_listScroll frame];
     listFrame.origin.y = listBottom;
-    listFrame.size.height = MAX(content.height - _listTopInset - listBottom, 0);
+    listFrame.size.height = MAX(content.height - message - _listTopInset - listBottom, 0);
     if (!NSEqualRects(listFrame, [_listScroll frame]))
         [_listScroll setFrame: listFrame];
     NSRect sidebarFrame = [_sidebarScroll frame];
     sidebarFrame.origin.y = shown ? listBottom : 0;
-    sidebarFrame.size.height = MAX(content.height - sidebarFrame.origin.y, 0);
+    CGFloat sidebarTop = content.height - (message > 0 ? message + messageSidebarGap : 0);
+    sidebarFrame.size.height = MAX(sidebarTop - sidebarFrame.origin.y, 0);
     if (!NSEqualRects(sidebarFrame, [_sidebarScroll frame]))
         [_sidebarScroll setFrame: sidebarFrame];
     if (_accessoryHost != nil && shown) {

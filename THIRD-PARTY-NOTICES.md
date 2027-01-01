@@ -12,6 +12,17 @@ and the licence.
 - Licence: the permission notice at the top of the file (a permissive notice allowing use, copying,
   modification, distribution and sale without fee, provided the notice is kept).
 
+## kde-output-device-v2.xml and kde-output-management-v2.xml
+
+- Location: `CoreGraphics/WaylandSupport/protocols/kde-output-device-v2.xml`,
+  `CoreGraphics/WaylandSupport/protocols/kde-output-management-v2.xml`
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols (`src/protocols/`)
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2008-2011 Kristian Høgsberg, 2010-2011 Intel Corporation, 2012-2013 Collabora, Ltd., 2015 Sebastian
+  Kügler, 2021 Méven Car, 2023 Xaver Hugl (the second file)
+- Licence: MIT-CMU. The files are kept unmodified; `wayland-scanner` generates the interface tables from them at build
+  time.
+
 ## plasma-shell.xml
 
 - Location: `CoreGraphics/WaylandSupport/protocols/plasma-shell.xml`
@@ -20,6 +31,14 @@ and the licence.
 - Copyright: 2013-2014 Pier Luigi Fiorini
 - Licence: LGPL-2.1-or-later. The file is kept unmodified; `wayland-scanner` generates the interface tables
   from it at build time (as for the other protocol files, the generated code carries the file's notice).
+
+## server-decoration-palette.xml
+
+- Location: `CoreGraphics/WaylandSupport/protocols/server-decoration-palette.xml`
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols (`src/protocols/server-decoration-palette.xml`)
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2017 David Edmundson
+- Licence: LGPL-2.1-or-later. The file is kept unmodified, as the one above.
 
 ## wlr-layer-shell-unstable-v1.xml
 

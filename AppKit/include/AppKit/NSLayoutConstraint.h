@@ -108,6 +108,7 @@ typedef NS_OPTIONS(NSUInteger, NSLayoutFormatOptions) {
     double _tierWeight;
     NSLayoutAnchor *_firstDistance;
     NSLayoutAnchor *_secondDistance;
+    unsigned long long _layoutRevision;
     NS_EXTRA_IVARS_END(NSLayoutConstraint)
 }
 

@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSObject.h>
 
-@class NSImage, NSColor;
+@class NSBezierPath, NSButtonCell, NSColor, NSImage;
 
 typedef struct _Margins {
     CGFloat left;
@@ -34,7 +34,6 @@ typedef struct _Margins {
     NSView *_view;
 }
 
-/* The style of a view; nil for drawing that belongs to no view. */
 - initWithView: (NSView *) view;
 
 @end
@@ -76,6 +75,8 @@ typedef struct _Margins {
                    inRect: (NSRect) rect
                   enabled: (BOOL) enabled
                  selected: (BOOL) selected;
+// A title of the menu bar, in the font of the menu items.
+- (void) drawMenuBarItemText: (NSString *) string inRect: (NSRect) rect color: (NSColor *) color;
 - (void) drawAttributedMenuItemText: (NSAttributedString *) string
                              inRect: (NSRect) rect
                             enabled: (BOOL) enabled
@@ -233,8 +234,9 @@ typedef struct _Margins {
    its top edge. All rectangles are in the coordinates of the current context, whatever its
    orientation. */
 - (void) drawTabViewBoxInRect: (NSRect) rect;
-- (void) drawTabStripInRect: (NSRect) rect;
-- (void) drawSelectedTabInRect: (NSRect) rect stripRect: (NSRect) stripRect active: (BOOL) active;
+- (void) drawTabStripInRect: (NSRect) rect enabled: (BOOL) enabled;
+- (void) drawSelectedTabInRect: (NSRect) rect stripRect: (NSRect) stripRect active: (BOOL) active enabled: (BOOL) enabled;
+/* rect leaves a point of the strip free at both ends */
 - (void) drawTabDividerInRect: (NSRect) rect;
 @end
 
@@ -262,12 +264,16 @@ typedef struct _Margins {
 
 @interface NSGraphicsStyle (NSPushButtonAqua)
 /* The bezel of a rounded push button. rect is in an unflipped coordinate system and includes the one
-   point shadow below the bezel. A default button is blue in an active window; a pressed one is blue too. */
+   point shadow below the bezel. A default button is blue in an active window; a pressed one is blue too. In the
+   Mojave look a button that is on looks like a pressed one, and the bezel colour does not show. */
 - (void) drawPushButtonInRect: (NSRect) rect
                     defaulted: (BOOL) defaulted
                       pressed: (BOOL) pressed
+                           on: (BOOL) on
                       enabled: (BOOL) enabled
-                       active: (BOOL) active;
+                       active: (BOOL) active
+                   bezelColor: (NSColor *) bezelColor
+                  controlSize: (NSControlSize) controlSize;
 @end
 
 @interface NSGraphicsStyle (NSPopUpButtonAqua)
@@ -310,6 +316,7 @@ typedef struct _Margins {
                           square: (BOOL) square
                          pressed: (BOOL) pressed
                               on: (BOOL) on
+                         enabled: (BOOL) enabled
                      controlSize: (NSControlSize) controlSize;
 /* The bezel's area between its top and bottom outline lines, which segment separators span. */
 - (NSRect) texturedBezelInteriorForRect: (NSRect) rect square: (BOOL) square;
@@ -381,3 +388,98 @@ typedef struct _Margins {
 - (void) drawSplitViewPaneSplitterInRect: (NSRect) rect vertical: (BOOL) vertical flipped: (BOOL) flipped;
 @end
 
+@interface NSGraphicsStyle (Look)
+/* The style of a view in the look that the user chose; nil for drawing that belongs to no view. NSGraphicsStyle itself
+   is the default look, that of Mojave; the others are subclasses. This is the only place that chooses. */
++ (NSGraphicsStyle *) styleForView: (NSView *) view;
+@end
+
+/* What the looks decide besides the drawing of a part. A control asks its style for these instead of checking which
+   look it has. */
+
+@interface NSGraphicsStyle (NSButtonLook)
+/* The height of the bezel of a rounded push button. */
+- (CGFloat) roundedPushBezelHeightForControlSize: (NSControlSize) controlSize;
+/* The outline of the bezel that fills rect, for the keyboard focus ring. */
+- (NSBezierPath *) pushButtonFocusRingPathInRect: (NSRect) rect flipped: (BOOL) flipped controlSize: (NSControlSize) controlSize;
+/* The bezel of a square, small square or shadowless square button; NO, and nothing is drawn, when the cell draws it itself. */
+- (BOOL) drawSquareButtonBezelInRect: (NSRect) rect pressed: (BOOL) pressed on: (BOOL) on enabled: (BOOL) enabled;
+/* The arrows of a pop-up button without a rounded or textured bezel, near the right edge of rect in an unflipped
+   coordinate system; NO, and nothing is drawn, when the cell shows its arrow image. */
+- (BOOL) drawPopUpArrowsInRect: (NSRect) rect
+                     pullsDown: (BOOL) pullsDown
+                       enabled: (BOOL) enabled
+                   controlSize: (NSControlSize) controlSize;
+// The arrow image of a pop-up button that draws none of its own, in the color of the appearance.
+- (void) drawPopUpArrowImage: (NSImage *) image inRect: (NSRect) rect enabled: (BOOL) enabled;
+/* The colour of the plain-text title of a button, nil for that of the title's own attributes. */
+- (NSColor *) titleColorForButtonCell: (NSButtonCell *) cell inView: (NSView *) view hasImage: (BOOL) hasImage;
+/* The colour of a template image on a bordered button. */
+- (NSColor *) templateImageColorForButtonCell: (NSButtonCell *) cell inView: (NSView *) view;
+/* A switch with this track. active tells whether its window is the key window. */
+- (void) drawSwitchInRect: (NSRect) track on: (BOOL) on enabled: (BOOL) enabled active: (BOOL) active flipped: (BOOL) flipped;
+@end
+
+@interface NSGraphicsStyle (NSSegmentLook)
+/* The strip of a segmented control with its selected segments and dividers, without labels. */
+- (void) drawSegmentsInRect: (NSRect) rect
+                     widths: (const CGFloat *) widths
+                   selected: (const BOOL *) selected
+                      count: (NSInteger) count
+                     active: (BOOL) active
+                    enabled: (BOOL) enabled;
+/* The colour of the label or the template image of a segment, and of the label of a tab. */
+- (NSColor *) segmentColorWhenSelected: (BOOL) selected active: (BOOL) active enabled: (BOOL) enabled forImage: (BOOL) forImage;
+- (NSColor *) tabLabelColorWhenSelected: (BOOL) selected active: (BOOL) active;
+/* The same for a textured segmented control. selected is about a control that selects one segment. */
+- (void) drawTexturedSegmentsInRect: (NSRect) rect
+                             square: (BOOL) square
+                             widths: (const CGFloat *) widths
+                           selected: (const BOOL *) selected
+                              count: (NSInteger) count
+                            enabled: (BOOL) enabled
+                            flipped: (BOOL) flipped
+                        controlSize: (NSControlSize) controlSize;
+/* The part of the artwork rectangle that the labels are centred in. */
+- (NSRect) texturedSegmentLabelRectForRect: (NSRect) rect flipped: (BOOL) flipped;
+- (NSColor *) texturedSegmentColorWhenSelected: (BOOL) selected enabled: (BOOL) enabled;
+@end
+
+@interface NSGraphicsStyle (NSFieldLook)
+/* The background colour of a text field inside its bezel. bezel is the bezel's own rectangle, which can be lower than the
+   frame. */
+- (void) drawTextFieldBackground: (NSColor *) color inFrame: (NSRect) frame bezelRect: (NSRect) bezel rounded: (BOOL) rounded;
+/* The shape of the focus ring of a field with this bezel, nil for the bounds of the field. */
+- (NSBezierPath *) textFieldFocusRingPathInRect: (NSRect) bezel;
+- (void) drawDatePickerBezelInRect: (NSRect) rect background: (NSColor *) background enabled: (BOOL) enabled;
+/* The colour that a new box gives its title cell, nil for none. */
+- (NSColor *) boxTitleColor;
+/* The shape of the swatch of a color well, nil for the whole rectangle. A well with a shape is not opaque. */
+- (NSBezierPath *) colorWellSwatchPathInRect: (NSRect) rect;
+/* The sort indicator of a table header cell. */
+- (void) drawSortIndicatorImage: (NSImage *) image inRect: (NSRect) rect;
+@end
+
+/* What the looks decide of the geometry of a linear slider; see NSSliderCell.m for the rest. */
+typedef struct {
+    CGFloat knobWidth;      // along the slider
+    CGFloat knobLength;     // across it
+    CGFloat trackThickness;
+    CGFloat knobTop, trackTop, tickTop, tickLength; // offsets across, from the top (left for a vertical slider)
+    CGFloat tickWidth;      // along the slider
+    BOOL fillsWithTickMarks; // whether the track of a slider with tick marks shows the value, too
+} NSAquaSliderGeometry;
+
+@interface NSGraphicsStyle (NSSliderLook)
+/* tickMarks is 0 for none, 1 for below or right, 2 for above or left. */
+- (NSAquaSliderGeometry) sliderGeometryForControlSize: (NSControlSize) controlSize
+                                             vertical: (BOOL) vertical
+                                            tickMarks: (NSInteger) tickMarks;
+@end
+
+@interface NSGraphicsStyle (NSProgressLook)
+/* The phase of -drawSpinningProgressIndicatorInRect:phase: for an animation value from 0 to 1, and the animation value
+   one step later. */
+- (NSInteger) spinningProgressPhaseForAnimation: (double) animation;
+- (double) progressAnimationAfter: (double) animation width: (CGFloat) width spinning: (BOOL) spinning;
+@end
