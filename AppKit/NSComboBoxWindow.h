@@ -30,8 +30,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setObjectArray: (NSArray *) objects;
 - (void) setFont: (NSFont *) font;
-- (void) setSelectedIndex: (int) index;
+- (void) setSelectedIndex: (NSInteger) index;
 
-- (int) runTrackingWithEvent: (NSEvent *) event;
+- (NSInteger) runTrackingWithEvent: (NSEvent *) event;
 
 @end

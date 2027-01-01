@@ -34,6 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _isButtonBordered;
     BOOL _buttonEnabled;
     BOOL _buttonPressed;
+    BOOL _listDeselected; // in the padding before _objectValues
 
     NSMutableArray *_objectValues;
     NS_LEGACY_IVAR_PAD(_NSComboBoxCellReserved, 8)

@@ -358,12 +358,11 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
     [self interpretKeyEvents: [NSArray arrayWithObject: event]];
 }
 
-- (void) moveUp: (id) sender {
+// NSNotFound is no highlighted row (the text is not in the list): the keys start at an end.
+- (void) _highlightItemAtIndex: (NSInteger) index {
     NSInteger previous = _selectedIndex;
 
-    _selectedIndex--;
-    if ((int) _selectedIndex < 0)
-        _selectedIndex = 0;
+    _selectedIndex = index;
 
     if (previous != NSNotFound)
         [self drawItemAtIndex: previous];
@@ -371,17 +370,18 @@ enum { KEYBOARD_INACTIVE, KEYBOARD_ACTIVE, KEYBOARD_OK, KEYBOARD_CANCEL };
     [self drawItemAtIndex: _selectedIndex];
 }
 
+- (void) moveUp: (id) sender {
+    if (_selectedIndex == NSNotFound)
+        [self _highlightItemAtIndex: [_objects count] - 1];
+    else
+        [self _highlightItemAtIndex: MAX(_selectedIndex - 1, 0)];
+}
+
 - (void) moveDown: (id) sender {
-    NSInteger previous = _selectedIndex;
-
-    _selectedIndex++;
-    if (_selectedIndex >= [_objects count])
-        _selectedIndex = [_objects count] - 1;
-
-    if (previous != NSNotFound)
-        [self drawItemAtIndex: previous];
-
-    [self drawItemAtIndex: _selectedIndex];
+    if (_selectedIndex == NSNotFound)
+        [self _highlightItemAtIndex: 0];
+    else
+        [self _highlightItemAtIndex: MIN(_selectedIndex + 1, (NSInteger) [_objects count] - 1)];
 }
 
 - (void) cancel: (id) sender {

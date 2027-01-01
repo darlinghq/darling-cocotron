@@ -62,11 +62,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_view setFont: font];
 }
 
-- (void) setSelectedIndex: (int) index {
+- (void) setSelectedIndex: (NSInteger) index {
     [_view setSelectedIndex: index];
 }
 
-- (int) runTrackingWithEvent: (NSEvent *) event {
+- (NSInteger) runTrackingWithEvent: (NSEvent *) event {
     NSSize size = [_view sizeForContents];
     NSSize scrollViewSize = [NSScrollView
             frameSizeForContentSize: size
