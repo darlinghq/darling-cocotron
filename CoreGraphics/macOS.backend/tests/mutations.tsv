@@ -120,18 +120,17 @@ input-held-set	CGSMacOSEvent.c	win->keys_held[code >> 5] |= 1u << (code & 31);	w
 input-release-clear	CGSMacOSEvent.c	    memset(win->keys_held, 0, sizeof win->keys_held);\n	\n
 input-release-flags	CGSMacOSEvent.c	fill_key(code, 0, 0, 0, 0, &out[n]);	fill_key(code, 0, DH_MOD_SHIFT, 0, 0, &out[n]);
 input-release-order	CGSMacOSEvent.c	for (uint32_t code = 0; code <= CGS_KEY_CODE_MAX && n < max; code++) {	for (uint32_t code = CGS_KEY_CODE_MAX; code > 0 && n < max; code--) {
-input-text-invalid	CGSMacOSEvent.c	        if (out->chars_len == 0)\n            break;\n        fill_key(CGS_KEY_CODE_TEXT	        fill_key(CGS_KEY_CODE_TEXT
-input-text-code	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods,	fill_key(0, 1, ev->mods,
-input-text-mods	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods,	fill_key(CGS_KEY_CODE_TEXT, 1, 0,
+input-text-invalid	CGSMacOSEvent.c	        if (out->chars_len == 0)\n            break;\n        // With Command	        // With Command
+input-text-code	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods &	fill_key(0, 1, ev->mods &
+input-text-mods	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL),	fill_key(CGS_KEY_CODE_TEXT, 1, 0,
 input-text-only	CGSMacOSEvent.c	        out->text_only = 1;\n	\n
-input-text-repeat	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods, 0,	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods, (ev->flags & DH_EVF_REPEAT) != 0,
+input-text-repeat	CGSMacOSEvent.c	ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), (ev->flags & DH_EVF_REPEAT) != 0,	ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), 0,
 input-text-held	CGSMacOSEvent.c	        out->chars_len = fill_chars(ev->code, out->chars);\n        if (out->chars_len == 0)	        key_held(win, CGS_KEY_CODE_TEXT & 127, 1);\n        out->chars_len = fill_chars(ev->code, out->chars);\n        if (out->chars_len == 0)
 input-scroll-sign	CGSMacOSEvent.c	out->scroll_dy = dy;	out->scroll_dy = -dy;
 input-scroll-axes	CGSMacOSEvent.c	out->scroll_dx = dx;	out->scroll_dx = dy;
 input-scroll-zero	CGSMacOSEvent.c	if (dx == 0 && dy == 0)\n            break; // the host never sends it	if (0)\n            break;
 input-scroll-pos	CGSMacOSEvent.c	cgs_host_to_global(ev->x, ev->y, win->scale_pct, win->frame, win->main_max_y, &x, &y);\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;	x = y = 0;\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;
 input-up-recall	CGSMacOSEvent.c	            recall_chars(win, ev->code, out);\n	\n
-input-up-recall-stale	CGSMacOSEvent.c	    a->no_chars = m->no_chars;\n    m->valid = 0;	    a->no_chars = m->no_chars;
 input-up-no-chars	CGSMacOSEvent.c	    a->no_chars = m->no_chars;\n	
 input-up-unmod	CGSMacOSEvent.c	    a->unmod_len = m->unmod_len;\n	
 input-remember-unmod	CGSMacOSEvent.c	    memcpy(m->unmod, a->unmod, sizeof m->unmod);\n	
@@ -140,3 +139,10 @@ input-release-recall	CGSMacOSEvent.c	        recall_chars(win, code, &out[n]);\n
 nochars-getter	CGEvent.m	if (e->_unicodeDerived && e->_unicodeLength == 0)	if (0)
 nochars-flag	CGEvent.m	e->_unicodeDerived = YES;\n}\n\nCGEventRef CGEventCreateMouseEvent	}\n\nCGEventRef CGEventCreateMouseEvent
 nochars-public-zero	CGEventObjC.m	_unicodeDerived = NO;\n}	_unicodeDerived = stringLength == 0;\n}
+input-text-cmdctrl	CGSMacOSEvent.c	ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), (ev->flags	ev->mods, (ev->flags
+input-clear-text	CGSMacOSEvent.c	90, 71, 114,	90, 114,
+input-nul	CGSMacOSEvent.c	(ev->y == ' ' || ev->y == '@')	(ev->y == '@')
+input-nul-ctrl	CGSMacOSEvent.c	out->chars_len == 0 && (ev->mods & DH_MOD_CTRL) &&	out->chars_len == 0 &&
+input-ctrl-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x1F || ev->y == 0x7F)
+input-del-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x20)
+input-up-unheld	CGSMacOSEvent.c	if (!down && !is_held(win, ev->code))	if (0)
