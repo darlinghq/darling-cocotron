@@ -345,13 +345,12 @@ void O2GStateSetPatternPhase(O2GState *self, O2Size value) {
     self->_patternPhase = value;
 }
 
-// The colour that carries a pattern set in the pattern space of another colour. A coloured pattern takes a space
-// without a base and one component, its alpha; an uncoloured one the components of the base space and an alpha.
+// The colour that carries a pattern set in the pattern space of another colour. Its components are those of the
+// space's base, if it has one, and an alpha.
 static O2ColorRef createPatternColor(O2ColorRef current, O2Pattern *pattern, const O2Float *components) {
     O2ColorSpaceRef space = O2ColorGetColorSpace(current);
 
-    if (pattern == nil || components == NULL || [space type] != kO2ColorSpaceModelPattern ||
-        O2PatternIsColored(pattern) != (O2ColorSpaceGetBaseColorSpace(space) == NULL))
+    if (pattern == nil || components == NULL || [space type] != kO2ColorSpaceModelPattern)
         return NULL;
     return O2ColorCreateWithPattern(space, pattern, components);
 }

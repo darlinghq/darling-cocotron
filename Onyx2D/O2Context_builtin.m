@@ -653,43 +653,73 @@ ONYX2D_STATIC void resolveRGBA(O2Context_builtin *self, O2ColorRef color,
     }
 }
 
-/* The paint of a pattern colour: one step of the tiling, drawn at the resolution it has on the device and repeated.
-   Pattern space hangs off the default user space of the context, so the CTM neither moves nor scales it; the phase is
-   an offset in that space. Observed on macOS 26.7.3 with our own patterns in a bitmap context. */
+// Also a colour of a pattern space in which no pattern was set yet
+ONYX2D_STATIC BOOL isPatternColor(O2ColorRef color) {
+    return O2ColorGetPattern(color) != NULL ||
+           O2ColorSpaceGetModel(O2ColorGetColorSpace(color)) == kO2ColorSpaceModelPattern;
+}
+
+ONYX2D_STATIC O2Paint *createEmptyPaint(void) {
+    return [[O2Paint_color alloc] initWithGray: 0 alpha: 0 surfaceToPaintTransform: O2AffineTransformIdentity];
+}
+
+/* The paint of a pattern colour: a tile at the resolution the pattern has on the device, repeated. Along each axis
+   of pattern space the tile is one step of the tiling, or, where a step is wider than what the surface shows of that
+   space, just the shown part, so a large step costs nothing. Pattern space hangs off the default user space of the
+   context, so the CTM neither moves nor scales it; the phase is an offset in that space. Observed on macOS 26.7.3
+   with our own patterns in a bitmap context. */
 ONYX2D_STATIC O2Paint *createPatternPaint(O2Context_builtin *self, O2ColorRef color) {
-    // A tile side in pixels; a larger step is drawn at a lower resolution
-    const double maxSide = 2048;
-    // Cells drawn over one step along an axis, when the step is smaller than the cell
-    const double maxOverlap = 16;
+    // Pixels of a tile, at most; a larger one is drawn at a lower resolution
+    const double maxPixels = 4096.0 * 4096.0;
+    // Cells that reach into a step from the steps before it, at most, counted over both axes together
+    const double maxCells = 1024;
+    // A longer step is taken as this one, which keeps the arithmetic finite
+    const double maxStep = 1e9;
 
     O2GState *gState = O2ContextCurrentGState(self);
     O2PatternRef pattern = O2ColorGetPattern(color);
+    O2ColorSpaceRef baseSpace = O2ColorSpaceGetBaseColorSpace(O2ColorGetColorSpace(color));
+
+    // No pattern, or a coloured one in a pattern space with a base space: macOS 26.7.3 paints nothing
+    if (pattern == nil || (O2PatternIsColored(pattern) && baseSpace != NULL))
+        return createEmptyPaint();
+
     O2Rect bounds = [pattern bounds];
-    O2Float xStep = fabs([pattern xstep]), yStep = fabs([pattern ystep]);
+    double xStep = fmin(fabs([pattern xstep]), maxStep), yStep = fmin(fabs([pattern ystep]), maxStep);
     O2Size phase = O2GStatePatternPhase(gState);
     O2AffineTransform baseToDevice = O2AffineTransformConcat(O2AffineTransformInvert(gState->_userSpaceTransform),
                                                              gState->_deviceSpaceTransform);
     O2AffineTransform patternToBase = O2AffineTransformConcat(
             [pattern matrix], O2AffineTransformMakeTranslation(phase.width, phase.height));
     O2AffineTransform toDevice = O2AffineTransformConcat(patternToBase, baseToDevice);
-    double width = hypot(toDevice.a, toDevice.b) * xStep;
-    double height = hypot(toDevice.c, toDevice.d) * yStep;
+    double xScale = hypot(toDevice.a, toDevice.b), yScale = hypot(toDevice.c, toDevice.d);
     double det = (double) toDevice.a * toDevice.d - (double) toDevice.b * toDevice.c;
+    O2Rect shown = O2RectApplyAffineTransform(
+            O2RectMake(0, 0, O2ImageGetWidth(self->_surface), O2ImageGetHeight(self->_surface)),
+            O2AffineTransformInvert(toDevice));
 
-    // Nothing to tile: paint nothing
-    if (!(width > 0 && height > 0 && isfinite(width) && isfinite(height) && isfinite(det) && det != 0))
-        return [[O2Paint_color alloc] initWithGray: 0 alpha: 0 surfaceToPaintTransform: O2AffineTransformIdentity];
+    // Nothing to tile: paint nothing (a step of NaN passes fmin, so the step itself is asked)
+    if (!(fabs([pattern xstep]) > 0 && fabs([pattern ystep]) > 0 && det != 0 && isfinite(det) &&
+          isfinite(shown.size.width) && isfinite(shown.size.height) && isfinite(bounds.size.width) &&
+          isfinite(bounds.size.height)))
+        return createEmptyPaint();
 
+    BOOL xRepeats = xStep <= shown.size.width, yRepeats = yStep <= shown.size.height;
+    O2Rect tile = O2RectMake(xRepeats ? bounds.origin.x : shown.origin.x, yRepeats ? bounds.origin.y : shown.origin.y,
+                             xRepeats ? xStep : shown.size.width, yRepeats ? yStep : shown.size.height);
+    double width = xScale * tile.size.width, height = yScale * tile.size.height;
+    double shrink = width * height > maxPixels ? sqrt(maxPixels / (width * height)) : 1;
     // (the small number keeps a side that is whole but for rounding from gaining a pixel)
-    O2Size size = O2SizeMake(MAX(1, ceil(MIN(width, maxSide) - 0.001)), MAX(1, ceil(MIN(height, maxSide) - 0.001)));
+    O2Size size = O2SizeMake(MIN(MAX(1, ceil(width * shrink - 0.001)), maxPixels), 1);
+    size.height = MIN(MAX(1, ceil(height * shrink - 0.001)), floor(maxPixels / size.width));
+
     O2ContextRef context = [self createCompatibleContextWithSize: size unused: nil];
     O2Float alpha = O2ColorGetAlpha(color) * gState->_alpha;
 
     O2ContextClearRect(context, O2RectMake(0, 0, size.width, size.height));
-    O2ContextConcatCTM(context, O2AffineTransformMakeScale(size.width / xStep, size.height / yStep));
-    O2ContextConcatCTM(context, O2AffineTransformMakeTranslation(-bounds.origin.x, -bounds.origin.y));
-
-    O2ColorSpaceRef baseSpace = O2ColorSpaceGetBaseColorSpace(O2ColorGetColorSpace(color));
+    O2ContextConcatCTM(context,
+                       O2AffineTransformMakeScale(size.width / tile.size.width, size.height / tile.size.height));
+    O2ContextConcatCTM(context, O2AffineTransformMakeTranslation(-tile.origin.x, -tile.origin.y));
 
     if (!O2PatternIsColored(pattern) && baseSpace != NULL) {
         // The callback starts with the given colour for fills and strokes
@@ -703,30 +733,51 @@ ONYX2D_STATIC O2Paint *createPatternPaint(O2Context_builtin *self, O2ColorRef co
     }
 
     // A step smaller than the cell lets the cells before it reach in; the later ones lie on top. The callback is not
-    // clipped to the bounds: macOS 26.7.3 showed what it drew outside bounds that are smaller than the step.
-    int columns = MAX(1, (int) MIN(ceil(bounds.size.width / xStep), maxOverlap));
-    int rows = MAX(1, (int) MIN(ceil(bounds.size.height / yStep), maxOverlap));
+    // clipped to the bounds: macOS 26.7.3 showed what it drew outside bounds that differ from the step.
+    double columns = MAX(1, ceil(bounds.size.width / xStep)), rows = MAX(1, ceil(bounds.size.height / yStep));
 
-    for (int row = 1 - rows; row <= 0; row++) {
-        for (int column = 1 - columns; column <= 0; column++) {
-            O2ContextSaveGState(context);
-            O2ContextConcatCTM(context, O2AffineTransformMakeTranslation(column * xStep, row * yStep));
-            [pattern drawInContext: context];
-            O2ContextRestoreGState(context);
-        }
+    if (columns * rows > maxCells) {
+        columns = MIN(columns, MAX(32, floor(maxCells / MIN(rows, 32))));
+        rows = MIN(rows, floor(maxCells / columns));
     }
 
-    // Device pixel -> pattern space -> pixel of the tile
-    O2AffineTransform patternToTile = O2AffineTransformConcat(
-            O2AffineTransformConcat(O2AffineTransformMakeTranslation(-bounds.origin.x, -bounds.origin.y),
-                                    O2AffineTransformMakeScale(size.width / xStep, size.height / yStep)),
-            O2AffineTransformMake(1, 0, 0, -1, 0, size.height));
-    O2Paint *result = [[O2Paint_pattern alloc]
-                  initWithImage: [(O2Context_builtin *) context surface]
-        surfaceToPaintTransform: O2AffineTransformConcat(O2AffineTransformInvert(toDevice), patternToTile)
-                          alpha: alpha];
+    // A part of a step can lie across the border of two of them. Both are drawn whole, the later one on top.
+    double firstColumn = xRepeats ? 0 : floor((tile.origin.x - bounds.origin.x) / xStep);
+    double firstRow = yRepeats ? 0 : floor((tile.origin.y - bounds.origin.y) / yStep);
+    double lastColumn = xRepeats ? 0 : ceil((tile.origin.x + tile.size.width - bounds.origin.x) / xStep) - 1;
+    double lastRow = yRepeats ? 0 : ceil((tile.origin.y + tile.size.height - bounds.origin.y) / yStep) - 1;
+    O2Paint *result = nil;
 
-    O2ContextRelease(context);
+    O2PatternRetain(pattern); // a callback may replace the colour that holds it
+    @try {
+        for (double stepRow = firstRow; stepRow <= lastRow; stepRow++) {
+            for (double stepColumn = firstColumn; stepColumn <= lastColumn; stepColumn++) {
+                for (int row = 1 - (int) rows; row <= 0; row++) {
+                    for (int column = 1 - (int) columns; column <= 0; column++) {
+                        O2ContextSaveGState(context);
+                        O2ContextConcatCTM(context, O2AffineTransformMakeTranslation((stepColumn + column) * xStep,
+                                                                                     (stepRow + row) * yStep));
+                        [pattern drawInContext: context];
+                        O2ContextRestoreGState(context);
+                    }
+                }
+            }
+        }
+
+        // Device pixel -> pattern space -> pixel of the tile
+        O2AffineTransform patternToTile = O2AffineTransformConcat(
+                O2AffineTransformConcat(
+                        O2AffineTransformMakeTranslation(-tile.origin.x, -tile.origin.y),
+                        O2AffineTransformMakeScale(size.width / tile.size.width, size.height / tile.size.height)),
+                O2AffineTransformMake(1, 0, 0, -1, 0, size.height));
+        result = [[O2Paint_pattern alloc]
+                      initWithImage: [(O2Context_builtin *) context surface]
+            surfaceToPaintTransform: O2AffineTransformConcat(O2AffineTransformInvert(toDevice), patternToTile)
+                              alpha: alpha];
+    } @finally {
+        O2ContextRelease(context);
+        O2PatternRelease(pattern);
+    }
     return result;
 }
 
@@ -737,12 +788,10 @@ ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
     O2PatternRef pattern = O2ColorGetPattern(color);
     O2ColorRef converted = NULL;
 
-    if (pattern == NULL)
-        color = matchColorToSurface(self, color, &converted);
-
-    if (pattern != NULL) {
+    if (isPatternColor(color))
         result = createPatternPaint(self, color);
-    } else {
+    else {
+        color = matchColorToSurface(self, color, &converted);
         O2Float r, g, b, a;
         resolveRGBA(self, color, &r, &g, &b, &a);
         result = [[O2Paint_color alloc] initWithRed: r
@@ -779,7 +828,7 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
         mode != kO2BlendModeClear)
         return NO;
     if (mode != kO2BlendModeClear &&
-        (gState->_fillColor == NULL || O2ColorGetPattern(gState->_fillColor) != NULL))
+        (gState->_fillColor == NULL || isPatternColor(gState->_fillColor)))
         return NO;
 
     O2Surface *surface = ([self->_layerStack count] > 0)
@@ -1752,8 +1801,8 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
 
     surfaceToPaintMatrix = O2AffineTransformInvert(surfaceToPaintMatrix);
 
-    O2Paint *paint =
-            paintFromColor(self, gState->_fillColor, surfaceToPaintMatrix);
+    // Only a mask is painted with the fill colour; a pattern colour would run its callback for nothing
+    O2Paint *paint = O2ImageIsMask(image) ? paintFromColor(self, gState->_fillColor, surfaceToPaintMatrix) : nil;
     O2InterpolationQuality iq;
     if (gState->_interpolationQuality == kO2InterpolationDefault)
         iq = kO2InterpolationLow;
