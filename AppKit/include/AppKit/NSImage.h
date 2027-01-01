@@ -251,6 +251,10 @@ struct OpaqueIconRef;
 // description.
 + (nullable instancetype) imageWithSymbolName: (NSString *) name
                              variableValue: (double) value;
+// The same for the asset catalog of a given bundle (nil: the main bundle).
++ (nullable instancetype) imageWithSymbolName: (NSString *) name
+                                       bundle: (nullable NSBundle *) bundle
+                                variableValue: (double) value;
 - (nullable NSImage *) imageWithSymbolConfiguration:
         (NSImageSymbolConfiguration *) configuration;
 @property(nonatomic, readonly) NSImageSymbolConfiguration *symbolConfiguration;

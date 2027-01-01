@@ -2772,12 +2772,21 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 + (instancetype) imageWithSymbolName: (NSString *) name
                        variableValue: (double) value
 {
-    NSImage *image = [[NSAssetCatalog catalogForBundle: [NSBundle mainBundle]] imageNamed: name];
-    if (image != nil) {
-        [image setTemplate: YES];
-        return image;
-    }
-    return nil;
+    return [self imageWithSymbolName: name bundle: nil variableValue: value];
+}
+
+// The same lookup in the asset catalog of the given bundle, "The bundle containing the image file or asset
+// catalog" (documentation of init(symbolName:bundle:variableValue:)); nil stands for the main bundle.
+// Test: tests/appkit-nsimage-symbol-name-bundle.m
++ (instancetype) imageWithSymbolName: (NSString *) name
+                              bundle: (NSBundle *) bundle
+                       variableValue: (double) value
+{
+    if (bundle == nil)
+        bundle = [NSBundle mainBundle];
+    NSImage *image = [[NSAssetCatalog catalogForBundle: bundle] imageNamed: name];
+    [image setTemplate: YES];
+    return image;
 }
 
 // Private spelling of imageWithSystemSymbolName:accessibilityDescription: (selector observed in a runtime
