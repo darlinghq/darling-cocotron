@@ -81,7 +81,9 @@ static const char keepsLastDividerKey;
         // The split view a controller makes for itself has vertical dividers (items side by side): observed on
         // Mac OS X 10.14.4 and macOS 26.7.3 (tier 2; probe cr1201c/probe1.m "split"), whether the split view is asked
         // for before or after the view loads. Test: appkit-splitviewcontroller-default-orientation.
+        // Its divider is thin (macOS 26.1, probe P1). Test: appkit-splitviewcontroller-divider-style.
         [_splitView setVertical: YES];
+        [_splitView setDividerStyle: NSSplitViewDividerStyleThin];
         [_splitView setDelegate: self];
     }
     return _splitView;
