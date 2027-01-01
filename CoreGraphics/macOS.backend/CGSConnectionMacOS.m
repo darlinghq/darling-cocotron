@@ -24,6 +24,7 @@
 #import <CoreGraphics/CGEventSource.h>
 #import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSScreen.h>
+#import <IOKit/hidsystem/IOLLEvent.h>
 #include <pthread.h>
 #include <string.h>
 
@@ -47,6 +48,12 @@ _Static_assert(CGS_FLAG_CAPS == kCGEventFlagMaskAlphaShift && CGS_FLAG_SHIFT == 
                        CGS_FLAG_CONTROL == kCGEventFlagMaskControl && CGS_FLAG_ALTERNATE == kCGEventFlagMaskAlternate &&
                        CGS_FLAG_COMMAND == kCGEventFlagMaskCommand,
                "CGEventFlags");
+_Static_assert(CGS_DEVICE_LCTL == NX_DEVICELCTLKEYMASK && CGS_DEVICE_LSHIFT == NX_DEVICELSHIFTKEYMASK &&
+                       CGS_DEVICE_RSHIFT == NX_DEVICERSHIFTKEYMASK && CGS_DEVICE_LCMD == NX_DEVICELCMDKEYMASK &&
+                       CGS_DEVICE_RCMD == NX_DEVICERCMDKEYMASK && CGS_DEVICE_LALT == NX_DEVICELALTKEYMASK &&
+                       CGS_DEVICE_RALT == NX_DEVICERALTKEYMASK && CGS_DEVICE_RCTL == NX_DEVICERCTLKEYMASK &&
+                       CGS_FLAG_SECONDARY_FN == kCGEventFlagMaskSecondaryFn,
+               "NX_DEVICE*KEYMASK");
 _Static_assert((int) CGS_ORDER_BELOW == (int) kCGSOrderBelow && (int) CGS_ORDER_OUT == (int) kCGSOrderOut &&
                        (int) CGS_ORDER_ABOVE == (int) kCGSOrderAbove,
                "CGSWindowOrderingMode");
@@ -442,7 +449,10 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);
     if (action->time_ns != 0)
         CGEventSetTimestamp(event, action->time_ns);
-    // The pointer is where the wheel turned: the next mouse event's delta starts from here.
+    // The pointer is where the wheel turned: the next mouse event's delta starts from here, and a move first seen here
+    // counts in the deltas.
+    if (_hasMouseLocation)
+        [self accumulateMouseDeltaX: global.x - _mouseLocation.x y: global.y - _mouseLocation.y];
     _mouseLocation = global;
     _hasMouseLocation = YES;
     _modifierFlagsValue = action->flags;
@@ -450,9 +460,11 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     CFRelease(event);
 }
 
-// The key code of a modifier key makes CGEventCreateKeyboardEvent return a flags changed event. Without text the
-// event keeps the characters CoreGraphics derives from the key code (right for arrows and function keys). The numeric pad and function flags belong to the
-// key and are kept; the modifiers are the host's. There is no native window: AppKit sends the event to the key window.
+// The key code of a modifier key makes CGEventCreateKeyboardEvent return a flags changed event. Without text the event
+// keeps the characters CoreGraphics derives from the key code (right for arrows and function keys). The numeric pad
+// and function flags belong to the key and are kept; the modifiers are the host's. The event names its window in
+// kCGSTouchWindowNumber, as a scroll does, and has no native window: AppKit sends it to the key window, or to the named
+// window when the host's focus is there (MacOSDisplay -windowNumber:location:forKeyEvent:).
 - (void) postKeyAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window {
     CGEventRef event = CGEventCreateKeyboardEvent(_eventSource, (CGKeyCode) action->key_code, action->down != 0);
     if (event == NULL)
@@ -462,8 +474,8 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
         flags |= CGEventGetFlags(event) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
     CGEventSetFlags(event, (CGEventFlags) flags);
     if (action->cg_type != CGS_CGEVENT_FLAGS_CHANGED) {
-        // A dead key, or a key whose TEXT comes apart, has no characters; CGEventKeyboardSetUnicodeString() with no string would
-        // give back the ones of the key code.
+        // A dead key, or a key whose TEXT comes apart, has no characters; CGEventKeyboardSetUnicodeString() with no string
+        // would give back the ones of the key code.
         if (action->chars_len > 0)
             CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);
         else if (action->no_chars)
@@ -480,8 +492,20 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     }
     if (action->time_ns != 0)
         CGEventSetTimestamp(event, action->time_ns);
+    // The window the key is for: AppKit sends the event to the key window, which is not that of the host's focus while its
+    // report is still to come (MacOSDisplay -windowNumber:location:forKeyEvent:). The field of the scroll events.
+    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);
     _modifierFlagsValue = action->flags;
     _CGSEventStreamPost(event);
+    if (action->sync_keys) {
+        // A modifier key is down while its flag is set, and the flag of the other side can still be: the keys the host has
+        // down are the truth (a bitmap of key codes, as X11 and Wayland make it).
+        uint8_t bitmap[32] = {0};
+        for (unsigned code = 0; code <= CGS_KEY_CODE_MAX; code++)
+            if ((action->held[code >> 5] >> (code & 31)) & 1)
+                bitmap[code >> 3] |= (uint8_t) (1u << (code & 7));
+        _CGSEventStreamSyncKeys(bitmap);
+    }
     // A text with no key is a key down of a key code that no key has, so that AppKit inserts its characters as typed text,
     // and the key up that ends it.
     if (action->text_only) {

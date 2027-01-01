@@ -152,6 +152,9 @@ static int windowEvent(const dh_event *event, void *context) {
 
 - (void) invalidate {
     if (!_invalidated) {
+        // Closing a window with a key down (Command and W) leaves the key ups in a queue that is gone.
+        [self releaseHeldKeys];
+        [self releaseHeldButtons];
         _invalidated = YES;
         [self invalidateHost];
         [[self macConnection] orderWindowID: _windowId mode: kCGSOrderOut relativeTo: 0];
@@ -195,7 +198,8 @@ static int windowEvent(const dh_event *event, void *context) {
     _ev.max_w = maxW;
     _ev.max_h = maxH;
     [connection handleLoss];
-    // The events of the old queue are gone with it: a button that was down will not come up.
+    // The events of the old queue are gone with it: a key or a button that was down will not come up.
+    [self releaseHeldKeys];
     [self releaseHeldButtons];
     if (_title != nil)
         [self setProperty: kCGSWindowTitle value: [[_title copy] autorelease]];
