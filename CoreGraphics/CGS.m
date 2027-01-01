@@ -90,6 +90,26 @@ CGError CGSSetDebugOptions(uint32_t options)
 	return kCGSErrorSuccess;
 }
 
+// The counterpart of CGSSetDebugOptions() (SPI without a public header): no debugging option is ever set.
+// macOS 26.7.3 answers kCGErrorInvalidConnection to an ordinary application (black-box observation, from an
+// ssh session); Darling answers instead of refusing, as for the setter.
+// Test: tests/coregraphics-cgs-debug-options.c
+CGError CGSGetDebugOptions(uint32_t *options)
+{
+	if (options == NULL)
+		return kCGErrorIllegalArgument;
+	*options = 0;
+	return kCGSErrorSuccess;
+}
+
+// Turns deferred window updates (SPI without a public header) on or off. Darling's window server has no such
+// mode, so there is nothing to change.
+CGError CGSDeferredUpdates(int mode)
+{
+	(void)mode;
+	return kCGSErrorSuccess;
+}
+
 Boolean _CGSWindowServerConnectionsDenied(void)
 {
 	return g_denyConnections;

@@ -14,6 +14,13 @@
 #include <math.h>
 
 NSString *const NSRuleEditorRowsDidChangeNotification = @"NSRuleEditorRowsDidChangeNotification";
+NSRuleEditorPredicatePartKey const NSRuleEditorPredicateLeftExpression = @"NSRuleEditorPredicateLeftExpression";
+NSRuleEditorPredicatePartKey const NSRuleEditorPredicateRightExpression = @"NSRuleEditorPredicateRightExpression";
+NSRuleEditorPredicatePartKey const NSRuleEditorPredicateComparisonModifier = @"NSRuleEditorPredicateComparisonModifier";
+NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOptions = @"NSRuleEditorPredicateOptions";
+NSRuleEditorPredicatePartKey const NSRuleEditorPredicateOperatorType = @"NSRuleEditorPredicateOperatorType";
+NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCustomSelector = @"NSRuleEditorPredicateCustomSelector";
+NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleEditorPredicateCompoundType";
 
 @interface _NSRuleEditorModelRow : NSObject {
   @public
