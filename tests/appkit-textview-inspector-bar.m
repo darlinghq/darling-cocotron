@@ -526,6 +526,12 @@ int main(void) {
     }
     expect(NSMinY([[scrollView contentView] frame]) >= top + NSHeight([bar frame]), "the text starts below the bar");
 
+    NSView *lists = control(bar, @"List");
+    expect(![lists isHidden] && NSMaxX([lists frame]) <= NSWidth([bar bounds]), "all controls fit a 600 point bar");
+    [scrollView setFrameSize: NSMakeSize(300, 300)];
+    expect([lists isHidden] && ![control(bar, @"Bold") isHidden], "a narrow bar drops its last controls");
+    [scrollView setFrameSize: NSMakeSize(600, 300)];
+
     NSButton *bold = control(bar, @"Bold");
     [view setSelectedRange: NSMakeRange(0, 5)];
     expect([bold state] == NSOffState, "Bold is off on plain text");

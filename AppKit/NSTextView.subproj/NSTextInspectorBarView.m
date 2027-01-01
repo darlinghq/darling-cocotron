@@ -179,6 +179,40 @@ static NSImage *_NSBarAlignmentImage(int index) {
     return button;
 }
 
+// The controls from the left, 622 points wide with widths and gaps of Darling's own choice. A narrower bar first takes
+// width from the list, font and typeface menus, then hides the controls that still do not fit, from the right.
+- (void) _layoutControls {
+    NSView *controls[] = {_familyPopUp, _facePopUp, _sizePopUp, _boldButton, _italicButton, _underlineButton,
+                          _textColorWell, _backgroundColorWell, _alignmentControl, _spacingPopUp, _listPopUp};
+    CGFloat widths[] = {104, 80, 48, 22, 22, 22, 22, 22, 112, 52, 82};
+    static const CGFloat gaps[] = {2, 2, 2, 0, 0, 6, 2, 6, 4, 4, 0};
+    static const int narrowed[] = {10, 0, 1};
+    static const CGFloat slacks[] = {26, 24, 20};
+    const int count = sizeof(controls) / sizeof(controls[0]);
+    CGFloat available = NSWidth([self bounds]);
+    CGFloat excess = 6 - available;
+
+    for (int i = 0; i < count; i++)
+        excess += widths[i] + gaps[i];
+    for (int i = 0; i < 3 && excess > 0; i++) {
+        CGFloat taken = MIN(excess, slacks[i]);
+        widths[narrowed[i]] -= taken;
+        excess -= taken;
+    }
+
+    CGFloat x = 6;
+    for (int i = 0; i < count; i++) {
+        [controls[i] setFrame: NSMakeRect(x, 4, widths[i], 22)];
+        [controls[i] setHidden: x + widths[i] > available];
+        x += widths[i] + gaps[i];
+    }
+}
+
+- (void) setFrameSize: (NSSize) size {
+    [super setFrameSize: size];
+    [self _layoutControls];
+}
+
 - (NSColorWell *) _colorWellAt: (CGFloat) x toolTip: (NSString *) toolTip action: (SEL) action {
     NSColorWell *well = [[NSColorWell alloc] initWithFrame: NSMakeRect(x, 4, 22, 22)];
     [well setToolTip: toolTip];
