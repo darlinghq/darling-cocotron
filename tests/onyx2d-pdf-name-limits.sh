@@ -11,6 +11,8 @@ trap 'rm -rf "$out"' EXIT
 sed -n '/^#import <string.h>$/,/^BOOL O2PDFIsEqualCString(/p' "$source" | sed '1d;$d' >"$out/hash.inc"
 sed -n '/^typedef struct {$/,/^@interface O2PDFDictionary (O2PDFSortedEntries)$/p' "$source" | sed '$d' >"$out/sort.inc"
 {
+    sed -n '/^- (void) setParsedObjectForKey: /,/^}$/p' "$source"
+    sed -n '/^- (BOOL) hasDoubledKey: /,/^}$/p' "$source"
     sed -n '/^- (BOOL) hasLeftOutName {$/,/^}$/p' "$source"
     sed -n '/^- (O2PDFDictionaryEntry \*) copySortedEntries: (NSUInteger \*) countp {$/,/^}$/p' "$source"
     sed -n '/^- (void) applyFunction: /,/^}$/p' "$source"

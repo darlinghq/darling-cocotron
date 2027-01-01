@@ -187,6 +187,8 @@ static int O2PDFCompareEntries(const void *first, const void *second) {
 
 - (void) dealloc {
     NSFreeMapTable(_table);
+    if (_doubledKeys != NULL)
+        NSFreeMapTable(_doubledKeys);
     [super dealloc];
 }
 
@@ -213,6 +215,30 @@ static int O2PDFCompareEntries(const void *first, const void *second) {
     strcpy(keyCopy, key);
 
     NSMapInsert(_table, keyCopy, object);
+}
+
+// As setObjectForKey:value:, for the entries a file lists: a key may come twice
+// there, and the later call wins.
+- (void) setParsedObjectForKey: (const char *) key
+                         value: (O2PDFObject *) object
+{
+    if (!O2PDFNameIsTooLong(key) && NSMapGet(_table, key) != NULL) {
+        if (_doubledKeys == NULL)
+            _doubledKeys = NSCreateMapTable(O2PDFOwnedCStringKeyCallBacks,
+                                            NSIntegerMapValueCallBacks, 0);
+        if (NSMapGet(_doubledKeys, key) == NULL) {
+            char *keyCopy = NSZoneMalloc(NULL, strlen(key) + 1);
+
+            strcpy(keyCopy, key);
+            NSMapInsert(_doubledKeys, keyCopy, (void *) 1);
+        }
+    }
+    [self setObjectForKey: key value: object];
+}
+
+- (BOOL) hasDoubledKey: (const char *) key {
+    return _doubledKeys != NULL && !O2PDFNameIsTooLong(key) &&
+           NSMapGet(_doubledKeys, key) != NULL;
 }
 
 - (BOOL) hasLeftOutName {

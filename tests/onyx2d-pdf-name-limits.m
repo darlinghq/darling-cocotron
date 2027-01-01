@@ -33,16 +33,14 @@ typedef struct {
 } NSMapTableKeyCallBacks;
 typedef int NSMapTableValueCallBacks;
 static NSMapTableKeyCallBacks NSIntegerMapKeyCallBacks;
+static NSMapTableValueCallBacks NSIntegerMapValueCallBacks;
+static NSMapTableKeyCallBacks O2PDFOwnedCStringKeyCallBacks;
 // A table of a few names, kept in the order they were added; it counts how often it is read.
 struct NSMapTable {
     int count, reads;
     const char *key[4];
     id value[4];
 };
-
-static NSMapTable *NSCreateMapTable(NSMapTableKeyCallBacks keys, NSMapTableValueCallBacks values, NSUInteger capacity) {
-    return NULL;
-}
 
 static void NSMapInsert(NSMapTable *table, const void *key, const void *value) {
     // The first names stay readable; every one is counted.
@@ -89,6 +87,12 @@ static void NSZoneFree(void *zone, void *data) {
     free(data);
 }
 
+static int tables;
+static NSMapTable *NSCreateMapTable(NSMapTableKeyCallBacks keys, NSMapTableValueCallBacks values, NSUInteger capacity) {
+    tables++;
+    return calloc(1, sizeof(NSMapTable));
+}
+
 static void *NSZoneMalloc(void *zone, size_t size) {
     return malloc(size);
 }
@@ -115,12 +119,14 @@ static void *NSZoneMalloc(void *zone, size_t size) {
 
 @interface O2PDFDictionary : O2PDFObject {
   @public
-    NSMapTable *_table;
+    NSMapTable *_table, *_doubledKeys;
     BOOL _leftOutName;
 }
 - (void) setObjectForKey: (const char *) key value: (O2PDFObject *) object;
 - (O2PDFObject *) objectForCStringKey: (const char *) key;
 - (BOOL) hasLeftOutName;
+- (void) setParsedObjectForKey: (const char *) key value: (O2PDFObject *) object;
+- (BOOL) hasDoubledKey: (const char *) key;
 - (void) applyFunction: (void (*)(const char *key, O2PDFObject *value, void *info)) function info: (void *) info;
 @end
 @implementation O2PDFDictionary
@@ -179,6 +185,18 @@ int main(int argc, char **argv) {
     char order[16] = "";
     [dictionary applyFunction: append info: order];
     check("name order", strcmp(order, "KidsRootSize") == 0, 0, 0);
+
+    NSMapTable parsed = {0};
+    dictionary->_table = &parsed;
+    tables = 0;
+    [dictionary setParsedObjectForKey: "Annots" value: value];
+    [dictionary setParsedObjectForKey: "Type" value: value];
+    check("no second table", tables == 0 && ![dictionary hasDoubledKey: "Annots"], tables, 0);
+    [dictionary setParsedObjectForKey: "Annots" value: value];
+    [dictionary setParsedObjectForKey: "Annots" value: value];
+    check("doubled key", [dictionary hasDoubledKey: "Annots"] && dictionary->_doubledKeys->count == 1,
+          dictionary->_doubledKeys->count, 1);
+    check("single key", ![dictionary hasDoubledKey: "Type"] && ![dictionary hasDoubledKey: "Kids"], 0, 0);
 
     return failures != 0;
 }

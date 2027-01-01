@@ -931,7 +931,7 @@ BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
                             bytes, length, position,
                             @"Expecting name on stack for dictionary");
 
-                [dictionary setObjectForKey: key value: check];
+                [dictionary setParsedObjectForKey: key value: check];
                 [stack removeLastObject];
             }
             if ([stack count] == 0)
