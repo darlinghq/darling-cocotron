@@ -97,6 +97,10 @@ namespace IndiumKit {
 	CGLContextObj _semaphoreProbeContext;
 	BOOL _glImportsSemaphores;
 
+	// For a subclass of CAMetalLayer, which is the layer in the tree while this one does its Metal work: that
+	// layer (weak). nil where this layer is in the tree itself.
+	CAMetalLayer* _owner;
+
 	// Presenting through a Vulkan swapchain on a native window instead of through the layer context's
 	// OpenGL rendering: the swapchain's layer (null in the OpenGL mode), the provider of the native
 	// surface it presents to, that surface, and where it was last placed. Guarded by @synchronized(self).
@@ -137,6 +141,7 @@ namespace IndiumKit {
 }
 
 - (id<CAMetalDrawable>)nextDrawableForLayer: (CAMetalLayer*)layer;
+- (void)setOwner: (CAMetalLayer*)owner;
 - (void)setHiddenDrawableRefreshRate: (uint32_t)millihertz;
 - (void)queuePresent: (CAMetalDrawableActual*)drawable;
 - (void)releaseDrawable: (CAMetalDrawableActual*)drawable;
@@ -144,6 +149,7 @@ namespace IndiumKit {
 - (void)releaseSwapchainDrawable;
 // Whether the layer presents through a swapchain on a native window.
 - (BOOL)presentsThroughSwapchain;
+- (CALayer*)layerInTree;
 
 - (uint64_t)presentationEpoch;
 - (uint64_t)scheduleDrawable: (std::shared_ptr<CAMetalDrawableBase>)drawable
