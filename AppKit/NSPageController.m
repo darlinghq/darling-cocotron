@@ -1,6 +1,7 @@
 #import <AppKit/NSControl.h>
 #import <AppKit/NSPageController.h>
 #import <AppKit/NSSegmentedControl.h>
+#import <AppKit/NSView.h>
 #import "NSAnimatorProxy.h"
 #import <objc/runtime.h>
 
@@ -13,10 +14,13 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
 }
 
 // Transitions are immediate: nothing is animated and there is no swiping.
+// With a delegate that makes view controllers, one is kept per identifier.
 @implementation NSPageController
 
 - (void) dealloc {
     if (NS_EXTRA_ALLOCATED(NSPageController, self)) {
+        [self _removeSelectedViewController];
+        [NS_EXTRA(NSPageController, self)->_viewControllersByIdentifier release];
         objc_storeWeak(&NS_EXTRA(NSPageController, self)->_delegate, nil);
         [NS_EXTRA(NSPageController, self)->_arrangedObjects release];
         [NS_EXTRA(NSPageController, self)->_animations release];
@@ -30,7 +34,140 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
 }
 
 - (void) setDelegate: (id<NSPageControllerDelegate>) delegate {
+    if (delegate == [self delegate])
+        return;
+    [[self retain] autorelease];
+    // The controllers were the old delegate's.
+    [self _removeSelectedViewController];
+    [NS_EXTRA(NSPageController, self)->_viewControllersByIdentifier removeAllObjects];
     objc_storeWeak(&NS_EXTRA(NSPageController, self)->_delegate, delegate);
+    [self _showSelection];
+}
+
+- (NSViewController *) selectedViewController {
+    return [[NS_EXTRA(NSPageController, self)->_selectedViewController retain] autorelease];
+}
+
+// Retained: the child hears of it at once and may change the selection.
+- (void) _detachViewOfController: (NSViewController *) controller {
+    [[controller retain] autorelease];
+    if ([self isViewLoaded] && [controller isViewLoaded] && [[controller view] superview] == [self view])
+        [[controller view] removeFromSuperview];
+}
+
+- (void) _removeSelectedViewController {
+    NSViewController *controller = NS_EXTRA(NSPageController, self)->_selectedViewController;
+    if (controller == nil)
+        return;
+    // Out of the ivar first, so that a call made from here does not release it too.
+    NS_EXTRA(NSPageController, self)->_selectedViewController = nil;
+    [self _detachViewOfController: controller];
+    if (controller == NS_EXTRA(NSPageController, self)->_selectedViewController) {
+        // Selected again during the removal, which leaves a superview that does not list the view.
+        [[controller view] removeFromSuperview];
+        [self _placeSelectedViewInFrame: NULL];
+    } else if ([controller parentViewController] == self)
+        [controller removeFromParentViewController];
+    [controller release];
+}
+
+// Without -pageController:frameForObject: all objects share one frame: the one
+// given, that of the view shown before, or else the bounds of the page view.
+- (void) _placeSelectedViewInFrame: (const NSRect *) shared {
+    // Retained: the frame callback may replace the selection.
+    NSViewController *controller =
+            [[NS_EXTRA(NSPageController, self)->_selectedViewController retain] autorelease];
+    if (controller == nil || ![self isViewLoaded])
+        return;
+    NSView *view = [controller view];
+    // Loading it may have replaced the selection.
+    if (controller != NS_EXTRA(NSPageController, self)->_selectedViewController)
+        return;
+    NSUInteger index = [self selectedIndex];
+    NSArray *objects = [self arrangedObjects];
+    id<NSPageControllerDelegate> delegate = [self delegate];
+    if (index < [objects count] && [delegate respondsToSelector: @selector(pageController:frameForObject:)]) {
+        NSRect frame = [delegate pageController: self frameForObject: [objects objectAtIndex: index]];
+        if (controller != NS_EXTRA(NSPageController, self)->_selectedViewController)
+            return;
+        [view setFrame: frame];
+    } else {
+        [view setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+        [view setFrame: shared != NULL ? *shared : [[self view] bounds]];
+    }
+    if ([view superview] != [self view])
+        [[self view] addSubview: view];
+}
+
+- (NSViewController *) _viewControllerForObject: (id) object {
+    id<NSPageControllerDelegate> delegate = [self delegate];
+    if (![delegate respondsToSelector: @selector(pageController:identifierForObject:)] ||
+        ![delegate respondsToSelector: @selector(pageController:viewControllerForIdentifier:)])
+        return nil;
+    NSString *identifier = [delegate pageController: self identifierForObject: object];
+    if (identifier == nil)
+        return nil;
+    NSViewController *controller =
+            [NS_EXTRA(NSPageController, self)->_viewControllersByIdentifier objectForKey: identifier];
+    if (controller == nil) {
+        controller = [delegate pageController: self viewControllerForIdentifier: identifier];
+        // Not to be kept for another delegate.
+        if (controller == nil || delegate != [self delegate])
+            return nil;
+        // The callback may have made one for this identifier by changing the selection.
+        NSViewController *kept =
+                [NS_EXTRA(NSPageController, self)->_viewControllersByIdentifier objectForKey: identifier];
+        if (kept != nil)
+            return [[kept retain] autorelease];
+        if (NS_EXTRA(NSPageController, self)->_viewControllersByIdentifier == nil)
+            NS_EXTRA(NSPageController, self)->_viewControllersByIdentifier = [[NSMutableDictionary alloc] init];
+        [NS_EXTRA(NSPageController, self)->_viewControllersByIdentifier setObject: controller forKey: identifier];
+    }
+    return [[controller retain] autorelease];
+}
+
+// Makes the controller of the selected object the only child and shows its view.
+- (void) _showSelection {
+    id<NSPageControllerDelegate> delegate = [self delegate];
+    NSInteger index = [self selectedIndex];
+    id object = [self _selectedObject];
+    NSViewController *next = object != nil ? [self _viewControllerForObject: object] : nil;
+    // A callback may have changed the selection, and the call it made has shown it.
+    if (delegate != [self delegate] || index != [self selectedIndex] || object != [self _selectedObject])
+        return;
+
+    NSViewController *previous = NS_EXTRA(NSPageController, self)->_selectedViewController;
+    NSRect frame = NSZeroRect;
+    BOOL shown = [self isViewLoaded] && [previous isViewLoaded] && [[previous view] superview] == [self view];
+    if (shown)
+        frame = [[previous view] frame];
+    if (next != previous) {
+        [self _removeSelectedViewController];
+        // The old controller may have changed the selection as it disappeared.
+        if (NS_EXTRA(NSPageController, self)->_selectedViewController != nil || delegate != [self delegate] ||
+            index != [self selectedIndex] || object != [self _selectedObject])
+            return;
+        NS_EXTRA(NSPageController, self)->_selectedViewController = [next retain];
+        if (next != nil && [next parentViewController] != self)
+            [self addChildViewController: next];
+    }
+    if (next == nil)
+        return;
+    if ([delegate respondsToSelector: @selector(pageController:prepareViewController:withObject:)])
+        [delegate pageController: self prepareViewController: next withObject: object];
+    else
+        [next setRepresentedObject: object];
+    [self _placeSelectedViewInFrame: shown ? &frame : NULL];
+}
+
+// Every way the page view is set, loading included, comes through here.
+- (void) setView: (NSView *) view {
+    if ([self isViewLoaded] && view == [self view])
+        return;
+    [[self retain] autorelease];
+    [self _detachViewOfController: NS_EXTRA(NSPageController, self)->_selectedViewController];
+    [super setView: view];
+    [self _placeSelectedViewInFrame: NULL];
 }
 
 - (NSPageControllerTransitionStyle) transitionStyle {
@@ -54,10 +191,12 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
 
 // GUESS (not documented, not measured): the delegate hears of no transition here.
 - (void) setArrangedObjects: (NSArray *) objects {
+    [[self retain] autorelease];
     NSArray *copy = [objects copy];
     [NS_EXTRA(NSPageController, self)->_arrangedObjects release];
     NS_EXTRA(NSPageController, self)->_arrangedObjects = copy;
     [self _changeSelectedIndex: clampedIndex([self selectedIndex], [copy count])];
+    [self _showSelection];
 }
 
 - (NSInteger) selectedIndex {
@@ -76,8 +215,12 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
 // No delegate calls, as documented for the animator, which cannot be told apart.
 // GUESS (not documented, not measured): plain changes are silent too.
 - (void) setSelectedIndex: (NSInteger) index {
-    NS_EXTRA(NSPageController, self)->_selectedIndex =
-            clampedIndex(index, [NS_EXTRA(NSPageController, self)->_arrangedObjects count]);
+    [[self retain] autorelease];
+    index = clampedIndex(index, [NS_EXTRA(NSPageController, self)->_arrangedObjects count]);
+    if (index != NS_EXTRA(NSPageController, self)->_selectedIndex) {
+        NS_EXTRA(NSPageController, self)->_selectedIndex = index;
+        [self _showSelection];
+    }
 }
 
 // GUESS (not documented, not measured): nil is ignored, and this is a plain
@@ -85,6 +228,7 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
 - (void) navigateForwardToObject: (id) object {
     if (object == nil)
         return;
+    [[self retain] autorelease];
     NSArray *objects = [self arrangedObjects];
     if ([objects count] > 0)
         objects = [objects subarrayWithRange: NSMakeRange(0, [self selectedIndex] + 1)];
@@ -94,6 +238,7 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
     NS_EXTRA(NSPageController, self)->_arrangedObjects = [objects copy];
     [self _changeSelectedIndex: [objects count] - 1];
     [self didChangeValueForKey: @"arrangedObjects"];
+    [self _showSelection];
 }
 
 // A change the user asked for, between the live transition calls. The delegate
@@ -112,10 +257,12 @@ static NSInteger clampedIndex(NSInteger index, NSUInteger count) {
     count = [NS_EXTRA(NSPageController, self)->_arrangedObjects count];
     if (count > 0) {
         [self _changeSelectedIndex: clampedIndex(index, count)];
+        // The view controller is still the old one here, as documented.
         delegate = [self delegate];
         id object = [self _selectedObject];
         if (object != nil && [delegate respondsToSelector: @selector(pageController:didTransitionToObject:)])
             [delegate pageController: self didTransitionToObject: object];
+        [self _showSelection];
     }
     delegate = [self delegate];
     if ([delegate respondsToSelector: @selector(pageControllerDidEndLiveTransition:)])

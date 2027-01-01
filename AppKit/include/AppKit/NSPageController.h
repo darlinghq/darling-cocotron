@@ -38,6 +38,8 @@ typedef NS_ENUM(NSInteger, NSPageControllerTransitionStyle) {
         id<NSPageControllerDelegate> _delegate; // weak
         NSArray *_arrangedObjects;
         NSDictionary *_animations;
+        NSViewController *_selectedViewController;
+        NSMutableDictionary *_viewControllersByIdentifier;
         NSInteger _selectedIndex;
         NSPageControllerTransitionStyle _transitionStyle;
     NS_EXTRA_IVARS_END(NSPageController)
@@ -45,6 +47,7 @@ typedef NS_ENUM(NSInteger, NSPageControllerTransitionStyle) {
 
 @property(nullable, weak) id<NSPageControllerDelegate> delegate;
 @property(copy) NSArray *arrangedObjects;
+@property(nullable, readonly, strong) NSViewController *selectedViewController;
 @property NSInteger selectedIndex;
 @property NSPageControllerTransitionStyle transitionStyle;
 
