@@ -63,6 +63,7 @@ NS_ASSUME_NONNULL_BEGIN
         NSImage *_actionImage;
         NSString *_keyEquivalentDisplayOverride;
         NSImage *_highlightedImage;
+        BOOL _highlighted;
     NS_EXTRA_IVARS_END(NSMenuItem)
 }
 
@@ -73,6 +74,7 @@ NS_ASSUME_NONNULL_BEGIN
 @property BOOL allowsAutomaticKeyEquivalentLocalization API_AVAILABLE(macos(12.0));
 @property BOOL allowsAutomaticKeyEquivalentMirroring API_AVAILABLE(macos(12.0));
 @property(nullable, retain) NSView *view;
+@property(readonly, getter=isHighlighted) BOOL highlighted;
 @property(nullable, retain) NSMenuItemBadge *badge;
 
 + (NSMenuItem *) separatorItem;
