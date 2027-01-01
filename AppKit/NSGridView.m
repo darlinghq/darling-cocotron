@@ -173,13 +173,23 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
 }
 
 // A view of this grid view that another cell holds, or one inside that cell's content view, cannot
-// be taken. A view held by a cell of another grid view is taken from it (its cell goes empty).
+// be taken. A view held by a cell of another grid view is taken from it (its cell goes empty). So is one that a
+// cell of this grid view still holds after it was taken out of the grid view: not measured on macOS.
 - (void) _checkNotHeldByAnotherCell: (NSView *) view grid: (NSGridView *) grid {
     NSGridCell *owner = [grid cellForView: view];
 
     if (owner != nil && owner != self)
         [NSException raise: NSInvalidArgumentException
                     format: @"Error: content view %@ is already being managed by GridView cell %p.  This is not supported.", view, owner];
+
+    if (owner == nil)
+        for (NSInteger row = 0; row < [grid numberOfRows]; row++)
+            for (NSInteger column = 0; column < [grid numberOfColumns]; column++) {
+                NSGridCell *holder = [grid _cellAtColumn: column row: row];
+
+                if (holder != self && [holder contentView] == view)
+                    [holder _dropContent];
+            }
 
     NSGridView *source = [[view superview] isKindOfClass: [NSGridView class]] ? (NSGridView *) [view superview] : nil;
     NSGridCell *taken = source != grid ? [source cellForView: view] : nil;
@@ -195,8 +205,11 @@ static void CheckIndex(NSInteger index, NSInteger count, NSString *what) {
     NSGridView *grid = [_row gridView];
     BOOL filling = _contentView == nil, real = view != nil && view != EmptyContentView();
 
-    if (view == _contentView)
+    // Setting the view a cell already holds adds it back if it was taken out of the grid view (not measured on macOS).
+    if (view == _contentView && (!real || [view superview] == grid))
         return;
+    // The cell may hold the only reference to it.
+    [[view retain] autorelease];
     // The cell is already empty when the check raises, as on macOS.
     [self _dropContent];
     @try {
@@ -531,11 +544,14 @@ static const CGFloat DefaultSpacing = 6;
     }
     for (NSGridColumn *column in _gridColumns)
         [column _setGridView: nil];
+    // Removing constraints here, as NSView's -dealloc would, flags updates that settle nothing.
+    _flagDepth++;
+    // Before the cells release their views: no constraint may name a freed one.
+    [NSLayoutConstraint deactivateConstraints: [self constraints]];
     for (NSLayoutConstraint *constraint in _engineConstraints)
         [constraint _detachFromOwner: self];
     [_engineConstraints release];
     [_engineGuides release];
-    // NSView's -dealloc deactivates the listed constraints through -removeConstraint:, which reads these.
     [_listedConstraints release];
     _listedConstraints = nil;
     [_reusable release];
@@ -544,8 +560,6 @@ static const CGFloat DefaultSpacing = 6;
     _gridRows = nil;
     [_gridColumns release];
     _gridColumns = nil;
-    // NSView's -dealloc removes the listed constraints: an update flag from that settles nothing.
-    _flagDepth++;
     [super dealloc];
 }
 
@@ -1190,6 +1204,20 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
     }
 }
 
+// The item's view (a guide's owning view) is, or is inside, a content view that was taken out of the grid view.
+- (BOOL) _isRemovedContent: (id) item {
+    NSView *view = [item isKindOfClass: [NSLayoutGuide class]] ? [(NSLayoutGuide *) item owningView] : item;
+
+    for (NSGridRow *row in _gridRows)
+        for (NSGridCell *cell in [row _cells]) {
+            NSView *content = [cell contentView];
+
+            if (content != nil && content != EmptyContentView() && [content superview] != self && [view isDescendantOf: content])
+                return YES;
+        }
+    return NO;
+}
+
 // QUIRK: a placed cell's custom placement constraints, inactive after the setter, are the app's own objects activated
 // at the next layout: listed in the grid view's constraints when they relate the cell to the grid view (24 to 25), in
 // the one view's when they name only it, whichever view that is; the rebuild never removes or remakes them. Not
@@ -1197,7 +1225,7 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
 // Test: tests/appkit-grid-view-layout.m (testCustomPlacementConstraints)
 - (void) _activateCustomsOfCell: (NSGridCell *) cell {
     for (NSLayoutConstraint *custom in [cell customPlacementConstraints])
-        if (![custom isActive])
+        if (![custom isActive] && ![self _isRemovedContent: [custom firstItem]] && ![self _isRemovedContent: [custom secondItem]])
             [custom setActive: YES];
 }
 
@@ -1348,6 +1376,39 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
     [super removeConstraint: constraint];
 }
 
+// The unlisted constraints may not name a view outside the view tree, which the cell may free before the next update
+// (the listed ones are deactivated by the removal itself). -addSubview: of a subview passes here too.
+- (void) willRemoveSubview: (NSView *) view {
+    BOOL placed = [self cellForView: view] != nil;
+
+    for (NSUInteger i = [_engineConstraints count]; i-- > 0;) {
+        NSLayoutConstraint *constraint = [_engineConstraints objectAtIndex: i];
+
+        if ([constraint firstItem] == view || [constraint secondItem] == view) {
+            [constraint _detachFromOwner: self];
+            [_engineConstraints removeObjectAtIndex: i];
+            placed = YES;
+        }
+    }
+    if (placed) {
+        [self _layoutEngineListsChanged];
+        _flagDepth++;
+        [self setNeedsUpdateConstraints: YES];
+        _flagDepth--;
+    }
+    [super willRemoveSubview: view];
+}
+
+// A content view put back with -addSubview: is constrained again at the next update.
+- (void) didAddSubview: (NSView *) view {
+    if ([self cellForView: view] != nil) {
+        _flagDepth++;
+        [self setNeedsUpdateConstraints: YES];
+        _flagDepth--;
+    }
+    [super didAddSubview: view];
+}
+
 // Rebuilt on every update: the listed constraints through -removeConstraint:/-addConstraint:, the others
 // detached and attached here, as -removeConstraint: ignores constraints -constraints does not list.
 - (void) _rebuildConstraints {
@@ -1397,6 +1458,9 @@ static BOOL HasCustomOnAxis(NSGridCell *cell, NSView *view, const GridAxis *axis
                     [cell _setEmptyAtFirstLayout: YES];
                 continue;
             }
+            // Placed like an empty cell, but the cell keeps the view: what macOS does with the cell is not measured.
+            if ([view superview] != self)
+                continue;
             NSGridRowAlignment alignment = [self _alignmentOfCell: cell];
             NSGridCellPlacement y = [self _placementOfCell: cell axis: &RowAxis];
             NSGridCellPlacement lineY = [row yPlacement] != NSGridCellPlacementInherited ? [row yPlacement] : _yPlacement;
