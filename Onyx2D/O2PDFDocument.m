@@ -181,6 +181,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // looser than qpdf's reading; ISO is ambiguous here. The single bits were measured on revision 4 only, and printing
 // or copying switched off not at all. Revisions 3 and 6 are assumed to follow the same rules (one restricted file
 // of each was measured); revision 2 keeps its four bits.
+- (BOOL) isOwnerUnlocked {
+    return _ownerUnlocked;
+}
+
 - (uint32_t) accessPermissions {
     if (_ownerUnlocked)
         return 0xFF;

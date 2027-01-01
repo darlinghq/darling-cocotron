@@ -49,6 +49,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) allowsCopying;
 - (BOOL) allowsPrinting;
 - (uint32_t) accessPermissions;
+// YES when not encrypted, or opened with the owner password. PDFKit asks: CoreGraphics has no function for it.
+- (BOOL) isOwnerUnlocked;
 
 - (int) pageCount;
 - (O2PDFPage *) pageAtNumber: (int) pageNumber;
