@@ -46,6 +46,8 @@ set(WAYLAND_PROTOCOL_FILES
 	"${CMAKE_CURRENT_LIST_DIR}/protocols/wlr-output-management-unstable-v1.xml"
 	# KDE's appmenu protocol (plasma-wayland-protocols), kept in this tree for the same reason.
 	"${CMAKE_CURRENT_LIST_DIR}/protocols/appmenu.xml"
+	# Likewise KDE's server-decoration-palette (the colours of the compositor's frame).
+	"${CMAKE_CURRENT_LIST_DIR}/protocols/server-decoration-palette.xml"
 	# KDE's plasma-shell (task-bar and switcher exclusion), described in this tree; see protocols/README.md.
 	"${CMAKE_CURRENT_LIST_DIR}/protocols/plasma-shell.xml"
 	# wlr-foreign-toplevel-management (wlroots): which toplevel of another client is activated.

@@ -30,6 +30,17 @@ session bus the `com.canonical.dbusmenu` object with a window's menu is.
 The AppKit Wayland backend uses it to put the application's main menu in the global menu of Plasma (the
 Global Menu applet and the application menu button of window title bars).
 
+## server-decoration-palette
+
+`server-decoration-palette.xml` is KDE's `org_kde_kwin_server_decoration_palette_manager` protocol, kept unmodified: a
+client names the colour scheme of the frame the compositor draws around a window. The CoreGraphics Wayland backend asks
+for the dark one while the window's appearance is dark.
+
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols, `src/protocols/server-decoration-palette.xml`
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2017 David Edmundson
+- Licence: LGPL-2.1-or-later (`SPDX-License-Identifier` in the file). See THIRD-PARTY-NOTICES.md.
+
 ## plasma-shell
 
 `plasma-shell.xml` is KDE's `org_kde_plasma_shell` / `org_kde_plasma_surface` protocol, kept unmodified. The AppKit

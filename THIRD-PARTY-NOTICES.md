@@ -21,6 +21,14 @@ and the licence.
 - Licence: LGPL-2.1-or-later. The file is kept unmodified; `wayland-scanner` generates the interface tables
   from it at build time (as for the other protocol files, the generated code carries the file's notice).
 
+## server-decoration-palette.xml
+
+- Location: `CoreGraphics/WaylandSupport/protocols/server-decoration-palette.xml`
+- Source: https://invent.kde.org/libraries/plasma-wayland-protocols (`src/protocols/server-decoration-palette.xml`)
+- Commit: 81f22d75443d225e50d797f3888e2a6a3c308331
+- Copyright: 2017 David Edmundson
+- Licence: LGPL-2.1-or-later. The file is kept unmodified, as the one above.
+
 ## wlr-layer-shell-unstable-v1.xml
 
 - Location: `CoreGraphics/WaylandSupport/protocols/wlr-layer-shell-unstable-v1.xml`

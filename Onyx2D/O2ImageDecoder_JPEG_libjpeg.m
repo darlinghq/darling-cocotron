@@ -31,7 +31,7 @@ static void o2error_exit(j_common_ptr cinfo) {
     longjmp(o2err->jmp, 1);
 }
 
-BOOL O2JPEGGetDimensions(CFDataRef data, size_t *width, size_t *height) {
+BOOL O2JPEGGetHeader(CFDataRef data, size_t *width, size_t *height, BOOL *gray) {
     if (data == NULL || width == NULL || height == NULL)
         return NO;
     CFIndex length = CFDataGetLength(data);
@@ -55,6 +55,8 @@ BOOL O2JPEGGetDimensions(CFDataRef data, size_t *width, size_t *height) {
         free(cinfo);
         return NO;
     }
+    if (gray != NULL)
+        *gray = cinfo->jpeg_color_space == JCS_GRAYSCALE;
     size_t imageWidth = cinfo->image_width;
     size_t imageHeight = cinfo->image_height;
     jpeg_destroy_decompress(cinfo);
@@ -62,6 +64,10 @@ BOOL O2JPEGGetDimensions(CFDataRef data, size_t *width, size_t *height) {
     *width = imageWidth;
     *height = imageHeight;
     return YES;
+}
+
+BOOL O2JPEGGetDimensions(CFDataRef data, size_t *width, size_t *height) {
+    return O2JPEGGetHeader(data, width, height, NULL);
 }
 
 // QUIRK: ImageIO refuses to create an image for a JPEG whose declared size is more than 100 million pixels (10000x10000
@@ -74,18 +80,19 @@ BOOL O2JPEGGetDimensions(CFDataRef data, size_t *width, size_t *height) {
 // Test: tests/imageio-jpeg-decode-limits.c
 #define O2JPEG_MAX_PIXELS ((size_t) 100000000)
 
-static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
-                                                 int len, int *x, int *y)
+static unsigned char *stbi_jpeg_load_from_memory(const uint8_t *buffer,
+                                                unsigned long len, int *x, int *y, BOOL *gray)
 {
-    struct jpeg_decompress_struct cinfo;
+    struct jpeg_decompress_struct *cinfo = calloc(1, sizeof(*cinfo));
+    if (cinfo == NULL)
+        return NULL;
     o2jpg_error_mgr jerr;
 
     // Zeroed so that jpeg_destroy_decompress is safe (mem is NULL) if
     // jpeg_create_decompress fails before it initializes the struct.
-    memset(&cinfo, 0, sizeof(cinfo));
-    // libjpeg reports errors from jpeg_create_decompress through cinfo.err,
+    // libjpeg reports errors from jpeg_create_decompress through cinfo->err,
     // so it has to be set up first.
-    cinfo.err = jpeg_std_error(&jerr.err);
+    cinfo->err = jpeg_std_error(&jerr.err);
     // Use our own exit routine - we don't want to exit the app when something
     // goes wrong
     jerr.err.error_exit = ELFCALLS_STRIP(o2error_exit);
@@ -94,74 +101,85 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
     unsigned char *volatile outputImage = NULL;
     if (setjmp(jerr.jmp)) {
         // Do some cleaning and return an empty image
-        jpeg_destroy_decompress(&cinfo);
+        jpeg_destroy_decompress(cinfo);
         free(outputImage);
-        return 0;
+        free(cinfo);
+        return NULL;
     }
-    jpeg_create_decompress(&cinfo);
+    jpeg_create_decompress(cinfo);
 
     /// Read the data from our memory buffer
-    jpeg_mem_src(&cinfo, (unsigned char *) buffer, len);
+    jpeg_mem_src(cinfo, (unsigned char *) buffer, len);
 
     // Setup the jpeg header and set the decompress options
-    jpeg_read_header(&cinfo, TRUE);
+    jpeg_read_header(cinfo, TRUE);
 
     // Reject an image with too many pixels before libjpeg allocates anything
     // for it.
-    if (cinfo.image_width == 0 || cinfo.image_height == 0 ||
-        cinfo.image_width > O2JPEG_MAX_PIXELS ||
-        cinfo.image_height > O2JPEG_MAX_PIXELS / cinfo.image_width) {
-        jpeg_destroy_decompress(&cinfo);
+    if (cinfo->image_width == 0 || cinfo->image_height == 0 ||
+        cinfo->image_width > O2JPEG_MAX_PIXELS ||
+        cinfo->image_height > O2JPEG_MAX_PIXELS / cinfo->image_width) {
+        jpeg_destroy_decompress(cinfo);
+        free(cinfo);
         return NULL;
     }
 
-    // We only support RGBA format for the output format
-    if (cinfo.jpeg_color_space == JCS_CMYK ||
-        cinfo.jpeg_color_space == JCS_YCCK) {
+    *gray = cinfo->jpeg_color_space == JCS_GRAYSCALE;
+    if (*gray) {
+        cinfo->out_color_space = JCS_GRAYSCALE;
+    } else if (cinfo->jpeg_color_space == JCS_CMYK ||
+        cinfo->jpeg_color_space == JCS_YCCK) {
         // libjpeg doesn't know how to do the CMYK->RGBx conversion - we'll have
         // to do it ourself
-        cinfo.out_color_space = JCS_CMYK;
+        cinfo->out_color_space = JCS_CMYK;
     } else {
 #ifdef JCS_ALPHA_EXTENSIONS
         // libjpeg turbo can convert the output data directly to the RGBA buffer
         // format we want
-        cinfo.out_color_space = JCS_EXT_RGBA;
+        cinfo->out_color_space = JCS_EXT_RGBA;
 #else
-        cinfo.out_color_space = JCS_RGB;
+        cinfo->out_color_space = JCS_RGB;
 #endif
     }
-    int wantedPixelSize = cinfo.output_components = cinfo.out_color_components =
-            4;
+    int wantedPixelSize = *gray ? 1 : 4;
 
-    jpeg_start_decompress(&cinfo);
-    *x = cinfo.output_width;
-    *y = cinfo.output_height;
+    jpeg_start_decompress(cinfo);
+    *x = cinfo->output_width;
+    *y = cinfo->output_height;
 
     // Number of bytes in a decompressed row
-    size_t bytesPerRow = (size_t) cinfo.output_width * wantedPixelSize;
+    size_t bytesPerRow = (size_t) cinfo->output_width * wantedPixelSize;
 
     // Buffer for the final decompressed data
-    outputImage = (unsigned char *) malloc(bytesPerRow * cinfo.output_height);
-    if (outputImage) {
+    outputImage = (unsigned char *) malloc(bytesPerRow * cinfo->output_height);
+    if (outputImage == NULL)
+        goto failed;
+    if (*gray) {
+        while (cinfo->output_scanline < cinfo->output_height) {
+            JSAMPROW row = outputImage + cinfo->output_scanline * bytesPerRow;
+            if (jpeg_read_scanlines(cinfo, &row, 1) != 1)
+                goto failed;
+        }
+    } else {
 #ifdef JCS_ALPHA_EXTENSIONS
         // Scanline buffers pointers - they'll point directly to the final image
         // buffer
-        JSAMPROW scanlineBuffer[cinfo.rec_outbuf_height];
+        JSAMPROW scanlineBuffer[cinfo->rec_outbuf_height];
 #else
         // Scanline buffers
-        JSAMPARRAY scanlineBuffer = (*cinfo.mem->alloc_sarray)(
-                (j_common_ptr) &cinfo, JPOOL_IMAGE, bytesPerRow,
-                cinfo.rec_outbuf_height);
+        JSAMPARRAY scanlineBuffer = (*cinfo->mem->alloc_sarray)(
+                (j_common_ptr) cinfo, JPOOL_IMAGE, bytesPerRow,
+                cinfo->rec_outbuf_height);
 #endif
 
-        while (cinfo.output_scanline < cinfo.image_height) {
-            size_t currentLine = cinfo.output_scanline;
+        while (cinfo->output_scanline < cinfo->output_height) {
+            size_t currentLine = cinfo->output_scanline;
 #ifdef JCS_ALPHA_EXTENSIONS
             // We'll decode directly into the final buffer. Only rows inside it
             // are handed to libjpeg, and only the rows it returns in linesRead
             // are converted.
-            JDIMENSION rowsLeft = cinfo.output_height - cinfo.output_scanline;
-            JDIMENSION rowsWanted = (JDIMENSION) cinfo.rec_outbuf_height;
+            JDIMENSION rowsLeft = cinfo->output_height - cinfo->output_scanline;
+            JDIMENSION rowsWanted = (JDIMENSION) cinfo->rec_outbuf_height;
             if (rowsWanted > rowsLeft)
                 rowsWanted = rowsLeft;
             for (JDIMENSION i = 0; i < rowsWanted; ++i) {
@@ -169,13 +187,15 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
                         outputImage + (currentLine + i) * bytesPerRow;
             }
             JDIMENSION linesRead =
-                    jpeg_read_scanlines(&cinfo, scanlineBuffer, rowsWanted);
-            if (cinfo.out_color_space == JCS_CMYK) {
+                    jpeg_read_scanlines(cinfo, scanlineBuffer, rowsWanted);
+            if (linesRead == 0)
+                goto failed;
+            if (cinfo->out_color_space == JCS_CMYK) {
                 // Convert from CMYK to RGBA
                 for (JDIMENSION i = 0; i < linesRead; ++i) {
                     unsigned char *out =
                             outputImage + (currentLine++) * bytesPerRow;
-                    for (int j = 0; j < cinfo.output_width; ++j) {
+                    for (JDIMENSION j = 0; j < cinfo->output_width; ++j) {
                         unsigned char c = out[0];
                         unsigned char m = out[1];
                         unsigned char y = out[2];
@@ -192,13 +212,15 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
                 }
             }
 #else
-            int count = jpeg_read_scanlines(&cinfo, scanlineBuffer,
-                                            cinfo.rec_outbuf_height);
+            int count = jpeg_read_scanlines(cinfo, scanlineBuffer,
+                                            cinfo->rec_outbuf_height);
+            if (count == 0)
+                goto failed;
             for (int i = 0; i < count; ++i) {
-                char *out = outputImage + (currentLine++) * bytesPerRow;
-                const char *scanline = scanlineBuffer[i];
-                for (int j = 0; j < cinfo.output_width; ++j) {
-                    if (cinfo.out_color_space == JCS_CMYK) {
+                unsigned char *out = outputImage + (currentLine++) * bytesPerRow;
+                const unsigned char *scanline = scanlineBuffer[i];
+                for (JDIMENSION j = 0; j < cinfo->output_width; ++j) {
+                    if (cinfo->out_color_space == JCS_CMYK) {
                         // Convert from CMYK to RGBA
                         unsigned char c = *scanline++;
                         unsigned char m = *scanline++;
@@ -225,10 +247,16 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
         }
     }
     // We're done - do some cleanup
-    jpeg_finish_decompress(&cinfo);
-    jpeg_destroy_decompress(&cinfo);
-
+    jpeg_finish_decompress(cinfo);
+    jpeg_destroy_decompress(cinfo);
+    free(cinfo);
     return outputImage;
+
+failed:
+    jpeg_destroy_decompress(cinfo);
+    free(cinfo);
+    free(outputImage);
+    return NULL;
 }
 
 - initWithDataProvider: (O2DataProviderRef) dataProvider {
@@ -244,13 +272,11 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
     CFIndex encodedLength = CFDataGetLength(encodedData);
     const uint8_t *encodedBytes = CFDataGetBytePtr(encodedData);
 
-    int comp;
-    uint8_t *bitmap;
-
+    BOOL gray;
     int width, height;
-
-    bitmap = stbi_jpeg_load_from_memory(encodedBytes, encodedLength, &width,
-                                        &height);
+    uint8_t *bitmap = NULL;
+    if (encodedLength > 0 && (uintmax_t) encodedLength <= ULONG_MAX)
+        bitmap = stbi_jpeg_load_from_memory(encodedBytes, (unsigned long) encodedLength, &width, &height, &gray);
 
     CFRelease(encodedData);
 
@@ -262,11 +288,13 @@ static unsigned char *stbi_jpeg_load_from_memory(const uint8_t const *buffer,
     _width = width;
     _height = height;
     _bitsPerComponent = 8;
-    _bitsPerPixel = 32;
+    _bitsPerPixel = gray ? 8 : 32;
     _bytesPerRow = (_bitsPerPixel / (sizeof(char) * 8)) * _width;
-    _colorSpace = O2ColorSpaceCreateDeviceRGB();
+    // QUIRK: a gray JPEG without a profile is in the gray gamma 2.2 space, 8 bits per pixel, tightly packed.
+    // Evidence: black-box observation, macOS 10.14.4, 26.7.3 and 27.3. Test: coregraphics-image-source-depths.
+    _colorSpace = gray ? O2ColorSpaceCreateWithName(kO2ColorSpaceGenericGrayGamma2_2) : O2ColorSpaceCreateDeviceRGB();
     // JPEG has no alpha: the fourth byte of each pixel is padding
-    _bitmapInfo = kO2BitmapByteOrder32Big | kO2ImageAlphaNoneSkipLast;
+    _bitmapInfo = gray ? kO2ImageAlphaNone : (kO2BitmapByteOrder32Big | kO2ImageAlphaNoneSkipLast);
 
     _pixelData = (CFDataRef)
             [[NSData alloc] initWithBytesNoCopy: bitmap

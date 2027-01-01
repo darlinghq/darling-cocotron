@@ -347,6 +347,9 @@ bool WaylandCheckOpcodes(void) {
             {&org_kde_kwin_appmenu_manager_interface, false, WP_APPMENU_MANAGER_RELEASE, "release"},
             {&org_kde_kwin_appmenu_interface, false, WP_APPMENU_SET_ADDRESS, "set_address"},
             {&org_kde_kwin_appmenu_interface, false, WP_APPMENU_RELEASE, "release"},
+            {&org_kde_kwin_server_decoration_palette_manager_interface, false, WP_DECORATION_PALETTE_MANAGER_CREATE, "create"},
+            {&org_kde_kwin_server_decoration_palette_interface, false, WP_DECORATION_PALETTE_SET_PALETTE, "set_palette"},
+            {&org_kde_kwin_server_decoration_palette_interface, false, WP_DECORATION_PALETTE_RELEASE, "release"},
 
             {&org_kde_plasma_shell_interface, false, WP_PLASMA_SHELL_GET_SURFACE, "get_surface"},
             {&org_kde_plasma_surface_interface, false, WP_PLASMA_SURFACE_DESTROY, "destroy"},

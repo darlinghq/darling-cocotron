@@ -2063,8 +2063,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (NSColor *) _selectionHighlightColor {
-    return [self _selectionIsEmphasized] ? [NSColor alternateSelectedControlColor]
-                                         : [NSColor secondarySelectedControlColor];
+    return _NSTableSelectionColor([self selectionHighlightStyle], [self _selectionIsEmphasized]);
 }
 
 - (void) _keyStateChanged: (NSNotification *) note {
@@ -2208,10 +2207,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
             highlightStyle != NSTableViewSelectionHighlightStyleNone &&
             !customRowSelection) {
             BOOL emphasized = rowView != nil ? [rowView isEmphasized] : [self _selectionIsEmphasized];
-            NSColor *highlightColor = emphasized
-                    ? [NSColor alternateSelectedControlColor]
-                    : [NSColor secondarySelectedControlColor];
-            [highlightColor setFill];
+            [_NSTableSelectionColor(highlightStyle, emphasized) setFill];
             NSRectFill([self rectOfRow: row]);
         }
 
