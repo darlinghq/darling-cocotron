@@ -635,6 +635,7 @@ static void registerApplicationBundle(void) {
     NS_EXTRA(NSApplication, self)->_servicesMenu = nil;
     NS_EXTRA(NSApplication, self)->_appleMenu = nil;
     NS_EXTRA(NSApplication, self)->_helpMenu = nil;
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = nil;
 
     NS_EXTRA(NSApplication, self)->_dockTile = [[NSDockTile alloc] initWithOwner: self];
     NS_EXTRA(NSApplication, self)->_modalStack = [NSMutableArray new];
@@ -3532,6 +3533,20 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     [menu _setMenuName: @"_NSHelpMenu"];
 
     NS_EXTRA(NSApplication, self)->_helpMenu = [menu retain];
+}
+
+// Interface Builder connects NSApplication's dockMenu outlet via KVC.
+- (NSMenu *) _dockMenu {
+    return NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+}
+
+- (void) _setDockMenu: (NSMenu *) menu {
+    NSMenu *old = NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+    if (old == menu) {
+        return;
+    }
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = [menu retain];
+    [old release];
 }
 
 - servicesProvider {

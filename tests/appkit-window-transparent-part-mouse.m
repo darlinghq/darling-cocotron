@@ -6,7 +6,8 @@
 // This covers the QUIRK in CoreGraphics/CGSDrawnMask.h. The window draws by itself or with layers. What is visible has to
 // take the press at any time: before the first frame is read, after an animation, a new size, and while it moves.
 // The pointer is moved by appkit-window-transparent-part-mouse.sh (Wayland, KWin): "CLICK x y", "PRESS x y", "MOVE x y" and
-// "RELEASE" ask for it there. Not run on macOS: it shows windows and needs real input.
+// "RELEASE" ask for it there. See appkit-window-mouse-where-drawn-x11.m for X11. Not run on macOS: it shows windows and
+// needs real input.
 // Prints PASS or FAIL lines, then ALL PASSED or FAILED n.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -104,10 +105,11 @@ static PartView *makePanel(void) {
 
 static PartView *showPanel(void) {
     PartView *view = makePanel();
-    // Wherever the list has it at this moment
-    CHECK(found(150, 120) == [panel windowNumber] ||
-              [NSWindow windowNumberAtPoint: place(150, 120) belowWindowWithWindowNumber: [below windowNumber]] == [panel windowNumber],
-          "%s: the whole window counts before a frame is shown", kind);
+    // Wherever the list has it at this moment. On X11 the window shows its own picture as soon as it is ordered in.
+    if (layers || getenv("WAYLAND_DISPLAY") != NULL)
+        CHECK(found(150, 120) == [panel windowNumber] ||
+                  [NSWindow windowNumberAtPoint: place(150, 120) belowWindowWithWindowNumber: [below windowNumber]] == [panel windowNumber],
+              "%s: the whole window counts before a frame is shown", kind);
     waitFor(0, 0.7);
     return view;
 }
