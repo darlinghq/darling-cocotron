@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSGlassEffectView.h>
+#import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutConstraint.h>
@@ -43,6 +44,18 @@ static void embedContentView(NSView *glass, NSView *content) {
 @synthesize cornerRadius = _cornerRadius;
 @synthesize style = _style;
 
+- (void) setCornerRadius: (CGFloat) radius
+{
+    _cornerRadius = radius;
+    [self setNeedsDisplay: YES];
+}
+
+- (void) setStyle: (NSGlassEffectViewStyle) style
+{
+    _style = style;
+    [self setNeedsDisplay: YES];
+}
+
 - (instancetype) initWithFrame: (NSRect) frame
 {
     self = [super initWithFrame: frame];
@@ -55,8 +68,8 @@ static void embedContentView(NSView *glass, NSView *content) {
     return self;
 }
 
-// QUIRK: private, but programs set it. The value is only kept: Darling draws no
-// glass, so it changes nothing here. It starts at 2. What the values mean is not
+// QUIRK: private, but programs set it. The value is only kept: it changes nothing
+// in what Darling draws. It starts at 2. What the values mean is not
 // known. Evidence: black-box observation on macOS 26.7.3 (tier 2), where only
 // 0, 1 and 2 are accepted and any other value ends the program.
 // Test: tests/appkit-glass-adaptive-appearance.m
@@ -92,6 +105,26 @@ static void embedContentView(NSView *glass, NSView *content) {
     color = [color copy];
     [_tintColor release];
     _tintColor = color;
+    [self setNeedsDisplay: YES];
+}
+
+// Darling's approximation of the regular material: the window background color, as NSVisualEffectView fills its
+// default material, with the tint over it. The clear style is left undrawn.
+- (void) drawRect: (NSRect) rect
+{
+    if (_style != NSGlassEffectViewStyleRegular)
+        return;
+
+    NSRect bounds = [self bounds];
+    CGFloat radius = MAX(0, MIN(_cornerRadius, MIN(NSWidth(bounds), NSHeight(bounds)) / 2));
+    NSBezierPath *shape = [NSBezierPath bezierPathWithRoundedRect: bounds xRadius: radius yRadius: radius];
+
+    [[NSColor windowBackgroundColor] setFill];
+    [shape fill];
+    if (_tintColor != nil) {
+        [_tintColor setFill];
+        [shape fill];
+    }
 }
 
 - (void) dealloc
