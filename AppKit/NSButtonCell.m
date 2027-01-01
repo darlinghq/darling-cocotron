@@ -1248,6 +1248,64 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     }
 }
 
+// What the cell of a square, recessed or round-rect button adds to its content.
+typedef struct {
+    CGFloat titleOnlyWidth; // to the title's width, without an image
+    CGFloat titleWidth;     // to the title's width, with the image above, below or under it
+    CGFloat imageWidth;     // to the image's width, without a title
+    CGFloat besideWidth;    // to both widths, with the image beside the title
+    CGFloat titleHeight, imageHeight, stackedHeight; // to the title's height, the image's, and both
+    CGFloat fixedHeight[3]; // the height at the regular, small and mini control size, 0 if it follows the content
+    NSEdgeInsets insets;    // the alignment insets in a flipped button
+} SquareBezelMetrics;
+
+// QUIRK: the cells of bordered buttons with the square, shadowless square, textured square, small square, recessed and
+// round-rect bezels are larger than their title and image by the amounts below, with the width rounded up. The recessed
+// and round-rect ones, and a small textured square one, have a fixed height whatever the image. With the image above or
+// below the title a recessed or round-rect button has the width of the image only; it is never narrower than its bezel
+// is high (the fixed height without the shadow), except a mini one that shows only its image. A button that shows only
+// its image and has none is sized for one point. Not documented. Evidence: black-box observation on macOS 10.14.4 (tier
+// 2) of -cellSize, -intrinsicContentSize and -alignmentRectInsets at the three control sizes with titles of 0 to 240
+// points, images of 8 to 60 points and no image, in every image position.
+// Test: test_quirk_square_bezel_sizes in tests/appkit-square-button-sizes.m
+static const SquareBezelMetrics *squareBezelMetrics(NSButtonCell *cell) {
+    static const SquareBezelMetrics square = {24, 14, 10, 20, 12, 10, 20, {0, 0, 0}, {2, 2, 3, 2}};
+    static const SquareBezelMetrics shadowless = {10, 10, 6, 16, 8, 6, 14, {0, 0, 0}, {0, 0, 0, 0}};
+    static const SquareBezelMetrics textured = {8, 8, 4, 14, 6, 4, 12, {0, 0, 0}, {1, 1, 2, 1}};
+    static const SquareBezelMetrics texturedSmall = {6, 6, 2, 12, 6, 2, 12, {0, 18, 0}, {1, 1, 2, 1}};
+    static const SquareBezelMetrics smallSquare = {6, 6, 2, 12, 6, 4, 12, {0, 0, 0}, {1, 0, 1, 0}};
+    static const SquareBezelMetrics recessed = {14, 14, 10, 20, 0, 0, 0, {19, 17, 15}, {0, 0, 1, 0}};
+    NSControlSize controlSize = NS_EXTRA(NSCell, cell)->_controlSize;
+
+    if (![cell isBordered] || [cell isKindOfClass: [NSPopUpButtonCell class]] || controlSize > NSMiniControlSize)
+        return NULL;
+    switch (NS_EXTRA(NSButtonCell, cell)->_bezelStyle) {
+    case NSRegularSquareBezelStyle:
+    case NSThickSquareBezelStyle:
+    case NSThickerSquareBezelStyle:
+        return &square;
+    case NSShadowlessSquareBezelStyle:
+        return &shadowless;
+    case NSTexturedSquareBezelStyle:
+        return controlSize == NSSmallControlSize ? &texturedSmall : &textured;
+    case NSSmallSquareBezelStyle:
+        return &smallSquare;
+    case NSRecessedBezelStyle:
+    case NSRoundRectBezelStyle:
+        return &recessed;
+    default:
+        return NULL;
+    }
+}
+
+- (BOOL) _getSquareBezelAlignmentInsets: (NSEdgeInsets *) insets {
+    const SquareBezelMetrics *metrics = squareBezelMetrics(self);
+
+    if (metrics != NULL)
+        *insets = metrics->insets;
+    return metrics != NULL;
+}
+
 - (NSRect) getControlSizeAdjustment: (BOOL) flipped {
     /*
     Aqua Push Buttons actually have a frame much larger than told by IB to make
@@ -1309,7 +1367,13 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
         frame.size.height = insets.top + insets.bottom;
         frame.origin.x = insets.left;
         frame.origin.y = flipped ? insets.top : insets.bottom;
-    } else if (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSRegularSquareBezelStyle) {
+    } else if (squareBezelMetrics(self) != NULL && NS_EXTRA(NSButtonCell, self)->_bezelStyle <= NSThickerSquareBezelStyle) {
+        // the other styles leave the room for their shadow in their artwork
+        NSEdgeInsets insets = squareBezelMetrics(self)->insets;
+        frame.size.width = insets.left + insets.right;
+        frame.size.height = insets.top + insets.bottom;
+        frame.origin.x = insets.left;
+        frame.origin.y = flipped ? insets.top : insets.bottom;
     }
 
     return frame;
@@ -2075,7 +2139,13 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     if ([self bezelStyle] == NSDisclosureBezelStyle)
         imagePosition = NSImageOnly;
 
-    imageSize = scaledImageSizeInFrameSize(imageSize, frame.size,
+    // An image that the button was sized for is not scaled: the room is the frame without what the bezel adds to an image.
+    // On macOS 10.14.4 a 16 point image fills 16 points in a button of each of these styles that fits it.
+    NSSize imageRoom = frame.size;
+    const SquareBezelMetrics *metrics = squareBezelMetrics(self);
+    if (metrics != NULL)
+        imageRoom = NSMakeSize(MAX(NSWidth(wholeFrame) - metrics->imageWidth, 0), MAX(NSHeight(wholeFrame) - metrics->imageHeight, 0));
+    imageSize = scaledImageSizeInFrameSize(imageSize, imageRoom,
                                            [self imageScaling]);
 
     imageOrigin.x += floor((frame.size.width - imageSize.width) / 2);
@@ -2191,6 +2261,46 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     }
 }
 
+- (NSSize) _squareBezelCellSizeWithTitle: (NSSize) title image: (NSSize) image {
+    const SquareBezelMetrics *metrics = squareBezelMetrics(self);
+    NSControlSize controlSize = NS_EXTRA(NSCell, self)->_controlSize;
+    CGFloat fixedHeight = metrics->fixedHeight[controlSize == NSSmallControlSize ? 1 : (controlSize == NSMiniControlSize ? 2 : 0)];
+    CGFloat either = MAX(title.height + metrics->titleHeight, image.height + metrics->imageHeight);
+    NSSize size;
+
+    NSCellImagePosition position = [self imagePosition];
+
+    if (image.width <= 0 && position == NSImageOnly)
+        image = NSMakeSize(1, 1);
+    else if (image.width <= 0 && position != NSImageOverlaps)
+        position = NSNoImage;
+    switch (position) {
+    case NSImageOnly:
+        size = NSMakeSize(image.width + metrics->imageWidth, image.height + metrics->imageHeight);
+        break;
+    case NSImageLeft:
+    case NSImageRight:
+        size = NSMakeSize(title.width + image.width + metrics->besideWidth, either);
+        break;
+    case NSImageAbove:
+    case NSImageBelow:
+        size.width = image.width + metrics->imageWidth;
+        if (metrics->stackedHeight > 0) // not in a recessed or round-rect button
+            size.width = MAX(size.width, title.width + metrics->titleWidth);
+        size.height = title.height + image.height + metrics->stackedHeight;
+        break;
+    case NSImageOverlaps:
+        size = NSMakeSize(MAX(title.width + metrics->titleWidth, image.width + metrics->imageWidth), either);
+        break;
+    default:
+        size = NSMakeSize(title.width + metrics->titleOnlyWidth, title.height + metrics->titleHeight);
+        break;
+    }
+    if (metrics->titleHeight == 0 && !(position == NSImageOnly && controlSize == NSMiniControlSize)) // recessed, round-rect
+        size.width = MAX(size.width, fixedHeight - 1);
+    return NSMakeSize(ceil(size.width), fixedHeight > 0 ? fixedHeight : ceil(size.height));
+}
+
 - (NSSize) cellSize {
     NSSize result = NSMakeSize(0, 0);
     NSAttributedString *title = [self attributedTitle];
@@ -2244,6 +2354,9 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         result.height = MAX(imageSize.height, titleSize.height);
         break;
     }
+
+    if (squareBezelMetrics(self) != NULL)
+        return [self _squareBezelCellSizeWithTitle: titleSize image: imageSize];
 
     // Add some margin
     result.width += 4;

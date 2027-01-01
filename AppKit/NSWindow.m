@@ -217,6 +217,7 @@ const NSNotificationName NSWindowDidExitVersionBrowserNotification =
 - (void) _updateMenuViewForFullScreen;
 - (BOOL) _participatesInTabbing;
 - (void) _titlebarVisibilityChanged;
+- (void) _updateTitlebarContents;
 - (void) _toolbarStyleMayHaveChanged;
 - (void) textInputFirstResponderChanged;
 - (BOOL) _hasEstablishedKeyViewLoop;
@@ -1520,11 +1521,13 @@ static NSArray *onScreenWindowDescriptions(void) {
 - (void) setStyleMask: (NSWindowStyleMask) mask {
     NSWindowStyleMask changed = NS_EXTRA(NSWindow, self)->_styleMask ^ mask;
     NS_EXTRA(NSWindow, self)->_styleMask = mask;
-    // The close button stays the same object, and -performClose: asks it. GUESS: this also enables a button that the
-    // application had disabled before.
-    if (changed & NSWindowStyleMaskClosable)
-        [NS_EXTRA(NSWindow, self)->_standardWindowButtons[NSWindowCloseButton]
-                setEnabled: (mask & NSWindowStyleMaskClosable) != 0];
+    // The buttons stay the same objects, and -performClose: asks the close button. GUESS: this also enables a button
+    // that the application had disabled before.
+    static const NSWindowStyleMask enabling[] = {NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable,
+                                                 NSWindowStyleMaskResizable};
+    for (NSWindowButton kind = NSWindowCloseButton; kind <= NSWindowZoomButton; kind++)
+        if (changed & enabling[kind])
+            [NS_EXTRA(NSWindow, self)->_standardWindowButtons[kind] setEnabled: (mask & enabling[kind]) != 0];
     // Update the fullscreen menu strip before _updatePlatformTitlebarKindForStyleMask: runs
     // _updateMenuViewForInvisibleTitlebar with the previous frame size.
     [self _updateMenuViewForFullScreen];
@@ -1539,7 +1542,8 @@ static NSArray *onScreenWindowDescriptions(void) {
         [_backgroundView addSubview: [_toolbar _view]];
     }
     [_backgroundView resizeSubviewsWithOldSize: [_backgroundView frame].size];
-    [self _contentLayoutRectMayHaveChanged];
+    // Who draws the buttons may have changed with the mask.
+    [self _updateTitlebarContents];
     [_backgroundView setNeedsDisplay: YES]; // FIXME: verify this is done
 }
 
@@ -3325,6 +3329,11 @@ static void observeThreads(void) {
 // title bar, the title's visibility and the standard buttons.
 - (void) _titlebarVisibilityChanged {
     [self _updatePlatformTitlebarKindForStyleMask: NS_EXTRA(NSWindow, self)->_styleMask];
+    [self _updateTitlebarContents];
+}
+
+// The standard buttons, and what makes room for them, where the frame view shows them and where it does not.
+- (void) _updateTitlebarContents {
     if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
         [(NSThemeFrame *) _backgroundView _updateStandardWindowButtons];
     if (_toolbar != nil && [self _hasFullSizeContentView]) {
