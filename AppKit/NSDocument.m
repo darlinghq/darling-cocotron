@@ -132,6 +132,28 @@ static int untitled_document_number = 0;
     }
 }
 
+// Whether another program changed the file since the document last read or
+// wrote it, by its modification date.
+// https://developer.apple.com/documentation/appkit/nsdocument/filemodificationdate
+- (BOOL) _isFileChangedByAnotherProcess {
+    NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
+    NSDictionary *attributes =
+            [[NSFileManager defaultManager] fileAttributesAtPath: path
+                                                    traverseLink: YES];
+
+    return attributes != nil &&
+           ![[attributes objectForKey: NSFileModificationDate]
+                   isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate];
+}
+
+// Nobody has agreed to lose those changes when the document autosaves in place,
+// so it must not. With no recorded date (the application set the file URL
+// itself) there is nothing to compare with.
+- (BOOL) _autosaveInPlaceWouldOverwriteChanges {
+    return NS_EXTRA(NSDocument, self)->_fileModificationDate != nil &&
+           [self _isFileChangedByAnotherProcess];
+}
+
 - (instancetype) initWithContentsOfURL: (NSURL *) url
                                 ofType: (NSString *) type
                                  error: (NSError **) error
@@ -941,15 +963,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     // Do we already have a file on disk for this document?
     if (NS_EXTRA(NSDocument, self)->_fileURL != nil) {
 
-        // Check if file has been changed by another process
-        NSFileManager *fileManager = [NSFileManager defaultManager];
-        NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
-        NSDictionary *attributes = [fileManager fileAttributesAtPath: path
-                                                        traverseLink: YES];
-        NSDate *dateModified =
-                [attributes objectForKey: NSFileModificationDate];
-        if (attributes != nil &&
-            ![dateModified isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate]) {
+        if ([self _isFileChangedByAnotherProcess]) {
             int result = NSRunAlertPanel(
                     [self displayName],
                     NSLocalizedStringFromTableInBundle(
@@ -1019,6 +1033,23 @@ static BOOL writesACopy(NSSaveOperationType operation) {
                    error: (NSError **) error
 {
     if (url == nil) {
+        return NO;
+    } else if (operation == NSAutosaveInPlaceOperation &&
+               [self _autosaveInPlaceWouldOverwriteChanges]) {
+        // Our choice (Apple documents no error here): fail and keep the other
+        // program's file. The document stays edited; saving or closing it asks.
+        if (error != NULL) {
+            NSString *reason = NSLocalizedStringFromTableInBundle(
+                    @"The document could not be autosaved because another "
+                    @"program has changed its file.",
+                    nil, [NSBundle bundleForClass: [NSDocument class]], @"");
+            *error = [NSError
+                    errorWithDomain: NSCocoaErrorDomain
+                               code: NSFileWriteUnknownError
+                           userInfo: [NSDictionary
+                                             dictionaryWithObject: reason
+                                                           forKey: NSLocalizedDescriptionKey]];
+        }
         return NO;
     } else {
         BOOL success = [self writeSafelyToURL: url
@@ -1224,6 +1255,11 @@ struct CloseQuestion {
     }
 
     BOOL autosavesInPlace = [[self class] autosavesInPlace];
+    // When another program changed the file, closing asks as for a document that
+    // does not autosave in place (our choice). Save then asks before it
+    // overwrites, and the document can be closed without saving.
+    BOOL changedElsewhere =
+            autosavesInPlace && [self _autosaveInPlaceWouldOverwriteChanges];
     NSString *name = [self displayName];
     if (name == nil)
         name = [self fileName];
@@ -1231,7 +1267,7 @@ struct CloseQuestion {
 #if __BLOCKS__
     // A document that autosaves in place and has its file is saved there when it closes, without asking.
     // (+autosavesInPlace is not in the API of a slice without Blocks.)
-    if (autosavesInPlace && [self fileURL] != nil) {
+    if (autosavesInPlace && [self fileURL] != nil && !changedElsewhere) {
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
                                    NSDocumentCanCloseDecided(self, delegate, selector, error == nil, info);
@@ -1243,7 +1279,7 @@ struct CloseQuestion {
     NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     // A new document of an application that autosaves in place is kept or deleted; any other is saved or not.
-    BOOL keepOrDelete = autosavesInPlace;
+    BOOL keepOrDelete = autosavesInPlace && !changedElsewhere;
     if (keepOrDelete) {
         [alert setMessageText: [NSString stringWithFormat:
                                                  NSLocalizedStringFromTableInBundle(
