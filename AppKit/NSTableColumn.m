@@ -72,6 +72,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+// A plain -init is a column with an empty identifier, made through -initWithIdentifier:, so that a
+// subclass's override runs (macOS 26, x86_64; test: appkit-tableview-column-init.m)
+- (instancetype) init {
+    return [self initWithIdentifier: @""];
+}
+
 // NSOutlineView needs to programmatically instantiated as IB/WOF4 doesn't have
 // an editor for it.. also theoretically -dealloc could've crashed as the cell
 // prototypes weren't initialized at all...
