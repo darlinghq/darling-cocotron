@@ -342,7 +342,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [center postNotificationName: NSMenuDidBeginTrackingNotification object: self];
     if (cellHeight <= 0)
         [self _updateWithoutSubmenus];
-    if ([self numberOfItems] == 0) {
+    // A context menu that is empty so far goes on: the view may still add items.
+    if (!contextMenu && [self numberOfItems] == 0) {
         setPresentingView(self, nil);
         _NSMenuTrackingEnd(session);
         [[NSNotificationCenter defaultCenter]
@@ -351,10 +352,35 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
         return nil;
     }
 
+    // The order of a context menu was observed on macOS 26.7.3: cancelled in -menuNeedsUpdate: or -menuWillOpen:,
+    // what would follow is left out, -menuDidClose: too. Unlike there, the view is then not told that it opens.
+    id<NSMenuDelegate> delegate = [self delegate];
+    BOOL cancelled = contextMenu && _NSMenuTrackingCancelRequested(session);
+
+    if (!cancelled) {
+        if ([delegate respondsToSelector: @selector(menuWillOpen:)])
+            [delegate menuWillOpen: self];
+        cancelled = _NSMenuTrackingCancelRequested(session);
+    }
     // Before the window is sized: the view may still change the items.
-    if (contextMenu) {
+    if (contextMenu && !cancelled) {
         [view willOpenMenu: self withEvent: event];
         [self _validateItems];
+        cancelled = _NSMenuTrackingCancelRequested(session);
+    }
+
+    // Nothing is shown.
+    if (cancelled || (contextMenu && [self numberOfItems] == 0)) {
+        setPresentingView(self, nil);
+        _NSMenuTrackingEnd(session);
+        if (!cancelled && [delegate respondsToSelector: @selector(menuDidClose:)])
+            [delegate menuDidClose: self];
+        if (contextMenu)
+            [view didCloseMenu: self withEvent: event];
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSMenuDidEndTrackingNotification
+                              object: self];
+        return nil;
     }
 
     NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: self];
@@ -379,26 +405,6 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     NSRect frame = NSMakeRect(screenPoint.x - anchor.x, screenPoint.y + anchor.y - size.height, size.width, size.height);
 
     frame = _NSMenuFrameOnScreen(frame, screenPoint);
-
-    id<NSMenuDelegate> delegate = [self delegate];
-    if ([delegate respondsToSelector: @selector(menuWillOpen:)])
-        [delegate menuWillOpen: self];
-
-    // Cancelled from the delegate: nothing was shown.
-    if (_NSMenuTrackingCancelRequested(session)) {
-        setPresentingView(self, nil);
-        [menuWindow release];
-        _NSMenuTrackingEnd(session);
-        // A context menu closes what it opened; a pop-up menu cancelled here sends no -menuDidClose:.
-        if (contextMenu && [delegate respondsToSelector: @selector(menuDidClose:)])
-            [delegate menuDidClose: self];
-        [[NSNotificationCenter defaultCenter]
-                postNotificationName: NSMenuDidEndTrackingNotification
-                              object: self];
-        if (contextMenu)
-            [view didCloseMenu: self withEvent: event];
-        return nil;
-    }
 
     [menuWindow setReleasedWhenClosed: YES];
     [menuWindow setFrame: frame display: NO];
@@ -432,12 +438,13 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                                       clickCount: 1
                                         pressure: 0];
 
-    NSMenuItem *chosen = [menuView _trackForEvent: event != nil ? event : start session: session];
+    NSMenuItem *chosen = [menuView _trackForEvent: event != nil ? event : start
+                                          session: session
+                                      contextView: contextMenu ? view : nil
+                                            event: event];
 
     [menuWindow close];
     setPresentingView(self, nil);
-    if (contextMenu)
-        [view didCloseMenu: self withEvent: event];
     return chosen;
 }
 

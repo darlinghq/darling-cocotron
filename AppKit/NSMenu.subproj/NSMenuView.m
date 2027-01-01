@@ -268,12 +268,14 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         [[menu delegate] menuWillOpen: menu];
 }
 
-- (void) _didEndTracking {
+// `contextView` is the view of a context menu, told between -menuDidClose: and the end notification.
+- (void) _didEndTrackingInContextView: (NSView *) contextView event: (NSEvent *) contextEvent {
     NSMenu *menu = [self menu];
 
     if (![self _isMenuBar] &&
         [[menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[menu delegate] menuDidClose: menu];
+    [contextView didCloseMenu: menu withEvent: contextEvent];
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSMenuDidEndTrackingNotification
                           object: menu];
@@ -342,12 +344,15 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 }
 
 - (NSMenuItem *) trackForEvent: (NSEvent *) event {
-    return [self _trackForEvent: event session: nil];
+    return [self _trackForEvent: event session: nil contextView: nil event: nil];
 }
 
 // With a session, the caller has already begun tracking (begin notification,
 // update, -menuWillOpen:) and made it cancellable; this ends it.
-- (NSMenuItem *) _trackForEvent: (NSEvent *) event session: (_NSMenuTrackingSession *) session {
+- (NSMenuItem *) _trackForEvent: (NSEvent *) event
+                        session: (_NSMenuTrackingSession *) session
+                    contextView: (NSView *) contextView
+                          event: (NSEvent *) contextEvent {
     NSMenuItem *item = nil;
 
     enum {
@@ -975,7 +980,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     // Test: appkit-menu-will-highlight-item (test_quirk_highlight_cleared_before_did_close)
     if (_selectedItemIndex != NSNotFound)
         [self _delegateWillHighlightItemAtIndex: NSNotFound];
-    [self _didEndTracking];
+    [self _didEndTrackingInContextView: contextView event: contextEvent];
 
     _selectedItemIndex = NSNotFound;
     [[self window] setAcceptsMouseMovedEvents: oldAcceptsMouseMovedEvents];

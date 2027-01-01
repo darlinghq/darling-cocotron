@@ -1,9 +1,13 @@
 // Copyright (C) 2026 Lubos Dolezel
 //
-// The items a delegate adds in -menuNeedsUpdate: are part of a context menu when it opens: the menu window is sized
-// for them and a menu that was empty before opens. The delegate is asked once for each opening
+// A context menu tells its delegate and its view of a tracking session in this order: the begin notification,
+// -menuNeedsUpdate:, -menuWillOpen:, -willOpenMenu:withEvent:, -menuDidClose:, -didCloseMenu:withEvent:, the end
+// notification; also a menu that stays empty. Cancelled in -menuNeedsUpdate: or -menuWillOpen:, what follows is left
+// out, up to -didCloseMenu:withEvent:. Observed on macOS 26.7.3, which also sends -willOpenMenu:withEvent: after the
+// end of a cancelled menu; that is not asked for here. The items a delegate adds in -menuNeedsUpdate: are part of the
+// menu when it opens, and the delegate is asked once for each opening
 // (https://developer.apple.com/documentation/appkit/nsmenudelegate/menuneedsupdate(_:)).
-// The menu is ended by -cancelTracking from a timer. Needs a window server. Build without ARC.
+// An open menu is ended by -cancelTracking from a timer. Needs a window server. Build without ARC.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <unistd.h>
@@ -17,9 +21,10 @@ static void expect(BOOL condition, const char *what) {
 }
 
 static NSWindow *window;
-static int asked, opened, closed, delegateClosed;
+static NSMutableArray *events;
+static int asked;
 static CGFloat shownHeight;
-static BOOL addsInWillOpen, cancelsInWillOpen, addedWasDisabled;
+static BOOL addsInWillOpen, cancelsInUpdate, cancelsInWillOpen, addedWasDisabled;
 
 @interface Filler : NSObject <NSMenuDelegate> {
 @public
@@ -29,16 +34,20 @@ static BOOL addsInWillOpen, cancelsInWillOpen, addedWasDisabled;
 @implementation Filler
 - (void) menuNeedsUpdate: (NSMenu *) menu {
     asked++;
+    [events addObject: @"needsUpdate"];
     [menu removeAllItems];
     for (int i = 0; i < count; i++)
         [menu addItemWithTitle: [NSString stringWithFormat: @"Item %d", i] action: NULL keyEquivalent: @""];
+    if (cancelsInUpdate)
+        [menu cancelTracking];
 }
 - (void) menuWillOpen: (NSMenu *) menu {
+    [events addObject: @"menuWillOpen"];
     if (cancelsInWillOpen)
         [menu cancelTracking];
 }
 - (void) menuDidClose: (NSMenu *) menu {
-    delegateClosed++;
+    [events addObject: @"menuDidClose"];
 }
 @end
 
@@ -52,12 +61,15 @@ static void later(NSTimeInterval delay, void (^block)(void)) {
 @end
 @implementation Host
 - (void) willOpenMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
-    opened++;
+    [events addObject: @"viewWillOpen"];
     NSMenuItem *added = nil;
     if (addsInWillOpen) {
         added = [menu addItemWithTitle: @"Refused" action: @selector(refused:) keyEquivalent: @""];
         [added setTarget: self];
     }
+    // An empty menu is not shown: a timer left over would end a later one.
+    if ([menu numberOfItems] == 0)
+        return;
     later(0.5, ^{
         if (added != nil)
             addedWasDisabled = ![added isEnabled];
@@ -68,7 +80,7 @@ static void later(NSTimeInterval delay, void (^block)(void)) {
     });
 }
 - (void) didCloseMenu: (NSMenu *) menu withEvent: (NSEvent *) event {
-    closed++;
+    [events addObject: @"viewDidClose"];
 }
 - (void) refused: (id) sender {
 }
@@ -78,7 +90,8 @@ static void later(NSTimeInterval delay, void (^block)(void)) {
 @end
 
 static void popUp(NSMenu *menu, NSView *view) {
-    asked = opened = closed = delegateClosed = 0;
+    asked = 0;
+    [events removeAllObjects];
     shownHeight = 0;
     [NSMenu popUpContextMenu: menu
                    withEvent: [NSEvent mouseEventWithType: NSRightMouseDown
@@ -91,6 +104,13 @@ static void popUp(NSMenu *menu, NSView *view) {
                                                clickCount: 1
                                                  pressure: 1]
                      forView: view];
+}
+
+static void expectOrder(NSString *want, const char *what) {
+    NSString *got = [events componentsJoinedByString: @" "];
+    expect([got isEqualToString: want], what);
+    if (![got isEqualToString: want])
+        printf("  got  %s\n  want %s\n", [got UTF8String], [want UTF8String]);
 }
 
 // The height of a menu with that many items of the same kind
@@ -117,45 +137,58 @@ int main(void) {
         [window setContentView: view];
         [window makeKeyAndOrderFront: nil];
 
+        events = [[NSMutableArray alloc] init];
+        NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+        id begin = [center addObserverForName: NSMenuDidBeginTrackingNotification object: nil queue: nil
+                                   usingBlock: ^(NSNotification *n) { [events addObject: @"begin"]; }];
+        id end = [center addObserverForName: NSMenuDidEndTrackingNotification object: nil queue: nil
+                                 usingBlock: ^(NSNotification *n) { [events addObject: @"end"]; }];
+
+        NSString *full = @"begin needsUpdate menuWillOpen viewWillOpen menuDidClose viewDidClose end";
         Filler *filler = [[Filler alloc] init];
         NSMenu *menu = [[NSMenu alloc] initWithTitle: @"Context"];
         [menu setDelegate: filler];
 
         filler->count = 4;
         popUp(menu, view);
-        expect(asked == 1, "the delegate of an empty menu is asked once");
-        expect(opened == 1 && closed == 1, "the menu it fills opens and closes");
-        expect(shownHeight == heightFor(4), "and is as high as its four items");
-
-        filler->count = 8;
-        popUp(menu, view);
-        expect(asked == 1, "the delegate is asked once for the next opening");
-        expect(shownHeight == heightFor(8), "the menu is as high as its eight items, not the four it had");
+        expectOrder(full, "an empty menu the delegate fills: the calls, in order");
+        expect(asked == 1, "its delegate is asked once");
+        expect(shownHeight == heightFor(4), "and it is as high as its four items");
 
         // Items of its own before the delegate adds more
         NSMenu *grown = [[NSMenu alloc] initWithTitle: @"Grown"];
         for (int i = 0; i < 4; i++)
             [grown addItemWithTitle: [NSString stringWithFormat: @"Item %d", i] action: NULL keyEquivalent: @""];
         [grown setDelegate: filler];
+        filler->count = 8;
         popUp(grown, view);
         expect(asked == 1 && shownHeight == heightFor(8), "a menu of four items grown to eight is as high as eight");
 
         addsInWillOpen = YES;
         popUp(grown, view);
-        expect(addedWasDisabled, "an item added in willOpenMenu: is validated");
+        expectOrder(full, "an item added in willOpenMenu:: the calls, in order");
+        expect(addedWasDisabled, "the added item is validated, and refused");
         addsInWillOpen = NO;
+
+        cancelsInUpdate = YES;
+        popUp(grown, view);
+        expectOrder(@"begin needsUpdate viewDidClose end", "cancelled in menuNeedsUpdate:");
+        cancelsInUpdate = NO;
 
         cancelsInWillOpen = YES;
         popUp(grown, view);
-        expect(delegateClosed == 1 && closed == 1, "cancelled from menuWillOpen:, the delegate and the view are told it closed");
+        expectOrder(@"begin needsUpdate menuWillOpen viewDidClose end", "cancelled in menuWillOpen:");
         cancelsInWillOpen = NO;
         [grown setDelegate: nil];
         [grown release];
 
         filler->count = 0;
         popUp(menu, view);
-        expect(asked == 1 && opened == 0 && closed == 0, "a menu the delegate leaves empty does not open");
+        expectOrder(full, "a menu that stays empty: the calls, in order");
 
+        [center removeObserver: begin];
+        [center removeObserver: end];
+        [events release];
         [menu setDelegate: nil];
         [menu release];
         [filler release];
