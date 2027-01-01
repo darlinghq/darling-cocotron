@@ -94,6 +94,8 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 @interface NSTextView ()
 - (void) _updateInspectorBar;
 - (void) _detachInspectorBar;
+- (NSArray *) _textViewsSharingLayoutManager;
+- (void) _takeInspectorBarSetting;
 // NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
@@ -418,8 +420,13 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
-    if (storage == nil && ![self _usesClientTextKit2Stack])
+    if (storage == nil && ![self _usesClientTextKit2Stack]) {
+        // The view takes the setting of the views already there now: when the storage arrives, the first of them takes it
+        // from this one.
+        if ([[self _textViewsSharingLayoutManager] count] > 1)
+            [self _takeInspectorBarSetting];
         return;
+    }
     [self _retainClientTextKit2Storage: storage];
     // A view that owns its text network keeps owning it when the storage changes.
     if (NS_EXTRA(NSTextView, self)->_ownsTextStorage) {
@@ -456,6 +463,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     }
     // After the storage is taken: every move of a container to another layout manager ends here.
     [self _leaveMovedClientTextKit2Stack];
+    [self _takeInspectorBarSetting];
 }
 
 - (void) replaceTextStorage: (NSTextStorage *) textStorage {
@@ -826,6 +834,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         }
         NS_EXTRA(NSTextView, self)->_textStorage = [self _textStorageOfContainer: NS_EXTRA(NSTextView, self)->_textContainer];
         [self _updateTextKit2ObjectsForReplacedContainer];
+        [self _takeInspectorBarSetting];
     }
 }
 
@@ -5499,6 +5508,30 @@ enum {
     return NS_EXTRA(NSTextView, self)->_usesFindBar;
 }
 
+// The text views of one layout manager, such as the pages of a document, share usesInspectorBar: Darling's own choice.
+- (NSArray *) _textViewsSharingLayoutManager {
+    NSMutableArray *views = [NSMutableArray arrayWithObject: self];
+
+    // A TextKit 2 client's container may forbid -layoutManager.
+    if ([self _usesClientTextKit2Stack])
+        return views;
+    for (NSTextContainer *container in [[NS_EXTRA(NSTextView, self)->_textContainer layoutManager] textContainers]) {
+        NSTextView *view = [container textView];
+        if (view != nil && view != self)
+            [views addObject: view];
+    }
+    return views;
+}
+
+// A view that joins a layout manager takes the setting of the views already there; with none it keeps its own.
+- (void) _takeInspectorBarSetting {
+    NSArray *views = [self _textViewsSharingLayoutManager];
+
+    if ([views count] > 1)
+        NS_EXTRA(NSTextView, self)->_usesInspectorBar = NS_EXTRA(NSTextView, [views objectAtIndex: 1])->_usesInspectorBar;
+    [self _updateInspectorBar];
+}
+
 - (BOOL) usesInspectorBar {
     return NS_EXTRA(NSTextView, self)->_usesInspectorBar;
 }
@@ -5515,8 +5548,12 @@ enum {
 }
 
 - (void) setUsesInspectorBar: (BOOL) value {
-    NS_EXTRA(NSTextView, self)->_usesInspectorBar = value;
-    [self _updateInspectorBar];
+    NSArray *views = [self _textViewsSharingLayoutManager];
+
+    for (NSTextView *view in views)
+        NS_EXTRA(NSTextView, view)->_usesInspectorBar = value;
+    for (NSTextView *view in views)
+        [view _updateInspectorBar];
 }
 
 - (void) _detachInspectorBar {

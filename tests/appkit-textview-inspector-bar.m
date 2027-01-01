@@ -97,6 +97,96 @@ static NSScrollView *scrollViewOfTwo(NSTextView *first, NSTextView *second) {
     return scrollView;
 }
 
+// The pages of a document: two views of one layout manager, and only the first is told to use the bar
+// (TextEdit's DocumentWindowController.m:394-397).
+static void testPages(void) {
+    NSTextView *first = textView(@"first\nsecond");
+    NSTextContainer *container = [[[NSTextContainer alloc] initWithContainerSize: NSMakeSize(600, 100)] autorelease];
+    NSTextView *second = [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 600, 100)
+                                              textContainer: container] autorelease];
+    NSScrollView *scrollView = scrollViewOfTwo(first, second);
+    [[first layoutManager] addTextContainer: container];
+
+    [first setUsesInspectorBar: YES];
+    expect([second usesInspectorBar], "the views of one layout manager share usesInspectorBar");
+    [second becomeFirstResponder];
+    [first setSelectedRange: NSMakeRange(0, 5)];
+    [second setSelectedRange: NSMakeRange(6, 6)];
+    [(NSButton *) control(barOf(scrollView), @"Bold") performClick: nil];
+    expect(isBold(first, 6) && !isBold(first, 0), "the bar changes the selection of the focused page");
+    [second setUsesInspectorBar: NO];
+    expect(barOf(scrollView) == nil && ![first usesInspectorBar], "turning it off on a page turns it off for all");
+}
+
+// A page: the view is made first and its container added to the layout manager afterwards
+// (DocumentWindowController.m:480, :490-491).
+static NSTextView *pageView(NSTextContainer **container) {
+    *container = [[[NSTextContainer alloc] initWithContainerSize: NSMakeSize(600, 100)] autorelease];
+    return [[[NSTextView alloc] initWithFrame: NSMakeRect(0, 0, 600, 100) textContainer: *container] autorelease];
+}
+
+// Wrap to Page on and off: the new view's container joins before the old one's goes
+// (DocumentWindowController.m:540-543, :572-579). Switching on, the view is in place before its container joins.
+static void testSwitchingViews(void) {
+    NSTextView *first = textView(@"first");
+    NSLayoutManager *layoutManager = [first layoutManager];
+    NSScrollView *scrollView = [[[NSScrollView alloc] initWithFrame: NSMakeRect(0, 0, 600, 300)] autorelease];
+    // In a window, as in the app: that is how a page hears that its superview has left.
+    NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 600, 300)
+                                                   styleMask: NSTitledWindowMask
+                                                     backing: NSBackingStoreBuffered
+                                                       defer: YES];
+    [window setContentView: scrollView];
+    [scrollView setDocumentView: first];
+    [first setUsesInspectorBar: YES];
+
+    NSTextContainer *container = nil;
+    NSTextView *page = pageView(&container);
+    NSView *pages = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 600, 200)] autorelease];
+    [pages addSubview: page];
+    [scrollView setDocumentView: pages];
+    [layoutManager addTextContainer: container];
+    [layoutManager removeTextContainerAtIndex: 0];
+    expect([page usesInspectorBar] && [barOf(scrollView) performSelector: @selector(client)] == page,
+           "the bar stays when the text moves to pages");
+
+    NSTextView *whole = pageView(&container);
+    [scrollView setDocumentView: whole];
+    [layoutManager addTextContainer: container];
+    [layoutManager removeTextContainerAtIndex: 0];
+    expect([whole usesInspectorBar] && [barOf(scrollView) performSelector: @selector(client)] == whole,
+           "and when it moves back to one view");
+
+    // Back once more in the sample's own order: the container joins first, then the pages' containers go and the view
+    // enters the scroll view (DocumentWindowController.m:573, :579, :595).
+    page = pageView(&container);
+    pages = [[[NSView alloc] initWithFrame: NSMakeRect(0, 0, 600, 200)] autorelease];
+    [pages addSubview: page];
+    [scrollView setDocumentView: pages];
+    [layoutManager addTextContainer: container];
+    [layoutManager removeTextContainerAtIndex: 0];
+    whole = pageView(&container);
+    [layoutManager insertTextContainer: container atIndex: 0];
+    [layoutManager removeTextContainerAtIndex: 1];
+    [scrollView setDocumentView: whole];
+    expect([whole usesInspectorBar] && [barOf(scrollView) performSelector: @selector(client)] == whole,
+           "also when the container joins before the view is in the scroll view");
+}
+
+// The views already in a layout manager decide for one that moves to it.
+static void testMovingView(void) {
+    NSTextView *staying = textView(@"staying");
+    NSTextView *moving = textView(@"moving");
+    NSScrollView *scrollView = scrollViewOfTwo(staying, moving);
+    [moving setUsesInspectorBar: YES];
+
+    NSTextContainer *container = [[[moving textContainer] retain] autorelease];
+    [[moving layoutManager] removeTextContainerAtIndex: 0];
+    [[staying layoutManager] addTextContainer: container];
+    expect(![moving usesInspectorBar] && ![staying usesInspectorBar] && barOf(scrollView) == nil,
+           "a view takes the setting of the layout manager it moves to");
+}
+
 // A scroll view so low that the title bar of a full size content window leaves less than the bar's height.
 static void testUnderTitleBar(void) {
     NSWindow *window = [[[NSWindow alloc] initWithContentRect: NSMakeRect(0, 0, 600, 300)
@@ -223,6 +313,22 @@ static void testViewGoesFirst(void) {
     expect([bar performSelector: @selector(client)] == nil, "and the bar has forgotten the view that is gone");
     [(NSButton *) control(bar, @"Bold") performClick: nil];
     [scrollView release];
+}
+
+// Storage that arrives after two views joined a layout manager keeps the setting of the first.
+static void testLateStorage(void) {
+    NSLayoutManager *layoutManager = [[[NSLayoutManager alloc] init] autorelease];
+    NSTextContainer *container = nil;
+    NSTextView *first = pageView(&container);
+    [layoutManager addTextContainer: container];
+    [first setUsesInspectorBar: YES];
+    NSTextView *second = pageView(&container);
+    [layoutManager addTextContainer: container];
+    expect([second usesInspectorBar], "a view takes the setting of a layout manager without storage");
+
+    NSTextStorage *storage = [[[NSTextStorage alloc] initWithString: @"late"] autorelease];
+    [layoutManager replaceTextStorage: storage];
+    expect([first usesInspectorBar] && [second usesInspectorBar], "and the setting stays when the storage arrives");
 }
 
 // A window that goes takes its views out while their storage may be gone, so the bar is not updated then. Seen here
@@ -474,6 +580,10 @@ int main(void) {
     expect(barOf(scrollView) == nil, "no bar once the view stops using it");
     expect(NSMinY([[scrollView contentView] frame]) == top, "and the text gets the room back");
 
+    testPages();
+    testSwitchingViews();
+    testMovingView();
+    testLateStorage();
     testLeavingWindow();
     testUnderTitleBar();
     testNib();
