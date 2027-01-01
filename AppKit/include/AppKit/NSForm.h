@@ -23,6 +23,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSForm : NSMatrix
 
+@property CGFloat preferredTextFieldWidth;
+
 - cellAtIndex: (NSInteger) index;
 - (NSInteger) indexOfCellWithTag: (NSInteger) tag;
 - (NSInteger) indexOfSelectedItem;

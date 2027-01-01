@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
 #import <AppKit/NSForm.h>
 #import <AppKit/NSFormCell.h>
 #import <AppKit/NSRaise.h>
@@ -29,6 +30,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (CGFloat) _ownTitleWidth;
 - (CGFloat) _measuredTitleWidth;
 @end
+
+static char preferredTextWidthKey;
 
 @implementation NSForm
 
@@ -66,7 +69,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
     [self _makeRoomForArchivedTitles];
+    if ([coder allowsKeyedCoding])
+        objc_setAssociatedObject(self, &preferredTextWidthKey, [NSNumber numberWithDouble: [coder decodeDoubleForKey: @"NSPreferredTextFieldWidth"]],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC); // the cells have their own
     return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding])
+        if ([self preferredTextFieldWidth] != 0)
+            [coder encodeDouble: [self preferredTextFieldWidth] forKey: @"NSPreferredTextFieldWidth"];
+}
+
+- (CGFloat) preferredTextFieldWidth {
+    return [objc_getAssociatedObject(self, &preferredTextWidthKey) doubleValue];
+}
+
+- (void) setPreferredTextFieldWidth: (CGFloat) width {
+    objc_setAssociatedObject(self, &preferredTextWidthKey, [NSNumber numberWithDouble: width], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    for (id cell in [self cells])
+        if ([cell isKindOfClass: [NSFormCell class]])
+            [cell setPreferredTextFieldWidth: width];
+    [self invalidateIntrinsicContentSize];
+}
+
+- (NSSize) intrinsicContentSize {
+    NSSize size = [super intrinsicContentSize];
+    if ([self preferredTextFieldWidth] > 0) {
+        for (NSCell *cell in [self cells])
+            size.width = MAX(size.width, [cell cellSize].width);
+    }
+    return size;
 }
 
 // Of the titles without a width of their own
@@ -222,7 +256,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [[self cellAtRow: index column: 0] setTitle: title];
     [self _lineUpTitles];
 
-    return [self cellAtRow: index column: 0];
+    NSFormCell *cell = [self cellAtRow: index column: 0];
+    if ([self preferredTextFieldWidth] != 0)
+        [cell setPreferredTextFieldWidth: [self preferredTextFieldWidth]];
+    return cell;
 }
 
 - (void) removeEntryAtIndex: (NSInteger) index {
