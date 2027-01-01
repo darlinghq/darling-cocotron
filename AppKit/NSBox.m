@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSInterfacePart/NSGraphicsStyleInternal.h"
 
 @interface NSView (NSArchivedSubviews)
 - (void) _adoptArchivedSubviews: (NSArray *) views;
@@ -683,7 +684,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // Ask the cell to draw itself now
         // TODO: Should we be doing some sort of clipping setup here?
         [_titleCell setControlView: self];
+        // QUIRK: the title of a new box follows the appearance: white at 85% under DarkAqua. Not documented. Evidence:
+        // black-box renders on macOS 10.14.4 (tier 2), where the text colour of the cell reads as labelColor.
+        // Test: tests/appkit-dark-control-parts.m
+        BOOL followsAppearance = NSAquaDrawsDark() && [_titleCell textColor] == nil;
+        if (followsAppearance)
+            [_titleCell setTextColor: [NSColor labelColor]];
         [_titleCell drawWithFrame: titleRect inView: self];
+        if (followsAppearance)
+            [_titleCell setTextColor: nil];
     }
 }
 
