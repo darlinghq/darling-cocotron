@@ -1,13 +1,30 @@
 name: Darling CI (Submodule)
 
+# Nothing is built by itself, because a build takes hours. The run of a pull request waits until a
+# maintainer approves it, and any branch can be built with "Run workflow" on the Actions page.
 on:
-  push:
-    branches: [ "main", "master" ]
   pull_request:
     types: [ synchronize, opened, reopened, ready_for_review ]
+  workflow_dispatch:
+
+# A new push to a pull request replaces the run of the previous one, also one that still waits.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The repository's ci-approval environment has the maintainers as required reviewers. Unlike in
+  # darling's own workflows, pull requests from forks wait here too.
+  approval:
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    environment: ci-approval
+    steps:
+      - run: echo "Approved"
+
   full_regression:
+    needs: approval
+    if: ${{ !cancelled() && (needs.approval.result == 'success' || needs.approval.result == 'skipped') }}
     runs-on: ubuntu-latest
     steps:
       - name: Run Shared Action
