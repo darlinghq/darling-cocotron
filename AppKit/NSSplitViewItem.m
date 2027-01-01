@@ -26,6 +26,7 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import "NSStubForwarding-Private.h"
+#include <math.h>
 
 const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
 
@@ -79,7 +80,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 // the wrapper the item reported itself collapsed).
 - (void) setHidden: (BOOL) hidden {
     [super setHidden: hidden];
-    [_item _hostViewDidSetHidden: hidden];
+    [_item _hostViewDidSetHidden: [self isHidden]];
 }
 
 - (NSView *) hostedView {
@@ -258,6 +259,40 @@ static const CGFloat accessoryMargin = 9;
 
 - (void) _hostViewDidSetHidden: (BOOL) hidden {
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = hidden;
+    if (NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse) {
+        NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse = NO;
+    } else {
+        NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+    }
+}
+
+- (BOOL) _isAutoCollapsed {
+    return NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed;
+}
+
+- (void) _clearAutoCollapsed {
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+}
+
+- (void) _setAutoCollapsedState: (BOOL) collapsed {
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if (host == nil)
+        return;
+
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = collapsed;
+    NS_EXTRA(NSSplitViewItem, self)->_collapsed = collapsed;
+    if ([host isHidden] == collapsed)
+        return;
+    NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse = YES;
+    @try {
+        [host setHidden: collapsed];
+    } @finally {
+        NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse = NO;
+    }
+    if ([host isHidden] != collapsed) {
+        NS_EXTRA(NSSplitViewItem, self)->_collapsed = [host isHidden];
+        NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+    }
 }
 
 - (NSView *) _existingHostView {
@@ -274,6 +309,7 @@ static const CGFloat accessoryMargin = 9;
 - (void) setCollapsed: (BOOL) collapsed {
     NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
 
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = collapsed;
     if (host == nil || [host isHidden] == collapsed)
         return;
@@ -298,7 +334,17 @@ static const CGFloat accessoryMargin = 9;
 }
 
 - (void) setCanCollapse: (BOOL) canCollapse {
+    BOOL changed = NS_EXTRA(NSSplitViewItem, self)->_canCollapse != canCollapse;
     NS_EXTRA(NSSplitViewItem, self)->_canCollapse = canCollapse;
+    if (!canCollapse)
+        NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+    if (changed) {
+        NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+        if ([[host superview] isKindOfClass: [NSSplitView class]]) {
+            [(NSSplitView *) [host superview] setNeedsUpdateConstraints: YES];
+            [(NSSplitView *) [host superview] setNeedsLayout: YES];
+        }
+    }
 }
 
 - (NSLayoutPriority) holdingPriority {
@@ -335,7 +381,13 @@ static const CGFloat accessoryMargin = 9;
 }
 
 - (void) setMinimumThickness: (CGFloat) minimumThickness {
+    CGFloat previous = NS_EXTRA(NSSplitViewItem, self)->_minimumThickness;
+    if (previous == minimumThickness || (isnan(previous) && isnan(minimumThickness)))
+        return;
     NS_EXTRA(NSSplitViewItem, self)->_minimumThickness = minimumThickness;
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if ([[host superview] isKindOfClass: [NSSplitView class]])
+        [(NSSplitView *) [host superview] setNeedsUpdateConstraints: YES];
 }
 
 - (CGFloat) maximumThickness {
@@ -343,7 +395,13 @@ static const CGFloat accessoryMargin = 9;
 }
 
 - (void) setMaximumThickness: (CGFloat) maximumThickness {
+    CGFloat previous = NS_EXTRA(NSSplitViewItem, self)->_maximumThickness;
+    if (previous == maximumThickness || (isnan(previous) && isnan(maximumThickness)))
+        return;
     NS_EXTRA(NSSplitViewItem, self)->_maximumThickness = maximumThickness;
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if ([[host superview] isKindOfClass: [NSSplitView class]])
+        [(NSSplitView *) [host superview] setNeedsUpdateConstraints: YES];
 }
 
 - (NSSplitViewItemCollapseBehavior) collapseBehavior {
@@ -510,6 +568,7 @@ static const CGFloat accessoryMargin = 9;
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
     [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
     NS_EXTRA(NSSplitViewItem, self)->_hostView = nil;
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
 }
 
 // Not part of -tile: measuring a constraint based view is not for the middle of a layout pass.

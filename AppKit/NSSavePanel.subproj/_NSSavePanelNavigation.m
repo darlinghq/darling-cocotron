@@ -28,6 +28,8 @@ static const char delegateCacheOwnerKey;
 
 static const CGFloat contentWidth = 660, contentHeight = 460;
 static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
+// Our own choice: the Kind column's starting width, and its widest, beyond which names get the room.
+static const CGFloat kindColumnWidth = 180, kindColumnMaxWidth = 260;
 // The message: measured on macOS 10.14.4, 16 points below the top of the content and 18 from each side, centred,
 // in the small system font.
 static const CGFloat messageTop = 16, messageInset = 18, messageSidebarGap = 8;
@@ -390,18 +392,20 @@ static NSTextField *makeLabel(NSString *text, NSRect frame) {
                                     @"Kind", nil, bundle,
                                     @"The kind column of a file panel")];
     [[kindColumn dataCell] setLineBreakMode: NSLineBreakByTruncatingTail];
-    [kindColumn setWidth: 110];
-    [kindColumn setMinWidth: 60];
+    [kindColumn setWidth: kindColumnWidth];
+    [kindColumn setMinWidth: 140];
+    [kindColumn setMaxWidth: kindColumnMaxWidth];
     [kindColumn setEditable: NO];
     [nameColumn setEditable: NO];
     [_list addTableColumn: kindColumn];
-    [nameColumn setWidth: right - listX - 110 - 4 - 16];
+    // less two 3-point intercell spacings, the 2-point border and the 15-point scroller
+    [nameColumn setWidth: right - listX - kindColumnWidth - 6 - 17];
     if ([_list headerView] == nil) {
         NSTableHeaderView *header = [[[NSTableHeaderView alloc]
                 initWithFrame: NSMakeRect(0, 0, right - listX, 17)] autorelease];
         [_list setHeaderView: header];
     }
-    [_list setColumnAutoresizingStyle: NSTableViewFirstColumnOnlyAutoresizingStyle];
+    [_list setColumnAutoresizingStyle: NSTableViewUniformColumnAutoresizingStyle];
     [_list setIndentationPerLevel: 0];
     [_list setAllowsTypeSelect: YES];
     [_list setDataSource: _source];

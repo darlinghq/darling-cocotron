@@ -8,7 +8,11 @@
  * unflipped one is. Darling's layout does not follow the flipping of a parent
  * for the surface, so with sublayers it stays composited.
  *
- * This test checks, for the content view being a flipped view,
+ * A layer inside a flipped parent is placed from the parent's top, and gets a
+ * surface as well.
+ *
+ * This test checks, for the content view being a flipped view, and for a Metal
+ * layer added to the layer of a flipped view,
  * - which way the layer is shown (the private -presentsThroughSwapchain of
  *   Darling's CAMetalLayer);
  * - that the drawable's top half is on screen above its bottom half, if
@@ -43,6 +47,16 @@ static int failures;
 	layer.device = device;
 	layer.framebufferOnly = NO;
 	return layer;
+}
+@end
+
+@interface FlippedView : NSView
+@end
+
+@implementation FlippedView
+- (BOOL)isFlipped
+{
+	return YES;
 }
 @end
 
@@ -190,6 +204,50 @@ int main(void)
 		[layer addSublayer: sublayer];
 		present(layer);
 		check("flipped layer with a sublayer", layer, NO);
+
+		// a Metal layer in the upper half of a flipped view, over white
+		FlippedView *parent = [[FlippedView alloc] initWithFrame: NSMakeRect(0, 0, 200, 100)];
+		parent.wantsLayer = YES;
+		parent.layer.backgroundColor = CGColorCreateGenericRGB(1, 1, 1, 1);
+		window.contentView = parent;
+		spin(0.5);
+		parent.layer.geometryFlipped = YES;
+		CAMetalLayer *inner = [CAMetalLayer layer];
+		inner.device = device;
+		inner.framebufferOnly = NO;
+		inner.frame = CGRectMake(0, 0, 200, 50);
+		inner.drawableSize = CGSizeMake(200 * scale, 50 * scale);
+		[parent.layer addSublayer: inner];
+		present(inner);
+		printf("info: parent geometryFlipped %d\n", parent.layer.geometryFlipped);
+		BOOL surface = onSurface(inner);
+		printf("%s layer in a flipped parent: path %s (expected surface)\n", surface ? "PASS" : "FAIL",
+		       surface ? "surface" : "composited");
+		failures += !surface;
+		const char *grab = getenv("PLANE_GRAB");
+		if (grab != NULL) {
+			char command[1024], line[256];
+			snprintf(command, sizeof command, "%s flipped-test top 20 12 bottom 20 37 below 20 75", grab);
+			FILE *pipe = popen(command, "r");
+			int seen = 0;
+			while (pipe != NULL && fgets(line, sizeof line, pipe) != NULL) {
+				char label[64];
+				unsigned value;
+				if (sscanf(line, "pixel %63s %x", label, &value) != 2)
+					continue;
+				unsigned expected = strcmp(label, "top") == 0 ? 0xFF0000 : strcmp(label, "bottom") == 0 ? 0x0000FF : 0xFFFFFF;
+				printf("%s layer in a flipped parent %s: %06X (expected %06X)\n", value == expected ? "PASS" : "FAIL",
+				       label, value, expected);
+				failures += value != expected;
+				seen++;
+			}
+			if (pipe != NULL)
+				pclose(pipe);
+			if (seen != 3) {
+				printf("FAIL layer in a flipped parent: %d of 3 pixels read\n", seen);
+				failures++;
+			}
+		}
 
 		[window orderOut: nil];
 		printf(failures ? "FAILED\n" : "OK\n");

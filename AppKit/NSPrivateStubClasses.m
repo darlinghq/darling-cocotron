@@ -100,6 +100,26 @@ NS_STUB_FORWARDING
 NS_STUB_FORWARDING
 @end
 
+// Private, Mail links it. Nothing keeps a history of input contexts here. The initializer is a method of its own because
+// the forwarder would answer it with nil. Every other message (updateRecipientNames: in the same start) is forwarded.
+@interface NSInputContextHistory : NSObject
+@end
+
+@implementation NSInputContextHistory
+
+// Sent by a cache-free start of stock Mail (Darling's own "missing message" log, 2027-01-01). GUESS: both types.
+- (instancetype) initWithRecipientIdentifiers: (NSArray *) recipients senderIdentifiers: (NSArray *) senders {
+    static BOOL logged;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"-[NSInputContextHistory initWithRecipientIdentifiers:senderIdentifiers:] is a stub");
+    }
+    return [super init];
+}
+
+NS_STUB_FORWARDING
+@end
+
 @interface NSImageTextFieldCell : NSTextFieldCell
 @end
 @implementation NSImageTextFieldCell

@@ -724,14 +724,21 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 - (void) didCommitParentSurface: (id) token {
     [self completeSubwindowsAfterParentCommit];
 }
+- (void) commitParentSurfaceAgain {
+    __atomic_exchange_n(&_parentCommitPending, 0, __ATOMIC_ACQ_REL); // before the commit: a later one asks again
+    [self commitParentSurface: _surface];
+    [_display flush];
+}
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface {
     if (!parentSurface)
         return;
     [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
     [self stackSubwindows];
     [self updateDrawnRects];
-    union wl_argument none[] = {{.o = NULL}};
-    WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    // Not in the middle of a frame that another thread presents.
+    // Test: tests/appkit-wayland-layer-commit-thread.m
+    if (![(CGSWindowWayland *) _cgsWindow commitPendingState])
+        [self askMainThread: @selector(commitParentSurfaceAgain) pending: &_parentCommitPending];
     [self completeSubwindowsAfterParentCommit];
     if (_mouseWhereDrawn && ![NSThread isMainThread])
         [self askMainThread: @selector(commitDrawnRects) pending: &_drawnRectsPending];
@@ -1289,6 +1296,8 @@ static BOOL isRecent(uint64_t since) {
     // The tracker survives hiding: _frame keeps the fullscreen size, so the size
     // from before fullscreen would be lost if the next map saved it again.
     _pendingFullscreen = _fullscreenRecheckPending = NO;
+    _pendingMaximized = _pendingTiled = _pendingResizing = NO;
+    _refusedSize = _refusedAgainst = NSZeroSize;
     _appSizeUncommitted = NO;
     _fullscreenReported = NO;
     _maximized = NO;
@@ -2560,7 +2569,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingHeight = placed ? 0 : configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
         if (!placed)
             _pendingActivated = NO;
-        _pendingMaximized = _pendingFullscreen = NO;
+        _pendingMaximized = _pendingFullscreen = _pendingTiled = NO;
         [self scheduleConfigureApply];
         return;
     }
@@ -3004,6 +3013,14 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 // Whether the compositor currently holds the window fullscreen.
 - (BOOL) isFullScreen {
     return _mapped && [_cgsWindow toplevelIsFullscreen];
+}
+
+// Whether the compositor dictates the window's size (fullscreen, maximized, or a resizable tiled
+// window), so automatic constraint-based window fitting must not override it.
+- (BOOL) hasCompositorBoundSize {
+    BOOL resizable = (_styleMask & NSWindowStyleMaskResizable) != 0;
+    return _toplevel != NULL && _configured && _popupParent == nil &&
+           (_pendingFullscreen || _pendingMaximized || (_pendingTiled && resizable));
 }
 
 - (void) fullScreenChangedDeferred: (NSNumber *) fullscreen {
