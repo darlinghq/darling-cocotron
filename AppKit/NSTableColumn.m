@@ -28,14 +28,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSTableView (private)
 - (void) _establishBindingsWithDestinationIfUnbound: (id) dest;
+- (void) _writePersistentTableColumns;
 @end
 
 @implementation NSTableColumn
 
 @synthesize identifier = _identifier;
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [coder encodeObject: _identifier forKey: @"NSIdentifier"];
+    [coder encodeObject: NS_EXTRA(NSTableColumn, self)->_headerCell forKey: @"NSHeaderCell"];
+    [coder encodeObject: NS_EXTRA(NSTableColumn, self)->_dataCell forKey: @"NSDataCell"];
+    [coder encodeFloat: NS_EXTRA(NSTableColumn, self)->_width forKey: @"NSWidth"];
+    [coder encodeFloat: NS_EXTRA(NSTableColumn, self)->_minWidth forKey: @"NSMinWidth"];
+    [coder encodeFloat: NS_EXTRA(NSTableColumn, self)->_maxWidth forKey: @"NSMaxWidth"];
+    [coder encodeBool: [self isResizable] forKey: @"NSIsResizeable"];
+    [coder encodeInteger: NS_EXTRA(NSTableColumn, self)->_resizingMask forKey: @"NSResizingMask"];
+    [coder encodeBool: NS_EXTRA(NSTableColumn, self)->_isEditable forKey: @"NSIsEditable"];
+
+    // Our keys, written for what is not the default: how an Apple archive holds these is not known
+    if (NS_EXTRA(NSTableColumn, self)->_hidden)
+        [coder encodeBool: YES forKey: @"DarlingHidden"];
+    if (NS_EXTRA(NSTableColumn, self)->_headerToolTip != nil)
+        [coder encodeObject: NS_EXTRA(NSTableColumn, self)->_headerToolTip forKey: @"DarlingHeaderToolTip"];
+    // A comparator block cannot be archived
+    if ([NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype selector] != NULL)
+        [coder encodeObject: NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype
+                     forKey: @"DarlingSortDescriptorPrototype"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -50,6 +74,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NS_EXTRA(NSTableColumn, self)->_maxWidth = [keyed decodeFloatForKey: @"NSMaxWidth"];
         [self setResizable: [keyed decodeBoolForKey: @"NSIsResizeable"]];
         NS_EXTRA(NSTableColumn, self)->_isEditable = [keyed decodeBoolForKey: @"NSIsEditable"];
+        NS_EXTRA(NSTableColumn, self)->_hidden = [keyed decodeBoolForKey: @"DarlingHidden"];
+        // says more than NSIsResizeable, where it is there
+        if ([keyed containsValueForKey: @"NSResizingMask"])
+            NS_EXTRA(NSTableColumn, self)->_resizingMask = [keyed decodeIntegerForKey: @"NSResizingMask"];
+        NS_EXTRA(NSTableColumn, self)->_headerToolTip = [[keyed decodeObjectForKey: @"DarlingHeaderToolTip"] copy];
+        NS_EXTRA(NSTableColumn, self)->_sortDescriptorPrototype =
+                [[keyed decodeObjectForKey: @"DarlingSortDescriptorPrototype"] retain];
     } else {
         // One layout in every class version, as recorded from Mac archives: identifier,
         // width, minimum width, maximum width, header cell, data cell, resizable byte,
@@ -193,7 +224,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     else if (width < NS_EXTRA(NSTableColumn, self)->_minWidth)
         width = NS_EXTRA(NSTableColumn, self)->_minWidth;
 
+    if (width == NS_EXTRA(NSTableColumn, self)->_width)
+        return;
     NS_EXTRA(NSTableColumn, self)->_width = width;
+    [NS_EXTRA(NSTableColumn, self)->_tableView _writePersistentTableColumns];
 }
 
 // A hidden column is still in tableColumns and in the count; only the layout of the table and of its header
@@ -207,6 +241,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         return;
     NS_EXTRA(NSTableColumn, self)->_hidden = hidden;
     [NS_EXTRA(NSTableColumn, self)->_tableView tile];
+    [NS_EXTRA(NSTableColumn, self)->_tableView _writePersistentTableColumns];
 }
 
 - (void) setMinWidth: (CGFloat) width {
