@@ -136,3 +136,9 @@ popup-level	MacOSProps.c	return level > 0 &&	return level >= 0 &&
 popup-style	MacOSProps.c	return level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return level > 0;
 popup-opaque	MacOSProps.c	!props->opaque && !popup	!props->opaque
 popup-shadow	MacOSProps.c	props->has_shadow && !popup	props->has_shadow
+menu-window-agent	MacOSProps.c	 && state->regular	
+menu-window-early	MacOSProps.c	 && state->running	
+menu-window-hidden	MacOSProps.c	 && !state->hidden	
+menu-window-twice	MacOSProps.c	 && !state->strip_shown	
+menu-window-empty	MacOSProps.c	state->items > 0	state->items >= 0
+menu-window-wide	MacOSProps.c	width > screen ? screen : width	width

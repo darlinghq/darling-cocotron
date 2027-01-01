@@ -59,4 +59,17 @@ int mab_is_popup(long level, uint64_t style_mask);
 // The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
 mab_prop_problem mab_props_problem(const mab_props *props);
 
+// What decides whether the main menu needs a window of its own (MacOSMenuWindow.h).
+typedef struct mab_menu_state {
+    long items;      // of the main menu
+    int regular;     // an application with a menu, not an agent or a tool
+    int running;     // it has started to take events
+    int hidden;      // the user hid it
+    int strip_shown; // a visible window carries the menu
+} mab_menu_state;
+
+int mab_wants_menu_window(const mab_menu_state *state);
+// Its width: the titles, but wide enough for a title bar and no wider than the screen (what is cut off is in the strip's overflow menu).
+double mab_menu_window_width(double titles, double screen);
+
 #endif

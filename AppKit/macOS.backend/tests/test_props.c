@@ -87,5 +87,26 @@ int main(void) {
     p.has_shadow = 0;
     CHECK(mab_props_problem(&p) == MAB_PROP_IGNORES_MOUSE);
 
+    // The window for the main menu: only for an application with a menu that runs, is not hidden and shows the menu nowhere.
+    mab_menu_state wanted = {.items = 1, .regular = 1, .running = 1}, m = wanted;
+    CHECK(mab_wants_menu_window(&m));
+    m.items = 0;
+    CHECK(!mab_wants_menu_window(&m));
+    m = wanted;
+    m.regular = 0;
+    CHECK(!mab_wants_menu_window(&m));
+    m = wanted;
+    m.running = 0;
+    CHECK(!mab_wants_menu_window(&m));
+    m = wanted;
+    m.hidden = 1;
+    CHECK(!mab_wants_menu_window(&m));
+    m = wanted;
+    m.strip_shown = 1;
+    CHECK(!mab_wants_menu_window(&m));
+    CHECK(mab_menu_window_width(300, 1440) == 300);
+    CHECK(mab_menu_window_width(20, 1440) == 160);
+    CHECK(mab_menu_window_width(2000, 1440) == 1440);
+
     CHECK_DONE();
 }

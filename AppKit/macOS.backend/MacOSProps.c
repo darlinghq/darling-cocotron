@@ -44,3 +44,12 @@ mab_prop_problem mab_props_problem(const mab_props *props) {
         return MAB_PROP_IGNORES_MOUSE;
     return MAB_PROP_OK;
 }
+
+int mab_wants_menu_window(const mab_menu_state *state) {
+    return state->items > 0 && state->regular && state->running && !state->hidden && !state->strip_shown;
+}
+
+double mab_menu_window_width(double titles, double screen) {
+    double width = titles < 160 ? 160 : titles;
+    return width > screen ? screen : width;
+}

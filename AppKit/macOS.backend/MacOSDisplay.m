@@ -25,6 +25,7 @@
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSWindow.h>
+#import "MacOSMenuWindow.h"
 #include <unistd.h>
 
 @implementation MacOSDisplay
@@ -55,6 +56,12 @@
 // read. A wait for events starts by taking what the doorbells have not drained yet.
 - (void) willWaitForEvents {
     _CGSProcessNativeConnectionEvents();
+}
+
+- (void) _mainMenuDidChange: (NSMenu *) menu {
+    if (_menuWindow == nil)
+        _menuWindow = [MacOSMenuWindow new];
+    [_menuWindow setMainMenu: menu];
 }
 
 #pragma mark - Windows
