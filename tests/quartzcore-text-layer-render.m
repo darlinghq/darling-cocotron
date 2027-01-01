@@ -10,6 +10,7 @@
 #import <OpenGL/gl.h>
 #import <QuartzCore/QuartzCore.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #define W 120
@@ -199,16 +200,27 @@ int main(void) {
         render();
         CHECK(litExtent(&minX, &maxX, &minY, &maxY) > 0 && maxX < 60 && stemPixels(0, 4) > 0 &&
               stemPixels(maxX - 8, maxX) > 0, "middle: both ends are kept");
-        // The truncated line is aligned by alignmentMode like any other: it is
-        // about 49 px wide here (two capitals and the ellipsis), so flush right
-        // leaves the left edge bare and centred leaves a few pixels on each side.
+        // The truncated line is aligned by alignmentMode like any other. Its
+        // width depends on the font found for the default one (the ellipsis may
+        // be narrower than in Helvetica, and then another capital fits), so the
+        // right and centred positions are compared with the left aligned one.
         textLayer.truncationMode = kCATruncationEnd;
-        textLayer.alignmentMode = kCAAlignmentRight;
         configure(@"HHHHHHHHHH");
-        CHECK(stemPixels(0, 9) == 0 && stemPixels(10, 24) > 0, "end, right aligned: the truncated line is flush right");
+        int leftMin, leftMax;
+        litExtent(&leftMin, &leftMax, &minY, &maxY);
+        textLayer.alignmentMode = kCAAlignmentRight;
+        render();
+        litExtent(&minX, &maxX, &minY, &maxY);
+        int flushShift = minX - leftMin;
+        CHECK(flushShift >= 2 && maxX > 60 - 4 && maxX < 60 && abs((maxX - minX) - (leftMax - leftMin)) <= 1,
+              "end, right aligned: the truncated line is flush right (%d..%d, left aligned %d..%d)",
+              minX, maxX, leftMin, leftMax);
         textLayer.alignmentMode = kCAAlignmentCenter;
         render();
-        CHECK(stemPixels(0, 4) == 0 && stemPixels(5, 14) > 0, "end, centred: the truncated line is centred");
+        litExtent(&minX, &maxX, &minY, &maxY);
+        CHECK(abs((minX - leftMin) * 2 - flushShift) <= 2 && abs((maxX - minX) - (leftMax - leftMin)) <= 1,
+              "end, centred: the truncated line is centred (%d..%d, left aligned %d..%d)",
+              minX, maxX, leftMin, leftMax);
         textLayer.alignmentMode = kCAAlignmentLeft;
         // A wrapped layer is not truncated: a single word wider than it is drawn whole,
         // so its stems reach the right edge where truncation would leave an ellipsis.
