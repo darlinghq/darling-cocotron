@@ -97,26 +97,26 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
         return NULL;
 
     // The pixel size is that of the image createImageAtIndex: makes: every frame
-    // is shown on the whole screen of the file.
-    GraphicsControlBlock gcb = {.TransparentColor = NO_TRANSPARENT_COLOR};
-    DGifSavedExtensionToGCB(_gif, index, &gcb);
-
-    // The delay is in hundredths of a second. DelayTime is what a player waits: a tenth of a second for the delays
-    // below 0.02 s (observed on macOS 26.7.3 for 0 and 0.01 s; 0.02 s and longer are kept).
-    double unclamped = gcb.DelayTime / 100.0;
-    NSDictionary *gif = [NSDictionary dictionaryWithObjectsAndKeys:
-        [NSNumber numberWithDouble: gcb.DelayTime < 2 ? 0.1 : unclamped], @"DelayTime",
-        [NSNumber numberWithDouble: unclamped], @"UnclampedDelayTime",
-        nil];
+    // is shown on the whole screen of the file. GIF files have no resolution.
     NSMutableDictionary *properties = [[NSMutableDictionary alloc] initWithObjectsAndKeys:
         [NSNumber numberWithInt: _gif->SWidth], kO2ImagePropertyPixelWidth,
         [NSNumber numberWithInt: _gif->SHeight], kO2ImagePropertyPixelHeight,
-        [NSNumber numberWithInt: 72], kO2ImagePropertyDPIWidth,
-        [NSNumber numberWithInt: 72], kO2ImagePropertyDPIHeight,
         @"RGB", @"ColorModel",
         [NSNumber numberWithInt: 8], @"Depth",
-        gif, @"{GIF}",
         nil];
+
+    // The delay is in hundredths of a second. DelayTime is what a player waits: a tenth of a second for the delays
+    // below 0.02 s (observed on macOS 26.7.3 for 0 and 0.01 s; 0.02 s and longer are kept). A frame without a graphics
+    // control extension says nothing about its delay.
+    GraphicsControlBlock gcb;
+    if (DGifSavedExtensionToGCB(_gif, index, &gcb) == GIF_OK) {
+        double unclamped = gcb.DelayTime / 100.0;
+        [properties setObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                                       [NSNumber numberWithDouble: gcb.DelayTime < 2 ? 0.1 : unclamped], @"DelayTime",
+                                       [NSNumber numberWithDouble: unclamped], @"UnclampedDelayTime",
+                                       nil]
+                       forKey: @"{GIF}"];
+    }
     if ([self hasAlphaAtIndex: index])
         [properties setObject: [NSNumber numberWithBool: YES] forKey: @"HasAlpha"];
     return (CFDictionaryRef) properties;

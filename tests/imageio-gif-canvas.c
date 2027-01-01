@@ -175,9 +175,43 @@ static void frames(void) {
     check(0, "none");
 }
 
+static double number(CFDictionaryRef dictionary, CFStringRef key) {
+    double value = -1;
+    CFNumberRef number = dictionary ? CFDictionaryGetValue(dictionary, key) : NULL;
+    if (number)
+        CFNumberGetValue(number, kCFNumberDoubleType, &value);
+    return value;
+}
+
+// delay: -1 for a frame without a GIF dictionary
+static void checkProperties(int index, double width, double delay) {
+    CFDictionaryRef all = CGImageSourceCopyPropertiesAtIndex(source, index, NULL);
+    CFDictionaryRef gif = all ? CFDictionaryGetValue(all, kCGImagePropertyGIFDictionary) : NULL;
+    double gotWidth = number(all, kCGImagePropertyPixelWidth), dpi = number(all, kCGImagePropertyDPIWidth);
+    double gotDelay = number(gif, kCGImagePropertyGIFDelayTime);
+    if (gotWidth != width || dpi != -1 || (gif != NULL) != (delay >= 0) || gotDelay != delay) {
+        printf("FAIL %s, frame %d: width %g, resolution %g, delay %g\n", name, index, gotWidth, dpi, gotDelay);
+        failures++;
+    }
+    if (all)
+        CFRelease(all);
+}
+
+static void properties(void) {
+    begin("properties", 4, 3);
+    frame(1, 1, 2, 1, 1, -1, 50, "1");
+    frame(1, 1, 2, 1, -1, -1, 0, "1");
+    frame(1, 1, 2, 1, 1, -1, 0, "1");
+    end();
+    checkProperties(0, 4, 0.5);
+    checkProperties(1, 4, -1);
+    checkProperties(2, 4, 0.1);
+}
+
 int main(void) {
     frames();
+    properties();
     if (failures == 0)
-        puts("PASS: GIF canvas");
+        puts("PASS: GIF canvas and properties");
     return failures != 0;
 }
