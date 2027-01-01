@@ -7,8 +7,8 @@
 //
 
 #import <Foundation/NSObject.h>
-@class NSDictionary, NSLock, NSMutableDictionary, NSUserDefaults,
-        NSUserDefaultsController;
+@class NSCountedSet, NSDictionary, NSLock, NSMutableDictionary, NSMutableSet,
+        NSUserDefaults, NSUserDefaultsController;
 
 @interface NSUserDefaultsControllerProxy : NSObject {
     NSMutableDictionary *_cachedValues;
@@ -17,9 +17,9 @@
     NSDictionary *_initialValues;
     BOOL _appliesImmediately;
     BOOL _invalidated;
-    BOOL _updatingDefaults;
-    BOOL _needsDefaultsUpdate;
-    NSUInteger _generation;
+    NSMutableSet *_editedKeys;
+    NSCountedSet *_writingKeys;
+    NSCountedSet *_changeCounts;
 }
 - (id) initWithController: (NSUserDefaultsController *) controller;
 - (void) invalidate;

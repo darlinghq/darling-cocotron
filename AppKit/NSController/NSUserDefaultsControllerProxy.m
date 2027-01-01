@@ -41,6 +41,9 @@ static BOOL valuesEqual(id a, id b) {
 - (id) initWithController: (NSUserDefaultsController *) controller {
     if ((self = [super init]) != nil) {
         _cachedValues = [NSMutableDictionary new];
+        _editedKeys = [NSMutableSet new];
+        _writingKeys = [NSCountedSet new];
+        _changeCounts = [NSCountedSet new];
         _lock = [NSLock new];
         _defaults = [[controller defaults] retain];
         _initialValues = [[controller initialValues] copy];
@@ -61,7 +64,6 @@ static BOOL valuesEqual(id a, id b) {
     NSDictionary *oldInitial = nil;
     [_lock lock];
     _invalidated = YES;
-    _generation++;
     oldDefaults = _defaults;
     _defaults = nil;
     oldInitial = _initialValues;
@@ -75,6 +77,9 @@ static BOOL valuesEqual(id a, id b) {
 - (void) dealloc {
     [self invalidate];
     [_cachedValues release];
+    [_editedKeys release];
+    [_writingKeys release];
+    [_changeCounts release];
     [_lock release];
     [super dealloc];
 }
@@ -87,7 +92,6 @@ static BOOL valuesEqual(id a, id b) {
         oldInitial = _initialValues;
         _initialValues = copied;
         copied = nil;
-        _generation++;
     }
     [_lock unlock];
     [oldInitial release];
@@ -101,13 +105,59 @@ static BOOL valuesEqual(id a, id b) {
     [_lock unlock];
 }
 
+// Call with _lock held. The old value is autoreleased, so that its dealloc
+// cannot run under the lock.
+- (void) _setCachedValue: (id) value forKey: (NSString *) key {
+    [[[_cachedValues objectForKey: key] retain] autorelease];
+    if (value != nil)
+        [_cachedValues setObject: value forKey: key];
+    else
+        [_cachedValues removeObjectForKey: key];
+    [_changeCounts addObject: key];
+}
+
+// Brings a key that is neither edited nor being written in line with the
+// defaults, and reads again if the key changed while it was being read.
+- (void) _refreshKey: (NSString *) key {
+    id sentinel = deletedSentinel();
+
+    for (;;) {
+        [_lock lock];
+        if (_invalidated || _defaults == nil ||
+            [_editedKeys containsObject: key] ||
+            [_writingKeys countForObject: key] > 0) {
+            [_lock unlock];
+            return;
+        }
+        NSUserDefaults *defaults = [[_defaults retain] autorelease];
+        NSDictionary *initialValues = [[_initialValues retain] autorelease];
+        id cached = [[[_cachedValues objectForKey: key] retain] autorelease];
+        NSUInteger changes = [_changeCounts countForObject: key];
+        [_lock unlock];
+
+        id value = [defaults objectForKey: key];
+        if (value == nil)
+            value = [initialValues objectForKey: key];
+        if (valuesEqual(cached == sentinel ? nil : cached, value))
+            return;
+
+        [self willChangeValueForKey: key];
+        [_lock lock];
+        BOOL stale =
+                _invalidated || changes != [_changeCounts countForObject: key];
+        if (!stale)
+            [self _setCachedValue: value forKey: key];
+        [_lock unlock];
+        [self didChangeValueForKey: key];
+        if (!stale)
+            return;
+    }
+}
+
 - (id) valueForKey: (NSString *) key {
     if (key == nil)
         return nil;
     id sentinel = deletedSentinel();
-    NSUserDefaults *defaults = nil;
-    NSDictionary *initialValues = nil;
-    NSUInteger gen = 0;
 
     [_lock lock];
     if (_invalidated) {
@@ -116,111 +166,95 @@ static BOOL valuesEqual(id a, id b) {
     }
     id cached = [_cachedValues objectForKey: key];
     if (cached != nil) {
-        id result = (cached == sentinel) ? nil : [cached retain];
+        id result = (cached == sentinel) ? nil : [[cached retain] autorelease];
         [_lock unlock];
-        return [result autorelease];
+        return result;
     }
-    defaults = [_defaults retain];
-    initialValues = [_initialValues retain];
-    gen = _generation;
+    NSUserDefaults *defaults = [[_defaults retain] autorelease];
+    NSDictionary *initialValues = [[_initialValues retain] autorelease];
+    NSUInteger changes = [_changeCounts countForObject: key];
     [_lock unlock];
 
     id value = [defaults objectForKey: key];
     if (value == nil)
         value = [initialValues objectForKey: key];
-    [value retain];
     if (value != nil) {
         [_lock lock];
-        if (!_invalidated && _generation == gen)
+        if (!_invalidated && initialValues == _initialValues &&
+            changes == [_changeCounts countForObject: key] &&
+            [_writingKeys countForObject: key] == 0 &&
+            [_cachedValues objectForKey: key] == nil)
             [_cachedValues setObject: value forKey: key];
         [_lock unlock];
     }
-    [defaults release];
-    [initialValues release];
-    return [value autorelease];
+    return value;
 }
 
 - (void) setValue: (id) value forKey: (NSString *) key {
     if (key == nil)
         return;
     id sentinel = deletedSentinel();
-    NSUserDefaults *defaults = nil;
-    BOOL appliesImmediately = NO;
-    id prevCached = nil;
 
     [_lock lock];
     if (_invalidated) {
         [_lock unlock];
         return;
     }
-    defaults = [_defaults retain];
-    appliesImmediately = _appliesImmediately;
+    NSUserDefaults *defaults = [[_defaults retain] autorelease];
+    BOOL appliesImmediately = _appliesImmediately;
     [_lock unlock];
 
-    BOOL didWillChange = NO;
-    @try {
-        [self willChangeValueForKey: key];
-        didWillChange = YES;
+    BOOL writes = appliesImmediately && defaults != nil;
 
-        [_lock lock];
-        prevCached = [[_cachedValues objectForKey: key] retain];
-        if (!_invalidated) {
-            if (value != nil)
-                [_cachedValues setObject: value forKey: key];
-            else if (!appliesImmediately)
-                [_cachedValues setObject: sentinel forKey: key];
-            else
-                [_cachedValues removeObjectForKey: key];
-            _generation++;
+    [self willChangeValueForKey: key];
+    [_lock lock];
+    if (writes)
+        [_writingKeys addObject: key];
+    if (!_invalidated) {
+        if (appliesImmediately) {
+            [_editedKeys removeObject: key];
+            [self _setCachedValue: value forKey: key];
+        } else {
+            [_editedKeys addObject: key];
+            [self _setCachedValue: value != nil ? value : sentinel forKey: key];
         }
-        [_lock unlock];
+    }
+    [_lock unlock];
 
-        if (appliesImmediately && defaults != nil) {
-            @try {
-                if (value != nil)
-                    [defaults setObject: value forKey: key];
-                else
-                    [defaults removeObjectForKey: key];
-            } @catch (id ex) {
-                [_lock lock];
-                if (!_invalidated) {
-                    if (prevCached != nil)
-                        [_cachedValues setObject: prevCached forKey: key];
-                    else
-                        [_cachedValues removeObjectForKey: key];
-                    _generation++;
-                }
-                [_lock unlock];
-                @throw;
-            }
+    @try {
+        if (writes) {
+            if (value != nil)
+                [defaults setObject: value forKey: key];
+            else
+                [defaults removeObjectForKey: key];
         }
     } @finally {
-        if (didWillChange)
-            [self didChangeValueForKey: key];
-        [prevCached release];
-        [defaults release];
+        if (writes) {
+            [_lock lock];
+            [_writingKeys removeObject: key];
+            [_lock unlock];
+        }
+        [self didChangeValueForKey: key];
     }
+
+    // A change made elsewhere during the write was skipped; a value that the
+    // defaults refused is dropped.
+    if (writes)
+        [self _refreshKey: key];
 }
 
 - (void) revert {
-    NSArray *keys = nil;
     [_lock lock];
-    keys = [[_cachedValues allKeys] retain];
+    NSArray *keys = [_cachedValues allKeys];
     [_lock unlock];
-    @try {
-        for (NSString *key in keys) {
-            [self willChangeValueForKey: key];
-            @try {
-                [_lock lock];
-                [_cachedValues removeObjectForKey: key];
-                _generation++;
-                [_lock unlock];
-            } @finally {
-                [self didChangeValueForKey: key];
-            }
-        }
-    } @finally {
-        [keys release];
+
+    for (NSString *key in keys) {
+        [self willChangeValueForKey: key];
+        [_lock lock];
+        [_editedKeys removeObject: key];
+        [self _setCachedValue: nil forKey: key];
+        [_lock unlock];
+        [self didChangeValueForKey: key];
     }
 }
 
@@ -228,171 +262,73 @@ static BOOL valuesEqual(id a, id b) {
     id sentinel = deletedSentinel();
     NSDictionary *snapshot = nil;
     NSUserDefaults *defaults = nil;
+
     [_lock lock];
     if (!_invalidated) {
-        snapshot = [_cachedValues copy];
-        defaults = [_defaults retain];
+        snapshot = [[_cachedValues copy] autorelease];
+        defaults = [[_defaults retain] autorelease];
     }
     [_lock unlock];
-    @try {
-        if (defaults != nil) {
-            for (NSString *key in snapshot) {
-                id val = [snapshot objectForKey: key];
-                if (val == sentinel) {
-                    [defaults removeObjectForKey: key];
-                    [_lock lock];
-                    if ([_cachedValues objectForKey: key] == sentinel) {
-                        [_cachedValues removeObjectForKey: key];
-                        _generation++;
-                    }
-                    [_lock unlock];
-                } else {
-                    [defaults setObject: val forKey: key];
-                }
-            }
+
+    if (defaults == nil)
+        return;
+    for (NSString *key in snapshot) {
+        id val = [snapshot objectForKey: key];
+        if (val == sentinel)
+            [defaults removeObjectForKey: key];
+        else
+            [defaults setObject: val forKey: key];
+
+        [_lock lock];
+        if ([_cachedValues objectForKey: key] == val) {
+            [_editedKeys removeObject: key];
+            if (val == sentinel)
+                [self _setCachedValue: nil forKey: key];
         }
-    } @finally {
-        [snapshot release];
-        [defaults release];
+        [_lock unlock];
+        [self _refreshKey: key];
     }
 }
 
 - (void) revertToInitialValues {
-    NSArray *keys = nil;
-    NSDictionary *initial = nil;
     [_lock lock];
-    keys = [[_cachedValues allKeys] retain];
-    initial = [_initialValues retain];
+    NSArray *keys = [_cachedValues allKeys];
+    NSDictionary *initial = [[_initialValues retain] autorelease];
     [_lock unlock];
-    @try {
-        for (NSString *key in keys) {
-            [self willChangeValueForKey: key];
-            @try {
-                id val = [initial objectForKey: key];
-                [_lock lock];
-                if (!_invalidated) {
-                    if (val != nil)
-                        [_cachedValues setObject: val forKey: key];
-                    else
-                        [_cachedValues removeObjectForKey: key];
-                    _generation++;
-                }
-                [_lock unlock];
-            } @finally {
-                [self didChangeValueForKey: key];
-            }
+
+    for (NSString *key in keys) {
+        [self willChangeValueForKey: key];
+        id val = [initial objectForKey: key];
+        [_lock lock];
+        if (!_invalidated) {
+            if (val != nil && !_appliesImmediately)
+                [_editedKeys addObject: key];
+            else
+                [_editedKeys removeObject: key];
+            [self _setCachedValue: val forKey: key];
         }
-    } @finally {
-        [keys release];
-        [initial release];
+        [_lock unlock];
+        [self didChangeValueForKey: key];
     }
 }
 
 - (void) userDefaultsDidChange: (id) notification {
     (void)notification;
-    id sentinel = deletedSentinel();
 
     [_lock lock];
     if (_invalidated || _defaults == nil) {
         [_lock unlock];
         return;
     }
-    if (_updatingDefaults) {
-        _needsDefaultsUpdate = YES;
-        [_lock unlock];
-        return;
-    }
-    _updatingDefaults = YES;
+    NSUserDefaults *defaults = [[_defaults retain] autorelease];
+    NSMutableSet *keys = [NSMutableSet setWithArray: [_cachedValues allKeys]];
     [_lock unlock];
 
-    BOOL ownsUpdating = YES;
-    @try {
-        for (;;) {
-            NSUserDefaults *defaults = nil;
-            NSDictionary *initialValues = nil;
-            NSArray *cachedKeys = nil;
-            NSUInteger repGen = 0;
-
-            [_lock lock];
-            _needsDefaultsUpdate = NO;
-            if (_invalidated || _defaults == nil) {
-                _updatingDefaults = NO;
-                ownsUpdating = NO;
-                [_lock unlock];
-                break;
-            }
-            defaults = [_defaults retain];
-            initialValues = [_initialValues retain];
-            cachedKeys = [[_cachedValues allKeys] retain];
-            repGen = _generation;
-            [_lock unlock];
-
-            @try {
-                NSDictionary *rep = [defaults dictionaryRepresentation];
-                NSMutableSet *allKeys = [NSMutableSet setWithArray: [rep allKeys]];
-                [allKeys addObjectsFromArray: cachedKeys];
-
-                for (NSString *key in allKeys) {
-                    id rawCached = nil;
-                    [_lock lock];
-                    if (_invalidated || _generation != repGen) {
-                        [_lock unlock];
-                        break;
-                    }
-                    rawCached = [[_cachedValues objectForKey: key] retain];
-                    [_lock unlock];
-
-                    id val = (rawCached == sentinel) ? nil : rawCached;
-                    id repVal = [rep objectForKey: key];
-                    id effectiveNew = [(repVal != nil ? repVal : [initialValues objectForKey: key]) retain];
-                    @try {
-                        if (!valuesEqual(val, effectiveNew)) {
-                            BOOL didWill = NO;
-                            @try {
-                                [self willChangeValueForKey: key];
-                                didWill = YES;
-                                [_lock lock];
-                                if (!_invalidated && _generation == repGen) {
-                                    if (effectiveNew != nil)
-                                        [_cachedValues setObject: effectiveNew forKey: key];
-                                    else
-                                        [_cachedValues removeObjectForKey: key];
-                                    _generation++;
-                                    repGen = _generation;
-                                }
-                                [_lock unlock];
-                            } @finally {
-                                if (didWill)
-                                    [self didChangeValueForKey: key];
-                            }
-                        }
-                    } @finally {
-                        [rawCached release];
-                        [effectiveNew release];
-                    }
-                }
-            } @finally {
-                [cachedKeys release];
-                [initialValues release];
-                [defaults release];
-            }
-
-            [_lock lock];
-            if (!_needsDefaultsUpdate || _invalidated || _defaults == nil) {
-                _updatingDefaults = NO;
-                ownsUpdating = NO;
-                [_lock unlock];
-                break;
-            }
-            [_lock unlock];
-        }
-    } @finally {
-        if (ownsUpdating) {
-            [_lock lock];
-            _updatingDefaults = NO;
-            [_lock unlock];
-        }
-    }
+    // Only the names: its values do not follow the search order of
+    // objectForKey:.
+    [keys addObjectsFromArray: [[defaults dictionaryRepresentation] allKeys]];
+    for (NSString *key in keys)
+        [self _refreshKey: key];
 }
 
 - (BOOL) hasUnappliedChanges {
