@@ -33,6 +33,9 @@ static void expect(BOOL ok, const char *fmt, ...) {
     NSPasteboard *_pasteboard;
     id _source;
     NSDragOperation _mask;
+    NSDraggingFormation _formation;
+    BOOL _animates;
+    NSInteger _validItems;
 }
 @property (nonatomic, retain) NSPasteboard *pasteboard;
 @property (nonatomic, assign) id source;
@@ -41,7 +44,7 @@ static void expect(BOOL ok, const char *fmt, ...) {
 
 @implementation StubDragInfo
 @synthesize pasteboard = _pasteboard, source = _source, mask = _mask;
-@synthesize draggingFormation, animatesToDestination, numberOfValidItemsForDrop;
+@synthesize draggingFormation = _formation, animatesToDestination = _animates, numberOfValidItemsForDrop = _validItems;
 - (id) init {
     if ((self = [super init]) != nil)
         _mask = NSDragOperationEvery;
