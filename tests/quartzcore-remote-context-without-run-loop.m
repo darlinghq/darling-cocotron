@@ -8,7 +8,7 @@
 // the window leaves the layers of other processes out there).
 // Animations are not covered: the window server runs them on macOS, and here they need the run loop.
 //
-// Needs a GL-capable backend (Xvfb for X11, a compositor for Wayland).
+// Needs a display. Skipped where a window drawn by the GPU cannot be captured (Wayland).
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <spawn.h>
@@ -77,6 +77,7 @@ static int child(void) {
 }
 
 static BOOL shows(NSWindow *window, CGFloat red, CGFloat green, CGFloat blue) {
+    BOOL captured = NO;
     for (int i = 0; i < 50; i++) {
         @autoreleasepool {
             [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.1]];
@@ -84,6 +85,7 @@ static BOOL shows(NSWindow *window, CGFloat red, CGFloat green, CGFloat blue) {
                                                        (CGWindowID) window.windowNumber, kCGWindowImageBoundsIgnoreFraming);
             if (image == NULL)
                 continue;
+            captured = YES;
             NSBitmapImageRep *bitmap = [[[NSBitmapImageRep alloc] initWithCGImage: image] autorelease];
             CGImageRelease(image);
             NSColor *color = [[bitmap colorAtX: bitmap.pixelsWide / 2 y: bitmap.pixelsHigh / 2]
@@ -92,6 +94,11 @@ static BOOL shows(NSWindow *window, CGFloat red, CGFloat green, CGFloat blue) {
                 fabs(color.blueComponent - blue) < 0.35)
                 return YES;
         }
+    }
+    if (!captured) {
+        // The child ends with the pipe
+        printf("SKIP: the window cannot be captured\n");
+        exit(77);
     }
     return NO;
 }

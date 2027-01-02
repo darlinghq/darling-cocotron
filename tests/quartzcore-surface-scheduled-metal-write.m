@@ -5,7 +5,7 @@
 // renderer knows it. The work here clears the surface after enough other work to still run when the layer is
 // drawn. Passes on macOS 27.3.
 //
-// Needs a GL-capable backend (Xvfb for X11, a compositor for Wayland) and a Metal device.
+// Needs a display and a Metal device. Skipped where a window drawn by the GPU cannot be captured (Wayland).
 #import <AppKit/AppKit.h>
 #import <IOSurface/IOSurface.h>
 #import <Metal/Metal.h>
@@ -37,6 +37,8 @@ extern CAContextID CGSMainConnectionID(void);
 @property CAContextID contextId;
 @end
 
+static BOOL captured;
+
 static BOOL shows(NSWindow *window, MTLClearColor wanted) {
     for (int i = 0; i < 20; i++) {
         @autoreleasepool {
@@ -45,6 +47,7 @@ static BOOL shows(NSWindow *window, MTLClearColor wanted) {
                                                        (CGWindowID) window.windowNumber, kCGWindowImageBoundsIgnoreFraming);
             if (image == NULL)
                 continue;
+            captured = YES;
             NSBitmapImageRep *bitmap = [[[NSBitmapImageRep alloc] initWithCGImage: image] autorelease];
             CGImageRelease(image);
             NSColor *color = [[bitmap colorAtX: bitmap.pixelsWide / 2 y: bitmap.pixelsHigh / 2]
@@ -152,7 +155,12 @@ int main(void) {
                 layer.contents = (id) surfaces[!next];
                 layer.contents = (id) surfaces[next];
                 [CATransaction commit];
-                if (!shows(window, color)) {
+                const BOOL shown = shows(window, color);
+                if (!captured) {
+                    printf("SKIP: the window cannot be captured\n");
+                    return 77;
+                }
+                if (!shown) {
                     printf("FAIL: frame %d is not shown%s\n", i, remote ? " by the host layer" : "");
                     failures++;
                 }
