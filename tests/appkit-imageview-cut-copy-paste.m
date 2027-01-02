@@ -93,7 +93,8 @@ int main(void) {
     NSMenuItem *otherItem = makeItem(@selector(noop:));
 
     // 1. Defaults and allowsCutCopyPaste == NO gates.
-    expect(![view allowsCutCopyPaste], "allowsCutCopyPaste defaults to NO");
+    expect([view allowsCutCopyPaste], "allowsCutCopyPaste defaults to YES");
+    [view setAllowsCutCopyPaste: NO];
     [view setEditable: YES];
     [view setImage: img4];
     [pb clearContents];

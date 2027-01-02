@@ -273,10 +273,11 @@ static char symbolImageHiddenKey;
     _action = action;
 }
 
-static char imageViewAllowsCutCopyPasteKey;
+static char imageViewRefusesCutCopyPasteKey;
 
+// YES for a new view: observed on macOS 26.7.3 and Mac OS X 10.14.4. Test: tests/appkit-imageview-cut-copy-paste.m
 - (BOOL) allowsCutCopyPaste {
-    return objc_getAssociatedObject(self, &imageViewAllowsCutCopyPasteKey) != nil;
+    return objc_getAssociatedObject(self, &imageViewRefusesCutCopyPasteKey) == nil;
 }
 
 - (_NSImageViewAnimationState *) _animationStateCreateIfNeeded: (BOOL) create {
@@ -546,8 +547,8 @@ static char imageViewAllowsCutCopyPasteKey;
 }
 
 - (void) setAllowsCutCopyPaste: (BOOL) allow {
-    objc_setAssociatedObject(self, &imageViewAllowsCutCopyPasteKey,
-                             allow ? [NSNumber numberWithBool: YES] : nil,
+    objc_setAssociatedObject(self, &imageViewRefusesCutCopyPasteKey,
+                             allow ? nil : [NSNumber numberWithBool: YES],
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
