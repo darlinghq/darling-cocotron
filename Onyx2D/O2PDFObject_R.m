@@ -79,4 +79,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _number;
 }
 
+- (O2PDFInteger) generation {
+    return _generation;
+}
+
+- (O2PDFxref *) xref {
+    return _xref;
+}
+
 @end
