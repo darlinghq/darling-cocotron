@@ -193,6 +193,9 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         // Where the superview draws text of the view that reaches past its bounds, in the superview's coordinates.
         NSRect _textOverhang;
         BOOL _textOverhangKnown;
+        // Whether the last display pass drew subviews' focus rings or text overhangs into the view's layer.
+        BOOL _layerHasSubviewFocusRings;
+        BOOL _layerHasSubviewTextOverhangs;
         BOOL _hasPreparedContentRect;
         NSRect _preparedContentRect;
         BOOL _acceptsTouchEvents;
