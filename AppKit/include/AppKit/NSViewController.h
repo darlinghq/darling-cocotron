@@ -4,6 +4,7 @@
 #import <AppKit/NSStoryboardSegue.h>
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 
+@class NSExtensionContext;
 @class NSView, NSStoryboard, NSViewController;
 @protocol NSViewControllerPresentationAnimator;
 
@@ -37,6 +38,8 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
         NSViewController *_parentViewController;
         NSStoryboard *_storyboard;
         NSDictionary *_externalObjectsTableForViewLoading;
+        NSView *_sourceItemView;
+        NSPoint _preferredScreenOrigin;
         NSSize _preferredContentSize;
         NSArray *_preferredSizeConstraints; // the width and the height of the view
         NSMutableArray *_editors; // registered via objectDidBeginEditing:
@@ -58,6 +61,14 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 - (null_unspecified NSString *) nibName;
 - (nullable NSBundle *) nibBundle;
 
+@property(nullable, readonly, strong) NSView *viewIfLoaded API_AVAILABLE(macos(14.0));
+@property(nullable, readonly, strong) NSExtensionContext *extensionContext API_AVAILABLE(macos(10.10));
+@property(nullable, retain) NSView *sourceItemView API_AVAILABLE(macos(10.10));
+@property NSPoint preferredScreenOrigin;
+@property(readonly) NSSize preferredMinimumSize;
+@property(readonly) NSSize preferredMaximumSize;
+- (void) preferredContentSizeDidChangeForViewController: (NSViewController *) controller;
+- (void) viewWillTransitionToSize: (NSSize) newSize;
 @property (retain, null_resettable) NSView *view;
 @property(copy) NSArray<__kindof NSViewController *> *childViewControllers;
 @property(nullable, readonly) NSViewController *parentViewController;
@@ -149,6 +160,13 @@ typedef NS_OPTIONS(NSUInteger, NSViewControllerTransitionOptions) {
 @interface NSViewController (NSViewControllerPresentationAndTransitionStyles)
 - (void) presentViewControllerAsSheet: (NSViewController *) viewController API_AVAILABLE(macos(10.10));
 - (void) presentViewControllerAsModalWindow: (NSViewController *) viewController API_AVAILABLE(macos(10.10));
+- (void) presentViewController: (NSViewController *) viewController
+        asPopoverRelativeToRect: (NSRect) positioningRect
+                         ofView: (NSView *) positioningView
+                  preferredEdge: (NSRectEdge) preferredEdge
+                       behavior: (NSPopoverBehavior) behavior
+             hasFullSizeContent: (BOOL) hasFullSizeContent API_AVAILABLE(macos(14.0));
+
 - (void) presentViewController: (NSViewController *) viewController
         asPopoverRelativeToRect: (NSRect) positioningRect
                          ofView: (NSView *) positioningView

@@ -46,6 +46,14 @@ NSSize DarlingLayoutMaxFittingSize(id root);
 // currentSize when the subtree has no constraints or they cannot be satisfied.
 NSSize DarlingLayoutPreferredSize(id root, NSSize currentSize);
 
+@class NSLayoutAnchor;
+
+// Auto Layout debugging queries inspect a separate solver so the layout pass
+// can continue to use its existing solution and cached input.
+BOOL DarlingLayoutHasAmbiguity(id item, NSLayoutAnchor *anchor);
+void DarlingLayoutExerciseAmbiguity(id view);
+NSArray *DarlingLayoutAffectingConstraints(id item, NSLayoutAnchor *anchor, NSInteger axis);
+
 // Every change that can change a layout result (constraints, frames, intrinsic sizes, the view
 // tree, layout flags) advances a generation count. A pass remembers the generation it was made
 // at, so a display cycle can skip layout when nothing changed since.

@@ -26,6 +26,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <objc/runtime.h>
 
+// NSCell.m
+@interface NSCell (NSTrackableCells)
+- (NSCellHitResult) _trackableHitForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view;
+@end
+
 @implementation NSLevelIndicatorCell
 
 // Keyed only: NSCell raises for any other coder. The value is the cell's contents.
@@ -93,6 +98,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfMajorTickMarks = 0;
     _tickMarkPosition = NSTickMarkBelow;
     return self;
+}
+
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    return [self _trackableHitForEvent: event inRect: frame ofView: view];
+}
+
+// It takes no keys.
+- (BOOL) acceptsFirstResponder {
+    return NO;
 }
 
 - (NSLevelIndicatorStyle) levelIndicatorStyle {

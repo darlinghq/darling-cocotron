@@ -34,6 +34,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSColorScaleSliderCell : NSSliderCell
 @end
 
+// NSCell.m
+@interface NSCell (NSTrackableCells)
+- (NSCellHitResult) _trackableHitForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view;
+@end
+
 @implementation NSSliderCell
 
 // The keys -initWithCoder: reads; there is no unkeyed form
@@ -603,6 +608,10 @@ typedef struct {
     CGFloat thickness = [self _aquaGeometry].thickness;
 
     return [self isVertical] == 1 ? NSMakeSize(thickness, 40000) : NSMakeSize(40000, thickness);
+}
+
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    return [self _trackableHitForEvent: event inRect: frame ofView: view];
 }
 
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) controlView {

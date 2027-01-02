@@ -378,6 +378,16 @@ public:
 		}
 	}
 
+	// Read the tableau without publishing any values in the shared Variables.
+	double valueFor( const Variable& variable ) const
+	{
+		auto found = m_vars.find( variable );
+		if( found == m_vars.end() )
+			return 0.0;
+		const Row* row = findRow( found->second );
+		return row ? row->constant() : 0.0;
+	}
+
 	/* Update the values of the external solver variables.
 
 	*/

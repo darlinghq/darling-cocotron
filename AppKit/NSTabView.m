@@ -132,6 +132,7 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
                 [keyed decodeBoolForKey: @"NSAllowTruncatedLabels"];
         _drawsBackground = [keyed decodeBoolForKey: @"NSDrawsBackground"];
         _controlSize = (flags & 0x18000000) >> 27;
+        NS_EXTRA(NSTabView, self)->_controlTint = ((unsigned) flags & 0xE0000000u) >> 29;
         // QUIRK: the font is the archived one, with no default of its own: an archive without the
         // font key gives a tab view whose font is nil, whatever the control size (macOS 10.14.4
         // black-box observation of -font after decoding keyed archives with and without the key
@@ -175,20 +176,17 @@ static NSTabViewType NSTabViewTypeForPositionAndBorder(NSTabViewType current, NS
     return self;
 }
 
-// Keyed only; the keys -initWithCoder: reads, and Darling ones for the rest.
+// Keyed only; the keys -initWithCoder: reads.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    if (![coder allowsKeyedCoding]) {
-        NSUnimplementedMethod();
-        return;
-    }
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArchiveOperationException format: @"NSTabView requires a keyed coder"];
     [super encodeWithCoder: coder];
-    unsigned flags = (((unsigned) _controlSize << 27) & 0x18000000) | (_type & 0x7);
-    [coder encodeInt: (int) flags forKey: @"NSTvFlags"];
     [coder encodeObject: _items forKey: @"NSTabViewItems"];
     [coder encodeObject: _selectedItem forKey: @"NSSelectedTabViewItem"];
+    [coder encodeObject: _font forKey: @"NSFont"];
     [coder encodeBool: _allowsTruncatedLabels forKey: @"NSAllowTruncatedLabels"];
     [coder encodeBool: _drawsBackground forKey: @"NSDrawsBackground"];
-    [coder encodeObject: _font forKey: @"NSFont"];
+    [coder encodeInt: (int) ((([self controlTint] & 7u) << 29) | ((_controlSize & 3u) << 27) | (_type & 7u)) forKey: @"NSTvFlags"];
 }
 
 - initWithFrame: (NSRect) frame {
@@ -405,6 +403,16 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
     return NS_EXTRA(NSTabView, self)->_borderType;
 }
 
+- (NSControlTint) controlTint {
+    return NS_EXTRA(NSTabView, self)->_controlTint;
+}
+
+- (void) setControlTint: (NSControlTint) tint {
+    // The current theme draws its own colors, independent of the legacy tint.
+    NS_EXTRA(NSTabView, self)->_controlTint = tint;
+    [self setNeedsDisplay: YES];
+}
+
 - (BOOL) drawsBackground {
     return _drawsBackground;
 }
@@ -465,6 +473,29 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 
 - (NSArray *) tabViewItems {
     return _items;
+}
+
+- (void) setTabViewItems: (NSArray *) items {
+    if ([_items isEqualToArray: items])
+        return;
+    NSMutableArray *replacement = items ? [items mutableCopy] : [[NSMutableArray alloc] init];
+    NSArray *previous = _items;
+    _items = replacement;
+    for (NSTabViewItem *item in previous) {
+        if ([_items indexOfObjectIdenticalTo: item] == NSNotFound)
+            [item setTabView: nil];
+    }
+    for (NSTabViewItem *item in _items)
+        [item setTabView: self];
+    if ([_items indexOfObjectIdenticalTo: _selectedItem] == NSNotFound) {
+        [[_selectedItem view] removeFromSuperview];
+        _selectedItem = nil;
+        [self selectFirstTabViewItem: nil];
+    }
+    [previous release];
+    if ([_delegate respondsToSelector: @selector(tabViewDidChangeNumberOfTabViewItems:)])
+        [_delegate tabViewDidChangeNumberOfTabViewItems: self];
+    [self setNeedsDisplay: YES];
 }
 
 - (NSTabViewItem *) tabViewItemAtIndex: (NSInteger) index {
@@ -682,6 +713,20 @@ static const CGFloat NSTabViewBoxBottomInset = 10;
 - (void) selectTabViewItemWithIdentifier: identifier {
     [self selectTabViewItemAtIndex:
                     [self indexOfTabViewItemWithIdentifier: identifier]];
+}
+
+- (void) selectNextTabViewItem: (id) sender {
+    NSInteger index = [self indexOfTabViewItem: _selectedItem];
+    if (index == NSNotFound)
+        [self selectFirstTabViewItem: sender];
+    else if (index + 1 < [self numberOfTabViewItems])
+        [self selectTabViewItemAtIndex: index + 1];
+}
+
+- (void) selectPreviousTabViewItem: (id) sender {
+    NSInteger index = [self indexOfTabViewItem: _selectedItem];
+    if (index != NSNotFound && index > 0)
+        [self selectTabViewItemAtIndex: index - 1];
 }
 
 - (void) selectFirstTabViewItem: sender {

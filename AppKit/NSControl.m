@@ -714,6 +714,30 @@ static NSMutableDictionary *cellClassDictionary = nil;
         [self setNeedsDisplay: YES];
 }
 
+- (NSRect) expansionFrameWithFrame: (NSRect) frame {
+    return _cell ? [_cell expansionFrameWithFrame: frame inView: self] : NSZeroRect;
+}
+
+- (void) drawWithExpansionFrame: (NSRect) frame inView: (NSView *) view {
+    [_cell drawWithExpansionFrame: frame inView: view];
+}
+
+- (void) editWithFrame: (NSRect) frame editor: (NSText *) editor delegate: (id) delegate event: (NSEvent *) event {
+    editor = [_cell setUpFieldEditorAttributes: editor];
+    [_cell editWithFrame: frame inView: self editor: editor delegate: delegate event: event];
+}
+
+- (void) selectWithFrame: (NSRect) frame editor: (NSText *) editor delegate: (id) delegate
+                   start: (NSInteger) start length: (NSInteger) length {
+    editor = [_cell setUpFieldEditorAttributes: editor];
+    [_cell selectWithFrame: frame inView: self editor: editor delegate: delegate start: start length: length];
+}
+
+- (void) endEditing: (NSText *) editor {
+    if (editor != nil)
+        [_cell endEditing: editor];
+}
+
 // Hmm, shouldn't this just noop?
 - (void) performClick: sender {
     //   NSUnimplementedMethod();

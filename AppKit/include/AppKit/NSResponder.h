@@ -60,6 +60,21 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL) becomeFirstResponder;
 - (BOOL) resignFirstResponder;
 
+- (void) changeModeWithEvent: (NSEvent *) event API_AVAILABLE(macos(10.15));
+- (void) contextMenuKeyDown: (NSEvent *) event API_AVAILABLE(macos(15.0));
+- (void) helpRequested: (NSEvent *) event;
+- (void) mouseCancelled: (NSEvent *) event API_AVAILABLE(macos(26.0));
+- (void) quickLookWithEvent: (NSEvent *) event;
+- (void) smartMagnifyWithEvent: (NSEvent *) event;
+- (void) flushBufferedKeyEvents;
+- (BOOL) performMnemonic: (NSString *) mnemonic API_DEPRECATED("Mnemonics do nothing", macos(10.0, 10.8));
+- (BOOL) shouldBeTreatedAsInkEvent: (NSEvent *) event;
+- (BOOL) validateProposedFirstResponder: (NSResponder *) responder forEvent: (nullable NSEvent *) event;
+- (BOOL) wantsForwardedScrollEventsForAxis: (NSEventGestureAxis) axis API_AVAILABLE(macos(10.7));
+- (BOOL) wantsScrollEventsForSwipeTrackingOnAxis: (NSEventGestureAxis) axis API_AVAILABLE(macos(10.7));
+- (IBAction) showContextHelp: (nullable id) sender;
++ (NSArray<Class> *) allowedClassesForRestorableStateKeyPath: (NSString *) keyPath API_AVAILABLE(macos(10.13));
+
 - (void) flagsChanged: (NSEvent *) event NS_SWIFT_NAME(flagsChanged(with:));
 
 - (NSError *) willPresentError: (NSError *) error;

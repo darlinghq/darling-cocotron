@@ -374,6 +374,15 @@ NS_EXTRA_DEALLOC(NSScroller)
     return display != nil ? [display scrollerWidth] : [DarlingDisplay systemScrollerWidth];
 }
 
++ (BOOL) isCompatibleWithOverlayScrollers {
+    // Subclasses opt in after ensuring their overrides handle overlay drawing.
+    return self == [NSScroller class];
+}
+
++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize {
+    return [self scrollerWidthForControlSize: controlSize scrollerStyle: NSScrollerStyleLegacy];
+}
+
 + (NSScrollerStyle) preferredScrollerStyle {
     // The "Show scroll bars" setting. Its automatic choice depends on
     // whether a trackpad is in use, which is not known here, so it gives

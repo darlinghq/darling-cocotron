@@ -20,6 +20,8 @@
 #import <AppKit/NSView.h>
 #import <AppKit/AppKitIvarLayout.h>
 
+#import <AppKit/NSCell.h>
+
 @class NSImage;
 
 typedef NS_ENUM(NSInteger, NSVisualEffectMaterial) {
@@ -63,6 +65,7 @@ typedef NS_ENUM(NSInteger, NSVisualEffectState) {
     BOOL _emphasized;
     NS_LEGACY_IVAR_PAD(_NSVisualEffectViewReserved, 40)
 }
+@property(readonly) NSBackgroundStyle interiorBackgroundStyle API_AVAILABLE(macos(10.10));
 @property NSVisualEffectMaterial material;
 @property NSVisualEffectBlendingMode blendingMode;
 @property NSVisualEffectState state;

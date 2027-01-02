@@ -136,9 +136,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSRect rect = [_ruler bounds];
 
     NSPoint location = NSMakePoint(_markerLocation, _markerLocation);
-    if ([_ruler clientView]) {
-        location = [_ruler convertPoint: location
-                               fromView: [_ruler clientView]];
+    NSView *client = [_ruler clientView];
+    if (client) {
+        if ([client respondsToSelector: @selector(rulerView:pointForLocation:)])
+            location = [client rulerView: _ruler pointForLocation: _markerLocation];
+        location = [_ruler convertPoint: location fromView: client];
     } else {
         location = [_ruler
                 convertPoint: location
@@ -182,6 +184,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         trackedView = _ruler.enclosingScrollView.documentView;
     }
     point = [_ruler convertPoint: point toView: trackedView];
+    if (_ruler.clientView != nil && [trackedView respondsToSelector: @selector(rulerView:locationForPoint:)])
+        return [trackedView rulerView: _ruler locationForPoint: point];
     CGFloat newLocation =
             [_ruler orientation] == NSHorizontalRuler ? point.x : point.y;
 
@@ -266,8 +270,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             point = [_ruler convertPoint: [event locationInWindow]
                                 fromView: nil];
             _isPinned = YES;
-            if (NSMouseInRect(point, [_ruler bounds], [_ruler isFlipped]) ==
-                NO) {
+            if ([self isRemovable] &&
+                    !NSMouseInRect(point, [_ruler bounds], [_ruler isFlipped])) {
                 if (respondToShouldRemoveMarker) {
                     _isPinned = [[_ruler clientView] rulerView: _ruler
                                             shouldRemoveMarker: self] == NO;

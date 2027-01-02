@@ -95,15 +95,13 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 
 // Keyed only; the keys -initWithCoder: reads, and Darling ones for the rest.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    if (![coder allowsKeyedCoding]) {
-        NSUnimplementedMethod();
-        return;
-    }
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArchiveOperationException format: @"a tab view item needs a keyed archiver"];
     [coder encodeObject: _identifier forKey: @"NSIdentifier"];
     [coder encodeObject: _label forKey: @"NSLabel"];
     [coder encodeObject: _view forKey: @"NSView"];
-    [coder encodeConditionalObject: _tabView forKey: @"NSTabView"];
     [coder encodeObject: _color forKey: @"NSColor"];
+    [coder encodeConditionalObject: _tabView forKey: @"NSTabView"];
     [coder encodeObject: [self image] forKey: @"DarlingImage"];
     [coder encodeObject: [self toolTip] forKey: @"DarlingToolTip"];
     [coder encodeConditionalObject: _initialFirstResponder forKey: @"DarlingInitialFirstResponder"];
