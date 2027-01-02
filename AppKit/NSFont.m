@@ -511,12 +511,30 @@ static NSFont *userFontFromDefaults(CGFloat size, NSString *nameKey, NSString *s
     return userFontFromDefaults(size, @"NSFixedPitchFont", @"NSFixedPitchFontSize", name, menlo ? 11.0 : 10.0);
 }
 
+static void setUserFontInDefaults(NSFont *value, NSString *nameKey, NSString *sizeKey) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (value == nil) {
+        [defaults removeObjectForKey: nameKey];
+        [defaults removeObjectForKey: sizeKey];
+        return;
+    }
+    NSString *name = [value fontName];
+    if ([name length] > 0)
+        [defaults setObject: name forKey: nameKey];
+    else
+        [defaults removeObjectForKey: nameKey];
+    if ([value pointSize] > 0)
+        [defaults setFloat: (float) [value pointSize] forKey: sizeKey];
+    else
+        [defaults removeObjectForKey: sizeKey];
+}
+
 + (void) setUserFont: (NSFont *) value {
-    NSUnimplementedMethod();
+    setUserFontInDefaults(value, @"NSFont", @"NSFontSize");
 }
 
 + (void) setUserFixedPitchFont: (NSFont *) value {
-    NSUnimplementedMethod();
+    setUserFontInDefaults(value, @"NSFixedPitchFont", @"NSFixedPitchFontSize");
 }
 
 + (NSArray *) preferredFontNames {
