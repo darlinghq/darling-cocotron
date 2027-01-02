@@ -1079,7 +1079,7 @@ static Class _rulerViewClass = nil;
 }
 
 - (BOOL) isOpaque {
-    return NS_EXTRA(NSScrollView, self)->_drawsBackground;
+    return [self drawsBackground];
 }
 
 - (BOOL) isFlipped {
@@ -1360,31 +1360,45 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) setContentView: (NSClipView *) clipView {
-    [_clipView removeFromSuperview];
-    [_clipView autorelease];
+    BOOL oldDrawsBackground = [self drawsBackground];
+    NSColor *oldBackgroundColor = [[[self backgroundColor] retain] autorelease];
 
-    _clipView = [clipView retain];
-    [self addSubview: _clipView];
-    if (NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer != nil)
-        [self addSubview: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer
-              positioned: NSWindowAbove
-              relativeTo: _clipView];
-    if (NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer != nil)
-        [self addSubview: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer
-              positioned: NSWindowAbove
-              relativeTo: _clipView];
-    [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-    [_clipView setAutoresizesSubviews: YES];
-    [_clipView setDrawsBackground: NS_EXTRA(NSScrollView, self)->_drawsBackground];
-    if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
-        [self _moveClipViewUnderScrollers];
+    if (_clipView != clipView) {
+        [_clipView removeFromSuperview];
+        [_clipView autorelease];
+
+        _clipView = [clipView retain];
+        if (_clipView != nil) {
+            [self addSubview: _clipView];
+            if (NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer != nil)
+                [self addSubview: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer
+                      positioned: NSWindowAbove
+                      relativeTo: _clipView];
+            if (NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer != nil)
+                [self addSubview: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer
+                      positioned: NSWindowAbove
+                      relativeTo: _clipView];
+            [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+            [_clipView setAutoresizesSubviews: YES];
+            if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
+                [self _moveClipViewUnderScrollers];
+        }
+    }
+
+    BOOL newDrawsBackground = [_clipView drawsBackground];
+    NSColor *newBackgroundColor = [_clipView backgroundColor];
+
     [self tile];
+
+    BOOL colorChanged = (oldBackgroundColor != newBackgroundColor) &&
+                        ![oldBackgroundColor isEqual: newBackgroundColor];
+    if (oldDrawsBackground != newDrawsBackground || colorChanged)
+        [self setNeedsDisplay: YES];
 }
 
 - (void) setDrawsBackground: (BOOL) value {
-    NS_EXTRA(NSScrollView, self)->_drawsBackground = value;
     [_clipView setDrawsBackground: value];
-    if (!NS_EXTRA(NSScrollView, self)->_drawsBackground)
+    if (!value)
         [_clipView setCopiesOnScroll: NO];
     [self setNeedsDisplay: YES];
 }
@@ -1942,9 +1956,12 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
 - (void) drawRect: (NSRect) rect {
 
-    if (NS_EXTRA(NSScrollView, self)->_drawsBackground) {
-        [[self backgroundColor] setFill];
-        NSRectFill(rect);
+    if ([self drawsBackground]) {
+        NSColor *bgColor = [self backgroundColor];
+        if (bgColor != nil) {
+            [bgColor setFill];
+            NSRectFill(rect);
+        }
     }
 
     // The square between a vertical and a horizontal legacy scroller is drawn like their tracks.
