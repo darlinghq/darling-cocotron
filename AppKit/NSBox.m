@@ -299,8 +299,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setFrameSize: (NSSize) size {
+    BOOL wasVertical = NSHeight(_bounds) > NSWidth(_bounds);
     [super setFrameSize: size];
+    if ([self boxType] == NSBoxSeparator && wasVertical != (NSHeight(_bounds) > NSWidth(_bounds)))
+        [self invalidateIntrinsicContentSize];
     [self _tileContentView];
+}
+
+- (void) setBoundsSize: (NSSize) size {
+    BOOL wasVertical = NSHeight(_bounds) > NSWidth(_bounds);
+    [super setBoundsSize: size];
+    if ([self boxType] == NSBoxSeparator && wasVertical != (NSHeight(_bounds) > NSWidth(_bounds)))
+        [self invalidateIntrinsicContentSize];
 }
 
 // macOS 26.7.3 moves the content view when the box is laid out
@@ -321,8 +331,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return NS_EXTRA(NSBox, self)->_isTransparent;
 }
 
+- (NSSize) intrinsicContentSize {
+    if ([self boxType] != NSBoxSeparator)
+        return [super intrinsicContentSize];
+    if (NSHeight(_bounds) > NSWidth(_bounds))
+        return NSMakeSize(1, NSViewNoIntrinsicMetric);
+    return NSMakeSize(NSViewNoIntrinsicMetric, 1);
+}
+
 - (void) setBoxType: (NSBoxType) value {
+    NSBoxType old = NS_EXTRA(NSBox, self)->_boxType;
     NS_EXTRA(NSBox, self)->_boxType = value;
+    if ((old == NSBoxSeparator) != (value == NSBoxSeparator))
+        [self invalidateIntrinsicContentSize];
     [self _tileContentView];
     [self setNeedsDisplay: YES];
 }
@@ -642,9 +663,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         }
     } else if (NS_EXTRA(NSBox, self)->_boxType == NSBoxSeparator) {
         // These are just the simple divider lines
-        [[NSColor grayColor] set];
+        [[NSColor separatorColor] set];
         NSBezierPath *line = [NSBezierPath bezierPath];
-        if (NSWidth(grooveRect) > NSHeight(grooveRect)) {
+        if (NSWidth(grooveRect) >= NSHeight(grooveRect)) {
             [line moveToPoint: NSMakePoint(NSMinX(grooveRect),
                                            NSMidY(grooveRect))];
             [line lineToPoint: NSMakePoint(NSMaxX(grooveRect),
