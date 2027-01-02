@@ -93,8 +93,8 @@ APPKIT_EXPORT NSString *const NSGraphicsContextPSFormat;
 
 + (BOOL) currentContextDrawingToScreen;
 
-@property (readonly) void *graphicsPort;
-@property (readonly) CGContextRef CGContext NS_SWIFT_NAME(cgContext);
+@property (readonly) void *graphicsPort NS_RETURNS_INNER_POINTER;
+@property (readonly) CGContextRef CGContext NS_RETURNS_INNER_POINTER NS_SWIFT_NAME(cgContext);
 - (void) setFocusStack: (null_unspecified NSMutableArray *) stack;
 - (null_unspecified NSMutableArray *) focusStack;
 
