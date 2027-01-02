@@ -118,15 +118,9 @@ static void checkOtherMethods(void)
     CHECK([[[script richTextSource] string] isEqual:@"return 1"], "richTextSource: %s", [[[script richTextSource] string] UTF8String]);
     CHECK([[NSBundle mainBundle] contextHelpForKey:@"nothing"] == nil, "help without a help file");
 
-    dispatch_semaphore_t answered = dispatch_semaphore_create(0);
 #ifdef DARLING
-    // macOS asks the user
-    [[NSWorkspace sharedWorkspace] requestAuthorizationOfType:NSWorkspaceAuthorizationTypeReplaceFile completionHandler:^(NSWorkspaceAuthorization *authorization, NSError *error) {
-        CHECK(authorization != nil && error == nil, "authorization");
-        CHECK([[NSFileManager fileManagerWithAuthorization:authorization] fileExistsAtPath:@"/"], "fileManagerWithAuthorization:");
-        dispatch_semaphore_signal(answered);
-    }];
-    CHECK(dispatch_semaphore_wait(answered, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC)) == 0, "the authorization handler was not called");
+    // no permission to hand in: an ordinary file manager
+    CHECK([[NSFileManager fileManagerWithAuthorization:[[[NSClassFromString(@"NSWorkspaceAuthorization") alloc] init] autorelease]] fileExistsAtPath:@"/"], "fileManagerWithAuthorization:");
 #endif
     NSIndexPath *one = [NSIndexPath indexPathForItem:1 inSection:0], *two = [NSIndexPath indexPathForItem:2 inSection:0];
     CHECK([[NSSet setWithCollectionViewIndexPath:one] isEqual:[NSSet setWithObject:one]], "set of an index path");

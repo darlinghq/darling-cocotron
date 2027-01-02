@@ -929,28 +929,10 @@ static char const *AdditionalLSOpenOptionsKey = "NSWorkspaceOpenConfiguration._a
 
 @end
 
-// Darling has no helper that changes files for other users, and nobody to ask. Every request is granted, and the file manager
-// does what the process itself may do; its errors are those of an ordinary file manager.
 @implementation NSWorkspaceAuthorization
 @end
 
-@implementation NSWorkspace (NSWorkspaceAuthorization)
-
-#if __BLOCKS__
-- (void) requestAuthorizationOfType: (NSWorkspaceAuthorizationType) type
-                  completionHandler: (void (^)(NSWorkspaceAuthorization *authorization, NSError *error)) completionHandler {
-    if (completionHandler == nil)
-        return;
-    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
-        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
-        completionHandler([[[NSWorkspaceAuthorization alloc] init] autorelease], nil);
-        [pool drain];
-    });
-}
-#endif
-
-@end
-
+// Does what the process itself may do; its errors are those of an ordinary file manager.
 @implementation NSFileManager (NSWorkspaceAuthorization)
 
 + (instancetype) fileManagerWithAuthorization: (NSWorkspaceAuthorization *) authorization {
