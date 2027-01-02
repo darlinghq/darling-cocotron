@@ -31,6 +31,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSFontFamily.h>
 #import <AppKit/NSFontTypeface.h>
+#import <objc/runtime.h>
+
+static const char kSavedContentMinSizeKey;
 
 @implementation NSFontPanel
 
@@ -113,11 +116,71 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_setButton setEnabled: value];
 }
 
+- (void) dealloc {
+    [_accessoryView release];
+    [super dealloc];
+}
+
+- (void) _growByHeight: (CGFloat) delta {
+    NSView *content = [self contentView];
+    NSRect frame = [self frame];
+    BOOL resizes = [content autoresizesSubviews];
+
+    frame.size.height += delta;
+    frame.origin.y -= delta;
+    [content setAutoresizesSubviews: NO];
+    [self setFrame: frame display: NO];
+    for (NSView *subview in [content subviews]) {
+        NSPoint origin = [subview frame].origin;
+        [subview setFrameOrigin: NSMakePoint(origin.x, origin.y + delta)];
+    }
+    [content setAutoresizesSubviews: resizes];
+}
+
 - (void) setAccessoryView: (NSView *) view {
+    if (view == _accessoryView)
+        return;
+
+    if (_accessoryView != nil) {
+        CGFloat height = [_accessoryView frame].size.height;
+        [_accessoryView removeFromSuperview];
+        NSValue *savedMin = objc_getAssociatedObject(self, &kSavedContentMinSizeKey);
+        if (savedMin != nil) {
+            [self setContentMinSize: [savedMin sizeValue]];
+            objc_setAssociatedObject(self, &kSavedContentMinSizeKey, nil,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        [self _growByHeight: -height];
+    }
+
     view = [view retain];
     [_accessoryView release];
     _accessoryView = view;
-    NSUnimplementedMethod();
+
+    if (view != nil) {
+        NSView *content = [self contentView];
+        NSRect frame = [view frame];
+        NSSize origMin = [self contentMinSize];
+        objc_setAssociatedObject(self, &kSavedContentMinSizeKey,
+                                 [NSValue valueWithSize: origMin],
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+        if (frame.size.width > [content bounds].size.width) {
+            NSRect winFrame = [self frame];
+            winFrame.size.width += frame.size.width - [content bounds].size.width;
+            [self setFrame: winFrame display: NO];
+        }
+
+        [self _growByHeight: frame.size.height];
+        [self setContentMinSize: NSMakeSize(MAX(origMin.width, frame.size.width),
+                                            origMin.height + frame.size.height)];
+
+        CGFloat width = [content bounds].size.width;
+        frame.origin = NSMakePoint(MAX(0.0, (width - frame.size.width) / 2.0), 0.0);
+        [view setFrame: frame];
+        [view setAutoresizingMask: NSViewMinXMargin | NSViewMaxXMargin | NSViewMaxYMargin];
+        [content addSubview: view];
+    }
 }
 
 - (BOOL) worksWhenModal {
@@ -125,7 +188,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) reloadDefaultFontFamilies {
-    NSUnimplementedMethod();
+    NSString *oldFamily =
+            [[[[_familyMatrix selectedCell] stringValue] retain] autorelease];
+
+    [self buildFamilyMatrix];
+
+    NSArray *names = [self availableFontFamilies];
+    NSUInteger count = [names count];
+    if (count > 0) {
+        NSInteger selectRow = 0;
+        if (oldFamily != nil) {
+            NSUInteger idx = [names indexOfObject: oldFamily];
+            if (idx != NSNotFound)
+                selectRow = (NSInteger) idx;
+        }
+        [_familyMatrix selectCellAtRow: selectRow column: 0];
+        [self buildTypefaceMatrix];
+    } else {
+        [_typefaceMatrix renewRows: 0 columns: 1];
+        [_typefaceMatrix sizeToFit];
+        [_typefaceMatrix setNeedsDisplay: YES];
+    }
 }
 
 - (NSString *) selectedFamilyName {
