@@ -90,6 +90,36 @@ static void removeLink(NSAnimation *trigger, NSAnimation *dependent, BOOL stop) 
     return self;
 }
 
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding]) {
+        [self release];
+        return nil;
+    }
+
+    self = [self initWithDuration: [coder decodeDoubleForKey: @"NSAnimationDuration"]
+                   animationCurve: [coder decodeIntegerForKey: @"NSAnimationAnimationCurve"]];
+    if (self != nil) {
+        if ([coder containsValueForKey: @"NSAnimationFramesPerSecond"])
+            [self setFrameRate: [coder decodeFloatForKey: @"NSAnimationFramesPerSecond"]];
+        [self setAnimationBlockingMode: [coder decodeIntegerForKey: @"NSAnimationAnimationBlockingMode"]];
+        NSArray *marks = [coder decodeObjectForKey: @"NSAnimationProgressMarks"];
+        if (marks != nil)
+            [self setProgressMarks: marks];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"NSAnimation requires keyed coding"];
+
+    [coder encodeDouble: _duration forKey: @"NSAnimationDuration"];
+    [coder encodeInteger: _curve forKey: @"NSAnimationAnimationCurve"];
+    [coder encodeFloat: _frameRate forKey: @"NSAnimationFramesPerSecond"];
+    [coder encodeInteger: _blockingMode forKey: @"NSAnimationAnimationBlockingMode"];
+    [coder encodeObject: _progressMarks forKey: @"NSAnimationProgressMarks"];
+}
+
 - (void) dealloc {
     if (NS_EXTRA_ALLOCATED(NSAnimation, self)) {
         [self clearStartAnimation];

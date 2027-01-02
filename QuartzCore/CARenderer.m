@@ -2453,7 +2453,6 @@ enum { kCornerSegments = 8, kRoundedRectPoints = 4 * (kCornerSegments + 1) };
 // corner is a smoother curve that departs from the straight edges further away
 // (about 1.53 times the radius) and cuts a little more off the corner. It is
 // drawn as the superellipse |x|^n + |y|^n = 1 over that extent.
-static const CGFloat kContinuousCornerExtent = 1.5286;
 static const CGFloat kContinuousCornerExponent = 3.5;
 
 static BOOL hasContinuousCorners(CALayer *layer) {
@@ -2466,7 +2465,7 @@ static BOOL hasContinuousCorners(CALayer *layer) {
 static CGFloat cornerExtent(CGFloat radius, CGSize size, BOOL continuous) {
     CGFloat half = MIN(size.width, size.height) / 2;
     radius = MAX(0, MIN(radius, half));
-    return continuous ? radius * kContinuousCornerExtent : radius;
+    return continuous ? radius * CAContinuousCornerExtent : radius;
 }
 
 // Outline of a rounded rect, counter-clockwise from the bottom-right corner.

@@ -87,6 +87,9 @@ typedef NSString *NSDeviceDescriptionKey;
 - (NSRect) convertRectFromBacking: (NSRect) rect;
 - (NSRect) backingAlignedRect: (NSRect) rect options: (NSAlignmentOptions) options;
 
+@property(readonly) CGDirectDisplayID CGDirectDisplayID API_AVAILABLE(macos(14.0));
+@property(readonly) CFTimeInterval lastDisplayUpdateTimestamp API_AVAILABLE(macos(15.0));
+
 @end
 
 @interface NSScreen (Darling)

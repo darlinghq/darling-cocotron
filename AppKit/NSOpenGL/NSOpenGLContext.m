@@ -163,9 +163,10 @@ static inline void _clearCurrentContext() {
     _pixelFormat = [pixelFormat retain];
     if ((error = CGLCreateContext(
                  [_pixelFormat CGLPixelFormatObj], [shareContext CGLContextObj],
-                 (CGLContextObj *) &_glContext)) != kCGLNoError)
-        NSLog(@"CGLCreateContext failed with %d in %s %d", error, __FILE__,
-              __LINE__);
+                 (CGLContextObj *) &_glContext)) != kCGLNoError) {
+        [self release];
+        return nil;
+    }
 
     return self;
 }
@@ -183,7 +184,7 @@ static inline void _clearCurrentContext() {
         _glContext = NULL;
     }
     [_pixelFormat release];
-    _pixelFormat = nil;
+    _pixelFormat = [[NSOpenGLPixelFormat alloc] initWithCGLPixelFormatObj: CGLGetPixelFormat(context)];
     [self _setPixelBufferReference: nil];
     _glContext = CGLRetainContext(context);
     return self;
@@ -574,19 +575,33 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
     NSUnimplementedMethod();
 }
 
-- (void) setFullScreen {
-    if ([self view] != nil)
-        NSLog(@"NSOpenGLContext has view, full-screen not allowed");
+- (NSOpenGLPixelFormat *) pixelFormat {
+    return _pixelFormat;
+}
 
-    NSUnimplementedMethod();
+// CGL covers the display with a surface of the size that the display has. The display mode stays as it is.
+- (void) setFullScreen {
+    if ([self view] == nil && CGLSetFullScreen(_glContext) == kCGLNoError)
+        [self _setPixelBufferReference: nil];
+}
+
+- (void) setOffScreen: (void *) bytes
+                width: (GLsizei) width
+               height: (GLsizei) height
+             rowbytes: (GLint) rowbytes {
+    // The view first: detaching it afterwards would take the new drawable away.
+    [self setView: nil];
+    if (CGLSetOffScreen(_glContext, width, height, rowbytes, bytes) == kCGLNoError)
+        [self _setPixelBufferReference: nil];
 }
 
 - (void) setOffscreen: (void *) bytes
                 width: (long) width
                height: (long) height
-             rowbytes: (long) rowbytes
-{
-    NSUnimplementedMethod();
+             rowbytes: (long) rowbytes {
+    if (width > 0 && width <= INT_MAX && height > 0 && height <= INT_MAX &&
+        rowbytes > 0 && rowbytes <= INT_MAX)
+        [self setOffScreen: bytes width: (GLsizei) width height: (GLsizei) height rowbytes: (GLint) rowbytes];
 }
 
 - (void) setPixelBuffer: (NSOpenGLPixelBuffer *) pixelBuffer
@@ -689,8 +704,7 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
 
 - (void) clearDrawable {
     [self setView: nil];
-    CGLPBufferObj pbuffer = NULL;
-    if (CGLGetPBuffer(_glContext, &pbuffer, NULL, NULL, NULL) == kCGLNoError && pbuffer)
+    if (_glContext != NULL)
         CGLClearDrawable(_glContext);
     [self _setPixelBufferReference: nil];
 }

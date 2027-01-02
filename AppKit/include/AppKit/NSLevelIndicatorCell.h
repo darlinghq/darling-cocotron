@@ -47,7 +47,14 @@ enum {
     int _numberOfTickMarks;
     int _numberOfMajorTickMarks;
     NSTickMarkPosition _tickMarkPosition;
-    NS_LEGACY_IVAR_PAD(_NSLevelIndicatorCellReserved, 36)
+    NS_LEGACY_IVAR_PAD(_NSLevelIndicatorCellReserved, 32)
+    NS_EXTRA_IVARS_BEGIN(NSLevelIndicatorCell)
+        NSInteger _placeholderVisibility;
+        BOOL _drawsTieredCapacityLevels;
+        NSColor *_fillColor;
+        NSColor *_warningFillColor;
+        NSColor *_criticalFillColor;
+    NS_EXTRA_IVARS_END(NSLevelIndicatorCell)
 }
 
 - initWithLevelIndicatorStyle: (NSLevelIndicatorStyle) style;

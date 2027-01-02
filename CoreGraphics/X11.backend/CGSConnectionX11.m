@@ -118,6 +118,26 @@ static CGSConnectionX11* processConnection(void)
 
 @implementation CGSConnectionX11
 
+- (void) getKeyRepeatDelay: (CFTimeInterval *) delay interval: (CFTimeInterval *) interval
+{
+    unsigned int delayMilliseconds = 0, intervalMilliseconds = 0;
+    XKeyboardState state;
+
+    XLockDisplay(_display);
+    XGetKeyboardControl(_display, &state);
+    Bool enabled = state.global_auto_repeat == AutoRepeatModeOn;
+    Bool known = enabled && XkbGetAutoRepeatRate(_display, XkbUseCoreKbd, &delayMilliseconds, &intervalMilliseconds);
+    XUnlockDisplay(_display);
+
+    if (!enabled) {
+        *delay = *interval = CGS_KEY_REPEAT_OFF;
+        return;
+    }
+    *delay = known ? delayMilliseconds / 1000.0 : 0;
+    *interval = known ? intervalMilliseconds / 1000.0 : 0;
+}
+
+
 static int errorHandler(Display* display, XErrorEvent* errorEvent)
 {
 	NSLog(@"************** X11 ERROR!");
