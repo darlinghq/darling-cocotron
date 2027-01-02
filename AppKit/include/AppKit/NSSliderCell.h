@@ -57,10 +57,16 @@ enum {
     int _numberOfTickMarks;
     NSTickMarkPosition _tickMarkPosition;
     BOOL _allowsTickMarkValuesOnly;
-    NS_LEGACY_IVAR_PAD(_NSSliderCellReserved, 8)
+    NS_LEGACY_IVAR_PAD(_NSSliderCellReserved, 4)
+    NS_EXTRA_IVARS_BEGIN(NSSliderCell)
+        NSColor *_trackFillColor;
+        double _neutralValue;
+        BOOL _hasNeutralValue;
+    NS_EXTRA_IVARS_END(NSSliderCell)
 }
 
 - (NSSliderType) sliderType;
+@property(nullable, copy) NSColor *trackFillColor API_AVAILABLE(macos(10.12.2));
 
 - (double) minValue;
 - (double) maxValue;
@@ -101,4 +107,14 @@ enum {
 - (void) drawKnob;
 - (void) drawKnob: (NSRect) rect;
 
+@end
+
+// Without effect or result since 10.0
+@interface NSSliderCell (NSSliderCellDeprecated)
+- (null_unspecified NSCell *) titleCell API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setTitleCell: (null_unspecified NSCell *) cell API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
+- (null_unspecified NSColor *) titleColor API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setTitleColor: (null_unspecified NSColor *) color API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
+- (null_unspecified NSFont *) titleFont API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setTitleFont: (null_unspecified NSFont *) font API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
 @end

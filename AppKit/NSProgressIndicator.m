@@ -28,9 +28,89 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import <Foundation/NSProgress.h>
+#import <Foundation/NSKeyValueObserving.h>
 #import <objc/runtime.h>
 
 static char progressIndicatorFontKey;
+static char observedProgressKey;
+
+// Observes the progress objects for all indicators. A progress may change on any thread while its indicator goes away;
+// this object never does, so a notification on its way always has a receiver. The indicators are used on the main
+// thread only.
+@interface NSProgressIndicatorObserver : NSObject {
+    CFMutableSetRef _indicators; // not retained: they remove themselves
+    NSMutableSet *_changed;      // what the main thread will look at, guarded by this object
+}
++ (NSProgressIndicatorObserver *) sharedObserver;
+- (void) addIndicator: (NSProgressIndicator *) indicator ofProgress: (NSProgress *) progress;
+- (void) removeIndicator: (NSProgressIndicator *) indicator ofProgress: (NSProgress *) progress;
+@end
+
+@interface NSProgressIndicator (ObservedProgress)
+- (void) _applyObservedProgress;
+@end
+
+@implementation NSProgressIndicatorObserver
+
++ (NSProgressIndicatorObserver *) sharedObserver {
+    static NSProgressIndicatorObserver *shared;
+
+    @synchronized(self) {
+        if (shared == nil)
+            shared = [[self alloc] init];
+    }
+    return shared;
+}
+
+- (instancetype) init {
+    if ((self = [super init]) != nil) {
+        _indicators = CFSetCreateMutable(NULL, 0, NULL);
+        _changed = [[NSMutableSet alloc] init];
+    }
+    return self;
+}
+
+- (void) addIndicator: (NSProgressIndicator *) indicator ofProgress: (NSProgress *) progress {
+    CFSetAddValue(_indicators, indicator);
+    [progress addObserver: self forKeyPath: @"fractionCompleted" options: 0 context: &observedProgressKey];
+    [progress addObserver: self forKeyPath: @"indeterminate" options: 0 context: &observedProgressKey];
+}
+
+- (void) removeIndicator: (NSProgressIndicator *) indicator ofProgress: (NSProgress *) progress {
+    [progress removeObserver: self forKeyPath: @"fractionCompleted" context: &observedProgressKey];
+    [progress removeObserver: self forKeyPath: @"indeterminate" context: &observedProgressKey];
+    CFSetRemoveValue(_indicators, indicator);
+}
+
+- (void) _update: (NSProgress *) progress {
+    @synchronized(self) {
+        [_changed removeObject: progress];
+    }
+    for (NSProgressIndicator *indicator in [[(NSSet *) _indicators allObjects] objectEnumerator]) {
+        if ([indicator observedProgress] == progress)
+            [indicator _applyObservedProgress];
+    }
+}
+
+- (void) observeValueForKeyPath: (NSString *) keyPath ofObject: (id) object
+                         change: (NSDictionary *) change context: (void *) context {
+    if ([NSThread isMainThread]) {
+        [self _update: object];
+        return;
+    }
+
+    BOOL waits;
+    @synchronized(self) {
+        waits = [_changed containsObject: object];
+        if (!waits)
+            [_changed addObject: object];
+    }
+    if (!waits)
+        [self performSelectorOnMainThread: @selector(_update:) withObject: object waitUntilDone: NO];
+}
+
+@end
 
 @implementation NSProgressIndicator
 
@@ -167,7 +247,37 @@ static char progressIndicatorFontKey;
     }
 }
 
+- (NSProgress *) observedProgress {
+    return objc_getAssociatedObject(self, &observedProgressKey);
+}
+
+// A running progress is shown from 0 to 100.
+- (void) _applyObservedProgress {
+    NSProgress *progress = [self observedProgress];
+
+    [self setIndeterminate: [progress isIndeterminate]];
+    [self setMinValue: 0];
+    [self setMaxValue: 100];
+    [self setDoubleValue: [progress isIndeterminate] ? 0 : 100 * [progress fractionCompleted]];
+}
+
+- (void) setObservedProgress: (NSProgress *) progress {
+    NSProgress *previous = [self observedProgress];
+    if (previous == progress)
+        return;
+
+    NSProgressIndicatorObserver *observer = [NSProgressIndicatorObserver sharedObserver];
+    if (previous != nil)
+        [observer removeIndicator: self ofProgress: previous];
+    objc_setAssociatedObject(self, &observedProgressKey, progress, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (progress != nil) {
+        [observer addIndicator: self ofProgress: progress];
+        [self _applyObservedProgress];
+    }
+}
+
 - (void) dealloc {
+    [self setObservedProgress: nil];
     [self _invalidateTimer];
     objc_setAssociatedObject(self, &progressIndicatorFontKey, nil,
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);

@@ -507,6 +507,18 @@ typedef NS_OPTIONS(NSUInteger, NSEventSwipeTrackingOptions) {
 @property(nonatomic, readonly) CGFloat scrollingDeltaY;
 @property(nonatomic, getter=isDirectionInvertedFromDevice, readonly) BOOL directionInvertedFromDevice;
 + (BOOL) isSwipeTrackingFromScrollEventsEnabled;
+@property(class, readonly) NSTimeInterval keyRepeatDelay;
+@property(class, readonly) NSTimeInterval keyRepeatInterval;
+@property(readonly) NSEventMask associatedEventsMask;
+@property(readonly) NSPressureBehavior pressureBehavior API_AVAILABLE(macos(10.11));
+@property(nullable, readonly, strong) id vendorDefined;
+#if __BLOCKS__
+- (void) trackSwipeEventWithOptions: (NSEventSwipeTrackingOptions) options
+         dampenAmountThresholdMin: (CGFloat) minimum
+                              max: (CGFloat) maximum
+                     usingHandler: (void (^)(CGFloat gestureAmount, NSEventPhase phase,
+                                              BOOL isComplete, BOOL *stop)) handler;
+#endif
 
 - (nullable CGEventRef) CGEvent;
 + (nullable NSEvent *) eventWithCGEvent: (CGEventRef) cgEvent;

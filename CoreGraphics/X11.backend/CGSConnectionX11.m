@@ -118,6 +118,26 @@ static CGSConnectionX11* processConnection(void)
 
 @implementation CGSConnectionX11
 
+- (void) getKeyRepeatDelay: (CFTimeInterval *) delay interval: (CFTimeInterval *) interval
+{
+    unsigned int delayMilliseconds = 0, intervalMilliseconds = 0;
+    XKeyboardState state;
+
+    XLockDisplay(_display);
+    XGetKeyboardControl(_display, &state);
+    Bool enabled = state.global_auto_repeat == AutoRepeatModeOn;
+    Bool known = enabled && XkbGetAutoRepeatRate(_display, XkbUseCoreKbd, &delayMilliseconds, &intervalMilliseconds);
+    XUnlockDisplay(_display);
+
+    if (!enabled) {
+        *delay = *interval = CGS_KEY_REPEAT_OFF;
+        return;
+    }
+    *delay = known ? delayMilliseconds / 1000.0 : 0;
+    *interval = known ? intervalMilliseconds / 1000.0 : 0;
+}
+
+
 static int errorHandler(Display* display, XErrorEvent* errorEvent)
 {
 	NSLog(@"************** X11 ERROR!");
@@ -450,6 +470,10 @@ static void doNothing(void* context)
 	if (_screenReaderTimer != NULL)
 	{
 		dispatch_source_cancel(_screenReaderTimer);
+		@synchronized (_screenReaderLock)
+		{
+			[self _destroyScreenReader];
+		}
 		dispatch_sync_f(_screenReaderQueue, NULL, doNothing); // it may be running
 		dispatch_release(_screenReaderTimer);
 		dispatch_release(_screenReaderQueue);
@@ -3084,8 +3108,8 @@ static void crtcBoundingBox(Display* display, XRRScreenResources* resources, RRC
 }
 
 #if CGS_CHOSEN_WINDOWS
-// Leaves the windows in the list that a picture with this filter shows, and says how many. `frame` is the place of the
-// filter's single window in root coordinates. The caller holds the server.
+// Moves the windows to the front of the list that a picture with this filter shows, and says how many. `frame` is the place
+// of the filter's single window in root coordinates. The caller holds the server.
 static int chooseWindows(Display* display, NSDictionary* filter, CGSX11ScreenWindow* windows, int count, CGRect* frame)
 {
 	NSNumber* single = [filter objectForKey: (id) _kCGSDisplayStreamWindow];
@@ -3119,6 +3143,7 @@ static int chooseWindows(Display* display, NSDictionary* filter, CGSX11ScreenWin
 			if (!shown)
 				continue;
 		}
+		windows[i] = windows[chosen];
 		windows[chosen++] = window;
 	}
 	return chosen;
@@ -3138,6 +3163,37 @@ static void closeScreenReader(void* context)
 	[(CGSConnectionX11*) context _closeScreenReader];
 }
 
+static void followScreen(void* context)
+{
+	[(CGSConnectionX11*) context _followScreen];
+}
+
+-(void) _followScreen
+{
+	@synchronized (_screenReaderLock)
+	{
+		if (_screenReader != NULL)
+			CGSX11ScreenReaderFollow(_screenReader);
+	}
+}
+
+// The caller holds _screenReaderLock. A connection that is watched is closed when it is not any more.
+-(void) _destroyScreenReader
+{
+	struct CGSX11ScreenReader* reader = _screenReader;
+	_screenReader = NULL;
+	_screenReaderTried = NO;
+	if (_screenReaderEvents == NULL)
+	{
+		CGSX11ScreenReaderDestroy(reader);
+		return;
+	}
+	dispatch_source_set_cancel_handler(_screenReaderEvents, ^{ CGSX11ScreenReaderDestroy(reader); });
+	dispatch_source_cancel(_screenReaderEvents);
+	dispatch_release(_screenReaderEvents);
+	_screenReaderEvents = NULL;
+}
+
 // With the reader's connection goes everything the server has made for it. A compositing window manager has it keep the windows'
 // pixels anyway, so nothing is won then.
 -(void) _closeScreenReader
@@ -3149,9 +3205,7 @@ static void closeScreenReader(void* context)
 			[self _keepScreenReader];
 			return;
 		}
-		CGSX11ScreenReaderDestroy(_screenReader);
-		_screenReader = NULL;
-		_screenReaderTried = NO;
+		[self _destroyScreenReader];
 	}
 }
 
@@ -3165,6 +3219,14 @@ static void closeScreenReader(void* context)
 		dispatch_set_context(_screenReaderTimer, self); // not retained: -dealloc waits for the queue
 		dispatch_source_set_event_handler_f(_screenReaderTimer, closeScreenReader);
 		dispatch_resume(_screenReaderTimer);
+	}
+	int events = _screenReaderEvents == NULL ? CGSX11ScreenReaderWatch(_screenReader) : -1;
+	if (events >= 0)
+	{
+		_screenReaderEvents = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, events, 0, _screenReaderQueue);
+		dispatch_set_context(_screenReaderEvents, self); // as above
+		dispatch_source_set_event_handler_f(_screenReaderEvents, followScreen);
+		dispatch_resume(_screenReaderEvents);
 	}
 	dispatch_source_set_timer(_screenReaderTimer, dispatch_time(DISPATCH_TIME_NOW, kReaderIdleSeconds * NSEC_PER_SEC),
 		DISPATCH_TIME_FOREVER, NSEC_PER_SEC / 10);
@@ -3228,7 +3290,7 @@ static void closeScreenReader(void* context)
 		}
 #if CGS_CHOSEN_WINDOWS
 		// The windows are chosen and drawn while nothing can change, a window's sharing type among it.
-		int count = 0;
+		int all = 0, count = 0;
 		CGRect frame = CGRectNull;
 		CGSX11ScreenReaderHoldServer(_screenReader);
 		if (filter == nil && !CGSX11ScreenReaderMayShowUnsharedWindows(_screenReader))
@@ -3237,13 +3299,13 @@ static void closeScreenReader(void* context)
 			return YES;
 		}
 		[self _keepScreenReader];
-		CGSX11ScreenWindow* windows = CGSX11ScreenReaderCopyWindowList(_screenReader, filter == nil, &count);
+		CGSX11ScreenWindow* windows = CGSX11ScreenReaderCopyWindowList(_screenReader, filter == nil, &all);
 		BOOL listed = windows != NULL, known = listed;
-		BOOL settled = known && filter == nil && CGSX11ScreenReaderSettled(_screenReader, windows, count);
+		BOOL settled = known && filter == nil && CGSX11ScreenReaderSettled(_screenReader, windows, all);
 		if (known)
-			count = chooseWindows(CGSX11ScreenReaderDisplay(_screenReader), filter, windows, count, &frame);
+			count = chooseWindows(CGSX11ScreenReaderDisplay(_screenReader), filter, windows, all, &frame);
 		known = known && (!single || count == 1);
-		if (!known || (!CGSX11ScreenReaderPrepareWindows(_screenReader, windows, count, single && !again, last) && !last))
+		if (!known || (!CGSX11ScreenReaderPrepareWindows(_screenReader, windows, count, all, single && !again, last) && !last))
 		{
 			CGSX11ScreenReaderReleaseServer(_screenReader);
 			free(windows);

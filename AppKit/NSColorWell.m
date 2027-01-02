@@ -23,6 +23,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorPanel.h>
 #import <AppKit/NSColorWell.h>
+#import <AppKit/NSBezierPath.h>
+#import <AppKit/NSImage.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSController.h>
 #import <AppKit/NSDragging.h>
@@ -35,11 +37,68 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyValueObserving.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSWeakOwner.h"
+
+#pragma clang diagnostic ignored "-Wunguarded-availability-new" // AppKit itself is never older
 
 // see +_exclusiveColorPanelOwner
 static NSColorWell *exclusiveColorPanelOwner;
 
 @implementation NSColorWell
+
+// QUIRK: a well made for a style has the size 48 x 24, in the expanded style 72 x 24. Not documented. Evidence:
+// black-box observation on macOS 26.7.3 and 27.3 (tier 2). Test: test_quirk_color_well_sizes in
+// tests/appkit-controls-properties.m
+- (NSSize) _styleSize {
+    return NSMakeSize([self colorWellStyle] == NSColorWellStyleExpanded ? 72 : 48, 24);
+}
+
++ (instancetype) colorWellWithStyle: (NSColorWellStyle) style {
+    NSColorWell *well = [[[self alloc] initWithFrame: NSZeroRect] autorelease];
+    [well setColorWellStyle: style];
+    [well setFrameSize: [well _styleSize]];
+    return well;
+}
+
+- (SEL) pulldownAction {
+    return NS_EXTRA(NSColorWell, self)->_pulldownAction;
+}
+
+- (void) setPulldownAction: (SEL) action {
+    NS_EXTRA(NSColorWell, self)->_pulldownAction = action;
+}
+
+- (id) pulldownTarget {
+    return objc_loadWeak(&NS_EXTRA(NSColorWell, self)->_pulldownTarget);
+}
+
+- (void) setPulldownTarget: (id) target {
+    storeWeakOwner(&NS_EXTRA(NSColorWell, self)->_pulldownTarget, target);
+}
+
+- (CGFloat) maximumLinearExposure {
+    return NS_EXTRA(NSColorWell, self)->_maximumLinearExposureSet
+            ? NS_EXTRA(NSColorWell, self)->_maximumLinearExposure : 1;
+}
+
+- (void) setMaximumLinearExposure: (CGFloat) exposure {
+    // The color panel can currently select standard-dynamic-range colors only.
+    if (exposure < 1)
+        return;
+    NS_EXTRA(NSColorWell, self)->_maximumLinearExposure = exposure;
+    NS_EXTRA(NSColorWell, self)->_maximumLinearExposureSet = YES;
+}
+
+- (NSImage *) image {
+    return NS_EXTRA(NSColorWell, self)->_image;
+}
+
+- (void) setImage: (NSImage *) image {
+    [image retain];
+    [NS_EXTRA(NSColorWell, self)->_image release];
+    NS_EXTRA(NSColorWell, self)->_image = image;
+    [self setNeedsDisplay: YES];
+}
 
 // See -[NSControl canBecomeKeyView].
 - (BOOL) _tabsOnlyWithFullKeyboardAccess {
@@ -88,6 +147,14 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
     [coder encodeBool: _isBordered forKey: @"NSIsBordered"];
     [coder encodeObject: _color forKey: @"NSColor"];
     [coder encodeInteger: NS_EXTRA(NSColorWell, self)->_colorWellStyle forKey: @"NSColorWellStyle"];
+    [coder encodeBool: [self supportsAlpha] forKey: @"NSColorWellSupportsAlpha"];
+    if (NS_EXTRA(NSColorWell, self)->_maximumLinearExposureSet)
+        [coder encodeDouble: NS_EXTRA(NSColorWell, self)->_maximumLinearExposure
+                     forKey: @"DarlingMaximumLinearExposure"];
+    [coder encodeObject: NS_EXTRA(NSColorWell, self)->_image forKey: @"NSColorWellImage"];
+    [coder encodeConditionalObject: [self pulldownTarget] forKey: @"DarlingPulldownTarget"];
+    if ([self pulldownAction] != NULL)
+        [coder encodeObject: NSStringFromSelector([self pulldownAction]) forKey: @"NSColorWellPullDownAction"];
 }
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
@@ -100,6 +167,19 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
         _isContinuous = ![keyed decodeBoolForKey: @"NSIsNotContinuous"];
         _isBordered = [keyed decodeBoolForKey: @"NSIsBordered"];
         _color = [[keyed decodeObjectForKey: @"NSColor"] retain];
+        _doesNotSupportAlpha = [keyed containsValueForKey: @"NSColorWellSupportsAlpha"] &&
+                               ![keyed decodeBoolForKey: @"NSColorWellSupportsAlpha"];
+        NS_EXTRA(NSColorWell, self)->_image = [[keyed decodeObjectForKey: @"NSColorWellImage"] retain];
+        if ([keyed containsValueForKey: @"DarlingMaximumLinearExposure"]) {
+            NS_EXTRA(NSColorWell, self)->_maximumLinearExposureSet = YES;
+            NS_EXTRA(NSColorWell, self)->_maximumLinearExposure =
+                    [keyed decodeDoubleForKey: @"DarlingMaximumLinearExposure"];
+        }
+        storeWeakOwner(&NS_EXTRA(NSColorWell, self)->_pulldownTarget,
+                       [keyed decodeObjectForKey: @"DarlingPulldownTarget"]);
+        NSString *actionName = [keyed decodeObjectForKey: @"NSColorWellPullDownAction"];
+        if (actionName != nil)
+            NS_EXTRA(NSColorWell, self)->_pulldownAction = NSSelectorFromString(actionName);
         // written by macOS 26.7.3 only when the style is not the default (probe p770.m of batch 12a in
         // mac-probes/cristim)
         if ([keyed containsValueForKey: @"NSColorWellStyle"])
@@ -170,17 +250,22 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
 }
 
 // The property starts as NSColorWellStyleDefault (the side storage starts zeroed) and any value is stored, one that
-// is not a case included, as on macOS 26.7.3 (probe p770.m of batch 12a in mac-probes/cristim). The well is not
-// yet drawn or driven differently for the minimal or expanded style.
+// is not a case included, as on macOS 26.7.3 (probe p770.m of batch 12a in mac-probes/cristim).
 - (NSColorWellStyle) colorWellStyle {
     return NS_EXTRA(NSColorWell, self)->_colorWellStyle;
 }
 
 - (void) setColorWellStyle: (NSColorWellStyle) style {
     NS_EXTRA(NSColorWell, self)->_colorWellStyle = style;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSColorWell, self)) {
+        storeWeakOwner(&NS_EXTRA(NSColorWell, self)->_pulldownTarget, nil);
+        [NS_EXTRA(NSColorWell, self)->_image release];
+    }
+    NS_EXTRA_FREE(NSColorWell, self);
     if (exclusiveColorPanelOwner == self)
         exclusiveColorPanelOwner = nil;
     [[NSNotificationCenter defaultCenter] removeObserver: self];
@@ -365,8 +450,36 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
     [NSGraphicsContext restoreGraphicsState];
 }
 
+// The part of an expanded well that shows the color panel, next to the one that pulls down.
+- (NSRect) _panelButtonRect {
+    NSRect rect = [self bounds];
+    CGFloat width = MIN(24, NSWidth(rect) / 2);
+    return NSMakeRect(NSMaxX(rect) - width, NSMinY(rect), width, NSHeight(rect));
+}
+
 - (void) drawRect: (NSRect) rect {
     rect = _bounds;
+    NSColorWellStyle style = NS_EXTRA(NSColorWell, self)->_colorWellStyle;
+    if (style == NSColorWellStyleMinimal) {
+        [self drawWellInside: NSInsetRect(rect, 1, 1)];
+        return;
+    }
+    if (style == NSColorWellStyleExpanded) {
+        NSRect button = [self _panelButtonRect];
+        NSImage *image = [self image] ?: [NSImage imageNamed: NSImageNameColorPanel];
+        NSRect box = NSInsetRect(button, 4, 4);
+        NSSize size = [image size];
+
+        if (size.width > 0 && size.height > 0 && !NSIsEmptyRect(box)) {
+            CGFloat scale = MIN(1, MIN(NSWidth(box) / size.width, NSHeight(box) / size.height));
+
+            size = NSMakeSize(size.width * scale, size.height * scale);
+            [image drawInRect: NSMakeRect(NSMidX(box) - size.width / 2, NSMidY(box) - size.height / 2, size.width, size.height)
+                     fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: [self isEnabled] ? 1 : 0.5
+               respectFlipped: YES hints: nil];
+        }
+        rect.size.width -= NSWidth(button);
+    }
 
     rect = [[self graphicsStyle] drawColorWellBorderInRect: rect
                                                    enabled: [self isEnabled]
@@ -383,6 +496,22 @@ NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
 - (void) mouseDown: (NSEvent *) event {
 
     if (![self isEnabled]) {
+        return;
+    }
+
+    NSColorWellStyle style = [self colorWellStyle];
+    if (style == NSColorWellStyleMinimal || style == NSColorWellStyleExpanded) {
+        NSPoint location = [self convertPoint: [event locationInWindow] fromView: nil];
+        BOOL pullsDown = style == NSColorWellStyleMinimal || !NSPointInRect(location, [self _panelButtonRect]);
+
+        // GUESS: documented is that a small picker of the system's pops up if there is no pull-down action. Without
+        // one here, the color panel is shown instead.
+        if (pullsDown && [self pulldownAction] != NULL)
+            [self sendAction: [self pulldownAction] to: [self pulldownTarget]];
+        else if ([self isActive])
+            [self deactivate];
+        else
+            [self activate: YES];
         return;
     }
 

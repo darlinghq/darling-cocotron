@@ -20,7 +20,7 @@
 #import <Foundation/Foundation.h>
 #import <Foundation/NSLegacyIvarLayout.h>
 
-@class NSImage;
+@class NSImage, NSPathComponentCell;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -32,6 +32,7 @@ NS_ASSUME_NONNULL_BEGIN
     NSAttributedString *_attributedTitle;
     NSImage *_image;
     NSURL *_URL;
+    NSPathComponentCell *_componentCell;
     NS_EXTRA_IVARS_END(NSPathControlItem)
 }
 

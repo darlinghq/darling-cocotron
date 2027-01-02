@@ -27,6 +27,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _wasDrawnWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
 @end
 
+#import <AppKit/NSUserInterfaceCompressionOptions.h>
+
+@interface NSSegmentedCell (SegmentCompression)
+- (void) _setCompressionOptions: (NSUserInterfaceCompressionOptions *) options;
+- (NSUserInterfaceCompressionOptions *) _compressionOptions;
+@end
+
 @implementation NSSegmentedControl
 
 // springLoaded and its accessors (at the end of this file) keep their state in the extra ivars of NSControl; the ivar the
@@ -252,6 +259,70 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSImageScaling) imageScalingForSegment: (NSInteger) segment {
     return [_cell imageScalingForSegment: segment];
+}
+
+- (NSInteger) indexOfSelectedItem {
+    return [self selectedSegment];
+}
+
+- (double) doubleValueForSelectedSegment {
+    if ([self trackingMode] != NSSegmentSwitchTrackingMomentaryAccelerator)
+        [NSException raise: NSGenericException
+                    format: @"The tracking mode of %@ is not NSSegmentSwitchTrackingMomentaryAccelerator", self];
+    // No pointing device here reports a pressure.
+    return 0;
+}
+
+- (NSUserInterfaceCompressionOptions *) activeCompressionOptions {
+    return [(NSSegmentedCell *) [self cell] _compressionOptions];
+}
+
+static NSUserInterfaceCompressionOptions *supportedCompressionOptions(void) {
+    return [[NSUserInterfaceCompressionOptions hideImagesOption]
+                optionsByAddingOptions: [NSUserInterfaceCompressionOptions hideTextOption]];
+}
+
+- (void) compressWithPrioritizedCompressionOptions: (NSArray *) options {
+    NSUserInterfaceCompressionOptions *active = [[[NSUserInterfaceCompressionOptions alloc] init] autorelease];
+    NSSegmentedCell *cell = [self cell];
+    NSUserInterfaceCompressionOptions *supported = supportedCompressionOptions();
+    // An empty set after this call, also when everything fits; nil before the first one.
+    [cell _setCompressionOptions: active];
+    CGFloat available = NSWidth([self bounds]);
+
+    for (NSUserInterfaceCompressionOptions *option in options) {
+        if ([cell cellSize].width <= available)
+            break;
+
+        // The strip can hide images and labels. It does not expose a parallel set of reduced bezel metrics.
+        if ([supported containsOptions: option]) {
+            active = [active optionsByAddingOptions: option];
+            [cell _setCompressionOptions: active];
+        }
+    }
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSSize) minimumSizeWithPrioritizedCompressionOptions: (NSArray *) options {
+    NSSegmentedCell *cell = [self cell];
+    NSUserInterfaceCompressionOptions *active = [[[NSUserInterfaceCompressionOptions alloc] init] autorelease];
+    NSUserInterfaceCompressionOptions *supported = supportedCompressionOptions();
+    for (NSUserInterfaceCompressionOptions *option in options) {
+        if ([supported containsOptions: option])
+            active = [active optionsByAddingOptions: option];
+    }
+
+    NSUserInterfaceCompressionOptions *previous = [[cell _compressionOptions] retain];
+    NSSize size;
+    @try {
+        [cell _setCompressionOptions: active];
+        size = [cell cellSize];
+    } @finally {
+        [cell _setCompressionOptions: previous];
+        [previous release];
+    }
+    return size;
 }
 
 - (NSInteger) selectedSegment {

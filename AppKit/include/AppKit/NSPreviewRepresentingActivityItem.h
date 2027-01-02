@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitExport.h>
 #import <Foundation/NSObject.h>
 
-@class NSImage, NSString;
+@class NSImage, NSItemProvider, NSString;
 
 // An item to share together with the title and images that a sharing
 // picker shows for it.
@@ -29,8 +29,8 @@ APPKIT_EXPORT
 @interface NSPreviewRepresentingActivityItem : NSObject {
     id _item;
     NSString *_title;
-    NSImage *_image;
-    NSImage *_icon;
+    NSItemProvider *_imageProvider;
+    NSItemProvider *_iconProvider;
 }
 
 - (instancetype) initWithItem: (id) item
@@ -38,7 +38,14 @@ APPKIT_EXPORT
                         image: (NSImage *) image
                          icon: (NSImage *) icon;
 
+- (instancetype) initWithItem: (id) item
+                        title: (NSString *) title
+                imageProvider: (nullable NSItemProvider *) imageProvider
+                 iconProvider: (nullable NSItemProvider *) iconProvider;
+
 @property(readonly, retain) id item;
 @property(readonly, copy) NSString *title;
+@property(nullable, strong, readonly) NSItemProvider *imageProvider;
+@property(nullable, strong, readonly) NSItemProvider *iconProvider;
 
 @end

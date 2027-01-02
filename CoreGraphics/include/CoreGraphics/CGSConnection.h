@@ -319,6 +319,8 @@ static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
 -(uint64_t) hardwareModifierFlags;
 -(void) nativeObjectDestroyed:(void*)object;
 -(void) flushPendingKeyboardEvents;
+// In seconds: 0 if the window system does not tell, CGS_KEY_REPEAT_OFF if keys do not repeat.
+-(void) getKeyRepeatDelay: (CFTimeInterval *) delay interval: (CFTimeInterval *) interval;
 // The pointer: the seat's wl_pointer (Wayland), and where the pointer is in its surface, set by the
 // framework that moved it without the compositor saying so. The defaults know nothing.
 -(void*) nativePointer;

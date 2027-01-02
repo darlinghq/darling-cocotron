@@ -241,6 +241,8 @@ struct Built {
     bool askedEachPass;
     // An equality at the required priority about nothing but the root's own width or height.
     bool sizesRootWidth, sizesRootHeight;
+    // The direction of the view that holds the constraint, which its leading and trailing were resolved with.
+    bool rightToLeft;
     int sideCount;
     Side sides[4];
     double weight;
@@ -324,14 +326,17 @@ public:
         std::vector<kiwi::Expression> coordinates;
         if (anchor) {
             Built query = {};
+            // An anchor alone names no holder. What places the item is held by the view it is in, whose direction
+            // then says which edges are leading and trailing.
+            bool rtl = node.parent ? node.parent->rightToLeft : node.rightToLeft;
             if ([anchor _distanceStart]) {
                 if (!nodes.count([[anchor _distanceStart] item]) || !nodes.count([[anchor _distanceEnd] item]))
                     return false;
-                coordinates.push_back(distance(anchor, query));
+                coordinates.push_back(distance(anchor, rtl, query));
             } else {
                 if ([anchor attribute] == NSLayoutAttributeNotAnAttribute)
                     return false;
-                coordinates.push_back(attribute(item, [anchor attribute], query));
+                coordinates.push_back(attribute(item, [anchor attribute], rtl, query));
             }
         } else {
             coordinates = placementCoordinates(node);
@@ -518,6 +523,9 @@ private:
     // The views that translate their mask, and those that keep an origin or size.
     std::vector<Node *> translating, keeping;
     std::vector<NSLayoutConstraint *> listed;
+    // The view holding each constraint (-constraints or -_layoutEngineConstraints): its direction resolves the
+    // constraint's leading and trailing (X67 x67-out:29).
+    std::map<id, Node *> holder;
     std::vector<Built> built;
     // The constraints of the solver, in order.
     struct Item { Key key; kiwi::Constraint constraint; NSLayoutConstraint *source; };
@@ -762,6 +770,7 @@ private:
         traversal.push_back(&node);
         subtreeEnd.push_back((int)myIndex + 1);
         listed.insert(listed.end(), node.constraints.begin(), node.constraints.end());
+        for (NSLayoutConstraint *constraint : node.constraints) holder[constraint] = &node;
         for (LayoutGuide guide : node.guides) {
             Node &guideNode = meet(guide, true, &node, &isNew);
             guides.push_back(&guideNode);
@@ -786,6 +795,7 @@ private:
         std::vector<NSLayoutConstraint *> oldListed;
         oldTraversal.swap(traversal); oldGuides.swap(guides); oldEnd.swap(subtreeEnd); oldListed.swap(listed);
         traversal.reserve(oldTraversal.size()); listed.reserve(oldListed.size());
+        holder.clear();
         walkView(root, nullptr, everything);
         orderFloorless();
         if (traversal != oldTraversal || guides != oldGuides || subtreeEnd != oldEnd)
@@ -878,8 +888,9 @@ private:
     }
 
     // The edges and sizes layout constraints refer to are those of the view's
-    // alignment rectangle: the frame less the alignment insets.
-    kiwi::Expression attribute(id item, NSInteger attr, Built &made) {
+    // alignment rectangle: the frame less the alignment insets. Leading and trailing are the right and
+    // left edges when `rtl`.
+    kiwi::Expression attribute(id item, NSInteger attr, bool rtl, Built &made) {
         auto found = nodes.find(item);
         if (found == nodes.end() || found->second.walk != walkNumber)
             [NSException raise:NSInvalidArgumentException format:@"Layout item is outside the view tree: %@", item];
@@ -889,7 +900,7 @@ private:
         side.node = &g;
         side.reads = 0;
         if (attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing)
-            attr = (attr == NSLayoutAttributeLeading) == g.rightToLeft ? NSLayoutAttributeRight : NSLayoutAttributeLeft;
+            attr = (attr == NSLayoutAttributeLeading) == rtl ? NSLayoutAttributeRight : NSLayoutAttributeLeft;
         if (attr >= DarlingLayoutAttributeLeftMargin && attr <= DarlingLayoutAttributeCenterYWithinMargins) {
             if (attr == DarlingLayoutAttributeLeadingMargin || attr == DarlingLayoutAttributeTrailingMargin)
                 attr = (g.rightToLeft == (attr == DarlingLayoutAttributeLeadingMargin))
@@ -944,11 +955,19 @@ private:
         return kiwi::Expression();
     }
 
-    // The distance between two anchors (-anchorWithOffsetToAnchor:).
-    kiwi::Expression distance(NSLayoutAnchor *anchor, Built &made) {
+    static bool isLeadingOrTrailing(NSInteger attr) {
+        return attr == NSLayoutAttributeLeading || attr == NSLayoutAttributeTrailing;
+    }
+
+    // The distance between two anchors (-anchorWithOffsetToAnchor:). Both ends follow the holder's direction; right to
+    // left, a distance with a leading or trailing end (either one) is measured leftwards. Not measured on macOS.
+    kiwi::Expression distance(NSLayoutAnchor *anchor, bool rtl, Built &made) {
         NSLayoutAnchor *start = [anchor _distanceStart], *end = [anchor _distanceEnd];
-        kiwi::Expression to = attribute(standIn([end item], [end attribute], [start item], made), [end attribute], made);
-        return to - attribute(standIn([start item], [start attribute], [end item], made), [start attribute], made);
+        kiwi::Expression to = attribute(standIn([end item], [end attribute], [start item], made), [end attribute], rtl, made);
+        kiwi::Expression length = to - attribute(standIn([start item], [start attribute], [end item], made), [start attribute], rtl, made);
+        if (rtl && (isLeadingOrTrailing([start attribute]) || isLeadingOrTrailing([end attribute])))
+            return -length;
+        return length;
     }
 
     // Makes a constraint for the item whose constraints are being generated; an optional one has its priority as strength.
@@ -1368,6 +1387,7 @@ private:
         made.source = constraint;
         made.revision = revision;
         made.pass = passNumber;
+        made.rightToLeft = holder.at(constraint)->rightToLeft;
         // A subclass may answer another thing each time.
         made.askedEachPass = object_getClass(constraint) != [NSLayoutConstraint class];
         made.weight = [constraint _tierWeight];
@@ -1378,16 +1398,24 @@ private:
         if (!std::isfinite(priority) || priority <= 0 || priority > NSLayoutPriorityRequired)
             [NSException raise:NSInvalidArgumentException format:@"Invalid layout priority: %@", constraint];
         double strength = priority == NSLayoutPriorityRequired ? kiwi::strength::required : priority;
+        // The holding view's direction resolves both sides, so a right-to-left grid view mirrors its left-to-right
+        // content (X67 item 4) while its superview's constraints on it stay left to right (x67-out:29).
+        bool rtl = made.rightToLeft;
         id first = [constraint _solverItem], second = [constraint secondItem];
+        NSLayoutAttribute solverAttribute = [constraint _solverAttribute];
         NSLayoutAnchor *firstDistance = [constraint _firstDistance], *secondDistance = [constraint _secondDistance];
-        kiwi::Expression expression = firstDistance ? distance(firstDistance, made)
-                                                    : attribute(standIn(first, [constraint _solverAttribute], second, made),
-                                                                [constraint _solverAttribute], made);
+        kiwi::Expression expression = firstDistance ? distance(firstDistance, rtl, made)
+                                                    : attribute(standIn(first, solverAttribute, second, made),
+                                                                solverAttribute, rtl, made);
         if (second)
             expression = expression - attribute(standIn(second, [constraint secondAttribute], first, made),
-                                                [constraint secondAttribute], made) * [constraint multiplier];
+                                                [constraint secondAttribute], rtl, made) * [constraint multiplier];
         else if (secondDistance)
-            expression = expression - distance(secondDistance, made) * [constraint multiplier];
+            expression = expression - distance(secondDistance, rtl, made) * [constraint multiplier];
+        // Right to left, leading and trailing are measured leftwards: leading == other.trailing + 5 is 5 to its left,
+        // and trailing >= other.trailing is at or left of it.
+        if (rtl && isLeadingOrTrailing(solverAttribute))
+            expression = -expression;
         expression = expression - [constraint constant];
         switch ([constraint relation]) {
         case NSLayoutRelationEqual: made.constraint = (expression == 0.0) | strength; break;
@@ -1422,7 +1450,8 @@ private:
         for (size_t i = 0; i < listed.size(); ++i) {
             Built &old = built[i];
             uint64_t revision = [listed[i] _layoutRevision];
-            if (old.source == listed[i] && old.revision == revision && !old.askedEachPass && isCurrent(old))
+            if (old.source == listed[i] && old.revision == revision && !old.askedEachPass &&
+                old.rightToLeft == holder.at(listed[i])->rightToLeft && isCurrent(old))
                 continue;
             Built made = make(listed[i], revision);
             bool wasThere = old.source == listed[i] && old.active;

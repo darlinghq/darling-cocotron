@@ -55,6 +55,10 @@ int main(void) {
     // Menus and tool tips are pop-ups whatever else they are (they are panels or have titles).
     CHECK(of((DarlingWindowTraits){.isMenu = true, .isPanel = true, .hasTitlebar = true}) == DarlingWindowPresentationPopup);
     CHECK(of((DarlingWindowTraits){.isTooltip = true}) == DarlingWindowPresentationPopup);
+    // So is the window of a popover, a panel that can become key. It is above other applications only if its parent is.
+    CHECK(of((DarlingWindowTraits){.isPopover = true, .isPanel = true, .hasParent = true, .canBecomeKey = true})
+          == DarlingWindowPresentationPopup);
+    CHECK(!floats((DarlingWindowTraits){.isPopover = true, .isPanel = true, .hasParent = true, .level = 101}));
     // A borderless panel attached as a child that cannot become key is a pop-up ...
     CHECK(of((DarlingWindowTraits){.isPanel = true, .hasParent = true}) == DarlingWindowPresentationPopup);
     // ... a titled one keeps its title bar and stays auxiliary (the X11 backend maps it as a utility window) ...

@@ -58,7 +58,12 @@ typedef struct {
 	BOOL waited; // in vain
 	// A compositing window manager had the server keep its pixels before the reader did: they are what that one shows,
 	// so the window is in a picture as it is. Blanking it would lose what its owner does not draw again, such as OpenGL.
+	// But a pixmap that is made while the reader watches the screen starts with the screen's pixels as well. `damage` and
+	// `missing` (None: all of it) are then about what the owner has drawn in it.
 	BOOL composited;
+	BOOL watched; // nothing was drawn in the pixmap before the damage was there to tell
+	CFAbsoluteTime noticed; // else when the damage was made
+	BOOL asked; // its owner, to draw it again
 } ReaderWindow;
 #endif
 
@@ -114,6 +119,7 @@ struct CGSX11ScreenReader {
 	void (*fill)(Display *, int, Picture, XRenderColor *, int, int, unsigned, unsigned);
 	ReaderWindow *windows;
 	int windowCount;
+	BOOL watches; // the children of the root window
 	Window backdrop; // shows the root window's background and nothing else, itself not on the screen
 	Picture backdropPicture;
 	int backdropWidth, backdropHeight;
@@ -648,18 +654,23 @@ BOOL CGSX11ScreenReaderSettled(CGSX11ScreenReader *reader, const CGSX11ScreenWin
 }
 
 #if HOST_LIBRARIES
-// Has the window and those in it draw themselves again.
-static void askToDraw(Display *display, Window window) {
+// Has the window and those in it draw themselves again, over what they show or with the background first.
+static void askToDraw(Display *display, Window window, BOOL clear) {
 	Window root, parent, *children = NULL;
 	unsigned count = 0;
 	XWindowAttributes attributes;
 	if (!XGetWindowAttributes(display, window, &attributes) || attributes.class != InputOutput)
 		return; // such a window has no pixels, nor have those in it
-	XClearArea(display, window, 0, 0, 0, 0, True);
+	if (clear) {
+		XClearArea(display, window, 0, 0, 0, 0, True);
+	} else {
+		XEvent event = { .xexpose = { .type = Expose, .window = window, .width = attributes.width, .height = attributes.height } };
+		XSendEvent(display, window, False, ExposureMask, &event);
+	}
 	if (!XQueryTree(display, window, &root, &parent, &children, &count))
 		return;
 	for (unsigned i = 0; i < count; i++)
-		askToDraw(display, children[i]);
+		askToDraw(display, children[i], clear);
 	if (children != NULL)
 		XFree(children);
 }
@@ -682,8 +693,8 @@ static BOOL countDrawing(CGSX11ScreenReader *reader, ReaderWindow *window) {
 	return drawn;
 }
 
-// From now on only what is drawn next counts. All of the window is missing, but for its border, which is in no picture.
-static void drawAgain(CGSX11ScreenReader *reader, ReaderWindow *window) {
+// All of the window is missing, but for its border, which is in no picture.
+static void missAll(CGSX11ScreenReader *reader, ReaderWindow *window) {
 	Display *display = reader->display;
 	if (window->missing != None)
 		reader->destroyRegion(display, window->missing);
@@ -691,8 +702,22 @@ static void drawAgain(CGSX11ScreenReader *reader, ReaderWindow *window) {
 	XserverRegion inside = reader->createWindowRegion(display, window->window, ShapeClip);
 	reader->intersectRegion(display, window->missing, window->missing, inside);
 	reader->destroyRegion(display, inside);
+}
+
+static void missNothing(CGSX11ScreenReader *reader, ReaderWindow *window) {
+	if (window->damage != None)
+		reader->destroyDamage(reader->display, window->damage);
+	if (window->missing != None)
+		reader->destroyRegion(reader->display, window->missing);
+	window->damage = window->missing = None;
+}
+
+// From now on only what is drawn next counts.
+static void drawAgain(CGSX11ScreenReader *reader, ReaderWindow *window) {
+	Display *display = reader->display;
+	missAll(reader, window);
 	reader->subtractDamage(display, window->damage, None, None);
-	askToDraw(display, window->window);
+	askToDraw(display, window->window, YES);
 	countDrawing(reader, window); // the background, which the server draws at once
 	// A window of this process is drawn here: the thread that draws it can be the one that waits for the picture.
 	KnownWindow known;
@@ -720,15 +745,6 @@ static BOOL hasPixmap(CGSX11ScreenReader *reader, Window window) {
 // then, because the screen shows it. A window that is hidden again has none, and starts over when it is shown.
 static void startOver(CGSX11ScreenReader *reader, ReaderWindow *window) {
 	XWindowAttributes attributes;
-	if (window->composited && CGSX11ScreenReaderIsComposited(reader)) {
-		if (window->damage != None) {
-			reader->destroyDamage(reader->display, window->damage);
-			reader->destroyRegion(reader->display, window->missing);
-			window->damage = window->missing = None;
-		}
-		window->leftovers = NO;
-		return;
-	}
 	if (!isViewable(reader->display, window->window, &attributes))
 		return;
 	if (window->damage == None)
@@ -745,13 +761,128 @@ static ReaderWindow *findWindow(CGSX11ScreenReader *reader, Window window) {
 	return NULL;
 }
 
+static ReaderWindow *addWindow(CGSX11ScreenReader *reader, Window window, const XWindowAttributes *attributes) {
+	ReaderWindow *windows = realloc(reader->windows, (reader->windowCount + 1) * sizeof(ReaderWindow));
+	if (windows == NULL)
+		return NULL;
+	reader->windows = windows;
+	windows[reader->windowCount] = (ReaderWindow) { .window = window, .width = attributes->width, .height = attributes->height,
+		.border = attributes->border_width };
+	return &windows[reader->windowCount++];
+}
+
+static void forgetWindow(CGSX11ScreenReader *reader, ReaderWindow *window) {
+	if (window->missing != None)
+		reader->destroyRegion(reader->display, window->missing);
+	*window = reader->windows[--reader->windowCount];
+}
+
+// The window is new, hidden, or has changed its size: what its owner draws from now on is its own. The caller holds the server.
+static void watchWindow(CGSX11ScreenReader *reader, ReaderWindow *window, const XWindowAttributes *attributes) {
+	Display *display = reader->display;
+	missNothing(reader, window);
+	window->damage = reader->createDamage(display, window->window, XDamageReportNonEmpty);
+	window->watched = attributes->map_state == IsUnmapped;
+	if (window->watched)
+		return;
+	reader->subtractDamage(display, window->damage, None, None); // a new one starts with all of the window
+	window->noticed = CFAbsoluteTimeGetCurrent();
+	window->asked = NO;
+}
+
+// Adds the children of the root window that are not known. The caller holds the server.
+static BOOL addWindows(CGSX11ScreenReader *reader) {
+	Display *display = reader->display;
+	Window root, parent, *children = NULL;
+	unsigned count = 0;
+	if (!XQueryTree(display, DefaultRootWindow(display), &root, &parent, &children, &count))
+		return NO;
+	for (unsigned i = 0; i < count; i++) {
+		XWindowAttributes attributes;
+		ReaderWindow *window;
+		if (findWindow(reader, children[i]) != NULL || !XGetWindowAttributes(display, children[i], &attributes) ||
+			attributes.class != InputOutput || (window = addWindow(reader, children[i], &attributes)) == NULL)
+			continue;
+		// Nothing tells whether a window was drawn that the reader finds on the screen when it starts to watch. It is taken
+		// for one that was: most are, and some do not draw again.
+		if (reader->watches || attributes.map_state == IsUnmapped)
+			watchWindow(reader, window, &attributes);
+	}
+	if (children != NULL)
+		XFree(children);
+	return YES;
+}
+
+// Whether an event about a child of the root window says that there is a new one, or that one has a new pixmap or will have.
+static BOOL isAboutPixmap(CGSX11ScreenReader *reader, const XEvent *event) {
+	if (event->type == CreateNotify || event->type == ReparentNotify)
+		return YES;
+	if (event->type == UnmapNotify)
+		return findWindow(reader, event->xunmap.window) != NULL;
+	ReaderWindow *window = event->type == ConfigureNotify ? findWindow(reader, event->xconfigure.window) : NULL;
+	return window != NULL && (event->xconfigure.width != window->width || event->xconfigure.height != window->height ||
+		event->xconfigure.border_width != window->border);
+}
+
+// A window that the reader had redirected before the window manager did is not followed here. YES when there are new windows.
+static BOOL followChild(CGSX11ScreenReader *reader, const XEvent *event) {
+	XWindowAttributes attributes;
+	if (!isAboutPixmap(reader, event))
+		return NO;
+	if (event->type == CreateNotify || (event->type == ReparentNotify && event->xreparent.parent == event->xreparent.event))
+		return YES;
+	ReaderWindow *window = findWindow(reader, event->type == ReparentNotify ? event->xreparent.window :
+		event->type == UnmapNotify ? event->xunmap.window : event->xconfigure.window);
+	if (window == NULL || (window->picture != None && !window->composited))
+		return NO;
+	if (event->type == ReparentNotify) { // it is in a window manager's frame now
+		missNothing(reader, window);
+		if (window->picture == None)
+			forgetWindow(reader, window);
+	} else if (XGetWindowAttributes(reader->display, window->window, &attributes)) {
+		window->width = attributes.width;
+		window->height = attributes.height;
+		window->border = attributes.border_width;
+		watchWindow(reader, window, &attributes);
+	}
+	return NO;
+}
 #endif
+
+int CGSX11ScreenReaderWatch(CGSX11ScreenReader *reader) {
+#if HOST_LIBRARIES
+	if (!reader->composes || !CGSX11ScreenReaderIsComposited(reader))
+		return -1;
+	XSelectInput(reader->display, DefaultRootWindow(reader->display), SubstructureNotifyMask);
+	reader->watches = addWindows(reader);
+	return reader->watches ? ConnectionNumber(reader->display) : -1;
+#else
+	return -1;
+#endif
+}
+
+void CGSX11ScreenReaderFollow(CGSX11ScreenReader *reader) {
+#if HOST_LIBRARIES
+	XEvent event;
+	while (reader->watches && XPending(reader->display)) {
+		XPeekEvent(reader->display, &event);
+		ReaderWindow *window = findWindow(reader, event.xany.window);
+		if (event.type == DestroyNotify || (window != NULL && window->picture != None && !window->composited) ||
+			(event.xany.window == DefaultRootWindow(reader->display) && isAboutPixmap(reader, &event))) {
+			CGSX11ScreenReaderHoldServer(reader); // follows all there are
+			CGSX11ScreenReaderReleaseServer(reader);
+		} else
+			XNextEvent(reader->display, &event);
+	}
+#endif
+}
 
 // Follows the windows that are known: one that was mapped or changed its size has a new pixmap. Those that are gone come
 // first, so that the server is asked nothing about them.
 static void followWindows(CGSX11ScreenReader *reader) {
 	Display *display = reader->display;
 	XEvent event;
+	BOOL added = NO;
 	while (XCheckTypedEvent(display, DestroyNotify, &event)) {
 		Window gone = event.xdestroywindow.window;
 		for (int i = 0; i < reader->knownCount; i++) {
@@ -764,17 +895,18 @@ static void followWindows(CGSX11ScreenReader *reader) {
 		ReaderWindow *window = findWindow(reader, gone);
 		if (window == NULL)
 			continue;
-		// The server has freed the picture and the damage with it.
-		if (window->damage != None)
-			reader->destroyRegion(display, window->missing);
-		*window = reader->windows[--reader->windowCount];
+		forgetWindow(reader, window); // the server has freed the picture and the damage with it
 #endif
 	}
 	while (XPending(display)) {
 		XNextEvent(display, &event);
 #if HOST_LIBRARIES
+		if (event.xany.window == DefaultRootWindow(display)) {
+			added |= followChild(reader, &event);
+			continue;
+		}
 		ReaderWindow *window = findWindow(reader, event.xany.window);
-		if (window == NULL)
+		if (window == NULL || window->picture == None || window->composited)
 			continue;
 		if (event.type == MapNotify) {
 			startOver(reader, window);
@@ -788,6 +920,10 @@ static void followWindows(CGSX11ScreenReader *reader) {
 		}
 #endif
 	}
+#if HOST_LIBRARIES
+	if (added)
+		addWindows(reader);
+#endif
 }
 
 #if HOST_LIBRARIES
@@ -798,15 +934,11 @@ static BOOL redirect(CGSX11ScreenReader *reader, Window id) {
 	if (!isViewable(display, id, &attributes))
 		return NO;
 	XRenderPictFormat *format = reader->visualFormat(display, attributes.visual);
-	ReaderWindow *windows = realloc(reader->windows, (reader->windowCount + 1) * sizeof(ReaderWindow));
-	if (windows != NULL)
-		reader->windows = windows;
-	if (windows == NULL || format == NULL)
+	ReaderWindow *window = findWindow(reader, id);
+	if (format == NULL || (window == NULL && (window = addWindow(reader, id, &attributes)) == NULL))
 		return NO;
 
-	ReaderWindow *window = &windows[reader->windowCount++];
-	*window = (ReaderWindow) { .window = id, .width = attributes.width, .height = attributes.height,
-		.border = attributes.border_width, .blended = format->direct.alphaMask != 0 };
+	window->blended = format->direct.alphaMask != 0;
 	XRenderPictureAttributes inferiors = { .subwindow_mode = IncludeInferiors };
 	window->picture = reader->createPicture(display, id, format, CPSubwindowMode, &inferiors);
 	// A compositing window manager can leave a window that fills the screen to draw on the screen itself.
@@ -818,8 +950,68 @@ static BOOL redirect(CGSX11ScreenReader *reader, Window id) {
 		return YES;
 	}
 	reader->freePicture(display, window->picture);
-	reader->windowCount--;
+	missNothing(reader, window);
+	forgetWindow(reader, window);
 	return NO;
+}
+
+// Whether a window on the screen has the pixels of one that is not in the picture, where that one is: compared in points of 16
+// rows, half of which are enough, because the other one can have round corners or be covered in part.
+static BOOL showsHidden(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *window, const CGSX11ScreenWindow *hidden,
+	int count) {
+	Display *display = reader->display;
+	int screen = DefaultScreen(display), same = 0, all = 0;
+	for (int i = 0; i < count; i++) {
+		int left = MAX(MAX(window->x, hidden[i].x), 0), top = MAX(MAX(window->y, hidden[i].y), 0);
+		int right = MIN(MIN(window->x + window->width, hidden[i].x + hidden[i].width), DisplayWidth(display, screen));
+		int bottom = MIN(MIN(window->y + window->height, hidden[i].y + hidden[i].height), DisplayHeight(display, screen));
+		if (!hidden[i].viewable || left >= right || top >= bottom)
+			continue;
+		for (int row = 0; row < 16; row++) {
+			int y = top + (bottom - top) * row / 16;
+			XImage *own = XGetImage(display, window->window, left - window->x, y - window->y, right - left, 1,
+				AllPlanes, ZPixmap);
+			XImage *other = XGetImage(display, hidden[i].window, left - hidden[i].x, y - hidden[i].y, right - left, 1,
+				AllPlanes, ZPixmap);
+			for (int point = 0; own != NULL && other != NULL && point < 64; point++, all++) {
+				int x = (right - left) * point / 64;
+				same += ((imagePixel(own, x, 0) ^ imagePixel(other, x, 0)) & 0xffffff) == 0;
+			}
+			if (own != NULL)
+				X11DestroyImage(own);
+			if (other != NULL)
+				X11DestroyImage(other);
+		}
+		if (all > 0 && same * 2 >= all)
+			return YES;
+		same = all = 0;
+	}
+	return NO;
+}
+
+// How long a window that was on the screen already when it was noticed counts as not drawn while its owner draws nothing. Then
+// its pixels are looked at.
+static const CFTimeInterval kUnknownTime = 0.5;
+
+// Whether all of a window that is watched is its owner's.
+static BOOL isDrawn(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *info, const CGSX11ScreenWindow *hidden, int count) {
+	ReaderWindow *window = findWindow(reader, info->window);
+	if (window->damage == None)
+		return YES;
+	if (window->missing == None)
+		missAll(reader, window);
+	countDrawing(reader, window);
+	if (!isEmpty(reader, window->missing)) {
+		if (window->watched)
+			return NO;
+		if (!window->asked)
+			askToDraw(reader->display, window->window, NO);
+		window->asked = YES;
+		if (CFAbsoluteTimeGetCurrent() - window->noticed < kUnknownTime || showsHidden(reader, info, hidden, count))
+			return NO;
+	}
+	missNothing(reader, window);
+	return YES;
 }
 
 // Whether the window's owner has drawn all of it. When it has nothing to draw but the background, that is known the last time.
@@ -913,13 +1105,21 @@ void CGSX11ScreenReaderForgetUnsharedWindows(CGSX11ScreenReader *reader, const C
 }
 
 // Has the server keep the pixels of the windows. YES when their owners have drawn all of them, or are not worth waiting for.
-BOOL CGSX11ScreenReaderPrepareWindows(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count, BOOL patient, BOOL last) {
+BOOL CGSX11ScreenReaderPrepareWindows(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count, int all,
+	BOOL patient, BOOL last) {
 #if HOST_LIBRARIES
 	BOOL ready = YES;
 	for (int i = 0; i < count; i++) {
-		if (findWindow(reader, windows[i].window) == NULL && !redirect(reader, windows[i].window))
-			continue; // it is not in the picture
 		ReaderWindow *window = findWindow(reader, windows[i].window);
+		if ((window == NULL || window->picture == None) && !redirect(reader, windows[i].window))
+			continue; // it is not in the picture
+		window = findWindow(reader, windows[i].window);
+		if (window->composited) {
+			// The picture does not wait for it: what it has not drawn is left out, and is not on the screen either.
+			if (!isDrawn(reader, &windows[i], windows + count, all - count))
+				ready = ready && !patient;
+			continue;
+		}
 		if (drawn(reader, window, last || window->waited))
 			continue;
 		window->waited = window->waited || last;
@@ -954,7 +1154,7 @@ CGImageRef CGSX11ScreenReaderCopyWindows(CGSX11ScreenReader *reader, const CGSX1
 	for (int i = 0; i < count; i++) {
 		ReaderWindow *window = findWindow(reader, windows[i].window);
 		whole = whole && window != NULL && window->damage == None;
-		if (window == NULL || window->leftovers)
+		if (window == NULL || window->picture == None || window->leftovers)
 			continue;
 		int left = windows[i].x - x, top = windows[i].y - y;
 		// Only what the window has drawn itself, and only inside its shape
@@ -988,6 +1188,7 @@ CGImageRef CGSX11ScreenReaderCopyWindows(CGSX11ScreenReader *reader, const CGSX1
 		CGContextRelease(context);
 	}
 	XFreePixmap(display, pixmap);
+	CGSX11ScreenReaderFollow(reader); // of the events that came with the answers nobody else is told
 #else
 	CGSX11ScreenReaderReleaseServer(reader);
 #endif

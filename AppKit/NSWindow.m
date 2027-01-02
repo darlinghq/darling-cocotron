@@ -71,6 +71,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
+#import <AppKit/NSWindowTab.h>
 #import "DarlingLayout.h"
 #import "NSViewLayoutInternal.h"
 #import "NSAccessibilityServer.h"
@@ -737,6 +738,12 @@ static NSPoint visualizationPoint(NSRect rect, NSLayoutAttribute attribute) {
     }
 }
 
+@end
+
+static char windowTabKey;
+
+@interface NSWindowTab (NSWindowOwner)
+- (instancetype) _initWithWindow: (NSWindow *) window;
 @end
 
 @implementation NSWindow
@@ -2122,6 +2129,10 @@ static void observeThreads(void) {
         [[NSScreen screens] count] == 0) {
         return;
     }
+    // A pop-up attached to a window belongs at its offset from that window, which is the one that is kept on a screen.
+    // The frame such a window is believed to have may be off the screen where the window system does not tell its place.
+    if ([self parentWindow] != nil && [self _windowPresentation] == DarlingWindowPresentationPopup)
+        return;
 
     NSRect frame = _frame;
     BOOL changed = NO;
@@ -2808,6 +2819,26 @@ static void observeThreads(void) {
     NS_EXTRA(NSWindow, self)->_canBecomeVisibleWithoutLogin = flag;
 }
 
+- (NSWindowTab *) tab {
+    NSWindowTab *tab = objc_getAssociatedObject(self, &windowTabKey);
+    if (tab == nil) {
+        tab = [[[NSWindowTab alloc] _initWithWindow: self] autorelease];
+        objc_setAssociatedObject(self, &windowTabKey, tab, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return tab;
+}
+
+- (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered {
+    // No window has a tab bar here, so the other one stays a window of its own. GUESS: it is put on the screen behind
+    // this one, which keeps being the selected one; without that it would never be seen.
+    if (window != nil && window != self && ordered != NSWindowOut && [self isVisible] && ![window isVisible])
+        [window orderWindow: NSWindowBelow relativeTo: [self windowNumber]];
+}
+
+- (void) mergeAllWindows: (id) sender {
+    // There is no tabbed presentation into which to merge other windows.
+}
+
 - (NSArray<NSWindow *> *) tabbedWindows {
     // Windows without a tab bar have no tab group. Cocotron does not yet
     // provide native window tabbing.
@@ -2842,11 +2873,6 @@ static void observeThreads(void) {
         return NO;
     return NS_EXTRA(NSWindow, self)->_tabbingIdentifier != nil ||
            mode == NSWindowTabbingModePreferred;
-}
-
-- (id) tab {
-    // A window without a tab group has no tab object.
-    return nil;
 }
 
 - (void) setBottomCornerRounded: (BOOL) rounded {
@@ -3489,6 +3515,7 @@ static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *))
         .isPanel = [self isKindOfClass: [NSPanel class]],
         .isMenu = [self isKindOfClass: [NSMenuWindow class]] || [self isKindOfClass: [NSPopUpWindow class]],
         .isTooltip = [self isKindOfClass: [NSToolTipWindow class]],
+        .isPopover = [self _isPopoverWindow],
         .isModal = [self isSheet] || [NSApp modalWindow] == self,
         .ignoresMouse = [self ignoresMouseEvents],
         .isNonactivatingPanel = (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) != 0 &&
@@ -6617,6 +6644,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (BOOL) _isActive {
     return NS_EXTRA(NSWindow, self)->_isActive;
+}
+
+- (BOOL) _isPopoverWindow {
+    return NO;
 }
 
 - (BOOL) _isNonactivatingPanel {

@@ -19,11 +19,13 @@
 
 #import <AppKit/NSStepperTouchBarItem.h>
 
-// The stepper control and its Touch Bar rendering do not exist here; the item stores its value
-// range, target/action, label, and the formatter or drawing handler it was created with.
-// Defaults come from the public NSStepperTouchBarItem.h and documentation: maxValue 59.0, minValue 0.0,
-// increment 1.0, customizationLabel empty string. Neither documents a default for value, so it is left
-// at the zero the allocation gives it (inside the default range).
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSStepper.h>
+#import <AppKit/NSStackView.h>
+#import <AppKit/NSTextField.h>
+#import <objc/runtime.h>
+#import "NSWeakOwner.h"
+
 @implementation NSStepperTouchBarItem
 
 - (instancetype) initWithIdentifier: (NSTouchBarItemIdentifier) identifier {
@@ -52,7 +54,76 @@
 }
 #endif
 
+- (void) _updateStepperView {
+    if (!NS_EXTRA_ALLOCATED(NSStepperTouchBarItem, self))
+        return;
+
+    NSStepper *stepper = NS_EXTRA(NSStepperTouchBarItem, self)->_stepper;
+    [stepper setMinValue: _minValue];
+    [stepper setMaxValue: MAX(_minValue, _maxValue)];
+    [stepper setIncrement: _increment];
+    [stepper setDoubleValue: _value];
+    NSNumber *number = [NSNumber numberWithDouble: _value];
+    NSString *label = [_formatter stringForObjectValue: number];
+    [NS_EXTRA(NSStepperTouchBarItem, self)->_valueLabel setStringValue: label ?: [number stringValue]];
+}
+
+- (void) _stepperChanged: (NSStepper *) sender {
+    [self setValue: [sender doubleValue]];
+    if (_action != NULL)
+        [NSApp sendAction: _action to: [self target] from: self];
+}
+
+- (NSView *) view {
+    if (NS_EXTRA(NSStepperTouchBarItem, self)->_stepperView == nil) {
+        NSStepper *stepper = [[NSStepper alloc] initWithFrame: NSMakeRect(0, 0, 16, 24)];
+        [stepper setTarget: self];
+        [stepper setAction: @selector(_stepperChanged:)];
+        NSTextField *label = [[NSTextField labelWithString: @""] retain];
+        NS_EXTRA(NSStepperTouchBarItem, self)->_stepper = stepper;
+        NS_EXTRA(NSStepperTouchBarItem, self)->_valueLabel = label;
+        NS_EXTRA(NSStepperTouchBarItem, self)->_stepperView =
+            [[NSStackView stackViewWithViews: [NSArray arrayWithObjects: label, stepper, nil]] retain];
+        [self _updateStepperView];
+    }
+    return NS_EXTRA(NSStepperTouchBarItem, self)->_stepperView;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil && [coder allowsKeyedCoding]) {
+        _formatter = [[coder decodeObjectForKey: @"NSStepperTouchBarItemFormatterKey"] retain];
+        _maxValue = [coder containsValueForKey: @"NSStepperTouchBarItemMaxValueKey"]
+            ? [coder decodeDoubleForKey: @"NSStepperTouchBarItemMaxValueKey"] : 59.0;
+        _minValue = [coder decodeDoubleForKey: @"NSStepperTouchBarItemMinValueKey"];
+        _increment = [coder containsValueForKey: @"NSStepperTouchBarItemIncrementKey"]
+            ? [coder decodeDoubleForKey: @"NSStepperTouchBarItemIncrementKey"] : 1.0;
+        [self setValue: [coder decodeDoubleForKey: @"NSStepperTouchBarItemValueKey"]];
+        [self setCustomizationLabel: [coder decodeObjectForKey: @"NSStepperTouchBarItemCustomizationLabelKey"]];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject: _formatter forKey: @"NSStepperTouchBarItemFormatterKey"];
+        [coder encodeDouble: _maxValue forKey: @"NSStepperTouchBarItemMaxValueKey"];
+        [coder encodeDouble: _minValue forKey: @"NSStepperTouchBarItemMinValueKey"];
+        [coder encodeDouble: _increment forKey: @"NSStepperTouchBarItemIncrementKey"];
+        [coder encodeDouble: _value forKey: @"NSStepperTouchBarItemValueKey"];
+        [coder encodeObject: _customizationLabel forKey: @"NSStepperTouchBarItemCustomizationLabelKey"];
+    }
+}
+
 - (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSStepperTouchBarItem, self)) {
+        [NS_EXTRA(NSStepperTouchBarItem, self)->_stepper setTarget: nil];
+        [NS_EXTRA(NSStepperTouchBarItem, self)->_stepper release];
+        [NS_EXTRA(NSStepperTouchBarItem, self)->_stepperView release];
+        [NS_EXTRA(NSStepperTouchBarItem, self)->_valueLabel release];
+    }
+    NS_EXTRA_FREE(NSStepperTouchBarItem, self);
+    storeWeakOwner(&_target, nil);
     [_formatter release];
     [_drawingHandler release];
     [_customizationLabel release];
@@ -65,6 +136,7 @@
 // leaves 10; then minimum 20 leaves 20. Test: tests/appkit-stepper-touch-bar-item.m (test_quirk_value_is_clamped)
 - (void) _clampValue {
     _value = MAX(_minValue, MIN(_maxValue, _value));
+    [self _updateStepperView];
 }
 
 - (double) maxValue { return _maxValue; }
@@ -72,11 +144,21 @@
 - (double) minValue { return _minValue; }
 - (void) setMinValue: (double) minValue { _minValue = minValue; [self _clampValue]; }
 - (double) increment { return _increment; }
-- (void) setIncrement: (double) increment { _increment = increment; }
+- (void) setIncrement: (double) increment {
+    _increment = increment;
+    [self _updateStepperView];
+}
+
 - (double) value { return _value; }
 - (void) setValue: (double) value { _value = value; [self _clampValue]; }
-- (id) target { return _target; }
-- (void) setTarget: (id) target { _target = target; }
+- (id) target {
+    return objc_loadWeak(&_target);
+}
+
+- (void) setTarget: (id) target {
+    storeWeakOwner(&_target, target);
+}
+
 - (SEL) action { return _action; }
 - (void) setAction: (SEL) action { _action = action; }
 

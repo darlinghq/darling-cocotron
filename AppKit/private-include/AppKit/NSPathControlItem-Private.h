@@ -19,7 +19,10 @@
 
 #import <AppKit/NSPathControlItem.h>
 
+@class NSPathComponentCell;
+
 // Used by NSPathControl to build items; the public URL property is read-only.
 @interface NSPathControlItem (Private)
 - (instancetype) _initWithURL: (NSURL *) url;
+- (void) _setComponentCell: (NSPathComponentCell *) cell;
 @end

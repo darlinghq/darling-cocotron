@@ -28,10 +28,22 @@
     NS_EXTRA_IVARS_BEGIN(NSPressGestureRecognizer)
         NSTimeInterval _minimumPressDuration;
         BOOL _minimumPressDurationSet;
+        BOOL _allowableMovementSet;
+        BOOL _buttonMaskSet;
+        CGFloat _allowableMovement;
+        NSUInteger _buttonMask;
+        NSInteger _numberOfTouchesRequired;
+        BOOL _numberOfTouchesRequiredSet; // NO until set: the count is 1
+        NSUInteger _pressedButtons;
+        NSPoint _startLocation;
+        NSTimer *_timer;
+        id _timerTarget;
     NS_SIDE_IVARS_END(NSPressGestureRecognizer)
 }
 
-// Kept and returned; no events are recognized yet.
+@property CGFloat allowableMovement;
+@property NSUInteger buttonMask;
+@property NSInteger numberOfTouchesRequired API_AVAILABLE(macos(10.12.2));
 @property NSTimeInterval minimumPressDuration;
 
 @end

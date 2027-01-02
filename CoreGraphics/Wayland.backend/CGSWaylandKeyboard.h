@@ -73,6 +73,8 @@ struct wl_proxy;
 
 - (instancetype) initWithConnection: (CGSConnectionWayland *) connection keymap: (CGSWaylandKeymap *) keymap;
 
+- (void) getKeyRepeatDelay: (CFTimeInterval *) delay interval: (CFTimeInterval *) interval;
+
 // The timestamp of the next input event, from input-timestamps-unstable-v1.
 - (void) setPendingTimestamp: (uint64_t) timestamp;
 // An event of the wl_keyboard.
