@@ -1416,8 +1416,7 @@ static NSRect viewRectInSuperview(NSView *view, NSView *superview) {
 }
 
 - (CGFloat) frameCenterRotation {
-    NSUnimplementedMethod();
-    return 0.;
+    return NS_EXTRA(NSView, self)->_frameRotation;
 }
 
 - (NSRect) bounds {
@@ -1429,12 +1428,21 @@ static NSRect viewRectInSuperview(NSView *view, NSView *superview) {
 }
 
 - (BOOL) isRotatedFromBase {
-    NSUnimplementedMethod();
+    for (NSView *view = self; view != nil; view = view->_superview) {
+        if (NS_EXTRA(NSView, view)->_frameRotation != 0 ||
+            NS_EXTRA(NSView, view)->_boundsRotation != 0)
+            return YES;
+    }
     return NO;
 }
 
 - (BOOL) isRotatedOrScaledFromBase {
-    NSUnimplementedMethod();
+    for (NSView *view = self; view != nil; view = view->_superview) {
+        if (NS_EXTRA(NSView, view)->_frameRotation != 0 ||
+            NS_EXTRA(NSView, view)->_boundsRotation != 0 ||
+            !NSEqualSizes(view->_frame.size, view->_bounds.size))
+            return YES;
+    }
     return NO;
 }
 
@@ -2684,7 +2692,27 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setFrameCenterRotation: (CGFloat) angle {
-    NSUnimplementedMethod();
+    angle = fmod(angle, 360.0);
+    if (angle == 0)
+        angle = 0;
+
+    CGFloat oldAngle = NS_EXTRA(NSView, self)->_frameRotation;
+    if (angle == 0 && oldAngle == 0)
+        return;
+
+    if (angle != oldAngle) {
+        CGFloat halfW = _frame.size.width * 0.5;
+        CGFloat halfH = _frame.size.height * 0.5;
+        CGAffineTransform oldRot = rotationTransformForDegrees(oldAngle);
+        CGAffineTransform newRot = rotationTransformForDegrees(angle);
+        CGPoint oldOffset = CGPointApplyAffineTransform(CGPointMake(halfW, halfH), oldRot);
+        CGPoint newOffset = CGPointApplyAffineTransform(CGPointMake(halfW, halfH), newRot);
+        NSPoint newOrigin = NSMakePoint(_frame.origin.x + oldOffset.x - newOffset.x,
+                                        _frame.origin.y + oldOffset.y - newOffset.y);
+        if (!NSEqualPoints(newOrigin, _frame.origin))
+            [self setFrameOrigin: newOrigin];
+    }
+    [self setFrameRotation: angle];
 }
 
 - (void) setBounds: (NSRect) bounds {
