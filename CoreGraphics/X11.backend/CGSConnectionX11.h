@@ -53,6 +53,8 @@ struct X11WatchedWindow;
 	NSMutableArray<NSNumber*>* _frontStale;
 	Time _lastUserTime;     // of the last key or button press
 	BOOL _focusMovedSinceInput;
+	// Holds the keyboard focus of an application whose focused window goes away, see -unmapWindowKeepingKeyboardFocus:
+	Window _focusHolder;
 	uint32_t _pressedXButtons; // bit n: the server sent a press of button n and no release of it yet
 	CFTimeInterval _frontTime;
 
@@ -242,6 +244,8 @@ struct X11WatchedWindow;
 -(Time) lastUserTime;
 // The process moved the input focus itself, with CurrentTime
 -(void) noteFocusMoved;
+// Unmaps a window that has the focus, which moves to a window of the process that is on no screen.
+-(void) unmapWindowKeepingKeyboardFocus: (Window) window;
 @end
 
 #endif

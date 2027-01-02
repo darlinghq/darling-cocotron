@@ -59,6 +59,7 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
     BOOL _viewPageOpen;
     CGAffineTransform _pageTransform; // of the open page
     BOOL _autopaginated;
+    CGFloat _autopaginatedScale;
     BOOL _documentOpen;
     BOOL _resultReady;
     BOOL _running;

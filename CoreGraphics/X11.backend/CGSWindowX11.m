@@ -453,14 +453,24 @@ static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
 	switch (place)
 	{
 		case kCGSOrderOut:
+		{
+			// For the last window: with another one shown, the window manager passes the focus on as it does.
+			BOOL keepFocus = [self toplevelHoldsKeyboardFocus] && ![self _processShowsFocusableWindow] &&
+				_CGSKeepsFocusWithoutWindow();
 			// The window whose application stayed active gets the keyboard back. A window manager may prefer
 			// another window of this process, which would activate the process.
 			if (_focusBefore != None && [self toplevelHoldsKeyboardFocus])
+			{
 				[self _activateWindow: _focusBefore];
+				keepFocus = NO;
+			}
 			_focusBefore = None;
 			if (_displayOverlay)
 				[self _returnOverlayFocus];
-			XUnmapWindow(_display, _window);
+			if (keepFocus)
+				[(CGSConnectionX11*) _connection unmapWindowKeepingKeyboardFocus: _window];
+			else
+				XUnmapWindow(_display, _window);
 			_toplevelShown = NO;
 			[self _cgsWindowShownChanged: NO];
 			if (_holdsMenuInput)
@@ -476,6 +486,7 @@ static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
 				_wantsInputFocus = NO;
 			}
 			return kCGSErrorSuccess;
+		}
 		case kCGSOrderIn:
 			[self _applyToplevelLevelState];
 			[self _keepFocusFromBackgroundProgram];

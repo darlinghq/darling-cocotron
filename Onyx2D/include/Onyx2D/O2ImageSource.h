@@ -62,6 +62,7 @@ extern NSString *kO2ImagePropertyTIFFOrientation;
 // The file the source was made from; NULL when there is none.
 - (CFDataRef) copyEncodedData;
 
+- (CFDictionaryRef) copyProperties: (CFDictionaryRef) options;
 - (CFDictionaryRef) copyPropertiesAtIndex: (NSUInteger) index
                                   options: (CFDictionaryRef) options;
 - (O2ImageRef) createImageAtIndex: (NSUInteger) index

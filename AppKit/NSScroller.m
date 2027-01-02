@@ -647,6 +647,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
 
 - (void) setScrollerStyle: (NSScrollerStyle) style {
     NS_EXTRA(NSScroller, self)->_scrollerStyle = style;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setKnobStyle: (NSScrollerKnobStyle) style {

@@ -74,11 +74,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSInvalidAbstractInvocation();
 }
 
-- (int) currentMode {
+- (NSColorPanelMode) currentMode {
     return [_colorPanel mode];
 }
 
-- (BOOL) supportsMode: (int) mode {
+- (BOOL) supportsMode: (NSColorPanelMode) mode {
     return NO;
 }
 
