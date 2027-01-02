@@ -297,6 +297,10 @@ static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     if (_usingParentDrawable)
         [_parent releaseLayerDrawable: self];
+    // Before the parent is told of the change: it goes through its subwindows then, and an array with this one in it
+    // would release it once more when it is gone.
+    // Test: tests/appkit-transparent-window-layer-view-removed.m
+    [_parent forgetSubWindow: self];
     // Invalidating the parent already destroyed its X window with all its children.
     // Destroying this one again is a BadWindow error, and the id may be reused.
     if ([_parent windowHandle] != None) {
@@ -306,7 +310,6 @@ static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t
     [_backdropPixels release];
     [self keepBackdropImage: NULL];
     free(_drawnRects);
-    [_parent forgetSubWindow: self];
     [_parent release];
     [super dealloc];
 }

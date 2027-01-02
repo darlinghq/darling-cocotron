@@ -153,6 +153,7 @@ set(CoreGraphics_sources
 	CGSDisplaySPI.c
 	CGSSessionSPI.c
 	CGSession.c
+	CGSHostSession.c
 	CGUnimplemented.c
 	CGSRegion.m
 	CGSScreen.m

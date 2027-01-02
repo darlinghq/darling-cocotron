@@ -26,7 +26,9 @@
 //    tool tips: it belongs to a window, is not listed, and does not take the focus unless the
 //    application makes it the key window. A borderless panel attached to a parent as a child
 //    window that cannot become the key window is a pop-up too (a transient container of controls
-//    the key window keeps the keyboard for), unless it is modal. The window of a popover, which is
+//    the key window keeps the keyboard for), unless it is modal. So is a borderless panel at the level
+//    AppKit documents for pop-up menus that can become neither the key nor the main window: a menu that a
+//    toolkit draws itself, next to something in the window the user works in. The window of a popover, which is
 //    attached to the window it points into, is one too, and it can have the keyboard. A panel with a title bar keeps its
 //    title bar, whatever it answers to canBecomeKeyWindow;
 //  - every other window (a panel, a modal panel or sheet, a window that cannot become main, a
@@ -70,6 +72,9 @@ static inline DarlingWindowPresentation DarlingWindowPresentationFor(const Darli
         return DarlingWindowPresentationPopup;
     if (window->isPanel && window->hasParent && !window->hasTitlebar && !window->canBecomeKey &&
         !window->isModal)
+        return DarlingWindowPresentationPopup;
+    if (window->isPanel && window->level == DarlingWindowLevelPopUpMenu && !window->hasTitlebar &&
+        !window->canBecomeKey && !window->canBecomeMain && !window->isModal)
         return DarlingWindowPresentationPopup;
     if (!window->isPanel && !window->isModal) {
         if (!window->hasTitlebar && !window->canBecomeMain &&

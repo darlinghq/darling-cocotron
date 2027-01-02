@@ -1,5 +1,6 @@
 #import "CATransactionGroup.h"
 #import "CAAnimationInternal.h"
+#import "CARemoteContextProtocol.h"
 #import <Foundation/NSArray.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSString.h>
@@ -527,6 +528,9 @@ static void scheduleCompletionBlocks(void) {
     [stack removeObjectIdenticalTo: group];
     [group release];
 
+#ifndef __ppc__ // no remote contexts on ppc
+    CARemoteContextsDidCommit();
+#endif
     runCommitHandlers(kCATransactionPhasePostCommit);
     scheduleCompletionBlocks();
 

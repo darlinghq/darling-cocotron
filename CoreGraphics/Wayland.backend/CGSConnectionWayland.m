@@ -28,6 +28,7 @@
 #import "CGSWaylandInputMethod.h"
 #import "CGSWaylandTablet.h"
 #import "CGSWaylandKeymap.h"
+#import <CoreGraphics/CGSHostSession.h>
 #import "CGSWaylandClipboard.h"
 #import "CGSWaylandDrag.h"
 #import "CGSWaylandInput.h"
@@ -406,7 +407,7 @@ static const CGEventFlags kHotKeyModifierMask =
     // both frameworks on the same display server.
     if (!WaylandBackendSelected())
         return NO;
-    if (getenv("WAYLAND_DISPLAY") == NULL) {
+    if (_CGSHostSessionVariable("WAYLAND_DISPLAY") == NULL) {
         NSLog(@"CoreGraphics Wayland backend: the Wayland backend was selected "
               @"but WAYLAND_DISPLAY is unset");
         return NO;
@@ -444,7 +445,7 @@ static const CGEventFlags kHotKeyModifierMask =
 
     _wlDisplay = WL.wl_display_connect(NULL);
     if (_wlDisplay == NULL) {
-        const char *name = getenv("WAYLAND_DISPLAY");
+        const char *name = _CGSHostSessionVariable("WAYLAND_DISPLAY");
         NSLog(@"CoreGraphics Wayland backend: cannot connect to the compositor "
               @"(WAYLAND_DISPLAY=%s)", name ? name : "unset");
         [self release];

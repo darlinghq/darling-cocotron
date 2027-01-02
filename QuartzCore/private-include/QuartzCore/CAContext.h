@@ -51,6 +51,7 @@ CA_EXTERN NSString *const kCAContextPortNumber;
         CARemoteLayerContext *_renderContext;
         mach_port_t _port;
         void *_source;
+        void *_queue;
         mach_port_t *_subscribers;
         unsigned int _subscriberCount;
         BOOL _registered;

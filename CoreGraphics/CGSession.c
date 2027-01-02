@@ -16,15 +16,16 @@
 */
 
 #include <CoreGraphics/CGSession.h>
+#include <CoreGraphics/CGSHostSession.h>
 
 #include <pwd.h>
 #include <stdlib.h>
 #include <unistd.h>
 
-// Whether the environment names a window server; the X11 and Wayland backends look at the same two
+// Whether the session has a window server; the X11 and Wayland backends look at the same two
 // variables. Asking does not connect to it.
 static int inGUISession(void) {
-    const char *x11 = getenv("DISPLAY"), *wayland = getenv("WAYLAND_DISPLAY");
+    const char *x11 = _CGSHostSessionVariable("DISPLAY"), *wayland = _CGSHostSessionVariable("WAYLAND_DISPLAY");
     return (x11 != NULL && x11[0] != '\0') || (wayland != NULL && wayland[0] != '\0');
 }
 
