@@ -189,9 +189,10 @@ int main(void) {
           "NSBundle contextHelpForKey: decodes RTF NSData entry");
     check([testBundle contextHelpForKey: @"missingKey"] == nil, "NSBundle contextHelpForKey: returns nil for missing key");
 
-    // Capture NSWorkspace openURL: calls without launching an external browser
+    // Capture NSWorkspace openURL: calls on the actual sharedWorkspace class (e.g. MacWorkspace)
     g_openedURLs = [[NSMutableArray alloc] init];
-    Method origM = class_getInstanceMethod([NSWorkspace class], @selector(openURL:));
+    Class wsClass = [[NSWorkspace sharedWorkspace] class];
+    Method origM = class_getInstanceMethod(wsClass, @selector(openURL:));
     Method mockM = class_getInstanceMethod([NSWorkspace class], @selector(_helpTest_openURL:));
     method_exchangeImplementations(origM, mockM);
 
