@@ -78,6 +78,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSPrintOperation (NSViewPrinting)
 - (BOOL) _printCorePageIsOpen;
 - (BOOL) _isAutopaginated;
+- (CGFloat) _autopaginatedScale;
 - (CGAffineTransform) _pageTransform;
 - (void) _setPageTransform: (CGAffineTransform) transform;
 - (BOOL) _usesPrintCore;
@@ -5496,7 +5497,7 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
 // source does, to shrink a page to the paper. Evidence: that source, and black-box observation on macOS 26.7.3 (tier
 // 2). Test: tests/appkit-print-page-borders.m
 - (CGFloat) _provideTotalScaleFactorForPrintOperation: (NSPrintOperation *) operation {
-    return [operation _isAutopaginated] ? [[operation printInfo] scalingFactor] : 1;
+    return [operation _isAutopaginated] ? [operation _autopaginatedScale] : 1;
 }
 
 // The scale the pages of a printing operation have; the PDF and EPS operations are made at the size of the view.
@@ -5544,11 +5545,11 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
 }
 
 - (CGFloat) widthAdjustLimit {
-    return 0.5;
+    return 0.2;
 }
 
 - (CGFloat) heightAdjustLimit {
-    return 0.5;
+    return 0.2;
 }
 
 - (void) adjustPageWidthNew: (CGFloat *) adjusted
