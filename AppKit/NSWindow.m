@@ -6470,7 +6470,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) insertNewline: (id) sender {
-    if (_defaultButtonCell != nil && !NS_EXTRA(NSWindow, self)->_defaultButtonCellKeyEquivalentDisabled)
+    // A hidden default button is not reached by Return (black-box observation on macOS 10.14.4).
+    // Test: tests/appkit-alert-empty-button-title.m
+    if (_defaultButtonCell != nil && !NS_EXTRA(NSWindow, self)->_defaultButtonCellKeyEquivalentDisabled &&
+        ![[_defaultButtonCell controlView] isHiddenOrHasHiddenAncestor])
         [(NSControl *) [_defaultButtonCell controlView] performClick: nil];
 }
 
