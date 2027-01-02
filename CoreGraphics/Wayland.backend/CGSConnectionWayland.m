@@ -922,6 +922,23 @@ static const CGEventFlags kHotKeyModifierMask =
     return pthread_main_np() ? NULL : WL.wl_display_create_queue(_wlDisplay);
 }
 
+- (struct wl_event_queue *) holdEventReading {
+    struct wl_event_queue *queue = [self newQueueOfThread];
+    // A reader of a queue that stays empty: the others do not get to read before it gives up its turn.
+    if (queue != NULL && WL.wl_display_prepare_read_queue(_wlDisplay, queue) != 0) {
+        WL.wl_event_queue_destroy(queue);
+        return NULL;
+    }
+    return queue;
+}
+
+- (void) letEventsBeRead: (struct wl_event_queue *) held {
+    if (held == NULL)
+        return;
+    WL.wl_display_cancel_read(_wlDisplay);
+    WL.wl_event_queue_destroy(held);
+}
+
 - (int) roundtripOnQueue: (struct wl_event_queue *) queue {
     if (queue == NULL)
         return pthread_main_np() ? WL.wl_display_roundtrip(_wlDisplay) : -1;
