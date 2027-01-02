@@ -3,6 +3,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+extern NSExceptionName NSColorListNotEditableException;
+
 static int gFailures = 0;
 
 static void check(int cond, const char *desc) {
