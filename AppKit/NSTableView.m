@@ -33,6 +33,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPrivateConstants.h>
 #import <AppKit/NSTypeSelect.h>
 #import "NSWeakOwner.h"
+#import "NSControl-Private.h"
 #import "NSViewDraggingImage-Private.h"
 #import <objc/runtime.h>
 #import "NSTableViewStyleData.h"
@@ -144,7 +145,8 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 
 @interface NSTableView ()
 - (BOOL) _selectionIsEmphasized;
-- (void) _finishEditingWithTextMovement: (NSInteger) textMovement;
+- (void) _endEditingOfCell;
+- (void) _editCellViewAtColumn: (NSInteger) column row: (NSInteger) row;
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
 - (BOOL) _isGroupRow: (NSInteger) row;
 - (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width;
@@ -1292,6 +1294,12 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                   @selector(tableViewColumnDidResize:)},
                  {NSTableViewSelectionIsChangingNotification,
                   @selector(tableViewSelectionIsChanging:)},
+                 {NSControlTextDidBeginEditingNotification,
+                  @selector(controlTextDidBeginEditing:)},
+                 {NSControlTextDidChangeNotification,
+                  @selector(controlTextDidChange:)},
+                 {NSControlTextDidEndEditingNotification,
+                  @selector(controlTextDidEndEditing:)},
                  {nil, NULL}};
     NSInteger i;
 
@@ -1593,9 +1601,6 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
           withEvent: (NSEvent *) event
              select: (BOOL) select
 {
-    if (_editingCell)
-        [self _finishEditingWithTextMovement: NSIllegalTextMovement];
-
     NSCell *editingCell;
     NSTableColumn *editingColumn = [_tableColumns objectAtIndex: column];
     NSInteger numberOfRows = [self numberOfRows];
@@ -1604,6 +1609,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     if (row < 0 || row >= numberOfRows)
         [NSException raise: NSInvalidArgumentException
                     format: @"invalid row in %@", NSStringFromSelector(_cmd)];
+
+    if ([self _delegateMakesCellViews]) {
+        [self _editCellViewAtColumn: column row: row];
+        return;
+    }
 
     if (![editingColumn isEditable])
         return;
@@ -1618,6 +1628,14 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                     format: @"data source does not respond to "
                             @"tableView:setObjectValue:forTableColumn:row: and "
                             @"binding is read-only"];
+
+    // The controls of a window share the field editor. QUIRK: unlike a text field, a table does not begin to edit if the one that is
+    // being edited refuses to end. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
+    // Test: tests/appkit-field-editor-owner.m
+    if (![[self window] _finishEditing])
+        return;
+    if (row >= [self numberOfRows] || [_tableColumns indexOfObjectIdenticalTo: editingColumn] != (NSUInteger) column)
+        return; // who heard of the end has changed the table
 
     editingCell = [[self preparedCellAtColumn: column row: row] copy];
 
@@ -1634,17 +1652,15 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     NS_EXTRA(NSTableView, self)->_editingBorder.size.height++;
     if ([editingCell isKindOfClass: [NSTextFieldCell class]]) {
         _editingCell = editingCell;
+        NS_EXTRA(NSTableView, self)->_editedTextChanged = NO;
 
         [_editingCell setDrawsBackground: YES];
         [_editingCell setBackgroundColor: _backgroundColor];
 
-        NSText *oldEditor = NS_EXTRA(NSControl, self)->_currentEditor;
-        [NS_EXTRA(NSControl, self)->_currentEditor setDelegate: nil];
         NSText *editor = [[self window] fieldEditor: YES forObject: self];
         NS_EXTRA(NSControl, self)->_currentEditor =
                 [[_editingCell setUpFieldEditorAttributes: editor] retain];
         [NS_EXTRA(NSControl, self)->_currentEditor setDelegate: self];
-        [oldEditor release];
 
         if (select == YES)
             [_editingCell selectWithFrame: NS_EXTRA(NSTableView, self)->_editingFrame
@@ -1663,6 +1679,29 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         [self setNeedsDisplay: YES];
     } else
         [editingCell release];
+}
+
+static NSTextField *editableFieldIn(NSView *view) {
+    if ([view isHidden])
+        return nil;
+    if ([view isKindOfClass: [NSTextField class]] && [(NSTextField *) view isEditable] && [(NSTextField *) view isEnabled])
+        return (NSTextField *) view;
+    for (NSView *subview in [view subviews]) {
+        NSTextField *field = editableFieldIn(subview);
+        if (field != nil)
+            return field;
+    }
+    return nil;
+}
+
+// In a view-based table the first text field of the cell view that can be edited is, and the table's editedRow and editedColumn stay -1.
+// QUIRK: the textField of an NSTableCellView does not come first, and all of the text is selected without select too. Evidence:
+// black-box observation on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-field-editor-owner.m
+- (void) _editCellViewAtColumn: (NSInteger) column row: (NSInteger) row {
+    NSTextField *field = editableFieldIn([self viewAtColumn: column row: row makeIfNecessary: YES]);
+
+    if (field != nil)
+        [[self window] makeFirstResponder: field];
 }
 
 - (NSInteger) clickedRow {
@@ -1801,7 +1840,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
             if ([NS_EXTRA(NSTableView, self)->_selectedRowIndexes containsIndex: i] !=
                 [newIndexes containsIndex: i]) {
                 if (_editedRow == i && _editingCell != nil)
-                    [self _finishEditingWithTextMovement: NSIllegalTextMovement];
+                    [self _endEditingOfCell];
 
                 // Once for all rows: a new selection of a long table would take seconds.
                 if (!changed)
@@ -2187,9 +2226,16 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (BOOL) textShouldEndEditing: (NSText *) text {
-    id delegate = [self delegate];
-    return ![delegate respondsToSelector: @selector(control:textShouldEndEditing:)] ||
-        [delegate control: self textShouldEndEditing: text];
+    return [self _delegateAcceptsValue: [_editingCell hasValidObjectValue] ? [_editingCell objectValue] : nil andEndOfEditing: text];
+}
+
+- (NSCell *) _cellOfFieldEditor {
+    return _editingCell != nil ? _editingCell : [super _cellOfFieldEditor];
+}
+
+- (void) _storeTextOfFieldEditor: (NSString *) text {
+    NS_EXTRA(NSTableView, self)->_editedTextChanged = YES;
+    [super _storeTextOfFieldEditor: text];
 }
 
 - (NSIndexSet *) hiddenRowIndexes {
@@ -2418,7 +2464,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
     // if there's any editing going on, we'd better stop it.
     if (_editingCell != nil)
-        [self _finishEditingWithTextMovement: NSIllegalTextMovement];
+        [self _endEditingOfCell];
 
     if ([_tableColumns count] > 0) {
         size.width = [self _widthOfColumns];
@@ -3174,92 +3220,55 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     return aborted;
 }
 
+// The value of the cell goes to the data source after the end of editing was announced, and only if the text was changed.
+// QUIRK: Tab goes on to the next column of the row that can be edited, Backtab to the one before; past the last one and after Return the
+// table has the focus. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-field-editor-owner.m
 - (void) textDidEndEditing: (NSNotification *) note {
-    [self _finishEditingWithTextMovement:
-                  [[[note userInfo] objectForKey: @"NSTextMovement"] intValue]];
+    if ([note object] != NS_EXTRA(NSControl, self)->_currentEditor)
+        return;
+
+    NSText *editor = [[[note object] retain] autorelease];
+    NSInteger movement = [[[note userInfo] objectForKey: @"NSTextMovement"] integerValue];
+    NSCell *cell = [[_editingCell retain] autorelease];
+    NSTableColumn *column = nil;
+    NSInteger row = _editedRow, editedColumn = _editedColumn;
+    BOOL changed = NS_EXTRA(NSTableView, self)->_editedTextChanged || ![[editor string] isEqual: [cell stringValue]];
+
+    if (_editedColumn >= 0 && _editedColumn < (NSInteger) [_tableColumns count])
+        column = [[[_tableColumns objectAtIndex: _editedColumn] retain] autorelease];
+    [[self retain] autorelease];
+    if (changed)
+        [cell endEditing: editor];
+    [self _announceEndOfEditing: note];
+
+    if (changed && column != nil && row >= 0 && row < [self numberOfRows]) {
+        if ([self dataSourceCanSetObjectValue])
+            [self dataSourceSetObjectValue: [cell objectValue] forTableColumn: column row: row];
+        else
+            [[column _binderForBinding: @"value" create: NO] applyFromCell: cell inRow: row];
+    }
+
+    [self _releaseEditor: editor];
+    NSWindow *window = [self window];
+    if ((movement != NSReturnTextMovement && movement != NSTabTextMovement && movement != NSBacktabTextMovement) ||
+        [window firstResponder] != window)
+        return;
+    [window makeFirstResponder: self];
+    if (movement == NSReturnTextMovement || row < 0 || row >= [self numberOfRows])
+        return;
+    NSInteger step = movement == NSTabTextMovement ? 1 : -1;
+    for (NSInteger next = editedColumn + step; next >= 0 && next < (NSInteger) [_tableColumns count] && _editingCell == nil; next += step) {
+        NSTableColumn *candidate = [_tableColumns objectAtIndex: next];
+        if ([candidate isEditable] && ![candidate isHidden])
+            [self editColumn: next row: row withEvent: nil select: YES];
+    }
 }
 
-// Commits and ends the current cell edit. Internal callers that stop an edit
-// (row changes, reloads, clicks outside the rows) use this directly instead of
-// synthesizing a notification.
-- (void) _finishEditingWithTextMovement: (NSInteger) textMovement {
-    NSTableColumn *editedColumn = [_tableColumns objectAtIndex: _editedColumn];
-    NSInteger numberOfRows = [self numberOfRows];
-
-    [_editingCell endEditing: NS_EXTRA(NSControl, self)->_currentEditor];
-
-    if (_editedRow >= 0 && _editedRow < numberOfRows) {
-        if ([self dataSourceCanSetObjectValue]) {
-            [self dataSourceSetObjectValue: [_editingCell objectValue]
-                            forTableColumn: editedColumn
-                                       row: _editedRow];
-        } else {
-            [[editedColumn _binderForBinding: @"value"
-                                      create: NO] applyFromCell: _editingCell
-                                                          inRow: _editedRow];
-        }
-    }
-
-    [self abortEditing];
-    [_window makeFirstResponder: nil];
-
-    // NSReturnTextMovement has lousy behaviour , fix.
-    // don't really need any of the text movement stuff, so we ignore it for now
-    textMovement = NSIllegalTextMovement;
-
-    if (textMovement == NSReturnTextMovement) {
-        NSInteger nextRow = _editedRow + 1;
-
-        if (nextRow >= numberOfRows)
-            nextRow = 0;
-
-        [self selectRow: nextRow byExtendingSelection: NO];
-        [self editColumn: _editedColumn
-                      row: nextRow
-                withEvent: [[self window] currentEvent]
-                   select: YES];
-    } else if (textMovement == NSTabTextMovement) {
-        NSInteger nextColumn = _editedColumn;
-        NSInteger nextRow = _editedRow;
-
-        do {
-            nextColumn++;
-            if (nextColumn >= [_tableColumns count]) {
-                nextColumn = 0;
-                nextRow++;
-                if (nextRow >= numberOfRows)
-                    nextRow = 0;
-            }
-
-            if ([[_tableColumns objectAtIndex: nextColumn] isEditable])
-                break;
-        } while (YES);
-
-        [self selectRow: nextRow byExtendingSelection: NO];
-        [self editColumn: nextColumn
-                      row: nextRow
-                withEvent: [[self window] currentEvent]
-                   select: YES];
-    } else if (textMovement == NSBacktabTextMovement) {
-        NSInteger prevColumn = _editedColumn - 1;
-        NSInteger prevRow = _editedRow;
-
-        if (prevColumn < 0) {
-            prevColumn = [_tableColumns count] - 1;
-            prevRow -= 1;
-            if (prevRow < 0)
-                prevRow = numberOfRows - 1;
-        }
-
-        [self selectRow: prevRow byExtendingSelection: NO];
-        [self editColumn: prevColumn
-                      row: prevRow
-                withEvent: [[self window] currentEvent]
-                   select: YES];
-    } else {
-        _editedColumn = -1;
-        _editedRow = -1;
-    }
+// Commits and ends the current cell edit when the rows change, whatever the delegate answers.
+- (void) _endEditingOfCell {
+    [[self window] endEditingFor: self];
+    if (_editingCell != nil)
+        [self abortEditing];
 }
 
 - (BOOL) delegateShouldEditTableColumn: (NSTableColumn *) tableColumn
@@ -3556,7 +3565,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
         // Both are reset first so that the delegate's selection and editing notifications below see -1 and -1 too.
         forgetClickedCell(self);
         if (_editingCell != nil)
-            [self _finishEditingWithTextMovement: NSIllegalTextMovement];
+            [self _endEditingOfCell];
         [self selectRowIndexes: [NSIndexSet indexSet] byExtendingSelection: NO];
         [NS_EXTRA(NSTableView, self)->_selectedColumns removeAllObjects];
 

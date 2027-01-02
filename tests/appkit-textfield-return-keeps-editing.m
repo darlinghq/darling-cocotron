@@ -2,10 +2,9 @@
 /*
  * Guest test: after Return a text field is edited again with all of its text selected, unless its action
  * moved the focus, and leaving the field then ends the editing once more (public API on macOS 26.7.3).
- * Secure fields are left out: they lose the editor after Return here, although not on macOS.
  * A field without an action in a dialog also presses the default button, once. A field in a table view ends its
- * editing there. The edited cell of a cell-based table does too; Darling leaves the window as first responder,
- * where macOS leaves the table. For Darling only: -sendEvent: does not reach the button on macOS.
+ * editing there. The edited cell of a cell-based table does too.
+ * For Darling only: -sendEvent: does not reach the button on macOS.
  */
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -151,21 +150,6 @@ static void testActionRemovesField(void) {
     [win close];
 }
 
-// A secure field is left as before: after Return it has no editor and the window has the focus.
-static void testSecureField(void) {
-    NSWindow *win = window();
-    Target *target = [[[Target alloc] init] autorelease];
-    NSTextField *field = [[[NSSecureTextField alloc] initWithFrame: NSMakeRect(10, 100, 150, 24)] autorelease];
-    [[win contentView] addSubview: field];
-    [field setTarget: target];
-    [field setAction: @selector(act:)];
-    [win makeFirstResponder: field];
-    [(NSTextView *) [field currentEditor] insertNewline: nil];
-    expect(target->actions == 1 && [field currentEditor] == nil && [win firstResponder] == win, "secure field",
-           "Return leaves it as before");
-    [win close];
-}
-
 // A value the formatter rejects must not keep the focus in the field.
 static void testInvalidValue(BOOL invalidates) {
     const char *name = invalidates ? "action that sets an invalid value" : "formatter that accepts the value";
@@ -215,8 +199,8 @@ static void testTableCell(void) {
     NSTextView *editor = (NSTextView *) [table currentEditor];
     expect(editor != nil, "table cell", "the cell is edited");
     [editor insertNewline: nil];
-    expect([table currentEditor] == nil && [table editedRow] == -1 && [win firstResponder] == win, "table cell",
-           "Return ends the editing as before");
+    expect([table currentEditor] == nil && [table editedRow] == -1 && [win firstResponder] == table, "table cell",
+           "Return ends the editing and leaves the focus to the table");
     [table setDataSource: nil];
     [win close];
 }
@@ -226,7 +210,7 @@ int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
         testField([NSTextField class], "text field", NO);
-        testSecureField();
+        testField([NSSecureTextField class], "secure field", NO);
         testField([NSSearchField class], "search field", NO);
         testField([NSComboBox class], "combo box", NO);
         testField([NSTextField class], "action that moves the focus", YES);
