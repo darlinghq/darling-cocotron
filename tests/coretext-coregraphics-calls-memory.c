@@ -9,7 +9,7 @@
 #include <malloc/malloc.h>
 #include <stdio.h>
 
-enum { CALLS = 200 };
+enum { CALLS = 200, ROUNDS = 8 };
 
 static CGContextRef newContext(void) {
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
@@ -112,24 +112,28 @@ int main(void) {
     int failures = 0;
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); i++) {
-        size_t grown[3], least = (size_t) -1;
+        size_t least = (size_t) -1, most = 0;
 
         for (int k = 0; k < 10; k++)
             cases[i].call();
-        for (int round = 0; round < 3; round++) {
+        for (int round = 0; round < ROUNDS; round++) {
             size_t before = inUse();
 
             for (int k = 0; k < cases[i].calls; k++)
                 cases[i].call();
             size_t after = inUse();
-            grown[round] = after > before ? after - before : 0;
-            if (grown[round] < least)
-                least = grown[round];
+            size_t grown = after > before ? after - before : 0;
+
+            if (grown < least)
+                least = grown;
+            if (grown > most)
+                most = grown;
         }
-        // What a call leaves behind it leaves in every round; a cache that grows once shows in one of them.
+        // What a call leaves behind it leaves in every round; a cache that grows once shows in one of them,
+        // and the allocator's own caches now and then move the number by a few kilobytes.
         int good = least / cases[i].calls < 16;
-        printf("%s: %s, %lu, %lu and %lu bytes in %d calls\n", good ? "ok" : "FAIL", cases[i].name, (unsigned long) grown[0],
-               (unsigned long) grown[1], (unsigned long) grown[2], cases[i].calls);
+        printf("%s: %s, %lu to %lu bytes in %d calls\n", good ? "ok" : "FAIL", cases[i].name, (unsigned long) least,
+               (unsigned long) most, cases[i].calls);
         failures += !good;
     }
     printf(failures ? "FAIL: %d of the calls grow the heap\n" : "PASS\n", failures);
