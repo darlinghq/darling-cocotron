@@ -14,6 +14,8 @@
 #define NSLog(...)
 #define debugTrace(...)
 #define debugError(...) NO
+#define LLONG_MAX __LONG_LONG_MAX__
+static int exactValues;
 
 typedef double O2PDFReal;
 typedef enum {
@@ -83,6 +85,10 @@ static NSRange NSMakeRange(NSUInteger location, NSUInteger length) { return (NSR
     O2PDFObject *object = [self make: kO2PDFObjectTypeInteger];
     object->integer = value;
     return object;
+}
++ (id) pdfObjectWithInteger: (O2PDFInteger) value exactValue: (long long) exact {
+    exactValues++;
+    return [self make: kO2PDFObjectTypeInteger];
 }
 + (id) pdfObjectWithReal: (O2PDFReal) value { return [self make: kO2PDFObjectTypeReal]; }
 + (id) pdfObjectWithEncodedBytes: (const char *) bytes length: (unsigned) length {
@@ -491,6 +497,10 @@ int main(void) {
     last->_decodedBytesLeft = 10;
     check("allowed 3", [last allowScanOf: 10 ofObjectStream: 9] && last->_scanBytesLeft == -1,
           last->_scanBytesLeft, -1);
+
+    // A number too large for an integer, before a delimiter and at the end of the data.
+    check("number 1", scan("99999999999999999999 ", nil, NO) && exactValues == 1, exactValues, 1);
+    check("number 2", scan("99999999999999999999", nil, NO) && exactValues == 2, exactValues, 2);
 
     // Page contents, as often as the page is drawn.
     O2PDFStream *stream = [O2PDFStream alloc];
