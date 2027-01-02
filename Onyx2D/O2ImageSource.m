@@ -122,6 +122,10 @@ NSString *kO2ImagePropertyTIFFOrientation = @"Orientation";
     return 0;
 }
 
+- (CFDictionaryRef) copyProperties: (CFDictionaryRef) options {
+    return (CFDictionaryRef)[[NSDictionary alloc] init];
+}
+
 - (CFDictionaryRef) copyPropertiesAtIndex: (NSUInteger) index
                                   options: (CFDictionaryRef) options
 {
