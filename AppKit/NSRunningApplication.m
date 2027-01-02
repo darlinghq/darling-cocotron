@@ -18,6 +18,9 @@
 #include <libproc.h>
 #include <sys/proc_info.h>
 #include <signal.h>
+
+// LaunchServices: whether the process is an application that was launched through it
+extern Boolean _LSProcessIsLaunchedApplication(pid_t pid);
 #include <stdlib.h>
 #include <sys/param.h>
 #include <sys/proc.h>
@@ -40,6 +43,10 @@
 
 @interface NSApplication (NSRunningApplicationLaunchState)
 - (BOOL) _isFinishedLaunching;
+@end
+
+@interface NSRunningApplication (NSRunningApplicationBundle)
+- (BOOL) _isOutsideApplicationBundle;
 @end
 
 @implementation NSRunningApplication
@@ -76,11 +83,16 @@ static BOOL processExists(pid_t pid) {
 + (instancetype) runningApplicationWithProcessIdentifier: (pid_t) pid {
     if (pid == getpid())
         return [self currentApplication];
-    // Only processes that connected to the window system are applications; command line tools
-    // and daemons are not.
-    if (!processExists(pid) || !_CGSProcessHasConnection(pid))
+    // Applications are the processes that connected to the window system, and those that
+    // Launch Services launched; command line tools and daemons are not.
+    if (!processExists(pid))
         return nil;
-    return [[[self alloc] _initWithProcessIdentifier: pid] autorelease];
+    NSRunningApplication *application = [[[self alloc] _initWithProcessIdentifier: pid] autorelease];
+    // asking launchd is the expensive part, so only for a process in an application bundle
+    if (!_CGSProcessHasConnection(pid) &&
+        ([application _isOutsideApplicationBundle] || !_LSProcessIsLaunchedApplication(pid)))
+        return nil;
+    return application;
 }
 
 - (BOOL) isEqual: (id) other {
