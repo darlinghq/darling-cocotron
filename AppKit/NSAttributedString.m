@@ -456,23 +456,31 @@ static NSString *HTMLToPlainText(NSString *html)
                    baseURL: (NSURL *) url
         documentAttributes: (NSDictionary **) attributes
 {
-    NSUnimplementedMethod();
-    return nil;
+    NSDictionary *options = url != nil
+            ? [NSDictionary dictionaryWithObject: url forKey: NSBaseURLDocumentOption]
+            : nil;
+    return [self initWithHTML: html options: options documentAttributes: attributes];
 }
 
 - initWithHTML: (NSData *) html
         documentAttributes: (NSDictionary **) attributes
 {
-    NSUnimplementedMethod();
-    return nil;
+    return [self initWithHTML: html options: nil documentAttributes: attributes];
 }
 
 - initWithHTML: (NSData *) html
                    options: (NSDictionary *) options
         documentAttributes: (NSDictionary **) attributes
 {
-    NSUnimplementedMethod();
-    return nil;
+    if (html == nil) {
+        [self release];
+        return nil;
+    }
+    NSMutableDictionary *merged = options != nil
+            ? [NSMutableDictionary dictionaryWithDictionary: options]
+            : [NSMutableDictionary dictionary];
+    [merged setObject: NSHTMLTextDocumentType forKey: NSDocumentTypeDocumentOption];
+    return [self initWithData: html options: merged documentAttributes: attributes error: NULL];
 }
 
 - initWithPath: (NSString *) path
@@ -541,8 +549,11 @@ static NSString *HTMLToPlainText(NSString *html)
 }
 
 - initWithURL: (NSURL *) url documentAttributes: (NSDictionary **) attributes {
-    NSUnimplementedMethod();
-    return nil;
+    if (url == nil) {
+        [self release];
+        return nil;
+    }
+    return [self initWithURL: url options: nil documentAttributes: attributes error: NULL];
 }
 
 - initWithURL: (NSURL *) url
