@@ -16,6 +16,8 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#include <mach-o/dyld.h>
+#include <mach-o/dyld_priv.h>
 #import "NSEntityDescription-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import <CoreData/NSMergePolicy.h>
@@ -1045,10 +1047,14 @@ static BOOL batchInsertIsTaken(NSManagedObject *object, NSManagedObjectContext *
     _pendingRefreshed = [NSMutableSet new];
     _lock = [[NSLock alloc] init];
     _storeCoordinator = nil;
-    // QUIRK: a new context has an undo manager. Evidence: black-box observation on macOS 10.14.4
-    // (tier 2): undoManager is not nil and groups by event; macOS 26.7.3 answers nil. The older
-    // behaviour is kept (widest). Test: tests/coredata-context-undo.m, "default undo manager".
-    _undoManager = [[NSUndoManager alloc] init];
+    // QUIRK: a program linked against the macOS SDK 10.11 or older gets contexts with an undo manager, which groups by
+    // event except in a private queue context; one linked against a later SDK gets none. Evidence: black-box observation
+    // on macOS 10.14.4, 26.7.3 and 27.3 (tier 2) of programs linked against the SDKs 10.9, 10.11, 10.12 and current ones,
+    // all systems alike. Test: tests/coredata-context-undo.m, "default undo manager".
+    if (dyld_get_program_sdk_version() < DYLD_MACOSX_VERSION_10_12) {
+        _undoManager = [[NSUndoManager alloc] init];
+        [_undoManager setGroupsByEvent: type != NSPrivateQueueConcurrencyType];
+    }
     _undoTarget = [[DarlingContextUndoTarget alloc] init];
     _registeredObjects = [[NSMutableSet alloc] init];
     _insertedObjects = [[NSMutableSet alloc] init];
