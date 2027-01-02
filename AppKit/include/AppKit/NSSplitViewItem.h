@@ -51,6 +51,9 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
     BOOL _canCollapse;
     NSLayoutPriority _holdingPriority;
     CGFloat _minimumThickness;
+    CGFloat _automaticMaximumThickness;
+    CGFloat _preferredThicknessFraction;
+    int _collapseFromWindowResize; // 1 or -1 once it was set, 0 before
     CGFloat _maximumThickness;
     NSSplitViewItemCollapseBehavior _collapseBehavior;
     BOOL _springLoaded;
@@ -61,6 +64,8 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
     NSMutableArray *_topAccessories;
     NSMutableArray *_bottomAccessories;
     BOOL _hasBaseVibrancyEffect;
+    BOOL _autoCollapsed;
+    BOOL _applyingAutoCollapse;
     NS_EXTRA_IVARS_END(NSSplitViewItem)
 }
 
@@ -82,11 +87,12 @@ APPKIT_EXPORT const CGFloat NSSplitViewItemUnspecifiedDimension;
 @property BOOL canCollapse;
 @property NSLayoutPriority holdingPriority;
 
-// Stored only: the split view controller does not apply the thickness limits or the
-// collapse behavior, and the spring-loaded and full-height flags have no effect.
 // Both limits default to NSSplitViewItemUnspecifiedDimension (270 for an inspector,
 // a minimum of 140 for a sidebar and of 200 for a content list); assigning
 // NSSplitViewItemUnspecifiedDimension stores it, which sets no limit.
+@property CGFloat automaticMaximumThickness API_AVAILABLE(macos(10.11));
+@property CGFloat preferredThicknessFraction API_AVAILABLE(macos(10.11));
+@property BOOL canCollapseFromWindowResize API_AVAILABLE(macos(10.14));
 @property CGFloat minimumThickness;
 @property CGFloat maximumThickness;
 @property NSSplitViewItemCollapseBehavior collapseBehavior;

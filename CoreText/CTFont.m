@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGFont.h>
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
+#import <Onyx2D/O2ScopedPool.h>
 #ifdef DARLING
 #define __linux__
 #endif
@@ -71,6 +72,10 @@ static CTFontRef fontWithCascade(CTFontRef font, id cascade) {
 // The vertical-orientation trait a copy was asked for by CTFontCreateCopyWithSymbolicTraits. A face
 // does not carry it (the traits come from the font tables), so it is kept with the font object.
 static char fontVerticalKey;
+
+BOOL KTFontIsVertical(KTFont *font) {
+    return objc_getAssociatedObject(font, &fontVerticalKey) != nil;
+}
 
 static CTFontRef fontWithVertical(CTFontRef font, BOOL vertical) {
     if (font != NULL && vertical)
@@ -928,6 +933,7 @@ static CTFontRef createWithDescriptor(CTFontDescriptorRef descriptor, CGFloat si
 CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
                                          const CGAffineTransform *matrix)
 {
+    O2_SCOPED_POOL;
     CTFontRef result = createWithDescriptor(descriptor, size, matrix);
     return fontWithFeatureSettings(result, featureSettingsOfAttributes(descriptor));
 }
@@ -942,6 +948,7 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
 CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType uiFontType,
                                         CGFloat size, CFStringRef language)
 {
+    O2_SCOPED_POOL;
     KTFont *font = [[KTFont alloc] initWithUIFontType: uiFontType
                                          size: size
                                      language: (NSString*)language];
@@ -995,6 +1002,7 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
                                          const CGAffineTransform *matrix,
                                          CTFontDescriptorRef attributes)
 {
+    O2_SCOPED_POOL;
     CTFontRef result = copyWithAttributes(font, size, matrix, attributes);
     // QUIRK: the copy keeps the vertical trait of the original; see CTFontCreateCopyWithSymbolicTraits.
     if (result != NULL && ktFont(font) != nil)
@@ -1032,9 +1040,8 @@ static BOOL fontHasPostScriptName(CTFontRef font, CFStringRef name) {
 
 // A new font of `family` whose style traits, over the bits in `compared`, are those of `wanted`,
 // or NULL when the family has no such face. A size of 0 keeps the size of the original and (with keepMatrix) a NULL
-// matrix keeps the original's matrix. The cascade list of the original is carried over to
-// the copy (observed on macOS 26.7.3 and Mac OS X 10.14.4, together with the feature settings, which fonts here do
-// not have); the variation is not.
+// matrix keeps the original's matrix. The cascade list, the feature settings and the variation of the original are not
+// carried over.
 // GUESS: when several faces have the wanted traits (a family with Light, Regular and Medium
 // has three non-bold faces) the one whose weight trait is nearest to `targetWeight` is taken,
 // the first listed among equals. The documentation names no rule.
@@ -1103,8 +1110,7 @@ static CTFontRef copyFontInFamily(CTFontRef font, CGFloat size, const CGAffineTr
     CFRelease(faces);
     if (originalName != NULL)
         CFRelease(originalName);
-    fontWithFeatureSettings(best, fontFeatureSettings(font));
-    return fontWithCascade(best, fontCascade(font));
+    return best;
 }
 
 CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
@@ -1112,6 +1118,7 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
                                              CTFontSymbolicTraits symTraitValue, 
                                              CTFontSymbolicTraits symTraitMask)
 {
+    O2_SCOPED_POOL;
     if (ktFont(font) == nil)
         return NULL;
     // QUIRK: a negative size keeps the original's size, like the documented 0.0. Evidence:
@@ -1156,6 +1163,9 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
     CFStringRef family = CTFontCopyFamilyName(font);
     CTFontRef result = copyFontInFamily(font, size, matrix, YES, family, wanted,
                                         sameFamilyStyleTraits, targetWeight, symTraitMask == 0);
+    // The copy keeps the cascade list and the feature settings (observed on macOS 26.7.3 and 10.14.4).
+    fontWithFeatureSettings(result, fontFeatureSettings(font));
+    fontWithCascade(result, fontCascade(font));
     // QUIRK: the vertical-orientation bit is not compared when looking for a face, but a request
     // that sets it under the mask is carried into the copy's symbolic traits, and once a font has it no
     // copy loses it: a request that clears it, an empty mask, a new size, a changed bold trait and
@@ -1172,12 +1182,17 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
 CTFontRef CTFontCreateCopyWithFamily(CTFontRef font, CGFloat size,
                                      const CGAffineTransform *matrix, CFStringRef family)
 {
+    O2_SCOPED_POOL;
     if (ktFont(font) == nil)
         return NULL;
     // QUIRK: a NULL matrix gives the identity matrix here, not the original's (unlike
     // CTFontCreateCopyWithSymbolicTraits and CTFontCreateCopyWithAttributes, which keep it).
     // Evidence: black-box observation on macOS 10.14.4 (x86_64, i386) and 26.7.3 (tier 2); the
     // documentation says NULL keeps the original's matrix. Test: coretext-font-matrix.
+    // QUIRK: the copy has neither the cascade list nor the feature settings of the original, even in the original's own
+    // family; CTFontCreateCopyWithSymbolicTraits keeps both. Not documented. Evidence: black-box observation on macOS 26.7.3
+    // and 10.14.4 (tier 2) of the cascade list with every installed family and of a feature setting with three.
+    // Test: coretext-font-copy-with-traits-and-family.
     CTFontSymbolicTraits original = CTFontGetSymbolicTraits(font);
     CTFontRef result = copyFontInFamily(font, size, matrix, NO, family, original,
                                         crossFamilyStyleTraits, weightOfFont(font), NO);
@@ -1634,6 +1649,9 @@ static CTFontSymbolicTraits fontTraits(CTFontRef font, CGFloat *weight,
 
     O2Font_freetype *freeType = copyFreeTypeFont(font);
     if (freeType != nil) {
+        // The stand-in for a fixed-pitch font of macOS has the trait of that font.
+        if (!(traits & kCTFontTraitMonoSpace) && O2FontFileIsFixedPitch((O2FontRef) freeType))
+            traits |= kCTFontTraitMonoSpace;
         @synchronized(freeType) {
             FT_Face face = [freeType face];
             if (face != NULL && FT_HAS_COLOR(face))
@@ -1733,6 +1751,7 @@ CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font)
 
 CFDictionaryRef CTFontCopyTraits(CTFontRef font)
 {
+    O2_SCOPED_POOL;
     if (ktFont(font) == nil)
         return NULL;
     CGFloat weight, width, slant;
@@ -2248,7 +2267,7 @@ double CTFontGetAdvancesForGlyphs(CTFontRef font, CTFontOrientation orientation,
         if (orientation == kCTFontOrientationVertical)
             [object getVerticalAdvancements: &advance forGlyphs: &glyphs[i] count: 1];
         else
-            [object getAdvancements: &advance forGlyphs: &glyphs[i] count: 1];
+            [object _getHorizontalAdvances: &advance forGlyphs: &glyphs[i] count: 1];
         if (advances != NULL)
             advances[i] = advance;
         sum += advance.width;

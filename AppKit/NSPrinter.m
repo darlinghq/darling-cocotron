@@ -17,6 +17,8 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <PrintCore/PMCore.h>
+
 #import <AppKit/NSPrinter.h>
 #import <AppKit/NSGraphics.h>
 #import <Foundation/NSArray.h>
@@ -139,6 +141,118 @@ static void _genericPrinterInit(void) {
 }
 
 - (void) forwardInvocation: (NSInvocation *) anInvocation {
+}
+
++ (NSPrinter *) printerWithName: (NSString *) name domain: (NSString *) domain
+             includeUnavailable: (BOOL) includeUnavailable {
+    // The local PrintCore printer list has no network directory.
+    if ([domain length] != 0)
+        return nil;
+    return [self printerWithName: name];
+}
+
+- (NSString *) domain {
+    return @"";
+}
+
+- (NSString *) host {
+    return @"";
+}
+
+- (NSString *) note {
+    return @"";
+}
+
+- (BOOL) acceptsBinary {
+    return YES;
+}
+
+- (BOOL) isColor {
+    // The generic PDF device carries color; there is no physical destination.
+    return self == [[self class] _genericPrinter];
+}
+
+- (BOOL) isFontAvailable: (NSString *) fontName {
+    return NO;
+}
+
+- (BOOL) isOutputStackInReverseOrder {
+    return NO;
+}
+
+- (NSRect) imageRectForPaper: (NSString *) name {
+    if ([name length] == 0)
+        return NSZeroRect;
+    PMPrintSession session = NULL;
+    if (PMCreateSession(&session) != noErr)
+        return NSZeroRect;
+
+    PMPrinter printer = NULL;
+    CFArrayRef papers = NULL;
+    NSRect rect = NSZeroRect;
+    if (PMSessionGetCurrentPrinter(session, &printer) == noErr && printer != NULL &&
+        PMPrinterGetPaperList(printer, &papers) == noErr && papers != NULL) {
+        for (CFIndex index = 0; index < CFArrayGetCount(papers); index++) {
+            PMPaper paper = (PMPaper) CFArrayGetValueAtIndex(papers, index);
+            CFStringRef paperID = NULL, localizedName = NULL;
+            PMPaperGetPPDPaperName(paper, &paperID);
+            PMPaperCreateLocalizedName(paper, printer, &localizedName);
+            BOOL matches = paperID != NULL && [name caseInsensitiveCompare: (NSString *) paperID] == NSOrderedSame;
+            if (!matches && localizedName != NULL)
+                matches = [name caseInsensitiveCompare: (NSString *) localizedName] == NSOrderedSame;
+            if (localizedName != NULL)
+                CFRelease(localizedName);
+            if (matches) {
+                double width = 0, height = 0;
+                PMPaperMargins margin;
+                if (PMPaperGetWidth(paper, &width) == noErr &&
+                    PMPaperGetHeight(paper, &height) == noErr && PMPaperGetMargins(paper, &margin) == noErr)
+                    rect = NSMakeRect(margin.left, margin.bottom, MAX(0, width - margin.left - margin.right),
+                                      MAX(0, height - margin.top - margin.bottom));
+                break;
+            }
+        }
+    }
+    PMRelease(session);
+    return rect;
+}
+
+// PrintCore has no PPD for the generic device. An empty lookup is a missing
+// table or key, independent of the requested value type.
+- (NSPrinterTableStatus) statusForTable: (NSString *) table {
+    return NSPrinterTableNotFound;
+}
+
+- (BOOL) isKey: (NSString *) key inTable: (NSString *) table {
+    return NO;
+}
+
+- (BOOL) booleanForKey: (NSString *) key inTable: (NSString *) table {
+    return NO;
+}
+
+- (float) floatForKey: (NSString *) key inTable: (NSString *) table {
+    return 0;
+}
+
+- (int) intForKey: (NSString *) key inTable: (NSString *) table {
+    return 0;
+}
+
+- (NSRect) rectForKey: (NSString *) key inTable: (NSString *) table {
+    return NSZeroRect;
+}
+
+- (NSSize) sizeForKey: (NSString *) key inTable: (NSString *) table {
+    return NSZeroSize;
+}
+
+- (NSString *) stringForKey: (NSString *) key inTable: (NSString *) table {
+    return nil;
+}
+
+- (NSArray *) stringListForKey: (NSString *) key inTable: (NSString *) table {
+    return nil;
 }
 
 @end

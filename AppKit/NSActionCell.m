@@ -19,9 +19,23 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSActionCell.h>
 #import <AppKit/NSControl.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSWeakOwner.h"
 
 @implementation NSActionCell
 @class NSControl;
+
+- (void) dealloc {
+    objc_storeWeak(&_target, nil);
+    [super dealloc];
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSActionCell *copy = [super copyWithZone: zone];
+    // NSCopyObject copied the bits of the weak slot, which registers nothing with the runtime
+    copy->_target = nil;
+    storeWeakOwner(&copy->_target, objc_loadWeak(&_target));
+    return copy;
+}
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
@@ -71,8 +85,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _controlView;
 }
 
+// A zeroing weak reference: the target of a cell-based control is declared weak in the public documentation
 - target {
-    return _target;
+    return objc_loadWeak(&_target);
 }
 
 - (SEL) action {
@@ -88,7 +103,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setTarget: target {
-    _target = target;
+    storeWeakOwner(&_target, target);
 }
 
 - (void) setAction: (SEL) action {

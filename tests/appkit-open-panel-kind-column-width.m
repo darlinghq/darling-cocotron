@@ -13,7 +13,7 @@ static int failures;
 #define expect(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 static NSString *longKind(id self, SEL _cmd, NSString *type) {
-    return @"Adobe digital negative image";
+    return @"Adobe digital raw image";
 }
 
 static NSOutlineView *findList(NSView *view) {

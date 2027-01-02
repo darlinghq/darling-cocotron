@@ -218,6 +218,7 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     }
     _focus = NULL;
     _wireFocus = NULL;
+    _detachedFocus = NULL;
     [self noteWarpReach];
     [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(finishLeave) object: nil];
     _leavePending = _redirected = NO;
@@ -514,6 +515,7 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
             _CGSEventStreamReleaseButtons();
         _grabGiven = NO;
         _wireFocus = (struct wl_proxy *) args[1].o;
+        _detachedFocus = NULL;
         [_connection pointerEnteredSurface: _wireFocus pressed: NO];
         _wirePoint = CGPointMake(wl_fixed_to_double(args[2].f), wl_fixed_to_double(args[3].f));
         CGPoint local;
@@ -568,6 +570,7 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
             [self finishLeave];
         }
         _wireFocus = NULL;
+        _detachedFocus = NULL;
         [self noteWarpReach];
         [self discardPendingScroll];
         break;
@@ -666,12 +669,39 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     if (_wireFocus != surface || root == NULL)
         return;
     _wireFocus = root;
+    _detachedFocus = surface;
     [self noteWarpReach];
     _wirePoint = CGPointMake(_wirePoint.x + offset.x, _wirePoint.y + offset.y);
     _redirected = YES;
 }
 
+- (void) forgetDetachedSurface: (struct wl_proxy *) surface {
+    if (_detachedFocus == surface)
+        _detachedFocus = NULL;
+}
+
+// A compositor that kept the pointer on the surface while it was not shown sends no enter for it when it is shown again: the
+// next motion is in the coordinates of this surface.
+- (void) surface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset {
+    if (surface == NULL || _detachedFocus != surface)
+        return;
+    _detachedFocus = NULL;
+    if (_wireFocus != root)
+        return;
+    _wireFocus = surface;
+    [self noteWarpReach];
+    _wirePoint = CGPointMake(_wirePoint.x - offset.x, _wirePoint.y - offset.y);
+}
+
+// On any thread. One call on the main thread looks at every change made before it: each change asking for its own would
+// leave the run loop a call for every configure of a window that is being resized.
+- (void) targetsChanged {
+    if (!__atomic_exchange_n(&_retargetPending, YES, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil waitUntilDone: NO];
+}
+
 - (void) retargetAfterChange {
+    __atomic_store_n(&_retargetPending, NO, __ATOMIC_SEQ_CST); // before the look: what changes during it asks again
     if (_pressed == 0)
         [self retarget];
 }

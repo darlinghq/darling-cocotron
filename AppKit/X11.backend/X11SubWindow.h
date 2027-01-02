@@ -1,3 +1,4 @@
+#import <CoreGraphics/CGSDrawnMask.h>
 #import <CoreGraphics/CGSubWindow.h>
 #import <QuartzCore/CAMetalLayerSurface.h>
 #import <X11/Xlib.h>
@@ -28,6 +29,16 @@
     NSData *_backdropPixels;
     size_t _backdropBytesPerRow;
     CGRect _backdropPixelsRect;
+    // The last -createBackdropImage, its pixels, and where they differ from those before.
+    CGImageRef _backdropImage;
+    CFDataRef _backdropImagePixels;
+    CGRect _backdropImageDamage;
+    BOOL _backdropImageIsPlain; // the parent's pixels alone
+    // What the owner draws, in points of the whole frame, for a drawable of this size; NULL: not known, all of it. On the
+    // main thread.
+    CGSDrawnRect *_drawnRects;
+    size_t _drawnRectCount;
+    CGSize _drawnRectsSize;
 }
 
 - initWithParentWindow: (X11Window *) parent frame: (CGRect) frame;
@@ -38,6 +49,11 @@
 - (CGFloat) backingScaleFactor;
 - (CGSize) drawablePixelSize;
 
+// The server lost what was presented in the window.
+- (void) windowSystemDidExpose;
+
 // The window that holds this one has a new height (see -[X11Window placeSubWindows]).
 - (void) parentHeightDidChange;
+// Appends where this subwindow draws something, in points from the upper left corner of the parent (CGSDrawnRect).
+- (void) appendDrawnRectsTo: (NSMutableData *) rects;
 @end

@@ -17,8 +17,13 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSApplication.h>
+#include <math.h>
+#include <limits.h>
+
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSCell.h>
+#import <AppKit/NSErrors.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSController.h>
 #import <AppKit/NSBezierPath.h>
@@ -27,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSCursor.h>
+#import <AppKit/NSDraggingItem.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontManager.h>
@@ -81,6 +87,7 @@ typedef NS_OPTIONS(unsigned int, NSCellAppleFlags) {
 typedef NS_OPTIONS(unsigned int, NSCellAppleFlags2) {
     NSCellAppleFlag2WasSelectable         = 1u << 31,
     NSCellAppleFlag2RichText              = 1u << 30,
+    NSCellAppleFlag2ImportsGraphics       = 1u << 29,
     NSCellAppleFlag2Reserved1             = 1u << 29,
     NSCellAppleFlag2TextAlignmentShift    = 26,
     NSCellAppleFlag2TextAlignmentMask     = 0x07u << NSCellAppleFlag2TextAlignmentShift,
@@ -136,6 +143,12 @@ static unsigned NSCellAlignmentToArchive(NSTextAlignment alignment) {
         return 2;
 #endif
     return (unsigned) alignment;
+}
+
+__attribute__((visibility("hidden")))
+NSString *_NSCellTitleWithoutMnemonic(NSString *title) {
+    NSRange marker = [title rangeOfString: @"&"];
+    return marker.location == NSNotFound ? title : [title stringByReplacingCharactersInRange: marker withString: @""];
 }
 
 @implementation NSCell
@@ -230,7 +243,7 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 
     NS_EXTRA(NSCell, self)->_isRichText = (flags2 & NSCellAppleFlag2RichText) ? YES : NO;
 
-    // importsGraph  = (flags2 & 0x10000000)
+    NS_EXTRA(NSCell, self)->_importsGraphics = (flags2 & NSCellAppleFlag2ImportsGraphics) ? YES : NO;
 
     NS_EXTRA(NSCell, self)->_textAlignment = NSCellAlignmentFromArchive((flags2 & NSCellAppleFlag2TextAlignmentMask) >> NSCellAppleFlag2TextAlignmentShift);
 
@@ -304,6 +317,8 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
 
     if (NS_EXTRA(NSCell, self)->_isRichText)
         *flags2 |= NSCellAppleFlag2RichText;
+    if (NS_EXTRA(NSCell, self)->_importsGraphics)
+        *flags2 |= NSCellAppleFlag2ImportsGraphics;
 
     *flags2 |= (NSCellAlignmentToArchive(NS_EXTRA(NSCell, self)->_textAlignment) << NSCellAppleFlag2TextAlignmentShift) & NSCellAppleFlag2TextAlignmentMask;
 
@@ -331,6 +346,8 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         id check;
 
         [self _applyAppleFlags: flags flags2: flags2];
+        if (flags2 & NSCellAppleFlag2InMixedState)
+            NS_EXTRA(NSCell, self)->_state = NSControlStateValueMixed;
 
         NS_EXTRA(NSCell, self)->_objectValue = [[keyed decodeObjectForKey: @"NSContents"] retain];
         check = [keyed decodeObjectForKey: @"NSNormalImage"];
@@ -1308,6 +1325,211 @@ static BOOL bindingValueIsTrue(id value) {
     return rect;
 }
 
++ (NSString *) _bulletStringForString: (NSString *) string bulletCharacter: (unichar) character {
+    NSString *bullet = [NSString stringWithCharacters: &character length: 1];
+    return [@"" stringByPaddingToLength: [string length] withString: bullet startingAtIndex: 0];
+}
+
+- (BOOL) acceptsFirstResponder {
+    return [self isEnabled] && ![self refusesFirstResponder];
+}
+
+- (void) calcDrawInfo: (NSRect) rect {
+    // The base cell computes its drawing geometry when asked.
+}
+
+- (NSComparisonResult) compare: (id) otherCell {
+    if (![otherCell isKindOfClass: [NSCell class]])
+        [NSException raise: NSBadComparisonException format: @"%@ cannot be compared with %@", self, otherCell];
+    return [[self stringValue] compare: [otherCell stringValue]];
+}
+
+- (NSDraggingImageComponent *) _draggingComponentWithKey: (NSString *) key frame: (NSRect) frame inView: (NSView *) view {
+    NSRect bounds = NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame));
+    NSImage *image = [[[NSImage alloc] initWithSize: bounds.size] autorelease];
+    NSCell *snapshot = [[self copy] autorelease];
+    [image lockFocus];
+    @try {
+        [snapshot drawInteriorWithFrame: bounds inView: view];
+    } @finally {
+        [image unlockFocus];
+    }
+    NSDraggingImageComponent *component = [NSDraggingImageComponent draggingImageComponentWithKey: key];
+    [component setFrame: frame];
+    [component setContents: image];
+    return component;
+}
+
+- (NSArray *) draggingImageComponentsWithFrame: (NSRect) frame inView: (NSView *) view {
+    if (NSIsEmptyRect(frame) || view == nil)
+        return [NSArray array];
+    BOOL isText = [self type] == NSTextCellType;
+    return [NSArray arrayWithObject: [self _draggingComponentWithKey: isText ? NSDraggingImageComponentLabelKey : NSDraggingImageComponentIconKey
+                                                               frame: frame inView: view]];
+}
+
+- (NSRect) expansionFrameWithFrame: (NSRect) frame inView: (NSView *) view {
+    return NSZeroRect;
+}
+
+- (void) drawWithExpansionFrame: (NSRect) frame inView: (NSView *) view {
+    [self drawWithFrame: frame inView: view];
+}
+
+- (NSTextView *) fieldEditorForView: (NSView *) view {
+    // A window field editor is sufficient for a cell with no custom editor.
+    return nil;
+}
+
+- (void) getPeriodicDelay: (float *) delay interval: (float *) interval {
+    if (delay != NULL)
+        *delay = 0.2f;
+    if (interval != NULL)
+        *interval = 0.025f;
+}
+
+- (NSColor *) highlightColorWithFrame: (NSRect) frame inView: (NSView *) view {
+    return [NSColor secondarySelectedControlColor];
+}
+
+// Where the text of the cell is drawn in the frame, without the free room beside and below it.
+- (NSRect) _drawnTextRectInFrame: (NSRect) frame {
+    NSAttributedString *string = [self attributedStringValue];
+    if ([string length] == 0)
+        return NSZeroRect;
+    NSRect rect = [self drawingRectForBounds: frame];
+    NSSize size = [self wraps] ? [string boundingRectWithSize: rect.size options: NSStringDrawingUsesLineFragmentOrigin].size
+                               : [string size];
+    size.width = MIN(ceil(size.width), rect.size.width);
+    size.height = MIN(ceil(size.height), rect.size.height);
+    NSTextAlignment alignment = [self alignment];
+    if (alignment == NSTextAlignmentNatural && [self baseWritingDirection] == NSWritingDirectionRightToLeft)
+        alignment = NSTextAlignmentRight;
+    if (alignment == NSTextAlignmentCenter)
+        rect.origin.x += (rect.size.width - size.width) / 2;
+    else if (alignment == NSTextAlignmentRight)
+        rect.origin.x += rect.size.width - size.width;
+    rect.size = size;
+    return rect;
+}
+
+static BOOL eventIsInRect(NSEvent *event, NSRect rect, NSView *view) {
+    return event != nil && NSMouseInRect([view convertPoint: [event locationInWindow] fromView: nil], rect, [view isFlipped]);
+}
+
+// For the cells of controls that are operated anywhere in their frame.
+//
+// QUIRK: such a cell answers the same while it is disabled. Not documented. Evidence: black-box observation on macOS
+// 10.14.4 and 26.7.3 (tier 2) with buttons, sliders, steppers and level indicators. Test: tests/appkit-layout-controls-api.m
+- (NSCellHitResult) _trackableHitForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    return eventIsInRect(event, frame, view) ? NSCellHitContentArea | NSCellHitTrackableArea : NSCellHitNone;
+}
+
+// QUIRK: a cell of no type, which draws nothing of its own, is hit wherever the event is, as content while it is disabled
+// and as a trackable area too while it is enabled. Not documented. Evidence: black-box observation on macOS 10.14.4
+// (tier 2). Test: tests/appkit-layout-controls-api.m
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    // An image cell without an image is one of no type.
+    NSCellType type = [self type];
+    switch (type == NSImageCellType && [self image] == nil ? NSNullCellType : type) {
+    case NSTextCellType: {
+        NSRect text = [self _drawnTextRectInFrame: frame];
+        if (NSIsEmptyRect(text) || !eventIsInRect(event, text, view))
+            return NSCellHitNone;
+        if ([self isEnabled] && ([self isEditable] || [self isSelectable]))
+            return NSCellHitContentArea | NSCellHitEditableTextArea;
+        return NSCellHitContentArea;
+    }
+    case NSImageCellType: {
+        // in the middle of the frame, as it is drawn
+        NSSize size = [[self image] size];
+        NSRect image = NSMakeRect(NSMidX(frame) - size.width / 2, NSMidY(frame) - size.height / 2, size.width, size.height);
+        return eventIsInRect(event, NSIntersectionRect(image, frame), view) ? NSCellHitContentArea : NSCellHitNone;
+    }
+    default:
+        return [self isEnabled] ? NSCellHitContentArea | NSCellHitTrackableArea : NSCellHitContentArea;
+    }
+}
+
+- (BOOL) importsGraphics {
+    return NS_EXTRA(NSCell, self)->_importsGraphics;
+}
+
+- (void) setImportsGraphics: (BOOL) flag {
+    NS_EXTRA(NSCell, self)->_importsGraphics = flag;
+    // Only rich text can hold a picture.
+    if (flag)
+        [self setAllowsEditingTextAttributes: YES];
+}
+
+// QUIRK: an empty string is acceptable for every entry type and with every formatter. Not documented. Evidence: black-box
+// observation on macOS 10.14.4, 26.7.3 and 27.3 (tier 2). Test: tests/appkit-layout-controls-api.m
+- (BOOL) isEntryAcceptable: (NSString *) string {
+    if ([string length] == 0)
+        return YES;
+    NSFormatter *formatter = [self formatter];
+    if (formatter) {
+        id object = nil;
+        return [formatter getObjectValue: &object forString: string errorDescription: NULL];
+    }
+    NSInteger type = [self entryType];
+    if (type == NSAnyType)
+        return YES;
+    NSScanner *scanner = [NSScanner localizedScannerWithString: string];
+    if (type == NSIntType || type == NSPositiveIntType) {
+        long long value = 0;
+        return [scanner scanLongLong: &value] && [scanner isAtEnd] &&
+               value >= INT_MIN && value <= INT_MAX && (type != NSPositiveIntType || value > 0);
+    }
+    double value = 0;
+    return [scanner scanDouble: &value] && [scanner isAtEnd] && isfinite(value) &&
+           ((type != NSPositiveFloatType && type != NSPositiveDoubleType) || value > 0.0);
+}
+
+- (BOOL) isOpaque {
+    return NO;
+}
+
+- (NSString *) keyEquivalent {
+    return @"";
+}
+
+// Mnemonics are a feature of other systems: a title set with one loses the ampersand that marks it, and no character is
+// underlined or answers to a key.
+//
+// QUIRK: no cell has a mnemonic, whatever its location is set to, and only the first ampersand of the title goes, also
+// when it is doubled or last. Not documented. Evidence: black-box observation on macOS 10.14.4, 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-layout-controls-api.m
+- (NSUInteger) mnemonicLocation {
+    return NSNotFound;
+}
+
+- (void) setMnemonicLocation: (NSUInteger) location {
+}
+
+- (NSString *) mnemonic {
+    return @"";
+}
+
+- (void) setTitleWithMnemonic: (NSString *) title {
+    [self setTitle: _NSCellTitleWithoutMnemonic(title)];
+}
+
+- (NSInteger) mouseDownFlags {
+    return NS_EXTRA(NSCell, self)->_mouseDownFlags;
+}
+
+- (void) performClick: (id) sender {
+    if (![self isEnabled] || [self action] == NULL)
+        return;
+    [[self retain] autorelease];
+    [NSApp sendAction: [self action] to: [self target] from: (id)[self controlView] ?: self];
+}
+
+- (BOOL) wantsNotificationForMarkedText {
+    return NO;
+}
+
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) view {
 }
 
@@ -1356,6 +1578,7 @@ static BOOL bindingValueIsTrue(id value) {
 {
     NSPoint lastPoint;
     BOOL result = NO;
+    NS_EXTRA(NSCell, self)->_mouseDownFlags = [event modifierFlags];
 
     if (![self startTrackingAt: [event locationInWindow] inView: view])
         return NO;
@@ -1430,6 +1653,8 @@ static BOOL bindingValueIsTrue(id value) {
         strValue = [self stringValue];
     }
     [editor setRichText: NS_EXTRA(NSCell, self)->_isRichText];
+    if ([editor isKindOfClass: [NSTextView class]])
+        [(NSTextView *)editor setImportsGraphics: [self importsGraphics]];
     [editor setString: strValue];
     [editor setFont: [self font]];
     [editor setAlignment: [self alignment]];
@@ -1513,7 +1738,8 @@ static BOOL bindingValueIsTrue(id value) {
                          controlView: view
                               editor: editor
                             delegate: delegate];
-    [editor mouseDown: event];
+    if (event != nil)
+        [editor mouseDown: event];
 }
 
 - (void) selectWithFrame: (NSRect) frame
@@ -1534,9 +1760,10 @@ static BOOL bindingValueIsTrue(id value) {
                          controlView: view
                               editor: editor
                             delegate: delegate];
-    NSRange range = NSMakeRange(location, length);
-    NSRange maxRange = NSMakeRange(0, [[editor string] length]);
-    [editor setSelectedRange: NSIntersectionRange(range, maxRange)];
+    NSUInteger end = [[editor string] length];
+    NSUInteger start = location < 0 ? 0 : MIN((NSUInteger)location, end);
+    NSUInteger count = length < 0 ? 0 : MIN((NSUInteger)length, end - start);
+    [editor setSelectedRange: NSMakeRange(start, count)];
 }
 
 - (void) endEditing: (NSText *) editor {
@@ -1599,22 +1826,3 @@ static NSString *NSStringFromCellType(NSCellType type) {
 }
 
 @end
-
-void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
-                          NSImage *endCap, BOOL vertical,
-                          NSCompositingOperation operation, CGFloat alpha,
-                          BOOL flipped)
-{
-    NSUnimplementedFunction();
-}
-
-void NSDrawNinePartImage(NSRect frame, NSImage* topLeftCorner,
-                          NSImage* topEdgeFill, NSImage* topRightCorner,
-                          NSImage* leftEdgeFill, NSImage* centerFill,
-                          NSImage* rightEdgeFill, NSImage* bottomLeftCorner,
-                          NSImage* bottomEdgeFill, NSImage* bottomRightCorner,
-                          NSCompositingOperation operation, CGFloat alpha,
-                          BOOL flipped)
-{
-    NSUnimplementedFunction();
-};

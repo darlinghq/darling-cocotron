@@ -333,6 +333,23 @@ static NSData *dataOfPropertyList(id plist) {
     return self;
 }
 
+#if __BLOCKS__
+- (void) detectPatternsForPatterns: (NSSet *) patterns
+                completionHandler: (void (^)(NSSet<NSPasteboardDetectionPattern> *, NSError *)) handler {
+    NSPasteboardDetect([[self types] count] == 0 || [patterns count] == 0, [NSSet set], handler);
+}
+
+- (void) detectMetadataForTypes: (NSSet *) types
+             completionHandler: (void (^)(NSDictionary<NSPasteboardMetadataType, id> *, NSError *)) handler {
+    NSPasteboardDetect([[self types] count] == 0 || [types count] == 0, [NSDictionary dictionary], handler);
+}
+
+- (void) detectValuesForPatterns: (NSSet *) patterns
+              completionHandler: (void (^)(NSDictionary<NSPasteboardDetectionPattern, id> *, NSError *)) handler {
+    NSPasteboardDetect([[self types] count] == 0 || [patterns count] == 0, [NSDictionary dictionary], handler);
+}
+#endif
+
 @end
 
 @implementation NSPasteboardItemPromiseOwner

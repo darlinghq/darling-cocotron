@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSStringDrawing.h>
@@ -92,8 +93,18 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
         [NSException raise: NSInvalidArgumentException format: @"-[NSTabViewItem setViewController:]: nil view controller"];
 }
 
+// Keyed only; the keys -initWithCoder: reads, and Darling ones for the rest.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArchiveOperationException format: @"a tab view item needs a keyed archiver"];
+    [coder encodeObject: _identifier forKey: @"NSIdentifier"];
+    [coder encodeObject: _label forKey: @"NSLabel"];
+    [coder encodeObject: _view forKey: @"NSView"];
+    [coder encodeObject: _color forKey: @"NSColor"];
+    [coder encodeConditionalObject: _tabView forKey: @"NSTabView"];
+    [coder encodeObject: [self image] forKey: @"DarlingImage"];
+    [coder encodeObject: [self toolTip] forKey: @"DarlingToolTip"];
+    [coder encodeConditionalObject: _initialFirstResponder forKey: @"DarlingInitialFirstResponder"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -106,6 +117,13 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 
         _tabView = [keyed decodeObjectForKey: @"NSTabView"];
         _color = [[keyed decodeObjectForKey: @"NSColor"] retain];
+        _initialFirstResponder = [[keyed decodeObjectForKey: @"DarlingInitialFirstResponder"] retain];
+        NSImage *image = [keyed decodeObjectForKey: @"DarlingImage"];
+        NSString *toolTip = [keyed decodeObjectForKey: @"DarlingToolTip"];
+        if (image != nil)
+            NS_EXTRA(NSTabViewItem, self)->_image = [image retain];
+        if (toolTip != nil)
+            NS_EXTRA(NSTabViewItem, self)->_toolTip = [toolTip copy];
     } else {
         // Seven objects in one group: identifier, view, label, colour, initial first
         // responder, last key view and the tab view (a back-reference, not retained). The
@@ -266,21 +284,8 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 
 // This is private Apple API, BGHUDAppKit uses it, override for custom color
 - _labelColor {
-    // QUIRK: the selected tab of an active window is drawn on a blue segment, so its label is white.
-    // Evidence: black-box renders on macOS 10.14.4 (tier 2). Test: appkit-tabview-aqua.m
-    BOOL selected = [_tabView selectedTabViewItem] == self;
-    BOOL active = [[_tabView window] isKeyWindow];
-
-    if (selected && active)
-        return [NSColor whiteColor];
-    // QUIRK: under DarkAqua the labels are light on the translucent strip, and the label of the selected tab of an
-    // inactive window is dark on its light segment. Not documented. Evidence: black-box renders of NSTabView on
-    // macOS 10.14.4 (tier 2). Test: appkit-dark-segmented-tabs.m
-    if ([[[NSAppearance currentDrawingAppearance]
-            bestMatchFromAppearancesWithNames: [NSArray arrayWithObjects: NSAppearanceNameAqua, NSAppearanceNameDarkAqua, nil]]
-            isEqualToString: NSAppearanceNameDarkAqua])
-        return selected ? [NSColor colorWithCalibratedWhite: 0 alpha: 0.75] : [NSColor colorWithCalibratedWhite: 1 alpha: 0.85];
-    return [NSColor blackColor];
+    return [[NSGraphicsStyle styleForView: _tabView] tabLabelColorWhenSelected: [_tabView selectedTabViewItem] == self
+                                                                        active: [[_tabView window] isKeyWindow]];
 }
 
 - (NSDictionary *) labelAttributes {

@@ -16,6 +16,8 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+
+#import <objc/runtime.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSDisplay.h>
 #import "DarlingPortalFileChooser.h"
@@ -55,6 +57,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // (canCreateDirectories is NO). Not documented. Evidence: black-box observation on macOS
     // 10.14.4 and 26.7.3 (tier 2). Test: appkit-panel-create-directories.m
     _canCreateDirectories = NO;
+    objc_setAssociatedObject(self, @selector(canDownloadUbiquitousContents), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, @selector(canResolveUbiquitousConflicts), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return self;
 }
 
@@ -75,8 +79,11 @@ static NSOpenPanel *_newPanel = nil;
         [NSBundle loadNibNamed: @"NSOpenPanel" owner: self];
         [_newPanel _installNavigation];
     }
-    // FIXME: release it?
-    return [_newPanel resetToDefaultValues];
+    // The caller gets a panel of its own, which goes away with the autorelease pool unless the caller retains it.
+    NSOpenPanel *panel = [_newPanel autorelease];
+    _newPanel = nil;
+    [panel setReleasedWhenClosed: NO];
+    return [panel resetToDefaultValues];
 }
 
 - init {
@@ -317,6 +324,53 @@ static NSOpenPanel *_newPanel = nil;
                           withObject: nil
                        waitUntilDone: NO];
     [pool release];
+}
+
+- (BOOL) canDownloadUbiquitousContents {
+    NSNumber *value = objc_getAssociatedObject(self, @selector(canDownloadUbiquitousContents));
+    return value != nil ? [value boolValue] : YES;
+}
+
+- (void) setCanDownloadUbiquitousContents: (BOOL) flag {
+    // Only local files are presented.
+    objc_setAssociatedObject(self, @selector(canDownloadUbiquitousContents),
+            [NSNumber numberWithBool: flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (BOOL) canResolveUbiquitousConflicts {
+    NSNumber *value = objc_getAssociatedObject(self, @selector(canResolveUbiquitousConflicts));
+    return value != nil ? [value boolValue] : YES;
+}
+
+- (void) setCanResolveUbiquitousConflicts: (BOOL) flag {
+    objc_setAssociatedObject(self, @selector(canResolveUbiquitousConflicts),
+            [NSNumber numberWithBool: flag], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (BOOL) isExpanded {
+    return YES;
+}
+
+- (void) beginForDirectory: (NSString *) path
+                     file: (NSString *) name
+                    types: (NSArray *) fileTypes
+         modelessDelegate: (id) delegate
+           didEndSelector: (SEL) selector
+              contextInfo: (void *) contextInfo {
+#if __BLOCKS__
+    if (path != nil)
+        [self setDirectoryURL: [NSURL fileURLWithPath: path isDirectory: YES]];
+    [self setNameFieldStringValue: name != nil ? name : @""];
+    [self setAllowedFileTypes: fileTypes];
+    [self beginWithCompletionHandler: ^(NSModalResponse result) {
+        if ([delegate respondsToSelector: selector])
+            ((void (*)(id, SEL, NSOpenPanel *, NSInteger, void *)) [delegate methodForSelector: selector])(
+                    delegate, selector, self, result, contextInfo);
+    }];
+#else
+    [self beginSheetForDirectory: path file: name types: fileTypes modalForWindow: nil
+                   modalDelegate: delegate didEndSelector: selector contextInfo: contextInfo];
+#endif
 }
 
 @end

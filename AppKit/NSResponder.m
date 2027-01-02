@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSGraphics.h>
+#import <AppKit/NSHelpManager.h>
 #import <AppKit/NSKeyboardBinding.h>
 #import <AppKit/NSKeyboardBindingManager.h>
 #import <AppKit/NSRaise.h>
@@ -41,7 +42,8 @@ NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     if (coder.allowsKeyedCoding) {
-        [coder encodeObject: _nextResponder forKey: @"NSNextResponder"];
+        // Only when it is archived too: a view does not take its superviews and window along.
+        [coder encodeConditionalObject: _nextResponder forKey: @"NSNextResponder"];
     } else {
         [NSException raise: NSInvalidArchiveOperationException
                     format: @"TODO: support unkeyed encoding in NSResponder"];
@@ -298,6 +300,62 @@ NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
     BOOL recovered = [self presentError: error];
     if (delegate != nil && selector != NULL)
         ((void (*)(id, SEL, BOOL, void *)) objc_msgSend)(delegate, selector, recovered, info);
+}
+
+- (void) changeModeWithEvent: (NSEvent *) event {
+    [_nextResponder changeModeWithEvent: event];
+}
+
+- (void) contextMenuKeyDown: (NSEvent *) event {
+    [_nextResponder contextMenuKeyDown: event];
+}
+
+- (void) helpRequested: (NSEvent *) event {
+    [_nextResponder helpRequested: event];
+}
+
+- (void) mouseCancelled: (NSEvent *) event {
+    [_nextResponder mouseCancelled: event];
+}
+
+- (void) quickLookWithEvent: (NSEvent *) event {
+    [_nextResponder quickLookWithEvent: event];
+}
+
+- (void) smartMagnifyWithEvent: (NSEvent *) event {
+    [_nextResponder smartMagnifyWithEvent: event];
+}
+
+- (void) flushBufferedKeyEvents {
+    // interpretKeyEvents: processes its input synchronously.
+}
+
+- (BOOL) performMnemonic: (NSString *) mnemonic {
+    return NO;
+}
+
+- (BOOL) shouldBeTreatedAsInkEvent: (NSEvent *) event {
+    return NO;
+}
+
+- (BOOL) validateProposedFirstResponder: (NSResponder *) responder forEvent: (NSEvent *) event {
+    return YES;
+}
+
+- (BOOL) wantsForwardedScrollEventsForAxis: (NSEventGestureAxis) axis {
+    return NO;
+}
+
+- (BOOL) wantsScrollEventsForSwipeTrackingOnAxis: (NSEventGestureAxis) axis {
+    return NO;
+}
+
+- (void) showContextHelp: (id) sender {
+    [NSHelpManager setContextHelpModeActive: YES];
+}
+
++ (NSArray *) allowedClassesForRestorableStateKeyPath: (NSString *) keyPath {
+    return [NSArray array];
 }
 
 - (void) flagsChanged: (NSEvent *) event {

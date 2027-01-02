@@ -30,7 +30,9 @@
 }
 
 - (void) setIgnoredWords: (NSArray *) words {
-    [_ignoredWords setByAddingObjectsFromArray: words];
+    [_ignoredWords removeAllObjects];
+    for (NSString *word in words)
+        [self ignoreWord: word];
 }
 
 @end

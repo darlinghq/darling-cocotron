@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPasteboard.h>
 
 @class NSImageRep;
+@class NSLocale;
 @class NSImageSymbolConfiguration;
 @class NSGraphicsContext;
 
@@ -87,6 +88,7 @@ struct OpaqueIconRef;
         NSImageCacheMode _cacheMode;
         NSString *_accessibilityDescription;
         NSImageSymbolConfiguration *_symbolConfiguration;
+        NSLocale *_locale;
         // The system symbol a symbol image draws, nil for other images.
         NSString *_symbolName;
         // The catalog (an NSAssetCatalog) a custom symbol image was made from, whose name is _symbolName.
@@ -251,6 +253,12 @@ struct OpaqueIconRef;
 // description.
 + (nullable instancetype) imageWithSymbolName: (NSString *) name
                              variableValue: (double) value;
+// The same for the asset catalog of a given bundle (nil: the main bundle).
++ (nullable instancetype) imageWithSymbolName: (NSString *) name
+                                       bundle: (nullable NSBundle *) bundle
+                                variableValue: (double) value;
+- (NSImage *) imageWithLocale: (NSLocale *) locale API_AVAILABLE(macos(13.0));
+@property(readonly, copy, nullable) NSLocale *locale API_AVAILABLE(macos(13.0));
 - (nullable NSImage *) imageWithSymbolConfiguration:
         (NSImageSymbolConfiguration *) configuration;
 @property(nonatomic, readonly) NSImageSymbolConfiguration *symbolConfiguration;
@@ -273,6 +281,18 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
     NSImageSymbolScaleMedium = 2,
     NSImageSymbolScaleLarge = 3,
 };
+
+typedef NS_ENUM(NSInteger, NSImageSymbolVariableValueMode) {
+    NSImageSymbolVariableValueModeAutomatic = 0,
+    NSImageSymbolVariableValueModeColor,
+    NSImageSymbolVariableValueModeDraw,
+} API_AVAILABLE(macos(26.0));
+
+typedef NS_ENUM(NSInteger, NSImageSymbolColorRenderingMode) {
+    NSImageSymbolColorRenderingModeAutomatic = 0,
+    NSImageSymbolColorRenderingModeFlat,
+    NSImageSymbolColorRenderingModeGradient,
+} API_AVAILABLE(macos(26.0));
 
 @interface NSImageSymbolConfiguration : NSObject <NSCopying, NSSecureCoding> {
     CGFloat _pointSize;
@@ -300,6 +320,9 @@ typedef NS_ENUM(NSInteger, NSImageSymbolScale) {
 + (instancetype) configurationPreferringMulticolor;
 + (instancetype) configurationPreferringMonochrome;
 + (instancetype) configurationPreferringHierarchical;
+// Kept with the configuration; the symbols are drawn in flat colors.
++ (instancetype) configurationWithVariableValueMode: (NSImageSymbolVariableValueMode) mode API_AVAILABLE(macos(26.0));
++ (instancetype) configurationWithColorRenderingMode: (NSImageSymbolColorRenderingMode) mode API_AVAILABLE(macos(26.0));
 - (null_unspecified NSImageSymbolConfiguration *) configurationByApplyingConfiguration:
         (NSImageSymbolConfiguration *) configuration;
 

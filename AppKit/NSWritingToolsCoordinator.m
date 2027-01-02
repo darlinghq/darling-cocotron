@@ -131,3 +131,49 @@
 }
 
 @end
+
+@implementation NSWritingToolsCoordinatorAnimationParameters
+
+// There is no Writing Tools service and therefore no pending animation.
+- (CGFloat) duration {
+    return 0;
+}
+
+- (CGFloat) delay {
+    return 0;
+}
+
+#if __BLOCKS__
+- (void (^)(float)) progressHandler {
+    return NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_progressHandler;
+}
+
+- (void) setProgressHandler: (void (^)(float)) handler {
+    id copy = [handler copy];
+    [NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_progressHandler release];
+    NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_progressHandler = copy;
+}
+
+- (void (^)(void)) completionHandler {
+    return NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_completionHandler;
+}
+
+- (void) setCompletionHandler: (void (^)(void)) handler {
+    id copy = [handler copy];
+    [NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_completionHandler release];
+    NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_completionHandler = copy;
+}
+#endif
+
+- (void) dealloc {
+#if __BLOCKS__
+    if (NS_EXTRA_ALLOCATED(NSWritingToolsCoordinatorAnimationParameters, self)) {
+        [NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_progressHandler release];
+        [NS_EXTRA(NSWritingToolsCoordinatorAnimationParameters, self)->_completionHandler release];
+    }
+#endif
+    NS_EXTRA_FREE(NSWritingToolsCoordinatorAnimationParameters, self);
+    [super dealloc];
+}
+
+@end

@@ -5,7 +5,9 @@
 #import "CTFontSPI.h"
 #import <Foundation/Foundation.h>
 #import <Onyx2D/O2Font_freetype.h>
+#import <Onyx2D/O2ScopedPool.h>
 #import <objc/runtime.h>
+#include <dispatch/dispatch.h>
 #include <pthread.h>
 
 const CFStringRef kCTFontURLAttribute = CFSTR("NSCTFontFileURLAttribute");
@@ -205,6 +207,7 @@ CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attribu
 }
 
 CTFontDescriptorRef CTFontDescriptorCreateWithNameAndSize(CFStringRef name, CGFloat size) {
+    O2_SCOPED_POOL;
     if (name == NULL)
         return NULL;
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
@@ -497,6 +500,7 @@ static NSArray *copyInstalledFacesForQuery(NSDictionary *query, NSString *family
 CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef descriptor,
                                                         CFSetRef mandatoryAttributes)
 {
+    O2_SCOPED_POOL;
     if (descriptor == NULL)
         return NULL;
     NSDictionary *query = [descriptorObject(descriptor) attributes];
@@ -626,6 +630,75 @@ CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescripto
     CFRelease(matches);
     return result;
 }
+
+#ifdef __BLOCKS__
+// The handler's calls as observed on macOS 26.7.3, with descriptors of installed fonts and of names no font has:
+// DidBegin, one DidMatch for each descriptor that matches, DidFinish with all matches. A descriptor without a match
+// has no call of its own and no error; its presence adds a total asset size of 0 to the calls after DidBegin.
+static void reportMatches(NSArray *descriptors, NSSet *mandatoryAttributes, CTFontDescriptorProgressHandler handler)
+{
+    NSMutableArray *matches = [NSMutableArray array];
+    BOOL unmatched = NO;
+    for (id descriptor in descriptors) {
+        NSArray *found = (NSArray *) CTFontDescriptorCreateMatchingFontDescriptors(
+                (CTFontDescriptorRef) descriptor, (CFSetRef) mandatoryAttributes);
+        unmatched |= found == nil;
+        [matches addObject: found != nil ? (id) found : [NSArray array]];
+        [found release];
+    }
+
+    NSMutableArray *result = [NSMutableArray array];
+    BOOL goOn = handler(kCTFontDescriptorMatchingDidBegin, (CFDictionaryRef) [NSDictionary dictionary]);
+    // A handler that refuses DidBegin gets a DidFinish that says nothing.
+    BOOL begun = goOn;
+    for (NSUInteger i = 0; goOn && i < [descriptors count]; i++) {
+        NSArray *found = [matches objectAtIndex: i];
+        if ([found count] == 0)
+            continue;
+        [result addObjectsFromArray: found];
+        NSMutableDictionary *progress = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+                [descriptors objectAtIndex: i], (NSString *) kCTFontDescriptorMatchingSourceDescriptor,
+                found, (NSString *) kCTFontDescriptorMatchingResult, nil];
+        if (unmatched)
+            [progress setObject: [NSNumber numberWithInt: 0]
+                         forKey: (NSString *) kCTFontDescriptorMatchingTotalAssetSize];
+        goOn = handler(kCTFontDescriptorMatchingDidMatch, (CFDictionaryRef) progress);
+    }
+
+    NSMutableDictionary *progress = [NSMutableDictionary dictionary];
+    if (begun) {
+        [progress setObject: result forKey: (NSString *) kCTFontDescriptorMatchingResult];
+        if (unmatched)
+            [progress setObject: [NSNumber numberWithInt: 0]
+                         forKey: (NSString *) kCTFontDescriptorMatchingTotalAssetSize];
+    }
+    handler(kCTFontDescriptorMatchingDidFinish, (CFDictionaryRef) progress);
+}
+
+bool CTFontDescriptorMatchFontDescriptorsWithProgressHandler(CFArrayRef descriptors, CFSetRef mandatoryAttributes,
+                                                             CTFontDescriptorProgressHandler progressBlock)
+{
+    if (descriptors == NULL)
+        return false;
+    // macOS crashes after returning when there is no handler; here there is nothing to do.
+    if (progressBlock == NULL)
+        return true;
+    NSArray *asked = [(NSArray *) descriptors copy];
+    NSSet *mandatory = [(NSSet *) mandatoryAttributes copy];
+    // A private serial queue for each call, as Apple's documentation describes. The block retains what it captures, and
+    // the queue lives until the block has run.
+    dispatch_queue_t queue = dispatch_queue_create("org.darlinghq.CoreText.font-matching", DISPATCH_QUEUE_SERIAL);
+    dispatch_async(queue, ^{
+        NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+        reportMatches(asked, mandatory, progressBlock);
+        [pool drain];
+    });
+    dispatch_release(queue);
+    [asked release];
+    [mandatory release];
+    return true;
+}
+#endif
 
 CTFontSymbolicTraits CTFontDescriptorGetSymbolicTraits(CTFontDescriptorRef descriptor)
 {

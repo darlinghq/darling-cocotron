@@ -107,6 +107,11 @@ static NSInteger runAlertPanel(NSString *title, NSString *format,
             [[[NSString alloc] initWithFormat: format
                                     arguments: arguments] autorelease];
 
+    // Run and begin functions show "OK" for an empty default title too, unlike NSGetAlertPanel() and its relatives
+    // (black-box observation on macOS 10.14.4). Test: tests/appkit-alert-empty-button-title.m
+    if ([defaultButton length] == 0)
+        defaultButton = nil;
+
     NSPanel *panel = [[NSAlertPanel alloc] initWithTitle: title
                                                  message: message
                                            defaultButton: defaultButton
@@ -225,6 +230,14 @@ static id newAlertPanel(NSString *title, NSString *format,
             [[[NSString alloc] initWithFormat: format
                                     arguments: arguments] autorelease];
 
+    // Unlike the run and begin functions, these show no button at all when the default title is nil (black-box
+    // observation on macOS 10.14.4). Test: tests/appkit-alert-empty-button-title.m
+    if (defaultButton == nil) {
+        defaultButton = @"";
+        alternateButton = nil;
+        otherButton = nil;
+    }
+
     return [[NSAlertPanel alloc] initWithTitle: title
                                        message: message
                                  defaultButton: defaultButton
@@ -294,6 +307,9 @@ void NSBeginAlertSheet(NSString *title, NSString *defaultButton,
     NSString *message =
             [[[NSString alloc] initWithFormat: format
                                     arguments: arguments] autorelease];
+
+    if ([defaultButton length] == 0)
+        defaultButton = nil;
 
     NSPanel *panel = [[[NSAlertPanel alloc] initWithTitle: title
                                                   message: message

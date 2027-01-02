@@ -183,6 +183,10 @@ typedef NS_ENUM(NSInteger, NSTextMovement) {
 - (void) superscript: (nullable id) sender;
 - (void) subscript: (nullable id) sender;
 - (void) unscript: (nullable id) sender;
+- (void) cut: (nullable id) sender;
+- (void) copy: (nullable id) sender;
+- (void) paste: (nullable id) sender;
+@property(nonatomic, readonly, getter=isRulerVisible) BOOL rulerVisible;
 - (void) copyFont: (nullable id) sender;
 - (void) pasteFont: (nullable id) sender;
 - (void) selectAll: (nullable id) sender;

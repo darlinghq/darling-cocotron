@@ -17,7 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
-#import <AppKit/NSLevelIndicatorCell.h>
+#import <AppKit/NSLevelIndicator.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphicsStyle.h>
 #import <AppKit/NSRaise.h>
@@ -26,12 +26,120 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <objc/runtime.h>
 
+// NSCell.m
+@interface NSCell (NSTrackableCells)
+- (NSCellHitResult) _trackableHitForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view;
+@end
+
 @implementation NSLevelIndicatorCell
+
+- (NSLevelIndicatorPlaceholderVisibility) _placeholderVisibility {
+    return NS_EXTRA(NSLevelIndicatorCell, self)->_placeholderVisibility;
+}
+
+- (void) _setPlaceholderVisibility: (NSLevelIndicatorPlaceholderVisibility) visibility {
+    NS_EXTRA(NSLevelIndicatorCell, self)->_placeholderVisibility = visibility;
+}
+
+- (BOOL) _drawsTieredCapacityLevels {
+    return NS_EXTRA(NSLevelIndicatorCell, self)->_drawsTieredCapacityLevels;
+}
+
+- (void) _setDrawsTieredCapacityLevels: (BOOL) tiered {
+    NS_EXTRA(NSLevelIndicatorCell, self)->_drawsTieredCapacityLevels = tiered;
+}
+
+// QUIRK: the colors read as the system green, yellow and red, in the rating style all as the secondary label color,
+// until they are set. Documented is only that nil brings the default back. Evidence: black-box observation on macOS
+// 10.14.4, 26.7.3 and 27.3 (tier 2). Test: test_quirk_level_indicator_default_colors in tests/appkit-controls-properties.m
+- (NSColor *) _customFillColor {
+    return NS_EXTRA_ALLOCATED(NSLevelIndicatorCell, self) ? NS_EXTRA(NSLevelIndicatorCell, self)->_fillColor : nil;
+}
+
+- (NSColor *) _fillColor {
+    return [self _customFillColor] ?: (_style == NSRatingLevelIndicatorStyle ? [NSColor secondaryLabelColor] : [NSColor systemGreenColor]);
+}
+
+- (void) _setFillColor: (NSColor *) color {
+    color = [color copy];
+    [NS_EXTRA(NSLevelIndicatorCell, self)->_fillColor release];
+    NS_EXTRA(NSLevelIndicatorCell, self)->_fillColor = color;
+}
+
+- (NSColor *) _customWarningFillColor {
+    return NS_EXTRA_ALLOCATED(NSLevelIndicatorCell, self) ? NS_EXTRA(NSLevelIndicatorCell, self)->_warningFillColor : nil;
+}
+
+- (NSColor *) _warningFillColor {
+    return [self _customWarningFillColor] ?: (_style == NSRatingLevelIndicatorStyle ? [NSColor secondaryLabelColor] : [NSColor systemYellowColor]);
+}
+
+- (void) _setWarningFillColor: (NSColor *) color {
+    color = [color copy];
+    [NS_EXTRA(NSLevelIndicatorCell, self)->_warningFillColor release];
+    NS_EXTRA(NSLevelIndicatorCell, self)->_warningFillColor = color;
+}
+
+- (NSColor *) _customCriticalFillColor {
+    return NS_EXTRA_ALLOCATED(NSLevelIndicatorCell, self) ? NS_EXTRA(NSLevelIndicatorCell, self)->_criticalFillColor : nil;
+}
+
+- (NSColor *) _criticalFillColor {
+    return [self _customCriticalFillColor] ?: (_style == NSRatingLevelIndicatorStyle ? [NSColor secondaryLabelColor] : [NSColor systemRedColor]);
+}
+
+- (void) _setCriticalFillColor: (NSColor *) color {
+    color = [color copy];
+    [NS_EXTRA(NSLevelIndicatorCell, self)->_criticalFillColor release];
+    NS_EXTRA(NSLevelIndicatorCell, self)->_criticalFillColor = color;
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSLevelIndicatorCell *copy = [super copyWithZone: zone];
+    NS_EXTRA_COPY(NSLevelIndicatorCell, copy, self);
+    if (NS_EXTRA_ALLOCATED(NSLevelIndicatorCell, self)) {
+        [NS_EXTRA(NSLevelIndicatorCell, copy)->_fillColor retain];
+        [NS_EXTRA(NSLevelIndicatorCell, copy)->_warningFillColor retain];
+        [NS_EXTRA(NSLevelIndicatorCell, copy)->_criticalFillColor retain];
+    }
+    [copy setRatingImage: [self ratingImage]];
+    [copy setRatingPlaceholderImage: [self ratingPlaceholderImage]];
+    return copy;
+}
+
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSLevelIndicatorCell, self)) {
+        [NS_EXTRA(NSLevelIndicatorCell, self)->_fillColor release];
+        [NS_EXTRA(NSLevelIndicatorCell, self)->_warningFillColor release];
+        [NS_EXTRA(NSLevelIndicatorCell, self)->_criticalFillColor release];
+    }
+    NS_EXTRA_FREE(NSLevelIndicatorCell, self);
+    [super dealloc];
+}
+
+// Keyed only: NSCell raises for any other coder. The value is the cell's contents.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    [coder encodeInt: _numberOfTickMarks forKey: @"NSNumberOfTickMarks"];
+    [coder encodeInt: (int) _tickMarkPosition forKey: @"NSTickMarkPosition"];
+    [coder encodeInt: (int) _style forKey: @"DarlingIndicatorStyle"];
+    [coder encodeDouble: _warningValue forKey: @"DarlingWarningValue"];
+    [coder encodeDouble: _criticalValue forKey: @"DarlingCriticalValue"];
+    [coder encodeInt: _numberOfMajorTickMarks forKey: @"DarlingNumberOfMajorTickMarks"];
+    [coder encodeInteger: [self _placeholderVisibility] forKey: @"NSLevelIndicatorPlaceholderVisibility"];
+    [coder encodeBool: [self _drawsTieredCapacityLevels] forKey: @"NSLevelIndicatorTieredCapacity"];
+    [coder encodeObject: [self _customFillColor] forKey: @"NSCustomFillColor"];
+    [coder encodeObject: [self _customWarningFillColor] forKey: @"NSCustomWarningFillColor"];
+    [coder encodeObject: [self _customCriticalFillColor] forKey: @"NSCustomCriticalFillColor"];
+    [coder encodeObject: [self ratingImage] forKey: @"NSCustomRatingImage"];
+    [coder encodeObject: [self ratingPlaceholderImage] forKey: @"NSCustomRatingPlaceholderImage"];
+}
 
 // An NSArchiver archive holds the value, minimum, maximum, warning and critical values, the
 // numbers of tick marks and major tick marks, a flag word (bits 28-29 the style, bit 27 the
-// tick marks above) and four more ints (two of unknown meaning, two unused). Keyed archives
-// are read by NSCell and NSActionCell only.
+// tick marks above) and four more ints (two of unknown meaning, two unused).
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
@@ -46,6 +154,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NS_EXTRA(NSCell, self)->_objectValue = [[NSNumber numberWithDouble: value] retain];
         _style = ((unsigned) flags >> 28) & 3;
         _tickMarkPosition = ((unsigned) flags >> 27) & 1 ? NSTickMarkAbove : NSTickMarkBelow;
+    } else {
+        // a missing key reads as 0, what a decoded cell held before these were read
+        // GUESS: that a nib names these NSMinValue, NSMaxValue, NSNumberOfTickMarks and NSTickMarkPosition
+        _minValue = [coder decodeDoubleForKey: @"NSMinValue"];
+        _maxValue = [coder decodeDoubleForKey: @"NSMaxValue"];
+        _numberOfTickMarks = [coder decodeIntForKey: @"NSNumberOfTickMarks"];
+        _tickMarkPosition = [coder decodeIntForKey: @"NSTickMarkPosition"];
+        _style = [coder decodeIntForKey: @"DarlingIndicatorStyle"];
+        _warningValue = [coder decodeDoubleForKey: @"DarlingWarningValue"];
+        _criticalValue = [coder decodeDoubleForKey: @"DarlingCriticalValue"];
+        _numberOfMajorTickMarks = [coder decodeIntForKey: @"DarlingNumberOfMajorTickMarks"];
+        [self _setPlaceholderVisibility: [coder decodeIntegerForKey: @"NSLevelIndicatorPlaceholderVisibility"]];
+        [self _setDrawsTieredCapacityLevels: [coder decodeBoolForKey: @"NSLevelIndicatorTieredCapacity"]];
+        [self _setFillColor: [coder decodeObjectForKey: @"NSCustomFillColor"]];
+        [self _setWarningFillColor: [coder decodeObjectForKey: @"NSCustomWarningFillColor"]];
+        [self _setCriticalFillColor: [coder decodeObjectForKey: @"NSCustomCriticalFillColor"]];
+        [self setRatingImage: [coder decodeObjectForKey: @"NSCustomRatingImage"]];
+        [self setRatingPlaceholderImage: [coder decodeObjectForKey: @"NSCustomRatingPlaceholderImage"]];
     }
     return self;
 }
@@ -70,6 +196,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _numberOfMajorTickMarks = 0;
     _tickMarkPosition = NSTickMarkBelow;
     return self;
+}
+
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    return [self _trackableHitForEvent: event inRect: frame ofView: view];
+}
+
+// It takes no keys.
+- (BOOL) acceptsFirstResponder {
+    return NO;
 }
 
 - (NSLevelIndicatorStyle) levelIndicatorStyle {
@@ -201,18 +336,16 @@ static char ratingImageKey, ratingPlaceholderImageKey;
 // (54, 210, 66), (254, 206, 9) and (252, 44, 49). Not documented beyond the thresholds' existence. Evidence:
 // black-box observation on macOS 10.14.4 (tier 2), vd-upstream/mac-probes/aqua-small-controls-2.m.
 // Test: test_quirk_level_indicator_colors in tests/appkit-small-controls-aqua.m
-- (NSColor *) _fillColor {
-    double value = [self doubleValue];
-
+- (NSColor *) _drawingColorForValue: (double) value {
     if (_criticalValue != _warningValue) {
         BOOL rising = _criticalValue > _warningValue;
 
         if (rising ? value >= _criticalValue : value <= _criticalValue)
-            return [NSColor colorWithCalibratedRed: 252 / 255.0 green: 44 / 255.0 blue: 49 / 255.0 alpha: 1];
+            return [self _customCriticalFillColor] ?: [NSColor colorWithCalibratedRed: 252 / 255.0 green: 44 / 255.0 blue: 49 / 255.0 alpha: 1];
         if (rising ? value >= _warningValue : value <= _warningValue)
-            return [NSColor colorWithCalibratedRed: 254 / 255.0 green: 206 / 255.0 blue: 9 / 255.0 alpha: 1];
+            return [self _customWarningFillColor] ?: [NSColor colorWithCalibratedRed: 254 / 255.0 green: 206 / 255.0 blue: 9 / 255.0 alpha: 1];
     }
-    return [NSColor colorWithCalibratedRed: 54 / 255.0 green: 210 / 255.0 blue: 66 / 255.0 alpha: 1];
+    return [self _customFillColor] ?: [NSColor colorWithCalibratedRed: 54 / 255.0 green: 210 / 255.0 blue: 66 / 255.0 alpha: 1];
 }
 
 // QUIRK: -cellSize of a capacity indicator is 40000 x 18 points and of a relevancy indicator 40000 x 12. Not
@@ -269,12 +402,16 @@ static char ratingImageKey, ratingPlaceholderImageKey;
         NSRect box = NSMakeRect(NSMinX(frame) + i * unit.width, y, unit.width, unit.height);
         NSImage *image = i < filled ? [self ratingImage] : [self ratingPlaceholderImage];
 
-        if ([self ratingImage] != nil) {
-            if (image != nil)
-                [image drawInRect: box fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1
-                   respectFlipped: YES hints: nil];
+        NSLevelIndicatorPlaceholderVisibility visibility = [self _placeholderVisibility];
+        if (i >= filled && visibility == NSLevelIndicatorPlaceholderVisibilityWhileEditing && ![self isHighlighted])
+            continue;
+        if (image != nil) {
+            [image drawInRect: box fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1
+               respectFlipped: YES hints: nil];
             continue;
         }
+        if ([self ratingImage] != nil && visibility == NSLevelIndicatorPlaceholderVisibilityAutomatic)
+            continue;
         NSBezierPath *star = [NSBezierPath bezierPath];
 
         for (int k = 0; k < 10; k++) {
@@ -316,19 +453,37 @@ static char ratingImageKey, ratingPlaceholderImageKey;
 
         [style drawLevelIndicatorTrackInRect: bar];
         fill.size.width = round(NSWidth(bar) * fraction);
-        if (NSWidth(fill) > 0)
-            [style drawLevelIndicatorFillInRect: bar clipRect: fill color: [self _fillColor]];
+        if (NSWidth(fill) > 0) {
+            double value = [self doubleValue];
+            [style drawLevelIndicatorFillInRect: bar clipRect: fill
+                                         color: [self _drawingColorForValue: [self _drawsTieredCapacityLevels] ? _minValue : value]];
+            if ([self _drawsTieredCapacityLevels] && range > 0 && _criticalValue != _warningValue) {
+                BOOL rising = _criticalValue > _warningValue;
+                const double thresholds[] = { _warningValue, _criticalValue };
+                for (int i = 0; i < 2; i++) {
+                    CGFloat x = NSMinX(bar) + round(NSWidth(bar) * (thresholds[i] - _minValue) / range);
+                    NSRect tier = rising ? NSMakeRect(x, NSMinY(bar), MAX(0, NSMaxX(fill) - x), NSHeight(bar))
+                                         : NSMakeRect(NSMinX(bar), NSMinY(bar), MAX(0, x - NSMinX(bar)), NSHeight(bar));
+                    tier = NSIntersectionRect(fill, tier);
+                    if (!NSIsEmptyRect(tier))
+                        [style drawLevelIndicatorFillInRect: bar clipRect: tier color: [self _drawingColorForValue: thresholds[i]]];
+                }
+            }
+        }
     } else if (_style == NSDiscreteCapacityLevelIndicatorStyle) {
         int segments = (int) round(range);
         int filled = (int) round(fraction * segments);
-        NSColor *color = [self _fillColor];
+        NSColor *color = [self _drawingColorForValue: [self doubleValue]];
 
         for (int i = 0; i < segments; i++) {
             CGFloat x0 = floor(i * NSWidth(frame) / segments), x1 = floor((i + 1) * NSWidth(frame) / segments);
             NSRect segment = FROM_TOP(x0, barTop, x1 - x0, 16);
 
-            if (i < filled)
-                [style drawLevelIndicatorFillInRect: segment clipRect: segment color: color];
+            if (i < filled) {
+                NSColor *segmentColor = [self _drawsTieredCapacityLevels]
+                        ? [self _drawingColorForValue: _minValue + (i + 1) * range / segments] : color;
+                [style drawLevelIndicatorFillInRect: segment clipRect: segment color: segmentColor];
+            }
             else
                 [style drawLevelIndicatorTrackInRect: segment];
         }

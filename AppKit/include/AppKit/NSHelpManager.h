@@ -19,11 +19,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/NSBundle.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSMapTable.h>
 #import <Foundation/NSObject.h>
 
-@class NSString, NSAttributedString;
+@class NSString, NSAttributedString, NSBundle;
 
 APPKIT_EXPORT NSString *const NSContextHelpModeDidActivateNotification;
 APPKIT_EXPORT NSString *const NSContextHelpModeDidDeactivateNotification;
@@ -49,4 +50,10 @@ APPKIT_EXPORT NSString *const NSHelpManagerSystemBook;
 - (void) findString: (NSString *) string inBook: (NSString *) bookName;
 - (void) openHelpAnchor: (NSString *) anchor inBook: (NSString *) bookName;
 
+- (BOOL) registerBooksInBundle: (NSBundle *) bundle;
+@end
+
+@interface NSBundle (NSBundleHelpExtension)
+// The help the bundle has for the key, or nil.
+- (NSAttributedString *) contextHelpForKey: (NSString *) key;
 @end

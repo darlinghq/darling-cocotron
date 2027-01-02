@@ -120,6 +120,8 @@ typedef enum {
     NSString *_titleDrawn;
     CGSToplevelConfigure _lastConfigure; // the last configure the compositor sent a toplevel, for reporting it again
     CGSWaylandRole _role;
+    // While a thread that is not the main one makes the role: the queue the events of the role's objects come on.
+    struct wl_event_queue *_roleQueue;
     // The window a popup belongs to (retained: the compositor needs it to outlive the popup).
     CGSWindowWayland *_popupParent;
     // A menu that is tracked (-setToplevelHoldsInputForMenu:): its pop-up takes a grab, with the serial it was taken with.
@@ -128,6 +130,7 @@ typedef enum {
     // The window a floating window is a child of (not retained, see -updateLevelParent).
     CGSWindowWayland *_levelParent;
     BOOL _shown; // ordered in and not ordered out since
+    BOOL _uiModal;           // see -setToplevelModal:
     BOOL _modalRaisePending; // -keepModalWindowsInFront has its work queued
     unsigned long _rawShownOrder; // a window of the Window Manager: when it was last ordered in, counting up
     CGSWindowWayland *_rawBelow; // while it is ordered in behind that window, not retained
@@ -189,6 +192,10 @@ typedef enum {
     // org_kde_kwin_appmenu object that tells the compositor, while the window is a toplevel and there is a manager.
     NSString *_uiMenuService, *_uiMenuPath;
     struct wl_proxy *_uiAppMenu;
+    // Whether the compositor is asked for a dark frame (see -setToplevelDarkFrame:), and the
+    // org_kde_kwin_server_decoration_palette object that asks, while the window is a toplevel and there is a manager.
+    BOOL _uiDarkFrame;
+    struct wl_proxy *_uiPalette;
     // What the window shows of a title bar and who draws the frame (see -setToplevelTitlebarKind:), and the frame the
     // UI layer draws inside the surface (see -setToplevelClientDecorationLayout:).
     CGSToplevelTitlebarKind _uiTitlebarKind;
@@ -250,6 +257,7 @@ typedef enum {
     int32_t _uiBufferScale;
     CGSize _uiLogicalSize;
     CGSize _uiCommittedSize; // the logical size of the last committed frame
+    struct wl_proxy *_uiSizeSync; // sent before the commit of that size, until the compositor answers
 
     // Relation, order, focus, minimizing and fullscreen of the window (see CGSWindow.h). What the compositor said of the
     // window is kept as of the configure that said it; what the UI layer asked for is kept as asked.
@@ -397,6 +405,8 @@ typedef enum {
 - (void) setToplevelContentOffset: (CGPoint) offset;
 // Tells the compositor where the window's application menu is, or that there is none (the appmenu manager came or went).
 - (void) applyApplicationMenu;
+// Asks the compositor for a dark frame, or takes the request back (also when the palette manager came or went).
+- (void) applyDarkFrame;
 // Replaces CGSWindow's -setToplevelFrame: for a frame the window system itself reported (the UI layer's window
 // follows it): remembers it without asking the window system for it.
 - (void) noteToplevelFrame: (CGRect) frame;
@@ -415,6 +425,9 @@ typedef enum {
 - (CGSWindowListing) listing;
 - (void) setSurfaceCommitObserver: (id<CGSWaylandSurfaceCommitObserver>) observer;
 - (void) commitUISurface;
+// Commits what is pending for the surface. NO if another thread is in the middle of a frame: the commit of that one may
+// apply it, or may be out already, so the caller has to come back. Waits for nothing.
+- (BOOL) commitPendingState;
 
 @end
 
@@ -425,6 +438,7 @@ typedef enum {
 - (void) preferredScaleChanged: (uint32_t) scale120;
 - (void) presentBufferEvent: (uint32_t) opcode proxy: (struct wl_proxy *) proxy;
 - (void) frameCallbackDone: (struct wl_proxy *) callback;
+- (void) sizeSyncDone: (struct wl_proxy *) sync;
 // Shows the backing if there is one waiting and the window is ready for a frame.
 - (void) presentBackingIfPossible;
 // Where the window takes the mouse (see -setToplevelTakesMouseWhereDrawn: in CGSWindow.h), in points of the surface.

@@ -80,6 +80,8 @@ int main(void) {
         __block int ran = 0;
         [doc performAsynchronousFileAccessUsingBlock:^(void (^done)(void)) { ran++; done(); }];
         [doc performActivityWithSynchronousWaiting:YES usingBlock:^(void (^done)(void)) { ran++; done(); }];
+        // Access to the file of a document that autosaves in place starts later.
+        [[NSRunLoop currentRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
         CHECK(ran == 2, "activity and file access blocks run");
         CHECK(![doc isInViewingMode], "not in viewing mode");
 

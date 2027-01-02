@@ -57,6 +57,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSRect contentRect, viewFrame;
     NSImageView *imageView;
 
+    // An empty title shows no button, as a nil one does for the second and third (black-box observation on
+    // macOS 10.14.4). Test: tests/appkit-alert-empty-button-title.m
+    if ([alternateTitle length] == 0)
+        alternateTitle = nil;
+    if ([otherTitle length] == 0)
+        otherTitle = nil;
+
     if (defaultTitle == nil)
         defaultTitle = NSLocalizedStringFromTableInBundle(
                 @"OK", nil, [NSBundle bundleForClass: [NSAlertPanel class]],
@@ -146,6 +153,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     viewFrame.size.height = buttonHeight;
     _defaultButton = [[[NSButton alloc] initWithFrame: viewFrame] autorelease];
     [_defaultButton setTitle: defaultTitle];
+    [_defaultButton setHidden: [defaultTitle length] == 0];
     [_defaultButton setTarget: self];
     [_defaultButton setAction: @selector(defaultButton:)];
     [[self contentView] addSubview: _defaultButton];

@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <Foundation/Foundation.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSound.h>
 #import <AudioToolbox/AudioToolbox.h>
@@ -60,6 +61,7 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
 
     // The sound
     NSData *data;
+    NSURL *sourceURL;
     const void *bytes;
     SInt64 length;
     AudioFileID file;
@@ -73,6 +75,8 @@ static void NSSoundRunningChanged(void *ctx, AudioQueueRef queue, AudioQueueProp
     float volume;
     BOOL loops;
     NSString *deviceID;
+    NSArray *channelMapping;
+    uint8_t *outputs; // for every channel of the sound the outputs it goes to: 1 left, 2 right; NULL without a mapping
     NSString *name;
 
     // Playback; all guarded by the lock except where noted
@@ -179,6 +183,7 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
 
     OSStatus status;
     if (url != nil) {
+        sourceURL = [url copy];
         status = AudioFileOpenURL((CFURLRef) url, kAudioFileReadPermission, 0, &file);
     } else {
         data = [soundData copy];
@@ -247,6 +252,9 @@ static OSStatus NSSoundSetDataSize(void *ctx, SInt64 size) {
     pthread_mutex_destroy(&lock);
     free(raw);
     [data release];
+    [sourceURL release];
+    [channelMapping release];
+    free(outputs);
     [deviceID release];
     [name release];
     [super dealloc];
@@ -348,6 +356,20 @@ static void releaseOnMainThread(void *object) {
         }
         rewound = NO;
         float *dst = output + (size_t) filled * 2;
+        if (outputs != NULL) {
+            memset(dst, 0, (size_t) n * 2 * sizeof(float));
+            for (UInt32 i = 0; i < n; i++) {
+                const float *s = raw + (size_t) i * channels;
+                for (UInt32 c = 0; c < channels; c++) {
+                    if (outputs[c] & 1)
+                        dst[i * 2] += s[c];
+                    if (outputs[c] & 2)
+                        dst[i * 2 + 1] += s[c];
+                }
+            }
+            filled += n;
+            continue;
+        }
         for (UInt32 i = 0; i < n; i++) {
             const float *s = raw + (size_t) i * channels;
             dst[i * 2] = s[0];
@@ -704,9 +726,9 @@ static pthread_once_t soundUnfilteredFileTypesOnce = PTHREAD_ONCE_INIT;
 
 static void soundUnfilteredFileTypesInit(void) {
     NSMutableArray *list = [NSMutableArray array];
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
     UInt32 size = sizeof(CFArrayRef);
     CFArrayRef all = NULL;
-#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
     if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllExtensions, 0, NULL, &size, &all) == noErr &&
         all != NULL) {
         for (NSString *extension in (NSArray *) all) {
@@ -728,9 +750,9 @@ static void soundUnfilteredFileTypesInit(void) {
 
 + (NSArray<NSString *> *) soundUnfilteredTypes {
     NSMutableArray *list = [NSMutableArray array];
+#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
     UInt32 size = sizeof(CFArrayRef);
     CFArrayRef all = NULL;
-#ifndef __ppc__ // AudioToolbox, not in the ppc slice yet (see the ppc engine above)
     if (AudioFileGetGlobalInfo(kAudioFileGlobalInfo_AllUTIs, 0, NULL, &size, &all) == noErr && all != NULL) {
         [list addObjectsFromArray: (NSArray *) all];
         CFRelease(all);
@@ -854,6 +876,160 @@ static NSArray *NSSoundSearchDirectories(void) {
     return self;
 }
 
+static NSString *const soundPasteboardUTI = @"com.apple.cocoa.pasteboard.sound";
+
++ (NSArray *) soundUnfilteredPasteboardTypes {
+    return [NSArray arrayWithObject: NSSoundPboardType];
+}
+
++ (BOOL) canInitWithPasteboard: (NSPasteboard *) pasteboard {
+    return [pasteboard availableTypeFromArray: [[self soundUnfilteredPasteboardTypes]
+        arrayByAddingObjectsFromArray: [self soundUnfilteredTypes]]] != nil;
+}
+
+- (instancetype) initWithPasteboard: (NSPasteboard *) pasteboard {
+    NSArray *types = [[NSArray arrayWithObjects: soundPasteboardUTI, NSSoundPboardType, nil]
+        arrayByAddingObjectsFromArray: [[self class] soundUnfilteredTypes]];
+    for (NSString *type in types) {
+        NSData *bytes = [pasteboard dataForType: type];
+        if (bytes == nil)
+            continue;
+        if ([type isEqualToString: soundPasteboardUTI] || [type isEqualToString: NSSoundPboardType]) {
+            NSSound *decoded = [NSKeyedUnarchiver unarchivedObjectOfClass: [NSSound class]
+                fromData: bytes error: NULL];
+            if (decoded != nil) {
+                [self release];
+                return [decoded retain];
+            }
+        }
+        NSSound *decoded = [[[self class] alloc] initWithData: bytes];
+        if (decoded != nil) {
+            [self release];
+            return decoded;
+        }
+    }
+    [self release];
+    return nil;
+}
+
+- (void) writeToPasteboard: (NSPasteboard *) pasteboard {
+    if (NSSoundGetEngine(self) == nil)
+        return;
+    NSData *bytes = [NSKeyedArchiver archivedDataWithRootObject: self requiringSecureCoding: YES error: NULL];
+    if (bytes != nil) {
+        [pasteboard declareTypes: [NSArray arrayWithObjects: soundPasteboardUTI, NSSoundPboardType, nil] owner: nil];
+        [pasteboard setData: bytes forType: soundPasteboardUTI];
+        [pasteboard setData: bytes forType: NSSoundPboardType];
+    }
+}
+
+static BOOL isChannelMapping(NSArray *mapping) {
+    if (mapping != nil && ![mapping isKindOfClass: [NSArray class]])
+        return NO;
+    for (id entry in mapping) {
+        for (id output in [entry isKindOfClass: [NSArray class]] ? entry : [NSArray arrayWithObject: entry]) {
+            if (![output isKindOfClass: [NSNumber class]])
+                return NO;
+        }
+    }
+    return YES;
+}
+
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
+
+// The keys are those of an archive made on macOS; the device is under a key of our own. The data is always that of the
+// sound, also for one that plays from its file.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    _NSSoundEngine *engine = NSSoundGetEngine(self);
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException format: @"NSSound needs a keyed archiver"];
+    if (engine == nil)
+        return;
+    NSData *contents = engine->sourceURL != nil ? [NSData dataWithContentsOfURL: engine->sourceURL] : engine->data;
+    [coder encodeObject: contents forKey: @"NSData"];
+    [coder encodeConditionalObject: [self delegate] forKey: @"NSDelegate"];
+    [coder encodeFloat: [self volume] forKey: @"NSSoundVolume"];
+    [coder encodeBool: [self loops] forKey: @"NSSoundShouldLoop"];
+    [coder encodeObject: [self channelMapping] forKey: @"NSSoundChannelMap"];
+    [coder encodeObject: [self playbackDeviceIdentifier] forKey: @"DarlingSoundDevice"];
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding]) {
+        [self release];
+        return nil;
+    }
+    self = [self initWithData: [coder decodeObjectOfClass: [NSData class] forKey: @"NSData"]];
+    if (self != nil) {
+        if ([coder containsValueForKey: @"NSSoundVolume"])
+            [self setVolume: [coder decodeFloatForKey: @"NSSoundVolume"]];
+        [self setLoops: [coder decodeBoolForKey: @"NSSoundShouldLoop"]];
+        NSArray *mapping = [coder decodeObjectOfClasses: [NSSet setWithObjects: [NSArray class], [NSNumber class], nil]
+                                                 forKey: @"NSSoundChannelMap"];
+        if (isChannelMapping(mapping))
+            [self setChannelMapping: mapping];
+        [self setPlaybackDeviceIdentifier: [coder decodeObjectOfClass: [NSString class] forKey: @"DarlingSoundDevice"]];
+        // A secure archive cannot say which class the delegate may have.
+        if (![coder requiresSecureCoding])
+            [self setDelegate: [coder decodeObjectForKey: @"NSDelegate"]];
+    }
+    return self;
+}
+
+// The copy plays once and has no name and no delegate.
+- (id) copyWithZone: (NSZone *) zone {
+    _NSSoundEngine *engine = NSSoundGetEngine(self);
+    if (engine == nil)
+        return nil;
+    NSSound *copy = [[self class] allocWithZone: zone];
+    copy = engine->sourceURL != nil ? [copy initWithContentsOfURL: engine->sourceURL byReference: YES] :
+        [copy initWithData: engine->data];
+    [copy setVolume: [self volume]];
+    [copy setChannelMapping: [self channelMapping]];
+    [copy setPlaybackDeviceIdentifier: [self playbackDeviceIdentifier]];
+    return copy;
+}
+
+- (NSArray *) channelMapping {
+    _NSSoundEngine *engine = NSSoundGetEngine(self);
+    if (engine == nil)
+        return nil;
+    pthread_mutex_lock(&engine->lock);
+    NSArray *mapping = [engine->channelMapping retain];
+    pthread_mutex_unlock(&engine->lock);
+    return [mapping autorelease];
+}
+
+// Entry i is the output channel, or an array of the output channels, for channel i of the sound; -1 is none. The queue has
+// two outputs, so others are accepted and stay silent, and so does a channel of the sound without an entry.
+- (void) setChannelMapping: (NSArray *) mapping {
+    _NSSoundEngine *engine = NSSoundGetEngine(self);
+    if (!isChannelMapping(mapping))
+        [NSException raise: NSInvalidArgumentException format: @"The channel mapping %@ is not an array of numbers", mapping];
+    if (engine == nil)
+        return;
+    NSArray *snapshot = [mapping copy];
+    uint8_t *outputs = snapshot != nil ? calloc(engine->channels, sizeof *outputs) : NULL;
+    for (NSUInteger i = 0; outputs != NULL && i < engine->channels && i < [snapshot count]; i++) {
+        id entry = [snapshot objectAtIndex: i];
+        for (NSNumber *output in [entry isKindOfClass: [NSArray class]] ? entry : [NSArray arrayWithObject: entry]) {
+            NSInteger index = [output integerValue];
+            if (index == 0 || index == 1)
+                outputs[i] |= 1 << index;
+        }
+    }
+    pthread_mutex_lock(&engine->lock);
+    NSArray *oldMapping = engine->channelMapping;
+    uint8_t *oldOutputs = engine->outputs;
+    engine->channelMapping = snapshot;
+    engine->outputs = outputs;
+    pthread_mutex_unlock(&engine->lock);
+    [oldMapping release];
+    free(oldOutputs);
+}
+
 - (void) dealloc {
     NSString *name = [self name];
     if (name != nil) {
@@ -958,7 +1134,13 @@ static NSArray *NSSoundSearchDirectories(void) {
 }
 
 - (NSSoundPlaybackDeviceIdentifier) playbackDeviceIdentifier {
-    return NSSoundGetEngine(self)->deviceID;
+    _NSSoundEngine *engine = NSSoundGetEngine(self);
+    if (engine == nil)
+        return nil;
+    pthread_mutex_lock(&engine->lock);
+    NSString *identifier = [engine->deviceID retain];
+    pthread_mutex_unlock(&engine->lock);
+    return [identifier autorelease];
 }
 
 - (void) setPlaybackDeviceIdentifier: (NSSoundPlaybackDeviceIdentifier) identifier {

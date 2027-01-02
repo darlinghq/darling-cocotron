@@ -139,6 +139,8 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
         NSImageScaling _imageScaling;
         NSFont *_keyEquivalentFont;
         NSColor *_backgroundColor;
+        NSInteger _maxAcceleratorLevel; // 0 if it was not set
+        BOOL _isMultiLevelAcceleratorType;
         float _periodicDelay, _periodicInterval;
         NSImage *_alternateImageOrKeyEquivalentFont;
         NSUInteger _bcFlags;
@@ -169,7 +171,10 @@ typedef NS_ENUM(NSUInteger, NSGradientType) {
 - (BOOL) isOpaque;
 - (nullable NSFont *) keyEquivalentFont;
 - (nullable NSColor *) backgroundColor;
-- (void) getPeriodicDelay: (float *) delay interval: (float *) interval;
+- (NSString *) alternateMnemonic;
+@property NSUInteger alternateMnemonicLocation;
+- (void) setAlternateTitleWithMnemonic: (NSString *) title;
+- (void) getPeriodicDelay: (nullable float *) delay interval: (nullable float *) interval;
 
 - (void) setTransparent: (BOOL) flag;
 - (void) setKeyEquivalent: (NSString *) keyEquivalent;

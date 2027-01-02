@@ -47,6 +47,8 @@ APPKIT_EXPORT NSTouchBarItemIdentifier const
 APPKIT_EXPORT NSTouchBarItemIdentifier const
         NSTouchBarItemIdentifierCharacterPicker;
 
+@class NSView, NSViewController;
+
 @interface NSTouchBarItem : NSObject <NSCoding> {
     NSTouchBarItemIdentifier _identifier;
     NS_LEGACY_IVAR_PAD(_NSTouchBarItemReserved, 24)
@@ -58,5 +60,9 @@ APPKIT_EXPORT NSTouchBarItemIdentifier const
 - (instancetype) initWithIdentifier: (NSTouchBarItemIdentifier) identifier;
 @property(readonly, copy) NSTouchBarItemIdentifier identifier;
 @property NSTouchBarItemPriority visibilityPriority;
+@property(readonly, copy) NSString *customizationLabel;
+@property(readonly, getter=isVisible) BOOL visible;
+@property(nullable, readonly, strong) NSView *view;
+@property(nullable, readonly, strong) NSViewController *viewController;
 
 @end

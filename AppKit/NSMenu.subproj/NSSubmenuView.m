@@ -23,6 +23,62 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSMenuItemBadge.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSBezierPath.h>
+
+// Holds the views of one menu view's items, over the rows between its scroll arrows.
+@interface _NSMenuItemViewsView : NSView {
+@public
+    NSMutableArray *_views;  // the views placed, so that one the application removes is not added again
+    NSMutableArray *_widths; // their widths before stretching
+}
+@end
+
+@implementation _NSMenuItemViewsView
+
+- (instancetype) initWithFrame: (NSRect) frame {
+    self = [super initWithFrame: frame];
+    _views = [[NSMutableArray alloc] init];
+    _widths = [[NSMutableArray alloc] init];
+    [self setAutoresizesSubviews: NO];
+    return self;
+}
+
+- (void) dealloc {
+    [_views release];
+    [_widths release];
+    [super dealloc];
+}
+
+- (BOOL) isFlipped {
+    return YES;
+}
+
+// A press that a view leaves to its superviews must not reach the menu view, which would start tracking again.
+- (void) mouseDown: (NSEvent *) event {
+}
+
+- (void) mouseDragged: (NSEvent *) event {
+}
+
+- (void) mouseUp: (NSEvent *) event {
+}
+
+- (void) removeViewAtIndex: (NSUInteger) index {
+    NSView *view = [_views objectAtIndex: index];
+
+    if ([view superview] == self) {
+        // Assumption: a stretched view gets its own width back, else the menu could not get narrower again.
+        if ([view autoresizingMask] & NSViewWidthSizable)
+            [view setFrameSize: NSMakeSize([[_widths objectAtIndex: index] doubleValue], NSHeight([view frame]))];
+        [view removeFromSuperview];
+    }
+    [_views removeObjectAtIndex: index];
+    [_widths removeObjectAtIndex: index];
+}
+
+@end
 
 @implementation NSSubmenuView
 
@@ -80,13 +136,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSSize) sizeForMenuItemImage: (NSMenuItem *) item {
     NSSize result = NSZeroSize;
 
-    if ([item image] != nil)
-        result = [[item image] size];
+    NSImage *image = [item _menuImage];
+    if (image != nil)
+        result = [image size];
 
     return result;
 }
 
-// The width of the part of an item left of its key equivalent: indentation, image and title.
+- (NSString *) badgeLabelForItem: (NSMenuItem *) item {
+    NSMenuItemBadge *badge = [item badge];
+    if (badge == nil)
+        return nil;
+    return [badge stringValue] != nil ? [badge stringValue] :
+            [NSString stringWithFormat: @"%ld", (long) [badge itemCount]];
+}
+
+- (NSAttributedString *) secondaryLabel: (NSString *) text bold: (BOOL) bold {
+    if ([text length] == 0)
+        return nil;
+    CGFloat size = MAX(9, [[self itemFont] pointSize] - 3);
+    NSFont *font = bold ? [NSFont boldSystemFontOfSize: size] : [NSFont systemFontOfSize: size];
+    return [[[NSAttributedString alloc] initWithString: text
+                  attributes: [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName]] autorelease];
+}
+
+// The width of the part of an item left of its key equivalent.
 - (CGFloat) leadingWidthForItem: (NSMenuItem *) item {
     NSGraphicsStyle *style = [self graphicsStyle];
     CGFloat width = [item indentationLevel] * [style menuItemIndentationWidth];
@@ -95,16 +169,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     if (imageSize.width > 0)
         width += imageSize.width + [style menuItemImageTitleGap];
-    if (atitle != nil && [atitle length] > 0)
-        width += [style menuItemAttributedTextSize: atitle].width;
-    else
-        width += [self sizeOfItemString: [item title]].width;
-    return width;
+    if ([item isSectionHeader])
+        atitle = [self secondaryLabel: [item title] bold: YES];
+    CGFloat titleWidth = [atitle length] != 0 ? [style menuItemAttributedTextSize: atitle].width :
+                                              [self sizeOfItemString: [item title]].width;
+    NSAttributedString *subtitle = [self secondaryLabel: [item _menuSubtitle] bold: NO];
+    if (subtitle != nil)
+        titleWidth = MAX(titleWidth, [style menuItemAttributedTextSize: subtitle].width);
+    return width + titleWidth;
 }
 
 - (NSSize) contentSizeForItem: (NSMenuItem *) item {
     NSGraphicsStyle *style = [self graphicsStyle];
 
+    // Assumption: a view has no margins, and a separator item with a view shows the view.
+    if ([item view] != nil)
+        return NSMakeSize(ceil(NSWidth([[item view] frame])), ceil(NSHeight([[item view] frame])));
     if ([item isSeparatorItem])
         return [style menuItemSeparatorSize];
 
@@ -116,6 +196,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         height = MAX(height, imageSize.height + IMAGE_ROW_EXTRA);
     if (atitle != nil && [atitle length] > 0)
         height = MAX(height, [style menuItemAttributedTextSize: atitle].height);
+    NSAttributedString *subtitle = [self secondaryLabel: [item _menuSubtitle] bold: NO];
+    if (subtitle != nil)
+        height += ceil([style menuItemAttributedTextSize: subtitle].height);
     return NSMakeSize([self leadingWidthForItem: item], height);
 }
 
@@ -128,7 +211,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // Separators at the end of the menu add nothing to its size (measured: an item followed by one or two
     // separators is as high as the item alone; black-box on macOS 10.14.4, tier 2).
     unsigned end = count;
-    while (end > 0 && [[items objectAtIndex: end - 1] isSeparatorItem])
+    while (end > 0 && [[items objectAtIndex: end - 1] isSeparatorItem] && [[items objectAtIndex: end - 1] view] == nil)
         end--;
 
     for (i = 0; i < count; i++) {
@@ -136,7 +219,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
         if (i < end)
             totalHeight += [self contentSizeForItem: item].height;
-        if ([item isSeparatorItem])
+        if ([item isSeparatorItem] || [item view] != nil)
             continue;
 
         if ([[item keyEquivalent] length] != 0)
@@ -151,10 +234,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     for (i = 0; i < end; i++) {
         NSMenuItem *item = [items objectAtIndex: i];
 
+        if ([item view] != nil) {
+            titleBased = MAX(titleBased, [self contentSizeForItem: item].width);
+            continue;
+        }
         if ([item isSeparatorItem])
             continue;
 
         CGFloat leading = gutter + [self leadingWidthForItem: item];
+        NSAttributedString *badge = [self secondaryLabel: [self badgeLabelForItem: item] bold: NO];
+        if (badge != nil)
+            leading += [style menuItemAttributedTextSize: badge].width + 16;
 
         if ([item hasSubmenu])
             titleBased = MAX(titleBased, leading + [style menuItemTrailingMargin] + [style menuItemSubmenuColumnWidth]);
@@ -218,6 +308,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     _scrollOffset = 0;
     frame.size.height = height;
     [self setFrame: frame];
+    [self _layoutItemViews];
 }
 
 // The window system may give the menu's window less height than it asked for; the menu then scrolls.
@@ -240,6 +331,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     offset = MAX(0, MIN(offset, [self maxScrollOffset]));
     if (offset != _scrollOffset) {
         _scrollOffset = offset;
+        [self _layoutItemViews];
         [self setNeedsDisplay: YES];
     }
 }
@@ -272,6 +364,93 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
         [self scrollToOffset: _scrollOffset - [event deltaY] * [self itemRowHeight]];
 }
 
+- (_NSMenuItemViewsView *) itemViewsView {
+    for (NSView *view in [self subviews]) {
+        if ([view isKindOfClass: [_NSMenuItemViewsView class]])
+            return (_NSMenuItemViewsView *) view;
+    }
+    return nil;
+}
+
+// Puts the items' views over their rows. Called again whenever the items or the rows may have changed.
+- (void) _layoutItemViews {
+    if ([self window] == nil)
+        return;
+
+    NSArray *items = [NSArray arrayWithArray: [self visibleItemArray]];
+    NSMutableArray *wanted = [NSMutableArray array];
+    for (NSMenuItem *item in items) {
+        if ([item view] != nil)
+            [wanted addObject: [item view]];
+    }
+
+    _NSMenuItemViewsView *holder = [self itemViewsView];
+    if (holder == nil) {
+        if ([wanted count] == 0)
+            return;
+        holder = [[[_NSMenuItemViewsView alloc] initWithFrame: NSZeroRect] autorelease];
+        [self addSubview: holder];
+    }
+    for (NSUInteger i = [holder->_views count]; i > 0; i--) {
+        if ([wanted indexOfObjectIdenticalTo: [holder->_views objectAtIndex: i - 1]] == NSNotFound) {
+            [holder removeViewAtIndex: i - 1];
+            [self setNeedsDisplay: YES];
+        }
+    }
+
+    CGFloat top = _scrollOffset > 0 ? [self scrollZoneHeight] : 0;
+    CGFloat bottom = _scrollOffset < [self maxScrollOffset] ? [self scrollZoneHeight] : 0;
+    NSRect shown = NSMakeRect(0, top, NSWidth([self bounds]), NSHeight([self bounds]) - top - bottom);
+    if (!NSEqualRects([holder frame], shown))
+        [holder setFrame: shown];
+
+    for (NSUInteger i = 0; i < [items count]; i++) {
+        NSMenuItem *item = [items objectAtIndex: i];
+        NSView *view = [item view];
+
+        if (view == nil)
+            continue;
+        _NSMenuItemSetViewOwner(view, item);
+        BOOL placed = [holder->_views indexOfObjectIdenticalTo: view] != NSNotFound;
+        if (placed && [view superview] != holder)
+            continue;
+
+        NSRect row = [self rectForItemAtIndex: i];
+        NSRect frame = NSMakeRect(row.origin.x, row.origin.y - top, NSWidth([view frame]), NSHeight([view frame]));
+        if (!placed) {
+            [holder->_views addObject: view];
+            [holder->_widths addObject: [NSNumber numberWithDouble: NSWidth(frame)]];
+        }
+        if ([view autoresizingMask] & NSViewWidthSizable)
+            frame.size.width = NSWidth(row);
+        if (!NSEqualRects([view frame], frame))
+            [view setFrame: frame];
+        if (!placed) {
+            [holder addSubview: view];
+            [self setNeedsDisplay: YES];
+        }
+    }
+}
+
+// The views leave the menu when it closes, so that they can be shown again.
+- (void) _removeItemViews {
+    _NSMenuItemViewsView *holder = [self itemViewsView];
+
+    if (holder == nil)
+        return;
+    while ([holder->_views count] > 0)
+        [holder removeViewAtIndex: 0];
+    [holder removeFromSuperview];
+}
+
+// The view of an item, or the view inside it, at a point of this view.
+- (NSView *) _itemViewAtPoint: (NSPoint) point {
+    NSView *holder = [self itemViewsView];
+    NSView *hit = [holder hitTest: point];
+
+    return hit != holder ? hit : nil;
+}
+
 - (CGFloat) heightOfMenuItem: (NSMenuItem *) item {
     NSSize titleSize = [self contentSizeForItem: item];
 
@@ -295,6 +474,12 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
     for (i = 0; i < count; i++) {
         NSMenuItem *item = [items objectAtIndex: i];
 
+        // An item with a view draws nothing of its own, also no selection.
+        if ([item view] != nil) {
+            origin.y += [self heightOfMenuItem: item];
+            continue;
+        }
+
         if ([item isSeparatorItem]) {
             NSRect separatorRect = NSMakeRect(origin.x, origin.y, NSWidth(itemArea), [style menuItemSeparatorSize].height);
 
@@ -302,12 +487,13 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
             origin.y += NSHeight(separatorRect);
         } else {
-            BOOL selected = (i == _selectedItemIndex) ? YES : NO;
-            NSImage *image = [item image];
+            BOOL header = [item isSectionHeader];
+            BOOL selected = i == _selectedItemIndex && !header;
+            NSImage *image = [item _menuImage];
             if (selected && [item _highlightedImage] != nil)
                 image = [item _highlightedImage];
             CGFloat itemHeight = [self heightOfMenuItem: item];
-            BOOL showsEnabled = ([item isEnabled] || [item hasSubmenu]);
+            BOOL showsEnabled = !header && ([item isEnabled] || [item hasSubmenu]);
             NSRect rowRect = NSMakeRect(origin.x, origin.y, itemArea.size.width, itemHeight);
             NSSize gutterSize = [style menuItemGutterSize];
 
@@ -350,20 +536,29 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                 x += imageSize.width + [style menuItemImageTitleGap];
             }
 
-            NSAttributedString *atitle = [item attributedTitle];
+            NSAttributedString *atitle = header ? [self secondaryLabel: [item title] bold: YES] : [item attributedTitle];
+            NSAttributedString *subtitle = [self secondaryLabel: [item _menuSubtitle] bold: NO];
+            CGFloat subtitleHeight = subtitle != nil ? ceil([style menuItemAttributedTextSize: subtitle].height) : 0;
             NSRect textRect = NSMakeRect(x, origin.y, 0, 0);
 
             if (atitle != nil && [atitle length] > 0) {
                 textRect.size = [style menuItemAttributedTextSize: atitle];
-                textRect.origin.y = origin.y + (itemHeight - textRect.size.height) / 2;
+                textRect.origin.y = origin.y + (itemHeight - subtitleHeight - textRect.size.height) / 2;
                 [style drawAttributedMenuItemText: atitle inRect: textRect enabled: showsEnabled selected: selected];
             } else {
                 textRect.size = [self sizeOfItemString: [item title]];
-                textRect.origin.y = origin.y + (itemHeight - textRect.size.height) / 2;
+                textRect.origin.y = origin.y + (itemHeight - subtitleHeight - textRect.size.height) / 2;
                 [self drawItemString: [item title] inRect: textRect enabled: showsEnabled selected: selected];
             }
 
+            if (subtitle != nil) {
+                NSSize size = [style menuItemAttributedTextSize: subtitle];
+                NSRect subtitleRect = NSMakeRect(x, NSMaxY(textRect), size.width, size.height);
+                [style drawAttributedMenuItemText: subtitle inRect: subtitleRect enabled: NO selected: selected];
+            }
+
             // The key equivalent, ending at a fixed distance from the right edge.
+            CGFloat badgeRight = NSMaxX(itemArea) - [style menuItemTrailingMargin];
             if ([[item keyEquivalent] length] != 0) {
                 NSString *keyString = [item _keyEquivalentDescription];
                 NSSize keySize = [self sizeOfItemString: keyString];
@@ -371,6 +566,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                                             origin.y + (itemHeight - keySize.height) / 2, keySize.width, keySize.height);
 
                 [self drawItemString: keyString inRect: keyRect enabled: showsEnabled selected: selected];
+                badgeRight = NSMinX(keyRect) - 6;
             }
 
             // The submenu arrow.
@@ -381,6 +577,20 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                                               arrowSize.height);
 
                 [style drawMenuBranchArrowInRect: arrowRect enabled: showsEnabled selected: selected];
+                badgeRight = MIN(badgeRight, NSMinX(arrowRect) - 6);
+            }
+
+            NSAttributedString *badge = [self secondaryLabel: [self badgeLabelForItem: item] bold: NO];
+            if (badge != nil) {
+                NSSize size = [style menuItemAttributedTextSize: badge];
+                NSRect badgeText = NSMakeRect(badgeRight - size.width - 4,
+                        origin.y + (itemHeight - size.height) / 2, size.width, size.height);
+                NSRect badgeRect = NSInsetRect(badgeText, -4, -1);
+                NSColor *fill = selected ? [NSColor colorWithCalibratedWhite: 1 alpha: 0.24] :
+                                          [NSColor colorWithCalibratedWhite: 0.5 alpha: 0.18];
+                [fill setFill];
+                [[NSBezierPath bezierPathWithRoundedRect: badgeRect xRadius: 4 yRadius: 4] fill];
+                [style drawAttributedMenuItemText: badge inRect: badgeText enabled: showsEnabled selected: selected];
             }
 
             origin.y += itemHeight;
@@ -456,7 +666,8 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                                 screen: (NSScreen *) screen
 {
     NSRect branchFrame = [branch frame];
-    NSRect screenVisible = [screen visibleFrame];
+    NSMenu *menu = [[(NSMenuWindow *) branch menuView] menu];
+    NSRect screenVisible = menu != nil ? [menu _confinementRectOnScreen: screen] : [screen visibleFrame];
     NSArray *items = [self itemArray];
     NSUInteger i, count = [items count];
     NSRect itemRect = [self itemAreaRect];

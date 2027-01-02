@@ -46,7 +46,6 @@
         return;
 
     CGContextRef context = [graphicsContext graphicsPort];
-    NSCompositingOperation previousOperation = [graphicsContext compositingOperation];
 
     CGContextSaveGState(context);
     @try {
@@ -57,7 +56,6 @@
                                                                 fromRect: NSRectToCGRect(fromRect)];
     } @finally {
         CGContextRestoreGState(context);
-        [graphicsContext setCompositingOperation: previousOperation];
     }
 }
 

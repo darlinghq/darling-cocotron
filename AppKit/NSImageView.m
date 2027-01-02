@@ -26,7 +26,77 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <objc/runtime.h>
 
+@interface NSImage (SymbolImage)
+- (BOOL) _isSymbolImage;
+@end
+
 @implementation NSImageView
+
+// Symbol effects are not animated: what is left of one when its animation is over is shown at once. That is the symbol gone
+// for NSSymbolDisappearEffect and NSSymbolDrawOffEffect, and the symbol there for all others. Images that are not symbols are
+// drawn as always.
+//
+// QUIRK: only another effect or removing all effects brings the symbol back. Removing the effect by its type, or setting another
+// image, even with a content transition, does not. Not documented. Evidence: black-box observation on macOS 27.3 (tier 2).
+// Test: tests/appkit-symbol-effects.m.
+static char symbolImageHiddenKey;
+
+- (BOOL) _isSymbolImageHidden {
+    return objc_getAssociatedObject(self, &symbolImageHiddenKey) != nil && [[self image] _isSymbolImage];
+}
+
+- (void) _setSymbolImageHidden: (BOOL) hidden {
+    objc_setAssociatedObject(self, &symbolImageHiddenKey, hidden ? self : nil, OBJC_ASSOCIATION_ASSIGN);
+    [self setNeedsDisplay: YES];
+}
+
+- (void) _symbolEffectDone: (id) effect {
+    // By name: an application that has an effect to add has loaded the Symbols framework, which AppKit does not link.
+    [self _setSymbolImageHidden: [effect isKindOfClass: NSClassFromString(@"NSSymbolDisappearEffect")] ||
+                                 [effect isKindOfClass: NSClassFromString(@"NSSymbolDrawOffEffect")]];
+}
+
+- (void) addSymbolEffect: (NSSymbolEffect *) effect {
+    [self _symbolEffectDone: effect];
+}
+
+- (void) addSymbolEffect: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options {
+    [self _symbolEffectDone: effect];
+}
+
+- (void) addSymbolEffect: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options animated: (BOOL) animated {
+    [self _symbolEffectDone: effect];
+}
+
+- (void) removeAllSymbolEffects {
+    [self _setSymbolImageHidden: NO];
+}
+
+- (void) removeAllSymbolEffectsWithOptions: (NSSymbolEffectOptions *) options {
+    [self _setSymbolImageHidden: NO];
+}
+
+- (void) removeAllSymbolEffectsWithOptions: (NSSymbolEffectOptions *) options animated: (BOOL) animated {
+    [self _setSymbolImageHidden: NO];
+}
+
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect {
+}
+
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options {
+}
+
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options animated: (BOOL) animated {
+}
+
+- (void) setSymbolImage: (NSImage *) image withContentTransition: (NSSymbolContentTransition *) transition {
+    [self setImage: image];
+}
+
+- (void) setSymbolImage: (NSImage *) image withContentTransition: (NSSymbolContentTransition *) transition
+                 options: (NSSymbolEffectOptions *) options {
+    [self setImage: image];
+}
 
 // An image view hugs like a plain view (observed on macOS 10.14.4 and 26.7.3).
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {

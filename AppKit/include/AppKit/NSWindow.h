@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/AppKitExport.h>
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSLayoutConstraint.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSApplication.h>
 #import <ApplicationServices/ApplicationServices.h>
@@ -33,13 +34,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSWindowTabGroup;
+@class NSWindowTabGroup, NSWindowTab;
 @class CADisplayLink, NSView, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen,
         NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext,
         NSTitlebarAccessoryViewController,
         NSUndoManager, NSButton, NSButtonCell, NSDrawer, NSDockTile, NSToolbar,
         NSWindowAnimationContext, NSTrackingArea, NSThemeFrame,
         NSWindowController, NSMenuItem, CARenderer, NSViewController;
+@class NSDraggingItem, NSDraggingSession, NSLayoutConstraint, NSScriptCommand;
+@protocol NSDraggingSource;
 @protocol NSWindowDelegate;
 
 // Old NSWindowStyleMask constants
@@ -363,6 +366,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _showsToolbarButton;
         BOOL _ignoresMouseEvents;
         BOOL _ignoresMouseEventsSet; // -setIgnoresMouseEvents: was sent
+        int _redrawPending; // -setOpaque: on another thread asked the main thread to draw (atomic)
         BOOL _isMovableByWindowBackground;
         NSWindowAnimationBehavior _animationBehavior;
         NSWindowSharingType _sharingType;
@@ -418,6 +422,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The last size the content asked for, what the window had before, and how often the window system went back to that.
         NSSize _fitSize, _fitFromSize;
         NSUInteger _fitRefusals;
+        // The window is taking the size its constraints ask for; the pass that asked lays the views out.
+        BOOL _inContentSizeFit;
         NSNotificationName _fullScreenNotificationPending; // a constant: not retained
         // The in-window menu strip was hidden for full screen (and comes back when it ends).
         BOOL _menuViewHiddenForFullScreen;
@@ -432,6 +438,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         BOOL _isMovable;
         NSButton *_Nullable _standardWindowButtons[3];
 
+        NSView *_constraintVisualization;
         NSMutableArray *_titlebarAccessoryViewControllers;
         // Inverted so that the zero-filled extras give the documented defaults.
         BOOL _concurrentViewDrawingDisabled;
@@ -473,6 +480,13 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // The scroll views under the title bar or toolbar (weak), and whether content is scrolled under it.
         NSHashTable *_scrollViewsUnderTitlebar;
         BOOL _contentIsScrolledUnderTitlebar;
+        BOOL _hasHorizontalAnchorAttribute;
+        BOOL _hasVerticalAnchorAttribute;
+        NSLayoutAttribute _horizontalAnchorAttribute;
+        NSLayoutAttribute _verticalAnchorAttribute;
+        // Set by the private -setTitlebarHeight: / -setStandardWindowButtonGroupOffset: (SPI).
+        CGFloat _titlebarHeight;
+        NSPoint _standardWindowButtonGroupOffset;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
@@ -620,6 +634,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // The window's tab group (macOS 10.13): nil unless the window allows tabbing
 // and has a tabbing identifier of its own or prefers tabs.
 @property(nullable, nonatomic, readonly) NSWindowTabGroup *tabGroup;
+@property(nonatomic, readonly, strong) NSWindowTab *tab API_AVAILABLE(macos(10.13));
+- (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered API_AVAILABLE(macos(10.12));
+- (void) mergeAllWindows: (nullable id) sender API_AVAILABLE(macos(10.12));
 
 @property(nullable, nonatomic, weak) __kindof NSWindowController *windowController;
 - (null_unspecified NSArray *) drawers;
@@ -637,10 +654,29 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (CADisplayLink *) displayLinkWithTarget: (id) target selector: (SEL) selector;
 @property(nullable, nonatomic, retain) NSColorSpace *colorSpace;
 @property(nonatomic, getter=isOnActiveSpace, readonly) BOOL onActiveSpace;
+@property(readonly) BOOL hasActiveWindowSharingSession API_AVAILABLE(macos(13.3));
+#if __BLOCKS__
+- (void) requestSharingOfWindow: (NSWindow *) window
+              completionHandler: (void (^)(NSError * _Nullable error)) completionHandler API_AVAILABLE(macos(15.0));
+- (void) requestSharingOfWindowUsingPreview: (NSImage *) preview title: (NSString *) title
+                          completionHandler: (void (^)(NSError * _Nullable error)) completionHandler API_AVAILABLE(macos(15.0));
+- (void) transferWindowSharingToWindow: (NSWindow *) window
+                     completionHandler: (void (^)(NSError * _Nullable error)) completionHandler API_AVAILABLE(macos(13.3));
+#endif
+
 @property(nonatomic) NSWindowSharingType sharingType;
 @property(nonatomic) NSWindowAnimationBehavior animationBehavior;
 
 @property(nonatomic, getter=isDocumentEdited) BOOL documentEdited;
+@property(readonly, getter=isFloatingPanel) BOOL floatingPanel;
+@property(readonly, getter=isModalPanel) BOOL modalPanel;
+@property(readonly, getter=isZoomable) BOOL zoomable;
+- (void) setIsZoomed: (BOOL) zoomed;
+@property NSInteger orderedIndex;
+- (void) visualizeConstraints: (nullable NSArray<NSLayoutConstraint *> *) constraints API_AVAILABLE(macos(10.7));
+- (nullable NSDraggingSession *) beginDraggingSessionWithItems: (NSArray<NSDraggingItem *> *) items
+                                                        event: (NSEvent *) event
+                                                       source: (id<NSDraggingSource>) source API_AVAILABLE(macos(15.0));
 @property(nonatomic, getter=isZoomed, readonly) BOOL zoomed;
 @property(readonly) NSWindowOcclusionState occlusionState;
 
@@ -740,6 +776,10 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) display;
 - (void) updateConstraintsIfNeeded;
 - (void) layoutIfNeeded;
+- (NSLayoutAttribute) anchorAttributeForOrientation:
+        (NSLayoutConstraintOrientation) orientation;
+- (void) setAnchorAttribute: (NSLayoutAttribute) attr
+             forOrientation: (NSLayoutConstraintOrientation) orientation;
 
 - (void) invalidateShadow;
 
@@ -805,6 +845,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 - (void) orderBack: (nullable id) sender;
 - (void) orderOut: (nullable id) sender;
 
+- (nullable id) handleCloseScriptCommand: (NSScriptCommand *) command;
+- (nullable id) handlePrintScriptCommand: (NSScriptCommand *) command;
+- (nullable id) handleSaveScriptCommand: (NSScriptCommand *) command;
 - (void) performClose: (nullable id) sender;
 - (void) performMiniaturize: (nullable id) sender;
 - (void) performZoom: (nullable id) sender;

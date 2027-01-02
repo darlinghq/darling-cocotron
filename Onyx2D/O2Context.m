@@ -110,7 +110,11 @@ static O2PathRef createStrokeOutline(O2ContextRef self) {
 }
 
 - init {
-    return [self initWithGraphicsState: [[[O2GState alloc] init] autorelease]];
+    O2GState *state = [[O2GState alloc] init];
+
+    self = [self initWithGraphicsState: state];
+    [state release];
+    return self;
 }
 
 - (void) dealloc {

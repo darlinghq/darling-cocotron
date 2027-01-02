@@ -45,6 +45,10 @@ extern CGSConnectionID _CGSDefaultConnection(void);
 extern CGError CGSSetDenyWindowServerConnections(Boolean deny);
 // Sets no window server debugging options (there are none here) and succeeds.
 extern CGError CGSSetDebugOptions(uint32_t options);
+// Reports that no debugging option is set.
+extern CGError CGSGetDebugOptions(uint32_t *options);
+// Changes nothing: there are no deferred window updates here.
+extern CGError CGSDeferredUpdates(int mode);
 // Whether CGSSetDenyWindowServerConnections() denied the process connections to the window system.
 extern Boolean _CGSWindowServerConnectionsDenied(void);
 extern void CGSShutdownServerConnections(void);
@@ -935,6 +939,11 @@ extern size_t _CGEventGetKeyCharacters(CGEventRef event, bool ignoringModifiers,
 
 #ifdef __OBJC__
 @class CGSConnection;
+// How long a key is held until it repeats, and the time between repeats, in seconds. GUESS: a keyboard that is set to not
+// repeat answers CGS_KEY_REPEAT_OFF, a time nobody waits for.
+#define CGS_KEY_REPEAT_OFF 86400.0
+COREGRAPHICS_EXPORT void _CGSGetKeyRepeatSettings(CFTimeInterval *delay, CFTimeInterval *interval);
+
 CGSConnection* _CGSConnectionForID(CGSConnectionID connId);
 CGSConnection* _CGSConnectionFromEventRecord(const CGSEventRecordPtr record);
 #endif

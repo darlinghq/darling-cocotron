@@ -107,6 +107,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _indexed = [coder decodeBoolForKey: @"NSIsIndexed"];
     _indexedBySpotlight = [coder decodeBoolForKey: @"NSIndexedBySpotlight"];
     _storedInExternalRecord = [coder decodeBoolForKey: @"NSIsStoredInTruth"];
+    // GUESS: the key an entity has its user info under; a property's is not documented
+    _userInfo = [[coder decodeObjectForKey: @"NSUserInfo"] copy];
 
     return self;
 }
@@ -132,6 +134,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [coder encodeBool: YES forKey: @"NSIndexedBySpotlight"];
     if (_storedInExternalRecord)
         [coder encodeBool: YES forKey: @"NSIsStoredInTruth"];
+    if ([_userInfo count] > 0)
+        [coder encodeObject: _userInfo forKey: @"NSUserInfo"];
 }
 
 - (BOOL) isEqual: (id) object {

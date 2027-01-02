@@ -22,6 +22,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSText.h>
 
 @interface NSMutableAttributedString (NSMutableString_AppKit)
+- (void) fixAttachmentAttributeInRange: (NSRange) range;
+- (void) updateAttachmentsFromPath: (NSString *) path;
+- (void) superscriptRange: (NSRange) range;
+- (void) subscriptRange: (NSRange) range;
+- (void) unscriptRange: (NSRange) range;
+- (BOOL) readFromData: (NSData *) data
+              options: (NSDictionary *) options
+   documentAttributes: (NSDictionary * _Nullable * _Nullable) attributes;
+- (BOOL) readFromURL: (NSURL *) url
+             options: (NSDictionary *) options
+  documentAttributes: (NSDictionary * _Nullable * _Nullable) attributes;
+
 - (void) fixFontAttributeInRange: (NSRange) range;
 - (void) fixParagraphStyleAttributeInRange: (NSRange) range;
 - (void) fixAttributesInRange: (NSRange) range;

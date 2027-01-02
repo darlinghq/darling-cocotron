@@ -26,10 +26,13 @@
 #import <CoreGraphics/CGWindow.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
@@ -303,6 +306,36 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
++ (NSString *) hostDarkColorScheme {
+    static NSString *scheme;
+    static BOOL searched;
+
+    @synchronized (self) {
+        if (searched)
+            return scheme;
+        searched = YES;
+
+        const char *home = getenv("XDG_DATA_HOME"), *system = getenv("XDG_DATA_DIRS");
+        NSString *directories = [NSString stringWithUTF8String: system != NULL && *system != 0 ? system : "/usr/local/share:/usr/share"];
+        if (home != NULL && *home != 0)
+            directories = [[NSString stringWithUTF8String: home] stringByAppendingFormat: @":%@", directories];
+        for (NSString *directory in [directories componentsSeparatedByString: @":"]) {
+            NSString *path = [directory stringByAppendingPathComponent: @"color-schemes/BreezeDark.colors"];
+            if ([directory isAbsolutePath] &&
+                access([[@"/Volumes/SystemRoot" stringByAppendingString: path] fileSystemRepresentation], R_OK) == 0)
+            {
+                scheme = [path copy];
+                break;
+            }
+        }
+    }
+    return scheme;
+}
+
+- (CGError) setToplevelDarkFrame: (BOOL) dark {
+    return kCGErrorNotImplemented;
+}
+
 - (CGSToplevelTitlebarKind) toplevelTitlebarKind {
     return kCGSToplevelTitlebarNone;
 }
@@ -418,6 +451,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelModal: (BOOL) modal {
+    return kCGErrorNotImplemented;
+}
+
 - (CGError) setToplevelParentToWindowManagerWindow {
     return kCGErrorNotImplemented;
 }
@@ -495,6 +532,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 - (CGSize) presentedBackingLogicalSize {
     return CGSizeZero;
+}
+
+- (BOOL) presentedBackingSizeReachedWindowSystem {
+    return YES;
 }
 
 - (uint32_t) toplevelPreferredScale120 {

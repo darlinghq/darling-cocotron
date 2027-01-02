@@ -276,12 +276,14 @@ set(AppKit_sources
 	NSControlAuxiliary.m
 	NSViewController.m
 	NSViewControllerPresentation.m
+	NSViewFullScreen.m
 
 	NSKillRing.m
 	NSTextView.subproj/NSTextView.m
 	NSTextView.subproj/NSTextViewCommands.m
 	NSTextView.subproj/NSLayoutManager+AppKit.m
 	NSTextView.subproj/NSTextViewSharedData.m
+	NSTextView.subproj/NSTextInspectorBarView.m
 	NSTextView.subproj/NSTextKit2.m
 	NSTextView.subproj/NSSubTextStorage.m
 	NSTextView.subproj/NSArray+NSRangeSearch.m
@@ -313,6 +315,7 @@ set(AppKit_sources
 	NSColorSampler.m
 	NSColorSpace.m
 	NSViewLayoutHost.m
+	NSViewLayoutRegion.m
 	NSView.m
 	NSView+SwiftUIHosting.m
 	NSConstraintBasedLayoutHostingView.m
@@ -378,6 +381,7 @@ set(AppKit_sources
 	NSInterfacePart/NSInterfacePartAttributedString.m
 	NSInterfacePart/NSInterfacePartDisabledAttributedString.m
 	NSInterfacePart/NSGraphicsStyle.m
+	NSInterfacePart/NSRoundedGraphicsStyle.m
 	NSInterfacePart/NSInterfacePart.m
 
 	NSImageView.m
@@ -412,6 +416,7 @@ set(AppKit_sources
 	NSPredicateEditorRowTemplate.m
 	NSFilePromiseProvider.m
 	NSFileWrapperExtensions.m
+	NSAppleScriptExtensions.m
 	NSStubForwarding.m
 	NSPrivateStubClasses.m
 
@@ -469,6 +474,7 @@ set(AppKit_sources
 
 	NSStepper.m
 	NSDiffableDataSourceSnapshot.m
+	NSDiffableDataSource.m
 	NSAccessibility.m
 	NSAccessibilityProtocols.m
 	NSAccessibilityServer.m
@@ -482,10 +488,12 @@ set(AppKit_sources
 	NSKeyValueBinding.m
 	NSCandidateListTouchBarItem.m
 	NSTouchBarItem.m
+	NSPickerTouchBarItem.m
 	NSTextContent.m
 	NSTintConfiguration.m
 	NSInspectorBarItemIdentifiers.m
 	NSSpeechSynthesizer.m
+	NSSpeechRecognizer.m
 	NSButtonTouchBarItem.m
 	NSCustomTouchBarItem.m
 	NSGestureRecognizer.m
@@ -651,7 +659,6 @@ set(AppKit_resources
 	SystemSymbols/dialog-error-symbolic.svg SystemSymbols/dialog-error-symbolic.svg
 	SystemSymbols/starred-symbolic.svg SystemSymbols/starred-symbolic.svg
 	SystemSymbols/system-lock-screen-symbolic.svg SystemSymbols/system-lock-screen-symbolic.svg
-	SystemSymbols/mail-attachment-symbolic.svg SystemSymbols/mail-attachment-symbolic.svg
 	SystemSymbols/mail-unread-symbolic.svg SystemSymbols/mail-unread-symbolic.svg
 	SystemSymbols/mail-read-symbolic.svg SystemSymbols/mail-read-symbolic.svg
 	SystemSymbols/preferences-system-symbolic.svg SystemSymbols/preferences-system-symbolic.svg
@@ -717,7 +724,6 @@ set(AppKit_resources
 	SystemSymbols/display-brightness-symbolic.svg SystemSymbols/display-brightness-symbolic.svg
 	SystemSymbols/edit-cut-symbolic.svg SystemSymbols/edit-cut-symbolic.svg
 	SystemSymbols/emote-love-symbolic.svg SystemSymbols/emote-love-symbolic.svg
-	SystemSymbols/face-smile-symbolic.svg SystemSymbols/face-smile-symbolic.svg
 	SystemSymbols/input-gaming-symbolic.svg SystemSymbols/input-gaming-symbolic.svg
 	SystemSymbols/input-keyboard-symbolic.svg SystemSymbols/input-keyboard-symbolic.svg
 	SystemSymbols/mark-location-symbolic.svg SystemSymbols/mark-location-symbolic.svg
@@ -1054,6 +1060,8 @@ add_separated_framework(AppKit
 		ImageIO
 		AudioToolbox
 		CoreAudio
+		SpeechSynthesis
+		ColorSync
 		# native libraries
 		FreeType
 		fontconfig
@@ -1191,6 +1199,8 @@ if (DARLING_PPC)
 			"${cf_ppc_mirror_dir}/corefoundation" "${cf_ppc_mirror_dir}/corefoundation/include"
 			"${fnd_ppc_mirror}/include" "${fnd_ppc_mirror}/include/Foundation"
 			"${CMAKE_SOURCE_DIR}/src/private-frameworks/CoreSVG/include"
+			"${CMAKE_SOURCE_DIR}/src/frameworks/ApplicationServices/SpeechSynthesis/include"
+			"${CMAKE_SOURCE_DIR}/src/frameworks/ColorSync/include"
 		COMPILE_OPTIONS
 			${appkit_host_ppc_include_options}
 			-fconstant-cfstrings
@@ -1200,7 +1210,7 @@ if (DARLING_PPC)
 		CURRENT_VERSION ${DYLIB_CURRENT_VERSION}
 		REEXPORT CollectionViewCore Foundation ApplicationServices CoreAutoLayout UIFoundation
 		LIBRARIES system cxx CoreFoundation objc Onyx2D CoreText CoreData OpenGL QuartzCore CoreGraphics ImageIO
-			FreeType fontconfig jpeg png tiff CoreServices CoreSVG HIToolbox dbus gcc_s_1
+			FreeType fontconfig jpeg png tiff CoreServices CoreSVG HIToolbox SpeechSynthesis ColorSync dbus gcc_s_1
 		STATIC_LIBGCC)
 	add_dependencies(AppKit_ppc appkit_ppc_mirror_target appkit_ci_ppc_mirror_target appkit_cv_ppc_mirror_target
 		uifoundation_ppc_mirror_target quartzcore_ppc_mirror_target

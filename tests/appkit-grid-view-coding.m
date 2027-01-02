@@ -24,10 +24,10 @@ static int failures;
 #define CHECK(c) do { if (!(c)) { fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #c); failures++; } } while (0)
 
 // A grid view (as a nib has it) unarchives as an NSGridView with its frame and subviews, and its rows, columns and
-// cells (which Darling only has as stand-in objects) archive and unarchive as objects of their own classes, instead of
-// being handled by the "v@:" stub forwarder, which gives nothing back. Only what a plain view carries is checked for
-// the grid view: Darling's grid view has no rows or columns. The stand-ins part runs where an object can be made
-// with -init (macOS refuses it for these classes).
+// cells archive and unarchive as objects of their own classes, instead of being handled by a stub forwarder, which
+// gives nothing back. Only what a plain view carries is checked for the grid view: the keys under which an archive
+// holds rows, columns and cells are not documented, so a decoded grid view has none. The rows, columns and cells part
+// runs where an object can be made with -init (macOS refuses it for these classes).
 int main(void) {
     @autoreleasepool {
         NSGridView *grid = [[[NSGridView alloc] initWithFrame: NSMakeRect(10, 20, 300, 120)] autorelease];

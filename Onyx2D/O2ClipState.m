@@ -15,6 +15,7 @@
     O2PathRelease(_path);
     [_phases release];
     [_softMask release];
+    [_raster release];
     [super dealloc];
 }
 
@@ -28,6 +29,7 @@ O2ClipState *O2ClipStateCreateCopy(O2ClipState *self) {
     result->_path = O2PathCreateCopy(self->_path);
     result->_phases = [[NSMutableArray alloc] initWithArray: self->_phases];
     result->_softMask = [self->_softMask retain];
+    result->_raster = [self->_raster retain];
 
     return result;
 }
@@ -40,6 +42,17 @@ void O2ClipStateReset(O2ClipState *self) {
     self->_phases = nil;
     [self->_softMask release];
     self->_softMask = nil;
+    O2ClipStateSetRaster(self, nil);
+}
+
+id O2ClipStateRaster(O2ClipState *self) {
+    return self->_raster;
+}
+
+void O2ClipStateSetRaster(O2ClipState *self, id raster) {
+    [raster retain];
+    [self->_raster release];
+    self->_raster = raster;
 }
 
 O2Path *O2ClipStateOnePath(O2ClipState *self) {

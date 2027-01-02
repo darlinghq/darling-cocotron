@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2PDFxref.h>
 #import <Onyx2D/O2PDFxrefEntry.h>
 
+#include <limits.h>
 #import <stddef.h>
 #import <string.h>
 
@@ -146,6 +147,9 @@ static void debugTracev(const char *bytes, unsigned length,
                         O2PDFInteger position, NSString *format,
                         va_list arguments)
 {
+    if (position < 0 || position > length)
+        position = length;
+
     NSString *dump = [[[NSString alloc]
             initWithBytes: bytes + position
                    length: MIN(80, (length - position))
@@ -350,9 +354,21 @@ static O2PDFObject *identifierObject(const char *name, unsigned length) {
                                                     length: length];
 }
 
-// Returns YES and *objectp==NULL on end of stream
-BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
-                     O2PDFInteger *lastPosition, O2PDFObject **objectp)
+// Limits the work per document: the strings, names and other words it holds, and
+// the bytes scanned. With no document there is nothing to count.
+static BOOL O2PDFTakeBytes(O2PDFxref *xref, O2PDFInteger count) {
+    return xref == nil || [xref takeStringBytes: count];
+}
+
+// The longest keyword has nine.
+#define O2PDF_KEYWORD_LIMIT 16
+
+// Returns YES and *objectp==NULL on end of stream. With tokensOnly, for a caller
+// that wants a number or a keyword, nothing else is copied.
+static BOOL O2PDFScanToken(const char *bytes, unsigned length,
+                           O2PDFInteger position, O2PDFInteger *lastPosition,
+                           O2PDFObject **objectp, O2PDFxref *xref,
+                           BOOL tokensOnly)
 {
     O2PDFInteger currentSign = 1, currentInt = 0;
     O2PDFReal currentReal = 0, wholePart = 0, fractionScale = 1;
@@ -383,8 +399,16 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
 
     *objectp = NULL;
 
+    if (position < 0) {
+        *lastPosition = position;
+        return NO;
+    }
+
     for (; position < length; position++) {
         unsigned char code = bytes[position];
+
+        // Where a failure stops, too.
+        *lastPosition = position;
 
         switch (state) {
 
@@ -439,15 +463,21 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 break;
 
             case '(':
+                if (tokensOnly)
+                    return NO;
                 inlineLocation = position + 1;
                 state = STATE_STRING_NOFREE;
                 break;
 
             case '<':
+                if (tokensOnly)
+                    return NO;
                 state = STATE_OPEN_ANGLE;
                 break;
 
             case '/':
+                if (tokensOnly)
+                    return NO;
                 state = STATE_NAME;
                 inlineLocation = position + 1;
                 break;
@@ -496,10 +526,23 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 if (currentInt > (NSIntegerMax - (code - '0')) / 10)
                     currentInt = NSIntegerMax;
                 else
-                    currentInt = currentInt * 10 + code - '0';
+                    currentInt = currentInt * 10 + (code - '0');
             } else {
-                *objectp = [O2PDFObject_Integer
-                        pdfObjectWithInteger: currentSign * currentInt];
+                if (currentInt == NSIntegerMax) {
+                    // clamped, perhaps: read the digits again, as an unsigned /P where NSInteger has 32 bits
+                    unsigned start = position;
+                    long long exact = 0;
+
+                    while (start > 0 && bytes[start - 1] >= '0' && bytes[start - 1] <= '9')
+                        start--;
+                    for (; start < position; start++)
+                        exact = exact > (LLONG_MAX - 9) / 10 ? LLONG_MAX : exact * 10 + bytes[start] - '0';
+                    *objectp = [O2PDFObject_Integer pdfObjectWithInteger: currentSign * currentInt
+                                                              exactValue: currentSign * exact];
+                } else {
+                    *objectp = [O2PDFObject_Integer
+                            pdfObjectWithInteger: currentSign * currentInt];
+                }
                 *lastPosition = position;
                 return YES;
             }
@@ -529,6 +572,8 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
             } else if (code == ')' && openParentheses > 0) {
                 openParentheses--;
             } else if (code == ')') {
+                if (!O2PDFTakeBytes(xref, position - inlineLocation))
+                    return NO;
                 *objectp = [O2PDFString
                         pdfObjectWithBytesNoCopyNoFree: (const unsigned char *)
                                                                 bytes +
@@ -541,6 +586,8 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 // no longer the bytes as they are in the data: copy them
                 int pos;
 
+                if (!O2PDFTakeBytes(xref, 0))
+                    return NO;
                 byteBuffer = O2PDFByteBufferCreate();
                 for (pos = inlineLocation; pos < position; pos++)
                     O2PDFByteBufferAppend(byteBuffer, bytes[pos]);
@@ -552,11 +599,14 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
 
         case STATE_STRING_FREE:
             if (code == ')' && openParentheses == 0) {
-                *objectp = [O2PDFString pdfObjectWithBytes: byteBuffer->bytes
-                                                    length: byteBuffer->length];
+                BOOL taken = O2PDFTakeBytes(xref, byteBuffer->length);
+
+                if (taken)
+                    *objectp = [O2PDFString pdfObjectWithBytes: byteBuffer->bytes
+                                                        length: byteBuffer->length];
                 O2PDFByteBufferFree(byteBuffer);
                 *lastPosition = position + 1;
-                return YES;
+                return taken;
             } else if (code == '\\') {
                 state = STATE_STRING_ESCAPE;
                 break;
@@ -630,6 +680,8 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 return YES;
             } else {
                 // A hex string, which may be empty or start with white space.
+                if (!O2PDFTakeBytes(xref, 0))
+                    return NO;
                 byteBuffer = O2PDFByteBufferCreate();
                 state = STATE_HEX_STRING_NIBBLE1;
                 position--;
@@ -639,11 +691,14 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
         case STATE_HEX_STRING_NIBBLE1:
         case STATE_HEX_STRING_NIBBLE2:
             if (code == '>') {
-                *objectp = [O2PDFString pdfObjectWithBytes: byteBuffer->bytes
-                                                    length: byteBuffer->length];
+                BOOL taken = O2PDFTakeBytes(xref, byteBuffer->length);
+
+                if (taken)
+                    *objectp = [O2PDFString pdfObjectWithBytes: byteBuffer->bytes
+                                                        length: byteBuffer->length];
                 O2PDFByteBufferFree(byteBuffer);
                 *lastPosition = position + 1;
-                return YES;
+                return taken;
             } else if (code == ' ' || code == CR || code == FF || code == LF ||
                        code == '\t' || code == '\0')
                 break;
@@ -658,6 +713,7 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                     break;
                 }
             }
+            O2PDFTakeBytes(xref, byteBuffer->length);
             O2PDFByteBufferFree(byteBuffer);
             return debugError(bytes, length, position,
                               @"Invalid hex character code=0x%02X", code);
@@ -672,6 +728,8 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                                       @"Invalid character in name, code=0x%02X",
                                       code);
 
+                if (!O2PDFTakeBytes(xref, position - inlineLocation))
+                    return NO;
                 *objectp = [O2PDFObject_Name
                         pdfObjectWithEncodedBytes: bytes + inlineLocation
                                     length: (position - inlineLocation)];
@@ -694,6 +752,9 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
                 code == '\t' || code == '\0' || code == '%' || code == '(' ||
                 code == ')' || code == '<' || code == '>' || code == ']' ||
                 code == '[' || code == '{' || code == '}' || code == '/') {
+                if (tokensOnly ? position - inlineLocation > O2PDF_KEYWORD_LIMIT
+                               : !O2PDFTakeBytes(xref, position - inlineLocation))
+                    return NO;
                 *objectp = identifierObject(bytes + inlineLocation,
                                             position - inlineLocation);
                 *lastPosition = position;
@@ -703,8 +764,10 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
         }
     }
 
-    if (byteBuffer != NULL)
+    if (byteBuffer != NULL) {
+        O2PDFTakeBytes(xref, byteBuffer->length);
         O2PDFByteBufferFree(byteBuffer);
+    }
 
     *lastPosition = position;
 
@@ -718,11 +781,16 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
         *objectp = [O2PDFObject_Real pdfObjectWithReal: currentSign * currentReal];
         return YES;
     case STATE_IDENTIFIER:
+        if (tokensOnly ? position - inlineLocation > O2PDF_KEYWORD_LIMIT
+                       : !O2PDFTakeBytes(xref, position - inlineLocation))
+            return NO;
         *objectp = identifierObject(bytes + inlineLocation, position - inlineLocation);
         return YES;
     case STATE_NAME:
         if (position == inlineLocation)
             break;
+        if (!O2PDFTakeBytes(xref, position - inlineLocation))
+            return NO;
         *objectp = [O2PDFObject_Name pdfObjectWithEncodedBytes: bytes + inlineLocation
                                                  length: position - inlineLocation];
         return YES;
@@ -733,13 +801,45 @@ BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
     return (state == STATE_SCANNING) ? YES : NO;
 }
 
-BOOL O2PDFScanIdentifier(const char *bytes, unsigned length,
-                         O2PDFInteger position, O2PDFInteger *lastPosition,
-                         O2PDFObject_identifier **identifier)
+// As O2PDFScanToken, counting for the document `xref` what was scanned. nil for
+// what is not counted: page contents are scanned again at every drawing.
+static BOOL O2PDFScanObjectIn(const char *bytes, unsigned length,
+                              O2PDFInteger position,
+                              O2PDFInteger *lastPosition, O2PDFObject **objectp,
+                              O2PDFxref *xref, BOOL tokensOnly)
+{
+    O2PDFInteger end = position;
+
+    *objectp = NULL;
+    if (xref != nil && ![xref takeScannedBytes: 0])
+        return NO;
+
+    BOOL result = O2PDFScanToken(bytes, length, position, &end, objectp, xref,
+                                 tokensOnly);
+
+    *lastPosition = end;
+    if (xref != nil && ![xref takeScannedBytes: end - position])
+        return NO;
+    return result;
+}
+
+BOOL O2PDFScanObject(const char *bytes, unsigned length, O2PDFInteger position,
+                     O2PDFInteger *lastPosition, O2PDFObject **objectp)
+{
+    return O2PDFScanObjectIn(bytes, length, position, lastPosition, objectp, nil,
+                             NO);
+}
+
+static BOOL O2PDFScanIdentifierIn(const char *bytes, unsigned length,
+                                  O2PDFInteger position,
+                                  O2PDFInteger *lastPosition,
+                                  O2PDFObject_identifier **identifier,
+                                  O2PDFxref *xref)
 {
     O2PDFObject *object;
 
-    if (!O2PDFScanObject(bytes, length, position, lastPosition, &object))
+    if (!O2PDFScanObjectIn(bytes, length, position, lastPosition, &object, xref,
+                           YES))
         return NO;
 
     if (object == NULL)
@@ -752,12 +852,23 @@ BOOL O2PDFScanIdentifier(const char *bytes, unsigned length,
     return YES;
 }
 
-BOOL O2PDFScanInteger(const char *bytes, unsigned length, O2PDFInteger position,
-                      O2PDFInteger *lastPosition, O2PDFInteger *value)
+BOOL O2PDFScanIdentifier(const char *bytes, unsigned length,
+                         O2PDFInteger position, O2PDFInteger *lastPosition,
+                         O2PDFObject_identifier **identifier)
+{
+    return O2PDFScanIdentifierIn(bytes, length, position, lastPosition,
+                                 identifier, nil);
+}
+
+static BOOL O2PDFScanIntegerIn(const char *bytes, unsigned length,
+                               O2PDFInteger position,
+                               O2PDFInteger *lastPosition, O2PDFInteger *value,
+                               O2PDFxref *xref)
 {
     O2PDFObject *object;
 
-    if (!O2PDFScanObject(bytes, length, position, lastPosition, &object))
+    if (!O2PDFScanObjectIn(bytes, length, position, lastPosition, &object, xref,
+                           YES))
         return NO;
 
     if (object == NULL)
@@ -766,17 +877,31 @@ BOOL O2PDFScanInteger(const char *bytes, unsigned length, O2PDFInteger position,
     return [object checkForType: kO2PDFObjectTypeInteger value: value];
 }
 
-BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
-                      O2PDFInteger *lastPosition, O2PDFObject **objectp,
-                      O2PDFxref *xref)
+BOOL O2PDFScanInteger(const char *bytes, unsigned length, O2PDFInteger position,
+                      O2PDFInteger *lastPosition, O2PDFInteger *value)
+{
+    return O2PDFScanIntegerIn(bytes, length, position, lastPosition, value, nil);
+}
+
+// How many arrays and dictionaries may be open at once.
+#define O2PDF_NESTING_LIMIT 500
+
+static BOOL O2PDFParseObjectIn(const char *bytes, unsigned length,
+                               O2PDFInteger position,
+                               O2PDFInteger *lastPosition,
+                               O2PDFObject **objectp, O2PDFxref *xref,
+                               O2PDFxref *counter)
 {
     NSMutableArray *stack = nil;
     O2PDFObject *check;
+    // Arrays and dictionaries that are open.
+    int open = 0;
 
     debugTrace(bytes, length, position, @"O2PDFParseObject");
     while (YES) {
 
-        if (!O2PDFScanObject(bytes, length, position, &position, &check))
+        if (!O2PDFScanObjectIn(bytes, length, position, &position, &check,
+                               counter, NO))
             return NO;
 
         if (check == NULL) {
@@ -806,6 +931,12 @@ BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
 
         case O2PDFObjectTypeMark_array_open:
         case O2PDFObjectTypeMark_dictionary_open:
+            // Limits the work per document.
+            if (++open > O2PDF_NESTING_LIMIT) {
+                // not for page contents, which have no counter
+                [counter reachLimit];
+                return debugError(bytes, length, position, @"nested too deeply");
+            }
             if (stack == nil)
                 stack = [NSMutableArray array];
             [stack addObject: check];
@@ -835,6 +966,7 @@ BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
 
             [stack removeObjectsInRange: remove];
             [stack addObject: array];
+            open--;
 
             if ([stack count] == 1) {
                 *objectp = (O2PDFObject *) array;
@@ -858,6 +990,7 @@ BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
                     } else {
                         [stack removeLastObject];
                         [stack addObject: dictionary];
+                        open--;
                         break;
                     }
                 }
@@ -870,7 +1003,7 @@ BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
                             bytes, length, position,
                             @"Expecting name on stack for dictionary");
 
-                [dictionary setObjectForKey: key value: check];
+                [dictionary setParsedObjectForKey: key value: check];
                 [stack removeLastObject];
             }
             if ([stack count] == 0)
@@ -926,6 +1059,14 @@ BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
     return NO;
 }
 
+BOOL O2PDFParseObject(const char *bytes, unsigned length, O2PDFInteger position,
+                      O2PDFInteger *lastPosition, O2PDFObject **objectp,
+                      O2PDFxref *xref)
+{
+    return O2PDFParseObjectIn(bytes, length, position, lastPosition, objectp,
+                              xref, xref);
+}
+
 BOOL O2PDFParseDictionary(const char *bytes, unsigned length,
                           O2PDFInteger position, O2PDFInteger *lastPosition,
                           O2PDFDictionary **dictionaryp, O2PDFxref *xref)
@@ -960,7 +1101,9 @@ static O2PDFInteger xrefStreamField(const uint8_t *bytes, O2PDFInteger width,
 // and index for type 2), Index the object numbers they cover. Its dictionary
 // is the trailer.
 static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
-                                            O2PDFxref **xrefp)
+                                            O2PDFxref **xrefp,
+                                            O2PDFxref *newest,
+                                            O2PDFInteger *entriesLeft)
 {
     const char *bytes = [data bytes];
     unsigned length = [data length];
@@ -978,6 +1121,7 @@ static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
 
     O2PDFxref *table = [[[O2PDFxref alloc] initWithData: data] autorelease];
 
+    [table shareLimitsOf: newest];
     if (!O2PDFParseIndirectObject(data, position, &object, number, generation, table) ||
         ![object checkForType: kO2PDFObjectTypeStream value: &stream])
         return debugError(bytes, length, position, @"Expecting a cross-reference stream");
@@ -996,6 +1140,16 @@ static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
     const uint8_t *entry = [entries bytes];
     const uint8_t *end = entry + [entries length];
     O2PDFInteger entryLength = w[0] + w[1] + w[2];
+
+    // Limits the work per document.
+    O2PDFInteger held = [entries length] / MAX(entryLength, 1);
+
+    if (held > *entriesLeft) {
+        *entriesLeft = -1;
+        [table reachLimit];
+        return debugError(bytes, length, position, @"Too many cross-reference entries");
+    }
+    *entriesLeft -= held;
 
     if (![dictionary getArrayForKey: "Index" value: &index])
         index = nil;
@@ -1035,7 +1189,8 @@ static BOOL O2PDFParse_xrefStreamAtPosition(NSData *data, O2PDFInteger position,
 }
 
 BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
-                               O2PDFxref **xrefp)
+                               O2PDFxref **xrefp, O2PDFxref *newest,
+                               O2PDFInteger *entriesLeft)
 {
     const char *bytes = [data bytes];
     unsigned length = [data length];
@@ -1048,7 +1203,8 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
     // No xref keyword: a cross-reference stream (PDF 1.5) starts there.
     if (!O2PDFScanIdentifier(bytes, length, position, &afterKeyword, &identifier) ||
         [identifier identifier] != O2PDFIdentifier_xref)
-        return O2PDFParse_xrefStreamAtPosition(data, position, xrefp);
+        return O2PDFParse_xrefStreamAtPosition(data, position, xrefp, newest,
+                                               entriesLeft);
 
     if (!O2PDFScanIdentifier(bytes, length, position, &position, &identifier))
         return debugError(bytes, length, position, @"Expecting xref identifier",
@@ -1059,12 +1215,14 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
                           identifier);
 
     *xrefp = table = [[[O2PDFxref alloc] initWithData: data] autorelease];
+    [table shareLimitsOf: newest];
     do {
         O2PDFObject *object;
         O2PDFInteger number;
         O2PDFInteger count;
 
-        if (!O2PDFScanObject(bytes, length, position, &position, &object))
+        if (!O2PDFScanObjectIn(bytes, length, position, &position, &object, table,
+                               YES))
             return debugError(bytes, length, position, @"Expecting object");
 
         if (object == NULL)
@@ -1090,22 +1248,28 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
             return debugError(bytes, length, position,
                               @"Expecting integer,got %@", object);
 
-        if (!O2PDFScanInteger(bytes, length, position, &position, &count))
+        if (!O2PDFScanIntegerIn(bytes, length, position, &position, &count, table))
             return debugError(bytes, length, position, @"Expecting integer");
 
         for (; --count >= 0; number++) {
             O2PDFInteger fieldOne, fieldTwo;
 
-            if (!O2PDFScanInteger(bytes, length, position, &position,
-                                  &fieldOne))
+            if (--*entriesLeft < 0) {
+                [table reachLimit];
+                return debugError(bytes, length, position,
+                                  @"Too many cross-reference entries");
+            }
+
+            if (!O2PDFScanIntegerIn(bytes, length, position, &position,
+                                  &fieldOne, table))
                 return debugError(bytes, length, position,
                                   @"Expecting integer");
-            if (!O2PDFScanInteger(bytes, length, position, &position,
-                                  &fieldTwo))
+            if (!O2PDFScanIntegerIn(bytes, length, position, &position,
+                                  &fieldTwo, table))
                 return debugError(bytes, length, position,
                                   @"Expecting integer");
-            if (!O2PDFScanIdentifier(bytes, length, position, &position,
-                                     &identifier))
+            if (!O2PDFScanIdentifierIn(bytes, length, position, &position,
+                                       &identifier, table))
                 return debugError(bytes, length, position,
                                   @"Expecting identifier");
 
@@ -1126,6 +1290,13 @@ BOOL O2PDFParse_xrefAtPosition(NSData *data, O2PDFInteger position,
             }
         }
     } while (YES);
+}
+
+static void O2PDFMarkPosition(NSMapTable *positions, O2PDFInteger position) {
+    // The map cannot hold its marker of a missing key, and no section starts
+    // there in a file that can be read.
+    if ((const void *) position != NSNotAnIntMapKey)
+        NSMapInsert(positions, (void *) position, (void *) 1);
 }
 
 BOOL O2PDFParse_xref(NSData *data, O2PDFxref **xrefp) {
@@ -1154,14 +1325,30 @@ BOOL O2PDFParse_xref(NSData *data, O2PDFxref **xrefp) {
     if (!O2PDFScanInteger(bytes, length, position, &ignore, &position))
         return debugError(bytes, length, position, @"Expecting integer");
 
-    // Each section links to the one before through Prev; a bound on their
-    // number keeps a Prev loop in a damaged file from running forever.
+    // Each section links to the one before through Prev; the work per document
+    // is limited for a damaged file.
+    // Where a section was read, and where an XRefStm was. Prev may lead to the
+    // latter, which is then read again for its own Prev.
+    NSMapTable *readPositions =
+            O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
+    NSMapTable *streamPositions =
+            O2PDFCreateIntegerMapTable(NSIntegerMapValueCallBacks);
+    // Limits the work per document: the entries of all its sections together.
+    O2PDFInteger entriesLeft = MAX(length, 256 * 1024);
+    BOOL result = YES;
+
     for (int sections = 0; sections < 4096; sections++) {
         O2PDFxref *table;
         O2PDFInteger streamPosition;
 
-        if (!O2PDFParse_xrefAtPosition(data, position, &table))
-            return NO;
+        O2PDFMarkPosition(readPositions, position);
+        O2PDFxref *newest = lastTable == nil ? nil : *xrefp;
+
+        if (!O2PDFParse_xrefAtPosition(data, position, &table, newest,
+                                       &entriesLeft)) {
+            result = NO;
+            break;
+        }
 
         if (lastTable == nil)
             *xrefp = table;
@@ -1173,20 +1360,33 @@ BOOL O2PDFParse_xref(NSData *data, O2PDFxref **xrefp) {
         // Hybrid file (7.5.8.4): the objects a PDF 1.5 reader finds in object
         // streams are listed in the cross-reference stream at XRefStm, looked
         // up after this section and before the previous one.
-        if ([[table trailer] getIntegerForKey: "XRefStm" value: &streamPosition]) {
+        if ([[table trailer] getIntegerForKey: "XRefStm"
+                                         value: &streamPosition] &&
+            NSMapGet(readPositions, (void *) streamPosition) == NULL &&
+            NSMapGet(streamPositions, (void *) streamPosition) == NULL) {
             O2PDFxref *streamTable;
 
-            if (O2PDFParse_xrefStreamAtPosition(data, streamPosition, &streamTable)) {
+            O2PDFMarkPosition(streamPositions, streamPosition);
+            if (O2PDFParse_xrefStreamAtPosition(data, streamPosition, &streamTable,
+                                                *xrefp, &entriesLeft)) {
                 [lastTable setPreviousTable: streamTable];
                 lastTable = streamTable;
+            } else if (entriesLeft < 0) {
+                result = NO;
+                break;
             }
         }
 
-        if (![[table trailer] getIntegerForKey: "Prev" value: &position])
+        if (![[table trailer] getIntegerForKey: "Prev" value: &position] ||
+            NSMapGet(readPositions, (void *) position) != NULL)
             break;
     }
 
-    return YES;
+    NSFreeMapTable(readPositions);
+    NSFreeMapTable(streamPositions);
+    if (result)
+        [*xrefp mergePreviousTables];
+    return result;
 }
 
 BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
@@ -1201,7 +1401,7 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
 
     debugTrace(bytes, length, position, @"O2PDFParseIndirectObject");
 
-    if (!O2PDFScanInteger(bytes, length, position, &position, &check))
+    if (!O2PDFScanIntegerIn(bytes, length, position, &position, &check, xref))
         return debugError(bytes, length, position, @"Expecting integer");
     if (check != number)
         return debugError(
@@ -1209,7 +1409,7 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
                 @"Object number %d does not match indirect reference %d", check,
                 number);
 
-    if (!O2PDFScanInteger(bytes, length, position, &position, &check))
+    if (!O2PDFScanIntegerIn(bytes, length, position, &position, &check, xref))
         return debugError(bytes, length, position, @"Expecting integer");
     if (check != generation)
         return debugError(
@@ -1217,7 +1417,8 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
                 @"Generation number %d does not match indirect reference %d",
                 check, number);
 
-    if (!O2PDFScanIdentifier(bytes, length, position, &position, &identifier))
+    if (!O2PDFScanIdentifierIn(bytes, length, position, &position, &identifier,
+                               xref))
         return debugError(bytes, length, position, @"Expecting obj identifier");
     if ([identifier identifier] != O2PDFIdentifier_obj)
         return debugError(bytes, length, position,
@@ -1230,7 +1431,8 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
         return debugError(bytes, length, position,
                           @"Expecting object, got end of stream");
 
-    if (!O2PDFScanIdentifier(bytes, length, position, &position, &identifier))
+    if (!O2PDFScanIdentifierIn(bytes, length, position, &position, &identifier,
+                               xref))
         return debugError(bytes, length, position, @"Expecting identifier");
 
     if ([identifier identifier] == O2PDFIdentifier_stream) {
@@ -1251,7 +1453,8 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
         O2PDFInteger rest = length - position, end;
         BOOL sound = [dictionary getIntegerForKey: "Length" value: &streamLength] &&
                      streamLength >= 0 && streamLength <= rest &&
-                     O2PDFScanIdentifier(bytes, length, position + streamLength, &end, &identifier) &&
+                     O2PDFScanIdentifierIn(bytes, length, position + streamLength,
+                                           &end, &identifier, xref) &&
                      ([identifier identifier] == O2PDFIdentifier_endstream ||
                       ([identifier identifier] == O2PDFIdentifier_endobj &&
                        memmem(bytes + position, streamLength, "endstream", 9) == NULL));
@@ -1262,6 +1465,10 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
             // /Length is missing or wrong. The data then ends before the next endstream,
             // without the end-of-line marker that precedes it (ISO 32000-1 7.3.8).
             const char *found = memmem(bytes + position, rest, "endstream", 9);
+            // Limits the work per document.
+            if (xref != nil &&
+                ![xref takeScannedBytes: found != NULL ? found - (bytes + position) : rest])
+                return NO;
             if (found != NULL) {
                 O2PDFInteger stop = found - bytes;
                 end = stop + 9;
@@ -1288,8 +1495,8 @@ BOOL O2PDFParseIndirectObject(NSData *data, O2PDFInteger position,
         }
         position = end;
 
-        if (!O2PDFScanIdentifier(bytes, length, position, &position,
-                                 &identifier))
+        if (!O2PDFScanIdentifierIn(bytes, length, position, &position,
+                                   &identifier, xref))
             return debugError(bytes, length, position, @"Expecting identifier");
     }
 
@@ -1587,8 +1794,9 @@ NSData *O2PDFScannerInlineImageData(O2PDFScanner *self) {
     while (_position < length) {
         O2PDFObject *object;
 
-        if (!O2PDFParseObject(bytes, length, _position, &_position, &object,
-                              xref)) {
+        // A page is drawn any number of times: its contents are not counted.
+        if (!O2PDFParseObjectIn(bytes, length, _position, &_position, &object,
+                                xref, nil)) {
             result = NO;
             break;
         }

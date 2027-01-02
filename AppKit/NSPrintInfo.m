@@ -704,6 +704,58 @@ static PMPaper paperOfSize(PMPrintSession session, NSSize size, NSString *name) 
     objects->settingsSignature = [[self _settingsSignature] retain];
 }
 
++ (void) setDefaultPrinter: (NSPrinter *) printer {
+    // PrintCore has one generic device and no persistent default queue.
+    if (printer == nil || [NSPrinter printerWithName: [printer name]] != nil)
+        [[self sharedPrintInfo] setPrinter: printer];
+}
+
++ (NSSize) sizeForPaperName: (NSString *) name {
+    return [[self defaultPrinter] pageSizeForPaper: name];
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    NSDictionary *attributes = [coder allowsKeyedCoding] ? [coder decodeObjectForKey: @"NSAttributes"] :
+            [coder decodeObject];
+    self = [self initWithDictionary: [attributes isKindOfClass: [NSDictionary class]] ? attributes :
+                                    [NSDictionary dictionary]];
+    if (self != nil && [coder allowsKeyedCoding]) {
+        NSString *printerName = [coder decodeObjectForKey: @"DarlingPrintInfoPrinterName"];
+        if (printerName != nil)
+            [self setPrinter: [NSPrinter printerWithName: printerName]];
+        NSDictionary *settings = [coder decodeObjectForKey: @"DarlingPrintInfoSettings"];
+        if ([settings isKindOfClass: [NSDictionary class]])
+            [self _makePrintSettingsWithOthers: settings];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    NSMutableDictionary *attributes = [[_attributes mutableCopy] autorelease];
+    id printer = [attributes objectForKey: NSPrintPrinter];
+    NSString *printerName = [printer isKindOfClass: [NSPrinter class]] ? [printer name] : nil;
+    if (printerName != nil)
+        [attributes removeObjectForKey: NSPrintPrinter];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject: attributes forKey: @"NSAttributes"];
+        if (printerName != nil)
+            [coder encodeObject: printerName forKey: @"DarlingPrintInfoPrinterName"];
+        _NSPrintSettingsDictionary *settings = objc_getAssociatedObject(self, &printSettingsKey);
+        if (settings != nil)
+            [coder encodeObject: settings->_others forKey: @"DarlingPrintInfoSettings"];
+    } else {
+        [coder encodeObject: attributes];
+    }
+}
+
+- (BOOL) isSelectionOnly {
+    return [[_attributes objectForKey: NSPrintSelectionOnly] boolValue];
+}
+
+- (void) setSelectionOnly: (BOOL) flag {
+    [_attributes setObject: [NSNumber numberWithBool: flag] forKey: NSPrintSelectionOnly];
+}
+
 @end
 
 NSPrintInfoAttributeKey const NSPrintReversePageOrder = @"NSReversePageOrder";

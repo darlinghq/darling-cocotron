@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSliderCell.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import "NSStubForwarding-Private.h"
@@ -34,10 +35,88 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSColorScaleSliderCell : NSSliderCell
 @end
 
+// NSCell.m
+@interface NSCell (NSTrackableCells)
+- (NSCellHitResult) _trackableHitForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view;
+@end
+
 @implementation NSSliderCell
 
+NS_EXTRA_SYNTHESIZE_COPY(NSSliderCell, trackFillColor, _trackFillColor,
+                         NSColor *, trackFillColor, setTrackFillColor:)
+
+// The minimum, also when it changes later, until a value has been set
+- (double) _neutralValue {
+    return [self _hasNeutralValue] ? NS_EXTRA(NSSliderCell, self)->_neutralValue : [self minValue];
+}
+
+- (BOOL) _hasNeutralValue {
+    return NS_EXTRA_ALLOCATED(NSSliderCell, self) && NS_EXTRA(NSSliderCell, self)->_hasNeutralValue;
+}
+
+- (void) _setNeutralValue: (double) value {
+    NS_EXTRA(NSSliderCell, self)->_neutralValue = value;
+    NS_EXTRA(NSSliderCell, self)->_hasNeutralValue = YES;
+}
+
+// Documented as returning nil and as having no effect
+- (NSCell *) titleCell {
+    return nil;
+}
+
+- (void) setTitleCell: (NSCell *) cell {
+}
+
+- (NSColor *) titleColor {
+    return nil;
+}
+
+- (void) setTitleColor: (NSColor *) color {
+}
+
+- (NSFont *) titleFont {
+    return nil;
+}
+
+- (void) setTitleFont: (NSFont *) font {
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSSliderCell *copy = [super copyWithZone: zone];
+    NS_EXTRA_COPY(NSSliderCell, copy, self);
+    if (NS_EXTRA_ALLOCATED(NSSliderCell, self))
+        NS_EXTRA(NSSliderCell, copy)->_trackFillColor = [NS_EXTRA(NSSliderCell, self)->_trackFillColor retain];
+    return copy;
+}
+
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSSliderCell, self))
+        [NS_EXTRA(NSSliderCell, self)->_trackFillColor release];
+    NS_EXTRA_FREE(NSSliderCell, self);
+    [super dealloc];
+}
+
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeInt: _type forKey: @"NSSliderType"];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    [coder encodeObject: NS_EXTRA(NSCell, self)->_objectValue forKey: @"NSValue"];
+    [coder encodeInt: _numberOfTickMarks forKey: @"NSNumberOfTickMarks"];
+    [coder encodeInt: _tickMarkPosition forKey: @"NSTickMarkPosition"];
+    [coder encodeBool: _allowsTickMarkValuesOnly forKey: @"NSAllowsTickMarkValuesOnly"];
+    [coder encodeDouble: _altIncrementValue forKey: @"NSAltIncValue"];
+    [coder encodeInteger: _isVertical forKey: @"DarlingVerticalState"];
+    if (NS_EXTRA_ALLOCATED(NSSliderCell, self)) {
+        [coder encodeObject: NS_EXTRA(NSSliderCell, self)->_trackFillColor forKey: @"NSSliderTrackFillColor"];
+        if ([self _hasNeutralValue])
+            [coder encodeDouble: [self _neutralValue] forKey: @"NSNeutralValue"];
+    }
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -61,6 +140,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _tickMarkPosition = [keyed decodeIntForKey: @"NSTickMarkPosition"];
         _allowsTickMarkValuesOnly =
                 [keyed decodeBoolForKey: @"NSAllowsTickMarkValuesOnly"];
+        _altIncrementValue = [keyed decodeDoubleForKey: @"NSAltIncValue"];
+        if ([keyed containsValueForKey: @"DarlingVerticalState"])
+            _isVertical = [keyed decodeIntegerForKey: @"DarlingVerticalState"];
+        if ([keyed containsValueForKey: @"NSSliderTrackFillColor"])
+            [self setTrackFillColor: [keyed decodeObjectForKey: @"NSSliderTrackFillColor"]];
+        if ([keyed containsValueForKey: @"NSNeutralValue"])
+            [self _setNeutralValue: [keyed decodeDoubleForKey: @"NSNeutralValue"]];
     } else {
         double value = 0;
         int numberOfTickMarks = 0, tickMarkPositionWord = 0, flags = 0;
@@ -332,34 +418,25 @@ enum { kVerticalSet = 2 };
 //   thicker or thinner view they move by half the difference, rounded down for a horizontal slider and up for a
 //   vertical one.
 // Test: test_quirk_slider_geometry in tests/appkit-small-controls-aqua.m
+// The parts that depend on the look are those of -[NSGraphicsStyle sliderGeometryForControlSize:vertical:tickMarks:]; the
+// positions and the thickness are the same in every look, so that a slider needs the same room.
 typedef struct {
     CGFloat k;          // knob length used for positions
-    CGFloat d;          // knob width along the track
-    CGFloat knobLength; // knob extent across the track
     CGFloat inset;      // track inset from the ends
-    CGFloat thickness;  // the thickness these offsets were measured at
-    CGFloat knobTop, trackTop, tickTop, tickLength; // offsets across, from the top (left for vertical sliders)
-} NSAquaSliderGeometry;
+    CGFloat thickness;  // the thickness the offsets of the look were measured at
+    NSAquaSliderGeometry look;
+} NSSliderCellGeometry;
 
-- (NSAquaSliderGeometry) _aquaGeometry {
-    // index: control size; [vertical][0 no ticks, 1 ticks at bottom or right, 2 ticks at top or left]
-    static const CGFloat knobTop[2][3][3] = {{{2, 2, 1}, {2, 2, 2}, {5, 4, 4}}, {{2, 2, 3}, {2, 2, 2}, {5, 4, 4}}};
-    static const CGFloat trackTop[2][3][3] = {{{8, 6, 4}, {8, 5, 4}, {14, 10, 7}}, {{8, 6, 6}, {7, 5, 5}, {14, 10, 8}}};
-    static const CGFloat tickTop[2][3][3] = {{{0, 0, 0}, {18, 13, 10}, {3, 3, 3}}, {{0, 0, 0}, {17, 12, 9}, {2, 2, 2}}};
+- (NSSliderCellGeometry) _aquaGeometry {
     int z = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
-    int v = [self isVertical] == 1;
     int t = _numberOfTickMarks <= 0 ? 0 : (_tickMarkPosition == NSTickMarkBelow ? 1 : 2);
-    NSAquaSliderGeometry g;
+    NSGraphicsStyle *style = [NSGraphicsStyle styleForView: _controlView];
+    NSSliderCellGeometry g;
 
     g.k = (CGFloat[]){21, 13, 11}[z];
-    g.d = (CGFloat[]){15, 11, 9}[z];
-    g.knobLength = t ? (CGFloat[]){17, 12, 9}[z] : g.d;
     g.inset = z == 0 ? 3 : 1;
     g.thickness = t ? (CGFloat[]){24, 18, 15}[z] : (CGFloat[]){19, 15, 13}[z];
-    g.knobTop = knobTop[v][t][z];
-    g.trackTop = trackTop[v][t][z];
-    g.tickTop = tickTop[v][t][z];
-    g.tickLength = z == 0 ? 4 : 3;
+    g.look = [style sliderGeometryForControlSize: [self controlSize] vertical: [self isVertical] == 1 tickMarks: t];
     return g;
 }
 
@@ -372,7 +449,7 @@ typedef struct {
 - (NSRect) _aquaRectAcross: (CGFloat) across along: (CGFloat) along thickness: (CGFloat) thickness length: (CGFloat) length {
     NSRect frame = _lastRect;
     BOOL vertical = [self isVertical] == 1;
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat crossSize = vertical ? NSWidth(frame) : NSHeight(frame);
     CGFloat x, y, w, h;
 
@@ -401,7 +478,7 @@ typedef struct {
 // The position of a point along the slider, in points from its top (vertical) or left end, for a value fraction
 // or a tick mark position.
 - (CGFloat) _aquaPositionForFraction: (double) fraction {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat length = [self _aquaLength];
     CGFloat p = floor(g.k / 2 + fraction * (length - g.k));
 
@@ -409,11 +486,15 @@ typedef struct {
     return [self isVertical] == 1 ? length - 1 - p : p;
 }
 
-- (double) _valueFraction {
+- (double) _fractionForValue: (double) value {
     double range = _maxValue - _minValue;
-    double fraction = (range > 0) ? ([self doubleValue] - _minValue) / range : 0;
+    double fraction = (range > 0) ? (value - _minValue) / range : 0;
 
     return MAX(0, MIN(1, fraction));
+}
+
+- (double) _valueFraction {
+    return [self _fractionForValue: [self doubleValue]];
 }
 
 - (double) _tickMarkFractionAtIndex: (NSInteger) index {
@@ -421,34 +502,40 @@ typedef struct {
 }
 
 - (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
 
     if (index < 0 || index >= _numberOfTickMarks)
         return NSZeroRect;
-    return [self _aquaRectAcross: g.tickTop
-                           along: [self _aquaPositionForFraction: [self _tickMarkFractionAtIndex: index]]
-                       thickness: g.tickLength
-                          length: 1];
+    return [self _aquaRectAcross: g.look.tickTop
+                           along: [self _aquaPositionForFraction: [self _tickMarkFractionAtIndex: index]] - (g.look.tickWidth - 1)
+                       thickness: g.look.tickLength
+                          length: g.look.tickWidth];
 }
 
 - (NSRect) _knobBodyRect {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat centre = [self _aquaPositionForFraction: [self _valueFraction]];
 
-    return [self _aquaRectAcross: g.knobTop along: centre - (g.d - 1) / 2 thickness: g.knobLength length: g.d];
+    return [self _aquaRectAcross: g.look.knobTop
+                           along: centre - floor(g.look.knobWidth / 2)
+                       thickness: g.look.knobLength
+                          length: g.look.knobWidth];
 }
 
 - (NSRect) _trackRect {
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
 
-    return [self _aquaRectAcross: g.trackTop along: g.inset thickness: 3 length: [self _aquaLength] - 2 * g.inset];
+    return [self _aquaRectAcross: g.look.trackTop
+                           along: g.inset
+                       thickness: g.look.trackThickness
+                          length: [self _aquaLength] - 2 * g.inset];
 }
 
 - (void) drawBarInside: (NSRect) frame flipped: (BOOL) isFlipped {
     NSRect track = [self _trackRect];
     NSRect fill = NSZeroRect;
 
-    if (_numberOfTickMarks <= 0 && [self sliderType] == NSSliderTypeLinear) {
+    if ((_numberOfTickMarks <= 0 || [self _aquaGeometry].look.fillsWithTickMarks) && [self sliderType] == NSSliderTypeLinear) {
         // the blue part runs from the minimum to the middle of the knob
         NSRect body = [self _knobBodyRect];
 
@@ -463,6 +550,32 @@ typedef struct {
             }
         } else
             fill.size.width = MAX(0, NSMidX(body) - NSMinX(track));
+        if ([self _hasNeutralValue] && [self _neutralValue] > _minValue) {
+            // from the neutral value to the middle of the knob, on either side
+            CGFloat from = [self _aquaPositionForFraction: [self _fractionForValue: [self _neutralValue]]];
+            CGFloat to = [self _aquaPositionForFraction: [self _valueFraction]];
+
+            fill = [self _aquaRectAcross: [self _aquaGeometry].look.trackTop
+                                   along: MIN(from, to)
+                               thickness: [self _aquaGeometry].look.trackThickness
+                                  length: fabs(to - from)];
+        }
+    }
+    NSColor *trackFillColor = NS_EXTRA_ALLOCATED(NSSliderCell, self)
+            ? NS_EXTRA(NSSliderCell, self)->_trackFillColor : nil;
+    if (trackFillColor != nil && [self isEnabled] && !NSIsEmptyRect(fill)) {
+        [[_controlView graphicsStyle] drawAquaSliderTrackInRect: track
+                                                       fillRect: NSZeroRect
+                                                        enabled: YES
+                                                         active: [[_controlView window] isKeyWindow]];
+        CGFloat radius = MIN(NSWidth(track), NSHeight(track)) / 2;
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect: track xRadius: radius yRadius: radius];
+        [NSGraphicsContext saveGraphicsState];
+        [path addClip];
+        [trackFillColor setFill];
+        NSRectFillUsingOperation(fill, NSCompositeSourceOver);
+        [NSGraphicsContext restoreGraphicsState];
+        return;
     }
     [[_controlView graphicsStyle] drawAquaSliderTrackInRect: track
                                                    fillRect: fill
@@ -596,6 +709,10 @@ typedef struct {
     return [self isVertical] == 1 ? NSMakeSize(thickness, 40000) : NSMakeSize(40000, thickness);
 }
 
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    return [self _trackableHitForEvent: event inRect: frame ofView: view];
+}
+
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) controlView {
     _controlView = controlView;
     _lastRect = frame;
@@ -668,7 +785,7 @@ typedef struct {
 //	3. track knob.
 - (void) _setLinearDoubleValueFromPoint: (NSPoint) point {
     // the inverse of -_aquaPositionForFraction:, so that the knob follows the mouse
-    NSAquaSliderGeometry g = [self _aquaGeometry];
+    NSSliderCellGeometry g = [self _aquaGeometry];
     CGFloat length = [self _aquaLength] - g.k;
     CGFloat position;
 

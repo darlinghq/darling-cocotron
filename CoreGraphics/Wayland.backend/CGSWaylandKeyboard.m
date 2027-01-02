@@ -384,11 +384,11 @@ static const uint64_t kLeaveResignGraceNs = 1000000000ULL;
         CGEventSetTimestamp(event, _pendingTimestamp);
         _hasPendingTimestamp = NO;
     }
-    // The numeric pad flag belongs to the key, not to the keyboard's modifier state: macOS sets it on the
-    // events of the numeric keypad's keys and of the arrow keys (NSEventModifierFlagNumericPad).
-    // CGEventCreateKeyboardEvent() gives it to those key codes; the state's flags must not drop it.
+    // The numeric pad and function flags belong to the key, not to the keyboard's modifier state: macOS sets the
+    // first on the events of the keypad and arrow keys, the second on those of the arrow and function keys.
+    // CGEventCreateKeyboardEvent() gives them to those key codes; the state's flags must not drop them.
     if (type != kCGEventFlagsChanged)
-        flags |= CGEventGetFlags(event) & kCGEventFlagMaskNumericPad;
+        flags |= CGEventGetFlags(event) & (kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);
     CGEventSetFlags(event, (CGEventFlags) flags);
 
     NSUInteger length = [characters length];
@@ -529,21 +529,33 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     return milliseconds;
 }
 
+- (void) getKeyRepeatDelay: (CFTimeInterval *) delay interval: (CFTimeInterval *) interval {
+    int32_t rate, milliseconds;
+    @synchronized(self) {
+        rate = _repeatRate;
+        milliseconds = _repeatDelay;
+    }
+    if (rate <= 0) {
+        *delay = *interval = CGS_KEY_REPEAT_OFF;
+        return;
+    }
+
+    double preferredDelay = repeatPreferenceMilliseconds(CFSTR("InitialKeyRepeat"));
+    double preferredInterval = repeatPreferenceMilliseconds(CFSTR("KeyRepeat"));
+    *delay = (preferredDelay > 0 ? preferredDelay : milliseconds) / 1000.0;
+    *interval = preferredInterval > 0 ? preferredInterval / 1000.0 : 1.0 / rate;
+}
+
 - (void) startKeyRepeat: (uint32_t) keycode {
     [self stopKeyRepeat];
     _repeatKeycode = keycode;
 
-    double delay = _repeatDelay, interval = 1000.0 / _repeatRate;
-    double preferred = repeatPreferenceMilliseconds(CFSTR("InitialKeyRepeat"));
-    if (preferred > 0)
-        delay = preferred;
-    preferred = repeatPreferenceMilliseconds(CFSTR("KeyRepeat"));
-    if (preferred > 0)
-        interval = preferred;
+    CFTimeInterval delay, interval;
+    [self getKeyRepeatDelay: &delay interval: &interval];
 
     CFRunLoopTimerContext context = {.version = 0, .info = self};
-    _repeatTimer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + delay / 1000.0,
-                                        interval / 1000.0, 0, 0, repeatTimerCallback, &context);
+    _repeatTimer = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + delay,
+                                        interval, 0, 0, repeatTimerCallback, &context);
     CFRunLoopAddTimer(CFRunLoopGetMain(), _repeatTimer, kCFRunLoopCommonModes);
 }
 
@@ -734,8 +746,10 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
     }
 
     case WP_KEYBOARD_EV_REPEAT_INFO:
-        _repeatRate = args[0].i;
-        _repeatDelay = args[1].i;
+        @synchronized(self) {
+            _repeatRate = args[0].i;
+            _repeatDelay = args[1].i;
+        }
         if (_repeatRate <= 0)
             [self stopKeyRepeat];
         break;

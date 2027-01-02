@@ -37,6 +37,7 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
         id _unmatchedObject;                 // the bound selectedObject it stands for
         NSMutableArray *_selectionBindings;  // names of the selection bindings, in the order they were made
         NSInteger _boundChangeDepth;         // above zero while a binding is changing the items or the selection
+        BOOL _applyingCellContent;           // while a content binding of the cell is changing the items
         NSInteger _sizingBehavior;
     NS_EXTRA_IVARS_END(NSPopUpButton)
 }
@@ -84,6 +85,12 @@ APPKIT_EXPORT NSString *const NSPopUpButtonWillPopUpNotification;
 
 - (void) synchronizeTitleAndSelectedItem;
 
++ (instancetype) popUpButtonWithMenu: (NSMenu *) menu target: (nullable id) target action: (nullable SEL) action API_AVAILABLE(macos(10.15));
++ (instancetype) pullDownButtonWithTitle: (NSString *) title image: (nullable NSImage *) image menu: (NSMenu *) menu API_AVAILABLE(macos(10.15));
++ (instancetype) pullDownButtonWithTitle: (NSString *) title menu: (NSMenu *) menu API_AVAILABLE(macos(10.15));
++ (instancetype) pullDownButtonWithImage: (NSImage *) image menu: (NSMenu *) menu API_AVAILABLE(macos(10.15));
+@property BOOL altersStateOfSelectedItem;
+@property BOOL usesItemFromMenu;
 @end
 
 NS_ASSUME_NONNULL_END

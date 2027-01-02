@@ -6,6 +6,7 @@
 | The full license is in the file LICENSE, distributed with this software.
 |----------------------------------------------------------------------------*/
 #pragma once
+#include <cstdint>
 
 
 namespace kiwi
@@ -19,7 +20,9 @@ class Symbol
 
 public:
 
-	using Id = unsigned long long;
+	using Id = std::uint32_t;
+
+	static constexpr Id maxId() { return UINT32_MAX >> 3; }
 
 	enum Type
 	{
@@ -30,35 +33,34 @@ public:
 		Dummy
 	};
 
-	Symbol() : m_id( 0 ), m_type( Invalid ) {}
+	Symbol() : m_bits( 0 ) {}
 
-	Symbol( Type type, Id id ) : m_id( id ), m_type( type ) {}
+	Symbol( Type type, Id id ) : m_bits( (id << 3) | type ) {}
 
 	~Symbol() = default;
 
 	Id id() const
 	{
-		return m_id;
+		return m_bits >> 3;
 	}
 
 	Type type() const
 	{
-		return m_type;
+		return static_cast<Type>( m_bits & 7 );
 	}
 
 private:
 
-	Id m_id;
-	Type m_type;
+	Id m_bits;
 
 	friend bool operator<( const Symbol& lhs, const Symbol& rhs )
 	{
-		return lhs.m_id < rhs.m_id;
+		return lhs.id() < rhs.id();
 	}
 
 	friend bool operator==( const Symbol& lhs, const Symbol& rhs )
 	{
-		return lhs.m_id == rhs.m_id;
+		return lhs.id() == rhs.id();
 	}
 
 };

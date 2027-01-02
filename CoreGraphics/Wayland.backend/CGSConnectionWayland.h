@@ -99,6 +99,7 @@ typedef enum {
     CGSWaylandObjectForeignToplevelHandle,
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
+    CGSWaylandObjectSizeSync,        // the sync before the commit of a UI layer window's new size
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
     CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
     CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
@@ -128,6 +129,10 @@ typedef enum {
     // -[CGSWindow setToplevelApplicationMenuServiceName:objectPath:]).
     struct wl_proxy *_appMenuManager;
     uint32_t _appMenuManagerName, _appMenuManagerVersion;
+    // KDE's decoration palette protocol, when the compositor has it: a window asks for a dark frame (see
+    // -[CGSWindow setToplevelDarkFrame:]).
+    struct wl_proxy *_paletteManager;
+    uint32_t _paletteManagerName;
     // alpha-modifier-v1, when the compositor offers it: the opacity of a window's surface (-[CGSWindow setToplevelAlpha:]).
     struct wl_proxy *_alphaModifierManager;
     uint32_t _alphaModifierManagerName;
@@ -158,6 +163,7 @@ typedef enum {
     uint32_t _logicalOutputManagerName;
     id _outputManager;
     uint32_t _outputManagerName;
+    id _kdeOutputManager;
     // The seat and its keyboard, the process' only wl_keyboard: it provides the keymap (the keyboard
     // layout is the connection's, see -createKeyboardLayout) and the key events.
     struct wl_proxy *_seat, *_keyboard;
@@ -201,7 +207,8 @@ typedef enum {
     // The work to run once the events read are dispatched (see -performAfterDispatch:): blocks, and deferred calls
     // (see -performAfterDispatchTarget:action:object:other:).
     NSMutableArray *_afterDispatch;
-    BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput, _refreshFinishQueued;
+    BOOL _afterDispatchRunQueued, _dispatching, _refreshingInput;
+    BOOL _refreshFinishQueued; // atomic
     // Where another thread asked the pointer to go, until the main thread has taken it there. Under _warpLock, with which
     // nothing is called or waited for; _warpPending is atomic, for a look without it.
     NSLock *_warpLock;
@@ -378,6 +385,8 @@ typedef enum {
 - (CGPoint) convertPoint: (CGPoint) point fromSurface: (struct wl_proxy *) from toSurface: (struct wl_proxy *) to;
 // A surface at `offset` in `root`'s surface is no longer attached there.
 - (void) pointerSurface: (struct wl_proxy *) surface detachedFrom: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) pointerSurface: (struct wl_proxy *) surface attachedTo: (struct wl_proxy *) root offset: (CGPoint) offset;
+- (void) forgetDetachedPointerSurface: (struct wl_proxy *) surface;
 // Windows were attached, moved, restacked or removed: the surface under a still pointer may be another one.
 - (void) pointerTargetsChanged;
 // The window attached to its owner whose title bar the pointer holds, which the pointer's motion moves (nil for none).
@@ -420,6 +429,25 @@ typedef enum {
                          arguments: (union wl_argument *) args
                               kind: (CGSWaylandObjectKind) kind
                             object: (id) object;
+
+// Off the main thread: no event is read until -letEventsBeRead: gets what is returned, so that a proxy made meanwhile has
+// its dispatcher when its first event is dispatched. NULL on the main thread, which dispatches them.
+- (struct wl_event_queue *) holdEventReading;
+- (void) letEventsBeRead: (struct wl_event_queue *) held;
+
+// The default event queue of the connection is the main thread's: only that thread dispatches it. libwayland ends the
+// process when two threads dispatch the same queue (an assertion of wl_display_dispatch_queue), the state the handlers
+// change belongs to the main thread, and a ping must be answered by nobody else. Another thread that needs the answer to a
+// request gives the objects it makes a queue of its own, waits for that one, and hands the objects over in the end.
+// Test: tests/coregraphics-wayland-order-threads.m
+//
+// NULL, which stands for the default queue, on the main thread. NULL on another thread: there is no memory for one.
+- (struct wl_event_queue *) newQueueOfThread;
+// wl_display_roundtrip() on the queue. What came for the main thread meanwhile is left to its run loop.
+- (int) roundtripOnQueue: (struct wl_event_queue *) queue;
+// Moves the objects (NULL ones are skipped) to the default queue, after what came for them so far has been dispatched here,
+// and destroys the queue. Does nothing for NULL.
+- (void) handOverObjects: (struct wl_proxy *const *) objects count: (unsigned) count ofQueue: (struct wl_event_queue *) queue;
 
 // Installs the connection's dispatcher on a proxy the compositor created with an event.
 - (void) attachDispatcherTo: (struct wl_proxy *) proxy

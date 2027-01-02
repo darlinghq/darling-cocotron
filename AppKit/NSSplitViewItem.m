@@ -26,6 +26,7 @@
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
 #import "NSStubForwarding-Private.h"
+#include <math.h>
 
 const CGFloat NSSplitViewItemUnspecifiedDimension = -1.0;
 
@@ -51,6 +52,22 @@ static CGFloat defaultMinimumThickness(NSSplitViewItemBehavior behavior) {
 static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
     return behavior == NSSplitViewItemBehaviorInspector ? inspectorThickness
                                                         : NSSplitViewItemUnspecifiedDimension;
+}
+
+// QUIRK: the automatic maximum thickness and the preferred fraction of a new sidebar or content list, which the header says
+// are unspecified. Evidence: black-box observation on macOS 10.14.4, 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-layout-controls-api.m
+static void setAutomaticSizing(NSSplitViewItem *item, NSSplitViewItemBehavior behavior) {
+    CGFloat maximum = NSSplitViewItemUnspecifiedDimension, fraction = NSSplitViewItemUnspecifiedDimension;
+    if (behavior == NSSplitViewItemBehaviorSidebar) {
+        maximum = 250;
+        fraction = 0.15;
+    } else if (behavior == NSSplitViewItemBehaviorContentList) {
+        maximum = 576;
+        fraction = 0.33;
+    }
+    [item setAutomaticMaximumThickness: maximum];
+    [item setPreferredThicknessFraction: fraction];
 }
 
 // The view that holds the view of an item in the split view. On macOS the view of an item is not an arranged subview of the
@@ -79,7 +96,7 @@ static CGFloat defaultMaximumThickness(NSSplitViewItemBehavior behavior) {
 // the wrapper the item reported itself collapsed).
 - (void) setHidden: (BOOL) hidden {
     [super setHidden: hidden];
-    [_item _hostViewDidSetHidden: hidden];
+    [_item _hostViewDidSetHidden: [self isHidden]];
 }
 
 - (NSView *) hostedView {
@@ -258,6 +275,40 @@ static const CGFloat accessoryMargin = 9;
 
 - (void) _hostViewDidSetHidden: (BOOL) hidden {
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = hidden;
+    if (NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse) {
+        NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse = NO;
+    } else {
+        NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+    }
+}
+
+- (BOOL) _isAutoCollapsed {
+    return NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed;
+}
+
+- (void) _clearAutoCollapsed {
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+}
+
+- (void) _setAutoCollapsedState: (BOOL) collapsed {
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if (host == nil)
+        return;
+
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = collapsed;
+    NS_EXTRA(NSSplitViewItem, self)->_collapsed = collapsed;
+    if ([host isHidden] == collapsed)
+        return;
+    NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse = YES;
+    @try {
+        [host setHidden: collapsed];
+    } @finally {
+        NS_EXTRA(NSSplitViewItem, self)->_applyingAutoCollapse = NO;
+    }
+    if ([host isHidden] != collapsed) {
+        NS_EXTRA(NSSplitViewItem, self)->_collapsed = [host isHidden];
+        NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+    }
 }
 
 - (NSView *) _existingHostView {
@@ -274,6 +325,7 @@ static const CGFloat accessoryMargin = 9;
 - (void) setCollapsed: (BOOL) collapsed {
     NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
 
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
     NS_EXTRA(NSSplitViewItem, self)->_collapsed = collapsed;
     if (host == nil || [host isHidden] == collapsed)
         return;
@@ -298,7 +350,19 @@ static const CGFloat accessoryMargin = 9;
 }
 
 - (void) setCanCollapse: (BOOL) canCollapse {
+    BOOL changed = NS_EXTRA(NSSplitViewItem, self)->_canCollapse != canCollapse;
     NS_EXTRA(NSSplitViewItem, self)->_canCollapse = canCollapse;
+    if (NS_EXTRA(NSSplitViewItem, self)->_behavior == NSSplitViewItemBehaviorSidebar)
+        NS_EXTRA(NSSplitViewItem, self)->_collapseFromWindowResize = canCollapse ? 1 : -1; // documented
+    if (!canCollapse)
+        NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
+    if (changed) {
+        NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+        if ([[host superview] isKindOfClass: [NSSplitView class]]) {
+            [(NSSplitView *) [host superview] setNeedsUpdateConstraints: YES];
+            [(NSSplitView *) [host superview] setNeedsLayout: YES];
+        }
+    }
 }
 
 - (NSLayoutPriority) holdingPriority {
@@ -330,12 +394,56 @@ static const CGFloat accessoryMargin = 9;
     NS_EXTRA(NSSplitViewItem, self)->_behavior = behavior;
 }
 
+// The automatic maximum and the preferred fraction are for the sizes the split view picks by itself when the window enters
+// full screen or a divider is clicked twice. Nothing here does that, so both are only stored.
+- (CGFloat) automaticMaximumThickness {
+    return NS_EXTRA(NSSplitViewItem, self)->_automaticMaximumThickness;
+}
+
+- (void) setAutomaticMaximumThickness: (CGFloat) thickness {
+    NS_EXTRA(NSSplitViewItem, self)->_automaticMaximumThickness = thickness;
+}
+
+- (CGFloat) preferredThicknessFraction {
+    return NS_EXTRA(NSSplitViewItem, self)->_preferredThicknessFraction;
+}
+
+- (void) setPreferredThicknessFraction: (CGFloat) fraction {
+    NS_EXTRA(NSSplitViewItem, self)->_preferredThicknessFraction = fraction;
+}
+
+- (BOOL) canCollapseFromWindowResize {
+    if (NS_EXTRA(NSSplitViewItem, self)->_collapseFromWindowResize != 0)
+        return NS_EXTRA(NSSplitViewItem, self)->_collapseFromWindowResize > 0;
+    return NS_EXTRA(NSSplitViewItem, self)->_behavior == NSSplitViewItemBehaviorSidebar;
+}
+
+- (void) setCanCollapseFromWindowResize: (BOOL) flag {
+    NS_EXTRA(NSSplitViewItem, self)->_collapseFromWindowResize = flag ? 1 : -1;
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if ([[host superview] isKindOfClass: [NSSplitView class]])
+        [(NSSplitView *) [host superview] setNeedsLayout: YES];
+}
+
+// An item that was not told whether it can collapse from a window resize does so if it can collapse at all. macOS
+// keeps the window wide enough for it instead (observed on 26.7.3 and 27.3), which the window does not do here.
+- (BOOL) _collapsesFromWindowResize {
+    int told = NS_EXTRA(NSSplitViewItem, self)->_collapseFromWindowResize;
+    return told != 0 ? told > 0 : NS_EXTRA(NSSplitViewItem, self)->_canCollapse;
+}
+
 - (CGFloat) minimumThickness {
     return NS_EXTRA(NSSplitViewItem, self)->_minimumThickness;
 }
 
 - (void) setMinimumThickness: (CGFloat) minimumThickness {
+    CGFloat previous = NS_EXTRA(NSSplitViewItem, self)->_minimumThickness;
+    if (previous == minimumThickness || (isnan(previous) && isnan(minimumThickness)))
+        return;
     NS_EXTRA(NSSplitViewItem, self)->_minimumThickness = minimumThickness;
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if ([[host superview] isKindOfClass: [NSSplitView class]])
+        [(NSSplitView *) [host superview] setNeedsUpdateConstraints: YES];
 }
 
 - (CGFloat) maximumThickness {
@@ -343,7 +451,13 @@ static const CGFloat accessoryMargin = 9;
 }
 
 - (void) setMaximumThickness: (CGFloat) maximumThickness {
+    CGFloat previous = NS_EXTRA(NSSplitViewItem, self)->_maximumThickness;
+    if (previous == maximumThickness || (isnan(previous) && isnan(maximumThickness)))
+        return;
     NS_EXTRA(NSSplitViewItem, self)->_maximumThickness = maximumThickness;
+    NSView *host = NS_EXTRA(NSSplitViewItem, self)->_hostView;
+    if ([[host superview] isKindOfClass: [NSSplitView class]])
+        [(NSSplitView *) [host superview] setNeedsUpdateConstraints: YES];
 }
 
 - (NSSplitViewItemCollapseBehavior) collapseBehavior {
@@ -402,6 +516,7 @@ static const CGFloat accessoryMargin = 9;
     NS_EXTRA(NSSplitViewItem, item)->_canCollapse = YES;
     NS_EXTRA(NSSplitViewItem, item)->_holdingPriority = NSLayoutPriorityDefaultLow + 10;
     NS_EXTRA(NSSplitViewItem, item)->_minimumThickness = defaultMinimumThickness(NSSplitViewItemBehaviorSidebar);
+    setAutomaticSizing(item, NSSplitViewItemBehaviorSidebar);
     NS_EXTRA(NSSplitViewItem, item)->_springLoaded = YES;
     return item;
 }
@@ -411,6 +526,7 @@ static const CGFloat accessoryMargin = 9;
     NS_EXTRA(NSSplitViewItem, item)->_behavior = NSSplitViewItemBehaviorContentList;
     NS_EXTRA(NSSplitViewItem, item)->_holdingPriority = NSLayoutPriorityDefaultLow + 5;
     NS_EXTRA(NSSplitViewItem, item)->_minimumThickness = defaultMinimumThickness(NSSplitViewItemBehaviorContentList);
+    setAutomaticSizing(item, NSSplitViewItemBehaviorContentList);
     return item;
 }
 
@@ -429,6 +545,8 @@ static const CGFloat accessoryMargin = 9;
         NS_EXTRA(NSSplitViewItem, self)->_holdingPriority = NSLayoutPriorityDefaultLow;
         NS_EXTRA(NSSplitViewItem, self)->_minimumThickness = NSSplitViewItemUnspecifiedDimension;
         NS_EXTRA(NSSplitViewItem, self)->_maximumThickness = NSSplitViewItemUnspecifiedDimension;
+        NS_EXTRA(NSSplitViewItem, self)->_automaticMaximumThickness = NSSplitViewItemUnspecifiedDimension;
+        NS_EXTRA(NSSplitViewItem, self)->_preferredThicknessFraction = NSSplitViewItemUnspecifiedDimension;
         NS_EXTRA(NSSplitViewItem, self)->_allowsFullHeightLayout = YES;
         NS_EXTRA(NSSplitViewItem, self)->_titlebarSeparatorStyle = NSTitlebarSeparatorStyleAutomatic;
         NS_EXTRA(NSSplitViewItem, self)->_automaticallyAdjustsSafeAreaInsets = NO;
@@ -462,6 +580,16 @@ static const CGFloat accessoryMargin = 9;
     NSSplitViewItemBehavior behavior = NS_EXTRA(NSSplitViewItem, self)->_behavior;
     NS_EXTRA(NSSplitViewItem, self)->_minimumThickness = defaultMinimumThickness(behavior);
     NS_EXTRA(NSSplitViewItem, self)->_maximumThickness = defaultMaximumThickness(behavior);
+    setAutomaticSizing(self, behavior);
+    if ([coder containsValueForKey: @"NSSplitViewItemAutomaticMaximumThickness"])
+        NS_EXTRA(NSSplitViewItem, self)->_automaticMaximumThickness =
+                [coder decodeDoubleForKey: @"NSSplitViewItemAutomaticMaximumThickness"];
+    if ([coder containsValueForKey: @"NSSplitViewItemPreferredThicknessFraction"])
+        NS_EXTRA(NSSplitViewItem, self)->_preferredThicknessFraction =
+                [coder decodeFloatForKey: @"NSSplitViewItemPreferredThicknessFraction"];
+    if ([coder containsValueForKey: @"NSSplitViewItemCanCollapseFromWindowResize"] &&
+        [coder decodeBoolForKey: @"NSSplitViewItemCanCollapseFromWindowResize"] != [self canCollapseFromWindowResize])
+        [self setCanCollapseFromWindowResize: ![self canCollapseFromWindowResize]];
     NS_EXTRA(NSSplitViewItem, self)->_springLoaded = behavior == NSSplitViewItemBehaviorSidebar;
     return self;
 }
@@ -471,6 +599,9 @@ static const CGFloat accessoryMargin = 9;
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %@] requires a keyed coder", [self class],
                             NSStringFromSelector(_cmd)];
+    [coder encodeDouble: [self automaticMaximumThickness] forKey: @"NSSplitViewItemAutomaticMaximumThickness"];
+    [coder encodeFloat: [self preferredThicknessFraction] forKey: @"NSSplitViewItemPreferredThicknessFraction"];
+    [coder encodeBool: [self canCollapseFromWindowResize] forKey: @"NSSplitViewItemCanCollapseFromWindowResize"];
     [coder encodeObject: NS_EXTRA(NSSplitViewItem, self)->_viewController
                  forKey: @"NSSplitViewItemViewController"];
     [coder encodeFloat: NS_EXTRA(NSSplitViewItem, self)->_holdingPriority
@@ -510,6 +641,7 @@ static const CGFloat accessoryMargin = 9;
     [(NSSplitViewItemHostView *) NS_EXTRA(NSSplitViewItem, self)->_hostView setItem: nil];
     [NS_EXTRA(NSSplitViewItem, self)->_hostView release];
     NS_EXTRA(NSSplitViewItem, self)->_hostView = nil;
+    NS_EXTRA(NSSplitViewItem, self)->_autoCollapsed = NO;
 }
 
 // Not part of -tile: measuring a constraint based view is not for the middle of a layout pass.

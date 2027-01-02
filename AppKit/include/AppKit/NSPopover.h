@@ -47,6 +47,8 @@ typedef NS_ENUM(NSInteger, NSPopoverAppearance) {
     NSPopoverAppearanceHUD = 1,
 };
 
+@class NSToolbarItem;
+
 @interface NSPopover : NSResponder <NSAppearanceCustomization, NSCoding> {
     NSPopoverBehavior _behavior;
     BOOL _animates;
@@ -56,7 +58,7 @@ typedef NS_ENUM(NSInteger, NSPopoverAppearance) {
     NSRect _positioningRect;
     NSPanel *_panel;
     NSAppearance *_appearance;
-    NSRect _anchor; // what it is shown next to, in screen coordinates
+    NSRect _anchor; // what it is shown next to, in the coordinates of the window it is shown from
     NSRectEdge _anchorEdge;
     NS_LEGACY_IVAR_PAD(_NSPopoverReserved, 40 - sizeof(NSRect) - sizeof(NSRectEdge))
 }
@@ -68,6 +70,9 @@ typedef NS_ENUM(NSInteger, NSPopoverAppearance) {
 @property(assign) id<NSPopoverDelegate> delegate;
 @property NSRect positioningRect;
 @property(readonly, getter=isShown) BOOL shown;
+@property(readonly, getter=isDetached) BOOL detached API_AVAILABLE(macos(10.10));
+@property BOOL hasFullSizeContent API_AVAILABLE(macos(14.0));
+- (void) showRelativeToToolbarItem: (NSToolbarItem *) item API_AVAILABLE(macos(14.0));
 // Without an appearance of its own, the effective one is the vibrant
 // appearance that matches the application's.
 @property(strong) NSAppearance *appearance;

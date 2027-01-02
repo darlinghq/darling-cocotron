@@ -195,18 +195,19 @@ int main(void) {
         expect([ac validateUserInterfaceItem: acRemove] == NO,
                "AC remove: is NO when not editable");
 
-        // NSTreeController -add: and -remove: are not implemented yet (macOS adds and removes nodes). Until they are,
-        // they do nothing and validate to NO, so that the inherited object-controller versions cannot replace or wipe the tree.
+        // A tree controller adds to the top level and removes the selected nodes.
         NSTreeController *tc = [[[NSTreeController alloc] init] autorelease];
         NSArray *treeContent = @[ @{ @"name": @"root" } ];
         [tc setContent: treeContent];
         [tc setEditable: YES];
-        expect([tc validateUserInterfaceItem: addItem] == NO,
-               "NSTreeController validateUserInterfaceItem add: is NO");
+        expect([tc validateUserInterfaceItem: addItem] == YES,
+               "NSTreeController validateUserInterfaceItem add: is YES");
+        [tc setAvoidsEmptySelection: NO];
+        [tc setSelectionIndexPath: nil];
         expect([tc validateUserInterfaceItem: removeItem] == NO,
-               "NSTreeController validateUserInterfaceItem remove: is NO");
+               "NSTreeController validateUserInterfaceItem remove: is NO without a selection");
         [tc remove: nil];
-        expect([tc content] == treeContent,
+        expect([[tc content] isEqual: treeContent],
                "NSTreeController remove: does not wipe tree content");
     }
 

@@ -27,4 +27,4 @@ ${CC:-clang} -x objective-c -fobjc-runtime="${OBJC_RUNTIME:-gcc}" -fobjc-excepti
     -DENCODER_INC="\"$temp/encoder.inc\"" -DFINALIZE_INC="\"$temp/finalize.inc\"" \
     "${prefix_flags[@]}" "$root/tests/onyx2d-png-encoder-errors-host.m" \
     ${OBJC_LIBS:--lobjc -lpthread} -lpng -lz -o "$temp/png-errors"
-ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:exitcode=66} "$temp/png-errors"
+ASAN_OPTIONS=${ASAN_OPTIONS:-detect_leaks=1:exitcode=66:fast_unwind_on_malloc=0} "$temp/png-errors"

@@ -37,6 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSDraggingSession, NSDraggingItem;
 @class NSLayoutConstraint, NSLayoutGuide, NSViewController;
+@class NSPressureConfiguration, NSCandidateListTouchBarItem;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -205,6 +206,11 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         // Set by -_setSemanticContext:.
         NSInteger _semanticContext;
         NSEdgeInsets _additionalSafeAreaInsets;
+        NSPressureConfiguration *_pressureConfiguration;
+        BOOL _horizontalContentSizeConstraintDisabled;
+        BOOL _verticalContentSizeConstraintDisabled;
+        NSLayoutGuide *_layoutMarginsGuide;
+        NSLayoutConstraint *_marginsTopConstraint;
         NSLayoutGuide *_safeAreaGuide;
         // Left, top, right, bottom.
         NSArray *_safeAreaConstraints;
@@ -218,6 +224,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         BOOL _flippedOverride;
         // The layout generation at which -invalidateIntrinsicContentSize was last called.
         uint64_t _intrinsicInvalidatedAt;
+        uint64_t _layoutChangedAt, _layoutSubtreeChangedAt;
         // Set by -setFrameTransform:, which is applied to the layer, if the view has one, about the center of the view.
         CGAffineTransform _frameTransform;
         BOOL _hasFrameTransform;
@@ -631,6 +638,11 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 
 @end
 
+@interface NSView (NSViewInputDevices)
+@property (nullable, retain) NSPressureConfiguration *pressureConfiguration API_AVAILABLE(macos(10.10.3));
+@property (nullable, readonly, strong) NSCandidateListTouchBarItem *candidateListTouchBarItem API_AVAILABLE(macos(10.12.2));
+@end
+
 @interface NSView (NSViewLayoutState)
 
 // Marking a view as needing layout or constraint updates makes the next
@@ -644,6 +656,11 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 
 // Updates constraints and sends -layout to the views that need it.
 - (void) layoutSubtreeIfNeeded;
+@property(getter=isHorizontalContentSizeConstraintActive) BOOL horizontalContentSizeConstraintActive API_AVAILABLE(macos(10.15));
+@property(getter=isVerticalContentSizeConstraintActive) BOOL verticalContentSizeConstraintActive API_AVAILABLE(macos(10.15));
+@property (readonly) BOOL hasAmbiguousLayout API_AVAILABLE(macos(10.7));
+- (void) exerciseAmbiguityInLayout API_AVAILABLE(macos(10.7));
+- (NSArray *) constraintsAffectingLayoutForOrientation: (NSLayoutConstraintOrientation) orientation API_AVAILABLE(macos(10.7));
 
 @end
 
@@ -718,6 +735,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 @property(readonly) NSEdgeInsets safeAreaInsets;
 @property NSEdgeInsets additionalSafeAreaInsets;
 @property(readonly) NSRect safeAreaRect;
+@property(readonly, strong) NSLayoutGuide *layoutMarginsGuide API_AVAILABLE(macos(11.0));
 @property(readonly, strong) NSLayoutGuide *safeAreaLayoutGuide;
 @property BOOL prefersCompactControlSizeMetrics;
 

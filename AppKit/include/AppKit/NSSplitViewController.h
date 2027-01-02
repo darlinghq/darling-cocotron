@@ -26,6 +26,8 @@
 
 APPKIT_EXPORT const CGFloat NSSplitViewControllerAutomaticDimension;
 
+@protocol NSValidatedUserInterfaceItem;
+
 @interface NSSplitViewController : NSViewController {
     NSSplitView *_splitView;
     NSMutableArray *_splitViewItems;
@@ -46,6 +48,11 @@ APPKIT_EXPORT const CGFloat NSSplitViewControllerAutomaticDimension;
 - (void) removeSplitViewItem: (NSSplitViewItem *) splitViewItem;
 - (NSSplitViewItem *) splitViewItemForViewController: (NSViewController *) viewController;
 // Collapses the first item whose behavior is NSSplitViewItemBehaviorSidebar, or brings it back.
+@property CGFloat minimumThicknessForInlineSidebars API_AVAILABLE(macos(10.11));
+- (IBAction) toggleInspector: (nullable id) sender API_AVAILABLE(macos(14.0));
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
+- (BOOL) splitView: (NSSplitView *) splitView shouldCollapseSubview: (NSView *) subview forDoubleClickOnDividerAtIndex: (NSInteger) index;
+
 - (void) toggleSidebar: (id) sender;
 
 // NSSplitViewDelegate: returns the proposed rectangle; a subclass may override it and call super.

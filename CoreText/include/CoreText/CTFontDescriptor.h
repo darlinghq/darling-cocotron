@@ -39,6 +39,10 @@ CORETEXT_EXPORT const CFStringRef kCTFontOpticalSizeAttribute;
 CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingError;
 CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingTotalAssetSize;
 CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingSourceDescriptor;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingDescriptors;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingResult;
+CORETEXT_EXPORT const CFStringRef kCTFontDescriptorMatchingCurrentAssetSize;
 
 CF_IMPLICIT_BRIDGING_ENABLED
 
@@ -77,6 +81,24 @@ CORETEXT_EXPORT CFTypeRef CTFontDescriptorCopyLocalizedAttribute(CTFontDescripto
 CORETEXT_EXPORT CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes);
 CORETEXT_EXPORT CFArrayRef CTFontDescriptorCreateMatchingFontDescriptorsWithOptions(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes, CFDictionaryRef options);
 CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef descriptor, CFSetRef mandatoryAttributes);
+
+typedef enum CTFontDescriptorMatchingState : uint32_t {
+  kCTFontDescriptorMatchingDidBegin,
+  kCTFontDescriptorMatchingDidFinish,
+  kCTFontDescriptorMatchingWillBeginQuerying,
+  kCTFontDescriptorMatchingStalled,
+  kCTFontDescriptorMatchingWillBeginDownloading,
+  kCTFontDescriptorMatchingDownloading,
+  kCTFontDescriptorMatchingDidFinishDownloading,
+  kCTFontDescriptorMatchingDidMatch,
+  kCTFontDescriptorMatchingDidFailWithError,
+} CTFontDescriptorMatchingState;
+
+#ifdef __BLOCKS__
+typedef bool (^CTFontDescriptorProgressHandler)(CTFontDescriptorMatchingState state, CFDictionaryRef progressParameter);
+// Calls the handler on another thread after it has returned. Nothing is downloaded.
+CORETEXT_EXPORT bool CTFontDescriptorMatchFontDescriptorsWithProgressHandler(CFArrayRef descriptors, CFSetRef mandatoryAttributes, CTFontDescriptorProgressHandler progressBlock);
+#endif
 
 CORETEXT_EXPORT CTFontSymbolicTraits CTFontDescriptorGetSymbolicTraits(CTFontDescriptorRef descriptor);
 CORETEXT_EXPORT CTFontDescriptorRef CTFontDescriptorCreateCopyWithSymbolicTraits(CTFontDescriptorRef descriptor, CTFontSymbolicTraits symTraitValue, CTFontSymbolicTraits symTraitMask);

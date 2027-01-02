@@ -145,6 +145,10 @@
 
 @end
 
+@interface NSViewController (NSPreferredContentSize)
+- (void) _tellPreferredContentSizeChanged;
+@end
+
 @interface _NSModalWindowPresentationAnimator : _NSWindowPresentationAnimator <NSViewControllerPresentationAnimator> {
     NSModalSession _session;
 }
@@ -295,6 +299,8 @@
     NS_EXTRA(NSViewController, controller)->_presentingViewController = [self retain];
     NS_EXTRA(NSViewController, controller)->_presentationAnimator = [animator retain];
 
+    [controller _tellPreferredContentSizeChanged];
+
     // The controller can be dismissed before this returns.
     [[animator retain] autorelease];
     [animator animatePresentationOfViewController: controller fromViewController: self];
@@ -354,6 +360,18 @@
                                                                                   view: positioningView
                                                                                   edge: preferredEdge
                                                                               behavior: behavior] autorelease]];
+}
+
+- (void) presentViewController: (NSViewController *) controller
+        asPopoverRelativeToRect: (NSRect) positioningRect
+                         ofView: (NSView *) positioningView
+                  preferredEdge: (NSRectEdge) preferredEdge
+                       behavior: (NSPopoverBehavior) behavior
+             hasFullSizeContent: (BOOL) hasFullSizeContent
+{
+    // Popovers have one content style here.
+    [self presentViewController: controller asPopoverRelativeToRect: positioningRect
+                          ofView: positioningView preferredEdge: preferredEdge behavior: behavior];
 }
 
 @end

@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSKeyEquivalentMatching.h>
 #import <AppKit/NSTrackingArea.h>
+#import <AppKit/NSUserInterfaceCompressionOptions.h>
 #import <AppKit/NSWindow.h>
 #import <objc/runtime.h>
 
@@ -44,9 +45,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSEdgeInsets) _roundedPushAlignmentInsets;
 - (int) _stockToggleKind;
 - (NSEdgeInsets) _toggleAlignmentInsets;
+- (BOOL) _hasStockTexturedRoundedBezel;
+- (BOOL) _getSquareBezelAlignmentInsets: (NSEdgeInsets *) insets;
 @end
 
 @interface NSButtonCell (NSButtonLayoutPriorities)
+- (NSSize) _cellSizeWithCompression: (NSUserInterfaceCompressionOptions *) options;
+- (NSInteger) _maxAcceleratorLevel;
+- (void) _setMaxAcceleratorLevel: (NSInteger) level;
 - (BOOL) _isStockToggleImage: (NSImage *) image;
 @end
 
@@ -220,6 +226,7 @@ static char bezelColorKey;
     [self _removeBorderTrackingAreas];
     objc_setAssociatedObject(self, &bezelColorKey, nil, OBJC_ASSOCIATION_COPY_NONATOMIC);
     if (NS_EXTRA_ALLOCATED(NSButton, self)) {
+        [NS_EXTRA(NSButton, self)->_activeCompressionOptions release];
         [NS_EXTRA(NSButton, self)->_contentTintColor release];
         [NS_EXTRA(NSButton, self)->_symbolConfiguration release];
         [NS_EXTRA(NSButton, self)->_contentView release];
@@ -246,6 +253,11 @@ static char bezelColorKey;
     if ([cell isKindOfClass: [NSButtonCell class]] && [cell _stockToggleKind] != 0 &&
         ([cell imagePosition] == NSImageLeft || [cell imagePosition] == NSImageOnly))
         return [cell _toggleAlignmentInsets];
+    if ([cell isKindOfClass: [NSButtonCell class]] && [cell _hasStockTexturedRoundedBezel])
+        return NSEdgeInsetsMake(0, 0, 1, 0);
+    NSEdgeInsets insets;
+    if ([cell isKindOfClass: [NSButtonCell class]] && [cell _getSquareBezelAlignmentInsets: &insets])
+        return insets;
     return [super alignmentRectInsets];
 }
 
@@ -279,6 +291,7 @@ static char bezelColorKey;
 
 - (void) setImageScaling: (NSImageScaling) value {
     [_cell setImageScaling: value];
+    [self setNeedsDisplay: YES];
 }
 
 - (NSString *) title {
@@ -503,8 +516,22 @@ static char bezelColorKey;
     [self setNeedsDisplay: YES];
 }
 
+// No event here carries the pressure that a multi-level button would act on.
+- (NSInteger) maxAcceleratorLevel {
+    return [_cell respondsToSelector: @selector(_maxAcceleratorLevel)] ? [(NSButtonCell *) _cell _maxAcceleratorLevel] : 1;
+}
+
+- (void) setMaxAcceleratorLevel: (NSInteger) level {
+    if (level < 1 || level > 5)
+        NSLog(@"The maximum accelerator level of a button is between 1 and 5, not %ld", (long) level);
+    if ([_cell respondsToSelector: @selector(_setMaxAcceleratorLevel:)])
+        [(NSButtonCell *) _cell _setMaxAcceleratorLevel: level];
+}
+
 - (void) setTitleWithMnemonic: (NSString *) value {
-    NSUnimplementedMethod();
+    [_cell setTitleWithMnemonic: value];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setPeriodicDelay: (float) delay interval: (float) interval {
@@ -726,6 +753,47 @@ static char cautionaryAppearanceKey;
     }
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
+}
+
+@end
+
+@implementation NSButton (NSUserInterfaceCompression)
+
+// The option a button of this kind can carry out that was asked for first: to show its title only or its image only.
+// A single button has no equal widths to break, and its bezel has no smaller metrics.
+static NSUserInterfaceCompressionOptions *buttonCompression(NSButtonCell *cell, NSArray *options) {
+    if (![cell _isStockToggleImage: [cell image]])
+        for (NSUserInterfaceCompressionOptions *option in options) {
+            NSUserInterfaceCompressionOptions *hideText = [NSUserInterfaceCompressionOptions hideTextOption];
+            NSUserInterfaceCompressionOptions *hideImages = [NSUserInterfaceCompressionOptions hideImagesOption];
+            if ([option containsOptions: hideText])
+                return hideText;
+            if ([option containsOptions: hideImages])
+                return hideImages;
+        }
+    return [[[NSUserInterfaceCompressionOptions alloc] init] autorelease];
+}
+
+- (NSUserInterfaceCompressionOptions *) _activeButtonCompression {
+    return NS_EXTRA(NSButton, self)->_activeCompressionOptions;
+}
+
+- (NSUserInterfaceCompressionOptions *) activeCompressionOptions {
+    NSUserInterfaceCompressionOptions *options = NS_EXTRA(NSButton, self)->_activeCompressionOptions;
+    return options != nil ? options : [[[NSUserInterfaceCompressionOptions alloc] init] autorelease];
+}
+
+- (void) compressWithPrioritizedCompressionOptions: (NSArray *) options {
+    NSUserInterfaceCompressionOptions *active = [buttonCompression((NSButtonCell *)_cell, options) retain];
+    [NS_EXTRA(NSButton, self)->_activeCompressionOptions release];
+    NS_EXTRA(NSButton, self)->_activeCompressionOptions = active;
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSSize) minimumSizeWithPrioritizedCompressionOptions: (NSArray *) options {
+    NSButtonCell *cell = (NSButtonCell *)[self cell];
+    return cell != nil ? [cell _cellSizeWithCompression: buttonCompression(cell, options)] : NSZeroSize;
 }
 
 @end

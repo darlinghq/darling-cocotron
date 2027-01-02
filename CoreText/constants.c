@@ -61,7 +61,12 @@ const CFStringRef kCTFontOpenTypeFeatureValue = CFSTR("CTFeatureOpenTypeValue");
 // applications. The string was read from the exported constant on macOS 26.7.3 (black-box observation; absent on macOS 10.14).
 const CFStringRef NSTextEncapsulationAttributeName = CFSTR("NSTextEncapsulation");
 
-// Keys of the font matching progress dictionary. Downloading is not implemented, so nothing is reported under them.
+// Keys of the font matching progress dictionary. Nothing is downloaded, so there is no error, percentage or
+// downloaded size to report. The strings were compared with the exported constants on macOS 26.7.3.
+const CFStringRef kCTFontDescriptorMatchingSourceDescriptor = CFSTR("CTFontDescriptorMatchingSourceDescriptor");
+const CFStringRef kCTFontDescriptorMatchingDescriptors = CFSTR("CTFontDescriptorMatchingDescriptors");
+const CFStringRef kCTFontDescriptorMatchingResult = CFSTR("CTFontDescriptorMatchingResult");
+const CFStringRef kCTFontDescriptorMatchingCurrentAssetSize = CFSTR("CTFontDescriptorMatchingCurrentAssetSize");
 const CFStringRef kCTFontDescriptorMatchingError = CFSTR("CTFontDescriptorMatchingError");
 const CFStringRef kCTFontDescriptorMatchingTotalAssetSize = CFSTR("CTFontDescriptorMatchingTotalAssetSize");
 const CFStringRef kCTFontDescriptorMatchingTotalDownloadedSize = CFSTR("CTFontDescriptorMatchingTotalDownloadedSize");

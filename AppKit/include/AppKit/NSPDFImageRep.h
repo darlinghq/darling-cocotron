@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSData *) PDFRepresentation;
 
+@property(readonly) NSRect bounds;
 - (NSInteger) pageCount;
 - (NSInteger) currentPage;
 

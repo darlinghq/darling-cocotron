@@ -56,6 +56,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) _syncSlidersToNewColor {
     NSColor *color = [[self colorPanel] color];
+    // No color has no components to read.
+    if (color == nil)
+        return;
 
     switch ([[typeButton selectedItem] tag]) {
     case NSGrayModeColorPanel: {

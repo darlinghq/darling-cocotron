@@ -23,6 +23,13 @@
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSClipView.h>
+#import <AppKit/NSMutableAttributedString.h>
+#import <AppKit/NSShadow.h>
+#import <AppKit/NSSharingService.h>
+#import <AppKit/NSTouchBar.h>
+#import <AppKit/NSTextContentManager.h>
+#import <AppKit/NSTextRange.h>
+#import <AppKit/NSTextLayoutManager.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSController.h>
@@ -47,6 +54,7 @@
 #import <AppKit/NSRulerMarker.h>
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/AKSpellEngines.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextContainer.h>
@@ -59,6 +67,8 @@
 
 #import "NSRulerMarker+NSTextExtensions.h"
 #import <AppKit/NSTextView+Placeholder.h>
+#import <AppKit/NSLinkedOnOrAfter.h>
+#import "NSTextInspectorBarView.h"
 #import "NSUndoTextOperation.h"
 #import "NSKillRing-Private.h"
 #import <AppKit/NSPrivateConstants.h>
@@ -91,6 +101,11 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 @end
 
 @interface NSTextView ()
+- (void) _updateInspectorBar;
+- (void) _detachInspectorBar;
+- (NSArray *) _textViewsSharingLayoutManager;
+- (void) _takeInspectorBarSetting;
+- (void) _drawPlaceholderForEmptyText;
 // NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
@@ -366,6 +381,17 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     return YES;
 }
 
+@interface NSApplication (NSTextViewSpeech)
+- (void) speakString: (NSString *) string;
+- (void) stopSpeaking: (id) sender;
+@end
+
+// UIFoundation has these.
+extern NSString *const NSTextHighlightStyleAttributeName;
+extern NSString *const NSTextHighlightStyleDefault;
+extern NSString *const NSTextHighlightColorSchemeAttributeName;
+extern NSString *const NSTextHighlightColorSchemeDefault;
+
 @implementation NSTextView
 
 - (void) configureMenu {
@@ -411,12 +437,24 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+    if (![coder allowsKeyedCoding])
+        return;
+    NSTextViewSharedData *shared = [[[NSTextViewSharedData alloc] initWithTextView: self] autorelease];
+    [coder encodeObject: shared forKey: @"NSSharedData"];
+    [coder encodeObject: [self textContainer] forKey: @"NSTextContainer"];
+    [coder encodeConditionalObject: [self delegate] forKey: @"NSDelegate"];
+    [coder encodeInt: ([self isHorizontallyResizable] ? 1 : 0) | ([self isVerticallyResizable] ? 2 : 0) forKey: @"NSTVFlags"];
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
-    if (storage == nil && ![self _usesClientTextKit2Stack])
+    if (storage == nil && ![self _usesClientTextKit2Stack]) {
+        // The view takes the setting of the views already there now: when the storage arrives, the first of them takes it
+        // from this one.
+        if ([[self _textViewsSharingLayoutManager] count] > 1)
+            [self _takeInspectorBarSetting];
         return;
+    }
     [self _retainClientTextKit2Storage: storage];
     // A view that owns its text network keeps owning it when the storage changes.
     if (NS_EXTRA(NSTextView, self)->_ownsTextStorage) {
@@ -453,6 +491,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     }
     // After the storage is taken: every move of a container to another layout manager ends here.
     [self _leaveMovedClientTextKit2Stack];
+    [self _takeInspectorBarSetting];
 }
 
 - (void) replaceTextStorage: (NSTextStorage *) textStorage {
@@ -526,18 +565,22 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
                         [NSColor selectedTextBackgroundColor],
                         NSBackgroundColorAttributeName, nil] retain];
 
-        [NS_EXTRA(NSTextView, self)->_textStorage
-                addAttribute: NSFontAttributeName
-                       value: NS_EXTRA(NSTextView, self)->_font
-                       range: NSMakeRange(0, [[self textStorage] length])];
-        [NS_EXTRA(NSTextView, self)->_textStorage
-                addAttribute: NSForegroundColorAttributeName
-                       value: NS_EXTRA(NSTextView, self)->_textColor
-                       range: NSMakeRange(0, [[self textStorage] length])];
+        NSTextStorage *storage = [self textStorage];
+        NSUInteger length = [storage length];
+        // Text that was archived with a font and a colour keeps them.
+        for (NSUInteger index = 0; index < length;) {
+            NSRange run;
+            NSDictionary *attributes = [storage attributesAtIndex: index effectiveRange: &run];
+            if ([attributes objectForKey: NSFontAttributeName] == nil)
+                [storage addAttribute: NSFontAttributeName value: NS_EXTRA(NSTextView, self)->_font range: run];
+            if ([attributes objectForKey: NSForegroundColorAttributeName] == nil)
+                [storage addAttribute: NSForegroundColorAttributeName value: NS_EXTRA(NSTextView, self)->_textColor range: run];
+            index = NSMaxRange(run);
+        }
 
-        NSMutableDictionary *typingAttributes =
-                [[NS_EXTRA(NSTextView, self)->_textStorage attributesAtIndex: 0
-                                  effectiveRange: NULL] mutableCopy];
+        NSMutableDictionary *typingAttributes = length > 0
+                ? [[storage attributesAtIndex: 0 effectiveRange: NULL] mutableCopy]
+                : [[NSMutableDictionary alloc] init];
         if (![typingAttributes objectForKey: NSFontAttributeName]) {
             [typingAttributes setObject: NS_EXTRA(NSTextView, self)->_font forKey: NSFontAttributeName];
         }
@@ -587,12 +630,18 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     NS_EXTRA(NSTextView, self)->_isRichText = YES;
     NS_EXTRA(NSTextView, self)->_usesFontPanel = YES;
-    NS_EXTRA(NSTextView, self)->_backgroundColor = [[NSColor whiteColor] copy];
+    // QUIRK: the background of a new text view follows the appearance in a program built with the 10.14 SDK or a later one
+    // (textBackgroundColor); in an older one it is a fixed white, under DarkAqua too, with black text. Not documented.
+    // Evidence: black-box observation on macOS 10.14.4 (tier 2) of -backgroundColor and of the text drawn, with the same
+    // program stamped 10.6, 10.13, 10.14 and 10.15. Test: tests/appkit-dark-control-parts.m
+    BOOL followsAppearance = NSProgramLinkedOnOrAfterSDK(NS_SDK_VERSION_MACOSX_10_14);
+    NS_EXTRA(NSTextView, self)->_backgroundColor =
+            [(followsAppearance ? [NSColor textBackgroundColor] : [NSColor whiteColor]) copy];
     NS_EXTRA(NSTextView, self)->_drawsBackground = YES;
     NS_EXTRA(NSTextView, self)->_font = [[NSFont userFontOfSize: 0] retain];
-    NS_EXTRA(NSTextView, self)->_textColor = [[NSColor textColor] copy];
+    NS_EXTRA(NSTextView, self)->_textColor = [(followsAppearance ? [NSColor textColor] : [NSColor blackColor]) copy];
     NS_EXTRA(NSTextView, self)->_textAlignment = NSLeftTextAlignment;
-    NS_EXTRA(NSTextView, self)->_insertionPointColor = [[NSColor blackColor] copy];
+    NS_EXTRA(NSTextView, self)->_insertionPointColor = [(followsAppearance ? [NSColor textColor] : [NSColor blackColor]) copy];
     NS_EXTRA(NSTextView, self)->_isFieldEditor = NO;
     NS_EXTRA(NSTextView, self)->_maxSize = [self bounds].size;
     NS_EXTRA(NSTextView, self)->_isHorizontallyResizable = NO;
@@ -660,6 +709,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     }
     [NS_EXTRA(NSTextView, self)->_textContainer setTextView: nil];
     [NS_EXTRA(NSTextView, self)->_textContainer release];
+    [NS_EXTRA(NSTextView, self)->_textHighlightAttributes release];
     [NS_EXTRA(NSTextView, self)->_typingAttributes release];
     [NS_EXTRA(NSTextView, self)->_defaultParagraphStyle release];
     [NS_EXTRA(NSTextView, self)->_backgroundColor release];
@@ -678,6 +728,9 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     [NS_EXTRA(NSTextView, self)->_undoTyping release];
     [NS_EXTRA(NSTextView, self)->_allowedInputSourceLocales release];
     [_NSFindPanelController forgetTarget: self];
+    // The scroll view can outlive this view.
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView removeTextView: self];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView release];
     [NS_EXTRA(NSTextView, self)->_textFinder setClient: nil];
     [NS_EXTRA(NSTextView, self)->_textFinder release];
     NS_EXTRA_FREE(NSTextView, self);
@@ -820,6 +873,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         }
         NS_EXTRA(NSTextView, self)->_textStorage = [self _textStorageOfContainer: NS_EXTRA(NSTextView, self)->_textContainer];
         [self _updateTextKit2ObjectsForReplacedContainer];
+        [self _takeInspectorBarSetting];
     }
 }
 
@@ -903,6 +957,7 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (void) setSelectedTextAttributes: (NSDictionary *) attributes {
     [NS_EXTRA(NSTextView, self)->_selectedTextAttributes autorelease];
     NS_EXTRA(NSTextView, self)->_selectedTextAttributes = [attributes retain];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setLinkTextAttributes: (NSDictionary *) attributes {
@@ -1054,29 +1109,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (NSArray *) completionsForPartialWordRange: (NSRange) range
                          indexOfSelectedItem: (NSInteger *) index
 {
-    NSArray *result;
-    // replace this with a real completion list source...
-    NSArray *source = [NSArray
-            arrayWithObjects: @"selector", @"Class", @"Classic", @"object",
-                              @"objects d'art", @"objection", @"objectivism",
-                              @"objective-c", @"NSString", nil];
-    NSMutableArray *completions = [NSMutableArray new];
-    NSString *string = [[NS_EXTRA(NSTextView, self)->_textStorage string] substringWithRange: range];
-    NSInteger i, count = [source count];
+    NSArray *result = [[NSSpellChecker sharedSpellChecker]
+            completionsForPartialWordRange: range
+                                  inString: [NS_EXTRA(NSTextView, self)->_textStorage string]
+                                  language: nil
+                    inSpellDocumentWithTag: [self spellCheckerDocumentTag]];
 
-    *index = NSNotFound;
-
-    // we will want to cache this if we are going to use a large list which
-    // changes infrequently.
-    source = [source sortedArrayUsingSelector: @selector(compare:)];
-    for (i = 0; i < count; ++i)
-        if ([[source objectAtIndex: i] hasPrefix: string] == YES)
-            [completions addObject: [source objectAtIndex: i]];
-
-    if ([completions count] > 0)
-        *index = 0;
-
-    result = completions;
+    // The delegate is handed the first completion, and answers -1 for none.
+    *index = 0;
 
     if ([NS_EXTRA(NSTextView, self)->_delegate
                 respondsToSelector: @selector
@@ -1337,8 +1377,19 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     rect.origin.y = roundf(rect.origin.y);
     CGContextClipToRect(context, rect);
 
+    if (![self isOpaque]) {
+        // Nothing to erase with: -drawRect: calls this with the text and what is behind it drawn.
+        if (turnedOn)
+            [[self graphicsStyle] drawTextViewInsertionPointInRect: rect
+                                                             color: color];
+        CGContextRestoreGState(context);
+        return;
+    }
+
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
+    // as in -drawRect:, under the text; it draws only while there is none
+    [self _drawPlaceholderForEmptyText];
 
     if ([self _drawTextWithTextLayoutManagerInRect: rect usingViewport: NO]) {
         if (turnedOn)
@@ -1458,6 +1509,16 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (void) _displayInsertionPointWithState: (BOOL) ison {
     NS_EXTRA(NSTextView, self)->_insertionPointOn = ison;
 
+    // Behind a view that is not opaque, its superviews draw: have the caret's line drawn again. All of the
+    // line, since an override of -drawInsertionPointInRect:color:turnedOn: may draw beside the caret's rect.
+    if (![self isOpaque]) {
+        NSRect caret = NS_EXTRA(NSTextView, self)->_insertionPointRect;
+        if (!NSIsEmptyRect(caret))
+            [self setNeedsDisplayInRect: NSMakeRect(NSMinX([self bounds]), NSMinY(caret) - 3,
+                                                    NSWidth([self bounds]), NSHeight(caret) + 6)];
+        return;
+    }
+
     [self lockFocus];
     [self drawInsertionPointInRect: NS_EXTRA(NSTextView, self)->_insertionPointRect
                              color: NS_EXTRA(NSTextView, self)->_insertionPointColor
@@ -1487,6 +1548,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
         [NS_EXTRA(NSTextView, self)->_insertionPointTimer invalidate];
         [NS_EXTRA(NSTextView, self)->_insertionPointTimer release];
         NS_EXTRA(NSTextView, self)->_insertionPointTimer = nil;
+
+        // Zero without a display: a repeating timer of no interval never lets the run loop sleep.
+        if (interval <= 0)
+            return;
 
         NS_EXTRA(NSTextView, self)->_insertionPointTimer =
                 [[NSTimer scheduledTimerWithTimeInterval: interval
@@ -3312,6 +3377,7 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (flag)
         NS_EXTRA(NSTextView, self)->_isSelectable = YES;
     [self updateDragTypeRegistration];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setSelectable: (BOOL) flag {
@@ -3320,14 +3386,17 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         NS_EXTRA(NSTextView, self)->_isEditable = NO;
         [self updateDragTypeRegistration];
     }
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setRichText: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isRichText = flag;
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView update];
 }
 
 - (void) setFieldEditor: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_isFieldEditor = flag;
+    [self _updateInspectorBar];
 }
 
 - (void) setFont: (NSFont *) font {
@@ -3427,12 +3496,14 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
 - (void) setDrawsBackground: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_drawsBackground = flag;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     color = [color copy];
     [NS_EXTRA(NSTextView, self)->_backgroundColor release];
     NS_EXTRA(NSTextView, self)->_backgroundColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 // Whether the view resizes to fit its text is independent of whether its text
@@ -3535,6 +3606,15 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 
     rect = NSInsetRect(rect, -2, -2);
     [self scrollRectToVisible: rect];
+}
+
+- (void) _applyTypingAttributesWithUndo: (NSDictionary *) attributes {
+    NSDictionary *old = [self typingAttributes];
+    if ([attributes isEqualToDictionary: old])
+        return;
+    if ([self allowsUndo])
+        [[[self undoManager] prepareWithInvocationTarget: self] _applyTypingAttributesWithUndo: old];
+    [self setTypingAttributes: attributes];
 }
 
 // A change of the font in a plain view applies to the whole text and goes
@@ -3693,8 +3773,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
 }
 
 - (BOOL) becomeFirstResponder {
+    [self _updateInspectorBar];
+    [NS_EXTRA(NSTextView, self)->_inspectorBarView setClient: self];
     [self updateInsertionPointStateAndRestartTimer: YES];
-    if (![self needsDisplay] && [self shouldDrawInsertionPoint])
+    // not opaque, it only invalidates, which an earlier loss of the focus may have done already
+    if ((![self needsDisplay] || ![self isOpaque]) && [self shouldDrawInsertionPoint])
         [self _displayInsertionPointWithState: YES];
     else
         NS_EXTRA(NSTextView, self)->_insertionPointOn = NO;
@@ -3739,10 +3822,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         // in a death spiral.
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
         NS_EXTRA(NSTextView, self)->_editing = NO;
+        // GUESS: a text view that is not a field editor reports no movement (0); not measured on macOS
         NSNotification *note = [NSNotification
                 notificationWithName: NSTextDidEndEditingNotification
                               object: self
-                            userInfo: nil];
+                            userInfo: [NSDictionary
+                                              dictionaryWithObject: [NSNumber numberWithInt: 0]
+                                                            forKey: @"NSTextMovement"]];
 
         [[NSNotificationCenter defaultCenter] postNotification: note];
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;
@@ -3982,6 +4068,10 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     NS_EXTRA(NSTextView, self)->_updatingMarkedText = NO;
 
     [self setNeedsDisplay: YES];
+    id delegate = [self delegate];
+    if ([self isFieldEditor] && [delegate isKindOfClass: [NSControl class]] &&
+            [[(NSControl *)delegate cell] wantsNotificationForMarkedText])
+        [[NSNotificationCenter defaultCenter] postNotificationName: NSTextDidChangeNotification object: self];
 }
 
 // Commits the marked text: it stays and stops being marked, and the delegate
@@ -4143,6 +4233,45 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                  color: NS_EXTRA(NSTextView, self)->_insertionPointColor
                               turnedOn: NS_EXTRA(NSTextView, self)->_insertionPointOn];
     }
+}
+
+// A page does not end inside a line of text. Without a TextKit 1 layout manager the lines are not looked at.
+- (void) adjustPageHeightNew: (CGFloat *) adjust
+                         top: (CGFloat) top
+                      bottom: (CGFloat) bottom
+                       limit: (CGFloat) limit
+{
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
+
+    const CGFloat tolerance = 0.01;
+
+    // the end of the view is not a page break: a line it cuts gets no page of its own
+    if (layoutManager != nil && [[self textStorage] length] > 0 && *adjust < NSMaxY([self bounds]) - tolerance) {
+        CGFloat origin = [self textContainerOrigin].y;
+        CGFloat y = *adjust - origin;
+        CGFloat start = y;
+        // lays the text out as far as the edge
+        NSRange glyphs = [layoutManager
+                glyphRangeForBoundingRect: NSMakeRect(0, y, NSWidth([self bounds]), tolerance)
+                          inTextContainer: [self textContainer]];
+
+        if (glyphs.location != NSNotFound) {
+            for (NSUInteger glyph = glyphs.location; glyph < NSMaxRange(glyphs);) {
+                NSRange line = NSMakeRange(glyph, 1);
+                NSRect rect = [layoutManager lineFragmentRectForGlyphAtIndex: glyph effectiveRange: &line];
+
+                if (NSMinY(rect) < y - tolerance && NSMaxY(rect) > y + tolerance)
+                    start = MIN(start, NSMinY(rect));
+                glyph = MAX(NSMaxRange(line), glyph + 1);
+            }
+        }
+
+        CGFloat edge = start + origin;
+        if (start < y - tolerance && edge >= limit - tolerance && edge > top + tolerance)
+            *adjust = MAX(edge, limit);
+    }
+
+    [super adjustPageHeightNew: adjust top: top bottom: bottom limit: limit];
 }
 
 - (void) mouseDown: (NSEvent *) event {
@@ -4552,6 +4681,112 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     }
 }
 
+- (NSImage *) dragImageForSelectionWithEvent: (NSEvent *) event origin: (NSPoint *) origin {
+    NSRange selection = [self selectedRange];
+    if (selection.length == 0)
+        return nil;
+
+    NSLayoutManager *layout = [self _backingLayoutManager];
+    NSRange glyphs = [layout glyphRangeForCharacterRange: selection actualCharacterRange: NULL];
+    NSRect rect = [layout boundingRectForGlyphRange: glyphs inTextContainer: [self textContainer]];
+    if (NSIsEmptyRect(rect))
+        return nil;
+
+    NSImage *image = [[[NSImage alloc] initWithSize: rect.size] autorelease];
+    [image lockFocusFlipped: [self isFlipped]];
+    @try {
+        [layout drawGlyphsForGlyphRange: glyphs atPoint: NSMakePoint(-NSMinX(rect), -NSMinY(rect))];
+    } @finally {
+        [image unlockFocus];
+    }
+    // The lower left corner of the image, which is where it is dragged from.
+    if (origin != NULL) {
+        NSPoint containerOrigin = [self textContainerOrigin];
+        *origin = NSMakePoint(NSMinX(rect) + containerOrigin.x,
+                              ([self isFlipped] ? NSMaxY(rect) : NSMinY(rect)) + containerOrigin.y);
+    }
+    return image;
+}
+
+- (BOOL) dragSelectionWithEvent: (NSEvent *) event offset: (NSSize) offset slideBack: (BOOL) slideBack {
+    if (event == nil || [self window] == nil)
+        return NO;
+    NSPoint origin;
+    NSImage *image = [self dragImageForSelectionWithEvent: event origin: &origin];
+    if (image == nil)
+        return NO;
+    NSPasteboard *pasteboard = [NSPasteboard pasteboardWithName: NSPasteboardNameDrag];
+    if (![self writeSelectionToPasteboard: pasteboard types: [self writablePasteboardTypes]])
+        return NO;
+    [self dragImage: image at: origin offset: offset event: event pasteboard: pasteboard
+              source: self slideBack: slideBack];
+    return YES;
+}
+
+- (void) orderFrontSharingServicePicker: (id) sender {
+    NSRange range = [self selectedRange];
+    NSString *string = [self string];
+    if ([self window] == nil || range.length == 0 || range.location > [string length] ||
+        range.length > [string length] - range.location)
+        return;
+    NSArray *items = [NSArray arrayWithObject: [string substringWithRange: range]];
+    NSSharingServicePicker *picker = [[[NSSharingServicePicker alloc] initWithItems: items] autorelease];
+    id<NSTextViewDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(textView:willShowSharingServicePicker:forItems:)])
+        picker = [delegate textView: self willShowSharingServicePicker: picker forItems: items];
+
+    NSArray *rects = [self rectsForCharacterRange: range];
+    NSRect rect = [rects count] == 0 ? [self bounds] : [[rects objectAtIndex: 0] rectValue];
+    [picker showRelativeToRect: rect ofView: self preferredEdge: NSMaxYEdge];
+}
+
+- (NSArray *) quickLookPreviewableItemsInRanges: (NSArray *) ranges {
+    NSMutableArray *items = [NSMutableArray array];
+    NSTextStorage *storage = [self textStorage];
+    id<NSTextViewDelegate> delegate = [self delegate];
+    if (![delegate respondsToSelector: @selector(textView:URLForContentsOfTextAttachment:atIndex:)])
+        return items;
+    for (NSValue *value in ranges) {
+        NSRange range = [value rangeValue];
+        NSUInteger length = [storage length];
+        if (range.location > length || range.length > length - range.location)
+            continue;
+        for (NSUInteger i = range.location; i < NSMaxRange(range);) {
+            NSRange run;
+            NSTextAttachment *attachment = [storage attribute: NSAttachmentAttributeName atIndex: i
+                                         longestEffectiveRange: &run inRange: range];
+            if (attachment != nil) {
+                NSURL *url = [delegate textView: self URLForContentsOfTextAttachment: attachment atIndex: i];
+                if (url != nil && ![items containsObject: url])
+                    [items addObject: url];
+            }
+            i = NSMaxRange(run);
+        }
+    }
+    return items;
+}
+
+- (void) toggleQuickLookPreviewPanel: (id) sender {
+    // The text view has no Quick Look panel to present.
+}
+
+- (void) updateQuickLookPreviewPanel {
+    // The text view has no Quick Look panel to reload.
+}
+
+- (void) startSpeaking: (id) sender {
+    NSString *string = [self string];
+    NSRange range = [self selectedRange];
+    if (range.length > 0 && range.location <= [string length] && range.length <= [string length] - range.location)
+        string = [string substringWithRange: range];
+    if ([string length] > 0)
+        [NSApp speakString: string];
+}
+
+- (void) stopSpeaking: (id) sender {
+    [NSApp stopSpeaking: sender];
+}
+
 - (NSDragOperation) draggingUpdated: (id<NSDraggingInfo>) sender {
     if (![self isEditable])
         return NSDragOperationNone;
@@ -4828,13 +5063,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (NS_EXTRA(NSTextView, self)->_isContinuousSpellCheckingEnabled) {
         NSSpellChecker *checker = [NSSpellChecker sharedSpellChecker];
 
-        NSArray *checking = [checker checkString: string
-                                           range: invalidatedRange
-                                           types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
-                                         options: nil
-                          inSpellDocumentWithTag: [self spellCheckerDocumentTag]
-                                     orthography: NULL
-                                       wordCount: NULL];
+        NSArray *checking = [checker _misspellingsInString: string
+                                                     range: invalidatedRange
+                                                   options: nil
+                                    inSpellDocumentWithTag: [self spellCheckerDocumentTag]
+                                                 wordCount: NULL];
 
         NSUInteger selectionLocation = [self selectedRange].location;
 
@@ -4877,13 +5110,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                 [string length] - selection.location);
 
     NSSpellChecker *checker = [NSSpellChecker sharedSpellChecker];
-    NSArray *checking = [checker checkString: string
-                                       range: range
-                                       types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
-                                     options: nil
-                      inSpellDocumentWithTag: [self spellCheckerDocumentTag]
-                                 orthography: NULL
-                                   wordCount: NULL];
+    NSArray *checking = [checker _misspellingsInString: string
+                                                 range: range
+                                               options: nil
+                                inSpellDocumentWithTag: [self spellCheckerDocumentTag]
+                                             wordCount: NULL];
 
     if ([checking count] == 0) {
         [checker updateSpellingPanelWithMisspelledWord: @""];
@@ -5014,7 +5245,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
              [[self textStorage] layoutManagers])
             for (NSTextContainer *checkContainer in
                  [checkLayout textContainers])
-                if (NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag != 0) {
+                // A container need not have a text view.
+                if ([checkContainer textView] != nil &&
+                    NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag != 0) {
                     // Direct access the ivar to avoid the method logic here.
                     NS_EXTRA(NSTextView, self)->_spellCheckerDocumentTag =
                             NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag;
@@ -5487,6 +5720,33 @@ enum {
     return NS_EXTRA(NSTextView, self)->_usesFindBar;
 }
 
+// The text views of one layout manager, such as the pages of a document, share usesInspectorBar: Darling's own choice.
+- (NSArray *) _textViewsSharingLayoutManager {
+    NSMutableArray *views = [NSMutableArray arrayWithObject: self];
+
+    // A TextKit 2 client's container may forbid -layoutManager.
+    if ([self _usesClientTextKit2Stack])
+        return views;
+    for (NSTextContainer *container in [[NS_EXTRA(NSTextView, self)->_textContainer layoutManager] textContainers]) {
+        NSTextView *view = [container textView];
+        if (view != nil && view != self)
+            [views addObject: view];
+    }
+    return views;
+}
+
+// A view that joins a layout manager takes the setting of the views already there; with none it keeps its own.
+- (void) _takeInspectorBarSetting {
+    // Not left to the caller's pool: the list holds this view, which can be released right after it is set up.
+    NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
+    NSArray *views = [self _textViewsSharingLayoutManager];
+
+    if ([views count] > 1)
+        NS_EXTRA(NSTextView, self)->_usesInspectorBar = NS_EXTRA(NSTextView, [views objectAtIndex: 1])->_usesInspectorBar;
+    [self _updateInspectorBar];
+    [pool drain];
+}
+
 - (BOOL) usesInspectorBar {
     return NS_EXTRA(NSTextView, self)->_usesInspectorBar;
 }
@@ -5503,7 +5763,74 @@ enum {
 }
 
 - (void) setUsesInspectorBar: (BOOL) value {
-    NS_EXTRA(NSTextView, self)->_usesInspectorBar = value;
+    NSArray *views = [self _textViewsSharingLayoutManager];
+
+    for (NSTextView *view in views)
+        NS_EXTRA(NSTextView, view)->_usesInspectorBar = value;
+    for (NSTextView *view in views)
+        [view _updateInspectorBar];
+}
+
+- (void) _detachInspectorBar {
+    _NSTextInspectorBarView *bar = NS_EXTRA(NSTextView, self)->_inspectorBarView;
+    if (bar == nil)
+        return;
+
+    NS_EXTRA(NSTextView, self)->_inspectorBarView = nil;
+    [bar removeTextView: self];
+    // The bar passes to another text view of the scroll view that uses it, and goes away with the last one.
+    if ([bar client] == nil) {
+        if ([bar anyTextView] != nil)
+            [bar setClient: [bar anyTextView]];
+        else if ([[bar superview] isKindOfClass: [NSScrollView class]])
+            [(NSScrollView *) [bar superview] _setInspectorBarView: nil];
+    }
+    [bar release];
+}
+
+// One bar per scroll view. Of several text views in it, the one that last became first responder drives it.
+- (void) _updateInspectorBar {
+    NSScrollView *scrollView = [self enclosingScrollView];
+    _NSTextInspectorBarView *bar = [scrollView _inspectorBarView];
+
+    if (scrollView == nil || [self isFieldEditor] || ![self usesInspectorBar]) {
+        [self _detachInspectorBar];
+        return;
+    }
+    if (bar == nil) {
+        bar = [[[_NSTextInspectorBarView alloc]
+                initWithFrame: NSMakeRect(0, 0, 0, [_NSTextInspectorBarView barHeight])] autorelease];
+        [scrollView _setInspectorBarView: bar];
+    }
+    if (NS_EXTRA(NSTextView, self)->_inspectorBarView != bar) {
+        [self _detachInspectorBar];
+        NS_EXTRA(NSTextView, self)->_inspectorBarView = [bar retain];
+        [bar addTextView: self];
+    }
+    if ([bar client] == nil || [[self window] firstResponder] == self)
+        [bar setClient: self];
+    [bar update];
+}
+
+- (void) viewDidMoveToSuperview {
+    [super viewDidMoveToSuperview];
+    [self _updateInspectorBar];
+}
+
+// A window that is deallocated takes its views out when their text storage may be gone already. With no window, a view
+// that keeps its bar must therefore not update it.
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    _NSTextInspectorBarView *bar = NS_EXTRA(NSTextView, self)->_inspectorBarView;
+
+    if ([self window] != nil || [[self enclosingScrollView] _inspectorBarView] != bar)
+        [self _updateInspectorBar];
+}
+
+- (void) viewWillMoveToSuperview: (NSView *) superview {
+    if (superview == nil)
+        [self _detachInspectorBar];
+    [super viewWillMoveToSuperview: superview];
 }
 
 - (BOOL) isGrammarCheckingEnabled {
@@ -5600,7 +5927,11 @@ enum {
     if ([sharedData hasMoreFlags]) {
         NS_EXTRA(NSTextView, self)->_usesRolloverButtonDisabled = ([sharedData moreFlags] & 0x1) == 0;
         NS_EXTRA(NSTextView, self)->_allowsCharacterPickerDisabled = ([sharedData moreFlags] & 0x2) != 0;
+        NS_EXTRA(NSTextView, self)->_inlinePredictionType = ([sharedData moreFlags] >> 3) & 0x3;
     }
+    NS_EXTRA(NSTextView, self)->_allowedWritingToolsResultOptions = [sharedData writingToolsFlags] & 0xFF;
+    if ([sharedData textHighlightAttributes] != nil)
+        [self setTextHighlightAttributes: [sharedData textHighlightAttributes]];
     // NSPreferredTextFinderStyle: 1 find panel, 2 find bar (observed alongside the flag above)
     if ([sharedData finderStyle] == 2)
         NS_EXTRA(NSTextView, self)->_usesFindBar = YES;
@@ -5694,6 +6025,52 @@ enum {
 
 - (void) setWritingToolsBehavior: (NSWritingToolsBehavior) behavior {
     NS_EXTRA(NSTextView, self)->_writingToolsBehavior = behavior;
+}
+
+- (BOOL) isWritingToolsActive {
+    // No Writing Tools session service is available.
+    return NO;
+}
+
+- (NSWritingToolsResultOptions) allowedWritingToolsResultOptions {
+    return NS_EXTRA(NSTextView, self)->_allowedWritingToolsResultOptions;
+}
+
+- (void) setAllowedWritingToolsResultOptions: (NSWritingToolsResultOptions) options {
+    NS_EXTRA(NSTextView, self)->_allowedWritingToolsResultOptions = options;
+}
+
+- (NSTextInputTraitType) inlinePredictionType {
+    return NS_EXTRA(NSTextView, self)->_inlinePredictionType;
+}
+
+- (void) setInlinePredictionType: (NSTextInputTraitType) predictionType {
+    // Remember the preference even when the spell engine does not predict text.
+    NS_EXTRA(NSTextView, self)->_inlinePredictionType = predictionType;
+}
+
+- (NSCandidateListTouchBarItem *) candidateListTouchBarItem {
+    // The Touch Bar has no candidate-list presentation backend.
+    return nil;
+}
+
+- (void) updateCandidates {
+    // A view with no candidate-list item has nothing to repopulate.
+}
+
+- (void) updateTextTouchBarItems {
+    [self updateTouchBarItemIdentifiers];
+    [self updateCandidates];
+}
+
+- (void) updateTouchBarItemIdentifiers {
+    NSTouchBar *bar = [self touchBar];
+    id<NSTextViewDelegate> delegate = [self delegate];
+    if (bar != nil && [delegate respondsToSelector: @selector(textView:shouldUpdateTouchBarItemIdentifiers:)]) {
+        NSArray *identifiers = [delegate textView: self shouldUpdateTouchBarItemIdentifiers: [bar defaultItemIdentifiers]];
+        if (identifiers != nil)
+            [bar setDefaultItemIdentifiers: identifiers];
+    }
 }
 
 - (NSUInteger) writingToolsAllowedInputOptions {
@@ -5792,6 +6169,85 @@ enum {
 
 - (void) setUsesAdaptiveColorMappingForDarkAppearance: (BOOL) flag {
     NS_EXTRA(NSTextView, self)->_usesAdaptiveColorMappingForDarkAppearance = flag;
+}
+
+- (NSDictionary *) textHighlightAttributes {
+    NSDictionary *attributes = NS_EXTRA(NSTextView, self)->_textHighlightAttributes;
+    if (attributes == nil)
+        return [NSDictionary dictionaryWithObject: [NSColor controlAccentColor] forKey: NSForegroundColorAttributeName];
+    return [[attributes retain] autorelease];
+}
+
+- (void) setTextHighlightAttributes: (NSDictionary *) attributes {
+    NSDictionary *copy = [attributes copy];
+    [NS_EXTRA(NSTextView, self)->_textHighlightAttributes release];
+    NS_EXTRA(NSTextView, self)->_textHighlightAttributes = copy;
+}
+
+// Takes the highlight of the selection away when it starts with one and sets the default one otherwise (macOS 27.3).
+// Known gap, not macOS behaviour: the attributes are set, but text with them is not drawn differently.
+- (void) highlight: (id) sender {
+    if (![self isEditable])
+        return;
+    NSRange range = [self rangeForUserCharacterAttributeChange];
+    if (range.location == NSNotFound || ![self shouldChangeTextInRange: range replacementString: nil])
+        return;
+    NSTextStorage *storage = [self textStorage];
+    NSMutableDictionary *typing = [NSMutableDictionary dictionaryWithDictionary: [self typingAttributes]];
+    id current = range.length > 0
+            ? [storage attribute: NSTextHighlightStyleAttributeName atIndex: range.location effectiveRange: NULL]
+            : [typing objectForKey: NSTextHighlightStyleAttributeName];
+    NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
+            NSTextHighlightStyleDefault, NSTextHighlightStyleAttributeName,
+            NSTextHighlightColorSchemeDefault, NSTextHighlightColorSchemeAttributeName, nil];
+    if (current != nil)
+        [typing removeObjectsForKeys: [attributes allKeys]];
+    else
+        [typing addEntriesFromDictionary: attributes];
+    [self _applyTypingAttributesWithUndo: typing];
+    if (range.length > 0) {
+        if (current != nil) {
+            [storage removeAttribute: NSTextHighlightStyleAttributeName range: range];
+            [storage removeAttribute: NSTextHighlightColorSchemeAttributeName range: range];
+        } else {
+            [storage addAttributes: attributes range: range];
+        }
+        [self didChangeText];
+    }
+}
+
+- (void) drawTextHighlightBackgroundForTextRange: (NSTextRange *) range origin: (NSPoint) origin {
+#if __BLOCKS__
+    NSTextContentManager *content = [[self textLayoutManager] textContentManager];
+    if (content == nil || range == nil)
+        return;
+    NSInteger index = [content offsetFromLocation: [[content documentRange] location] toLocation: [range location]];
+    NSInteger length = [content offsetFromLocation: [range location] toLocation: [range endLocation]];
+    if (index < 0 || length <= 0)
+        return;
+    NSPoint viewOrigin = [self textContainerOrigin];
+    NSColor *color = [[self textHighlightAttributes] objectForKey: NSBackgroundColorAttributeName]
+            ?: [[NSColor controlAccentColor] colorWithAlphaComponent: 0.2];
+    [color setFill];
+    for (NSValue *rect in [self rectsForCharacterRange: NSMakeRange(index, length)])
+        NSRectFillUsingOperation(NSOffsetRect([rect rectValue], origin.x - viewOrigin.x, origin.y - viewOrigin.y),
+                                 NSCompositingOperationSourceOver);
+#else
+    // TextKit 2 locations are unavailable in this slice.
+#endif
+}
+
+- (void) toggleBaseWritingDirection: (id) sender {
+    NSRange range = [self rangeForUserParagraphAttributeChange];
+    if (range.location == NSNotFound ||
+        ![self _commandShouldChangeTextInRange: range replacementString: nil])
+        return;
+    // The text is aligned to the side its direction then starts at (macOS 10.14.4 and 27.3).
+    BOOL toLeft = [self baseWritingDirection] != NSWritingDirectionRightToLeft;
+    [self setBaseWritingDirection: toLeft ? NSWritingDirectionRightToLeft : NSWritingDirectionLeftToRight range: range];
+    [self setAlignment: toLeft ? NSRightTextAlignment : NSLeftTextAlignment range: range];
+    if (range.length > 0)
+        [self didChangeText];
 }
 
 - (void) changeLayoutOrientation: (id) sender {

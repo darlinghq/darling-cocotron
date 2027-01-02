@@ -32,7 +32,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _preservesSelection;
     BOOL _selectsInsertedObjects;
     BOOL _alwaysUsesMultipleValuesMarker;
-    NS_LEGACY_IVAR_PAD(_NSTreeControllerReserved, 20)
+    BOOL _mutatingTree;
+    NS_LEGACY_IVAR_PAD(_NSTreeControllerReserved, 19)
 }
 
 - (NSString *) childrenKeyPath;
@@ -65,5 +66,21 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) setSelectionIndexPaths: (NSArray *) indexPaths;
 - (BOOL) addSelectionIndexPaths: (NSArray *) indexPaths;
 - (BOOL) removeSelectionIndexPaths: (NSArray *) indexPaths;
+
+- (nullable NSString *) childrenKeyPathForNode: (NSTreeNode *) node;
+- (nullable NSString *) countKeyPathForNode: (NSTreeNode *) node;
+- (nullable NSString *) leafKeyPathForNode: (NSTreeNode *) node;
+@property(readonly) BOOL canAddChild;
+@property(readonly) BOOL canInsert;
+@property(readonly) BOOL canInsertChild;
+- (IBAction) addChild: (nullable id) sender;
+- (IBAction) insert: (nullable id) sender;
+- (IBAction) insertChild: (nullable id) sender;
+- (void) insertObject: (id) object atArrangedObjectIndexPath: (NSIndexPath *) indexPath;
+- (void) insertObjects: (NSArray *) objects atArrangedObjectIndexPaths: (NSArray<NSIndexPath *> *) indexPaths;
+- (void) removeObjectAtArrangedObjectIndexPath: (NSIndexPath *) indexPath;
+- (void) removeObjectsAtArrangedObjectIndexPaths: (NSArray<NSIndexPath *> *) indexPaths;
+- (void) moveNode: (NSTreeNode *) node toIndexPath: (NSIndexPath *) indexPath;
+- (void) moveNodes: (NSArray<NSTreeNode *> *) nodes toIndexPath: (NSIndexPath *) indexPath;
 
 @end

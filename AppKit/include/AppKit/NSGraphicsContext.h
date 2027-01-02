@@ -44,6 +44,13 @@ typedef enum {
     NSColorRenderingIntentSaturation = kCGRenderingIntentSaturation,
 } NSColorRenderingIntent;
 
+typedef NSString *NSGraphicsContextAttributeKey NS_STRING_ENUM;
+
+APPKIT_EXPORT NSGraphicsContextAttributeKey const NSGraphicsContextDestinationAttributeName;
+APPKIT_EXPORT NSGraphicsContextAttributeKey const NSGraphicsContextRepresentationFormatAttributeName;
+APPKIT_EXPORT NSString *const NSGraphicsContextPDFFormat;
+APPKIT_EXPORT NSString *const NSGraphicsContextPSFormat;
+
 #define _NS_SIDE_NSGraphicsContext 0, 1,
 @interface NSGraphicsContext : NSObject {
     NS_EXTRA_IVARS_BEGIN(NSGraphicsContext)
@@ -53,10 +60,8 @@ typedef enum {
     BOOL _isDrawingToScreen;
     BOOL _isFlipped;
     NSDictionary *_deviceDescription;
-    BOOL _shouldAntialias;
-    NSColorRenderingIntent _renderingIntent;
-    NSCompositingOperation _compOperation;
-    NSPoint _patternPhase;
+    NSDictionary *_attributes;
+    BOOL _ownsPDFContext;
     // Focus ring style set by NSSetFocusRingStyle (0 = none, else placement + 1) and its saved states
     NSInteger _focusRingPlacement;
     BOOL _focusRingOuterOnly;
@@ -66,6 +71,9 @@ typedef enum {
     NS_SIDE_IVARS_END(NSGraphicsContext)
 }
 
++ (nullable NSGraphicsContext *) graphicsContextWithAttributes: (NSDictionary<NSGraphicsContextAttributeKey, id> *) attributes;
+@property(readonly, copy, nullable) NSDictionary<NSGraphicsContextAttributeKey, id> *attributes;
++ (void) setGraphicsState: (NSInteger) gState;
 + (NSGraphicsContext *) graphicsContextWithWindow: (NSWindow *) window;
 + (NSGraphicsContext *) graphicsContextWithGraphicsPort: (CGContextRef) context
                                                 flipped: (BOOL) flipped;
@@ -82,8 +90,9 @@ typedef enum {
 
 + (BOOL) currentContextDrawingToScreen;
 
-@property (readonly) void *graphicsPort;
-@property (readonly) CGContextRef CGContext NS_SWIFT_NAME(cgContext);
+@property (readonly) void *graphicsPort NS_RETURNS_INNER_POINTER;
+@property (readonly) CGContextRef CGContext NS_RETURNS_INNER_POINTER NS_SWIFT_NAME(cgContext);
+- (void) setFocusStack: (null_unspecified NSMutableArray *) stack;
 - (null_unspecified NSMutableArray *) focusStack;
 
 @property (readonly) BOOL isDrawingToScreen;

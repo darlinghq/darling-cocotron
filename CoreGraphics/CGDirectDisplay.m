@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2027 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -58,6 +59,18 @@ static NSArray *backendModesForDisplay(CGDirectDisplayID displayID, NSUInteger *
 static uint32_t framebufferDepthOverride(CGDirectDisplayID display);
 static BOOL framebufferIsLive(void);
 static unsigned listedBitsPerPixel(NSDictionary *mode);
+
+// The display calls are C functions, and a program that calls them need not have an autorelease pool that is ever drained: an
+// event loop of its own that asks for the bounds of the display each time round has none. What a call makes to find its
+// answer (the descriptions of the displays) is therefore released when the call returns. What it returns is a plain value or
+// an object with a reference of its own. At the start of the function: the returned expression is evaluated before the pool
+// is drained.
+#define DRAIN_AUTORELEASED_ON_RETURN \
+    NSAutoreleasePool *callPool __attribute__((cleanup(drainCallPool), unused)) = [[NSAutoreleasePool alloc] init]
+
+static void drainCallPool(NSAutoreleasePool **pool) {
+    [*pool drain];
+}
 
 // The displays are the ones the window system connection of this process reports (see
 // -[CGSConnection createScreens]); CoreGraphics knows nothing of the frameworks above it.
@@ -234,6 +247,7 @@ static CGPoint globalFromScreenWindowPoint(CGPoint point) {
 static void framebufferScreenWindowChanged(CGDirectDisplayID display);
 
 CGError _CGSDisplaySetScreenWindow(CGDirectDisplayID display, CGSConnectionID cid, CGSWindowID wid, CGSize size) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (wid == 0) {
         pthread_mutex_lock(&gScreenWindowLock);
         CGSWindow *old = gScreenWindow;
@@ -295,6 +309,7 @@ CGError _CGSDisplaySetScreenWindowScale(CGDirectDisplayID display, uint32_t scal
 }
 
 CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t across, uint32_t down) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (across < 1 || across > 8 || down < 1 || down > 8)
         return kCGErrorRangeCheck;
     BOOL connected;
@@ -323,6 +338,7 @@ CGError _CGSDisplaySetScreenWindowScales(CGDirectDisplayID display, uint32_t acr
 }
 
 CGError _CGSDisplaySetLogicalSize(CGDirectDisplayID display, CGSize size) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (size.width == 0 && size.height == 0) {
         pthread_mutex_lock(&gScreenWindowLock);
         CGDirectDisplayID old = gLogicalDisplay;
@@ -389,6 +405,7 @@ static BOOL copyScreenWindowPlace(CGDirectDisplayID *display, CGSize *size, CGPo
 }
 
 CGError _CGSDisplayGetLogicalFrameOffset(CGDirectDisplayID display, CGPoint *offset) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGDirectDisplayID logical;
     CGSize size;
     CGPoint where;
@@ -429,6 +446,7 @@ static id<CGSPointerController> pointerController(void) {
 }
 
 CGDirectDisplayID CGMainDisplayID(void) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSArray<CGSScreen *> *screens = activeScreens(NULL);
 
     return [screens count] > 0 ? [[screens objectAtIndex: 0] displayID]
@@ -469,6 +487,7 @@ static void deliverDisplayIDs(const CGDirectDisplayID *ids, uint32_t total,
 
 // The online displays are the active ones: the backends list only outputs that show something.
 static CGError listDisplays(uint32_t maxDisplays, CGDirectDisplayID *out, uint32_t *count) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -550,6 +569,7 @@ static CGError displaysMatching(CGPoint point, CGRect rect, BOOL isPoint,
                                 uint32_t maxDisplays, CGDirectDisplayID *displays,
                                 uint32_t *matchingDisplayCount)
 {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -589,6 +609,7 @@ CGError CGGetDisplaysWithRect(CGRect rect, uint32_t maxDisplays,
 }
 
 CGRect CGDisplayBounds(CGDirectDisplayID displayIndex) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayIndex);
 
     return screen != nil ? [screen bounds] : CGRectZero;
@@ -718,6 +739,7 @@ CGDirectDisplayID CGDisplayMirrorsDisplay(CGDirectDisplayID display) {
 // (tier 2). Test: tests/coregraphics-display-configuration.c.
 // GUESS: the null display answers the queries like any other ID that is no display.
 static boolean_t falseForDisplay(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     return screenForDisplayID(activeScreens(NULL), display) != nil ? 0 : (boolean_t) -1;
 }
 
@@ -742,6 +764,7 @@ CGDirectDisplayID CGDisplayPrimaryDisplay(CGDirectDisplayID display) {
 // NULL for a display that does not exist, as on macOS 10.14.4 and 26.7.3 (observed through the public API;
 // tests/coregraphics-displays-without-appkit.m).
 CGDisplayModeRef CGDisplayCopyDisplayMode(CGDirectDisplayID displayId) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayId);
     NSDictionary *current = [screen currentModeDictionary];
     if (current == nil)
@@ -836,6 +859,7 @@ const CFStringRef kCGSDisplayColorTargetMaxFALLKey = CFSTR("TargetMaxFALL");
 CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
                                         CFDictionaryRef options)
 {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSUInteger current = 0;
     NSArray *modes = backendModesForDisplay(displayIndex, &current);
     if (modes == nil)
@@ -848,6 +872,7 @@ CFArrayRef CGDisplayCopyAllDisplayModes(CGDirectDisplayID displayIndex,
 }
 
 double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     CGFloat scale = [screen backingScale];
 
@@ -855,6 +880,7 @@ double _CGSDisplayBackingScaleFactor(CGDirectDisplayID display) {
 }
 
 bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || ![screen hasNativeFrame] || frame == NULL)
@@ -864,6 +890,7 @@ bool _CGSDisplayNativeFrame(CGDirectDisplayID display, CGRect *frame) {
 }
 
 CGRect _CGSDisplayFreeArea(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil)
@@ -872,18 +899,21 @@ CGRect _CGSDisplayFreeArea(CGDirectDisplayID display) {
 }
 
 CFDataRef _CGSDisplayCopyEDID(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFDataRef) [[screen edid] retain];
 }
 
 CFStringRef _CGSDisplayCopyOutputName(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFStringRef) [[screen name] retain];
 }
 
 CFDictionaryRef _CGSDisplayCopyColorInfo(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     return (CFDictionaryRef) [[screen colorInfo] retain];
@@ -947,6 +977,7 @@ static CFUUIDRef createUUID(NSData *data) {
 }
 
 CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSArray<CGSScreen *> *screens = windowSystemScreens(NULL);
 
     for (NSUInteger i = 0; i < [screens count]; i++) {
@@ -957,6 +988,7 @@ CFUUIDRef _CGSDisplayCopyUUID(CGDirectDisplayID display) {
 }
 
 CGDirectDisplayID _CGSDisplayForUUID(CFUUIDRef uuid) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (uuid == NULL)
         return kCGNullDirectDisplay;
     CFUUIDBytes wanted = CFUUIDGetUUIDBytes(uuid);
@@ -1000,6 +1032,7 @@ static bool screenSizeFromEDID(const uint8_t *bytes, size_t length,
 }
 
 CGSize CGDisplayScreenSize(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     /* Zero for an invalid display, as documented. Callers that divide by this
      * size must handle 0; an unknown id is not silently answered for the main
      * display. */
@@ -1180,6 +1213,7 @@ CGError CGWarpMouseCursorPosition(CGPoint newCursorPosition) {
 }
 
 CGError CGDisplayMoveCursorToPoint(CGDirectDisplayID displayID, CGPoint newCursorPosition) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     // The point is relative to the upper-left corner of that display.
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), displayID);
     if (!screen || CGRectIsEmpty([screen bounds]))
@@ -1314,6 +1348,10 @@ static NSDictionary *legacyModeDictionary(NSDictionary *mode, NSUInteger index, 
     // The value is the one CGDisplayModeIsUsableForDesktopGUI gives for the mode.
     if ([legacy objectForKey: (NSString *) kCGDisplayModeUsableForDesktopGUI] == nil)
         [legacy setObject: (id) kCFBooleanTrue forKey: (NSString *) kCGDisplayModeUsableForDesktopGUI];
+    // Whether the mode can be set without asking the user to confirm it. The backends list only modes that the display
+    // reports as its own.
+    if ([legacy objectForKey: (NSString *) kCGDisplayModeIsSafeForHardware] == nil)
+        [legacy setObject: (id) kCFBooleanTrue forKey: (NSString *) kCGDisplayModeIsSafeForHardware];
     return legacy;
 }
 
@@ -1391,6 +1429,7 @@ CFDictionaryRef CGDisplayCurrentMode(CGDirectDisplayID display) {
 }
 
 static size_t legacyModeNumber(CGDirectDisplayID display, CFStringRef key) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     return [[legacyCurrentMode(display) objectForKey: (NSString *) key] unsignedLongValue];
 }
 
@@ -1762,6 +1801,7 @@ void CGRestorePermanentDisplayConfiguration(void) {
 // display that only has a change that needs nothing done). Every mode is checked before any is applied, and the
 // displays already switched are switched back when one fails.
 CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     initDisplayState();
     NSMutableDictionary *wanted = [NSMutableDictionary dictionary], *before = [NSMutableDictionary dictionary];
     NSMutableDictionary *wantedDepths = [NSMutableDictionary dictionary], *beforeDepths = [NSMutableDictionary dictionary];
@@ -1909,6 +1949,7 @@ uint32_t CGDisplayGammaTableCapacity(CGDirectDisplayID display) {
 // nothing). Not documented. Evidence: black-box observation on macOS 10.14.4
 // (tier 2). Test: coregraphics-display-mode-switch, check 12.
 CGError CGDisplayCapture(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -1928,6 +1969,7 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
 // display that is neither captured nor was switched by this process, and one
 // that does not exist, give kCGErrorIllegalArgument (observed on macOS 10.14.4).
 CGError CGDisplayRelease(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -1949,6 +1991,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
 }
 
 CGError CGCaptureAllDisplays(void) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -1960,6 +2003,7 @@ CGError CGCaptureAllDisplays(void) {
 
 // kCGErrorFailure when nothing was captured or switched (observed on macOS 10.14.4).
 CGError CGReleaseAllDisplays(void) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (displayConnection() == nil)
         return kCGErrorInvalidConnection;
     initDisplayState();
@@ -1982,6 +2026,7 @@ CGError CGReleaseAllDisplays(void) {
 }
 
 boolean_t CGDisplayIsCaptured(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (gDisplayState == nil)
         return FALSE;
     @synchronized(gDisplayStateLock) {
@@ -2263,6 +2308,7 @@ __attribute__((visibility("default"))) void _CGSDisplayFramebufferPresentDue(voi
 }
 
 void *CGDisplayBaseAddress(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     // Rows are counted in pixels, which are not points on a scaled display.
     NSDictionary *mode = legacyCurrentMode(display);
     unsigned pixelsHigh = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
@@ -2390,6 +2436,7 @@ static CGError framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPer
 // is cleared and shown again as a whole. Nothing of the display changes. kCGErrorNoneAvailable for a program that does
 // not get such a block (see above), kCGErrorIllegalArgument for another depth.
 CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     // The block is in pixels, which are not the points of CGDisplayPixelsWide on a scaled display.
     NSDictionary *mode = legacyCurrentMode(display);
     unsigned pointsWide = (unsigned) CGDisplayPixelsWide(display), pointsHigh = (unsigned) CGDisplayPixelsHigh(display);
@@ -3001,6 +3048,7 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
 }
 
 void *CGDisplayAddressForPosition(CGDirectDisplayID display, CGDisplayCoord x, CGDisplayCoord y) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSDictionary *mode = legacyCurrentMode(display);
     unsigned width = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
     unsigned height = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
@@ -3120,8 +3168,12 @@ double CGDisplayRotation(CGDirectDisplayID display) {
     return 0.0;
 }
 
+// QUIRK: an ID that names no display has the sRGB colour space. Black-box observation of macOS 15.8.3 (arm64 and
+// x86_64, tier 2). No colour description of a display is used here, so every display has that space; unlike a
+// device space it has ICC data, from which ColorSync makes the profile of the display.
+// Test: tests/coregraphics-display-color-space.c
 CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
-    return CGColorSpaceCreateDeviceRGB();
+    return CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 }
 
 // The screen under `rect` as the window system gives it, NULL where it does not: a ScreenCast portal is then asked.
@@ -3406,6 +3458,7 @@ id CGDirectDisplayCopyCurrentMetalDevice(CGDirectDisplayID displayID) {
 // kCGErrorIllegalArgument (macOS was not asked).
 // The numbering is the backend's, without the 16-bit entries CGDisplayAvailableModes adds for old SDKs.
 CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || mode == NULL)
@@ -3422,6 +3475,7 @@ CGError CGSGetCurrentDisplayMode(CGDirectDisplayID display, int *mode) {
 // GUESS: an unknown display returns kCGErrorIllegalArgument (matching CGSGetCurrentDisplayMode).
 // Test: tests/coregraphics-cgs-display-modes-count.c
 CGError CGSGetNumberOfDisplayModes(CGDirectDisplayID display, int *count) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
 
     if (screen == nil || count == NULL)
@@ -3454,6 +3508,7 @@ CGError CGSGetDisplayBounds(CGDirectDisplayID display, CGRect *bounds) {
 // 1001); GUESS: the same for one past the last mode.
 // Lists the backend's modes only, at 32 bits a pixel (see CGSGetCurrentDisplayMode).
 CGError CGSGetDisplayModeDescriptionOfLength(CGDirectDisplayID display, int modeNumber, void *buffer, int length) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     CGSScreen *screen = screenForDisplayID(activeScreens(NULL), display);
     NSArray *modes = [screen modes];
 

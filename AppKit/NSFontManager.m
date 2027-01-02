@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSFontCollection.h>
 #import <AppKit/NSFontFamily.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSFontPanel.h>
@@ -98,30 +99,58 @@ static Class _fontPanelFactory;
     return _currentFontAction;
 }
 
+- (void) removeFontDescriptor: (NSFontDescriptor *) descriptor fromCollection: (NSString *) name {
+    if (descriptor == nil || name == nil)
+        return;
+    NSFontCollectionVisibility visibility = NSFontCollectionVisibilityProcess;
+    NSFontCollection *collection = [NSFontCollection fontCollectionWithName: name visibility: visibility];
+    if (collection == nil) {
+        visibility = NSFontCollectionVisibilityUser;
+        collection = [NSFontCollection fontCollectionWithName: name visibility: visibility];
+    }
+    if (collection == nil)
+        return;
+    NSMutableFontCollection *updated = [[collection mutableCopy] autorelease];
+    NSUInteger before = [[updated queryDescriptors] count];
+    [updated removeQueryForDescriptors: [NSArray arrayWithObject: descriptor]];
+    if ([[updated queryDescriptors] count] != before)
+        [NSFontCollection showFontCollection: updated withName: name visibility: visibility error: NULL];
+}
+
 - (NSArray *) collectionNames {
-    NSUnimplementedMethod();
-    return nil;
+    return [NSFontCollection allFontCollectionNames];
 }
 
 - (BOOL) addCollection: (NSString *) name options: (int) options {
-    NSUnimplementedMethod();
-    return 0;
+    NSFontCollectionVisibility visibility = (options & NSFontCollectionApplicationOnlyMask)
+            ? NSFontCollectionVisibilityProcess : NSFontCollectionVisibilityUser;
+    NSFontCollection *empty = [NSFontCollection fontCollectionWithDescriptors: [NSArray array]];
+    return [NSFontCollection showFontCollection: empty withName: name visibility: visibility error: NULL];
 }
 
-- (void) addFontDescriptors: (NSArray *) descriptors
-               toCollection: (NSString *) name
-{
-    NSUnimplementedMethod();
+- (void) addFontDescriptors: (NSArray *) descriptors toCollection: (NSString *) name {
+    if ([descriptors count] == 0 || name == nil)
+        return;
+    NSFontCollectionVisibility visibility = NSFontCollectionVisibilityProcess;
+    NSFontCollection *collection = [NSFontCollection fontCollectionWithName: name visibility: visibility];
+    if (collection == nil) {
+        visibility = NSFontCollectionVisibilityUser;
+        collection = [NSFontCollection fontCollectionWithName: name visibility: visibility];
+    }
+    if (collection == nil)
+        return;
+    NSMutableFontCollection *updated = [[collection mutableCopy] autorelease];
+    [updated addQueryForDescriptors: descriptors];
+    [NSFontCollection showFontCollection: updated withName: name visibility: visibility error: NULL];
 }
 
 - (BOOL) removeCollection: (NSString *) name {
-    NSUnimplementedMethod();
-    return 0;
+    NSFontCollectionVisibility visibility = NSFontCollectionVisibilityProcess | NSFontCollectionVisibilityUser;
+    return [NSFontCollection hideFontCollectionWithName: name visibility: visibility error: NULL];
 }
 
 - (NSArray *) fontDescriptorsInCollection: (NSString *) name {
-    NSUnimplementedMethod();
-    return nil;
+    return [[NSFontCollection fontCollectionWithName: name] queryDescriptors];
 }
 
 - (NSArray *) availableFonts {
@@ -688,6 +717,19 @@ static const char NSFontManagerEnabledKey;
 
     NSLog(@"convertWeight: %d ofFont: %@ ignored", heavierNotLighter, font);
     return font;
+}
+
+- (NSFontTraitMask) convertFontTraits: (NSFontTraitMask) traits {
+    if (_currentFontAction == NSAddTraitFontAction) {
+        traits |= _currentTrait & ~(NSUnboldFontMask | NSUnitalicFontMask);
+        if (_currentTrait & NSUnboldFontMask)
+            traits &= ~NSBoldFontMask;
+        if (_currentTrait & NSUnitalicFontMask)
+            traits &= ~NSItalicFontMask;
+    } else if (_currentFontAction == NSRemoveTraitFontAction) {
+        traits &= ~_currentTrait;
+    }
+    return traits;
 }
 
 - (NSDictionary *) convertAttributes: (NSDictionary *) attributes {

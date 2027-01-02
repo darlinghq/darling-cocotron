@@ -15,6 +15,9 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <Foundation/NSArray.h>
+#import <Foundation/NSGeometry.h>
+
 #import <Foundation/NSObject.h>
 #import <Foundation/NSSet.h>
 
@@ -41,4 +44,11 @@ API_AVAILABLE(macos(10.13))
 - (NSUserInterfaceCompressionOptions *) optionsByAddingOptions: (NSUserInterfaceCompressionOptions *) options;
 - (NSUserInterfaceCompressionOptions *) optionsByRemovingOptions: (NSUserInterfaceCompressionOptions *) options;
 
+@end
+
+API_AVAILABLE(macos(10.13))
+@protocol NSUserInterfaceCompression <NSObject>
+@property(readonly, copy) NSUserInterfaceCompressionOptions *activeCompressionOptions;
+- (void) compressWithPrioritizedCompressionOptions: (NSArray<NSUserInterfaceCompressionOptions *> *) options;
+- (NSSize) minimumSizeWithPrioritizedCompressionOptions: (NSArray<NSUserInterfaceCompressionOptions *> *) options;
 @end

@@ -20,6 +20,7 @@
 #import <AppKit/NSLayoutAnchor.h>
 #import <AppKit/NSLayoutConstraint.h>
 #import "NSLayoutConstraintInternal.h"
+#import "DarlingLayoutEngine.h"
 #include <math.h>
 
 @implementation NSLayoutAnchor
@@ -34,6 +35,14 @@
         _attribute = attribute;
     }
     return self;
+}
+
+- (BOOL) hasAmbiguousLayout {
+    return DarlingLayoutHasAmbiguity(_item ?: [[self _distanceStart] item], self);
+}
+
+- (NSArray *) constraintsAffectingLayout {
+    return DarlingLayoutAffectingConstraints(_item ?: [[self _distanceStart] item], self, -1);
 }
 
 - (NSString *) name {

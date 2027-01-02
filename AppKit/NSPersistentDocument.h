@@ -38,6 +38,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                       storeOptions:
                                               (NSDictionary *) storeOptions
                                              error: (NSError **) error;
+- (BOOL) configurePersistentStoreCoordinatorForURL: (NSURL *) url
+                                            ofType: (NSString *) fileType
+                                             error: (NSError **) error;
 - (NSString *) persistentStoreTypeForFileType: (NSString *) fileType;
 
 - (BOOL) hasUndoManager;

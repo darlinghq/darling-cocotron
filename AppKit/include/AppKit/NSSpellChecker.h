@@ -64,6 +64,8 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
     NSCorrectionResponseReverted,
 };
 
+@protocol NSTextInputClient;
+
 @interface NSSpellChecker : NSObject {
     NSPanel *_spellingPanel;
     NSViewController *_spellingViewController;
@@ -198,6 +200,17 @@ typedef NS_ENUM(NSInteger, NSCorrectionResponse) {
                              inString: (NSString *) string
                              language: (NSString *) language
                inSpellDocumentWithTag: (NSInteger) tag;
+- (void) showInlinePredictionForCandidates: (NSArray<NSTextCheckingResult *> *) candidates
+                                    client: (id<NSTextInputClient>) client API_AVAILABLE(macos(15.0));
++ (BOOL) isAutomaticInlinePredictionEnabled API_AVAILABLE(macos(15.0));
+- (nullable NSArray<NSString *> *) guessesForWord: (NSString *) word;
+- (void) forgetWord: (NSString *) word;
+- (nullable NSString *) languageForWordRange: (NSRange) range inString: (NSString *) string
+                                 orthography: (nullable NSOrthography *) orthography;
+- (BOOL) deletesAutospaceBetweenString: (NSString *) preceding andString: (NSString *) following
+                               language: (NSString *) language;
+- (BOOL) preventsAutocorrectionBeforeString: (NSString *) string language: (NSString *) language;
+
 + (BOOL) isAutomaticSpellingCorrectionEnabled;
 
 #if defined(NS_BLOCKS) || defined(__BLOCKS__)

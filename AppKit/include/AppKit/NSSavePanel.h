@@ -40,11 +40,15 @@ enum {
 // Sent when the folder shown by the panel changes, and once when it is shown.
 - (void) panel: (id) sender didChangeToDirectoryURL: (nullable NSURL *) url;
 - (void) panelSelectionDidChange: (nullable id) sender;
+- (nullable NSString *) panel: (id) sender userEnteredFilename: (NSString *) filename confirmed: (BOOL) confirmed;
+- (void) panel: (id) sender willExpand: (BOOL) expanding;
 @end
 
 // Legacy ObjC ABI (i386): instance size must stay 0xf8, Apple's; an
 // application's subclass is laid out right after it. New state goes to a
 // side structure, never to a larger ivar block.
+@class UTType;
+
 @interface NSSavePanel : NSPanel {
     NSString *_dialogTitle;
 
@@ -153,6 +157,13 @@ enum {
 #pragma clang diagnostic pop
 - (IBAction) _selectFile: (null_unspecified id) sender;
 - (IBAction) _cancel: (null_unspecified id) sender;
+
+- (BOOL) allowsOtherFileTypes;
+@property(readonly, getter=isExpanded) BOOL expanded;
+@property(nullable, strong) UTType *currentContentType API_AVAILABLE(macos(11.0));
+@property BOOL showsContentTypes API_AVAILABLE(macos(26.0));
+- (void) selectText: (nullable id) sender;
+- (void) validateVisibleColumns;
 @end
 
 NS_ASSUME_NONNULL_END

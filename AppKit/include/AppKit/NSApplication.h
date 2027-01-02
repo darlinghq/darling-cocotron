@@ -177,6 +177,7 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
         NSMenu *_servicesMenu;
         NSMenu *_appleMenu;
         NSMenu *_helpMenu;
+        NSMenu *_dockMenuOutlet;
 
         NSImage *_applicationIconImage;
 
@@ -381,6 +382,11 @@ typedef NSString *NSAboutPanelOptionKey NS_TYPED_ENUM;
 - (BOOL) _mayTakeInputFocus;
 - (void) _systemFocusMovedToAnotherClient;
 
+- (NSModalSession) beginModalSessionForWindow: (NSWindow *) window
+                             relativeToWindow: (nullable NSWindow *) parent;
+- (NSInteger) runModalForWindow: (NSWindow *) window
+                 relativeToWindow: (nullable NSWindow *) parent;
+@property(readonly, getter=isProtectedDataAvailable) BOOL protectedDataAvailable API_AVAILABLE(macos(10.13));
 @end
 
 @interface NSApplication (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
@@ -406,6 +412,7 @@ APPKIT_EXPORT __kindof NSApplication *NSApp;
         openTempFile: (NSString *) filename;
 - (BOOL) application: (NSApplication *) theApplication
            printFile: (NSString *) filename;
+- (void) application: (NSApplication *) application printFiles: (NSArray<NSString *> *) fileNames;
 - (NSApplicationPrintReply) application: (NSApplication *) application
                              printFiles: (NSArray<NSString *> *) fileNames
                            withSettings: (NSDictionary *) printSettings

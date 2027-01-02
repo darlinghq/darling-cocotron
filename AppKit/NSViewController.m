@@ -58,7 +58,13 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 }
 
 - initWithCoder: (NSCoder *) coder {
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, [NSViewController class], coder);
+    if (made != nil)
+        return made;
+#endif
     if ([coder allowsKeyedCoding]) {
+        NS_EXTRA(NSViewController, self)->_sourceItemView = [[coder decodeObjectForKey: @"NSSourceItemView"] retain];
         _nibName = [[coder decodeObjectForKey: @"NSNibName"] copy];
         _title = [[coder decodeObjectForKey: @"NSTitle"] copy];
         NSString *bundleIdentifier =
@@ -87,7 +93,14 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     return self;
 }
 
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding] && NS_EXTRA(NSViewController, self)->_sourceItemView != nil)
+        [coder encodeObject: NS_EXTRA(NSViewController, self)->_sourceItemView forKey: @"NSSourceItemView"];
+}
+
 - (void) dealloc {
+    [NS_EXTRA(NSViewController, self)->_sourceItemView release];
     unlinkView(self, _view);
     if (NS_EXTRA_ALLOCATED(NSViewController, self)) {
         [self _removePreferredSizeConstraints];
@@ -107,13 +120,80 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
     [super dealloc];
 }
 
+- (NSView *) viewIfLoaded {
+    return _view;
+}
+
+- (NSExtensionContext *) extensionContext {
+    // A standalone view controller has no extension host.
+    return [[self parentViewController] extensionContext];
+}
+
+// What a service with a user interface tells its host, and how the host's limits come back. There are no such services
+// here, so these are kept but place nothing. Test: tests/appkit-layout-controls-api.m
+- (NSView *) sourceItemView {
+    return NS_EXTRA(NSViewController, self)->_sourceItemView;
+}
+
+- (void) setSourceItemView: (NSView *) view {
+    [view retain];
+    [NS_EXTRA(NSViewController, self)->_sourceItemView release];
+    NS_EXTRA(NSViewController, self)->_sourceItemView = view;
+}
+
+- (NSPoint) preferredScreenOrigin {
+    return NS_EXTRA(NSViewController, self)->_preferredScreenOrigin;
+}
+
+- (void) setPreferredScreenOrigin: (NSPoint) origin {
+    NS_EXTRA(NSViewController, self)->_preferredScreenOrigin = origin;
+}
+
+- (NSSize) preferredMinimumSize {
+    return NSMakeSize(20, 20);
+}
+
+- (NSSize) preferredMaximumSize {
+    return NSMakeSize(CGFLOAT_MAX, CGFLOAT_MAX);
+}
+
+- (void) preferredContentSizeDidChangeForViewController: (NSViewController *) controller {
+}
+
+// Sent to the view controller of a service when its host resizes it, not for other size changes.
+- (void) viewWillTransitionToSize: (NSSize) size {
+}
+
+// QUIRK: the parent and the presenter are told from the run loop, once for all changes until then, and the presenter also
+// when the controller is presented. Not documented. Evidence: black-box observation on macOS 10.14.4, 26.7.3 and 27.3
+// (tier 2). Test: tests/appkit-layout-controls-api.m
+- (void) _tellPreferredContentSizeChanged {
+    [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_deliverPreferredContentSizeChange) object: nil];
+    if ([self parentViewController] == nil && [self presentingViewController] == nil)
+        return;
+    [self performSelector: @selector(_deliverPreferredContentSizeChange)
+               withObject: nil
+               afterDelay: 0
+                  inModes: [NSArray arrayWithObjects: NSRunLoopCommonModes, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode, nil]];
+}
+
+- (void) _deliverPreferredContentSizeChange {
+    NSViewController *parent = [self parentViewController], *presenter = [self presentingViewController];
+    [parent preferredContentSizeDidChangeForViewController: self];
+    if (presenter != parent)
+        [presenter preferredContentSizeDidChangeForViewController: self];
+}
+
 - (NSSize) preferredContentSize {
     return NS_EXTRA(NSViewController, self)->_preferredContentSize;
 }
 
 - (void) setPreferredContentSize: (NSSize) size {
+    BOOL changed = !NSEqualSizes(NS_EXTRA(NSViewController, self)->_preferredContentSize, size);
     NS_EXTRA(NSViewController, self)->_preferredContentSize = size;
     [self _updatePreferredSizeConstraints];
+    if (changed)
+        [self _tellPreferredContentSizeChanged];
 }
 
 - (void) _removePreferredSizeConstraints {

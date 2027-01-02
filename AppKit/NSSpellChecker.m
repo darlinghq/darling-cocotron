@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSSpellCheckerTagData.h"
 #import "NSSpellingViewController.h"
 #import <AppKit/AKSpellEngines.h>
+#import <AppKit/NSAttributedString.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPanel.h>
@@ -79,6 +80,48 @@ static BOOL automaticSettingEnabled(NSString *key) {
     return value ? [value boolValue] : NO;
 }
 
+// Whether there is a letter or digit in the range. The marks that the alphanumeric set also holds, a variation
+// selector for one, are neither.
+static BOOL hasLetterOrDigit(NSString *string, NSRange range) {
+    NSCharacterSet *alphanumeric = [NSCharacterSet alphanumericCharacterSet];
+    NSCharacterSet *marks = [NSCharacterSet nonBaseCharacterSet];
+
+    for (NSUInteger i = range.location; i < NSMaxRange(range); i++) {
+        UTF32Char character = [string characterAtIndex: i];
+        if (CFStringIsSurrogateHighCharacter(character) && i + 1 < NSMaxRange(range)) {
+            unichar low = [string characterAtIndex: i + 1];
+            if (CFStringIsSurrogateLowCharacter(low)) {
+                character = CFStringGetLongCharacterForSurrogatePair(character, low);
+                i++;
+            }
+        }
+        if ([alphanumeric longCharacterIsMember: character] && ![marks longCharacterIsMember: character])
+            return YES;
+    }
+    return NO;
+}
+
+// substringWithRange: does not check the range of a CF string in a release build. NSNotFound is past any length.
+static void checkRange(NSString *string, NSRange range) {
+    NSUInteger length = [string length];
+
+    if (range.location > length || range.length > length - range.location)
+        [NSException raise: NSRangeException format: @"The range is not inside the string"];
+}
+
+// The checking options that ask for a language.
+static NSDictionary *languageOptions(NSString *language) {
+    NSDictionary *languageMap =
+            [NSDictionary dictionaryWithObject: [NSArray arrayWithObject: language]
+                                        forKey: @"Latn"];
+    NSOrthography *orthography =
+            [NSOrthography orthographyWithDominantScript: @"Latn"
+                                             languageMap: languageMap];
+
+    return [NSDictionary dictionaryWithObject: orthography
+                                       forKey: NSTextCheckingOrthographyKey];
+}
+
 @implementation NSSpellChecker
 
 - init {
@@ -122,6 +165,14 @@ static NSSpellChecker *shared = nil;
     return [[NSLocale currentLocale] localeIdentifier];
 }
 
+// A nil language is the one set on the checker, else the user's locale.
+- (NSString *) _languageOrDefault: (NSString *) language {
+    if (language != nil)
+        return language;
+
+    return _language ? _language : [self currentLanguage];
+}
+
 - (NSArray *) availableLanguages {
     static NSMutableArray *availableLanguages = nil;
     if (availableLanguages == nil) {
@@ -141,7 +192,7 @@ static NSSpellChecker *shared = nil;
 - (NSArray *) userPreferredLanguages {
     static NSMutableArray *userPreferredLanguages = nil;
     if (userPreferredLanguages == nil) {
-        NSMutableArray *userPreferredLanguages = [[NSMutableArray alloc] init];
+        userPreferredLanguages = [[NSMutableArray alloc] init];
         NSArray *availableLanguages = [self availableLanguages];
         NSArray *allPreferredLanguages = [NSLocale preferredLanguages];
 
@@ -261,8 +312,23 @@ static NSSpellChecker *shared = nil;
 - (NSInteger) countWordsInString: (NSString *) string
                         language: (NSString *) language
 {
-    NSUnimplementedMethod();
-    return 0;
+    // The words are those of the text views, which do not depend on the
+    // language.
+    NSAttributedString *text = [[[NSAttributedString alloc]
+            initWithString: string ? string : @""] autorelease];
+    NSUInteger end = 0, length = [text length];
+    NSInteger count = 0;
+
+    while (end < length) {
+        NSUInteger start = end;
+        end = [text nextWordFromIndex: end forward: YES];
+        // Without a further word the end is that of the text, and what is
+        // before it has no letter or digit.
+        if (hasLetterOrDigit(string, NSMakeRange(start, end - start)))
+            count++;
+    }
+
+    return count;
 }
 
 - (NSRange) checkSpellingOfString: (NSString *) string
@@ -271,7 +337,7 @@ static NSSpellChecker *shared = nil;
     return [self
              checkSpellingOfString: string
                         startingAt: offset
-                          language: [[NSLocale currentLocale] localeIdentifier]
+                          language: nil
                               wrap: NO
             inSpellDocumentWithTag: 0
                          wordCount: NULL];
@@ -284,39 +350,45 @@ static NSSpellChecker *shared = nil;
            inSpellDocumentWithTag: (NSInteger) tag
                         wordCount: (NSInteger *) wordCount
 {
+    language = [self _languageOrDefault: language];
 
-    NSMutableDictionary *options = [NSMutableDictionary dictionary];
+    NSDictionary *options = language ? languageOptions(language)
+                                     : [NSDictionary dictionary];
 
-    if (language == nil) {
-        language = [self currentLanguage];
-    }
+    NSArray *misspellings = [self _misspellingsInString: string
+                                                  range: NSMakeRange(offset, [string length] - offset)
+                                                options: options
+                                 inSpellDocumentWithTag: tag
+                                              wordCount: wordCount];
 
-    if (language != nil) {
-        NSDictionary *languageMap = [NSDictionary
-                dictionaryWithObject: [NSArray arrayWithObject: language]
-                              forKey: @"Latn"];
-        NSOrthography *orthography =
-                [NSOrthography orthographyWithDominantScript: @"Latn"
-                                                 languageMap: languageMap];
+    return [misspellings count] ? [[misspellings objectAtIndex: 0] range] : NSMakeRange(0, 0);
+}
 
-        [options setObject: orthography forKey: NSTextCheckingOrthographyKey];
-    }
-
+// The engine's spelling results, without those for a learned or ignored word: such a word is acceptable to the user.
+- (NSArray *) _misspellingsInString: (NSString *) string
+                              range: (NSRange) range
+                            options: (NSDictionary *) options
+             inSpellDocumentWithTag: (NSInteger) tag
+                          wordCount: (NSInteger *) wordCount
+{
     NSArray *checking = [self checkString: string
-                                    range: NSMakeRange(offset,
-                                                       [string length] - offset)
+                                    range: range
                                     types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
                                   options: options
                    inSpellDocumentWithTag: tag
                               orthography: NULL
                                 wordCount: wordCount];
+    NSArray *ignored = [self ignoredWordsInSpellDocumentWithTag: tag];
+    NSMutableArray *misspellings = [NSMutableArray array];
 
-    if ([checking count] == 0)
-        return NSMakeRange(0, 0);
+    for (NSTextCheckingResult *result in checking) {
+        NSString *word = [string substringWithRange: [result range]];
 
-    NSTextCheckingResult *first = [checking objectAtIndex: 0];
+        if (![self hasLearnedWord: word] && ![ignored containsObject: word])
+            [misspellings addObject: result];
+    }
 
-    return [first range];
+    return misspellings;
 }
 
 - (NSRange) checkGrammarOfString: (NSString *) string
@@ -463,8 +535,8 @@ static NSString *candidateReplacement(NSString *word) {
 
     // As for requestCheckingOfString:, the spell engine is used on the main
     // queue. The candidates are the word as typed, then the engine's guesses
-    // for it; macOS also offers completions, which Darling's engine does not
-    // make (see completionsForPartialWordRange:). The handler is called on
+    // for it; macOS also offers completions, which are not added here. The
+    // handler is called on
     // another queue, as on macOS 26.7.3 (observed).
     dispatch_async(dispatch_get_main_queue(), ^{
         NSMutableArray<NSTextCheckingResult *> *candidates = [NSMutableArray array];
@@ -493,6 +565,56 @@ static NSString *candidateReplacement(NSString *word) {
     return sequenceNumber;
 }
 #endif
+
+- (NSArray *) guessesForWord: (NSString *) word {
+    if ([word length] == 0)
+        return nil;
+    return [self guessesForWordRange: NSMakeRange(0, [word length]) inString: word
+                            language: [self language] inSpellDocumentWithTag: 0];
+}
+
+// nil when the orthography does not tell (macOS 10.14.4 and 27.3); the language is not guessed from the text.
+- (NSString *) languageForWordRange: (NSRange) range inString: (NSString *) string
+                         orthography: (NSOrthography *) orthography {
+    return [orthography dominantLanguage];
+}
+
+static BOOL characterIsOneOf(unichar character, const unichar *characters, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        if (characters[i] == character)
+            return YES;
+    return NO;
+}
+
+// Whether what follows takes the place of the space that completing a word added. Like
+// -preventsAutocorrectionBeforeString:language:, it goes by the first character after the word alone.
+// QUIRK: the characters. Not documented. Evidence: black-box observation on macOS 10.14.4 and 27.3 (tier 2) with every
+// character up to U+00FF and in U+2000-U+206F, which also do not depend on the language or the text before.
+// Test: tests/appkit-text-system-apis.m
+- (BOOL) deletesAutospaceBetweenString: (NSString *) preceding andString: (NSString *) following
+                               language: (NSString *) language {
+    static const unichar deleting[] = {' ', '!', ')', ',', '-', '.', '/', ':', ';', '?', ']', '}',
+                                       0xA0, 0x203C, 0x203D, 0x2048, 0x2049};
+    if ([following length] == 0)
+        return NO;
+    return characterIsOneOf([following characterAtIndex: 0], deleting, sizeof(deleting) / sizeof(*deleting));
+}
+
+- (BOOL) preventsAutocorrectionBeforeString: (NSString *) string language: (NSString *) language {
+    static const unichar preventing[] = {'#', '$', '%', '&', '\'', '(', '*', '+', '=', '>', '@', '[', '\\', ']', '^', '_',
+                                         '|', 0x2019};
+    return [string length] > 0 &&
+           characterIsOneOf([string characterAtIndex: 0], preventing, sizeof(preventing) / sizeof(*preventing));
+}
+
++ (BOOL) isAutomaticInlinePredictionEnabled {
+    // The current spell engine does not provide inline predictions.
+    return NO;
+}
+
+- (void) showInlinePredictionForCandidates: (NSArray *) candidates client: (id<NSTextInputClient>) client {
+    // There is no inline-prediction presentation service.
+}
 
 - (NSArray *) guessesForWordRange: (NSRange) range
                          inString: (NSString *) string
@@ -570,8 +692,18 @@ static NSString *candidateReplacement(NSString *word) {
                                     language: (NSString *) language
                       inSpellDocumentWithTag: (NSInteger) tag
 {
-    NSUnimplementedMethod();
-    return 0;
+    // Before the engine sees it.
+    checkRange(string, partialWordRange);
+
+    language = [self _languageOrDefault: language];
+
+    // The words and their order are the engine's; without one there are none.
+    NSArray *completions = [[[self class] _currentSpellEngine]
+            suggestCompletionsForPartialWordRange: partialWordRange
+                                         inString: string
+                                         language: language];
+
+    return completions ? completions : [NSArray array];
 }
 
 - (BOOL) hasLearnedWord: (NSString *) word {
@@ -579,11 +711,17 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 - (void) unlearnWord: (NSString *) word {
-    NSUnimplementedMethod();
+    if (word != nil)
+        [_learnedWords removeObject: word];
+}
+
+- (void) forgetWord: (NSString *) word {
+    [self unlearnWord: word];
 }
 
 - (void) learnWord: (NSString *) word {
-    [_learnedWords addObject: [[word copy] autorelease]];
+    if (word != nil)
+        [_learnedWords addObject: [[word copy] autorelease]];
 }
 
 - (NSArray *) userQuotesArrayForLanguage: (NSString *) language {
@@ -664,8 +802,32 @@ static NSString *candidateReplacement(NSString *word) {
                              language: (NSString *) language
                inSpellDocumentWithTag: (NSInteger) tag
 {
-    NSUnimplementedMethod();
-    return 0;
+    checkRange(string, range);
+    NSString *word = [string substringWithRange: range];
+
+    // A learned or ignored word is acceptable to the user.
+    if ([word length] == 0 || [self hasLearnedWord: word] ||
+        [[self ignoredWordsInSpellDocumentWithTag: tag] containsObject: word])
+        return nil;
+
+    language = [self _languageOrDefault: language];
+
+    // Only what the engine's text checking calls a correction of exactly this
+    // word; a misspelling or a guess is not one.
+    NSArray *results = [self checkString: string
+                                   range: range
+                                   types: (NSTextCheckingTypes) NSTextCheckingTypeCorrection
+                                 options: language ? languageOptions(language) : nil
+                  inSpellDocumentWithTag: tag
+                             orthography: NULL
+                               wordCount: NULL];
+
+    for (NSTextCheckingResult *result in results)
+        if ([result resultType] == NSTextCheckingTypeCorrection &&
+            NSEqualRanges([result range], range))
+            return [result replacementString];
+
+    return nil;
 }
 
 - (void) recordResponse: (NSCorrectionResponse) response

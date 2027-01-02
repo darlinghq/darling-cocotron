@@ -24,6 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCollectionViewLayoutInvalidationContext.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSController.h>
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSApplication.h>
@@ -32,9 +33,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDraggingItem.h>
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSImage.h>
+#import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <Foundation/NSNotification.h>
 #import <objc/runtime.h>
+#import "../NSViewDraggingImage-Private.h"
+#import "../NSKeyValueBinding/NSKVOBinder.h"
 #include <math.h>
 
 // Exported by AppKit but not declared in the public headers.
@@ -43,6 +47,10 @@ NSString *const NSCollectionElementKindSelectionRectIndicator =
         @"NSCollectionElementKindSelectionRectIndicator";
 
 // The private interface to UIFoundation's collection view layouts (UIFoundation's NSCollectionViewLayoutPrivate.h)
+@interface NSCollectionViewGridLayout (NSCollectionViewPrivate)
+- (void) _drawGridBackgroundInRect: (NSRect) rect;
+@end
+
 @interface NSCollectionViewLayout (NSCollectionViewPrivate)
 - (void) _setCollectionView: (NSCollectionView *) collectionView;
 @end
@@ -54,6 +62,7 @@ NSString *const NSCollectionElementKindSelectionRectIndicator =
 
 @interface NSCollectionViewItem (NSCollectionViewPrivate)
 - (void) _setCollectionView: (NSCollectionView *) collectionView;
+- (void) _unbindView;
 @end
 
 // QUIRK: a collection view in a clip view grows along one axis only. A horizontal flow layout makes it as wide as its
@@ -109,6 +118,101 @@ static NSSize sizeInClipView(NSCollectionViewLayout *layout, NSSize content, NSS
 
 // How far the mouse moves from where it was pressed on an item before a drag starts
 static const CGFloat dragThreshold = 3;
+
+// Marks the flow layout a nib without a layout is given, which content without a data source replaces with a grid
+static char kCVDefaultLayoutKey;
+
+// Lays out the content of a collection view without a data source: rows of equal cells, filled from the left. With a
+// minimum item width the cells share the width, up to the maximum width; otherwise they keep the prototype's size.
+// GUESS: only the meaning of the limits is documented, not the sizes chosen between them.
+@interface _NSCollectionViewContentGridLayout : NSCollectionViewLayout {
+@public
+    NSSize naturalSize; // of the item view, as first made
+    CGFloat preparedWidth;
+    NSSize cell;
+    NSUInteger columns, count;
+}
+@end
+
+static CGFloat clampItemLength(CGFloat length, CGFloat minimum, CGFloat maximum) {
+    if (maximum > 0)
+        length = MIN(length, maximum);
+    return MAX(length, minimum);
+}
+
+@implementation _NSCollectionViewContentGridLayout
+- (void) prepareLayout {
+    [super prepareLayout];
+    NSCollectionView *view = [self collectionView];
+    NSSize minimum = [view minItemSize], maximum = [view maxItemSize];
+    count = [view numberOfSections] > 0 ? [view numberOfItemsInSection: 0] : 0;
+    preparedWidth = NSWidth([view bounds]);
+
+    cell.width = clampItemLength(minimum.width > 0 ? minimum.width : naturalSize.width, minimum.width, maximum.width);
+    cell.height = clampItemLength(naturalSize.height, minimum.height, maximum.height);
+    columns = cell.width > 0 ? MAX((NSUInteger) (preparedWidth / cell.width), 1) : 1;
+    if ([view maxNumberOfColumns] > 0)
+        columns = MIN(columns, [view maxNumberOfColumns]);
+    if (minimum.width > 0)
+        cell.width = clampItemLength(floor(preparedWidth / columns), minimum.width, maximum.width);
+    // Objects beyond the maximum numbers of rows and columns are not displayed
+    if ([view maxNumberOfRows] > 0)
+        count = MIN(count, [view maxNumberOfRows] * columns);
+}
+
+- (NSSize) collectionViewContentSize {
+    return NSMakeSize(preparedWidth, ((count + columns - 1) / MAX(columns, 1)) * cell.height);
+}
+
+- (NSCollectionViewLayoutAttributes *) layoutAttributesForItemAtIndexPath: (NSIndexPath *) path {
+    if (path.section != 0 || path.item < 0 || (NSUInteger) path.item >= count)
+        return nil;
+    NSCollectionViewLayoutAttributes *attributes =
+        [NSCollectionViewLayoutAttributes layoutAttributesForItemWithIndexPath: path];
+    attributes.frame = NSMakeRect((path.item % columns) * cell.width, (path.item / columns) * cell.height,
+                                  cell.width, cell.height);
+    return attributes;
+}
+
+- (NSArray *) layoutAttributesForElementsInRect: (NSRect) rect {
+    NSMutableArray *elements = [NSMutableArray array];
+    if (cell.height <= 0 || NSMaxY(rect) <= 0)
+        return elements;
+    // Only the rows that meet the rect
+    NSUInteger first = NSMinY(rect) > 0 ? (NSUInteger) (NSMinY(rect) / cell.height) : 0;
+    CGFloat rows = ceil(NSMaxY(rect) / cell.height);
+    NSUInteger end = rows < count ? MIN((NSUInteger) rows * columns, count) : count;
+    for (NSUInteger i = first < count ? first * columns : count; i < end; i++) {
+        NSCollectionViewLayoutAttributes *attributes =
+            [self layoutAttributesForItemAtIndexPath: [NSIndexPath indexPathForItem: i inSection: 0]];
+        if (NSIntersectsRect(attributes.frame, rect))
+            [elements addObject: attributes];
+    }
+    return elements;
+}
+
+- (BOOL) shouldInvalidateLayoutForBoundsChange: (NSRect) bounds {
+    return NSWidth(bounds) != preparedWidth;
+}
+@end
+
+// An item represents one object, so an object replaced by an equal one is new content
+@interface _NSCollectionViewContentBinder : _NSKVOBinder
+@end
+
+@implementation _NSCollectionViewContentBinder
+- (BOOL) isCurrentValue: (id) currentValue equalTo: (id) value {
+    if (![currentValue isKindOfClass: [NSArray class]] || ![value isKindOfClass: [NSArray class]])
+        return [super isCurrentValue: currentValue equalTo: value];
+    NSUInteger count = [value count];
+    if ([currentValue count] != count)
+        return NO;
+    for (NSUInteger i = 0; i < count; i++)
+        if ([currentValue objectAtIndex: i] != [value objectAtIndex: i])
+            return NO;
+    return YES;
+}
+@end
 
 static char kCVSuppStateKey;
 static char kCVSuppViewTokenKey;
@@ -200,14 +304,139 @@ static NSInteger compareZIndex(id first, id second, void *context)
     return za < zb ? NSOrderedAscending : za > zb ? NSOrderedDescending : NSOrderedSame;
 }
 
+static char cvBatchKey;
+static char cvPrefetchedKey;
+
+// The updates of performBatchUpdates:completionHandler: until the outermost one commits them
+@interface _NSCollectionViewBatch : NSObject {
+    @public
+    NSMutableArray *updates;
+    NSMutableArray *completions;
+}
+@end
+
+@implementation _NSCollectionViewBatch
+- (instancetype) init {
+    if ((self = [super init]) != nil) {
+        updates = [NSMutableArray new];
+        completions = [NSMutableArray new];
+    }
+    return self;
+}
+
+- (void) dealloc {
+    [updates release];
+    [completions release];
+    [super dealloc];
+}
+@end
+
+@interface NSCollectionViewUpdateItem (AppKitPrivate)
+- (instancetype) _initWithAction: (NSCollectionUpdateAction) action
+                          before: (NSIndexPath *) before after: (NSIndexPath *) after;
+@end
+
+@interface NSCollectionView (UpdatesPrivate)
+- (void) _applyUpdateItems: (NSArray *) updates;
+- (void) _applySnapshotUpdateItems: (NSArray *) updates mapping: (NSDictionary *) mapping
+                       sectionMap: (NSDictionary *) sections reloadPaths: (NSSet *) paths
+                   reloadSections: (NSIndexSet *) reloadedSections;
+- (void) _prefetchOutsideVisibleRect;
+- (NSClipView *) _clipView;
+@end
+
+// An untouched position has the same rank among the unclaimed slots on both
+// sides of a batch. Find its destination without shifting a list per edit.
+static NSUInteger cvUpdatedPosition(NSUInteger old, NSIndexSet *removed, NSIndexSet *inserted) {
+    if ([removed containsIndex: old])
+        return NSNotFound;
+    if ([removed count] == 0 && [inserted count] == 0)
+        return old;
+    NSUInteger rank = old - [removed countOfIndexesInRange: NSMakeRange(0, old)];
+    NSUInteger first = rank, end = rank + [inserted count];
+    while (first < end) {
+        NSUInteger middle = first + (end - first) / 2;
+        NSUInteger available = middle + 1 - [inserted countOfIndexesInRange: NSMakeRange(0, middle + 1)];
+        if (available <= rank)
+            first = middle + 1;
+        else
+            end = middle;
+    }
+    return first;
+}
+
+static NSMutableIndexSet *cvUpdateIndexes(NSMutableDictionary *bySection, NSInteger section) {
+    NSNumber *key = [NSNumber numberWithInteger: section];
+    NSMutableIndexSet *indexes = [bySection objectForKey: key];
+    if (indexes == nil) {
+        indexes = [NSMutableIndexSet indexSet];
+        [bySection setObject: indexes forKey: key];
+    }
+    return indexes;
+}
+
+static NSIndexPath *cvRemapPath(NSIndexPath *old, NSDictionary *itemMoves, NSDictionary *sectionMoves,
+                                NSIndexSet *removedSections, NSIndexSet *insertedSections,
+                                NSDictionary *removedItems, NSDictionary *insertedItems) {
+    if ([old length] != 2)
+        return nil;
+    NSIndexPath *explicit = [itemMoves objectForKey: old];
+    if (explicit != nil)
+        return explicit;
+    NSNumber *oldSection = [NSNumber numberWithInteger: [old section]];
+    NSNumber *movedSection = [sectionMoves objectForKey: oldSection];
+    NSUInteger section = movedSection != nil ? [movedSection unsignedIntegerValue] :
+        cvUpdatedPosition([old section], removedSections, insertedSections);
+    if (section == NSNotFound)
+        return nil;
+    NSUInteger item = cvUpdatedPosition([old item], [removedItems objectForKey: oldSection],
+                                         [insertedItems objectForKey: [NSNumber numberWithUnsignedInteger: section]]);
+    return item != NSNotFound ? [NSIndexPath indexPathForItem: item inSection: section] : nil;
+}
+
+static NSString *cvSupplementaryKindAndPath(NSString *key, NSIndexPath **path) {
+    NSRange separator = [key rangeOfString: @"\x1f" options: NSBackwardsSearch];
+    if (separator.location == NSNotFound)
+        return nil;
+    NSString *indexes = [key substringFromIndex: NSMaxRange(separator)];
+    NSIndexPath *result = [NSIndexPath indexPathWithIndexes: NULL length: 0];
+    for (NSString *part in [indexes componentsSeparatedByString: @":"])
+        result = [result indexPathByAddingIndex: (NSUInteger) [part longLongValue]];
+    *path = result;
+    return [key substringToIndex: separator.location];
+}
+
 @implementation NSCollectionView
+
++ (Class) _binderClassForBinding: (id) binding {
+    if ([binding isEqual: @"content"])
+        return [_NSCollectionViewContentBinder class];
+    return [super _binderClassForBinding: binding];
+}
 
 // Operated at once: the click that activates the window is delivered to it
 // (see -[NSWindow sendEvent:]).
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
     return YES;
 }
-@synthesize dataSource = _dataSource;
+- (id<NSCollectionViewDataSource>) dataSource {
+    return _dataSource;
+}
+
+// A data source, if set, wins over the content
+- (void) setDataSource: (id<NSCollectionViewDataSource>) dataSource {
+    if (dataSource == _dataSource)
+        return;
+    _dataSource = dataSource;
+    if (dataSource == nil) {
+        [self _contentChanged];
+        return;
+    }
+    if (_contentItems != nil)
+        [self _discardContentItems];
+    if ([_collectionViewLayout isKindOfClass: [_NSCollectionViewContentGridLayout class]])
+        [self setCollectionViewLayout: [[[NSCollectionViewFlowLayout alloc] init] autorelease]];
+}
 @synthesize delegate = _delegate;
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
@@ -225,8 +454,10 @@ static NSInteger compareZIndex(id first, id second, void *context)
             if ([core respondsToSelector: @selector(collectionViewLayout)])
                 layout = [core performSelector: @selector(collectionViewLayout)];
         }
-        if (![layout isKindOfClass: [NSCollectionViewLayout class]])
+        if (![layout isKindOfClass: [NSCollectionViewLayout class]]) {
             layout = [[[NSCollectionViewFlowLayout alloc] init] autorelease];
+            objc_setAssociatedObject(layout, &kCVDefaultLayoutKey, layout, OBJC_ASSOCIATION_ASSIGN);
+        }
         [self setCollectionViewLayout: layout];
 
         if ([coder containsValueForKey: @"NSBackgroundColors"]) {
@@ -335,16 +566,119 @@ static NSInteger compareZIndex(id first, id second, void *context)
     return [NSSet setWithObject: @"selectionIndexPaths"];
 }
 
+// The items of the content, made when first asked for: a nib connects the prototype's view after setting the prototype
+- (NSArray *) _contentItems {
+    if (_dataSource != nil || _contentItems != nil || [_content count] == 0)
+        return _contentItems;
+    // Set before it is filled, so that a -newItemForRepresentedObject: asking for the items does not start over
+    NSMutableArray *items = [[NSMutableArray alloc] init];
+    _contentItems = items;
+    for (id object in [[_content copy] autorelease]) {
+        NSCollectionViewItem *item = [self newItemForRepresentedObject: object];
+        if ([item view] == nil || _contentItems != items) {
+            [item release];
+            break;
+        }
+        [item _setCollectionView: self];
+        [item setSelected: [_selectionIndexPaths containsObject: [NSIndexPath indexPathForItem: [items count] inSection: 0]]];
+        [items addObject: item];
+        [item release];
+    }
+    if (_contentItems == items && [items count] > 0 &&
+        [_collectionViewLayout isKindOfClass: [_NSCollectionViewContentGridLayout class]]) {
+        NSView *view = [_itemPrototype isViewLoaded] ? [_itemPrototype view] : [[items objectAtIndex: 0] view];
+        ((_NSCollectionViewContentGridLayout *) _collectionViewLayout)->naturalSize = [view frame].size;
+    }
+    return _contentItems;
+}
+
+// Releases the array too
+- (void) _releaseContentItems: (NSArray *) items {
+    for (NSCollectionViewItem *item in items) {
+        [[item view] removeFromSuperview];
+        [item _unbindView];
+        [item _setCollectionView: nil];
+    }
+    [items release];
+}
+
+- (void) _discardContentItems {
+    NSArray *items = _contentItems;
+    _contentItems = nil;
+    [self _removeAllItems];
+    [self _releaseContentItems: items];
+}
+
+- (void) _invalidateContentLayout {
+    [_collectionViewLayout invalidateLayout];
+    _needsPrepareLayout = YES;
+    [self setNeedsLayout: YES];
+}
+
+// The size and number limits shape the content grid only, never a layout of the app's
+- (void) _invalidateContentGrid {
+    if ([_collectionViewLayout isKindOfClass: [_NSCollectionViewContentGridLayout class]])
+        [self _invalidateContentLayout];
+}
+
+// The content or the prototype changed: new items are made on the next layout pass
+- (void) _contentChanged {
+    if (_dataSource != nil || (_contentItems == nil && [_content count] == 0))
+        return;
+    [self _discardContentItems];
+    if ([_content count] > 0 && (_collectionViewLayout == nil ||
+                                 objc_getAssociatedObject(_collectionViewLayout, &kCVDefaultLayoutKey) != nil))
+        [self setCollectionViewLayout: [[[_NSCollectionViewContentGridLayout alloc] init] autorelease]];
+    [self _invalidateContentLayout];
+}
+
+// The controller a binding reads from: what its key path leads to before the last key
+- (NSController *) _controllerForBinding: (NSString *) binding {
+    NSDictionary *info = [self infoForBinding: binding];
+    id object = [info objectForKey: NSObservedObjectKey];
+    NSString *path = [info objectForKey: NSObservedKeyPathKey];
+    NSRange dot = [path rangeOfString: @"." options: NSBackwardsSearch];
+    if (object != nil && dot.location != NSNotFound)
+        object = [object valueForKeyPath: [path substringToIndex: dot.location]];
+    return [object isKindOfClass: [NSController class]] ? object : nil;
+}
+
+// A copy: an array controller changes its arranged objects in place, and its binding sets the content only when what
+// the view holds differs from them
 - (void) setContent: (NSArray *) value {
-    value = [value retain];
+    value = value != nil ? [[NSArray alloc] initWithArray: value] : nil;
     [_content release];
     _content = value;
+    if (_dataSource != nil)
+        return;
+    [self _contentChanged];
+    NSMutableSet *selection = [NSMutableSet set];
+    for (NSIndexPath *path in _selectionIndexPaths)
+        if (path.section == 0 && (NSUInteger) path.item < [_content count])
+            [selection addObject: path];
+    if ([selection count] == [_selectionIndexPaths count])
+        return;
+    // A controller that both come from brings its own selection next: writing the trimmed one back would replace it.
+    // Any other object learns of the trim.
+    id controller = [self _controllerForBinding: @"content"];
+    if (controller != nil && controller == [self _controllerForBinding: @"selectionIndexes"])
+        [self _setSelection: selection];
+    else
+        [self setSelectionIndexPaths: selection];
 }
 
 - (void) setItemPrototype: (NSCollectionViewItem *) value {
     value = [value retain];
     [_itemPrototype release];
     _itemPrototype = value;
+    [self _contentChanged];
+}
+
+- (NSCollectionViewItem *) itemAtIndex: (NSUInteger) index {
+    if (_dataSource != nil)
+        return [self itemAtIndexPath: [NSIndexPath indexPathForItem: index inSection: 0]];
+    NSArray *items = [self _contentItems];
+    return index < [items count] ? [items objectAtIndex: index] : nil;
 }
 
 - (void) setSelectable: (BOOL) value {
@@ -353,18 +687,22 @@ static NSInteger compareZIndex(id first, id second, void *context)
 
 - (void) setMinItemSize: (NSSize) value {
     _minItemSize = value;
+    [self _invalidateContentGrid];
 }
 
 - (void) setMaxItemSize: (NSSize) value {
     _maxItemSize = value;
+    [self _invalidateContentGrid];
 }
 
 - (void) setMaxNumberOfRows: (NSUInteger) value {
     _maxNumberOfRows = value;
+    [self _invalidateContentGrid];
 }
 
 - (void) setMaxNumberOfColumns: (NSUInteger) value {
     _maxNumberOfColumns = value;
+    [self _invalidateContentGrid];
 }
 
 - (void) setBackgroundColors: (NSArray *) value {
@@ -380,7 +718,9 @@ static NSInteger compareZIndex(id first, id second, void *context)
 
 - (void) setSelectionIndexes: (NSIndexSet *) value {
     NSMutableSet *paths = [NSMutableSet set];
-    for (NSUInteger index = [value firstIndex]; index != NSNotFound; index = [value indexGreaterThanIndex: index])
+    // A binding may set nil, which answers 0 to -firstIndex
+    for (NSUInteger index = value != nil ? [value firstIndex] : NSNotFound; index != NSNotFound;
+         index = [value indexGreaterThanIndex: index])
         [paths addObject: [NSIndexPath indexPathForItem: index inSection: 0]];
     [self setSelectionIndexPaths: paths];
 }
@@ -415,16 +755,25 @@ static NSInteger compareZIndex(id first, id second, void *context)
     return ([[self window] firstResponder] == self) ? YES : NO;
 }
 
+// The caller owns the result, as the name says
 - (NSCollectionViewItem *) newItemForRepresentedObject: object {
-    NSUnimplementedMethod();
-    return nil;
+    NSCollectionViewItem *item = [_itemPrototype copy];
+    [item setRepresentedObject: object];
+    return item;
 }
 
 - (void) _enqueueSupplementaryViews: (NSDictionary *) views {
     _NSCollectionViewSupplementaryState *suppState = cvSuppState(self, NO);
+    BOOL tellsDelegate = [_delegate respondsToSelector: @selector(collectionView:didEndDisplayingSupplementaryView:forElementOfKind:atIndexPath:)];
     for (NSString *skey in [[views allKeys] sortedArrayUsingSelector: @selector(compare:)]) {
         NSView *view = [views objectForKey: skey];
         [view removeFromSuperview];
+        if (tellsDelegate) {
+            NSIndexPath *path = nil;
+            NSString *kind = cvSupplementaryKindAndPath(skey, &path);
+            if (path != nil)
+                [_delegate collectionView: self didEndDisplayingSupplementaryView: view forElementOfKind: kind atIndexPath: path];
+        }
         _NSCollectionViewSupplementaryToken *token = objc_getAssociatedObject(view, &kCVSuppViewTokenKey);
         if (token == nil || suppState == nil || [suppState->tokens objectForKey: token->regKey] != token)
             continue;
@@ -439,6 +788,8 @@ static NSInteger compareZIndex(id first, id second, void *context)
 }
 
 - (void) dealloc {
+    [self _releaseContentItems: _contentItems];
+    _contentItems = nil;
     [_content release];
     [_itemPrototype release];
     [_backgroundColors release];
@@ -454,7 +805,6 @@ static NSInteger compareZIndex(id first, id second, void *context)
             [item _setCollectionView: nil];
     [_itemClasses release];
     [_loadedItems release];
-    [_loadedPaths release];
     [_reuseQueues release];
     [_itemNibs release];
     [_itemIdentifiers release];
@@ -472,6 +822,7 @@ static NSInteger compareZIndex(id first, id second, void *context)
         [suppState->tokens removeAllObjects];
         objc_setAssociatedObject(self, &kCVSuppStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    objc_storeWeak((id *) &_prefetchDataSource, nil);
     [super dealloc];
 }
 
@@ -501,7 +852,7 @@ static NSInteger compareZIndex(id first, id second, void *context)
 - (BOOL)isFlipped { return YES; }
 
 - (NSInteger)numberOfSections {
-    if (_dataSource == nil) return 0;
+    if (_dataSource == nil) return _content != nil ? 1 : 0;
     NSInteger count = [_dataSource respondsToSelector:@selector(numberOfSectionsInCollectionView:)]
         ? [_dataSource numberOfSectionsInCollectionView:self] : 1;
     if (count < 0)
@@ -512,7 +863,8 @@ static NSInteger compareZIndex(id first, id second, void *context)
 - (NSInteger)numberOfItemsInSection:(NSInteger)section {
     if (section < 0 || section >= [self numberOfSections])
         [NSException raise:NSInvalidArgumentException format:@"invalid collection section"];
-    NSInteger count = [_dataSource collectionView:self numberOfItemsInSection:section];
+    NSInteger count = _dataSource != nil ? [_dataSource collectionView:self numberOfItemsInSection:section]
+        : (NSInteger) [[self _contentItems] count];
     if (count < 0)
         [NSException raise:NSInvalidArgumentException format:@"negative collection item count"];
     return count;
@@ -555,8 +907,9 @@ static NSInteger compareZIndex(id first, id second, void *context)
 - (void) _queueItem: (NSCollectionViewItem *) item {
     NSString *identifier = [_itemIdentifiers objectForKey: [NSValue valueWithNonretainedObject: item]];
     if (identifier == nil) {
-        // Not made by makeItemWithIdentifier:forIndexPath:, so nothing will ask for it again
-        [item _setCollectionView: nil];
+        // Not made by makeItemWithIdentifier:forIndexPath:, so only an item of the content is shown again
+        if (_contentItems == nil || [_contentItems indexOfObjectIdenticalTo: item] == NSNotFound)
+            [item _setCollectionView: nil];
         return;
     }
     if (_reuseQueues == nil)
@@ -581,6 +934,14 @@ static NSInteger compareZIndex(id first, id second, void *context)
 {
     if (layout != _collectionViewLayout)
         return;
+    // Elements that are invalidated one by one keep their items and views; only their attributes are asked for again. Observed on
+    // macOS 10.14.4 and 26.7.3. Test: tests/appkit-collection-view-updates.m
+    NSPoint adjustment = [context contentOffsetAdjustment];
+    if (!NSEqualPoints(adjustment, NSZeroPoint)) {
+        NSClipView *clip = [self _clipView];
+        NSPoint origin = [clip bounds].origin;
+        [clip scrollToPoint: [clip constrainScrollPoint: NSMakePoint(origin.x + adjustment.x, origin.y + adjustment.y)]];
+    }
     _needsPrepareLayout = YES;
     [self setNeedsLayout: YES];
 }
@@ -679,7 +1040,8 @@ static NSInteger compareZIndex(id first, id second, void *context)
             continue;
         NSCollectionViewItem *item = [loaded objectForKey: path];
         if (item == nil) {
-            item = [_dataSource collectionView: self itemForRepresentedObjectAtIndexPath: path];
+            item = _dataSource != nil ? [_dataSource collectionView: self itemForRepresentedObjectAtIndexPath: path]
+                                      : [self itemAtIndex: path.item];
             if (![item isKindOfClass: [NSCollectionViewItem class]] || [item view] == nil)
                 [NSException raise: NSInvalidArgumentException format: @"collection data source returned an invalid item"];
             if (_loadedItems != loaded) {
@@ -757,12 +1119,23 @@ static NSInteger compareZIndex(id first, id second, void *context)
                 sview = [_dataSource collectionView: self
                     viewForSupplementaryElementOfKind: kind
                                           atIndexPath: path];
+                if (_loadedItems != loaded)
+                    return;
             }
             if (sview == nil)
                 continue;
             [nextSupp setObject: sview forKey: skey];
-            if ([sview superview] != self)
+            // Recorded first, so that whatever removes the element from here on also ends its display
+            if (suppState == nil)
+                suppState = cvSuppState(self, YES);
+            [suppState->shown setObject: sview forKey: skey];
+            if ([sview superview] != self) {
+                if ([_delegate respondsToSelector: @selector(collectionView:willDisplaySupplementaryView:forElementKind:atIndexPath:)])
+                    [_delegate collectionView: self willDisplaySupplementaryView: sview forElementKind: kind atIndexPath: path];
+                if (_loadedItems != loaded)
+                    return;
                 [self addSubview: sview];
+            }
             [sview setFrame: attributes.frame];
             [sview setAlphaValue: attributes.alpha];
             [sview setHidden: attributes.hidden];
@@ -773,18 +1146,15 @@ static NSInteger compareZIndex(id first, id second, void *context)
             if (attributes.zIndex != 0)
                 ordered = YES;
         }
-        if ([nextSupp count] > 0) {
-            if (suppState == nil)
-                suppState = cvSuppState(self, YES);
+        if (suppState != nil) // none was ever shown
             [suppState->shown setDictionary: nextSupp];
-        } else if (suppState != nil) {
-            [suppState->shown removeAllObjects];
-        }
     }
 
     if (ordered)
         [self sortSubviewsUsingFunction: compareZIndex context: zIndexes];
     [self _placeBackgroundView];
+    if (_prefetchDataSource != nil)
+        [self _prefetchOutsideVisibleRect];
 }
 
 - (void) layout {
@@ -966,6 +1336,11 @@ static NSInteger compareZIndex(id first, id second, void *context)
 - (void) drawRect: (NSRect) dirtyRect {
     if (_backgroundView != nil)
         return;
+    if ([_collectionViewLayout isKindOfClass: [NSCollectionViewGridLayout class]] &&
+        [[(NSCollectionViewGridLayout *) _collectionViewLayout backgroundColors] count] != 0) {
+        [(NSCollectionViewGridLayout *) _collectionViewLayout _drawGridBackgroundInRect: dirtyRect];
+        return;
+    }
     NSArray *colors = [self backgroundColors];
     if ([colors count] == 0)
         return;
@@ -985,6 +1360,8 @@ static NSInteger compareZIndex(id first, id second, void *context)
     selection = [selection copy];
     [_selectionIndexPaths release];
     _selectionIndexPaths = selection;
+    for (NSUInteger i = 0; i < [_contentItems count]; i++)
+        [[_contentItems objectAtIndex: i] setSelected: [selection containsObject: [NSIndexPath indexPathForItem: i inSection: 0]]];
     for (NSIndexPath *path in _loadedItems)
         [[_loadedItems objectForKey: path] setSelected: [_selectionIndexPaths containsObject: path]];
 }
@@ -1540,6 +1917,23 @@ static NSInteger compareIndexPaths(id first, id second, void *context)
     NSPasteboard *pasteboard = [NSPasteboard pasteboardWithName: NSPasteboardNameDrag];
     if (!writers && ![_delegate collectionView: self writeItemsAtIndexPaths: selection toPasteboard: pasteboard])
         return NO;
+    if (!writers && [_delegate respondsToSelector: @selector(collectionView:draggingImageForItemsAtIndexPaths:withEvent:offset:)]) {
+        NSPoint offset = NSZeroPoint;
+        NSImage *image = [_delegate collectionView: self draggingImageForItemsAtIndexPaths: selection withEvent: down offset: &offset];
+        if (image != nil) {
+            NSPoint location = [self convertPoint: [down locationInWindow] fromView: nil];
+            [_draggedIndexPaths release];
+            _draggedIndexPaths = [selection copy];
+            [self dragImage: image
+                         at: NSDraggingImageOriginInFlippedView(location, [image size], offset)
+                     offset: NSZeroSize
+                      event: down
+                 pasteboard: pasteboard
+                     source: self
+                  slideBack: YES];
+            return YES;
+        }
+    }
     for (NSIndexPath *path in paths) {
         id<NSPasteboardWriting> writer = nil;
         if (writers && (writer = [_delegate collectionView: self pasteboardWriterForItemAtIndexPath: path]) == nil)
@@ -1772,6 +2166,404 @@ static NSInteger compareIndexPaths(id first, id second, void *context)
     return item;
 }
 
+// The frame an item has in a view without a data source, whose items have the size of the prototype unless the program gives one.
+// Observed on macOS 10.14.4 and 26.7.3: the number of items makes no difference.
+- (NSRect) frameForItemAtIndex: (NSUInteger) index withNumberOfItems: (NSUInteger) count {
+    if ([self dataSource] != nil)
+        return [self frameForItemAtIndex: index];
+    NSSize size = [self minItemSize];
+    NSSize maximum = [self maxItemSize];
+    NSSize prototype = [[[self itemPrototype] view] frame].size;
+    CGFloat width = NSWidth([self bounds]);
+    if (size.width <= 0)
+        size.width = prototype.width;
+    if (size.height <= 0)
+        size.height = prototype.height;
+    if (size.width <= 0 || size.height <= 0 || width <= 0)
+        return NSZeroRect;
+    NSUInteger columns = MAX(1, (NSUInteger) floor(width / size.width));
+    if ([self maxNumberOfColumns] != 0)
+        columns = MIN(columns, [self maxNumberOfColumns]);
+    if (maximum.width > 0)
+        size.width = MAX(size.width, MIN(maximum.width, width / columns));
+    return NSMakeRect(index % columns * size.width, index / columns * size.height, size.width, size.height);
+}
+
+- (NSCollectionViewLayoutAttributes *) layoutAttributesForSupplementaryElementOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                                                                                   atIndexPath: (NSIndexPath *) path {
+    [self _prepareLayoutIfNeeded];
+    return [_collectionViewLayout layoutAttributesForSupplementaryViewOfKind: kind atIndexPath: path];
+}
+
+- (NSView *) supplementaryViewForElementKind: (NSCollectionViewSupplementaryElementKind) kind atIndexPath: (NSIndexPath *) path {
+    _NSCollectionViewSupplementaryState *state = cvSuppState(self, NO);
+    return state != nil && kind != nil && path != nil ? [state->shown objectForKey: cvSuppIndexKey(kind, path)] : nil;
+}
+
+- (NSSet *) indexPathsForVisibleSupplementaryElementsOfKind: (NSCollectionViewSupplementaryElementKind) kind {
+    _NSCollectionViewSupplementaryState *state = cvSuppState(self, NO);
+    NSMutableSet *paths = [NSMutableSet set];
+    if (state != nil && kind != nil) {
+        for (NSString *key in state->shown) {
+            NSIndexPath *path = nil;
+            if ([cvSupplementaryKindAndPath(key, &path) isEqualToString: kind])
+                [paths addObject: path];
+        }
+    }
+    return paths;
+}
+
+- (NSArray *) visibleSupplementaryViewsOfKind: (NSCollectionViewSupplementaryElementKind) kind {
+    NSMutableArray *views = [NSMutableArray array];
+    for (NSIndexPath *path in [self indexPathsForVisibleSupplementaryElementsOfKind: kind]) {
+        NSView *view = [self supplementaryViewForElementKind: kind atIndexPath: path];
+        if (view != nil)
+            [views addObject: view];
+    }
+    return views;
+}
+
+- (id<NSCollectionViewPrefetching>) prefetchDataSource {
+    return objc_loadWeak((id *) &_prefetchDataSource);
+}
+
+- (void) setPrefetchDataSource: (id<NSCollectionViewPrefetching>) source {
+    id<NSCollectionViewPrefetching> old = [self prefetchDataSource];
+    if (old == source)
+        return;
+    NSSet *previous = [[objc_getAssociatedObject(self, &cvPrefetchedKey) retain] autorelease];
+    objc_setAssociatedObject(self, &cvPrefetchedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_storeWeak((id *) &_prefetchDataSource, source);
+    if ([previous count] != 0 &&
+        [old respondsToSelector: @selector(collectionView:cancelPrefetchingForItemsAtIndexPaths:)])
+        [old collectionView: self cancelPrefetchingForItemsAtIndexPaths: [previous allObjects]];
+    [self setNeedsLayout: YES];
+}
+
+- (void) _prefetchOutsideVisibleRect {
+    id<NSCollectionViewPrefetching> source = [self prefetchDataSource];
+    if (source == nil)
+        return;
+    NSRect visible = [self visibleRect];
+    NSRect expanded = NSInsetRect(visible, -NSWidth(visible) / 2, -NSHeight(visible) / 2);
+    NSMutableSet *next = [NSMutableSet set];
+    for (NSCollectionViewLayoutAttributes *attributes in [_collectionViewLayout layoutAttributesForElementsInRect: expanded]) {
+        NSIndexPath *path = [attributes indexPath];
+        if ([attributes representedElementCategory] == NSCollectionElementCategoryItem && path != nil &&
+            !NSIntersectsRect(visible, [attributes frame]))
+            [next addObject: path];
+    }
+    NSSet *previous = [[objc_getAssociatedObject(self, &cvPrefetchedKey) retain] autorelease];
+    NSMutableSet *added = [[next mutableCopy] autorelease];
+    if (previous != nil)
+        [added minusSet: previous];
+    objc_setAssociatedObject(self, &cvPrefetchedKey, next, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if ([previous count] != 0 && [source respondsToSelector: @selector(collectionView:cancelPrefetchingForItemsAtIndexPaths:)]) {
+        NSMutableSet *cancelled = [[previous mutableCopy] autorelease];
+        [cancelled minusSet: next];
+        [cancelled minusSet: [self indexPathsForVisibleItems]];
+        if ([cancelled count] != 0)
+            [source collectionView: self cancelPrefetchingForItemsAtIndexPaths: [cancelled allObjects]];
+    }
+    if ([added count] != 0 && source == [self prefetchDataSource])
+        [source collectionView: self prefetchItemsAtIndexPaths: [added allObjects]];
+}
+
+// The sender is a control in the header of the section.
+- (IBAction) toggleSectionCollapse: (id) sender {
+    _NSCollectionViewSupplementaryState *state = cvSuppState(self, NO);
+    if (state == nil || ![sender isKindOfClass: [NSView class]] ||
+        ![_collectionViewLayout isKindOfClass: [NSCollectionViewFlowLayout class]])
+        return;
+    for (NSString *key in state->shown) {
+        NSIndexPath *path = nil;
+        NSString *kind = cvSupplementaryKindAndPath(key, &path);
+        if (![kind isEqualToString: NSCollectionElementKindSectionHeader] || ![sender isDescendantOf: [state->shown objectForKey: key]])
+            continue;
+        NSCollectionViewFlowLayout *layout = (NSCollectionViewFlowLayout *) _collectionViewLayout;
+        if ([layout sectionAtIndexIsCollapsed: [path section]])
+            [layout expandSectionAtIndex: [path section]];
+        else
+            [layout collapseSectionAtIndex: [path section]];
+        return;
+    }
+}
+
+- (NSImage *) draggingImageForItemsAtIndexPaths: (NSSet *) paths withEvent: (NSEvent *) event offset: (NSPoint *) offset {
+    // The offset stays as the caller set it, and the delegate can ask for this image.
+    NSMutableArray *images = [NSMutableArray array];
+    NSMutableArray *frames = [NSMutableArray array];
+    NSRect bounds = NSZeroRect;
+    for (NSIndexPath *path in paths) {
+        NSImage *image = [self _draggingImageForItemAtIndexPath: path];
+        if (image == nil)
+            continue;
+        NSRect frame = [self _draggingFrameForItemAtIndexPath: path];
+        [images addObject: image];
+        [frames addObject: [NSValue valueWithRect: frame]];
+        bounds = NSUnionRect(bounds, frame);
+    }
+    if (NSIsEmptyRect(bounds))
+        return [[[NSImage alloc] initWithSize: NSZeroSize] autorelease]; // never nil
+    NSImage *result = [[[NSImage alloc] initWithSize: bounds.size] autorelease];
+    [result lockFocus];
+    for (NSUInteger i = 0; i < [images count]; i++) {
+        NSRect frame = [[frames objectAtIndex: i] rectValue];
+        frame.origin.x -= NSMinX(bounds);
+        frame.origin.y = [self isFlipped] ? NSMaxY(bounds) - NSMaxY(frame) : NSMinY(frame) - NSMinY(bounds);
+        [[images objectAtIndex: i] drawInRect: frame fromRect: NSZeroRect operation: NSCompositeSourceOver fraction: 1];
+    }
+    [result unlockFocus];
+    return result;
+}
+
+- (NSImage *) draggingImageForItemsAtIndexes: (NSIndexSet *) indexes withEvent: (NSEvent *) event offset: (NSPoint *) offset {
+    NSMutableSet *paths = [NSMutableSet set];
+    for (NSUInteger i = [indexes firstIndex]; i != NSNotFound; i = [indexes indexGreaterThanIndex: i])
+        [paths addObject: [NSIndexPath indexPathForItem: i inSection: 0]];
+    return [self draggingImageForItemsAtIndexPaths: paths withEvent: event offset: offset];
+}
+
+- (void) _applyUpdateItems: (NSArray *) updates {
+    if ([updates count] == 0)
+        return;
+    NSMutableIndexSet *removedSections = [NSMutableIndexSet indexSet];
+    NSMutableIndexSet *insertedSections = [NSMutableIndexSet indexSet];
+    NSMutableDictionary *removedItems = [NSMutableDictionary dictionary];
+    NSMutableDictionary *insertedItems = [NSMutableDictionary dictionary];
+    NSMutableDictionary *itemMoves = [NSMutableDictionary dictionary];
+    NSMutableDictionary *sectionMoves = [NSMutableDictionary dictionary];
+    NSMutableSet *reloadedItems = [NSMutableSet set];
+    NSMutableIndexSet *reloadedSections = [NSMutableIndexSet indexSet];
+
+    for (NSCollectionViewUpdateItem *update in updates) {
+        NSIndexPath *before = [update indexPathBeforeUpdate];
+        NSIndexPath *after = [update indexPathAfterUpdate];
+        BOOL section = [(before ?: after) length] == 1;
+        // A reload names an element as it was before the updates and moves nothing.
+        if ([update updateAction] == NSCollectionUpdateActionReload) {
+            if (section)
+                [reloadedSections addIndex: [before indexAtPosition: 0]];
+            else
+                [reloadedItems addObject: before];
+        } else if (section) {
+            if (before != nil)
+                [removedSections addIndex: [before indexAtPosition: 0]];
+            if (after != nil)
+                [insertedSections addIndex: [after indexAtPosition: 0]];
+            if ([update updateAction] == NSCollectionUpdateActionMove)
+                [sectionMoves setObject: [NSNumber numberWithUnsignedInteger: [after indexAtPosition: 0]]
+                                 forKey: [NSNumber numberWithUnsignedInteger: [before indexAtPosition: 0]]];
+        } else {
+            if (before != nil)
+                [cvUpdateIndexes(removedItems, [before section]) addIndex: [before item]];
+            if (after != nil)
+                [cvUpdateIndexes(insertedItems, [after section]) addIndex: [after item]];
+            if ([update updateAction] == NSCollectionUpdateActionMove)
+                [itemMoves setObject: after forKey: before];
+        }
+    }
+
+    NSMutableDictionary *itemMap = [NSMutableDictionary dictionary];
+    NSMutableSet *tracked = [NSMutableSet setWithSet: [self selectionIndexPaths]];
+    [tracked addObjectsFromArray: [_loadedItems allKeys] ?: [NSArray array]];
+    for (NSIndexPath *old in tracked) {
+        NSIndexPath *new = cvRemapPath(old, itemMoves, sectionMoves, removedSections, insertedSections, removedItems, insertedItems);
+        if (new != nil)
+            [itemMap setObject: new forKey: old];
+    }
+    NSMutableDictionary *sectionMap = [NSMutableDictionary dictionary];
+    _NSCollectionViewSupplementaryState *state = cvSuppState(self, NO);
+    if (state != nil)
+        for (NSString *key in state->shown) {
+            NSIndexPath *path = nil;
+            cvSupplementaryKindAndPath(key, &path);
+            NSNumber *old = [NSNumber numberWithInteger: [path section]];
+            NSNumber *new = [sectionMoves objectForKey: old];
+            if (new == nil) {
+                NSUInteger index = cvUpdatedPosition([old unsignedIntegerValue], removedSections, insertedSections);
+                if (index != NSNotFound)
+                    new = [NSNumber numberWithUnsignedInteger: index];
+            }
+            if (new != nil)
+                [sectionMap setObject: new forKey: old];
+        }
+
+    NSMutableSet *reloadedPaths = [NSMutableSet set];
+    for (NSIndexPath *old in reloadedItems) {
+        NSIndexPath *new = cvRemapPath(old, itemMoves, sectionMoves, removedSections, insertedSections, removedItems, insertedItems);
+        if (new != nil)
+            [reloadedPaths addObject: new];
+    }
+    NSMutableIndexSet *reloadedAfter = [NSMutableIndexSet indexSet];
+    for (NSUInteger old = [reloadedSections firstIndex]; old != NSNotFound; old = [reloadedSections indexGreaterThanIndex: old]) {
+        NSNumber *moved = [sectionMoves objectForKey: [NSNumber numberWithUnsignedInteger: old]];
+        NSUInteger new = moved != nil ? [moved unsignedIntegerValue] : cvUpdatedPosition(old, removedSections, insertedSections);
+        if (new != NSNotFound)
+            [reloadedAfter addIndex: new];
+    }
+    [self _applySnapshotUpdateItems: updates mapping: itemMap sectionMap: sectionMap
+                        reloadPaths: reloadedPaths reloadSections: reloadedAfter];
+}
+
+- (void) _applySnapshotUpdateItems: (NSArray *) updates mapping: (NSDictionary *) mapping
+                       sectionMap: (NSDictionary *) sections reloadPaths: (NSSet *) paths
+                   reloadSections: (NSIndexSet *) reloadedSections {
+    if ([updates count] == 0 && [paths count] == 0 && [reloadedSections count] == 0)
+        return;
+
+    NSCollectionViewLayout *layout = [[_collectionViewLayout retain] autorelease];
+    [layout prepareForCollectionViewUpdates: updates];
+    @try {
+        NSMutableDictionary *kept = [NSMutableDictionary dictionary];
+        NSMutableDictionary *discarded = [NSMutableDictionary dictionary];
+        for (NSIndexPath *path in _loadedItems) {
+            NSIndexPath *destination = [mapping objectForKey: path];
+            NSCollectionViewItem *item = [_loadedItems objectForKey: path];
+            if (destination != nil && ![paths containsObject: destination] && ![reloadedSections containsIndex: [destination section]])
+                [kept setObject: item forKey: destination];
+            else
+                [discarded setObject: item forKey: path];
+        }
+        [_loadedItems release];
+        _loadedItems = [kept retain];
+        [self _enqueueItems: discarded];
+
+        NSMutableSet *selection = [NSMutableSet set];
+        for (NSIndexPath *path in [self selectionIndexPaths]) {
+            NSIndexPath *destination = [mapping objectForKey: path];
+            // Observed on macOS 10.14.4 and 26.7.3: an item that is reloaded is not selected any more.
+            if (destination != nil && ![paths containsObject: destination] && ![reloadedSections containsIndex: [destination section]])
+                [selection addObject: destination];
+        }
+        [self _setSelection: selection];
+        [self _setAnchor: nil lead: nil];
+
+        _NSCollectionViewSupplementaryState *state = cvSuppState(self, NO);
+        if (state != nil && [state->shown count] != 0) {
+            NSMutableDictionary *remaining = [NSMutableDictionary dictionary];
+            NSMutableDictionary *leaving = [NSMutableDictionary dictionary];
+            for (NSString *key in state->shown) {
+                NSIndexPath *path = nil;
+                NSString *kind = cvSupplementaryKindAndPath(key, &path);
+                NSNumber *newSection = [sections objectForKey: [NSNumber numberWithInteger: [path section]]];
+                NSView *view = [state->shown objectForKey: key];
+                if (newSection != nil && ![reloadedSections containsIndex: [newSection unsignedIntegerValue]])
+                    [remaining setObject: view forKey: cvSuppIndexKey(kind,
+                        [NSIndexPath indexPathForItem: [path item] inSection: [newSection unsignedIntegerValue]])];
+                else
+                    [leaving setObject: view forKey: key];
+            }
+            [state->shown setDictionary: remaining];
+            [self _enqueueSupplementaryViews: leaving];
+        }
+        NSCollectionViewLayoutInvalidationContext *context = [[[[layout class] invalidationContextClass] alloc] init];
+        [context _setInvalidateDataSourceCounts: [updates count] != 0];
+        [layout invalidateLayoutWithContext: context];
+        [context release];
+        [self setNeedsLayout: YES];
+        [self layoutSubtreeIfNeeded];
+    } @finally {
+        [layout finalizeCollectionViewUpdates];
+    }
+}
+
+- (void) _recordUpdates: (NSArray *) changes {
+    _NSCollectionViewBatch *batch = objc_getAssociatedObject(self, &cvBatchKey);
+    if (batch != nil)
+        [batch->updates addObjectsFromArray: changes];
+    else
+        [self _applyUpdateItems: changes];
+}
+
+- (void) _updatePaths: (NSSet *) paths action: (NSCollectionUpdateAction) action {
+    NSMutableArray *changes = [NSMutableArray arrayWithCapacity: [paths count]];
+    for (NSIndexPath *path in paths) {
+        if ([path length] != 1 && [path length] != 2)
+            [NSException raise: NSInvalidArgumentException format: @"Invalid collection update path"];
+        NSCollectionViewUpdateItem *update = [[NSCollectionViewUpdateItem alloc] _initWithAction: action
+            before: action == NSCollectionUpdateActionInsert ? nil : path
+             after: action == NSCollectionUpdateActionDelete ? nil : path];
+        [changes addObject: update];
+        [update release];
+    }
+    [self _recordUpdates: changes];
+}
+
+- (void) _updateSections: (NSIndexSet *) sections action: (NSCollectionUpdateAction) action {
+    NSMutableSet *paths = [NSMutableSet set];
+    for (NSUInteger section = [sections firstIndex]; section != NSNotFound; section = [sections indexGreaterThanIndex: section])
+        [paths addObject: [NSIndexPath indexPathWithIndex: section]];
+    [self _updatePaths: paths action: action];
+}
+
+- (void) insertItemsAtIndexPaths: (NSSet *) paths {
+    [self _updatePaths: paths action: NSCollectionUpdateActionInsert];
+}
+
+- (void) deleteItemsAtIndexPaths: (NSSet *) paths {
+    [self _updatePaths: paths action: NSCollectionUpdateActionDelete];
+}
+
+- (void) reloadItemsAtIndexPaths: (NSSet *) paths {
+    [self _updatePaths: paths action: NSCollectionUpdateActionReload];
+}
+
+- (void) insertSections: (NSIndexSet *) sections {
+    [self _updateSections: sections action: NSCollectionUpdateActionInsert];
+}
+
+- (void) deleteSections: (NSIndexSet *) sections {
+    [self _updateSections: sections action: NSCollectionUpdateActionDelete];
+}
+
+- (void) reloadSections: (NSIndexSet *) sections {
+    [self _updateSections: sections action: NSCollectionUpdateActionReload];
+}
+
+- (void) moveItemAtIndexPath: (NSIndexPath *) from toIndexPath: (NSIndexPath *) to {
+    if (from != nil && to != nil) {
+        NSCollectionViewUpdateItem *update = [[[NSCollectionViewUpdateItem alloc]
+            _initWithAction: NSCollectionUpdateActionMove before: from after: to] autorelease];
+        [self _recordUpdates: [NSArray arrayWithObject: update]];
+    }
+}
+
+- (void) moveSection: (NSInteger) from toSection: (NSInteger) to {
+    if (from >= 0 && to >= 0)
+        [self moveItemAtIndexPath: [NSIndexPath indexPathWithIndex: from] toIndexPath: [NSIndexPath indexPathWithIndex: to]];
+}
+
+#if __BLOCKS__
+// QUIRK: a batch inside another one is committed with it, and the completion handlers run after that, in the order in which the batches
+// started, before the outermost call returns. Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: tests/appkit-collection-view-updates.m
+- (void) performBatchUpdates: (void (NS_NOESCAPE ^)(void)) updates
+           completionHandler: (void (^)(BOOL)) completionHandler {
+    _NSCollectionViewBatch *batch = [[objc_getAssociatedObject(self, &cvBatchKey) retain] autorelease];
+    BOOL outermost = batch == nil;
+    if (outermost) {
+        batch = [[_NSCollectionViewBatch new] autorelease];
+        objc_setAssociatedObject(self, &cvBatchKey, batch, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (completionHandler != nil)
+        [batch->completions addObject: [[completionHandler copy] autorelease]];
+    @try {
+        if (updates != nil)
+            updates();
+    } @finally {
+        if (outermost)
+            objc_setAssociatedObject(self, &cvBatchKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!outermost)
+        return;
+    [[self retain] autorelease];
+    [self _applyUpdateItems: batch->updates];
+    for (void (^completion)(BOOL) in batch->completions)
+        completion(YES);
+}
+#endif
+
 - (void) _registerSupplementarySource: (id) source
                                 isClass: (BOOL) isClass
                                 forKind: (NSCollectionViewSupplementaryElementKind) kind
@@ -1878,5 +2670,26 @@ static NSInteger compareIndexPaths(id first, id second, void *context)
     }
     return view;
 }
+
+@end
+
+@implementation NSSet (NSCollectionViewAdditions)
+
++ (NSSet *) setWithCollectionViewIndexPath: (NSIndexPath *) indexPath {
+    return [self setWithObject: indexPath];
+}
+
++ (NSSet *) setWithCollectionViewIndexPaths: (NSArray *) indexPaths {
+    return [self setWithArray: indexPaths];
+}
+
+#if __BLOCKS__
+- (void) enumerateIndexPathsWithOptions: (NSEnumerationOptions) options
+                             usingBlock: (void (^)(NSIndexPath *, BOOL *)) block {
+    [self enumerateObjectsWithOptions: options usingBlock: ^(id indexPath, BOOL *stop) {
+        block(indexPath, stop);
+    }];
+}
+#endif
 
 @end

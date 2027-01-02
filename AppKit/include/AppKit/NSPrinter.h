@@ -48,4 +48,23 @@ typedef NS_ENUM(NSUInteger, NSPrinterTableStatus) {
 
 - (NSDictionary *) deviceDescription;
 
++ (nullable NSPrinter *) printerWithName: (NSString *) name domain: (nullable NSString *) domain
+                       includeUnavailable: (BOOL) includeUnavailable;
+@property(readonly, nullable, copy) NSString *domain;
+@property(readonly, nullable, copy) NSString *host;
+@property(readonly, nullable, copy) NSString *note;
+@property(readonly) BOOL acceptsBinary;
+@property(readonly, getter=isColor) BOOL color;
+@property(readonly, getter=isOutputStackInReverseOrder) BOOL outputStackInReverseOrder;
+- (BOOL) isFontAvailable: (NSString *) fontName;
+- (NSRect) imageRectForPaper: (NSString *) paperName;
+- (NSPrinterTableStatus) statusForTable: (NSString *) table;
+- (BOOL) isKey: (NSString *) key inTable: (NSString *) table;
+- (BOOL) booleanForKey: (NSString *) key inTable: (NSString *) table;
+- (float) floatForKey: (NSString *) key inTable: (NSString *) table;
+- (int) intForKey: (NSString *) key inTable: (NSString *) table;
+- (NSRect) rectForKey: (NSString *) key inTable: (NSString *) table;
+- (NSSize) sizeForKey: (NSString *) key inTable: (NSString *) table;
+- (nullable NSString *) stringForKey: (NSString *) key inTable: (NSString *) table;
+- (nullable NSArray<NSString *> *) stringListForKey: (NSString *) key inTable: (NSString *) table;
 @end

@@ -8,6 +8,8 @@
 // unemphasizedSelectedContentBackgroundColor (220,220,220), alternateSelectedControlTextColor white. The drawn
 // pixels of the emphasized selection could not be measured on that system (the process never becomes active over
 // ssh), so they are checked against the class colours; the unemphasized render on 10.14.4 reads (227,227,227).
+// In the dark appearance the same class colours are (0,88,208) and (70,70,70), and an unemphasized row is drawn in 70, or in
+// 81 in a source list (window images of cell-based and view-based tables and outline views on 10.14.4).
 #import <AppKit/AppKit.h>
 #include <math.h>
 #include <stdio.h>
@@ -70,10 +72,64 @@ static NSColor *selectedPixel(NSTableView *table, NSScrollView *sv, NSWindow *w)
                        y:(NSInteger)([sv isFlipped] ? midY : [sv bounds].size.height - midY)];
 }
 
+// View-based rows
+@interface ViewRows : Rows <NSTableViewDelegate, NSOutlineViewDelegate>
+@end
+@implementation ViewRows
+- (NSView *)tableView:(NSTableView *)t viewForTableColumn:(NSTableColumn *)c row:(NSInteger)r { return [[[NSView alloc] init] autorelease]; }
+- (NSView *)outlineView:(NSOutlineView *)o viewForTableColumn:(NSTableColumn *)c item:(id)i { return [[[NSView alloc] init] autorelease]; }
+@end
+
 static void report(NSColor *c, const char *what)
 {
     NSColor *s = [c colorUsingColorSpace:[NSColorSpace sRGBColorSpace]];
     printf("%s pixel (%.0f,%.0f,%.0f)\n", what, s.redComponent * 255, s.greenComponent * 255, s.blueComponent * 255);
+}
+
+static void testDark(NSWindow *w, Rows *rows)
+{
+    NSAppearance *previous = [NSAppearance currentAppearance];
+    [NSAppearance setCurrentAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+    CHECK(isRGB([NSColor secondarySelectedControlColor], 70, 70, 70, 1));
+    CHECK(isRGB([NSColor unemphasizedSelectedContentBackgroundColor], 70, 70, 70, 1));
+    CHECK(isRGB([NSColor alternateSelectedControlColor], 0, 88, 208, 1));
+    CHECK(isRGB([NSColor alternateSelectedControlTextColor], 255, 255, 255, 1));
+    [NSAppearance setCurrentAppearance:previous];
+
+    [w setAppearance:[NSAppearance appearanceNamed:NSAppearanceNameDarkAqua]];
+    for (int kind = 0; kind < 8; kind++) {
+        BOOL outline = kind & 1, viewBased = kind & 2, sourceList = kind & 4;
+        char name[64];
+        snprintf(name, sizeof(name), "dark%s %s%s", viewBased ? " view-based" : "", outline ? "outline" : "table",
+                 sourceList ? " as source list" : "");
+        NSScrollView *sv = [[NSScrollView alloc] initWithFrame:NSMakeRect(10, 10, 280, 200)];
+        NSTableView *t = outline ? [[NSOutlineView alloc] initWithFrame:NSMakeRect(0, 0, 280, 100)]
+                                 : [[NSTableView alloc] initWithFrame:NSMakeRect(0, 0, 280, 100)];
+        NSTableColumn *col = [[NSTableColumn alloc] initWithIdentifier:@"A"];
+        [col setWidth:270];
+        [t addTableColumn:col];
+        if (outline) [(NSOutlineView *)t setOutlineTableColumn:col];
+        ViewRows *views = [ViewRows new];
+        [t setDataSource:(id)rows];
+        if (viewBased) [t setDelegate:(id)views];
+        if (sourceList) [t setSelectionHighlightStyle:NSTableViewSelectionHighlightStyleSourceList];
+        [sv setDocumentView:t];
+        [w setContentView:[[NSView alloc] initWithFrame:NSMakeRect(0, 0, 300, 240)]];
+        [[w contentView] addSubview:sv];
+        spin();
+        [t selectRowIndexes:[NSIndexSet indexSetWithIndex:1] byExtendingSelection:NO];
+        [w makeFirstResponder:[w contentView]];
+        NSColor *p = selectedPixel(t, sv, w);
+        report(p, name);
+        int gray = sourceList ? 81 : 70; // test_quirk_dark_source_list
+        CHECK(isRGB(p, gray, gray, gray, 1));
+        [w makeFirstResponder:t];
+        if ([w isKeyWindow] && [w firstResponder] == t) {
+            p = selectedPixel(t, sv, w);
+            report(p, name);
+            CHECK(isRGB(p, 0, 88, 208, 2));
+        }
+    }
 }
 
 int main(void)
@@ -138,6 +194,7 @@ int main(void)
             report(p, name);
             CHECK(isRGB(p, 255, 255, 255, 3) || isRGB(p, 244, 245, 245, 3));
         }
+        testDark(w, rows);
     }
     printf(g_failures ? "FAILED\n" : "PASS\n");
     return g_failures ? 1 : 0;

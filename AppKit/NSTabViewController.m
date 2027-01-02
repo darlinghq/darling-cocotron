@@ -34,6 +34,7 @@
 // as it was once it is (macOS 26.1, t1b-out.txt:3: index 0, tab view selection and title unchanged); the title that follows the selected tab is not stored (it is the
 // own title when one was set, else the selected child's title while propagation is on, else nil).
 
+#import <AppKit/NSStoryboard-Private.h>
 #import <AppKit/NSTabViewController.h>
 #import <AppKit/NSTabViewItem.h>
 #import <AppKit/NSView.h>
@@ -74,6 +75,11 @@ static void tabViewControllerRequire(BOOL condition, NSString *description) {
 // macOS 26.7.3 decodes a controller that was archived in code with no items, the unspecified style and the default
 // options. The style and the items of a storyboard are not read yet.
 - (instancetype) initWithCoder: (NSCoder *) coder {
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, [NSTabViewController class], coder);
+    if (made != nil)
+        return made;
+#endif
     if ((self = [super initWithCoder: coder]) == nil)
         return nil;
     EX->_tabStyle = NSTabViewControllerTabStyleUnspecified;

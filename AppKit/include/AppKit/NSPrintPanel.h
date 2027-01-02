@@ -3,6 +3,7 @@
 #import <AppKit/AppKitIvarLayout.h>
 
 @class NSArray, NSMutableArray, NSMutableDictionary, NSViewController, NSPrintInfo, NSWindow;
+@class NSView, NSViewController;
 
 typedef NS_OPTIONS(NSInteger, NSPrintPanelOptions) {
 
@@ -55,12 +56,23 @@ APPKIT_EXPORT NSPrintPanelJobStyleHint const NSPrintNoPresetsJobStyleHint;
 - (void) addAccessoryController: (NSViewController *) controller;
 - (void) removeAccessoryController: (NSViewController *) controller;
 
+@property(nullable, retain) NSView *accessoryView;
+@property(readonly, retain) NSPrintInfo *printInfo;
+#if __BLOCKS__
+- (void) beginSheetUsingPrintInfo: (NSPrintInfo *) printInfo onWindow: (NSWindow *) parentWindow
+              completionHandler: (nullable void (^)(NSInteger result)) completionHandler API_AVAILABLE(macos(10.9));
+#endif
+
+@property(null_resettable, copy) NSString *defaultButtonTitle;
+@property(nullable, copy) NSString *helpAnchor;
+@property(nullable, copy) NSPrintPanelJobStyleHint jobStyleHint;
 @end
 
-@protocol NSPrintPanelAccessorizing
-
-// TODO
-
+@protocol NSPrintPanelAccessorizing <NSObject>
+@required
+- (NSArray<NSDictionary<NSString *, NSString *> *> *) localizedSummaryItems;
+@optional
+- (NSSet<NSString *> *) keyPathsForValuesAffectingPreview;
 @end
 
 APPKIT_EXPORT NSString *const NSPrintPanelAccessorySummaryItemNameKey;

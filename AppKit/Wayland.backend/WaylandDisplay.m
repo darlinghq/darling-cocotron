@@ -549,10 +549,9 @@ static pthread_mutex_t afterDispatchLock = PTHREAD_MUTEX_INITIALIZER;
 }
 
 // Runs the blocks that were queued before this pass. Blocks queued by those
-// blocks wait for the next run loop iteration, so that work which keeps
-// queueing more work (a view whose frame alternates, say) cannot keep the main
-// thread here and starve the run loop, as events and timers are only serviced
-// between iterations.
+// blocks wait for a later pass, which the run loop makes, so that work which
+// keeps queueing more work (a view whose frame alternates, say) cannot keep the
+// main thread here and starve the run loop of events and timers.
 - (void) runAfterDispatchBlocks {
     pthread_mutex_lock(&afterDispatchLock);
     NSArray *blocks = [_afterDispatch count] > 0 ? [_afterDispatch copy] : nil;
@@ -1411,11 +1410,18 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 }
 
 // The cursor of the application was moved within the surface: that is where +[NSEvent mouseLocation] reports it.
+// A warp moves the pointer into and out of tracking areas, as on macOS, and the compositor sends no motion for one made
+// with a lock: the window evaluates its areas here, as it does for a motion. A warp can be made on any thread.
+// Known difference from macOS, shared with the X11 backend: areas with NSTrackingMouseMoved get mouseMoved: for a warp
+// too. Measured on Mac OS X 10.14.4 with a program that warps the pointer into, within and out of a tracking area and
+// reads the events: mouseEntered: and mouseExited: arrive, no mouseMoved: does.
 - (void) nativeConnectionPointerWarpedToX: (double) x y: (double) y {
     WaylandWindow *window = _pointerWindow != nil ? _pointerWindow : [self pointerLockTarget];
 
     _pointerSurfacePoint = CGPointMake(x, y);
     [window setLastKnownCursorPosition: [window transformPoint: _pointerSurfacePoint]];
+    if (window != nil)
+        [self performSelectorOnMainThread: @selector(setCursorEventDeferred:) withObject: window waitUntilDone: NO];
 }
 
 - (WaylandWindow *) pointerLockTarget {

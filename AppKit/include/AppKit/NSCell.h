@@ -133,7 +133,7 @@ enum {
     NSBackgroundStyleDark = NSBackgroundStyleEmphasized,
 };
 
-enum {
+typedef NS_OPTIONS(NSUInteger, NSCellHitResult) {
     NSCellHitNone = 0x00,
     NSCellHitContentArea = 0x01,
     NSCellHitEditableTextArea = 0x02,
@@ -145,6 +145,9 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 // Legacy ObjC ABI (i386): instance size must stay 0x14, Apple's; the ivars
 // before the extras sit at Apple's offsets. Add new state to the extra
 // struct, never as an ivar.
+@class NSTextView;
+@class NSColor;
+
 @interface NSCell : NSObject <NSCopying, NSCoding, NSUserInterfaceItemIdentification> {
     NS_LEGACY_IVAR_PAD(_NSCellReserved1, 12)
     NS_EXTRA_IVARS_BEGIN(NSCell)
@@ -184,6 +187,8 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
         BOOL _usesSingleLineMode;
         NSInteger _sendActionOnMask;
         BOOL _truncatesLastVisibleLine;
+        NSUInteger _mouseDownFlags;
+        BOOL _importsGraphics;
         BOOL _allowsUndo;
         NSUserInterfaceLayoutDirection _userInterfaceLayoutDirection;
         NSMenu *_cellMenu;
@@ -297,6 +302,26 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 - (NSRect) titleRectForBounds: (NSRect) rect;
 - (NSRect) drawingRectForBounds: (NSRect) rect;
 
+- (BOOL) acceptsFirstResponder;
+- (void) calcDrawInfo: (NSRect) rect;
+- (NSComparisonResult) compare: (id) otherCell;
+- (NSArray *) draggingImageComponentsWithFrame: (NSRect) frame inView: (NSView *) view API_AVAILABLE(macos(10.7));
+- (NSRect) expansionFrameWithFrame: (NSRect) frame inView: (NSView *) view;
+- (void) drawWithExpansionFrame: (NSRect) frame inView: (NSView *) view;
+- (nullable NSTextView *) fieldEditorForView: (NSView *) view API_AVAILABLE(macos(10.6));
+- (void) getPeriodicDelay: (nullable float *) delay interval: (nullable float *) interval;
+- (nullable NSColor *) highlightColorWithFrame: (NSRect) frame inView: (NSView *) view;
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view;
+@property BOOL importsGraphics;
+- (BOOL) isEntryAcceptable: (NSString *) string;
+@property (readonly, getter=isOpaque) BOOL opaque;
+@property (readonly, copy) NSString *keyEquivalent;
+@property (readonly, copy) NSString *mnemonic;
+@property NSUInteger mnemonicLocation;
+@property (readonly) NSInteger mouseDownFlags;
+- (void) performClick: (nullable id) sender;
+- (void) setTitleWithMnemonic: (NSString *) title;
+- (BOOL) wantsNotificationForMarkedText;
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) view;
 - (void) drawWithFrame: (NSRect) frame inView: (NSView *) view;
 
@@ -350,9 +375,12 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 @interface NSCell (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
 @end
 
-void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
-                          NSImage *endCap, BOOL vertical,
-                          NSCompositingOperation operation, CGFloat alpha,
-                          BOOL flipped);
+APPKIT_EXPORT void NSDrawThreePartImage(NSRect frame, NSImage *_Nullable startCap, NSImage *_Nullable centerFill,
+        NSImage *_Nullable endCap, BOOL vertical, NSCompositingOperation operation, CGFloat alpha, BOOL flipped);
+
+APPKIT_EXPORT void NSDrawNinePartImage(NSRect frame, NSImage *_Nullable topLeftCorner, NSImage *_Nullable topEdgeFill,
+        NSImage *_Nullable topRightCorner, NSImage *_Nullable leftEdgeFill, NSImage *_Nullable centerFill,
+        NSImage *_Nullable rightEdgeFill, NSImage *_Nullable bottomLeftCorner, NSImage *_Nullable bottomEdgeFill,
+        NSImage *_Nullable bottomRightCorner, NSCompositingOperation operation, CGFloat alpha, BOOL flipped);
 
 NS_ASSUME_NONNULL_END

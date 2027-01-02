@@ -37,6 +37,8 @@
 // public -intrinsicContentSize; a text field that wraps at the width layout
 // gives it answers the height of its wrapped text there.
 - (NSSize) _intrinsicContentSizeForLayout;
+- (NSSize) _activeContentSize: (NSSize) size;
+- (void) _updateLayoutMarginsGuide;
 // The layout generation at which the view's intrinsic size was last invalidated, 0 if never.
 - (uint64_t) _intrinsicInvalidatedAt;
 // The content hugging priority of a view whose priority was not set: NSLayoutPriorityDefaultLow,
@@ -51,6 +53,11 @@
 // when the subview is removed: -removeFromSuperview deactivates only the constraints -constraints lists.
 - (NSArray *) _layoutEngineGuides;
 - (NSArray *) _layoutEngineConstraints;
+// Sent by a view to itself after it changed either of those lists: the layout engine keeps what it read from them,
+// without retaining it, and reads them again only when told.
+- (void) _layoutEngineListsChanged;
+// Whether a view of this thread is updating its constraints or being laid out.
++ (BOOL) _isLayingOut;
 // Whether the guide is the one -safeAreaLayoutGuide made.
 - (BOOL) _isSafeAreaGuide: (NSLayoutGuide *) guide;
 @end

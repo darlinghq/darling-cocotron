@@ -26,6 +26,22 @@
 #include <time.h>
 #include "CGEventTapInternal.h"
 
+void _CGSGetKeyRepeatSettings(CFTimeInterval *delay, CFTimeInterval *interval)
+{
+    CGS_SCOPED_POOL;
+    CFTimeInterval currentDelay = 0, currentInterval = 0;
+    [_CGSConnectionForID(CGSDefaultConnection) getKeyRepeatDelay: &currentDelay interval: &currentInterval];
+    // A window system that does not tell gets the values of a fresh macOS, so that no program runs a timer of 0 seconds.
+    if (currentDelay <= 0)
+        currentDelay = 0.5;
+    if (currentInterval <= 0)
+        currentInterval = 1.0 / 12;
+    if (delay != NULL)
+        *delay = currentDelay;
+    if (interval != NULL)
+        *interval = currentInterval;
+}
+
 // The state tables behind CGEventSourceKeyState() and friends. There is one table for the
 // combined session state, one for the HID system state and one for every private source. Posted
 // events change them (see _CGEventStateRecordEvent), so the state is what the events the process
