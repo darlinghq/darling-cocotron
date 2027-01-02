@@ -2903,6 +2903,11 @@ static void finishBoundsTransformChange(NSView *self) {
     CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
     CGFloat sx = hypot(m.a, m.b);
     CGFloat sy = hypot(m.c, m.d);
+    // Turning a transform costs a 32-bit CGFloat its last digits: an unscaled view stays one.
+    if (fabs(sx - 1) < 1e-6)
+        sx = 1;
+    if (fabs(sy - 1) < 1e-6)
+        sy = 1;
     CGAffineTransform next = CGAffineTransformConcat(
             CGAffineTransformMakeScale(sx, sy),
             rotationTransformForDegrees(angle));
