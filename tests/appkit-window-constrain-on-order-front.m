@@ -88,6 +88,24 @@ int main(void) {
             [z close];
         }
 
+        // But not below its minimum, whichever way that was set; the top edge is still the one that shows (macOS 10.14.4).
+        for (int i = 0; i < 2; i++) {
+            Probe *m = make(NSMakeRect(100, 0, 300, vis.size.height + 400), titled | NSWindowStyleMaskResizable);
+            if (i == 0)
+                [m setMinSize:NSMakeSize(100, vis.size.height + 150)];
+            else
+                [m setContentMinSize:NSMakeSize(100, vis.size.height + 150)];
+            const CGFloat least = [m minSize].height;
+            const NSRect whole = [m frame], wanted = NSMakeRect(100, NSMaxY(vis) - least, 300, least);
+            CHECK(NSEqualRects([m constrainFrameRect:whole toScreen:[NSScreen mainScreen]], wanted), "window with a minimum constrained to %s",
+                  [NSStringFromRect([m constrainFrameRect:whole toScreen:[NSScreen mainScreen]]) UTF8String]);
+            [m orderFront:nil];
+            CHECK(NSEqualRects([m frame], wanted), "window with a minimum shown at %s", [NSStringFromRect([m frame]) UTF8String]);
+            [m setFrame:whole display:YES];
+            CHECK(NSEqualRects([m frame], wanted), "shown window with a minimum set to %s", [NSStringFromRect([m frame]) UTF8String]);
+            [m close];
+        }
+
         // Child windows are constrained when ordered in.
         Probe *parent = make(NSMakeRect(100, 300, 300, 200), titled);
         [parent orderFront:nil];

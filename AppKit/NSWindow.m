@@ -749,7 +749,7 @@ static char windowTabKey;
 @implementation NSWindow
 
 static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen);
-static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, BOOL resizable);
+static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, CGFloat tallest);
 
 static id loadWeakRetained(id *location) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
@@ -3737,7 +3737,8 @@ static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *))
 
 // Borderless windows are left where they are; titled ones are kept inside
 // the visible frame of the screen. A window taller than the visible frame
-// keeps its top edge (and with it the title bar) on the screen; a resizable one is shortened to that height.
+// keeps its top edge (and with it the title bar) on the screen; a resizable one is shortened to that height, or to its
+// minimum if that is larger.
 // QUIRK: for a window that is on screen only the top edge is constrained: a frame whose top is above the visible
 // frame of the screen is moved down to it, and a resizable window taller than the visible frame is fitted into it;
 // a frame left of, right of or below the visible frame is returned unchanged. A window that is ordered in has all
@@ -3749,18 +3750,20 @@ static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *))
     if (!(NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskTitled)) {
         return rect;
     }
+    const CGFloat tallest = (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskResizable) && screen != nil
+                                ? MAX(NSHeight([screen visibleFrame]), [self minSize].height)
+                                : CGFLOAT_MAX;
     if ([self isVisible]) {
-        return constrainTopEdgeToScreen(rect, screen, (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskResizable) != 0);
+        return constrainTopEdgeToScreen(rect, screen, tallest);
     }
     // Not taller than the screen shows, as documented: a window of the whole screen's height would be behind the menu bar.
     // Test: tests/appkit-window-constrain-on-order-front.m
-    if (screen != nil && (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskResizable))
-        rect.size.height = MIN(NSHeight(rect), NSHeight([screen visibleFrame]));
+    rect.size.height = MIN(NSHeight(rect), tallest);
     return constrainRectToScreen(rect, screen);
 }
 
 // The top edge part of -constrainFrameRect:toScreen: for a window that is on screen.
-static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, BOOL resizable) {
+static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, CGFloat tallest) {
     if (!screen) {
         return rect;
     }
@@ -3770,9 +3773,9 @@ static NSRect constrainTopEdgeToScreen(NSRect rect, NSScreen *screen, BOOL resiz
         rect.origin.y = NSMaxY(visRect) - rect.size.height;
     }
     // Shortened from the bottom: the top edge stays where it is.
-    if (resizable && rect.size.height > visRect.size.height) {
-        rect.origin.y += rect.size.height - visRect.size.height;
-        rect.size.height = visRect.size.height;
+    if (rect.size.height > tallest) {
+        rect.origin.y += rect.size.height - tallest;
+        rect.size.height = tallest;
     }
     return rect;
 }
