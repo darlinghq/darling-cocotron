@@ -18,7 +18,9 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #import <AppKit/NSColorList.h>
+#import <AppKit/NSErrors.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSArchiver.h>
@@ -77,6 +79,7 @@ static void NSColorListLoadKeyedArchive(NSData *data, NSMutableArray *keys, NSMu
 @implementation NSColorList
 
 static NSMutableDictionary *_namedColorLists = nil;
+static char kNSColorListBuiltInKey;
 
 + (void) _createDefaultColorLists {
     if (_namedColorLists != nil)
@@ -330,6 +333,14 @@ static NSMutableDictionary *_namedColorLists = nil;
     [systemColorList
             setColor: [NSColor unemphasizedSelectedContentBackgroundColor]
               forKey: @"unemphasizedSelectedContentBackgroundColor"];
+
+    NSNumber *yesValue = [NSNumber numberWithBool: YES];
+    objc_setAssociatedObject(basicColorList, &kNSColorListBuiltInKey, yesValue,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(systemColorList, &kNSColorListBuiltInKey, yesValue,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(webColorList, &kNSColorListBuiltInKey, yesValue,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 + (NSArray *) availableColorLists {
@@ -384,8 +395,33 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 - (BOOL) isEditable {
-    NSUnimplementedMethod();
-    return NO;
+    if ([objc_getAssociatedObject(self, &kNSColorListBuiltInKey) boolValue])
+        return NO;
+
+    if (_path == nil)
+        return YES;
+
+    if ([_path length] == 0)
+        return NO;
+
+    NSFileManager *fm = [NSFileManager defaultManager];
+    BOOL isDir = NO;
+    if ([fm fileExistsAtPath: _path isDirectory: &isDir])
+        return !isDir && [fm isWritableFileAtPath: _path];
+
+    NSString *dir = [_path stringByDeletingLastPathComponent];
+    if ([dir length] == 0)
+        dir = [fm currentDirectoryPath];
+
+    while ([dir length] > 0 && ![fm fileExistsAtPath: dir isDirectory: &isDir]) {
+        NSString *next = [dir stringByDeletingLastPathComponent];
+        if ([next isEqualToString: dir])
+            break;
+        dir = next;
+    }
+
+    return [dir length] > 0 && [fm fileExistsAtPath: dir isDirectory: &isDir] &&
+           isDir && [fm isWritableFileAtPath: dir];
 }
 
 - (NSString *) name {
@@ -417,7 +453,7 @@ static NSMutableDictionary *_namedColorLists = nil;
     return [self colorWithKey: soughtKey indexPtr: &index];
 }
 
-- (void) setColor: (NSColor *) color forKey: (NSString *) key {
+- (void) _setColor: (NSColor *) color forKey: (NSString *) key {
     if (color == nil || key == nil)
         return;
 
@@ -437,7 +473,19 @@ static NSMutableDictionary *_namedColorLists = nil;
                           object: self];
 }
 
+- (void) setColor: (NSColor *) color forKey: (NSString *) key {
+    if (![self isEditable])
+        [NSException raise: NSColorListNotEditableException
+                    format: @"Color list '%@' is not editable", _name];
+
+    [self _setColor: color forKey: key];
+}
+
 - (void) removeColorWithKey: (NSString *) key {
+    if (![self isEditable])
+        [NSException raise: NSColorListNotEditableException
+                    format: @"Color list '%@' is not editable", _name];
+
     unsigned index;
 
     if ([self colorWithKey: key indexPtr: &index]) {
@@ -454,6 +502,10 @@ static NSMutableDictionary *_namedColorLists = nil;
                  key: (NSString *) key
              atIndex: (NSUInteger) index
 {
+    if (![self isEditable])
+        [NSException raise: NSColorListNotEditableException
+                    format: @"Color list '%@' is not editable", _name];
+
     NSUInteger previous = [_keys indexOfObject: key];
 
     [_colors insertObject: color atIndex: index];
@@ -525,7 +577,30 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 - (void) removeFile {
-    [[NSFileManager defaultManager] removeFileAtPath: _path handler: nil];
+    if (![self isEditable])
+        return;
+
+    if (_path != nil) {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath: _path isDirectory: &isDir]) {
+            if (isDir)
+                return;
+
+            NSError *err = nil;
+            if (![fm removeItemAtPath: _path error: &err]) {
+                if (!(err != nil &&
+                      [[err domain] isEqualToString: NSCocoaErrorDomain] &&
+                      [err code] == NSFileNoSuchFileError))
+                    return;
+            }
+        }
+        [_path release];
+        _path = nil;
+    }
+
+    if (_name != nil && [_namedColorLists objectForKey: _name] == self)
+        [_namedColorLists removeObjectForKey: _name];
 }
 
 @end
