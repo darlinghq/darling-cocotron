@@ -936,6 +936,9 @@ extern size_t _CGKeyLayoutCharacters(CGKeyCode key, CGEventFlags flags, UniChar*
 // CGEventKeyboardSetUnicodeString() is returned as it is for both; otherwise the characters follow the
 // event's key code and flags. Returns the number of UTF-16 units written to out (at most max).
 extern size_t _CGEventGetKeyCharacters(CGEventRef event, bool ignoringModifiers, UniChar* out, size_t max);
+// Makes the keyboard event have no characters at all (NSEvent gives empty strings): what a dead key needs. Unlike
+// CGEventKeyboardSetUnicodeString() with a length of 0, which gives the characters of the key code back.
+extern void _CGEventKeyboardSetNoCharacters(CGEventRef event);
 
 #ifdef __OBJC__
 @class CGSConnection;
