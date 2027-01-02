@@ -27,6 +27,7 @@
 #import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
+#import <Foundation/NSUndoManager.h>
 
 @implementation NSPersistentDocument
 
@@ -41,6 +42,14 @@
                         initWithManagedObjectModel: model];
         [_context setPersistentStoreCoordinator: coordinator];
         [coordinator release];
+        // The context of a document has an undo manager, which is the document's, also where a context gets none
+        // by itself.
+        NSUndoManager *undoManager = [_context undoManager];
+        if (undoManager == nil) {
+            undoManager = [[[NSUndoManager alloc] init] autorelease];
+            [_context setUndoManager: undoManager];
+        }
+        [super setUndoManager: undoManager];
     }
     return self;
 }
