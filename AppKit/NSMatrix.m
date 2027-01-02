@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBrowser.h>
 #import <AppKit/NSButtonCell.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <objc/runtime.h>
@@ -307,6 +308,8 @@ struct NSMatrixKeptCells {
     NS_EXTRA(NSMatrix, self)->_editedCell = nil;
     [NS_EXTRA(NSMatrix, self)->_storedText release];
     [NS_EXTRA(NSMatrix, self)->_storedCellText release];
+    [NS_EXTRA(NSMatrix, self)->_cellToolTips release];
+    [NS_EXTRA(NSMatrix, self)->_cellToolTipTags release];
     NS_EXTRA_FREE(NSMatrix, self);
     [super dealloc];
 }
@@ -361,6 +364,7 @@ struct NSMatrixKeptCells {
                          (_numberOfRows - 1) * _intercellSpacing.height) /
                         _numberOfRows;
         }
+        [self _updateCellToolTipRectsIfNeeded];
     }
 }
 
@@ -522,9 +526,71 @@ struct NSMatrixKeptCells {
     *columns = _numberOfColumns;
 }
 
-- (NSString *) toolTipForCell: (NSCell *) cell {
-    NSUnimplementedMethod();
+- (void) _updateCellToolTipRects {
+    NSMutableArray *tags = NS_EXTRA(NSMatrix, self)->_cellToolTipTags;
+    if (tags != nil) {
+        for (NSNumber *tag in tags)
+            [self removeToolTip: [tag integerValue]];
+        [tags removeAllObjects];
+    }
+
+    NSMutableDictionary *tips = NS_EXTRA(NSMatrix, self)->_cellToolTips;
+    if ([tips count] == 0)
+        return;
+
+    if (tags == nil) {
+        tags = [[NSMutableArray alloc] init];
+        NS_EXTRA(NSMatrix, self)->_cellToolTipTags = tags;
+    }
+
+    for (NSInteger row = 0; row < _numberOfRows; row++) {
+        for (NSInteger col = 0; col < _numberOfColumns; col++) {
+            NSCell *cell = [self cellAtRow: row column: col];
+            NSString *tip = [tips objectForKey: [NSValue valueWithPointer: cell]];
+            if ([tip length] > 0) {
+                NSToolTipTag tag = [self addToolTipRect: [self cellFrameAtRow: row column: col]
+                                                  owner: tip
+                                               userData: NULL];
+                [tags addObject: [NSNumber numberWithInteger: tag]];
+            }
+        }
+    }
+}
+
+- (void) _updateCellToolTipRectsIfNeeded {
+    if ([NS_EXTRA(NSMatrix, self)->_cellToolTips count] > 0 ||
+        [NS_EXTRA(NSMatrix, self)->_cellToolTipTags count] > 0)
+        [self _updateCellToolTipRects];
+}
+
+- (NSString *) toolTip {
+    NSMutableArray *cellTags = NS_EXTRA(NSMatrix, self)->_cellToolTipTags;
+    for (NSTrackingArea *area in NS_EXTRA(NSView, self)->_trackingAreas) {
+        if (![area _isToolTip])
+            continue;
+        if ([area _isFromTagAPI] &&
+            [cellTags containsObject: [NSNumber numberWithInteger: [area _tag]]])
+            continue;
+        return [area owner];
+    }
     return nil;
+}
+
+- (void) setToolTip: (NSString *) string {
+    [super setToolTip: string];
+    [self _updateCellToolTipRectsIfNeeded];
+}
+
+- (void) removeAllToolTips {
+    [NS_EXTRA(NSMatrix, self)->_cellToolTipTags removeAllObjects];
+    [super removeAllToolTips];
+}
+
+- (NSString *) toolTipForCell: (NSCell *) cell {
+    if (cell == nil)
+        return nil;
+    NSString *tip = [NS_EXTRA(NSMatrix, self)->_cellToolTips objectForKey: [NSValue valueWithPointer: cell]];
+    return tip != nil ? [[tip retain] autorelease] : nil;
 }
 
 - keyCell {
@@ -734,6 +800,7 @@ struct NSMatrixKeptCells {
 
     [_cells sortUsingFunction: compare context: context];
     [self _restoreKeptCells: kept];
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 - (void) sortUsingSelector: (SEL) comparator {
@@ -741,6 +808,7 @@ struct NSMatrixKeptCells {
 
     [_cells sortUsingSelector: comparator];
     [self _restoreKeptCells: kept];
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 - (void) renewRows: (NSInteger) rows columns: (NSInteger) columns {
@@ -787,6 +855,7 @@ struct NSMatrixKeptCells {
     [_cells replaceObjectAtIndex: index withObject: cell];
     [self _forgetRemovedCell: previous];
     [previous release];
+    [self _updateCellToolTipRectsIfNeeded];
     [self setNeedsDisplayInRect: [self cellFrameAtRow: row column: column]];
 }
 
@@ -824,6 +893,7 @@ struct NSMatrixKeptCells {
     }
     _numberOfRows++;
     [self _restoreKeptCells: kept];
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 // A cell does not retain its control view, and can outlive the matrix or its place in it. Drawing sets it again for a cell that is
@@ -831,6 +901,9 @@ struct NSMatrixKeptCells {
 - (void) _forgetRemovedCell: (NSCell *) cell {
     if ([cell controlView] == self)
         [cell setControlView: nil];
+    if (NS_EXTRA(NSMatrix, self)->_cellToolTips != nil &&
+        [_cells indexOfObjectIdenticalTo: cell] == NSNotFound)
+        [NS_EXTRA(NSMatrix, self)->_cellToolTips removeObjectForKey: [NSValue valueWithPointer: cell]];
 }
 
 - (void) _abortEditingRemovedCell {
@@ -850,6 +923,7 @@ struct NSMatrixKeptCells {
     _numberOfRows--;
     [self _restoreKeptCells: kept];
     [self _abortEditingRemovedCell];
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 - (void) addColumn {
@@ -883,6 +957,7 @@ struct NSMatrixKeptCells {
     }
     _numberOfColumns++;
     [self _restoreKeptCells: kept];
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 - (void) removeColumn: (NSInteger) col {
@@ -897,9 +972,30 @@ struct NSMatrixKeptCells {
     _numberOfColumns--;
     [self _restoreKeptCells: kept];
     [self _abortEditingRemovedCell];
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 - (void) setToolTip: (NSString *) tip forCell: (NSCell *) cell {
+    if (cell == nil || [_cells indexOfObjectIdenticalTo: cell] == NSNotFound)
+        return;
+
+    NSValue *key = [NSValue valueWithPointer: cell];
+    NSMutableDictionary *tips = NS_EXTRA(NSMatrix, self)->_cellToolTips;
+
+    if (tip == nil) {
+        if (tips == nil || [tips objectForKey: key] == nil)
+            return;
+        [tips removeObjectForKey: key];
+    } else {
+        if (tips == nil) {
+            tips = [[NSMutableDictionary alloc] init];
+            NS_EXTRA(NSMatrix, self)->_cellToolTips = tips;
+        }
+        NSString *copy = [tip copy];
+        [tips setObject: copy forKey: key];
+        [copy release];
+    }
+    [self _updateCellToolTipRects];
 }
 
 - (void) setKeyCell: cell {
@@ -932,10 +1028,12 @@ struct NSMatrixKeptCells {
 
 - (void) setCellSize: (NSSize) size {
     _cellSize = size;
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 - (void) setIntercellSpacing: (NSSize) size {
     _intercellSpacing = size;
+    [self _updateCellToolTipRectsIfNeeded];
 }
 
 - (void) setDrawsBackground: (BOOL) flag {
