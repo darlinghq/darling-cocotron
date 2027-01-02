@@ -71,7 +71,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     [self noteFullScreenStyle: _styleMask];
     [self noteIgnored: mab_props_ignored(&props)];
 
-    _popup = mab_is_popup(props.level, _styleMask, _menuLike);
+    _popup = mab_is_popup(props.level, rawStyle, _menuLike);
     _translucent = _popup && !props.opaque;
     _display = [(MacOSDisplay *) [NSDisplay currentDisplay] retain];
     _frame = NSRectToCGRect([delegate frame]);

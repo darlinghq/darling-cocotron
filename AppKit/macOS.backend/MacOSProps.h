@@ -19,8 +19,10 @@
  SOFTWARE. */
 
 // Plain C. plans/gui-backend-contract.md section 9 ("CGWindow -setLevel:, ..."): the host windows are borderless, opaque,
-// without shadow, at the normal level, and they take the mouse. A borderless window above the normal level (a menu) is a
+// without shadow, at the normal level, and they take the mouse. A borderless menu-like window above the normal level is a
 // pop-up of the host: above the other windows, never with the keyboard focus, with a shadow, translucent if it asks for it.
+// Unsupported properties are logged once and left out via mab_props_ignored; mab_props_problem/mab_level_is_ignored remain
+// as the contract-check predicates tested by test_props.c.
 
 #ifndef MACOSPROPS_H
 #define MACOSPROPS_H

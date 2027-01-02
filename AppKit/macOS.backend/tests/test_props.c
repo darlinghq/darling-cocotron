@@ -154,10 +154,18 @@ int main(void) {
     CHECK(mab_props_ignored(&q) == MAB_IGNORED_ALPHA);
     q.alpha = 1.5;
     CHECK(mab_props_ignored(&q) == MAB_IGNORED_ALPHA);
+    q = ok; q.level = -1;
+    CHECK(mab_props_ignored(&q) == MAB_IGNORED_LEVEL);
+    q = ok; q.level = 3; q.menu_like = 1; q.opaque = 0; // a translucent menu pop-up: nothing ignored
+    CHECK(mab_props_ignored(&q) == 0);
     q = ok; q.ignores_mouse = 1;
     CHECK(mab_props_ignored(&q) == MAB_IGNORED_MOUSE);
     q = ok; q.style_mask = 0x04;
-    CHECK((mab_props_ignored(&q) & MAB_IGNORED_STYLE) != 0);
+    CHECK(mab_props_ignored(&q) == MAB_IGNORED_STYLE);
+    q = ok; q.style_mask = 0x8000004; // private + invalid frame bit: not a pop-up, style ignored
+    CHECK(mab_props_ignored(&q) == MAB_IGNORED_STYLE && !mab_is_popup(3, 0x8000004, mab_is_menu_like(0x8000004, 0)));
+    q = ok; q.style_mask = 0x04; q.menu_like = 1; q.level = 3; // class-matched window with invalid frame bit matches _popup(rawStyle)
+    CHECK(mab_props_ignored(&q) == (MAB_IGNORED_STYLE | MAB_IGNORED_LEVEL) && !mab_is_popup(3, 0x04, 1));
     q = ok; q.style_mask = 0x01; q.level = 8; q.has_shadow = 1; q.opaque = 0; // an alert: the host draws its shadow
     CHECK(mab_props_ignored(&q) == (MAB_IGNORED_OPAQUE | MAB_IGNORED_LEVEL));
     // The style the host makes the window with: frame bits without a title bar are left out.
