@@ -245,81 +245,139 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     NS_EXTRA(NSPrintOperation, self)->_showsPrintProgressPanel = flag;
 }
 
-// The rectangles of the pages of a view that does not give them itself, in the order of the page numbers.
+// The rectangles of the pages of a view that does not give them itself, in the order of the page numbers
+// (across each row from left to right, then down to the next row).
 - (NSArray *) _autopaginatedPageRects
 {
     NSMutableArray *rects = [NSMutableArray array];
-    NSRect bounds = [NS_EXTRA(NSPrintOperation, self)->_view bounds];
-    CGFloat scale = [NS_EXTRA(NSPrintOperation, self)->_printInfo scalingFactor];
-    // The part of the view that fits a page: the printable area of the page, as large as the scaling factor lets
-    // it be in the view
-    NSRect imageableRect = [NS_EXTRA(NSPrintOperation, self)->_printInfo _printableArea];
-    BOOL isFlipped = [NS_EXTRA(NSPrintOperation, self)->_view isFlipped];
-    CGFloat top = isFlipped ? NSMinY(bounds) : NSMaxY(bounds);
-    NSPrintingOrientation orientation = [NS_EXTRA(NSPrintOperation, self)->_printInfo orientation];
+    NSView *view = NS_EXTRA(NSPrintOperation, self)->_view;
+    NSPrintInfo *printInfo = NS_EXTRA(NSPrintOperation, self)->_printInfo;
+    NSRect bounds = [view bounds];
+    CGFloat scale = [printInfo scalingFactor];
+    NSRect imageableRect = [printInfo _printableArea];
+    NSPrintingPaginationMode hMode = [printInfo horizontalPagination];
+    NSPrintingPaginationMode vMode = [printInfo verticalPagination];
+    BOOL isFlipped = [view isFlipped];
+    // 1 where y grows down the view, -1 where it grows up
+    CGFloat down = isFlipped ? 1 : -1;
 
-    if (scale <= 0)
+    if (!(scale > 0))
         scale = 1;
-    imageableRect.size.width /= scale;
-    imageableRect.size.height /= scale;
 
-    while (YES) {
-        CGFloat widthAdjustLimit = [NS_EXTRA(NSPrintOperation, self)->_view widthAdjustLimit];
-        CGFloat left = NSMinX(bounds);
-        CGFloat right = left + imageableRect.size.width;
-        CGFloat rightLimit = left + imageableRect.size.width * widthAdjustLimit;
-        // 1 where y grows down the view, -1 where it grows up
-        CGFloat down = isFlipped ? 1 : -1;
-        CGFloat heightAdjustLimit =
-                fmin(fmax([NS_EXTRA(NSPrintOperation, self)->_view heightAdjustLimit], 0), 1);
-        CGFloat bottom = top + down * imageableRect.size.height;
-        // the highest the view may raise the bottom edge: that fraction of the page
-        CGFloat bottomLimit = bottom - down * imageableRect.size.height * heightAdjustLimit;
-        CGFloat end = isFlipped ? NSMaxY(bounds) : NSMinY(bounds);
+    // Fit pagination scales down uniformly to fit one column or row, never up.
+    CGFloat effectiveScale = scale;
+    if (hMode == NSFitPagination && NSWidth(bounds) > 0 && NSWidth(imageableRect) > 0) {
+        CGFloat fitX = NSWidth(imageableRect) / NSWidth(bounds);
+        if (fitX < effectiveScale)
+            effectiveScale = fitX;
+    }
+    if (vMode == NSFitPagination && NSHeight(bounds) > 0 && NSHeight(imageableRect) > 0) {
+        CGFloat fitY = NSHeight(imageableRect) / NSHeight(bounds);
+        if (fitY < effectiveScale)
+            effectiveScale = fitY;
+    }
+    NS_EXTRA(NSPrintOperation, self)->_autopaginatedScale = effectiveScale;
 
-        if (orientation == NSLandscapeOrientation) {
-            // FIX
+    CGFloat pageWidth = NSWidth(imageableRect) / effectiveScale;
+    CGFloat pageHeight = NSHeight(imageableRect) / effectiveScale;
+
+    // Horizontal column spans (stored as x = left, y = right)
+    NSMutableArray *columns = [NSMutableArray array];
+    CGFloat minX = NSMinX(bounds);
+    CGFloat maxX = NSMaxX(bounds);
+    if (hMode == NSFitPagination) {
+        [columns addObject: [NSValue valueWithPoint: NSMakePoint(minX, maxX)]];
+    } else if (hMode == NSClipPagination) {
+        CGFloat right = pageWidth > 0 ? MIN(minX + pageWidth, maxX) : minX;
+        [columns addObject: [NSValue valueWithPoint: NSMakePoint(minX, right)]];
+    } else {
+        CGFloat left = minX;
+        while (YES) {
+            CGFloat widthAdjustLimit = fmin(fmax([view widthAdjustLimit], 0), 1);
+            CGFloat right = pageWidth > 0 ? left + pageWidth : left;
+            CGFloat rightLimit = right - pageWidth * widthAdjustLimit;
+
+            if (right > maxX)
+                right = maxX;
+            if (rightLimit > right)
+                rightLimit = right;
+
+            CGFloat adjusted = right;
+            [view adjustPageWidthNew: &adjusted
+                                left: left
+                               right: right
+                               limit: rightLimit];
+            if (adjusted < rightLimit)
+                adjusted = rightLimit;
+            // an edge past the proposed one, not a number, or leaving less than a point of the view to the page
+            // is not used
+            if (adjusted <= right && adjusted - left >= 1)
+                right = adjusted;
+
+            [columns addObject: [NSValue valueWithPoint: NSMakePoint(left, right)]];
+
+            if (!(right > left))
+                break;
+            left = right;
+            if (left >= maxX)
+                break;
         }
+    }
 
-        if (down * (bottom - end) > 0)
-            bottom = end;
-        if (down * (bottomLimit - bottom) > 0)
-            bottomLimit = bottom;
+    // Vertical row spans (stored as x = top, y = bottom)
+    NSMutableArray *rows = [NSMutableArray array];
+    CGFloat startY = isFlipped ? NSMinY(bounds) : NSMaxY(bounds);
+    CGFloat endY = isFlipped ? NSMaxY(bounds) : NSMinY(bounds);
+    if (vMode == NSFitPagination) {
+        [rows addObject: [NSValue valueWithPoint: NSMakePoint(startY, endY)]];
+    } else if (vMode == NSClipPagination) {
+        CGFloat bottom = pageHeight > 0 ? startY + down * pageHeight : startY;
+        if (down * (bottom - endY) > 0)
+            bottom = endY;
+        [rows addObject: [NSValue valueWithPoint: NSMakePoint(startY, bottom)]];
+    } else {
+        CGFloat top = startY;
+        while (YES) {
+            CGFloat heightAdjustLimit = fmin(fmax([view heightAdjustLimit], 0), 1);
+            CGFloat bottom = pageHeight > 0 ? top + down * pageHeight : top;
+            // the highest the view may raise the bottom edge: that fraction of the page
+            CGFloat bottomLimit = bottom - down * pageHeight * heightAdjustLimit;
 
-        // a view narrower than the page is a page as wide as the view
-        if (right > NSMaxX(bounds))
-            right = NSMaxX(bounds);
+            if (down * (bottom - endY) > 0)
+                bottom = endY;
+            if (down * (bottomLimit - bottom) > 0)
+                bottomLimit = bottom;
 
-        [NS_EXTRA(NSPrintOperation, self)->_view adjustPageWidthNew: &right
-                             left: left
-                            right: right
-                            limit: rightLimit];
-        CGFloat adjusted = bottom;
-        [NS_EXTRA(NSPrintOperation, self)->_view adjustPageHeightNew: &adjusted
-                               top: top
-                            bottom: bottom
-                             limit: bottomLimit];
-        if (down * (adjusted - bottomLimit) < 0)
-            adjusted = bottomLimit;
-        // an edge past the proposed one, not a number, or leaving less than a point of the view to the page
-        // is not used
-        if (down * (adjusted - bottom) <= 0 && down * (adjusted - top) >= 1)
-            bottom = adjusted;
+            CGFloat adjusted = bottom;
+            [view adjustPageHeightNew: &adjusted
+                                  top: top
+                               bottom: bottom
+                                limit: bottomLimit];
+            if (down * (adjusted - bottomLimit) < 0)
+                adjusted = bottomLimit;
+            // an edge past the proposed one, not a number, or leaving less than a point of the view to the page
+            // is not used
+            if (down * (adjusted - bottom) <= 0 && down * (adjusted - top) >= 1)
+                bottom = adjusted;
 
-        // the rectangle of the page, whichever way the view runs
-        [rects addObject: [NSValue valueWithRect: NSMakeRect(left, MIN(top, bottom), right - left, fabs(bottom - top))]];
+            [rows addObject: [NSValue valueWithPoint: NSMakePoint(top, bottom)]];
 
-        // no height left for the view: a page without room, or a view that moved the edge back
-        if (!(isFlipped ? bottom > top : bottom < top))
-            break;
-        top = bottom;
-
-        if (isFlipped) {
-            if (top >= NSMaxY(bounds))
+            // no height left for the view: a page without room, or a view that moved the edge back
+            if (!(isFlipped ? bottom > top : bottom < top))
                 break;
-        } else {
-            if (top <= NSMinY(bounds))
+            top = bottom;
+            if (isFlipped ? top >= endY : top <= endY)
                 break;
+        }
+    }
+
+    for (NSValue *rowVal in rows) {
+        NSPoint row = [rowVal pointValue];
+        CGFloat y = MIN(row.x, row.y);
+        CGFloat h = fabs(row.y - row.x);
+        for (NSValue *colVal in columns) {
+            NSPoint col = [colVal pointValue];
+            [rects addObject: [NSValue valueWithRect: NSMakeRect(col.x, y, col.y - col.x, h)]];
         }
     }
 
@@ -438,6 +496,14 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
 // Whether AppKit divides the view into pages (the view does not do so itself, see -[NSView knowsPageRange:]).
 - (BOOL) _isAutopaginated {
     return NS_EXTRA(NSPrintOperation, self)->_autopaginated;
+}
+
+- (CGFloat) _autopaginatedScale {
+    CGFloat scale = NS_EXTRA(NSPrintOperation, self)->_autopaginatedScale;
+    if (scale > 0)
+        return scale;
+    scale = [NS_EXTRA(NSPrintOperation, self)->_printInfo scalingFactor];
+    return scale > 0 ? scale : 1;
 }
 
 // Whether a page of the PrintCore session is open: the page and its graphics context are PrintCore's, and the

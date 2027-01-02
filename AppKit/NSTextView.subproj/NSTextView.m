@@ -1650,6 +1650,11 @@ extern NSString *const NSTextHighlightColorSchemeDefault;
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
     NS_EXTRA(NSTextView, self)->_editing = NO;
 
+    // QUIRK: after Return and Tab in a field editor the window is the first responder already when the end is announced. Evidence:
+    // black-box observation on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-field-editor-owner.m
+    if (NS_EXTRA(NSTextView, self)->_isFieldEditor && [[self window] firstResponder] == self)
+        [[self window] makeFirstResponder: nil];
+
     [[NSNotificationCenter defaultCenter] postNotification: note];
 
     NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;

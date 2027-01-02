@@ -147,7 +147,8 @@ static void testOutlet(void) {
     } @catch (NSException *e) {
         raised = YES;
     }
-    expect(raised, "an outlet the source cannot accept raises");
+    // Observed on macOS 26.7.3 and Mac OS X 10.14.4: it is skipped.
+    expect(!raised, "an outlet the source cannot accept does not raise");
 }
 
 int main(void) {

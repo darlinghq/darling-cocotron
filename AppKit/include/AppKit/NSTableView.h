@@ -190,6 +190,7 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         NSInteger _numberOfRows;
         NSInteger _updatesNestingCount;
         NSRect _editingFrame, _editingBorder;
+        BOOL _editedTextChanged;
         NSArray *_sortDescriptors;
 
         // Drop target proposed by the table and retargeted by the data source; -1 with

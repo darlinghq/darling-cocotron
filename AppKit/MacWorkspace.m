@@ -1050,14 +1050,21 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
                         files: (NSArray *) files
                           tag: (NSInteger *) tag
 {
-    if (![operation isEqualToString: NSWorkspaceCopyOperation]) {
+    if (tag != NULL)
+        *tag = -1;
+
+    BOOL isCopy = [operation isEqualToString: NSWorkspaceCopyOperation];
+    BOOL isMove = !isCopy && [operation isEqualToString: NSWorkspaceMoveOperation];
+    BOOL isLink = !isCopy && !isMove && [operation isEqualToString: NSWorkspaceLinkOperation];
+    BOOL isRecycle = !isCopy && !isMove && !isLink && [operation isEqualToString: NSWorkspaceRecycleOperation];
+    BOOL isDestroy = !isCopy && !isMove && !isLink && !isRecycle && [operation isEqualToString: NSWorkspaceDestroyOperation];
+    if (!isCopy && !isMove && !isLink && !isRecycle && !isDestroy) {
         NSUnimplementedMethod();
         return NO;
     }
 
-    if (tag != NULL)
-        *tag = -1;
-    if (![source isAbsolutePath] || ![destination isAbsolutePath] || files == nil)
+    BOOL needsDestination = isCopy || isMove || isLink;
+    if (![source isAbsolutePath] || (needsDestination && ![destination isAbsolutePath]) || files == nil)
         return NO;
 
     for (NSString *name in files) {
@@ -1069,23 +1076,42 @@ static OSStatus sendRevealEvent(NSURL *viewerURL, NSAppleEventDescriptor *event)
 
     NSFileManager *fileManager = [[[NSFileManager alloc] init] autorelease];
     BOOL succeeded = YES;
-    BOOL copiedAny = NO;
+    BOOL performedAny = NO;
     for (NSString *name in files) {
         NSString *sourcePath = [source stringByAppendingPathComponent: name];
-        NSString *destinationPath = [destination stringByAppendingPathComponent: name];
-        if (![fileManager copyItemAtPath: sourcePath toPath: destinationPath error: NULL]) {
+        BOOL ok = NO;
+        if (isCopy)
+            ok = [fileManager copyItemAtPath: sourcePath
+                                      toPath: [destination stringByAppendingPathComponent: name]
+                                       error: NULL];
+        else if (isMove)
+            ok = [fileManager moveItemAtPath: sourcePath
+                                      toPath: [destination stringByAppendingPathComponent: name]
+                                       error: NULL];
+        else if (isLink)
+            ok = [fileManager linkItemAtPath: sourcePath
+                                      toPath: [destination stringByAppendingPathComponent: name]
+                                       error: NULL];
+        else if (isRecycle)
+            ok = [fileManager trashItemAtURL: [NSURL fileURLWithPath: sourcePath]
+                            resultingItemURL: NULL
+                                       error: NULL];
+        else
+            ok = [fileManager removeItemAtPath: sourcePath error: NULL];
+
+        if (!ok) {
             succeeded = NO;
             break;
         }
-        copiedAny = YES;
+        performedAny = YES;
     }
 
     if (succeeded && tag != NULL)
         *tag = 0;
-    if (copiedAny) {
-        // QUIRK: one copy completion notification uses operation number 1, even if a later item failed.
-        // Evidence: public API observation on macOS 26.7.3 (tier 2).
-        // Test: nsworkspace-copy.m.
+    if (performedAny) {
+        // QUIRK: one completion notification uses operation number 1, even if a later item failed.
+        // Evidence: public API observation on macOS 26.7.3 (tier 2) for copy.
+        // Test: nsworkspace-copy.m, nsworkspace-file-operations.m.
         [[self notificationCenter] postNotificationName: NSWorkspaceDidPerformFileOperationNotification
                                                  object: self
                                                userInfo: [NSDictionary dictionaryWithObject: [NSNumber numberWithInt: 1] forKey: @"NSOperationNumber"]];

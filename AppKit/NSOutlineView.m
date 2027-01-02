@@ -1027,6 +1027,12 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
                   @selector(outlineViewSelectionIsChanging:)},
                  {NSOutlineViewSelectionDidChangeNotification,
                   @selector(outlineViewSelectionDidChange:)},
+                 {NSControlTextDidBeginEditingNotification,
+                  @selector(controlTextDidBeginEditing:)},
+                 {NSControlTextDidChangeNotification,
+                  @selector(controlTextDidChange:)},
+                 {NSControlTextDidEndEditingNotification,
+                  @selector(controlTextDidEndEditing:)},
                  {nil, NULL}};
     NSInteger i;
 

@@ -746,6 +746,35 @@ void _CGSNativeFocusReport(BOOL ours)
 	}
 }
 
+// Whether the application has a menu bar that is shown along the top of the screen when no window of it carries its menu.
+static bool g_applicationHasTopMenuBar;
+
+void _CGSSetApplicationHasTopMenuBar(bool has)
+{
+	g_applicationHasTopMenuBar = has;
+}
+
+bool _CGSApplicationHasTopMenuBar(void)
+{
+	return g_applicationHasTopMenuBar;
+}
+
+// Whether no process but this one is known as the front process. A program that is prohibited from being the front one
+// still has the focus when its window does, so it is not asked for being the front process itself.
+static bool noOtherFrontProcess(pid_t pid)
+{
+	pid_t front = 0;
+
+	return _CGSGetFrontProcess(&front) != kCGErrorSuccess || front == pid;
+}
+
+// Whether the focus that a window of this process leaves by going away stays with the process: no other process is the
+// front one, and the application is not hidden.
+bool _CGSKeepsFocusWithoutWindow(void)
+{
+	return !_CGSProcessIsHidden(getpid()) && noOtherFrontProcess(getpid());
+}
+
 // The process that owns the menu bar: a libnotify name holds its pid, and the process has marked
 // itself (the start time again protects against a reused pid).
 static int g_menuBarOwnerToken = -1;
