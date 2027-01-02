@@ -461,7 +461,7 @@ static char imageViewRefusesCutCopyPasteKey;
         [self _updateAnimationTimer];
 }
 
-- (void) drawRect: (NSRect) dirtyRect {
+- (void) _drawImage: (NSRect) dirtyRect {
     NSBitmapImageRep *rep = [self _animatedBitmapImageRep];
     if (rep != nil) {
         _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: YES];
@@ -480,6 +480,19 @@ static char imageViewRefusesCutCopyPasteKey;
         }
     }
     [super drawRect: dirtyRect];
+}
+
+- (void) drawRect: (NSRect) dirtyRect {
+    [self _drawImage: dirtyRect];
+    if ([self _isDragHighlighted]) {
+        NSRect highlightRect = NSInsetRect([self bounds], 1.0, 1.0);
+        if (!NSIsEmptyRect(highlightRect)) {
+            [[NSColor selectedControlColor] setStroke];
+            NSBezierPath *path = [NSBezierPath bezierPathWithRect: highlightRect];
+            [path setLineWidth: 2.0];
+            [path stroke];
+        }
+    }
 }
 
 - (BOOL) animates {
@@ -950,19 +963,6 @@ static NSArray *_imageViewDraggedTypes(void) {
 
 - (BOOL) validateMenuItem: (NSMenuItem *) menuItem {
     return [self validateUserInterfaceItem: menuItem];
-}
-
-- (void) drawRect: (NSRect) rect {
-    [super drawRect: rect];
-    if ([self _isDragHighlighted]) {
-        NSRect highlightRect = NSInsetRect([self bounds], 1.0, 1.0);
-        if (!NSIsEmptyRect(highlightRect)) {
-            [[NSColor selectedControlColor] setStroke];
-            NSBezierPath *path = [NSBezierPath bezierPathWithRect: highlightRect];
-            [path setLineWidth: 2.0];
-            [path stroke];
-        }
-    }
 }
 
 @end
