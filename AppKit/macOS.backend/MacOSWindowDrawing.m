@@ -65,14 +65,14 @@
             return nil;
         }
         O2ColorSpaceRef colorSpace = O2ColorSpaceCreateDeviceRGB();
-        // The pixels are ARGB in a word of the host's byte order: BGRA in memory on a little-endian guest, as the host is told.
+        // BGRA bytes in memory on all guest architectures, matching CGSWindow and DH_PIX_BGRA_LE.
         O2Surface *surface = [[O2Surface alloc] initWithBytes: NULL
                                                         width: width
                                                        height: height
                                              bitsPerComponent: 8
                                                   bytesPerRow: 0
                                                    colorSpace: colorSpace
-                                                   bitmapInfo: kO2ImageAlphaPremultipliedFirst | kO2BitmapByteOrder32Host];
+                                                   bitmapInfo: kO2ImageAlphaPremultipliedFirst | kO2BitmapByteOrder32Little];
         O2ColorSpaceRelease(colorSpace);
         _context = [[MacOSDrawingContext alloc] initWithSurface: surface points: _frame.size];
         [surface release];

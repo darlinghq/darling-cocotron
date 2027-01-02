@@ -25,12 +25,8 @@
 #import "CGSMacOSOrder.h"
 #import "CGSSurfaceMacOS.h"
 
-// The pixel layout the host is told the backing has.
-#if __BIG_ENDIAN__
-#define PIXEL_ORDER DH_PIX_ARGB_BE
-#else
+// CGSWindow, CGDirectDisplay, and AppKit/macOS.backend all produce BGRA8 bytes on every guest architecture.
 #define PIXEL_ORDER DH_PIX_BGRA_LE
-#endif
 
 // The title the host accepts at most.
 #define TITLE_MAX_BYTES 512

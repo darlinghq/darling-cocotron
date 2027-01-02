@@ -1007,7 +1007,8 @@ CGImageRef __nullable CGWindowListCreateImageFromArray(CGRect screenBounds,
 
     CGColorSpaceRef space = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(NULL, width, height, 8, 0, space,
-                                                 shouldBeOpaque ? kCGImageAlphaNoneSkipFirst : kCGImageAlphaPremultipliedFirst);
+                                                 shouldBeOpaque ? (kCGBitmapByteOrder32Little | kCGImageAlphaNoneSkipFirst)
+                                                                : (kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst));
     CGColorSpaceRelease(space);
     if (context == NULL)
         return NULL;
