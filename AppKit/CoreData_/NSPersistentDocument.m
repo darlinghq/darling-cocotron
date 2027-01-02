@@ -17,10 +17,14 @@
  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
+
+#import <Foundation/NSError.h>
+#import <Foundation/FoundationErrors.h>
 #import "NSPersistentDocument.h"
 #import <AppKit/NSDocument.h>
 #import <AppKit/NSNib.h>
 #import <CoreData/NSManagedObjectContext.h>
+#import <CoreData/NSManagedObjectModel.h>
 #import <CoreData/NSPersistentStoreCoordinator.h>
 #import <Foundation/NSRaise.h>
 
@@ -30,12 +34,13 @@
     self = [super init];
     if (self) {
         _context = [[NSManagedObjectContext alloc] init];
-        NSManagedObjectModel *model =
-                [[NSManagedObjectModel alloc] initWithName: [self className]];
+        // All models of the application, as documented for -managedObjectModel.
+        NSManagedObjectModel *model = [NSManagedObjectModel mergedModelFromBundles: nil];
         NSPersistentStoreCoordinator *coordinator =
                 [[NSPersistentStoreCoordinator alloc]
                         initWithManagedObjectModel: model];
         [_context setPersistentStoreCoordinator: coordinator];
+        [coordinator release];
     }
     return self;
 }
@@ -116,6 +121,18 @@
 {
     NSUnimplementedMethod();
     return NO;
+}
+
+- (BOOL) configurePersistentStoreCoordinatorForURL: (NSURL *) url
+                                            ofType: (NSString *) fileType
+                                             error: (NSError **) error {
+    NSError *failure = nil;
+    BOOL configured = [self configurePersistentStoreCoordinatorForURL: url ofType: fileType
+            modelConfiguration: nil storeOptions: nil error: &failure];
+    if (!configured && error != NULL)
+        *error = failure != nil ? failure : [NSError errorWithDomain: NSCocoaErrorDomain
+                code: NSFeatureUnsupportedError userInfo: nil];
+    return configured;
 }
 
 @end

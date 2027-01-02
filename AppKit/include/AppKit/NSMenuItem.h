@@ -126,6 +126,11 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable NSImage *) _highlightedImage;
 - (void) _setHighlightedImage: (nullable NSImage *) image;
 
+@property(class) BOOL usesUserKeyEquivalents;
++ (NSArray<NSMenuItem *> *) writingToolsItems API_AVAILABLE(macos(15.2));
+@property(readonly, getter=isHiddenOrHasHiddenAncestor) BOOL hiddenOrHasHiddenAncestor;
+- (void) setMenu: (nullable NSMenu *) menu;
+@property(readonly, copy) NSString *userKeyEquivalent;
 @end
 
 @interface NSMenuItem (NSAccessibility) <NSAccessibility, NSAccessibilityElement>

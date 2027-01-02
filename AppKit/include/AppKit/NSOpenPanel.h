@@ -55,6 +55,14 @@ NS_ASSUME_NONNULL_BEGIN
                  didEndSelector: (nullable SEL) didEndSelector
                     contextInfo: (nullable void *) contextInfo;
 
+@property BOOL canDownloadUbiquitousContents API_AVAILABLE(macos(10.7));
+@property BOOL canResolveUbiquitousConflicts API_AVAILABLE(macos(10.7));
+- (void) beginForDirectory: (nullable NSString *) path
+                     file: (nullable NSString *) name
+                    types: (nullable NSArray<NSString *> *) fileTypes
+         modelessDelegate: (nullable id) delegate
+           didEndSelector: (nullable SEL) selector
+              contextInfo: (nullable void *) contextInfo;
 @end
 
 NS_ASSUME_NONNULL_END

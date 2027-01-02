@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 
 @class NSPrintInfo, NSWindow;
+@class NSView, NSViewController;
 
 typedef NS_ENUM(NSInteger, NSPageLayoutResult) {
     NSPageLayoutResultCancelled = 0,
@@ -43,4 +44,16 @@ typedef NS_ENUM(NSInteger, NSPageLayoutResult) {
                   didEndSelector: (SEL) didEndSelector
                      contextInfo: (void *) contextInfo;
 
+@property(nullable, retain) NSView *accessoryView;
+@property(readonly, retain) NSPrintInfo *printInfo;
+#if __BLOCKS__
+- (void) beginSheetUsingPrintInfo: (NSPrintInfo *) printInfo onWindow: (NSWindow *) parentWindow
+              completionHandler: (nullable void (^)(NSInteger result)) completionHandler API_AVAILABLE(macos(10.9));
+#endif
+
+@property(readonly, copy) NSArray<NSViewController *> *accessoryControllers;
+- (void) addAccessoryController: (NSViewController *) controller;
+- (void) removeAccessoryController: (NSViewController *) controller;
+- (void) readPrintInfo;
+- (void) writePrintInfo;
 @end

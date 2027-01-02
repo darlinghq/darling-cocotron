@@ -162,13 +162,15 @@ void _NSMenuCancelTracking(NSMenu *menu) {
 // Shape of the call (delegate lookup, item or nil by index) taken after the SiliconForest cocoa patches, MIT,
 // see THIRD-PARTY-NOTICES.md.
 - (void) _delegateWillHighlightItemAtIndex: (NSUInteger) itemIndex {
-    id delegate = [[self menu] delegate];
-
-    if ([delegate respondsToSelector: @selector(menu:willHighlightItem:)]) {
-        NSArray *items = [self visibleItemArray];
-        [delegate menu: [self menu]
-                willHighlightItem: itemIndex < [items count] ? [items objectAtIndex: itemIndex] : nil];
-    }
+    NSMenu *menu = [self menu];
+    id delegate = [menu delegate];
+    NSArray *items = [self visibleItemArray];
+    NSMenuItem *item = itemIndex < [items count] ? [items objectAtIndex: itemIndex] : nil;
+    if ([item isSectionHeader])
+        item = nil;
+    if ([delegate respondsToSelector: @selector(menu:willHighlightItem:)])
+        [delegate menu: menu willHighlightItem: item];
+    [menu _setTrackingHighlight: item];
 }
 
 - (void) setSelectedItemIndex: (NSUInteger) itemIndex {
@@ -316,6 +318,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 - (void) _pushBranch: (NSMenuView *) branch onto: (NSMutableArray *) stack {
     NSMenu *menu = [branch menu];
 
+    NSMenu *parent = [[stack lastObject] menu];
+    if (parent != menu)
+        [parent _setAttachedMenu: menu];
     [stack addObject: branch];
     if ([[menu delegate] respondsToSelector: @selector(menuWillOpen:)])
         [[menu delegate] menuWillOpen: menu];
@@ -343,6 +348,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     [branch _highlightItem: nil];
     [[branch window] close];
     [stack removeLastObject];
+    [[[stack lastObject] menu] _setAttachedMenu: nil];
+    [menu _setTrackingHighlight: nil];
     if ([[menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[menu delegate] menuDidClose: menu];
 }
@@ -871,7 +878,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     }
                     // Try and find a new item to select
                     NSMenuItem *item = [items objectAtIndex: newIndex];
-                    if ([item isSeparatorItem] == NO &&
+                    if (![item isSeparatorItem] && ![item isSectionHeader] &&
                         ((ignoreEnabledState || [item isEnabled]) ||
                          [item hasSubmenu])) {
                         MENUDEBUG(@"selecting item = %@", item);
@@ -913,7 +920,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     }
                     // Try and find a new item to select
                     NSMenuItem *item = [items objectAtIndex: newIndex];
-                    if ([item isSeparatorItem] == NO &&
+                    if (![item isSeparatorItem] && ![item isSectionHeader] &&
                         ((ignoreEnabledState || [item isEnabled]) ||
                          [item hasSubmenu])) {
                         MENUDEBUG(@"selecting item: %u", item);
@@ -991,8 +998,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     }
                     // Try and find a new item to select
                     NSMenuItem *item = [items objectAtIndex: newIndex];
-                    if ((ignoreEnabledState || [item isEnabled] == YES) ||
-                        [item hasSubmenu] == YES) {
+                    if (![item isSectionHeader] &&
+                        (ignoreEnabledState || [item isEnabled] || [item hasSubmenu])) {
                         NSRange range =
                                 [[item title] rangeOfString: letterString];
                         if (range.location != NSNotFound) {

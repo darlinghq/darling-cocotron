@@ -23,6 +23,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSFont.h>
+#import <AppKit/NSMenuItemBadge.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSBezierPath.h>
 
 // Holds the views of one menu view's items, over the rows between its scroll arrows.
 @interface _NSMenuItemViewsView : NSView {
@@ -133,13 +136,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSSize) sizeForMenuItemImage: (NSMenuItem *) item {
     NSSize result = NSZeroSize;
 
-    if ([item image] != nil)
-        result = [[item image] size];
+    NSImage *image = [item _menuImage];
+    if (image != nil)
+        result = [image size];
 
     return result;
 }
 
-// The width of the part of an item left of its key equivalent: indentation, image and title.
+- (NSString *) badgeLabelForItem: (NSMenuItem *) item {
+    NSMenuItemBadge *badge = [item badge];
+    if (badge == nil)
+        return nil;
+    return [badge stringValue] != nil ? [badge stringValue] :
+            [NSString stringWithFormat: @"%ld", (long) [badge itemCount]];
+}
+
+- (NSAttributedString *) secondaryLabel: (NSString *) text bold: (BOOL) bold {
+    if ([text length] == 0)
+        return nil;
+    CGFloat size = MAX(9, [[self itemFont] pointSize] - 3);
+    NSFont *font = bold ? [NSFont boldSystemFontOfSize: size] : [NSFont systemFontOfSize: size];
+    return [[[NSAttributedString alloc] initWithString: text
+                  attributes: [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName]] autorelease];
+}
+
+// The width of the part of an item left of its key equivalent.
 - (CGFloat) leadingWidthForItem: (NSMenuItem *) item {
     NSGraphicsStyle *style = [self graphicsStyle];
     CGFloat width = [item indentationLevel] * [style menuItemIndentationWidth];
@@ -148,11 +169,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
     if (imageSize.width > 0)
         width += imageSize.width + [style menuItemImageTitleGap];
-    if (atitle != nil && [atitle length] > 0)
-        width += [style menuItemAttributedTextSize: atitle].width;
-    else
-        width += [self sizeOfItemString: [item title]].width;
-    return width;
+    if ([item isSectionHeader])
+        atitle = [self secondaryLabel: [item title] bold: YES];
+    CGFloat titleWidth = [atitle length] != 0 ? [style menuItemAttributedTextSize: atitle].width :
+                                              [self sizeOfItemString: [item title]].width;
+    NSAttributedString *subtitle = [self secondaryLabel: [item _menuSubtitle] bold: NO];
+    if (subtitle != nil)
+        titleWidth = MAX(titleWidth, [style menuItemAttributedTextSize: subtitle].width);
+    return width + titleWidth;
 }
 
 - (NSSize) contentSizeForItem: (NSMenuItem *) item {
@@ -172,6 +196,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         height = MAX(height, imageSize.height + IMAGE_ROW_EXTRA);
     if (atitle != nil && [atitle length] > 0)
         height = MAX(height, [style menuItemAttributedTextSize: atitle].height);
+    NSAttributedString *subtitle = [self secondaryLabel: [item _menuSubtitle] bold: NO];
+    if (subtitle != nil)
+        height += ceil([style menuItemAttributedTextSize: subtitle].height);
     return NSMakeSize([self leadingWidthForItem: item], height);
 }
 
@@ -215,6 +242,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             continue;
 
         CGFloat leading = gutter + [self leadingWidthForItem: item];
+        NSAttributedString *badge = [self secondaryLabel: [self badgeLabelForItem: item] bold: NO];
+        if (badge != nil)
+            leading += [style menuItemAttributedTextSize: badge].width + 16;
 
         if ([item hasSubmenu])
             titleBased = MAX(titleBased, leading + [style menuItemTrailingMargin] + [style menuItemSubmenuColumnWidth]);
@@ -457,12 +487,13 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
 
             origin.y += NSHeight(separatorRect);
         } else {
-            BOOL selected = (i == _selectedItemIndex) ? YES : NO;
-            NSImage *image = [item image];
+            BOOL header = [item isSectionHeader];
+            BOOL selected = i == _selectedItemIndex && !header;
+            NSImage *image = [item _menuImage];
             if (selected && [item _highlightedImage] != nil)
                 image = [item _highlightedImage];
             CGFloat itemHeight = [self heightOfMenuItem: item];
-            BOOL showsEnabled = ([item isEnabled] || [item hasSubmenu]);
+            BOOL showsEnabled = !header && ([item isEnabled] || [item hasSubmenu]);
             NSRect rowRect = NSMakeRect(origin.x, origin.y, itemArea.size.width, itemHeight);
             NSSize gutterSize = [style menuItemGutterSize];
 
@@ -505,20 +536,29 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                 x += imageSize.width + [style menuItemImageTitleGap];
             }
 
-            NSAttributedString *atitle = [item attributedTitle];
+            NSAttributedString *atitle = header ? [self secondaryLabel: [item title] bold: YES] : [item attributedTitle];
+            NSAttributedString *subtitle = [self secondaryLabel: [item _menuSubtitle] bold: NO];
+            CGFloat subtitleHeight = subtitle != nil ? ceil([style menuItemAttributedTextSize: subtitle].height) : 0;
             NSRect textRect = NSMakeRect(x, origin.y, 0, 0);
 
             if (atitle != nil && [atitle length] > 0) {
                 textRect.size = [style menuItemAttributedTextSize: atitle];
-                textRect.origin.y = origin.y + (itemHeight - textRect.size.height) / 2;
+                textRect.origin.y = origin.y + (itemHeight - subtitleHeight - textRect.size.height) / 2;
                 [style drawAttributedMenuItemText: atitle inRect: textRect enabled: showsEnabled selected: selected];
             } else {
                 textRect.size = [self sizeOfItemString: [item title]];
-                textRect.origin.y = origin.y + (itemHeight - textRect.size.height) / 2;
+                textRect.origin.y = origin.y + (itemHeight - subtitleHeight - textRect.size.height) / 2;
                 [self drawItemString: [item title] inRect: textRect enabled: showsEnabled selected: selected];
             }
 
+            if (subtitle != nil) {
+                NSSize size = [style menuItemAttributedTextSize: subtitle];
+                NSRect subtitleRect = NSMakeRect(x, NSMaxY(textRect), size.width, size.height);
+                [style drawAttributedMenuItemText: subtitle inRect: subtitleRect enabled: NO selected: selected];
+            }
+
             // The key equivalent, ending at a fixed distance from the right edge.
+            CGFloat badgeRight = NSMaxX(itemArea) - [style menuItemTrailingMargin];
             if ([[item keyEquivalent] length] != 0) {
                 NSString *keyString = [item _keyEquivalentDescription];
                 NSSize keySize = [self sizeOfItemString: keyString];
@@ -526,6 +566,7 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                                             origin.y + (itemHeight - keySize.height) / 2, keySize.width, keySize.height);
 
                 [self drawItemString: keyString inRect: keyRect enabled: showsEnabled selected: selected];
+                badgeRight = NSMinX(keyRect) - 6;
             }
 
             // The submenu arrow.
@@ -536,6 +577,20 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                                               arrowSize.height);
 
                 [style drawMenuBranchArrowInRect: arrowRect enabled: showsEnabled selected: selected];
+                badgeRight = MIN(badgeRight, NSMinX(arrowRect) - 6);
+            }
+
+            NSAttributedString *badge = [self secondaryLabel: [self badgeLabelForItem: item] bold: NO];
+            if (badge != nil) {
+                NSSize size = [style menuItemAttributedTextSize: badge];
+                NSRect badgeText = NSMakeRect(badgeRight - size.width - 4,
+                        origin.y + (itemHeight - size.height) / 2, size.width, size.height);
+                NSRect badgeRect = NSInsetRect(badgeText, -4, -1);
+                NSColor *fill = selected ? [NSColor colorWithCalibratedWhite: 1 alpha: 0.24] :
+                                          [NSColor colorWithCalibratedWhite: 0.5 alpha: 0.18];
+                [fill setFill];
+                [[NSBezierPath bezierPathWithRoundedRect: badgeRect xRadius: 4 yRadius: 4] fill];
+                [style drawAttributedMenuItemText: badge inRect: badgeText enabled: showsEnabled selected: selected];
             }
 
             origin.y += itemHeight;
@@ -611,7 +666,8 @@ static NSRect boundsToTitleAreaRect(NSRect rect) {
                                 screen: (NSScreen *) screen
 {
     NSRect branchFrame = [branch frame];
-    NSRect screenVisible = [screen visibleFrame];
+    NSMenu *menu = [[(NSMenuWindow *) branch menuView] menu];
+    NSRect screenVisible = menu != nil ? [menu _confinementRectOnScreen: screen] : [screen visibleFrame];
     NSArray *items = [self itemArray];
     NSUInteger i, count = [items count];
     NSRect itemRect = [self itemAreaRect];

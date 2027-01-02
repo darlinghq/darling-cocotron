@@ -1,3 +1,4 @@
+#import <objc/runtime.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSPanel.h>
@@ -24,13 +25,16 @@
     NSButton *_collate;
     NSPopUpButton *_pages;
 }
-- initWithPrintInfo: (NSPrintInfo *) printInfo options: (NSPrintPanelOptions) options;
+- initWithPrintInfo: (NSPrintInfo *) printInfo options: (NSPrintPanelOptions) options
+         buttonTitle: (NSString *) buttonTitle accessoryView: (NSView *) accessory;
 - (NSInteger) run;
+- (NSWindow *) dialogWindow;
 @end
 
 @implementation _NSPrintPanelController
 
-- initWithPrintInfo: (NSPrintInfo *) printInfo options: (NSPrintPanelOptions) options {
+- initWithPrintInfo: (NSPrintInfo *) printInfo options: (NSPrintPanelOptions) options
+         buttonTitle: (NSString *) buttonTitle accessoryView: (NSView *) accessory {
     NSDictionary *attributes = [printInfo dictionary];
     NSNumber *copies = [attributes objectForKey: NSPrintCopies];
     NSURL *url = [attributes objectForKey: NSPrintJobSavingURL];
@@ -81,7 +85,8 @@
         _last = NSPrintDialogField([NSString stringWithFormat: @"%ld", (long) last], NSMakeRect(332, 97, 50, 24));
         [content addSubview: _last];
     }
-    NSPrintDialogAddButtons(_window, @"Print", self);
+    NSPrintDialogAddAccessory(_window, accessory);
+    NSPrintDialogAddButtons(_window, buttonTitle, self);
     return self;
 }
 
@@ -128,15 +133,19 @@
     NSString *path = [[_path stringValue] stringByExpandingTildeInPath];
     [attributes setObject: path forKey: NSPrintSavePath];
     [attributes setObject: [NSURL fileURLWithPath: path] forKey: NSPrintJobSavingURL];
-    [NSApp stopModalWithCode: NSOKButton];
+    NSPrintDialogEnd(_window, NSOKButton);
 }
 
 - (void) cancel: (id) sender {
-    [NSApp stopModalWithCode: NSCancelButton];
+    NSPrintDialogEnd(_window, NSCancelButton);
 }
 
 - (NSInteger) run {
     return NSPrintDialogRun(_window);
+}
+
+- (NSWindow *) dialogWindow {
+    return _window;
 }
 
 @end
@@ -185,8 +194,16 @@
     return _options;
 }
 
+// The accessory of the operation is shown in its panel.
+- (NSView *) _panelAccessory {
+    NSView *view = [self accessoryView];
+    return view != nil ? view : [[NSPrintOperation currentOperation] accessoryView];
+}
+
 - (int) runModalWithPrintInfo: (NSPrintInfo *) printInfo {
-    _NSPrintPanelController *controller = [[_NSPrintPanelController alloc] initWithPrintInfo: printInfo options: _options];
+    objc_setAssociatedObject(self, @selector(printInfo), printInfo, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _NSPrintPanelController *controller = [[_NSPrintPanelController alloc] initWithPrintInfo: printInfo options: _options
+               buttonTitle: [self defaultButtonTitle] ?: @"Print" accessoryView: [self _panelAccessory]];
     NSInteger result = [controller run];
 
     [controller release];
@@ -213,16 +230,75 @@
 }
 
 - (void) updateFromPrintInfo {
-    NSDictionary *source = [[[NSPrintOperation currentOperation] printInfo] dictionary];
+    NSPrintInfo *info = [[NSPrintOperation currentOperation] printInfo];
+    NSDictionary *source = [(info != nil ? info : [self printInfo]) dictionary];
 
     [_attributes release];
     _attributes = [source mutableCopy];
 }
 
 - (void) finalWritePrintInfo {
-    NSMutableDictionary *destination = [[[NSPrintOperation currentOperation] printInfo] dictionary];
+    NSPrintInfo *info = [[NSPrintOperation currentOperation] printInfo];
+    NSMutableDictionary *destination = [(info != nil ? info : [self printInfo]) dictionary];
+    if (_attributes != nil)
+        [destination addEntriesFromDictionary: _attributes];
+}
 
-    [destination addEntriesFromDictionary: _attributes];
+- (NSView *) accessoryView {
+    return objc_getAssociatedObject(self, @selector(accessoryView));
+}
+
+- (void) setAccessoryView: (NSView *) value {
+    objc_setAssociatedObject(self, @selector(accessoryView), value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSPrintInfo *) printInfo {
+    return objc_getAssociatedObject(self, @selector(printInfo));
+}
+
+#if __BLOCKS__
+- (void) beginSheetUsingPrintInfo: (NSPrintInfo *) printInfo onWindow: (NSWindow *) window
+              completionHandler: (void (^)(NSInteger)) handler {
+    [NSApplication sharedApplication];
+    if (window == nil) {
+        NSInteger code = [self runModalWithPrintInfo: printInfo];
+        if (handler != nil)
+            handler(code == NSOKButton ? NSPrintPanelResultPrinted : NSPrintPanelResultCancelled);
+        return;
+    }
+    objc_setAssociatedObject(self, @selector(printInfo), printInfo, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _NSPrintPanelController *controller = [[[_NSPrintPanelController alloc] initWithPrintInfo: printInfo options: _options
+               buttonTitle: [self defaultButtonTitle] ?: @"Print" accessoryView: [self _panelAccessory]] autorelease];
+    [window beginSheet: [controller dialogWindow] completionHandler: ^(NSModalResponse code) {
+        [[controller dialogWindow] orderOut: nil];
+        if (handler != nil)
+            handler(code == NSOKButton ? NSPrintPanelResultPrinted : NSPrintPanelResultCancelled);
+    }];
+}
+#endif
+
+- (NSString *) defaultButtonTitle {
+    return objc_getAssociatedObject(self, @selector(defaultButtonTitle));
+}
+
+- (void) setDefaultButtonTitle: (NSString *) title {
+    objc_setAssociatedObject(self, @selector(defaultButtonTitle), title, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *) helpAnchor {
+    return objc_getAssociatedObject(self, @selector(helpAnchor));
+}
+
+- (void) setHelpAnchor: (NSString *) value {
+    objc_setAssociatedObject(self, @selector(helpAnchor), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSPrintPanelJobStyleHint) jobStyleHint {
+    return objc_getAssociatedObject(self, @selector(jobStyleHint));
+}
+
+- (void) setJobStyleHint: (NSPrintPanelJobStyleHint) value {
+    objc_setAssociatedObject(self, @selector(jobStyleHint), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 @end

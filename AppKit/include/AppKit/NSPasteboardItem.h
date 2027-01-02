@@ -54,6 +54,14 @@
 - (NSString *) stringForType: (NSPasteboardType) type;
 - (id) propertyListForType: (NSPasteboardType) type;
 
+#if __BLOCKS__
+- (void) detectPatternsForPatterns: (NSSet<NSPasteboardDetectionPattern> *) patterns
+                completionHandler: (void (^)(NSSet<NSPasteboardDetectionPattern> * _Nullable, NSError * _Nullable)) completionHandler API_AVAILABLE(macos(15.4));
+- (void) detectMetadataForTypes: (NSSet<NSPasteboardMetadataType> *) types
+             completionHandler: (void (^)(NSDictionary<NSPasteboardMetadataType, id> * _Nullable, NSError * _Nullable)) completionHandler API_AVAILABLE(macos(15.4));
+- (void) detectValuesForPatterns: (NSSet<NSPasteboardDetectionPattern> *) patterns
+              completionHandler: (void (^)(NSDictionary<NSPasteboardDetectionPattern, id> * _Nullable, NSError * _Nullable)) completionHandler API_AVAILABLE(macos(15.4));
+#endif
 @end
 
 @protocol NSPasteboardItemDataProvider <NSObject>

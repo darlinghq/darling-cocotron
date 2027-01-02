@@ -1,3 +1,4 @@
+#import <objc/runtime.h>
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
@@ -125,6 +126,39 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
     [delegate autorelease];
     [self autorelease];
 #endif /* __BLOCKS__ */
+}
+
+- (NSString *) accountName {
+    // Custom services have no system account or share result.
+    return nil;
+}
+
+- (NSArray *) attachmentFileURLs {
+    return nil;
+}
+
+- (NSString *) messageBody {
+    return nil;
+}
+
+- (NSURL *) permanentLink {
+    return nil;
+}
+
+- (NSArray *) recipients {
+    return objc_getAssociatedObject(self, @selector(recipients));
+}
+
+- (void) setRecipients: (NSArray *) value {
+    objc_setAssociatedObject(self, @selector(recipients), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *) subject {
+    return objc_getAssociatedObject(self, @selector(subject));
+}
+
+- (void) setSubject: (NSString *) value {
+    objc_setAssociatedObject(self, @selector(subject), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 @end
@@ -403,6 +437,16 @@ static BOOL gPickerUp;
 - (void) close {
     NS_EXTRA(NSSharingServicePicker, self)->_showGeneration++;
     [NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu cancelTracking];
+}
+
+- (NSMenuItem *) standardShareMenuItem {
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: @"Share" action: NULL
+                                         keyEquivalent: @""] autorelease];
+    NSMenu *menu = [self _menuListing: [self _servicesToList]];
+    [item setRepresentedObject: self];
+    [item setSubmenu: menu];
+    [item setEnabled: [menu numberOfItems] != 0];
+    return item;
 }
 
 @end

@@ -470,7 +470,8 @@ static void drawSunkenBorder(NSRect rect) {
                                 screen: (NSScreen *) screen
 {
     NSRect branchFrame = [branch frame];
-    NSRect screenVisible = [screen visibleFrame];
+    NSMenu *menu = [[(NSMenuWindow *) branch menuView] menu];
+    NSRect screenVisible = menu != nil ? [menu _confinementRectOnScreen: screen] : [screen visibleFrame];
     NSArray *items = [self visibleItems];
     NSUInteger i, count = [items count];
     NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);

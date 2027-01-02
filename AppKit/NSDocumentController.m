@@ -18,6 +18,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
+#if __BLOCKS__
+#import <dispatch/dispatch.h>
+#endif
+
 #import "NSDocumentTypeName.h"
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
@@ -788,10 +793,11 @@ static NSError *UntitledDocumentError(void) {
     if (result != nil)
         [self addDocument: result];
 
-    [result makeWindowControllers];
-
-    if (display)
-        [result showWindows];
+    if ([self shouldCreateUI]) {
+        [result makeWindowControllers];
+        if (display)
+            [result showWindows];
+    }
 
     return result;
 }
@@ -817,10 +823,11 @@ static NSError *UntitledDocumentError(void) {
     if (result != nil)
         [self addDocument: result];
 
-    [result makeWindowControllers];
-
-    if (display)
-        [result showWindows];
+    if ([self shouldCreateUI]) {
+        [result makeWindowControllers];
+        if (display)
+            [result showWindows];
+    }
 
     return result;
 }
@@ -834,10 +841,11 @@ static NSError *UntitledDocumentError(void) {
     if (result != nil)
         [self addDocument: result];
 
-    [result makeWindowControllers];
-
-    if (display)
-        [result showWindows];
+    if ([self shouldCreateUI]) {
+        [result makeWindowControllers];
+        if (display)
+            [result showWindows];
+    }
 
     [self noteNewRecentDocument: result];
 
@@ -868,11 +876,12 @@ static NSError *UntitledDocumentError(void) {
                                                error: error];
         if (result != nil) {
             [self addDocument: result];
-            [result makeWindowControllers];
+            if ([self shouldCreateUI])
+                [result makeWindowControllers];
             [self noteNewRecentDocument: result];
         }
     }
-    if (display)
+    if (display && [self shouldCreateUI])
         [result showWindows];
 
     return result;
@@ -1691,12 +1700,71 @@ static BOOL actionIsDocumentController(SEL selector) {
 }
 
 + (BOOL) shouldCreateUI {
-    return YES;
+    return [[self sharedDocumentController] shouldCreateUI];
 }
 
 - (BOOL) shouldCreateUI {
-    return YES;
+    NSNumber *setting = objc_getAssociatedObject(self, @selector(shouldCreateUI));
+    return setting != nil ? [setting boolValue] : YES;
 }
+
+- (void) setShouldCreateUI: (BOOL) flag {
+    objc_setAssociatedObject(self, @selector(shouldCreateUI), [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSDocument *) makeDocumentWithContentsOfURL: (NSURL *) url ofType: (NSString *) type {
+    return [self makeDocumentWithContentsOfURL: url ofType: type error: NULL];
+}
+
+- (NSDocument *) openDocumentWithContentsOfURL: (NSURL *) url display: (BOOL) display {
+    return [self openDocumentWithContentsOfURL: url display: display error: NULL];
+}
+
+- (BOOL) allowsAutomaticShareMenu {
+    return NO;
+}
+
+- (NSMenuItem *) standardShareMenuItem {
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: @"Share" action: NULL
+                                         keyEquivalent: @""] autorelease];
+    [item setEnabled: NO];
+    return item;
+}
+
+#if __BLOCKS__
+- (void) reopenDocumentForURL: (NSURL *) url
+            withContentsOfURL: (NSURL *) contentsURL
+                      display: (BOOL) display
+            completionHandler: (void (^)(NSDocument *, BOOL, NSError *)) handler {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSDocument *document = url != nil ? [self documentForURL: url] : nil;
+        BOOL alreadyOpen = document != nil;
+        NSError *error = nil;
+        if (document == nil && contentsURL != nil && ![contentsURL isFileURL]) {
+            error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileReadUnsupportedSchemeError
+                                      userInfo: [NSDictionary dictionaryWithObject: contentsURL forKey: NSURLErrorKey]];
+        } else if (document == nil && contentsURL != nil) {
+            NSString *type = [self typeForContentsOfURL: contentsURL error: &error];
+            if (type != nil)
+                document = [self makeDocumentForURL: url withContentsOfURL: contentsURL ofType: type error: &error];
+            if (document != nil) {
+                // Its contents are in no file of its own.
+                if (url == nil && ![document isDocumentEdited])
+                    [document updateChangeCount: NSChangeDone];
+                [self addDocument: document];
+                if ([self shouldCreateUI])
+                    [document makeWindowControllers];
+            }
+        }
+        if (display && [self shouldCreateUI])
+            [document showWindows];
+        if (handler != nil)
+            handler(document, alreadyOpen, document != nil ? nil :
+                    (error != nil ? error : DocumentOpenFailureError(contentsURL)));
+    });
+}
+#endif
 
 @end
 

@@ -17,6 +17,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSPDFPanel.h>
+#import <objc/runtime.h>
+
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -125,6 +128,7 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     [NS_EXTRA(NSPrintOperation, self)->_context release];
     [NS_EXTRA(NSPrintOperation, self)->_mutableData release];
     [NS_EXTRA(NSPrintOperation, self)->_jobTitle release];
+    [NS_EXTRA(NSPrintOperation, self)->_accessoryView release];
     NS_EXTRA_FREE(NSPrintOperation, self);
     [super dealloc];
 }
@@ -707,6 +711,60 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
         [self destroyContext];
     }
     return delivered;
+}
+
++ (NSPrintOperation *) EPSOperationWithView: (NSView *) view insideRect: (NSRect) rect
+                                    toPath: (NSString *) path printInfo: (NSPrintInfo *) printInfo {
+    NSPrintOperation *operation = [self EPSOperationWithView: view insideRect: rect
+                                                   toData: [NSMutableData data] printInfo: printInfo];
+    // EPS currently fails at context creation, before deliverResult touches the path.
+    NS_EXTRA(NSPrintOperation, operation)->_path = [path copy];
+    return operation;
+}
+
+- (NSData *) _documentPDFData {
+    if (NS_EXTRA(NSPrintOperation, self)->_type != NSPrintOperationPDFInRect ||
+        NS_EXTRA(NSPrintOperation, self)->_path != nil)
+        return nil;
+    return NS_EXTRA(NSPrintOperation, self)->_mutableData;
+}
+
+- (NSView *) accessoryView {
+    return NS_EXTRA(NSPrintOperation, self)->_accessoryView;
+}
+
+- (void) setPrintInfo: (NSPrintInfo *) printInfo {
+    // The object itself, as on macOS (10.14.4, 26.7.3, 27.3).
+    [printInfo retain];
+    [NS_EXTRA(NSPrintOperation, self)->_printInfo release];
+    NS_EXTRA(NSPrintOperation, self)->_printInfo = printInfo;
+}
+
+- (void) setPrintPanel: (NSPrintPanel *) panel {
+    [panel retain];
+    [NS_EXTRA(NSPrintOperation, self)->_printPanel release];
+    NS_EXTRA(NSPrintOperation, self)->_printPanel = panel;
+}
+
+- (NSPDFPanel *) PDFPanel {
+    NSPDFPanel *panel = objc_getAssociatedObject(self, @selector(PDFPanel));
+    if (panel == nil) {
+        panel = [NSPDFPanel panel];
+        [self setPDFPanel: panel];
+    }
+    return panel;
+}
+
+- (void) setPDFPanel: (NSPDFPanel *) panel {
+    // Explicit PDF exports currently use their supplied output URL or data.
+    objc_setAssociatedObject(self, @selector(PDFPanel), panel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSPrintPanelJobStyleHint) jobStyleHint {
+    return objc_getAssociatedObject(self, @selector(jobStyleHint));
+}
+
+- (void) setJobStyleHint: (NSPrintPanelJobStyleHint) value {
+    objc_setAssociatedObject(self, @selector(jobStyleHint), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 @end
