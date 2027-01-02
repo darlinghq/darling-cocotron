@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSColor.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSDisplay.h>
+#import <AppKit/NSDockTile.h>
 #import <AppKit/NSDraggingManager.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSEvent_mouse.h>
@@ -43,6 +44,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSMainMenuView.h>
 #import "NSViewLayoutInternal.h"
+
+@interface NSDockTile (Internal)
+- (instancetype) initWithOwner: (id) owner;
+- (void) _setOwner: (id) owner;
+@end
 #import "private-include/AppKit/NSMenuBarController.h"
 #import <AppKit/NSGlobalMenu+Private.h>
 #import <AppKit/NSMenu.h>
@@ -1608,6 +1614,8 @@ static NSArray *onScreenWindowDescriptions(void) {
     [NS_EXTRA(NSWindow, self)->_title release];
     [NS_EXTRA(NSWindow, self)->_miniwindowTitle release];
     [_miniwindowImage release];
+    [NS_EXTRA(NSWindow, self)->_dockTile _setOwner: nil];
+    [NS_EXTRA(NSWindow, self)->_dockTile release];
     [NS_EXTRA(NSWindow, self)->_appearance release];
     id<NSWindowDelegate> delegate = loadWeakRetained((id *) &_delegate);
     objc_storeWeak((id *) &_delegate, nil);
@@ -2082,8 +2090,9 @@ static void observeThreads(void) {
 }
 
 - (NSDockTile *) dockTile {
-    NSUnimplementedMethod();
-    return nil;
+    if (NS_EXTRA(NSWindow, self)->_dockTile == nil)
+        NS_EXTRA(NSWindow, self)->_dockTile = [[NSDockTile alloc] initWithOwner: self];
+    return NS_EXTRA(NSWindow, self)->_dockTile;
 }
 
 - (NSColor *) backgroundColor {

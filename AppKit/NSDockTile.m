@@ -22,6 +22,10 @@
     return _owner;
 }
 
+- (void) _setOwner: (id) owner {
+    _owner = owner;
+}
+
 - (NSString *) badgeLabel {
     return _badgeLabel;
 }
