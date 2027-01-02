@@ -95,15 +95,15 @@ cgs_damage_kind cgs_damage_clip(cgs_rect damage, uint32_t backing_w, uint32_t ba
                    : CGS_DAMAGE_EMPTY;
 }
 
-cgs_fit cgs_frame_fit(cgs_rect points, uint32_t scale_pct, uint32_t max_w, uint32_t max_h, int hidden) {
+cgs_fit cgs_frame_fit(cgs_rect points, uint32_t scale_pct, uint32_t max_w, uint32_t max_h, int allow_recreate) {
     cgs_fit fit = {CGS_FIT_OK, cgs_px_ceil(points.w, scale_pct), cgs_px_ceil(points.h, scale_pct), max_w, max_h};
     if (fit.w <= max_w && fit.h <= max_h)
         return fit;
     uint32_t new_w = cgs_max_dim(points.w, fit.w), new_h = cgs_max_dim(points.h, fit.h);
-    if (hidden && new_w != 0 && new_h != 0) {
+    if (allow_recreate && new_w != 0 && new_h != 0) {
         fit.kind = CGS_FIT_RECREATE;
-        fit.max_w = new_w;
-        fit.max_h = new_h;
+        fit.max_w = new_w > max_w ? new_w : max_w;
+        fit.max_h = new_h > max_h ? new_h : max_h;
         return fit;
     }
     fit.kind = CGS_FIT_CLAMP;

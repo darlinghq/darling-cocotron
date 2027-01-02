@@ -81,11 +81,12 @@ host-missing-name	CGSMacOSHost.c	        *missing = symbols[i].name;	        *mi
 host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
 host-timeout-retry	CGSMacOSHost.c	out->retry_ms = retry_failed(win);	out->retry_ms = retry_failed(win) * 0 + CGS_RETRY_NONE;
 host-success-cancel	CGSMacOSHost.c	        out->cancel_timer = retry_succeeded(win);\n    } else {	        out->cancel_timer = 0;\n    } else {
-geom-fit-hidden	CGSMacOSGeom.c	if (hidden && new_w != 0	if (0 && new_w != 0
-geom-fit-newmax	CGSMacOSGeom.c	fit.max_w = new_w;	fit.max_w = fit.w;
+geom-fit-hidden	CGSMacOSGeom.c	if (allow_recreate && new_w != 0	if (0 && new_w != 0
+geom-fit-newmax	CGSMacOSGeom.c	fit.max_w = new_w > max_w ? new_w : max_w;	fit.max_w = fit.w;
+geom-fit-keep-max-h	CGSMacOSGeom.c	fit.max_h = new_h > max_h ? new_h : max_h;	fit.max_h = new_h;
 geom-fit-clamp	CGSMacOSGeom.c	fit.w = fit.w < max_w ? fit.w : max_w;	fit.w = fit.w;
 geom-fit-height	CGSMacOSGeom.c	if (fit.w <= max_w && fit.h <= max_h)	if (fit.w <= max_w)
-geom-fit-limit	CGSMacOSGeom.c	if (hidden && new_w != 0 && new_h != 0)	if (hidden)
+geom-fit-limit	CGSMacOSGeom.c	if (allow_recreate && new_w != 0 && new_h != 0)	if (allow_recreate)
 order-below-offset	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel : out;
 order-above-offset	CGSMacOSOrder.c	at = mode == CGS_ORDER_ABOVE && rel < out ? rel : 0;	at = mode == CGS_ORDER_ABOVE && rel < out ? rel + 1 : 0;
 order-no-relative-below	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel + 1 : 0;
@@ -188,9 +189,12 @@ window-gone-once	CGSWindowMacOS.m	    if (_lostClosePosted)\n        return;	   
 window-invalidate-keys	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldButtons];\n        _invalidated = YES;
 window-invalidate-buttons	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldKeys];\n        _invalidated = YES;
 window-invalidate-late	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;\n        [self invalidateHost];	        _invalidated = YES;\n        [self invalidateHost];\n        [self releaseHeldKeys];\n        [self releaseHeldButtons];
-window-recreate-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (_title	    [self releaseHeldButtons];\n    if (_title
-window-recreate-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (_title	    [self releaseHeldKeys];\n    if (_title
-window-recreate-max	CGSWindowMacOS.m	    cgs_hwin_destroy(old);\n    if (_retired == nil)\n        _retired = [NSMutableArray new];\n    [_retired addObject: [NSValue valueWithPointer: old]];\n    _ev.max_w = maxW;	    cgs_hwin_destroy(old);\n    if (_retired == nil)\n        _retired = [NSMutableArray new];\n    [_retired addObject: [NSValue valueWithPointer: old]];\n    (void) maxW;
+window-recreate-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (showGone)	    [self releaseHeldButtons];\n    if (showGone)
+window-recreate-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (showGone)	    [self releaseHeldKeys];\n    if (showGone)
+window-recreate-max	CGSWindowMacOS.m	    [_retired addObject: [NSValue valueWithPointer: old]];\n    _ev.max_w = maxW;\n    _ev.max_h = maxH;	    [_retired addObject: [NSValue valueWithPointer: old]];\n    (void) maxW;\n    _ev.max_h = maxH;
+window-recreate-show	CGSWindowMacOS.m	    BOOL showGone = NO;\n    if (_hostShown) {	    BOOL showGone = NO;\n    if (0) {
+window-recreate-frame-fail	CGSWindowMacOS.m	        if (frameStatus != DH_OK) {	        if (0) {
+window-recreate-show-gone	CGSWindowMacOS.m	    if (showGone)\n        [self hostWindowGone];	    if (0 && showGone)\n        [self hostWindowGone];
 window-route-key	CGSWindowMacOS.m	    case CGS_ACTION_KEY:\n        [[self macConnection] postKeyAction: &action forWindow: self];	    case CGS_ACTION_KEY:\n        [[self macConnection] postScrollAction: &action forWindow: self];
 window-route-scroll	CGSWindowMacOS.m	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postScrollAction: &action forWindow: self];	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postKeyAction: &action forWindow: self];
 window-route-focus	CGSWindowMacOS.m	action.focused ? kCGSToplevelEventFocusGained : kCGSToplevelEventFocusLost	action.focused ? kCGSToplevelEventFocusLost : kCGSToplevelEventFocusGained

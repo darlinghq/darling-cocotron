@@ -230,18 +230,46 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
 
 #pragma mark - Frame, order, title
 
-// The window is made again, hidden, for a frame that is larger than the maximum it was made with. A present that is
-// in the old window finds it destroyed; the next present goes to the new one, in full.
-- (BOOL) recreateWithWidth: (uint32_t) width height: (uint32_t) height maxW: (uint32_t) maxW maxH: (uint32_t) maxH {
+// The window is made again for a frame that is larger than the maximum it was made with (hidden or shown). A present
+// that is in the old window finds it destroyed; the next present goes to the new one, in full.
+- (BOOL) recreateWithWidth: (uint32_t) width
+                    height: (uint32_t) height
+                      maxW: (uint32_t) maxW
+                      maxH: (uint32_t) maxH
+                     frame: (const dh_window_desc *) frameDesc {
     CGSMacOSDoorbell *doorbell = NULL;
     cgs_hwin *hwin = [self makeHostWindowWidth: width height: height maxW: maxW maxH: maxH doorbell: &doorbell];
     if (hwin == NULL)
         return NO;
+    CGSConnectionMacOS *connection = [self macConnection];
+    if (_title != nil) {
+        const char *utf8 = [_title UTF8String];
+        uint32_t bytes = cgs_utf8_cut(utf8, (uint32_t) strlen(utf8), TITLE_MAX_BYTES);
+        int32_t titleStatus = cgs_hwin_set(hwin, DH_WSET_TITLE, NULL, utf8, bytes);
+        if (titleStatus != DH_OK)
+            [connection noteStatus: titleStatus call: "dh_window_set(TITLE)"];
+    }
+    if (frameDesc != NULL) {
+        int32_t frameStatus = cgs_hwin_set(hwin, DH_WSET_FRAME, frameDesc, NULL, 0);
+        if (frameStatus != DH_OK) {
+            [connection removeDoorbell: doorbell];
+            cgs_hwin_destroy(hwin);
+            cgs_hwin_free(hwin);
+            [connection noteStatus: frameStatus call: "dh_window_set(FRAME)"];
+            return NO;
+        }
+    }
+    BOOL showGone = NO;
+    if (_hostShown) {
+        int32_t showStatus = cgs_hwin_set(hwin, DH_WSET_SHOW, NULL, NULL, 0);
+        [connection noteStatus: showStatus call: "dh_window_set(SHOW)"];
+        _hostShown = showStatus == DH_OK;
+        showGone = showStatus == DH_E_HANDLE;
+    }
     cgs_hwin *old = _hwin;
     CGSMacOSDoorbell *oldDoorbell = _doorbell;
     _doorbell = doorbell;
     __atomic_store_n(&_hwin, hwin, __ATOMIC_RELEASE);
-    CGSConnectionMacOS *connection = [self macConnection];
     [self cancelRetryTimer];
     [connection removeDoorbell: oldDoorbell];
     cgs_hwin_destroy(old);
@@ -254,22 +282,33 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
     // The events of the old queue are gone with it: a key or a button that was down will not come up.
     [self releaseHeldKeys];
     [self releaseHeldButtons];
-    if (_title != nil)
-        [self setProperty: kCGSWindowTitle value: [[_title copy] autorelease]];
+    if (showGone)
+        [self hostWindowGone];
     return YES;
 }
 
+- (BOOL) recreateWithWidth: (uint32_t) width height: (uint32_t) height maxW: (uint32_t) maxW maxH: (uint32_t) maxH {
+    return [self recreateWithWidth: width height: height maxW: maxW maxH: maxH frame: NULL];
+}
+
 // The frame in Cocoa global points (bottom left of the main display, y up). A size above what the window was made for
-// makes it again while it is hidden, and is clamped while it is shown, with the frame that holds reported to the UI
-// layer.
+// makes it again (hidden or shown), and is clamped only when it cannot be recreated, with the frame that holds reported
+// to the UI layer.
 - (CGError) applyFrame: (CGRect) frame {
     if (_invalidated || _hwin == NULL)
         return kCGErrorIllegalArgument;
     cgs_rect points = {frame.origin.x, frame.origin.y, MAX(frame.size.width, 1), MAX(frame.size.height, 1)};
-    cgs_fit fit = cgs_frame_fit(points, _scalePct, _hwin->max_w, _hwin->max_h, !_shown);
-    if (fit.kind == CGS_FIT_RECREATE &&
-        ![self recreateWithWidth: fit.w height: fit.h maxW: fit.max_w maxH: fit.max_h])
-        fit = cgs_frame_fit(points, _scalePct, _hwin->max_w, _hwin->max_h, 0);
+    cgs_fit fit = cgs_frame_fit(points, _scalePct, _hwin->max_w, _hwin->max_h, 1);
+    dh_window_desc desc;
+    BOOL recreated = NO;
+    if (fit.kind == CGS_FIT_RECREATE) {
+        cgs_frame_to_host(points, _ev.main_max_y, _scalePct, &desc);
+        desc.w = MIN(desc.w, fit.max_w);
+        desc.h = MIN(desc.h, fit.max_h);
+        recreated = [self recreateWithWidth: fit.w height: fit.h maxW: fit.max_w maxH: fit.max_h frame: &desc];
+        if (!recreated)
+            fit = cgs_frame_fit(points, _scalePct, _hwin->max_w, _hwin->max_h, 0);
+    }
     BOOL clamped = fit.kind == CGS_FIT_CLAMP;
     if (clamped) {
         points.w = fit.w * 100.0 / _scalePct;
@@ -277,15 +316,16 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
         // The top edge of the clamped frame stays where the UI layer put it.
         points.y = frame.origin.y + frame.size.height - points.h;
     }
-    dh_window_desc desc;
-    cgs_frame_to_host(points, _ev.main_max_y, _scalePct, &desc);
-    desc.w = MIN(desc.w, _hwin->max_w);
-    desc.h = MIN(desc.h, _hwin->max_h);
-    int32_t status = cgs_hwin_set(_hwin, DH_WSET_FRAME, &desc, NULL, 0);
-    if (status != DH_OK) {
-        // The frame that was stored stays, so what the UI layer believes is what the window had.
-        [[self macConnection] noteStatus: status call: "dh_window_set(FRAME)"];
-        return kCGErrorIllegalArgument;
+    if (!recreated) {
+        cgs_frame_to_host(points, _ev.main_max_y, _scalePct, &desc);
+        desc.w = MIN(desc.w, _hwin->max_w);
+        desc.h = MIN(desc.h, _hwin->max_h);
+        int32_t status = cgs_hwin_set(_hwin, DH_WSET_FRAME, &desc, NULL, 0);
+        if (status != DH_OK) {
+            // The frame that was stored stays, so what the UI layer believes is what the window had.
+            [[self macConnection] noteStatus: status call: "dh_window_set(FRAME)"];
+            return kCGErrorIllegalArgument;
+        }
     }
     _frame = CGRectMake(points.x, points.y, points.w, points.h);
     _ev.frame = points;

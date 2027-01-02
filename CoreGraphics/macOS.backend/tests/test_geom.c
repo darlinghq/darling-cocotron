@@ -83,7 +83,11 @@ int main(void) {
     CHECK(f.kind == CGS_FIT_RECREATE && f.w == 1200 && f.h == 800 && f.max_w == 2400 && f.max_h == 1600);
     f = cgs_frame_fit((cgs_rect){0, 0, 1440, 900}, 200, 1024, 768, 1); // the section 5 example: 4096 x 3600
     CHECK(f.kind == CGS_FIT_RECREATE && f.max_w == 4096 && f.max_h == 3600);
-    f = cgs_frame_fit((cgs_rect){0, 0, 600, 400}, 200, 1024, 768, 0); // shown: clamped, the other axis is kept
+    f = cgs_frame_fit((cgs_rect){0, 0, 600, 100}, 200, 1024, 1044, 1); // only width grows: keep previous max_h
+    CHECK(f.kind == CGS_FIT_RECREATE && f.w == 1200 && f.h == 200 && f.max_w == 2400 && f.max_h == 1044);
+    f = cgs_frame_fit((cgs_rect){0, 0, 100, 600}, 200, 1024, 768, 1); // only height grows: keep previous max_w
+    CHECK(f.kind == CGS_FIT_RECREATE && f.w == 200 && f.h == 1200 && f.max_w == 1024 && f.max_h == 2400);
+    f = cgs_frame_fit((cgs_rect){0, 0, 600, 400}, 200, 1024, 768, 0); // fallback clamp: the other axis is kept
     CHECK(f.kind == CGS_FIT_CLAMP && f.w == 1024 && f.h == 768 && f.max_w == 1024);
     f = cgs_frame_fit((cgs_rect){0, 0, 600, 300}, 200, 1024, 768, 0);
     CHECK(f.kind == CGS_FIT_CLAMP && f.w == 1024 && f.h == 600);

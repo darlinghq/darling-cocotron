@@ -38,7 +38,6 @@ typedef struct {
 typedef struct { int handle; } cgs_hwin;
 typedef struct { int unused; } CGSMacOSDoorbell;
 enum { kCGSOrderOut };
-static id kCGSWindowTitle;
 
 // What happened, in order: a letter for each call.
 static char trace[512];
@@ -53,8 +52,34 @@ static int carbonKinds[16];
 static CGRect carbonRects[16];
 static unsigned ncarbon;
 static int resizedCount;
-static int destroyed, hostMade;
+static int destroyed, freed, hostMade;
+static int32_t nextFrameStatus, nextShowStatus;
 static void note(char c) { trace[ntrace++] = c; trace[ntrace] = 0; }
+#define TITLE_MAX_BYTES 512
+static int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *d, const void *utf8, uint32_t bytes) {
+    (void) win;
+    (void) d;
+    (void) utf8;
+    (void) bytes;
+    if (what == DH_WSET_TITLE) {
+        note('P');
+        return DH_OK;
+    }
+    if (what == DH_WSET_FRAME) {
+        note('F');
+        int32_t st = nextFrameStatus;
+        nextFrameStatus = DH_OK;
+        return st;
+    }
+    if (what == DH_WSET_SHOW) {
+        note('S');
+        int32_t st = nextShowStatus;
+        nextShowStatus = DH_OK;
+        return st;
+    }
+    return DH_OK;
+}
+static void cgs_hwin_free(cgs_hwin *h) { freed++; free(h); }
 static void _CGSPostWindowEvent(CGSWindowEventKind kind, CGSWindowID window, CGRect rect) {
     (void) window;
     if (ncarbon < 16) {
@@ -71,6 +96,7 @@ static void _CGSPostWindowEvent(CGSWindowEventKind kind, CGSWindowID window, CGR
 - (void) removeDoorbell: (CGSMacOSDoorbell *) d;
 - (void) handleLoss;
 - (void) orderWindowID: (uint32_t) i mode: (int) m relativeTo: (uint32_t) r;
+- (void) noteStatus: (int32_t) status call: (const char *) call;
 @end
 @implementation CGSConnectionMacOS
 - (void) postMouseAction: (const cgs_action *) a forWindow: (id) w { note('m'); mouse[nmouse++] = *a; }
@@ -79,6 +105,7 @@ static void _CGSPostWindowEvent(CGSWindowEventKind kind, CGSWindowID window, CGR
 - (void) removeDoorbell: (CGSMacOSDoorbell *) d { note('d'); }
 - (void) handleLoss { note('l'); }
 - (void) orderWindowID: (uint32_t) i mode: (int) m relativeTo: (uint32_t) r { note('o'); }
+- (void) noteStatus: (int32_t) status call: (const char *) call { (void) status; (void) call; }
 @end
 
 static void cgs_hwin_destroy(cgs_hwin *h) { destroyed++; note('D'); }
@@ -98,7 +125,7 @@ static void cgs_hwin_destroy(cgs_hwin *h) { destroyed++; note('D'); }
     NSString *_title;
     uint32_t _scalePct, _windowId;
     BOOL _invalidated, _lostClosePosted;
-    BOOL _carbonWindow;
+    BOOL _carbonWindow, _hostShown;
     NSMutableArray<NSValue *> *_retired;
     CGSMacOSDoorbell *_doorbell;
     CGSConnectionMacOS *conn;
@@ -139,7 +166,8 @@ static int bad;
 static CGSWindowMacOS *fresh(void) {
     memset(trace, 0, sizeof trace);
     ntrace = nkeys = nmouse = nscroll = ntoplevel = ncarbon = 0;
-    resizedCount = destroyed = hostMade = 0;
+    resizedCount = destroyed = freed = hostMade = 0;
+    nextFrameStatus = nextShowStatus = DH_OK;
     CGSWindowMacOS *w = [CGSWindowMacOS new];
     w->conn = [CGSConnectionMacOS new];
     w->_windowId = 5;
@@ -249,6 +277,39 @@ int main(void) {
     nkeys = 0;
     [w releaseHeldKeys];
     CHECK(nkeys == 0);
+
+    // Shown recreate: TITLE, FRAME, SHOW all run on the new window before destroying the old one.
+    w = fresh();
+    w->_hostShown = YES;
+    w->_title = @"Mines";
+    cgs_hwin *oldShown = w->_hwin;
+    dh_window_desc fd = {20, 40, 1200, 800, 2400, 1600, 0, 200, 0, 0};
+    CHECK([w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
+    CHECK(w->_hwin != oldShown && w->_hostShown && destroyed == 1 && freed == 0);
+    CHECK(w->_ev.max_w == 2400 && w->_ev.max_h == 1600);
+    const char *tp = strchr(trace, 'P'), *tf = strchr(trace, 'F'), *ts = strchr(trace, 'S'), *td = strchr(trace, 'D');
+    CHECK(tp != NULL && tf != NULL && ts != NULL && td != NULL && tp < tf && tf < ts && ts < td);
+
+    // Hidden recreate: FRAME runs, SHOW does not.
+    w = fresh();
+    w->_hostShown = NO;
+    CHECK([w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
+    CHECK(strchr(trace, 'F') != NULL && strchr(trace, 'S') == NULL && !w->_hostShown);
+
+    // Failed FRAME on the new window aborts recreate and keeps the old window intact.
+    w = fresh();
+    w->_hostShown = YES;
+    cgs_hwin *orig = w->_hwin;
+    nextFrameStatus = DH_E_INVAL;
+    CHECK(![w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
+    CHECK(w->_hwin == orig && w->_hostShown && destroyed == 1 && freed == 1 && strchr(trace, 'S') == NULL);
+
+    // DH_E_HANDLE from SHOW on the new window marks it hidden and triggers hostWindowGone.
+    w = fresh();
+    w->_hostShown = YES;
+    nextShowStatus = DH_E_HANDLE;
+    CHECK([w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
+    CHECK(!w->_hostShown && ntoplevel == 1 && toplevel[0] == kCGSToplevelEventCloseRequested);
 
     // The action kinds each reach their call; a scale is remembered; a log line and an unknown kind reach none.
     w = fresh();
