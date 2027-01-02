@@ -42,6 +42,7 @@ typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
         id _delegate;
         BOOL _isVertical;
         NSSplitViewDividerStyle _dividerStyle;
+        BOOL _isPaneSplitter;
         NSString *_autosaveName;
         NSMutableArray *_explicitArranged;
         BOOL _arrangesOnlyExplicit;
@@ -49,6 +50,9 @@ typedef NS_ENUM(NSInteger, NSSplitViewDividerStyle) {
         NSString *_arrangement;
     NS_EXTRA_IVARS_END(NSSplitView)
 }
+
+- (BOOL) isPaneSplitter;
+- (void) setIsPaneSplitter: (BOOL) paneSplitter;
 
 @property(null_unspecified, nonatomic, assign) id delegate;
 @property(nonatomic, getter=isVertical) BOOL vertical;

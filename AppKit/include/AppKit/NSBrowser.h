@@ -19,8 +19,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSControl.h>
+#import <AppKit/NSDragging.h>
 
-@class NSMatrix, NSScroller;
+@class NSMatrix, NSScroller, NSBrowserCell, NSIndexPath, NSIndexSet, NSPasteboard;
 
 APPKIT_EXPORT NSString *const NSBrowserColumnConfigurationDidChangeNotification;
 
@@ -58,6 +59,14 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
         NSColor *_backgroundColor;
         NSString *_columnsAutosaveName;
         NSMutableArray *_columnItems;
+        NSMutableDictionary *_columnWidths;
+        NSString *_pathSeparator;
+        NSString *_typeSelection;
+        NSTimeInterval _typeSelectionTime;
+        NSDragOperation _localDragMask;
+        NSDragOperation _remoteDragMask;
+        BOOL _disallowsTypeSelect;
+        BOOL _delegateSelectsRow;
 
         Class _cellClass;
         int _numberOfVisibleColumns;
@@ -143,7 +152,38 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 - (void) selectRow: (NSInteger) row inColumn: (NSInteger) column;
 - (NSIndexSet *) selectedRowIndexesInColumn: (NSInteger) column API_AVAILABLE(macos(10.6));
 - (void) selectRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column API_AVAILABLE(macos(10.6));
-- (void) setPath: (NSString *) path;
+- (BOOL) setPath: (NSString *) path;
+@property(copy) NSString *pathSeparator;
+@property(readonly, copy) NSString *path;
+- (NSString *) pathToColumn: (NSInteger) column;
+@property BOOL allowsTypeSelect;
+@property(readonly, getter=isLoaded) BOOL loaded;
+@property(readonly) NSInteger numberOfVisibleColumns;
+@property(nullable, copy) NSIndexPath *selectionIndexPath;
+@property(copy) NSArray<NSIndexPath *> *selectionIndexPaths;
+- (nullable NSIndexPath *) indexPathForColumn: (NSInteger) column;
+- (nullable id) itemAtIndexPath: (NSIndexPath *) indexPath;
+- (BOOL) isLeafItem: (id) item;
+- (nullable NSBrowserCell *) loadedCellAtRow: (NSInteger) row column: (NSInteger) column;
+- (NSRect) frameOfRow: (NSInteger) row inColumn: (NSInteger) column;
+- (BOOL) getRow: (nullable NSInteger *) row column: (nullable NSInteger *) column forPoint: (NSPoint) point;
+- (void) scrollRowToVisible: (NSInteger) row inColumn: (NSInteger) column;
+- (void) displayColumn: (NSInteger) column;
+- (void) displayAllColumns;
+- (void) noteHeightOfRowsWithIndexesChanged: (NSIndexSet *) indexes inColumn: (NSInteger) column;
+- (void) reloadDataForRowIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column;
+- (void) editItemAtIndexPath: (NSIndexPath *) indexPath withEvent: (nullable NSEvent *) event select: (BOOL) select;
+- (IBAction) selectAll: (nullable id) sender;
+- (CGFloat) widthOfColumn: (NSInteger) column;
+- (void) setWidth: (CGFloat) width ofColumn: (NSInteger) column;
+- (CGFloat) columnContentWidthForColumnWidth: (CGFloat) columnWidth;
+- (CGFloat) columnWidthForColumnContentWidth: (CGFloat) contentWidth;
++ (void) removeSavedColumnsWithAutosaveName: (NSString *) name;
+- (BOOL) canDragRowsWithIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column withEvent: (NSEvent *) event;
+- (nullable NSImage *) draggingImageForRowsWithIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column
+                                            withEvent: (NSEvent *) event offset: (nullable NSPoint *) offset;
+- (void) setDraggingSourceOperationMask: (NSDragOperation) mask forLocal: (BOOL) local;
+
 
 - (BOOL) sendAction;
 - (void) doClick: sender;
@@ -167,6 +207,7 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 @end
 
 @protocol NSBrowserDelegate <NSObject>
+@optional
 - (BOOL) browser: (NSBrowser *) browser isColumnValid: (NSInteger) column;
 
 - (NSInteger) browser: (NSBrowser *) browser
@@ -204,5 +245,18 @@ typedef NS_ENUM(NSUInteger, NSBrowserDropOperation) {
 - (BOOL) browser: (NSBrowser *) browser isLeafItem: (id) item;
 - (nullable id) browser: (NSBrowser *) browser
         objectValueForItem: (id) item;
+
+- (NSString *) browser: (NSBrowser *) browser typeSelectStringForRow: (NSInteger) row inColumn: (NSInteger) column;
+- (BOOL) browser: (NSBrowser *) browser shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (nullable NSString *) search;
+- (NSInteger) browser: (NSBrowser *) browser nextTypeSelectMatchFromRow: (NSInteger) startRow
+                toRow: (NSInteger) endRow inColumn: (NSInteger) column forString: (nullable NSString *) search;
+- (BOOL) browser: (NSBrowser *) browser canDragRowsWithIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column withEvent: (NSEvent *) event;
+- (BOOL) browser: (NSBrowser *) browser writeRowsWithIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column toPasteboard: (NSPasteboard *) pasteboard;
+- (nullable NSImage *) browser: (NSBrowser *) browser draggingImageForRowsWithIndexes: (NSIndexSet *) indexes inColumn: (NSInteger) column
+                         withEvent: (NSEvent *) event offset: (nullable NSPoint *) offset;
+- (NSDragOperation) browser: (NSBrowser *) browser validateDrop: (id<NSDraggingInfo>) info
+                   proposedRow: (NSInteger *) row column: (NSInteger *) column dropOperation: (NSBrowserDropOperation *) operation;
+- (BOOL) browser: (NSBrowser *) browser acceptDrop: (id<NSDraggingInfo>) info
+           atRow: (NSInteger) row column: (NSInteger) column dropOperation: (NSBrowserDropOperation) operation;
 
 @end

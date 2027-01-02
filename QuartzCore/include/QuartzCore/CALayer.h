@@ -120,6 +120,7 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
         NSString *_contentsFormat;
         NSString *_contentsGravity;
         NSString *_cornerCurve;
+        BOOL _wantsDynamicContentScaling;
         CACornerMask _maskedCorners;
         BOOL _allowsGroupOpacity;
         CGPathRef _shadowPath;
@@ -269,6 +270,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 @property CGFloat borderWidth;
 @property CGFloat cornerRadius;
 @property(copy) CALayerCornerCurve cornerCurve;
++ (CGFloat) cornerCurveExpansionFactor: (CALayerCornerCurve) curve API_AVAILABLE(macos(10.15));
+@property BOOL wantsDynamicContentScaling API_AVAILABLE(macos(14.0));
 @property CACornerMask maskedCorners;
 @property BOOL masksToBounds;
 // CARenderer draws the CIGaussianBlur filters of `filters`. The other filters are only stored.
@@ -345,6 +348,8 @@ CA_EXPORT CAToneMapMode const CAToneMapModeIfSupported;
 - (void) setNeedsDisplay;
 - (void) setNeedsDisplayInRect: (CGRect) rect;
 
+- (nullable CALayer *) hitTest: (CGPoint) point;
+- (BOOL) shouldArchiveValueForKey: (NSString *) key;
 - (BOOL) containsPoint: (CGPoint) point;
 - (CGSize) preferredFrameSize;
 - (CGPoint) convertPoint: (CGPoint) point fromLayer: (CALayer *) layer;

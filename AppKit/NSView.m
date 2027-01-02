@@ -22,8 +22,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSBezierPath.h>
+#import <AppKit/NSTableView.h>
+#import <AppKit/NSMatrix.h>
+#import <AppKit/NSScroller.h>
+#import <AppKit/NSControl.h>
+#import <AppKit/NSBrowser.h>
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSClipView.h>
+#import <AppKit/NSControl.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSCursor.h>
 #import <AppKit/NSCursorRect.h>
@@ -34,6 +40,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSPrintInfo.h>
@@ -45,6 +52,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSText.h>
 #import <AppKit/NSTrackingArea.h>
 #import <AppKit/NSAnimatorProxy.h>
+#import <AppKit/NSPressureConfiguration.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSWritingToolsCoordinator.h>
 #import <AppKit/NSScreen.h>
@@ -124,6 +132,11 @@ const NSViewFullScreenModeOptionKey NSFullScreenModeWindowLevel =
 @end
 
 static CGFloat backingScaleFactor(NSView *view);
+
+// NSViewFullScreen.m
+BOOL NSViewEnterFullScreen(NSView *view, NSScreen *screen, NSDictionary *options);
+BOOL NSViewIsInFullScreen(NSView *view);
+void NSViewExitFullScreen(NSView *view);
 
 @interface NSView (NSView_forward)
 - (CGAffineTransform) transformFromWindow;
@@ -352,7 +365,24 @@ NS_EXTRA_SYNTHESIZE_COPY(NSView, identifier, _identifier, NSUserInterfaceItemIde
     NS_EXTRA(NSView, self)->_translatesAutoresizingMaskIntoConstraints = flag;
     layoutInputsChanged(self);
 }
-NS_EXTRA_SYNTHESIZE_RETAIN(NSView, appearance, _appearance, NSAppearance *, appearance, setAppearance:)
+
+- (NSAppearance *) appearance {
+    return NS_EXTRA(NSView, self)->_appearance;
+}
+
+- (void) setAppearance: (NSAppearance *) appearance {
+    NSAppearance *previous = NS_EXTRA(NSView, self)->_appearance;
+    if (appearance == previous)
+        return;
+    NS_EXTRA(NSView, self)->_appearance = [appearance retain];
+    [previous release];
+    // Not through the helper for this view: it skips a view with an appearance of its own.
+    [self viewDidChangeEffectiveAppearance];
+    [self setNeedsDisplay: YES];
+    for (NSView *subview in [[[self subviews] copy] autorelease])
+        propagateAppearanceChangeToView(subview);
+}
+
 // Until the application sets it, the property is YES for programs linked
 // against SDK 10.15 or later and NO for older ones (the NSView.h documentation
 // of the NSOpenGLSurfaceResolution category). A program's SDK version is what
@@ -532,12 +562,14 @@ typedef struct __VFlags {
         [coder encodeInt: vFlags forKey: @"NSvFlags"];
         [coder encodeRect: _frame forKey: @"NSFrame"];
         [coder encodeRect: _bounds forKey: @"NSBounds"];
-        [coder encodeInt: NS_EXTRA(NSView, self)->_tag forKey: @"NSTag"];
+        // A control has a tag of its own under this key.
+        if (![self isKindOfClass: [NSControl class]])
+            [coder encodeInt: NS_EXTRA(NSView, self)->_tag forKey: @"NSTag"];
         // TODO: do we need to order the subviews here in back-to-front order ourselves?
         [coder encodeObject: [self _subviewsToArchive] forKey: @"NSSubviews"];
-        [coder encodeObject: _window forKey: @"NSWindow"];
-        [coder encodeObject: _superview forKey: @"NSSuperview"];
-        [coder encodeObject: [self nextKeyView] forKey: @"NSNextKeyView"];
+        [coder encodeConditionalObject: _window forKey: @"NSWindow"];
+        [coder encodeConditionalObject: _superview forKey: @"NSSuperview"];
+        [coder encodeConditionalObject: [self nextKeyView] forKey: @"NSNextKeyView"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_shadow forKey: @"NSViewShadow"];
         [coder encodeObject: NS_EXTRA(NSView, self)->_compositingFilter
                      forKey: @"NSViewCompositeFilter"];
@@ -1031,7 +1063,11 @@ static void setDecodedNextKeyView(NSView *self, NSView *next) {
     [NS_EXTRA(NSView, self)->_constraints makeObjectsPerformSelector: @selector(_detachFromOwner:) withObject: self];
     [NS_EXTRA(NSView, self)->_constraints release];
     [NS_EXTRA(NSView, self)->_pendingDecodedConstraints release];
-    // The application may keep the guide longer than the view.
+    [NS_EXTRA(NSView, self)->_pressureConfiguration release];
+    // The application may keep the guides longer than the view.
+    [NS_EXTRA(NSView, self)->_layoutMarginsGuide setOwningView: nil];
+    [NS_EXTRA(NSView, self)->_layoutMarginsGuide release];
+    [NS_EXTRA(NSView, self)->_marginsTopConstraint release];
     [NS_EXTRA(NSView, self)->_safeAreaGuide setOwningView: nil];
     [NS_EXTRA(NSView, self)->_safeAreaGuide release];
     [NS_EXTRA(NSView, self)->_safeAreaConstraints release];
@@ -1062,6 +1098,7 @@ static void setDecodedNextKeyView(NSView *self, NSView *next) {
     NS_EXTRA(NSView, self)->_writingToolsCoordinator = nil;
     [coordinator release];
 
+    [NS_EXTRA(NSView, self)->_appearance release];
     NS_EXTRA_FREE(NSView, self);
     [super dealloc];
 }
@@ -1786,6 +1823,11 @@ static CGImageRef copyLayerImage(CALayer *layer) {
     return NULL;
 }
 
+// The view whose -drawRect: drawViewTreeInContext() is running, and the rect it passed, for the view's questions about
+// what is being drawn
+static NSView *viewDrawnIntoContext = nil;
+static NSRect rectDrawnIntoContext;
+
 // Draws the view and its visible subviews, in their own coordinates, into the
 // current CGContext. The context's origin is the view's bounds origin.
 static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) {
@@ -1796,6 +1838,11 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     CGContextSaveGState(port);
     CGContextClipToRect(port, rect);
     NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
+    NSView *outerView = viewDrawnIntoContext;
+    NSRect outerRect = rectDrawnIntoContext;
+    viewDrawnIntoContext = view;
+    rectDrawnIntoContext = rect;
+    [[context focusStack] addObject: view];
     @try {
         CGImageRef layerImg = (view->_layer != nil && ![view->_layer isHidden] && viewUsesDefaultNoOpDrawRect(view))
                 ? copyLayerImage(view->_layer) : NULL;
@@ -1806,6 +1853,9 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
             [view drawRect: rect];
         }
     } @finally {
+        [[context focusStack] removeLastObject];
+        viewDrawnIntoContext = outerView;
+        rectDrawnIntoContext = outerRect;
         NSAppearanceEndCurrentDrawing(previousAppearance);
     }
     CGContextRestoreGState(port);
@@ -2022,7 +2072,12 @@ static NSView *validKeyView(NSView *start, BOOL forward) {
 }
 
 - (NSMenuItem *) enclosingMenuItem {
-    NSUnimplementedMethod();
+    for (NSView *view = self; view != nil; view = [view superview]) {
+        NSMenuItem *item = _NSMenuItemOfView(view);
+
+        if (item != nil)
+            return item;
+    }
     return nil;
 }
 
@@ -3488,17 +3543,15 @@ static void layersInheritContentsScale(CALayer *layer, CGFloat scale, NSWindow *
 - (BOOL) enterFullScreenMode: (NSScreen *) screen
                  withOptions: (NSDictionary *) options
 {
-    NSUnimplementedMethod();
-    return NO;
+    return NSViewEnterFullScreen(self, screen, options);
 }
 
 - (BOOL) isInFullScreenMode {
-    // dont issue warning
-    return NO;
+    return NSViewIsInFullScreen(self);
 }
 
 - (void) exitFullScreenModeWithOptions: (NSDictionary *) options {
-    NSUnimplementedMethod();
+    NSViewExitFullScreen(self);
 }
 
 - (NSClipView *) _enclosingClipView {
@@ -4633,7 +4686,8 @@ static BOOL isBeingPrinted(NSView *view) {
 - (BOOL) needsToDrawRect: (NSRect) rect {
     BOOL needsToDrawRect = NO;
 
-    if (isBeingPrinted(self) || NSIntersectsRect(rect, NS_EXTRA(NSView, self)->_visibleRect)) {
+    if (isBeingPrinted(self) || self == viewDrawnIntoContext ||
+        NSIntersectsRect(rect, NS_EXTRA(NSView, self)->_visibleRect)) {
         const NSRect *rects;
         NSInteger count;
         [self getRectsBeingDrawn: &rects count: &count];
@@ -4662,6 +4716,11 @@ static NSView *drawnRectsRoot(NSView *view) {
 {
     if (isBeingPrinted(self)) {
         *rects = &printedRect;
+        *count = 1;
+        return;
+    }
+    if (self == viewDrawnIntoContext) {
+        *rects = &rectDrawnIntoContext;
         *count = 1;
         return;
     }
@@ -5326,10 +5385,31 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
     }
 }
 
+// The view's coordinates are the context's, mirrored within the bounds when the two differ in flippedness; the rect is
+// cut to the bounds (black-box observation on macOS 10.14.4). Unlike macOS the context's transform is restored.
+// Test: tests/appkit-view-display-in-context.m
 - (void) displayRectIgnoringOpacity: (NSRect) rect
                           inContext: (NSGraphicsContext *) context
 {
-    NSUnimplementedMethod();
+    if (context != nil && context == [_window graphicsContext]) {
+        [self displayRectIgnoringOpacity: rect];
+        return;
+    }
+
+    NSRect bounds = [self bounds];
+    CGContextRef port = [context graphicsPort];
+
+    rect = NSIntersectionRect(rect, bounds);
+    if (port == NULL || NSIsEmptyRect(rect))
+        return;
+
+    CGContextSaveGState(port);
+    if ([self isFlipped] != [context isFlipped]) {
+        CGContextTranslateCTM(port, 0, NSMinY(bounds) + NSMaxY(bounds));
+        CGContextScaleCTM(port, 1, -1);
+    }
+    drawViewTreeInContext(self, port, rect);
+    CGContextRestoreGState(port);
 }
 
 - (void) drawRect: (NSRect) rect {
@@ -5494,12 +5574,66 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
     // FIX, give subviews a chance
 }
 
+// Raises the bottom edge of a page so that it does not cut a subview, or this view itself when it is a small
+// control. Edges are in this view's coordinates; an override calls this after its own adjustment, which is
+// why the edge starts at *adjust and only moves towards the top. Which subviews are asked and what counts as
+// small are not documented.
 - (void) adjustPageHeightNew: (CGFloat *) adjust
                          top: (CGFloat) top
                       bottom: (CGFloat) bottom
                        limit: (CGFloat) limit
 {
-    // FIX, give subviews a chance
+    // 1 where y grows down the view, -1 where it grows up
+    CGFloat down = [self isFlipped] ? 1 : -1;
+    CGFloat edge = *adjust;
+    // in points; converted coordinates are not exact
+    const CGFloat tolerance = 0.01;
+    BOOL raised;
+
+    // a raised edge may cut a sibling that was already asked; it only rises, and not past the limit
+    do {
+        raised = NO;
+        // a copy: an override may add or remove a sibling
+        for (NSView *subview in [[[self subviews] copy] autorelease]) {
+            if ([subview superview] != self || [subview isHidden] || [subview frameRotation] != 0 ||
+                [subview boundsRotation] != 0)
+                continue;
+            NSRect shown = NSIntersectionRect([subview frame], [self bounds]);
+            if (NSIsEmptyRect(shown) || NSMinY(shown) >= edge - tolerance || NSMaxY(shown) <= edge + tolerance)
+                continue;
+
+            CGFloat childTop = [self convertPoint: NSMakePoint(0, top) toView: subview].y;
+            CGFloat childEdge = [self convertPoint: NSMakePoint(0, edge) toView: subview].y;
+            CGFloat childLimit = [self convertPoint: NSMakePoint(0, limit) toView: subview].y;
+            CGFloat answer = childEdge;
+            [subview adjustPageHeightNew: &answer top: childTop bottom: childEdge limit: childLimit];
+            answer = [self convertPoint: NSMakePoint(0, answer) fromView: subview].y;
+            if (down * (answer - limit) < 0)
+                answer = limit;
+            if (down * (answer - edge) < -tolerance) {
+                edge = answer;
+                raised = YES;
+            }
+        }
+    } while (raised);
+
+    // A small view moves to the next page whole, if that is within the limit. Never the printed view.
+    if ([self isKindOfClass: [NSControl class]] && [[self subviews] count] == 0 &&
+        ![self isKindOfClass: [NSTableView class]] && ![self isKindOfClass: [NSMatrix class]] &&
+        ![self isKindOfClass: [NSBrowser class]] && ![self isKindOfClass: [NSScroller class]] &&
+        [[NSPrintOperation currentOperation] view] != self) {
+        NSRect shown = [self bounds];
+        if ([self superview] != nil)
+            shown = NSIntersectionRect(shown, [self convertRect: [[self superview] bounds]
+                                                       fromView: [self superview]]);
+        CGFloat start = down > 0 ? NSMinY(shown) : NSMaxY(shown);
+        CGFloat finish = down > 0 ? NSMaxY(shown) : NSMinY(shown);
+        if (!NSIsEmptyRect(shown) && down * (start - top) > tolerance && down * (start - limit) >= -tolerance &&
+            down * (start - edge) < -tolerance && down * (finish - edge) > tolerance)
+            edge = start;
+    }
+
+    *adjust = edge;
 }
 
 - (BOOL) knowsPageRange: (NSRange *) range {
@@ -5957,7 +6091,16 @@ static CGFloat backingScaleFactor(NSView *view) {
 // What the constraint solver reads as the view's intrinsic size. It is the public size unless a view
 // class has a size that is known to the layout only (NSTextField: wrapped text height).
 - (NSSize) _intrinsicContentSizeForLayout {
-    return [self intrinsicContentSize];
+    return [self _activeContentSize: [self intrinsicContentSize]];
+}
+
+// The size without the axes whose content size constraints are turned off.
+- (NSSize) _activeContentSize: (NSSize) size {
+    if (NS_EXTRA(NSView, self)->_horizontalContentSizeConstraintDisabled)
+        size.width = NSViewNoIntrinsicMetric;
+    if (NS_EXTRA(NSView, self)->_verticalContentSizeConstraintDisabled)
+        size.height = NSViewNoIntrinsicMetric;
+    return size;
 }
 
 - (NSUserInterfaceLayoutDirection) userInterfaceLayoutDirection {
@@ -6109,6 +6252,10 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
 
 - (NSArray *) _layoutEngineConstraints {
     return [NSArray array];
+}
+
+- (void) _layoutEngineListsChanged {
+    layoutInputsChanged(self);
 }
 
 - (NSArray *) layoutGuides {
@@ -6339,8 +6486,11 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
 }
 
 - (NSRect) safeAreaRect {
+    return [self _rectInsideInsets: [self safeAreaInsets]];
+}
+
+- (NSRect) _rectInsideInsets: (NSEdgeInsets) insets {
     NSRect rect = [self bounds];
-    NSEdgeInsets insets = [self safeAreaInsets];
     rect.origin.x += insets.left;
     rect.size.width -= insets.left + insets.right;
     // The insets are given from the visual top/bottom: with a flipped view
@@ -6363,8 +6513,10 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
     return rect;
 }
 
+// The margins guide, which is placed inside the safe area, is one too.
 - (BOOL) _isSafeAreaGuide: (NSLayoutGuide *) guide {
-    return guide == NS_EXTRA(NSView, self)->_safeAreaGuide;
+    return guide == NS_EXTRA(NSView, self)->_safeAreaGuide ||
+           guide == NS_EXTRA(NSView, self)->_layoutMarginsGuide;
 }
 
 - (void) _installSafeAreaGuide: (NSLayoutGuide *) guide {
@@ -6380,6 +6532,54 @@ static CGFloat inheritedSafeAreaInset(CGFloat parentInset, CGFloat distanceInsid
             [[self bottomAnchor] constraintEqualToAnchor: [guide bottomAnchor] constant: insets.bottom],
             nil];
         [NSLayoutConstraint activateConstraints: NS_EXTRA(NSView, self)->_safeAreaConstraints];
+    }
+}
+
+// QUIRK: the margins are 20 points inside the safe area, 10 at the top of a window's content view, whatever the size of the
+// view: the guide of a small one has a negative size. Not documented. Evidence: black-box observation on macOS 26.7.3 and
+// 27.3 (tier 2), several windows and views. Test: tests/appkit-layout-controls-api.m
+- (NSEdgeInsets) _marginsInsideSafeArea {
+    return NSEdgeInsetsMake([[self window] contentView] == self ? 10 : 20, 20, 20, 20);
+}
+
+- (NSLayoutGuide *) layoutMarginsGuide {
+    NSLayoutGuide *guide = NS_EXTRA(NSView, self)->_layoutMarginsGuide;
+    NSLayoutGuide *safe = [self safeAreaLayoutGuide];
+    NSEdgeInsets margins = [self _marginsInsideSafeArea];
+    if (guide == nil) {
+        guide = [[NSLayoutGuide alloc] init];
+        [guide setIdentifier: @"NSViewLayoutMarginsGuide"];
+        NS_EXTRA(NSView, self)->_layoutMarginsGuide = guide;
+        [self addLayoutGuide: guide];
+        if (DarlingLayoutCanConstrain(guide, self)) {
+            NS_EXTRA(NSView, self)->_marginsTopConstraint =
+                    [[[guide topAnchor] constraintEqualToAnchor: [safe topAnchor] constant: margins.top] retain];
+            [NSLayoutConstraint activateConstraints: [NSArray arrayWithObjects:
+                    NS_EXTRA(NSView, self)->_marginsTopConstraint,
+                    [[guide leftAnchor] constraintEqualToAnchor: [safe leftAnchor] constant: margins.left],
+                    [[safe rightAnchor] constraintEqualToAnchor: [guide rightAnchor] constant: margins.right],
+                    [[safe bottomAnchor] constraintEqualToAnchor: [guide bottomAnchor] constant: margins.bottom], nil]];
+        }
+    }
+    [self _updateLayoutMarginsGuide];
+    return guide;
+}
+
+// A view that becomes the content view of a window, or ceases to be it, has another margin at the top.
+- (void) _updateLayoutMarginsGuide {
+    NSLayoutGuide *guide = NS_EXTRA(NSView, self)->_layoutMarginsGuide;
+    if (guide == nil)
+        return;
+    NSEdgeInsets margins = [self _marginsInsideSafeArea];
+    if (NS_EXTRA(NSView, self)->_marginsTopConstraint != nil)
+        [NS_EXTRA(NSView, self)->_marginsTopConstraint setConstant: margins.top];
+    else {
+        NSRect frame = [[self safeAreaLayoutGuide] frame];
+        frame.origin.x += margins.left;
+        frame.origin.y += [self isFlipped] ? margins.top : margins.bottom;
+        frame.size.width -= margins.left + margins.right;
+        frame.size.height -= margins.top + margins.bottom;
+        [(id <DarlingLayoutGuideItem>) guide _layoutSetFrame: frame];
     }
 }
 
@@ -6616,6 +6816,40 @@ static void ancestorsHaveLayout(NSView *self) {
     return YES;
 }
 
+- (BOOL) isHorizontalContentSizeConstraintActive {
+    return !NS_EXTRA(NSView, self)->_horizontalContentSizeConstraintDisabled;
+}
+
+- (void) setHorizontalContentSizeConstraintActive: (BOOL) active {
+    if (active == [self isHorizontalContentSizeConstraintActive])
+        return;
+    NS_EXTRA(NSView, self)->_horizontalContentSizeConstraintDisabled = !active;
+    layoutInputsChanged(self);
+}
+
+- (BOOL) isVerticalContentSizeConstraintActive {
+    return !NS_EXTRA(NSView, self)->_verticalContentSizeConstraintDisabled;
+}
+
+- (void) setVerticalContentSizeConstraintActive: (BOOL) active {
+    if (active == [self isVerticalContentSizeConstraintActive])
+        return;
+    NS_EXTRA(NSView, self)->_verticalContentSizeConstraintDisabled = !active;
+    layoutInputsChanged(self);
+}
+
+- (BOOL) hasAmbiguousLayout {
+    return DarlingLayoutHasAmbiguity(self, nil);
+}
+
+- (void) exerciseAmbiguityInLayout {
+    DarlingLayoutExerciseAmbiguity(self);
+}
+
+- (NSArray *) constraintsAffectingLayoutForOrientation: (NSLayoutConstraintOrientation) orientation {
+    return DarlingLayoutAffectingConstraints(self, nil, orientation);
+}
+
 // A pass can invalidate constraints: a view's -layout may change what its intrinsic size depends on
 // (a wrapping label setting its preferredMaxLayoutWidth from its new width is the usual case). The
 // passes then repeat until nothing is invalidated, so the sizes that result from the last layout
@@ -6624,6 +6858,11 @@ static void ancestorsHaveLayout(NSView *self) {
 // Nothing is done when nothing a pass reads (constraints, frames, intrinsic sizes, the view tree,
 // the layout flags) changed since the last pass over this subtree, so display cycles of an idle
 // window do not lay it out again.
+// Whether a view of this thread is updating its constraints or being laid out; Example (#bybylang): def layingOut -> bool: phases > 0 or updating
++ (BOOL) _isLayingOut {
+    return layoutPhaseDepth > 0 || updatingViews != NULL;
+}
+
 - (void) layoutSubtreeIfNeeded {
     BOOL selfOrDescendantNeedsLayout =
             NS_EXTRA(NSView, self)->_needsLayout || NS_EXTRA(NSView, self)->_hasDescendantNeedsLayout;
@@ -6877,3 +7116,23 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 NSString *const NSOcclusionDetectionViewDidBecomeOccludedNotification = @"NSOcclusionDetectionViewDidBecomeOccluded";
 NSString *const NSOcclusionDetectionViewDidBecomeUnoccludedNotification = @"NSOcclusionDetectionViewDidBecomeUnoccluded";
 NSString *const NSViewDidChangeBackingScaleNotification = @"NSViewDidChangeBackingScaleNotification";
+
+@implementation NSView (NSViewInputDevices)
+
+- (NSCandidateListTouchBarItem *) candidateListTouchBarItem {
+    // A plain view has no text input candidates.
+    return nil;
+}
+
+- (NSPressureConfiguration *) pressureConfiguration {
+    return NS_EXTRA(NSView, self)->_pressureConfiguration;
+}
+
+- (void) setPressureConfiguration: (NSPressureConfiguration *) configuration {
+    // The configuration is available to subclasses; the backend delivers no pressure sequences.
+    [configuration retain];
+    [NS_EXTRA(NSView, self)->_pressureConfiguration release];
+    NS_EXTRA(NSView, self)->_pressureConfiguration = configuration;
+}
+
+@end

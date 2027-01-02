@@ -1,7 +1,9 @@
+#import <objc/runtime.h>
 #import <AppKit/NSSharingService.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPrivateConstants.h>
+#import <objc/runtime.h>
 
 // Values observed on macOS 26.1 (black-box probe of the public constants).
 NSSharingServiceName const NSSharingServiceNameAddToAperture = @"com.apple.share.System.add-to-aperture";
@@ -126,6 +128,39 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
 #endif /* __BLOCKS__ */
 }
 
+- (NSString *) accountName {
+    // Custom services have no system account or share result.
+    return nil;
+}
+
+- (NSArray *) attachmentFileURLs {
+    return nil;
+}
+
+- (NSString *) messageBody {
+    return nil;
+}
+
+- (NSURL *) permanentLink {
+    return nil;
+}
+
+- (NSArray *) recipients {
+    return objc_getAssociatedObject(self, @selector(recipients));
+}
+
+- (void) setRecipients: (NSArray *) value {
+    objc_setAssociatedObject(self, @selector(recipients), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSString *) subject {
+    return objc_getAssociatedObject(self, @selector(subject));
+}
+
+- (void) setSubject: (NSString *) value {
+    objc_setAssociatedObject(self, @selector(subject), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
 @end
 
 // One -showRelativeToRect:ofView:preferredEdge: waiting to be presented.
@@ -157,24 +192,26 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
 }
 
 - (void) dealloc {
+    objc_storeWeak((id *) &NS_EXTRA(NSSharingServicePicker, self)->_delegate, nil);
     [NS_EXTRA(NSSharingServicePicker, self)->_items release];
     NS_EXTRA_FREE(NSSharingServicePicker, self);
     [super dealloc];
 }
 
+// The delegate is a weak reference, as in the public interface.
 - (id <NSSharingServicePickerDelegate>) delegate {
-    return NS_EXTRA(NSSharingServicePicker, self)->_delegate;
+    return objc_loadWeak((id *) &NS_EXTRA(NSSharingServicePicker, self)->_delegate);
 }
 
 - (void) setDelegate: (id <NSSharingServicePickerDelegate>) delegate {
-    NS_EXTRA(NSSharingServicePicker, self)->_delegate = delegate;
+    objc_storeWeak((id *) &NS_EXTRA(NSSharingServicePicker, self)->_delegate, delegate);
 }
 
 // What the picker lists: the services proposed for the items, which the
 // delegate may remove from, add to or reorder. Darling proposes none itself.
 - (NSArray *) _servicesToList {
     NSArray *items = NS_EXTRA(NSSharingServicePicker, self)->_items;
-    id <NSSharingServicePickerDelegate> delegate = NS_EXTRA(NSSharingServicePicker, self)->_delegate;
+    id <NSSharingServicePickerDelegate> delegate = [self delegate];
     NSArray *list = [NSSharingService sharingServicesForItems: items];
 
     if ([delegate respondsToSelector: @selector(sharingServicePicker:sharingServicesForItems:proposedSharingServices:)])
@@ -219,7 +256,7 @@ NSString *const NSSharingServiceParametersDefaultRecipientsKey = @"NSSharingServ
 // from its callback.
 - (void) _pickedFromMenu: (NSMenuItem *) entry {
     NSSharingService *picked = [entry representedObject];
-    id <NSSharingServicePickerDelegate> delegate = NS_EXTRA(NSSharingServicePicker, self)->_delegate;
+    id <NSSharingServicePickerDelegate> delegate = [self delegate];
     NSArray *items = NS_EXTRA(NSSharingServicePicker, self)->_items;
 
     [self retain];
@@ -320,8 +357,6 @@ static BOOL gPickerUp;
 // x86_64 differs (the picker that is up is replaced by the new one, the delegate
 // is not asked again and receives no nil choice); the older behaviour is followed.
 // Test: tests/appkit-sharing-service-picker.m (test_show_while_up_is_ignored)
-// Not observed, so not implemented: whether a user's dismissal also sends
-// didChooseSharingService: nil.
 // Darling's choice: with no services nothing is shown, whereas macOS 26.1 arm64
 // (tier 2) still presents a window for an empty list from the delegate, a nil
 // list (treated the same as empty), an empty items array and an item nothing can
@@ -369,7 +404,7 @@ static BOOL gPickerUp;
     // A picker is already up (this can run inside its tracking loop): a nested
     // pop-up would hide it from -close. The new show is dismissed without a choice.
     if (gPickerUp) {
-        id <NSSharingServicePickerDelegate> delegate = NS_EXTRA(NSSharingServicePicker, self)->_delegate;
+        id <NSSharingServicePickerDelegate> delegate = [self delegate];
 
         if ([delegate respondsToSelector: @selector(sharingServicePicker:didChooseSharingService:)])
             [delegate sharingServicePicker: self didChooseSharingService: nil];
@@ -384,10 +419,17 @@ static BOOL gPickerUp;
 
     NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu = menu;
     gPickerUp = YES;
-    [menu popUpMenuPositioningItem: nil atLocation: location inView: view];
+    BOOL chosen = [menu popUpMenuPositioningItem: nil atLocation: location inView: view];
     gPickerUp = NO;
     NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu = nil;
     [menu release];
+
+    // A picker dismissed without a choice says so with a nil service: the parameter is
+    // optional in the public interface, and WebKit's WKShareSheet dismisses its sheet on nil.
+    // GUESS: that -close does so too.
+    id <NSSharingServicePickerDelegate> delegate = [self delegate];
+    if (!chosen && [delegate respondsToSelector: @selector(sharingServicePicker:didChooseSharingService:)])
+        [delegate sharingServicePicker: self didChooseSharingService: nil];
 }
 
 // Dismisses the picker if it is up; a show that has not presented yet does not
@@ -395,6 +437,16 @@ static BOOL gPickerUp;
 - (void) close {
     NS_EXTRA(NSSharingServicePicker, self)->_showGeneration++;
     [NS_EXTRA(NSSharingServicePicker, self)->_presentedMenu cancelTracking];
+}
+
+- (NSMenuItem *) standardShareMenuItem {
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: @"Share" action: NULL
+                                         keyEquivalent: @""] autorelease];
+    NSMenu *menu = [self _menuListing: [self _servicesToList]];
+    [item setRepresentedObject: self];
+    [item setSubmenu: menu];
+    [item setEnabled: [menu numberOfItems] != 0];
+    return item;
 }
 
 @end

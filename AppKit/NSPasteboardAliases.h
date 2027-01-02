@@ -61,3 +61,8 @@ BOOL NSPasteboardTypeConformsTo(NSPasteboardType type, NSPasteboardType conforms
 - (NSData *) _dataForType: (NSPasteboardType) type ofItemID: (uint64_t) identifier;
 - (BOOL) _setData: (NSData *) data forType: (NSPasteboardType) type ofItemID: (uint64_t) identifier;
 @end
+
+#if __BLOCKS__
+// Answers a request to detect patterns or metadata.
+void NSPasteboardDetect(BOOL nothing, id empty, void (^handler)(id result, NSError *error));
+#endif

@@ -130,6 +130,7 @@ APPKIT_EXPORT NSToolbarItemIdentifier NSToolbarToggleInspectorItemIdentifier;
 
 - (void) validate;
 
+@property(readonly, getter=isVisible) BOOL visible API_AVAILABLE(macos(10.15));
 @end
 
 // A controller that validates the toolbar items it owns. AppKit sends

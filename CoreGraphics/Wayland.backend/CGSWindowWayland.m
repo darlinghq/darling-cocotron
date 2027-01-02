@@ -242,7 +242,8 @@ static void destroyProxy(struct wl_proxy **proxy, uint32_t opcode) {
 
 // A modal dialog or sheet: the level of the Window Manager's modal classes.
 - (BOOL) isModalLevel {
-    return _level >= kCGModalPanelWindowLevel && _level < kCGMainMenuWindowLevel;
+    // A window of the UI layer is modal when that says so (-setToplevelModal:).
+    return _uiModal || (_level >= kCGModalPanelWindowLevel && _level < kCGMainMenuWindowLevel);
 }
 
 - (BOOL) isDocumentLike {
@@ -745,10 +746,10 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
 // no clicks but the dialog's. A modal window is in front of every other window of its program: the modal windows are
 // mapped again after such a click, which puts them in front. Done after the event that reported it was handled, once for
 // a click that is reported both as a button press and as an activation. KWin (the plasma shell) keeps a child window in
-// front of its parent itself, and the UI layer orders its own windows.
+// front of its parent itself. A modal window of the UI layer is mapped again by that layer, which is told to.
 - (void) keepModalWindowsInFront {
     CGSWindowWayland *clicked = [self subsurfaceRoot];
-    if (_modalRaisePending || clicked->_ui || clicked->_role != CGSWaylandRoleToplevel || !clicked->_shown ||
+    if (_modalRaisePending || clicked->_role != CGSWaylandRoleToplevel || !clicked->_shown ||
         [clicked isModalLevel] || _waylandConnection->_plasmaShell != NULL)
         return;
     _modalRaisePending = YES;
@@ -771,8 +772,8 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     NSMutableArray *modals = [NSMutableArray array];
     for (CGSWindow *candidate in windows) {
         CGSWindowWayland *window = (CGSWindowWayland *) candidate;
-        if (!window->_ui && window->_role == CGSWaylandRoleToplevel && window->_shown && [window isModalLevel] &&
-            [window withContentsFunction: noContentsAction context: NULL]) {
+        if (window->_role == CGSWaylandRoleToplevel && window->_shown && [window isModalLevel] &&
+            (window->_ui || [window withContentsFunction: noContentsAction context: NULL])) {
             // In the order they were shown in, so that the last shown one is in front again.
             NSUInteger i = [modals count];
             while (i > 0 && ((CGSWindowWayland *) [modals objectAtIndex: i - 1])->_rawShownOrder > window->_rawShownOrder)
@@ -784,6 +785,10 @@ static void noContentsAction(const void *bytes, size_t rowBytes, CGSize size, vo
     if ([modals count] > 0)
         _waylandConnection->_modalWindowsReturning = YES;
     for (CGSWindowWayland *window in modals) {
+        if (window->_ui) {
+            [window postStateEvent: kCGSToplevelEventModalCovered state: YES];
+            continue;
+        }
         [window orderWindow: kCGSOrderOut relativeTo: nil];
         [window orderWindow: kCGSOrderIn relativeTo: nil];
     }
@@ -2047,6 +2052,18 @@ static const CGFloat kTitleStripHeight = 22;
     _surfaceCommitObserver = observer;
 }
 
+// While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
+// one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
+// presents may itself wait for something of the caller.
+- (BOOL) commitPendingState {
+    if (pthread_mutex_trylock(&_uiFrameLock) != 0)
+        return NO;
+    union wl_argument none[1] = {{.o = NULL}};
+    WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
+    pthread_mutex_unlock(&_uiFrameLock);
+    return YES;
+}
+
 - (void) commitUISurface {
     if (_surface == NULL)
         return;
@@ -2054,17 +2071,9 @@ static const CGFloat kTitleStripHeight = 22;
     const BOOL onMainThread = [NSThread isMainThread];
     if (_uiMouseWhereDrawn && onMainThread)
         [self updateInputRegion];
-    union wl_argument none[1] = {{.o = NULL}};
-    // While another thread is between the attach and the commit of a frame, its commit applies what is pending here, and
-    // one of ours would be a protocol error with explicit sync (no acquire point yet). Never waited for: the thread that
-    // presents may itself wait for something of the caller.
-    if (pthread_mutex_trylock(&_uiFrameLock) == 0) {
-        WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, none);
-        pthread_mutex_unlock(&_uiFrameLock);
-    } else if (_uiMouseWhereDrawn) {
-        // Its commit may be out already: ask for another one.
+    // The commit of the other thread may be out already: ask for another one.
+    if (![self commitPendingState] && _uiMouseWhereDrawn)
         [self frameOfOtherThreadCommitted];
-    }
     [_surfaceCommitObserver didCommitParentSurface: token];
     if (_uiMouseWhereDrawn && !onMainThread)
         [self frameOfOtherThreadCommitted];
@@ -2072,10 +2081,17 @@ static const CGFloat kTitleStripHeight = 22;
         [self layerPlaceCommitted];
 }
 
+// Guards the places that wait for their sync, of every window.
+static pthread_mutex_t sLayerPlaceLock = PTHREAD_MUTEX_INITIALIZER;
+
 // The compositor measures the pointer in the surface from where the surface is for it then. It answers in order: the events
 // before the answer to this sync were measured from the place before.
 - (void) layerPlaceCommitted {
     union wl_argument args[1] = {{.o = NULL}};
+    // Also made by a thread that draws, while the main thread dispatches the answers: this one is not read before the
+    // proxy has its dispatcher and is in the list.
+    struct wl_event_queue *held = [_waylandConnection holdEventReading];
+    pthread_mutex_lock(&sLayerPlaceLock);
     struct wl_proxy *sync = [_waylandConnection createObject: (struct wl_proxy *) _waylandConnection->_wlDisplay
                                                       opcode: WP_DISPLAY_SYNC
                                                    interface: &wl_callback_interface
@@ -2085,20 +2101,26 @@ static const CGFloat kTitleStripHeight = 22;
     _uiLayerCommittedOrigin = _uiLayerOrigin;
     _uiLayerPlaces = realloc(_uiLayerPlaces, (_uiLayerPlaceCount + 1) * sizeof(*_uiLayerPlaces));
     _uiLayerPlaces[_uiLayerPlaceCount++] = (struct CGSLayerPlace) {sync, _uiLayerOrigin};
+    pthread_mutex_unlock(&sLayerPlaceLock);
+    [_waylandConnection letEventsBeRead: held];
 }
 
 - (void) layerPlaceTaken: (struct wl_proxy *) sync {
     WL.wl_proxy_destroy(sync);
+    pthread_mutex_lock(&sLayerPlaceLock);
     _uiLayerTakenOrigin = _uiLayerPlaces[0].origin;
     memmove(_uiLayerPlaces, _uiLayerPlaces + 1, --_uiLayerPlaceCount * sizeof(*_uiLayerPlaces));
+    pthread_mutex_unlock(&sLayerPlaceLock);
 }
 
 - (void) forgetLayerPlaces {
+    pthread_mutex_lock(&sLayerPlaceLock);
     for (unsigned i = 0; i < _uiLayerPlaceCount; i++)
         WL.wl_proxy_destroy(_uiLayerPlaces[i].sync);
     free(_uiLayerPlaces);
     _uiLayerPlaces = NULL;
     _uiLayerPlaceCount = 0;
+    pthread_mutex_unlock(&sLayerPlaceLock);
 }
 
 - (BOOL) getPlacedLayerOrigin: (CGPoint *) origin {
@@ -2778,7 +2800,13 @@ static const CGFloat kTitleStripHeight = 22;
             union wl_argument ack[1] = {{.u = args[0].u}};
             WaylandMarshal(_xdgSurface, WP_XDG_SURFACE_ACK_CONFIGURE, NULL, 0, ack);
             _uiConfigureSerial = args[0].u;
+            // The new place of a popup takes effect with the next commit, and a popup that only moves draws nothing. One
+            // that gets another size commits when it has drawn it.
+            BOOL moves = _role == CGSWaylandRolePopup && _uiConfigured && _uiPending.width == (int32_t) _uiCommittedSize.width &&
+                         _uiPending.height == (int32_t) _uiCommittedSize.height;
             [self postConfigured];
+            if (moves && _surface != NULL && _role == CGSWaylandRolePopup)
+                WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, NULL);
         }
         break;
 
@@ -2950,6 +2978,7 @@ static const CGFloat kTitleStripHeight = 22;
             // The compositor made a toplevel of the process the active one: the process has the focus, as a keyboard
             // enter would tell. A seat that has no keyboard (yet) never sends that enter.
             _CGSNativeFocusReport(YES);
+            [self activatedAmongModalWindows];
             // Only the change to activated shows a restore: a configure that repeats the state of a window that was active
             // when it was minimized may already be on its way.
             [self endMinimized];
@@ -3037,6 +3066,13 @@ static const CGFloat kTitleStripHeight = 22;
 
 - (CGSWindow *) toplevelParent {
     return _ui ? _levelParent : nil;
+}
+
+- (CGError) setToplevelModal: (BOOL) modal {
+    if (!_ui)
+        return kCGErrorNotImplemented;
+    _uiModal = modal;
+    return kCGSErrorSuccess;
 }
 
 - (CGError) setToplevelParentToWindowManagerWindow {

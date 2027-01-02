@@ -231,6 +231,36 @@ CGColorSpaceRef CGColorSpaceCreateWithPlatformColorSpace(const void *ref) {
     return space;
 }
 
+// QUIRK: Apple documents no option keys for this function. Black-box observation of macOS 26.7.3 (tier 2):
+// kCGColorSpaceExtendedRange with kCFBooleanTrue gives the extended form of the space (NULL for a CMYK profile); any
+// other value, another key and an empty dictionary change nothing; NULL and an object that is no profile give NULL.
+// Only the named spaces with an extended form have one here; any other space keeps its standard range, and the
+// first such call says so.
+// Test: tests/coregraphics-colorspace-colorsync-profile.c
+CGColorSpaceRef CGColorSpaceCreateWithColorSyncProfile(CFTypeRef profile, CFDictionaryRef options) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithPlatformColorSpace(profile);
+    if (space == NULL || options == NULL || CFGetTypeID(options) != CFDictionaryGetTypeID() ||
+        CFDictionaryGetValue(options, kCGColorSpaceExtendedRange) != kCFBooleanTrue)
+        return space;
+
+    if (CGColorSpaceGetModel(space) == kCGColorSpaceModelCMYK) {
+        CGColorSpaceRelease(space);
+        return NULL;
+    }
+    CGColorSpaceRef extended = CGColorSpaceCreateExtended(space);
+    if (extended != NULL) {
+        CGColorSpaceRelease(space);
+        return extended;
+    }
+    static bool said;
+    if (!said) {
+        said = true;
+        fprintf(stderr, "CoreGraphics: CGColorSpaceCreateWithColorSyncProfile: no extended range for this profile, "
+                        "the color space has the standard range\n");
+    }
+    return space;
+}
+
 CGColorSpaceRef CGColorSpaceCreateWithICCProfile(CFDataRef data) {
     return (CGColorSpaceRef) O2ColorSpaceCreateWithICCData(data);
 }
@@ -527,6 +557,10 @@ bool CGColorSpaceEqualToColorSpace(CGColorSpaceRef space1, CGColorSpaceRef space
     if (CFEqual(space1, space2))
         return true;
     if (CGColorSpaceGetModel(space1) != CGColorSpaceGetModel(space2))
+        return false;
+
+    // A profile does not hold the range, and an extended-range space has the profile of its standard form.
+    if (CGColorSpaceUsesExtendedRange(space1) != CGColorSpaceUsesExtendedRange(space2))
         return false;
 
     // Spaces made in different ways (by name, from ICC data) are the same

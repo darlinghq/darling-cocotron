@@ -99,7 +99,8 @@ int main(void) {
         expect([window bottomCornerRounded], "bottom corners are rounded by default");
         [window setBottomCornerRounded: NO];
         expect(![window bottomCornerRounded], "bottom corner setting is stored");
-        expect([window performSelector: @selector(tab)] == nil, "an untabbed window has no tab");
+        // As on macOS 26.7.3 and 27.3.
+        expect([window tab] != nil && [window tab] == [window tab], "a window has one tab, also when it is not tabbed");
         [window release];
 
         // NSCell interiorBackgroundStyle is read-only.

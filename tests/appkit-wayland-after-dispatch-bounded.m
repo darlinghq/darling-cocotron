@@ -120,7 +120,10 @@ int main(void) {
             if (i == 0 || stepIteration[i] != stepIteration[i - 1])
                 distinct++;
         fprintf(stderr, "chain of %d steps over %d run loop iterations, %d timer ticks\n", steps, distinct, timerTicks);
-        expect(distinct >= kChain / 2, "a chain of queued blocks is spread over run loop iterations");
+        // One iteration can hold three passes: the run loop performs its blocks before and after the sources, and
+        // -nextEventMatchingMask: makes a pass of its own. A pass that ran until the queue is empty would take the whole
+        // chain in one iteration.
+        expect(distinct >= kChain / 4, "a chain of queued blocks is spread over run loop iterations");
         expect(timerTicks > 0, "timers fire while the chain runs");
     }
     printf(failures ? "FAIL\n" : "PASS\n");

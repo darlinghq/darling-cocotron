@@ -78,6 +78,13 @@ NS_STUB_FORWARDING
 @end
 #endif
 
+// STUB: Preview imports this class by name. The superclass is a GUESS from the name; it draws nothing.
+@interface NSScreenBackgroundView : NSView
+@end
+@implementation NSScreenBackgroundView
+NS_STUB_FORWARDING
+@end
+
 // Mail sends -setVisible: to its subclass, and code that reads the inspector bar of a window (WebKit does) may ask whether
 // it is visible. A forwarded message answers no defined value, so both are real. A new bar answers NO, which is a guess.
 @interface NSInspectorBar : NSObject {
@@ -97,6 +104,26 @@ NS_STUB_FORWARDING
 @interface __NSInspectorBarItemController : NSObject
 @end
 @implementation __NSInspectorBarItemController
+NS_STUB_FORWARDING
+@end
+
+// Private, Mail links it. Nothing keeps a history of input contexts here. The initializer is a method of its own because
+// the forwarder would answer it with nil. Every other message (updateRecipientNames: in the same start) is forwarded.
+@interface NSInputContextHistory : NSObject
+@end
+
+@implementation NSInputContextHistory
+
+// Sent by a cache-free start of stock Mail (Darling's own "missing message" log, 2027-01-01). GUESS: both types.
+- (instancetype) initWithRecipientIdentifiers: (NSArray *) recipients senderIdentifiers: (NSArray *) senders {
+    static BOOL logged;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"-[NSInputContextHistory initWithRecipientIdentifiers:senderIdentifiers:] is a stub");
+    }
+    return [super init];
+}
+
 NS_STUB_FORWARDING
 @end
 

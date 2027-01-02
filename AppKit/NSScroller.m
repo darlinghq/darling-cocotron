@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import "private-include/AppKit/DarlingDisplay.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDisplay.h>
@@ -369,7 +370,17 @@ NS_EXTRA_DEALLOC(NSScroller)
 }
 
 + (CGFloat) scrollerWidth {
-    return [[NSDisplay currentDisplay] scrollerWidth];
+    NSDisplay *display = [NSDisplay currentDisplay];
+    return display != nil ? [display scrollerWidth] : [DarlingDisplay systemScrollerWidth];
+}
+
++ (BOOL) isCompatibleWithOverlayScrollers {
+    // Subclasses opt in after ensuring their overrides handle overlay drawing.
+    return self == [NSScroller class];
+}
+
++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize {
+    return [self scrollerWidthForControlSize: controlSize scrollerStyle: NSScrollerStyleLegacy];
 }
 
 + (NSScrollerStyle) preferredScrollerStyle {
@@ -424,11 +435,27 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
     [coder encodeInteger: NS_EXTRA(NSScroller, self)->_controlSize forKey: @"DarlingControlSize"];
 }
 
+// A scroll view decides the direction of its scrollers; the shape of the first
+// frame decides only for a scroller outside one.
+- (void) _setHorizontalInScrollView: (BOOL) horizontal {
+    NS_EXTRA(NSScroller, self)->sFlags.isHoriz = horizontal;
+    NS_EXTRA(NSScroller, self)->sFlags.isHorizGiven = YES;
+    [self checkSpaceForParts];
+    [self setNeedsDisplay: YES];
+}
+
+// Decoding the next responder can decode the scroll view, which then gives the
+// direction while this scroller is still being decoded.
+- (void) _takeDirectionFromFrameUnlessGiven {
+    if (!NS_EXTRA(NSScroller, self)->sFlags.isHorizGiven)
+        NS_EXTRA(NSScroller, self)->sFlags.isHoriz = (_bounds.size.width < _bounds.size.height) ? NO : YES;
+}
+
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
     if ([coder allowsKeyedCoding]) {
-        NS_EXTRA(NSScroller, self)->sFlags.isHoriz = (_bounds.size.width < _bounds.size.height) ? NO : YES;
+        [self _takeDirectionFromFrameUnlessGiven];
         _floatValue = 0;
         _knobProportion = 0;
         if ([coder containsValueForKey: @"DarlingControlSize"])
@@ -441,7 +468,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
         // the second byte, bits 5-6 hold the control size and the low two bits the arrows
         // position (only the values for the default and for none were observed).
         NSInteger version = [coder versionForClassName: @"NSScroller"];
-        NS_EXTRA(NSScroller, self)->sFlags.isHoriz = (_bounds.size.width < _bounds.size.height) ? NO : YES;
+        [self _takeDirectionFromFrameUnlessGiven];
         _floatValue = 0;
         _knobProportion = 0;
 

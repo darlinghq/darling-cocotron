@@ -46,6 +46,57 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding]) {
+        self = [self initWithRulerView: [coder decodeObjectForKey: @"NSRuler"]
+                      markerLocation: [coder decodeDoubleForKey: @"NSLocation"]
+                               image: [coder decodeObjectForKey: @"NSImage"]
+                         imageOrigin: [coder decodePointForKey: @"NSImageOrigin"]];
+        if (self != nil) {
+            [self setRepresentedObject: [coder decodeObjectForKey: @"NSRepresentedObject"]];
+            if ([coder containsValueForKey: @"NSMovable"])
+                [self setMovable: [coder decodeBoolForKey: @"NSMovable"]];
+            if ([coder containsValueForKey: @"NSRemovable"])
+                [self setRemovable: [coder decodeBoolForKey: @"NSRemovable"]];
+        }
+    } else {
+        NSRulerView *ruler = [coder decodeObject];
+        CGFloat location;
+        [coder decodeValueOfObjCType: @encode(CGFloat) at: &location];
+        NSImage *image = [coder decodeObject];
+        self = [self initWithRulerView: ruler markerLocation: location image: image imageOrigin: [coder decodePoint]];
+        if (self != nil) {
+            BOOL movable, removable;
+            [self setRepresentedObject: [coder decodeObject]];
+            [coder decodeValueOfObjCType: @encode(BOOL) at: &movable];
+            [coder decodeValueOfObjCType: @encode(BOOL) at: &removable];
+            [self setMovable: movable];
+            [self setRemovable: removable];
+        }
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeConditionalObject: _ruler forKey: @"NSRuler"];
+        [coder encodeDouble: _markerLocation forKey: @"NSLocation"];
+        [coder encodeObject: _image forKey: @"NSImage"];
+        [coder encodePoint: _imageOrigin forKey: @"NSImageOrigin"];
+        [coder encodeObject: _representedObject forKey: @"NSRepresentedObject"];
+        [coder encodeBool: _isMovable forKey: @"NSMovable"];
+        [coder encodeBool: _isRemovable forKey: @"NSRemovable"];
+    } else {
+        [coder encodeConditionalObject: _ruler];
+        [coder encodeValueOfObjCType: @encode(CGFloat) at: &_markerLocation];
+        [coder encodeObject: _image];
+        [coder encodePoint: _imageOrigin];
+        [coder encodeObject: _representedObject];
+        [coder encodeValueOfObjCType: @encode(BOOL) at: &_isMovable];
+        [coder encodeValueOfObjCType: @encode(BOOL) at: &_isRemovable];
+    }
+}
+
 - (void) dealloc {
     [_image release];
     [_representedObject release];
@@ -56,7 +107,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (id) copyWithZone: (NSZone *) zone {
     NSRulerMarker *copy = NSCopyObject(self, 0, zone);
 
-    copy->_ruler = [_ruler retain];
+    copy->_ruler = _ruler;
     copy->_image = [_image retain];
     copy->_representedObject = [_representedObject copy];
 
@@ -136,9 +187,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSRect rect = [_ruler bounds];
 
     NSPoint location = NSMakePoint(_markerLocation, _markerLocation);
-    if ([_ruler clientView]) {
-        location = [_ruler convertPoint: location
-                               fromView: [_ruler clientView]];
+    NSView *client = [_ruler clientView];
+    if (client) {
+        if ([client respondsToSelector: @selector(rulerView:pointForLocation:)])
+            location = [client rulerView: _ruler pointForLocation: _markerLocation];
+        location = [_ruler convertPoint: location fromView: client];
     } else {
         location = [_ruler
                 convertPoint: location
@@ -182,6 +235,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         trackedView = _ruler.enclosingScrollView.documentView;
     }
     point = [_ruler convertPoint: point toView: trackedView];
+    if (_ruler.clientView != nil && [trackedView respondsToSelector: @selector(rulerView:locationForPoint:)])
+        return [trackedView rulerView: _ruler locationForPoint: point];
     CGFloat newLocation =
             [_ruler orientation] == NSHorizontalRuler ? point.x : point.y;
 
@@ -266,8 +321,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             point = [_ruler convertPoint: [event locationInWindow]
                                 fromView: nil];
             _isPinned = YES;
-            if (NSMouseInRect(point, [_ruler bounds], [_ruler isFlipped]) ==
-                NO) {
+            if ([self isRemovable] &&
+                    !NSMouseInRect(point, [_ruler bounds], [_ruler isFlipped])) {
                 if (respondToShouldRemoveMarker) {
                     _isPinned = [[_ruler clientView] rulerView: _ruler
                                             shouldRemoveMarker: self] == NO;

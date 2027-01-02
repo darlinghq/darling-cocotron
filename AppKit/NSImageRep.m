@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
 #import <AppKit/NSBitmapImageRep.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
@@ -159,6 +160,19 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     }
 
     return nil;
+}
+
++ (Class) imageRepClassForType: (NSString *) type {
+    if (type == nil)
+        return Nil;
+    NSInteger count = [_registeredClasses count];
+    while (count > 0) {
+        Class candidate = [_registeredClasses objectAtIndex: --count];
+        NSArray *types = typesForFileTypes([candidate imageUnfilteredFileTypes]);
+        if ([types containsObject: type])
+            return candidate;
+    }
+    return Nil;
 }
 
 + (Class) imageRepClassForFileType: (NSString *) type {
@@ -332,9 +346,24 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     return self;
 }
 
+static char layoutDirectionKey;
+
+- (NSImageLayoutDirection) layoutDirection {
+    NSNumber *direction = objc_getAssociatedObject(self, &layoutDirectionKey);
+    return direction == nil ? NSImageLayoutDirectionUnspecified : [direction integerValue];
+}
+
+- (void) setLayoutDirection: (NSImageLayoutDirection) direction {
+    const BOOL known = direction == NSImageLayoutDirectionLeftToRight || direction == NSImageLayoutDirectionRightToLeft;
+    if (!known && objc_getAssociatedObject(self, &layoutDirectionKey) == nil)
+        return;
+    objc_setAssociatedObject(self, &layoutDirectionKey, known ? [NSNumber numberWithInteger: direction] : nil, OBJC_ASSOCIATION_RETAIN);
+}
+
 - copyWithZone: (NSZone *) zone {
     NSImageRep *result = NSCopyObject(self, 0, zone);
     result->_colorSpaceName = [_colorSpaceName copy];
+    [result setLayoutDirection: [self layoutDirection]];
     return result;
 }
 
@@ -489,7 +518,6 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
         return YES;
 
     CGContextRef context = [graphicsContext graphicsPort];
-    NSCompositingOperation previousOperation = [graphicsContext compositingOperation];
     NSImageInterpolation previousInterpolation = [graphicsContext imageInterpolation];
     BOOL result;
 
@@ -513,7 +541,6 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
                                               size.width * scaleX, size.height * scaleY)];
     } @finally {
         CGContextRestoreGState(context);
-        [graphicsContext setCompositingOperation: previousOperation];
         [graphicsContext setImageInterpolation: previousInterpolation];
     }
     return result;

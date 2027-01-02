@@ -26,6 +26,7 @@
 @interface CAOpenGLLayer : CALayer {
     NS_EXTRA_IVARS_BEGIN(CAOpenGLLayer)
         BOOL _asynchronous;
+        CGColorSpaceRef _colorspace;
         CGLPixelFormatObj _pixelFormat;
         CGLContextObj _cglContext;
         BOOL _wantsExtendedDynamicRangeContent;
@@ -57,6 +58,7 @@
 }
 
 @property(getter=isAsynchronous) BOOL asynchronous;
+@property(nullable) CGColorSpaceRef colorspace API_AVAILABLE(macos(10.6));
 @property BOOL wantsExtendedDynamicRangeContent;
 
 - (BOOL) canDrawInCGLContext: (CGLContextObj) ctx pixelFormat: (CGLPixelFormatObj) pf forLayerTime: (CFTimeInterval) t displayTime: (const CVTimeStamp *) ts;

@@ -41,7 +41,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSMenuView *) viewAtSelectedIndexPositionOnScreen: (NSScreen *) screen;
 
+// Private: marks the one item that is highlighted, nil for none.
+- (void) _highlightItem: (NSMenuItem *) highlighted;
+
+// Private: the items' views. Only NSSubmenuView has any.
+- (void) _layoutItemViews;
+- (void) _removeItemViews;
+- (NSView *) _itemViewAtPoint: (NSPoint) point;
+// Whether the item is shown as its view here, which the menu bar never does.
+- (BOOL) _showsViewOfItem: (NSMenuItem *) item;
+
 - (NSMenuItem *) trackForEvent: (NSEvent *) event;
-- (NSMenuItem *) _trackForEvent: (NSEvent *) event session: (_NSMenuTrackingSession *) session;
+- (NSMenuItem *) _trackForEvent: (NSEvent *) event
+                        session: (_NSMenuTrackingSession *) session
+                    contextView: (NSView *) contextView
+                          event: (NSEvent *) contextEvent;
 
 @end

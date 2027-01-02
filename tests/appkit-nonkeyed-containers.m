@@ -276,6 +276,19 @@ static NSClipView *clip(CGFloat w)
     return [[[NSClipView alloc] initWithFrame: NSMakeRect(0, 0, w, 100)] autorelease];
 }
 
+@interface NSScroller (Direction)
+- (BOOL) isVertical;
+@end
+
+// The scrollers handed to the decoder are shaped for the other direction: the
+// scroll view decides. Not observed on macOS.
+static void expectScrollerRoles(NSScrollView *sv, const char *what)
+{
+    if (!onMac) {
+        expect([[sv verticalScroller] isVertical] && ![[sv horizontalScroller] isVertical], what);
+    }
+}
+
 static void testScrollView(void)
 {
     NSString *head = [viewOnly stringByAppendingString: @"v?NSScrollView "];
@@ -286,7 +299,7 @@ static void testScrollView(void)
     NSScrollView *sv;
 
 #define FRESH_OBJECTS \
-    vs = scroller(15); hs = scroller(150); cv = clip(200); hc = clip(201); corner = vw(15); \
+    vs = scroller(150); hs = scroller(15); cv = clip(200); hc = clip(201); corner = vw(15); \
     spec = [NSMutableDictionary dictionaryWithObjectsAndKeys: [NSMutableArray array], @"o1", vs, @"o9", hs, @"o10", \
             cv, @"o11", hc, @"o12", corner, @"o13", nil]
 
@@ -302,6 +315,7 @@ static void testScrollView(void)
     expect([sv borderType] == 2, "NSScrollView 226 border type");
     expect([sv scrollsDynamically], "NSScrollView 226 scrolls dynamically");
     expect([sv verticalScroller] == vs && [sv horizontalScroller] == hs && [sv contentView] == cv, "NSScrollView 226 parts");
+    expectScrollerRoles(sv, "NSScrollView 226 scroller directions");
     expect([sv horizontalPageScroll] == 11 && [sv verticalPageScroll] == 12 && [sv horizontalLineScroll] == 13 &&
            [sv verticalLineScroll] == 14, "NSScrollView 226 scroll amounts");
 
@@ -336,6 +350,7 @@ static void testScrollView(void)
     sv = decodeSeq(@"NSScrollView", 10, spec, [head stringByAppendingString: @"multi:@,@,@,f,f,s,"], "NSScrollView 1-16 sequence");
     expect([sv hasVerticalScroller] && [sv hasHorizontalScroller] && [sv borderType] == 2, "NSScrollView 10 flags");
     expect([sv verticalScroller] == vs && [sv contentView] == cv, "NSScrollView 10 parts");
+    expectScrollerRoles(sv, "NSScrollView 10 scroller directions");
 
     // 0: a fourth object and, after the short, four more floats.
     FRESH_OBJECTS;

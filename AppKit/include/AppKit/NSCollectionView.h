@@ -23,7 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPasteboard.h>
 
 @class NSCollectionViewLayout, NSCollectionView, NSCollectionViewLayoutAttributes, NSNib, NSDraggingSession;
-@protocol NSCollectionViewDelegate;
+@protocol NSCollectionViewDelegate, NSCollectionViewPrefetching;
 typedef NSString *NSCollectionViewSupplementaryElementKind NS_SWIFT_BRIDGED_TYPEDEF;
 typedef NS_ENUM(NSInteger, NSCollectionViewDropOperation) {
     NSCollectionViewDropOn = 0,
@@ -54,6 +54,13 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
                           atIndexPath:(NSIndexPath *)indexPath;
 @end
 
+API_AVAILABLE(macos(10.13))
+@protocol NSCollectionViewPrefetching <NSObject>
+- (void) collectionView: (NSCollectionView *) collectionView prefetchItemsAtIndexPaths: (NSArray<NSIndexPath *> *) indexPaths;
+@optional
+- (void) collectionView: (NSCollectionView *) collectionView cancelPrefetchingForItemsAtIndexPaths: (NSArray<NSIndexPath *> *) indexPaths;
+@end
+
 @interface NSCollectionView : NSView <NSDraggingSource> {
     NSArray *_content;
     NSCollectionViewItem *_itemPrototype;
@@ -71,7 +78,7 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
     id<NSCollectionViewDataSource> _dataSource;
     id<NSCollectionViewDelegate> _delegate;
     NSMutableDictionary *_loadedItems; // the visible items, by index path
-    NSArray *_loadedPaths;              // unused
+    NSMutableArray *_contentItems;       // one per object of the content, while there is no data source
     // The rest fills 62 of the 116 bytes Apple's legacy (i386) layout has
     NSMutableDictionary *_reuseQueues;     // identifier -> items not shown, ready for reuse
     NSMutableDictionary *_itemNibs;        // identifier -> NSNib registered for it
@@ -93,7 +100,8 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
     BOOL _allowsSectionDrop;
     BOOL _opensDropInsertionGaps;
     BOOL _busyWithItems;           // a layout pass or a didEndDisplaying call is under way
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewReserved, 54)
+    id<NSCollectionViewPrefetching> _prefetchDataSource;
+    NS_LEGACY_IVAR_PAD(_NSCollectionViewReserved, 48)
 }
 
 - (NSArray *) content;
@@ -126,10 +134,34 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 
 - (BOOL) isFirstResponder;
 - (NSCollectionViewItem *) newItemForRepresentedObject: object;
+- (NSCollectionViewItem *) itemAtIndex: (NSUInteger) index;
 
 @property(assign) id<NSCollectionViewDataSource> dataSource;
 @property(assign) id<NSCollectionViewDelegate> delegate;
 - (void)reloadData;
+@property(weak, nullable) id<NSCollectionViewPrefetching> prefetchDataSource API_AVAILABLE(macos(10.13));
+- (void) insertItemsAtIndexPaths: (NSSet<NSIndexPath *> *) paths;
+- (void) deleteItemsAtIndexPaths: (NSSet<NSIndexPath *> *) paths;
+- (void) reloadItemsAtIndexPaths: (NSSet<NSIndexPath *> *) paths;
+- (void) moveItemAtIndexPath: (NSIndexPath *) from toIndexPath: (NSIndexPath *) to;
+- (void) insertSections: (NSIndexSet *) sections;
+- (void) deleteSections: (NSIndexSet *) sections;
+- (void) reloadSections: (NSIndexSet *) sections;
+- (void) moveSection: (NSInteger) from toSection: (NSInteger) to;
+#if __BLOCKS__
+- (void) performBatchUpdates: (void (NS_NOESCAPE ^ _Nullable)(void)) updates
+           completionHandler: (void (^ _Nullable)(BOOL finished)) completionHandler;
+#endif
+- (IBAction) toggleSectionCollapse: (nullable id) sender API_AVAILABLE(macos(10.12));
+- (nullable NSCollectionViewLayoutAttributes *) layoutAttributesForSupplementaryElementOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                                                                                   atIndexPath: (NSIndexPath *) path;
+- (nullable NSView *) supplementaryViewForElementKind: (NSCollectionViewSupplementaryElementKind) kind atIndexPath: (NSIndexPath *) path;
+- (NSSet<NSIndexPath *> *) indexPathsForVisibleSupplementaryElementsOfKind: (NSCollectionViewSupplementaryElementKind) kind;
+- (NSArray<NSView *> *) visibleSupplementaryViewsOfKind: (NSCollectionViewSupplementaryElementKind) kind;
+- (NSRect) frameForItemAtIndex: (NSUInteger) index withNumberOfItems: (NSUInteger) count;
+- (nullable NSImage *) draggingImageForItemsAtIndexPaths: (NSSet<NSIndexPath *> *) paths withEvent: (NSEvent *) event offset: (nullable NSPoint *) offset;
+- (nullable NSImage *) draggingImageForItemsAtIndexes: (NSIndexSet *) indexes withEvent: (NSEvent *) event offset: (nullable NSPoint *) offset;
+
 - (NSInteger)numberOfSections;
 - (NSInteger)numberOfItemsInSection:(NSInteger)section;
 - (NSCollectionViewItem *)itemAtIndexPath:(NSIndexPath *)path;
@@ -176,10 +208,49 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 
 @end
 
+@class NSDiffableDataSourceSnapshot, NSCollectionViewDiffableState;
+
+#if __BLOCKS__
+typedef NSCollectionViewItem * _Nullable (^NSCollectionViewDiffableDataSourceItemProvider)(
+    NSCollectionView *collectionView, NSIndexPath *indexPath, id itemIdentifier);
+typedef NSView * _Nullable (^NSCollectionViewDiffableDataSourceSupplementaryViewProvider)(
+    NSCollectionView *collectionView, NSCollectionViewSupplementaryElementKind kind, NSIndexPath *indexPath);
+#endif
+
+NS_SWIFT_NAME(NSCollectionViewDiffableDataSourceReference)
+API_AVAILABLE(macos(10.15))
+@interface NSCollectionViewDiffableDataSource : NSObject <NSCollectionViewDataSource> {
+    @private
+    NSCollectionViewDiffableState *_diffableState;
+}
++ (instancetype) new NS_UNAVAILABLE;
+- (instancetype) init NS_UNAVAILABLE;
+#if __BLOCKS__
+- (instancetype) initWithCollectionView: (NSCollectionView *) collectionView
+                           itemProvider: (NSCollectionViewDiffableDataSourceItemProvider) itemProvider;
+@property(copy, nullable) NSCollectionViewDiffableDataSourceSupplementaryViewProvider supplementaryViewProvider;
+- (void) applySnapshot: (NSDiffableDataSourceSnapshot *) snapshot animatingDifferences: (BOOL) animatingDifferences
+            completion: (void (^ _Nullable)(void)) completion API_AVAILABLE(macos(11.0));
+#endif
+- (void) applySnapshot: (NSDiffableDataSourceSnapshot *) snapshot animatingDifferences: (BOOL) animatingDifferences;
+- (NSDiffableDataSourceSnapshot *) snapshot;
+- (nullable id) itemIdentifierForIndexPath: (NSIndexPath *) indexPath;
+- (nullable NSIndexPath *) indexPathForItemIdentifier: (id) identifier;
+@end
+
 @interface NSIndexPath (NSCollectionViewAdditions)
 + (NSIndexPath *) indexPathForItem: (NSInteger) item inSection: (NSInteger) section;
 @property(readonly) NSInteger item;
 @property(readonly) NSInteger section;
+@end
+
+@interface NSSet (NSCollectionViewAdditions)
++ (NSSet<NSIndexPath *> *) setWithCollectionViewIndexPath: (NSIndexPath *) indexPath;
++ (NSSet<NSIndexPath *> *) setWithCollectionViewIndexPaths: (NSArray<NSIndexPath *> *) indexPaths;
+#if __BLOCKS__
+- (void) enumerateIndexPathsWithOptions: (NSEnumerationOptions) options
+                             usingBlock: (void (^)(NSIndexPath *indexPath, BOOL *stop)) block;
+#endif
 @end
 
 @protocol NSCollectionViewDelegate <NSObject>
@@ -204,6 +275,15 @@ typedef NS_OPTIONS(NSUInteger, NSCollectionViewScrollPosition) {
 - (void) collectionView: (NSCollectionView *) collectionView
                   didEndDisplayingItem: (NSCollectionViewItem *) item
     forRepresentedObjectAtIndexPath: (NSIndexPath *) indexPath;
+
+- (void) collectionView: (NSCollectionView *) collectionView willDisplaySupplementaryView: (NSView *) view
+             forElementKind: (NSCollectionViewSupplementaryElementKind) kind atIndexPath: (NSIndexPath *) path;
+- (void) collectionView: (NSCollectionView *) collectionView didEndDisplayingSupplementaryView: (NSView *) view
+             forElementOfKind: (NSCollectionViewSupplementaryElementKind) kind atIndexPath: (NSIndexPath *) path;
+- (nullable NSImage *) collectionView: (NSCollectionView *) collectionView draggingImageForItemsAtIndexPaths: (NSSet<NSIndexPath *> *) paths
+                              withEvent: (NSEvent *) event offset: (nullable NSPoint *) offset;
+- (nullable NSImage *) collectionView: (NSCollectionView *) collectionView draggingImageForItemsAtIndexes: (NSIndexSet *) indexes
+                              withEvent: (NSEvent *) event offset: (nullable NSPoint *) offset;
 
 - (BOOL) collectionView: (NSCollectionView *) collectionView
     canDragItemsAtIndexPaths: (NSSet<NSIndexPath *> *) indexPaths

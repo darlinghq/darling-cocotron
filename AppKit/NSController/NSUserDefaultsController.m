@@ -19,27 +19,38 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSUserDefaultsController.h>
 #import <AppKit/NSUserDefaultsControllerProxy.h>
+#import <Foundation/NSAutoreleasePool.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSUserDefaults.h>
+#include <pthread.h>
+
+static NSUserDefaultsController *gSharedUserDefaultsController = nil;
+static pthread_once_t gSharedUserDefaultsControllerOnce = PTHREAD_ONCE_INIT;
+
+static void initSharedUserDefaultsController(void) {
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    gSharedUserDefaultsController =
+            [[NSUserDefaultsController alloc] initWithDefaults: nil
+                                                 initialValues: nil];
+    [pool release];
+}
 
 @implementation NSUserDefaultsController
 
 + sharedUserDefaultsController {
-    static NSUserDefaultsController *shared = nil;
-
-    if (shared == nil) {
-        shared = [[NSUserDefaultsController alloc] initWithDefaults: nil
-                                                      initialValues: nil];
-    }
-
-    return shared;
+    pthread_once(&gSharedUserDefaultsControllerOnce,
+                 initSharedUserDefaultsController);
+    return gSharedUserDefaultsController;
 }
 
 - initWithDefaults: (NSUserDefaults *) defaults
         initialValues: (NSDictionary *) values
 {
+    if ((self = [super init]) == nil)
+        return nil;
+
     if (defaults == nil)
         defaults = [NSUserDefaults standardUserDefaults];
 
@@ -57,6 +68,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    [_valueProxy invalidate];
     [_valueProxy release];
     [_defaults release];
     [_initialValues release];
@@ -79,10 +91,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     values = [values copy];
     [_initialValues release];
     _initialValues = values;
+    [_valueProxy _setInitialValues: values];
 }
 
 - (void) setAppliesImmediately: (BOOL) flag {
     _appliesImmediately = flag;
+    [_valueProxy _setAppliesImmediately: flag];
 }
 
 - (id) values {

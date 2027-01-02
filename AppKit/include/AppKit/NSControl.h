@@ -144,6 +144,12 @@ typedef NS_OPTIONS(NSUInteger, NSControlEvents) {
 - (void) updateCellInside: (NSCell *) cell;
 - (void) invalidateIntrinsicContentSizeForCell: (NSCell *) cell API_AVAILABLE(macos(10.10));
 
+- (NSRect) expansionFrameWithFrame: (NSRect) frame;
+- (void) drawWithExpansionFrame: (NSRect) frame inView: (NSView *) view;
+- (void) editWithFrame: (NSRect) frame editor: (NSText *) editor delegate: (nullable id) delegate event: (nullable NSEvent *) event;
+- (void) selectWithFrame: (NSRect) frame editor: (NSText *) editor delegate: (nullable id) delegate
+                   start: (NSInteger) start length: (NSInteger) length;
+- (void) endEditing: (NSText *) editor;
 - (void) performClick: (nullable id) sender;
 - (BOOL) sendAction: (nullable SEL) action to: (nullable id) target;
 - (NSInteger) sendActionOn: (NSInteger) mask;

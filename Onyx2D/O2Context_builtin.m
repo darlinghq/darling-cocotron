@@ -1,5 +1,6 @@
 /*
  * Copyright (c) 2007 The Khronos Group Inc.
+ * Copyright (C) 2026 Marco Rolappe
  *
  * Permission is hereby granted, free of charge, to any person obtaining a
  * copy of this software and /or associated documentation files
@@ -23,6 +24,8 @@
 #import <Onyx2D/O2ClipPhase.h>
 #import <Onyx2D/O2ClipState.h>
 #import <Onyx2D/O2Color.h>
+#import <Onyx2D/O2Pattern.h>
+#import <Onyx2D/O2ColorSpace.h>
 #import <Onyx2D/O2Context_builtin.h>
 #import <Onyx2D/O2Exceptions.h>
 #import <Onyx2D/O2GraphicsState.h>
@@ -54,6 +57,26 @@
 #define EDGES_KEPT 1024
 
 void O2DContextClipAndFillEdges(O2Context_builtin *self, int fillRuleMask);
+
+// The viewport and the mask that the first phaseCount phases of a clip state, and its soft mask, give on a surface
+// of width x height. Immutable, so that the saved states that have these phases in common can share it.
+@interface O2ClipRaster : NSObject {
+  @public
+    size_t _width, _height;
+    NSUInteger _phaseCount;
+    O2ClipPhase *_softMask;
+    int _x, _y, _viewportWidth, _viewportHeight;
+    O2Surface *_mask;
+}
+@end
+
+@implementation O2ClipRaster
+- (void) dealloc {
+    [_softMask release];
+    [_mask release];
+    [super dealloc];
+}
+@end
 
 @implementation O2Context_builtin
 
@@ -416,6 +439,58 @@ ONYX2D_STATIC BOOL O2ContextClipMaskToPixelRectangles(O2Path *path, BOOL evenOdd
     return YES;
 }
 
+// Makes _clipMask a mask of width x height that nothing else refers to, holding what the clips so far left in the
+// viewport. Only the viewport is read from a mask (everything outside is clipped away before the mask is looked at),
+// so only the viewport is set.
+ONYX2D_STATIC BOOL O2ContextMakeClipMaskWritable(O2Context_builtin *self, size_t width, size_t height)
+{
+    if (self->_clipMask != nil && [self->_clipMask retainCount] == 1)
+        return YES;
+
+    O2Surface *mask;
+
+    if (self->_clipMaskSpare != nil && O2ImageGetWidth(self->_clipMaskSpare) == width &&
+        O2ImageGetHeight(self->_clipMaskSpare) == height)
+    {
+        mask = self->_clipMaskSpare;
+        self->_clipMaskSpare = nil;
+    } else {
+        O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
+
+        [self->_clipMaskSpare release];
+        self->_clipMaskSpare = nil;
+        mask = [[O2Surface alloc] initWithBytes: NULL
+                                          width: width
+                                         height: height
+                               bitsPerComponent: 8
+                                    bytesPerRow: 0
+                                     colorSpace: gray
+                                     bitmapInfo: kO2ImageAlphaNone];
+        O2ColorSpaceRelease(gray);
+        if (mask == nil)
+            return NO;
+    }
+
+    long x0 = MAX(0, self->_vpx);
+    long x1 = MIN((long) width, self->_vpx + self->_vpwidth);
+    long y1 = MIN((long) height, self->_vpy + self->_vpheight);
+
+    for (long y = MAX(0, self->_vpy); y < y1 && x0 < x1; y++) {
+        uint8_t *line = (uint8_t *) O2SurfaceGetPixelBytes(mask) + y * O2SurfaceGetBytesPerRow(mask) + x0;
+
+        if (self->_clipMask == nil)
+            memset(line, 0xFF, x1 - x0);
+        else
+            memcpy(line,
+                   (uint8_t *) O2SurfaceGetPixelBytes(self->_clipMask) +
+                           y * O2SurfaceGetBytesPerRow(self->_clipMask) + x0,
+                   x1 - x0);
+    }
+    [self->_clipMask release];
+    self->_clipMask = mask;
+    return YES;
+}
+
 /* Clipping to a path keeps the area the path covers, with the coverage of its
    edge pixels, in the per pixel clip mask that masks and earlier paths also
    use. An axis aligned rectangle only narrows the viewport, as before, so
@@ -437,37 +512,8 @@ ONYX2D_STATIC void O2ContextClipToPathShape(O2Context_builtin *self,
     if (width == 0 || height == 0)
         return;
 
-    if (self->_clipMask == nil) {
-        // The mask of an earlier clip is reused when it is the surface's size; only the viewport is read from it
-        // (everything outside is clipped away before the mask is looked at), so only the viewport is set.
-        if (self->_clipMaskSpare != nil && O2ImageGetWidth(self->_clipMaskSpare) == width &&
-            O2ImageGetHeight(self->_clipMaskSpare) == height)
-        {
-            self->_clipMask = self->_clipMaskSpare;
-            self->_clipMaskSpare = nil;
-        } else {
-            O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
-
-            [self->_clipMaskSpare release];
-            self->_clipMaskSpare = nil;
-            self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
-                                                         width: width
-                                                        height: height
-                                              bitsPerComponent: 8
-                                                   bytesPerRow: 0
-                                                    colorSpace: gray
-                                                    bitmapInfo: kO2ImageAlphaNone];
-            O2ColorSpaceRelease(gray);
-            if (self->_clipMask == nil)
-                return;
-        }
-        uint8_t *all = O2SurfaceGetPixelBytes(self->_clipMask);
-        size_t allBytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
-
-        for (long y = MAX(0, self->_vpy); y < MIN((long) height, self->_vpy + self->_vpheight); y++)
-            if (self->_vpwidth > 0 && self->_vpx >= 0)
-                memset(all + y * allBytesPerRow + self->_vpx, 0xFF, MIN((long) width - self->_vpx, self->_vpwidth));
-    }
+    if (!O2ContextMakeClipMaskWritable(self, width, height))
+        return;
 
     uint8_t *bytes = O2SurfaceGetPixelBytes(self->_clipMask);
     size_t bytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
@@ -562,18 +608,40 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
                                               O2ClipPhase *phase);
 
 - (void) clipToState: (O2ClipState *) clipState {
-    O2GState *gState = O2ContextCurrentGState(self);
-    NSArray *phases = [O2GStateClipState(gState) clipPhases];
-    int i, count = [phases count];
+    O2ClipState *state = O2GStateClipState(O2ContextCurrentGState(self));
+    NSArray *phases = [state clipPhases];
+    O2ClipPhase *softMask = [state softMask];
+    NSUInteger i, count = [phases count];
+    size_t width = O2ImageGetWidth(_surface);
+    size_t height = O2ImageGetHeight(_surface);
+    O2ClipRaster *raster = O2ClipStateRaster(state);
 
-    O2ContextDeviceClipReset_builtin(self);
-    if (_clipMask != nil) {
+    // A soft mask applies after the last phase, so a raster with one cannot take further phases
+    BOOL reuse = raster != nil && raster->_width == width && raster->_height == height &&
+                 raster->_softMask == softMask &&
+                 (raster->_phaseCount == count || (raster->_phaseCount < count && softMask == nil));
+
+    if (_clipMask != nil && [_clipMask retainCount] == 1) {
         [_clipMaskSpare release];
         _clipMaskSpare = _clipMask;
-        _clipMask = nil;
-    }
+    } else
+        [_clipMask release];
+    _clipMask = nil;
 
-    for (i = 0; i < count; i++) {
+    if (reuse) {
+        O2RasterizerSetViewport(self, raster->_x, raster->_y, raster->_viewportWidth, raster->_viewportHeight);
+        _clipMask = [raster->_mask retain];
+        i = raster->_phaseCount;
+        if (i == count)
+            return;
+    } else {
+        O2ContextDeviceClipReset_builtin(self);
+        i = 0;
+    }
+    // Dropped first, so that a mask which only this state held is written in place
+    O2ClipStateSetRaster(state, nil);
+
+    for (; i < count; i++) {
         O2ClipPhase *phase = [phases objectAtIndex: i];
         O2Path *path;
 
@@ -595,9 +663,24 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
         }
     }
 
-    O2ClipPhase *softMask = [O2GStateClipState(gState) softMask];
     if (softMask != nil)
         O2ContextDeviceClipToMask_builtin(self, softMask);
+
+    // Without a mask the phases are only rectangles, which cost nothing to apply again
+    if (_clipMask != nil) {
+        raster = [[O2ClipRaster alloc] init];
+        raster->_width = width;
+        raster->_height = height;
+        raster->_phaseCount = count;
+        raster->_softMask = [softMask retain];
+        raster->_x = _vpx;
+        raster->_y = _vpy;
+        raster->_viewportWidth = _vpwidth;
+        raster->_viewportHeight = _vpheight;
+        raster->_mask = [_clipMask retain];
+        O2ClipStateSetRaster(state, raster);
+        [raster release];
+    }
 }
 
 ONYX2D_STATIC O2ColorRef matchColorToSurface(O2Context_builtin *self, O2ColorRef color,
@@ -651,36 +734,174 @@ ONYX2D_STATIC void resolveRGBA(O2Context_builtin *self, O2ColorRef color,
     }
 }
 
+// Also a colour of a pattern space in which no pattern was set yet
+ONYX2D_STATIC BOOL isPatternColor(O2ColorRef color) {
+    return O2ColorGetPattern(color) != NULL ||
+           O2ColorSpaceGetModel(O2ColorGetColorSpace(color)) == kO2ColorSpaceModelPattern;
+}
+
+ONYX2D_STATIC O2Paint *createEmptyPaint(void) {
+    return [[O2Paint_color alloc] initWithGray: 0 alpha: 0 surfaceToPaintTransform: O2AffineTransformIdentity];
+}
+
+/* The paint of a pattern colour: a tile at the resolution the pattern has on the device, repeated. Along each axis
+   of pattern space the tile is one step of the tiling or, where a step is wider than what is painted, only that part:
+   `painted` is the box of the shape in device space, cut to the clip. What the callback draws outside the bounds of
+   its cell is kept, so the bounds don't limit the tile. Pattern space hangs off the default user space of the context,
+   so the CTM neither moves nor scales it; the phase is an offset in that space. Observed on macOS 26.7.3 with our own
+   patterns in a bitmap context. */
+ONYX2D_STATIC O2Paint *createPatternPaint(O2Context_builtin *self, O2ColorRef color, O2Rect painted) {
+    // Pixels of a tile, at most; a larger one is drawn at a lower resolution
+    const double maxPixels = 4096.0 * 4096.0;
+    // Cells that reach into a step from the steps before it, at most, counted over both axes together
+    const double maxCells = 1024;
+    // A longer step is taken as this one, which keeps the arithmetic finite
+    const double maxStep = 1e9;
+    // A step of up to this many pixels is one tile also for a smaller shape, which then samples it like a larger one
+    const double smallStep = 1024;
+
+    O2GState *gState = O2ContextCurrentGState(self);
+    O2PatternRef pattern = O2ColorGetPattern(color);
+    O2ColorSpaceRef baseSpace = O2ColorSpaceGetBaseColorSpace(O2ColorGetColorSpace(color));
+
+    // QUIRK: a coloured pattern in a pattern space with a base space paints nothing. Not documented. Evidence:
+    // black-box observation on macOS 26.7.3 (tier 2). Test: tests/coregraphics-pattern-drawing.c
+    if (pattern == nil || (O2PatternIsColored(pattern) && baseSpace != NULL))
+        return createEmptyPaint();
+
+    // Whole device pixels, with two to spare for antialiasing
+    double left = MAX(floor(O2RectGetMinX(painted)) - 2, MAX(self->_vpx, 0));
+    double top = MAX(floor(O2RectGetMinY(painted)) - 2, MAX(self->_vpy, 0));
+    double right = MIN(ceil(O2RectGetMaxX(painted)) + 2, self->_vpx + self->_vpwidth);
+    double bottom = MIN(ceil(O2RectGetMaxY(painted)) + 2, self->_vpy + self->_vpheight);
+
+    if (!(left < right && top < bottom))
+        return createEmptyPaint();
+
+    O2Rect bounds = [pattern bounds];
+    double xStep = fmin(fabs([pattern xstep]), maxStep), yStep = fmin(fabs([pattern ystep]), maxStep);
+    O2Size phase = O2GStatePatternPhase(gState);
+    O2AffineTransform baseToDevice = O2AffineTransformConcat(O2AffineTransformInvert(gState->_userSpaceTransform),
+                                                             gState->_deviceSpaceTransform);
+    O2AffineTransform patternToBase = O2AffineTransformConcat(
+            [pattern matrix], O2AffineTransformMakeTranslation(phase.width, phase.height));
+    O2AffineTransform toDevice = O2AffineTransformConcat(patternToBase, baseToDevice);
+    double xScale = hypot(toDevice.a, toDevice.b), yScale = hypot(toDevice.c, toDevice.d);
+    double det = (double) toDevice.a * toDevice.d - (double) toDevice.b * toDevice.c;
+    O2AffineTransform toPattern = O2AffineTransformInvert(toDevice);
+    O2Rect whole = O2RectApplyAffineTransform(
+            O2RectMake(0, 0, O2ImageGetWidth(self->_surface), O2ImageGetHeight(self->_surface)), toPattern);
+    O2Rect shown = O2RectApplyAffineTransform(O2RectMake(left, top, right - left, bottom - top), toPattern);
+
+    // Nothing to tile: paint nothing (a step of NaN passes fmin, so the step itself is asked)
+    if (!(fabs([pattern xstep]) > 0 && fabs([pattern ystep]) > 0 && det != 0 && isfinite(det) &&
+          isfinite(shown.size.width) && isfinite(shown.size.height) && isfinite(bounds.size.width) &&
+          isfinite(bounds.size.height)))
+        return createEmptyPaint();
+
+    // Not repeating only where a step is wider than the painted part, and than the surface unless it is a large tile
+    BOOL xRepeats = !(xStep > shown.size.width && (xStep > whole.size.width || xScale * xStep > smallStep));
+    BOOL yRepeats = !(yStep > shown.size.height && (yStep > whole.size.height || yScale * yStep > smallStep));
+    double width = xScale * (xRepeats ? xStep : shown.size.width);
+    double height = yScale * (yRepeats ? yStep : shown.size.height);
+    double shrink = width * height > maxPixels ? sqrt(maxPixels / (width * height)) : 1;
+    double xPixels = xScale * shrink, yPixels = yScale * shrink; // of the tile, per unit of pattern space
+    // A part of a step starts and ends on the pixel grid that starts at the bounds, whatever the shape, so that two
+    // shapes sample the same cells. (The small numbers keep a side that is whole but for rounding from gaining a pixel.)
+    double xFrom = floor((shown.origin.x - bounds.origin.x) * xPixels + 0.001);
+    double yFrom = floor((shown.origin.y - bounds.origin.y) * yPixels + 0.001);
+    double columnsWide = xRepeats ? ceil(width * shrink - 0.001)
+                                  : ceil((O2RectGetMaxX(shown) - bounds.origin.x) * xPixels - 0.001) - xFrom;
+    double rowsHigh = yRepeats ? ceil(height * shrink - 0.001)
+                               : ceil((O2RectGetMaxY(shown) - bounds.origin.y) * yPixels - 0.001) - yFrom;
+    O2Rect tile = O2RectMake(bounds.origin.x + (xRepeats ? 0 : xFrom / xPixels),
+                             bounds.origin.y + (yRepeats ? 0 : yFrom / yPixels),
+                             xRepeats ? xStep : MAX(1, columnsWide) / xPixels,
+                             yRepeats ? yStep : MAX(1, rowsHigh) / yPixels);
+    O2Size size = O2SizeMake(MIN(MAX(1, columnsWide), maxPixels), 1);
+    size.height = MIN(MAX(1, rowsHigh), floor(maxPixels / size.width));
+
+    O2ContextRef context = [self createCompatibleContextWithSize: size unused: nil];
+    O2Float alpha = O2ColorGetAlpha(color) * gState->_alpha;
+
+    O2ContextConcatCTM(context,
+                       O2AffineTransformMakeScale(size.width / tile.size.width, size.height / tile.size.height));
+    // QUIRK: what the callback draws outside the cell bounds is kept, although Apple's programming guide says cells
+    // are clipped to them. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+    // Test: tests/coregraphics-pattern-drawing.c ("drawing outside small bounds is kept")
+    O2ContextConcatCTM(context, O2AffineTransformMakeTranslation(-tile.origin.x, -tile.origin.y));
+
+    if (!O2PatternIsColored(pattern) && baseSpace != NULL) {
+        // The callback starts with the given colour for fills and strokes
+        O2ColorRef base = O2ColorCreate(baseSpace, O2ColorGetComponents(color));
+        O2ColorRef opaque = O2ColorCreateCopyWithAlpha(base, 1);
+
+        O2ContextSetFillColorWithColor(context, opaque);
+        O2ContextSetStrokeColorWithColor(context, opaque);
+        O2ColorRelease(opaque);
+        O2ColorRelease(base);
+    }
+
+    // A step smaller than the cell lets the cells before it reach in; the later ones lie on top. The callback is not
+    // clipped to the bounds: macOS 26.7.3 showed what it drew outside bounds that differ from the step.
+    double columns = MAX(1, ceil(bounds.size.width / xStep)), rows = MAX(1, ceil(bounds.size.height / yStep));
+
+    if (columns * rows > maxCells) {
+        columns = MIN(columns, MAX(32, floor(maxCells / MIN(rows, 32))));
+        rows = MIN(rows, floor(maxCells / columns));
+    }
+
+    // A part of a step can lie across the border of two of them. Both are drawn whole, the later one on top.
+    double firstColumn = xRepeats ? 0 : floor((tile.origin.x - bounds.origin.x) / xStep);
+    double firstRow = yRepeats ? 0 : floor((tile.origin.y - bounds.origin.y) / yStep);
+    double lastColumn = xRepeats ? 0 : ceil((tile.origin.x + tile.size.width - bounds.origin.x) / xStep) - 1;
+    double lastRow = yRepeats ? 0 : ceil((tile.origin.y + tile.size.height - bounds.origin.y) / yStep) - 1;
+    O2Paint *result = nil;
+
+    O2PatternRetain(pattern); // a callback may replace the colour that holds it
+    @try {
+        for (double stepRow = firstRow; stepRow <= lastRow; stepRow++) {
+            for (double stepColumn = firstColumn; stepColumn <= lastColumn; stepColumn++) {
+                for (int row = 1 - (int) rows; row <= 0; row++) {
+                    for (int column = 1 - (int) columns; column <= 0; column++) {
+                        O2ContextSaveGState(context);
+                        O2ContextConcatCTM(context, O2AffineTransformMakeTranslation((stepColumn + column) * xStep,
+                                                                                     (stepRow + row) * yStep));
+                        [pattern drawInContext: context];
+                        O2ContextRestoreGState(context);
+                    }
+                }
+            }
+        }
+
+        // Device pixel -> pattern space -> pixel of the tile
+        O2AffineTransform patternToTile = O2AffineTransformConcat(
+                O2AffineTransformConcat(
+                        O2AffineTransformMakeTranslation(-tile.origin.x, -tile.origin.y),
+                        O2AffineTransformMakeScale(size.width / tile.size.width, size.height / tile.size.height)),
+                O2AffineTransformMake(1, 0, 0, -1, 0, size.height));
+        result = [[O2Paint_pattern alloc]
+                      initWithImage: [(O2Context_builtin *) context surface]
+            surfaceToPaintTransform: O2AffineTransformConcat(O2AffineTransformInvert(toDevice), patternToTile)
+                              alpha: alpha];
+    } @finally {
+        O2ContextRelease(context);
+        O2PatternRelease(pattern);
+    }
+    return result;
+}
+
 ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
-                                      O2AffineTransform surfaceToPaintMatrix)
+                                      O2AffineTransform surfaceToPaintMatrix, O2Rect painted)
 {
     O2Paint *result = nil;
     O2PatternRef pattern = O2ColorGetPattern(color);
     O2ColorRef converted = NULL;
 
-    if (pattern == NULL)
+    if (isPatternColor(color))
+        result = createPatternPaint(self, color, painted);
+    else {
         color = matchColorToSurface(self, color, &converted);
-
-    if (pattern != NULL) {
-        O2GState *gState = O2ContextCurrentGState(self);
-        O2Size size = [pattern bounds].size;
-        O2Surface *surface = [self createSurfaceWithWidth: size.width
-                                                   height: size.height];
-        O2BitmapContext *context =
-                [[[self class] alloc] initWithSurface: surface flipped: NO];
-
-        O2ContextClearRect(context, O2RectMake(0, 0, size.width, size.height));
-        // do save/restore? probably pointless
-        [pattern drawInContext: context];
-
-        result = [[O2Paint_pattern alloc]
-                          initWithImage: surface
-                surfaceToPaintTransform: surfaceToPaintMatrix
-                                  phase: O2GStatePatternPhase(gState)];
-
-        O2ContextRelease(context);
-        [surface release];
-    } else {
         O2Float r, g, b, a;
         resolveRGBA(self, color, &r, &g, &b, &a);
         result = [[O2Paint_color alloc] initWithRed: r
@@ -717,7 +938,7 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
         mode != kO2BlendModeClear)
         return NO;
     if (mode != kO2BlendModeClear &&
-        (gState->_fillColor == NULL || O2ColorGetPattern(gState->_fillColor) != NULL))
+        (gState->_fillColor == NULL || isPatternColor(gState->_fillColor)))
         return NO;
 
     O2Surface *surface = ([self->_layerStack count] > 0)
@@ -899,8 +1120,9 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
 
         surfaceToPaintMatrix = O2AffineTransformInvert(surfaceToPaintMatrix);
 
-        O2Paint *paint =
-                paintFromColor(self, gState->_fillColor, surfaceToPaintMatrix);
+        O2Paint *paint = paintFromColor(
+                self, gState->_fillColor, surfaceToPaintMatrix,
+                O2RectApplyAffineTransform(O2PathGetBoundingBox(_path), userToSurfaceMatrix));
 
         O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);
         O2PaintRelease(paint);
@@ -924,8 +1146,14 @@ ONYX2D_STATIC BOOL tryFillAxisAlignedSolidRects(O2Context_builtin *self,
             surfaceToPaintMatrix =
                     O2AffineTransformInvert(surfaceToPaintMatrix);
 
-            O2Paint *paint = paintFromColor(self, gState->_strokeColor,
-                                            surfaceToPaintMatrix);
+            // How far a miter or a square cap can reach from the path
+            O2Float reach = gState->_lineWidth * RI_MAX(gState->_miterLimit, 1.5f) / 2;
+            O2Rect box = O2PathGetBoundingBox(_path);
+            O2Paint *paint = paintFromColor(
+                    self, gState->_strokeColor, surfaceToPaintMatrix,
+                    O2RectApplyAffineTransform(O2RectMake(box.origin.x - reach, box.origin.y - reach,
+                                                          box.size.width + 2 * reach, box.size.height + 2 * reach),
+                                               userToSurfaceMatrix));
             O2ContextSetupPaintAndBlendMode(self, paint, gState->_blendMode);
             O2PaintRelease(paint);
 
@@ -1443,22 +1671,8 @@ static void O2ContextDeviceClipToMask_builtin(O2Context_builtin *self,
     if (width == 0 || height == 0)
         return;
 
-    if (self->_clipMask == nil) {
-        O2ColorSpaceRef gray = O2ColorSpaceCreateDeviceGray();
-
-        self->_clipMask = [[O2Surface alloc] initWithBytes: NULL
-                                                     width: width
-                                                    height: height
-                                          bitsPerComponent: 8
-                                               bytesPerRow: 0
-                                                colorSpace: gray
-                                                bitmapInfo: kO2ImageAlphaNone];
-        O2ColorSpaceRelease(gray);
-        if (self->_clipMask == nil)
-            return;
-        memset(O2SurfaceGetPixelBytes(self->_clipMask), 0xFF,
-               O2SurfaceGetBytesPerRow(self->_clipMask) * height);
-    }
+    if (!O2ContextMakeClipMaskWritable(self, width, height))
+        return;
 
     uint8_t *bytes = O2SurfaceGetPixelBytes(self->_clipMask);
     size_t bytesPerRow = O2SurfaceGetBytesPerRow(self->_clipMask);
@@ -1690,8 +1904,11 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
 
     surfaceToPaintMatrix = O2AffineTransformInvert(surfaceToPaintMatrix);
 
+    // Only a mask is painted with the fill colour; a pattern colour would run its callback for nothing
+    O2Rect painted = O2RectApplyAffineTransform(
+            O2RectMake(0, 0, O2ImageGetWidth(image), O2ImageGetHeight(image)), imageToSurface);
     O2Paint *paint =
-            paintFromColor(self, gState->_fillColor, surfaceToPaintMatrix);
+            O2ImageIsMask(image) ? paintFromColor(self, gState->_fillColor, surfaceToPaintMatrix, painted) : nil;
     O2InterpolationQuality iq;
     if (gState->_interpolationQuality == kO2InterpolationDefault)
         iq = kO2InterpolationLow;

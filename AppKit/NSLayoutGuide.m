@@ -20,6 +20,7 @@
 #import <AppKit/NSLayoutGuide.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSLayoutAnchor.h>
+#import "../CoreAutoLayout/DarlingLayoutEngine.h"
 
 @implementation NSLayoutGuide
 
@@ -87,6 +88,14 @@
 
 - (void) setFrame: (NSRect) frame {
     _frame = frame;
+}
+
+- (BOOL) hasAmbiguousLayout {
+    return DarlingLayoutHasAmbiguity(self, nil);
+}
+
+- (NSArray *) constraintsAffectingLayoutForOrientation: (NSLayoutConstraintOrientation) orientation {
+    return DarlingLayoutAffectingConstraints(self, nil, orientation);
 }
 
 - (NSLayoutDimension *) widthAnchor {

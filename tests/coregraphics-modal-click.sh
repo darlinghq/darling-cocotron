@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Lubos Dolezel
 #
-# Driver of coregraphics-modal-click on the headless sway named by $SWAYSOCK, $WAYLAND_DISPLAY and $XDG_RUNTIME_DIR, or,
+# Driver of coregraphics-modal-click and appkit-modal-click on the headless sway named by $SWAYSOCK, $WAYLAND_DISPLAY and $XDG_RUNTIME_DIR, or,
 # without SWAYSOCK, on the X server of $DISPLAY with a window manager: clicks the document window (640x480) where the modal
 # window (300x150) is not, and checks on the screen that the modal window is still in front of it. Needs python3 with PIL,
 # and swaymsg and grim, or xwininfo, xdotool and ImageMagick's import.
 # The compositor must float the windows (sway: for_window [title=".*"] floating enable).
-# Usage: coregraphics-modal-click.sh <command that runs coregraphics-modal-click>
+# Usage: coregraphics-modal-click.sh <command that runs coregraphics-modal-click or appkit-modal-click>
 # with DARLING_APPKIT_BACKEND=wayland and WAYLAND_DISPLAY (or DISPLAY, without it) in the command's environment.
 set -u
 work=$(mktemp -d)

@@ -93,8 +93,18 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
         [NSException raise: NSInvalidArgumentException format: @"-[NSTabViewItem setViewController:]: nil view controller"];
 }
 
+// Keyed only; the keys -initWithCoder: reads, and Darling ones for the rest.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArchiveOperationException format: @"a tab view item needs a keyed archiver"];
+    [coder encodeObject: _identifier forKey: @"NSIdentifier"];
+    [coder encodeObject: _label forKey: @"NSLabel"];
+    [coder encodeObject: _view forKey: @"NSView"];
+    [coder encodeObject: _color forKey: @"NSColor"];
+    [coder encodeConditionalObject: _tabView forKey: @"NSTabView"];
+    [coder encodeObject: [self image] forKey: @"DarlingImage"];
+    [coder encodeObject: [self toolTip] forKey: @"DarlingToolTip"];
+    [coder encodeConditionalObject: _initialFirstResponder forKey: @"DarlingInitialFirstResponder"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -107,6 +117,13 @@ NSString *_NSTruncatedStringWithAttributesInRect(NSString *string,
 
         _tabView = [keyed decodeObjectForKey: @"NSTabView"];
         _color = [[keyed decodeObjectForKey: @"NSColor"] retain];
+        _initialFirstResponder = [[keyed decodeObjectForKey: @"DarlingInitialFirstResponder"] retain];
+        NSImage *image = [keyed decodeObjectForKey: @"DarlingImage"];
+        NSString *toolTip = [keyed decodeObjectForKey: @"DarlingToolTip"];
+        if (image != nil)
+            NS_EXTRA(NSTabViewItem, self)->_image = [image retain];
+        if (toolTip != nil)
+            NS_EXTRA(NSTabViewItem, self)->_toolTip = [toolTip copy];
     } else {
         // Seven objects in one group: identifier, view, label, colour, initial first
         // responder, last key view and the tab view (a back-reference, not retained). The

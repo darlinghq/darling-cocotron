@@ -104,6 +104,7 @@ struct X11WatchedWindow;
 	// Closes the reader some time after the last picture of chosen windows. NULL until the first one.
 	dispatch_source_t _screenReaderTimer;
 	dispatch_queue_t _screenReaderQueue;
+	dispatch_source_t _screenReaderEvents; // while the reader watches the windows
 
 	// Gives posted events to the server (see CGSX11EventInjector.h), made on first use.
 	CGSX11EventInjector* _injector;

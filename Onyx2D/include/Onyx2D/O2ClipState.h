@@ -23,6 +23,7 @@ typedef enum {
     O2ClipPhase *_softMask;
     O2Rect _integralRect;
     O2ClipMask *_integralMask;
+    id _raster;
 }
 
 O2ClipStateType O2ClipStateGetType(O2ClipState *self);
@@ -35,6 +36,11 @@ O2Path *O2ClipStateOnePath(O2ClipState *self);
 
 O2Rect O2ClipStateIntegralRect(O2ClipState *self);
 O2ClipMask *O2ClipStateIntegralMask(O2ClipState *self);
+
+// What a context's rasterizer made of the first phases of this state, kept so that a restore need not make it again.
+// Opaque here and never changed once set; copies of a state share it.
+id O2ClipStateRaster(O2ClipState *self);
+void O2ClipStateSetRaster(O2ClipState *self, id raster);
 
 - (NSArray *) clipPhases;
 - (O2ClipPhase *) softMask;

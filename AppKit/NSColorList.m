@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <Foundation/Foundation.h>
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSRaise.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -472,15 +473,30 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 - (BOOL) writeToFile: (NSString *) path {
+    return [self writeToURL: path != nil ? [NSURL fileURLWithPath: path] : nil error: NULL];
+}
+
+- (BOOL) writeToURL: (NSURL *) url error: (NSError **) error {
+    if (url != nil && ![url isFileURL]) {
+        if (error != NULL)
+            *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileWriteUnsupportedSchemeError
+                userInfo: [NSDictionary dictionaryWithObject: url forKey: NSURLErrorKey]];
+        return NO;
+    }
+    NSString *path = [url path];
     NSFileManager *fileManager = [NSFileManager defaultManager];
     NSString *fileName = [_name stringByAppendingPathExtension: @"clr"];
 
     if (path == nil) {
         NSArray *libraries = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
-        if ([libraries count] == 0)
+        if ([libraries count] == 0) {
+            if (error != NULL)
+                *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileWriteUnknownError userInfo: nil];
             return NO;
+        }
         NSString *directory = [[libraries objectAtIndex: 0] stringByAppendingPathComponent: @"Colors"];
-        [fileManager createDirectoryAtPath: directory withIntermediateDirectories: YES attributes: nil error: NULL];
+        if (![fileManager createDirectoryAtPath: directory withIntermediateDirectories: YES attributes: nil error: error])
+            return NO;
         path = [directory stringByAppendingPathComponent: fileName];
     } else {
         BOOL isDirectory = NO;
@@ -501,7 +517,7 @@ static NSMutableDictionary *_namedColorLists = nil;
         [archiver encodeValuesOfObjCTypes: "@@", &color, &key];
     }
 
-    if (![data writeToFile: path atomically: YES])
+    if (![data writeToURL: [NSURL fileURLWithPath: path] options: NSDataWritingAtomic error: error])
         return NO;
     [_path release];
     _path = [path copy];

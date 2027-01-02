@@ -51,6 +51,8 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
     NS_LEGACY_IVAR_PAD(_NSMatrixReserved4, 4)
     NSMutableArray *_cells;
     NS_EXTRA_IVARS_BEGIN(NSMatrix)
+        NSUInteger _lastMouseDownFlags;
+        BOOL _autorecalculatesCellSize;
         id _target;
         SEL _action;
         NSColor *_cellBackgroundColor;
@@ -193,6 +195,11 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
 - (void) scrollCellToVisibleAtRow: (NSInteger) row column: (NSInteger) column;
 
 - (BOOL) sendAction;
+
+@property BOOL autorecalculatesCellSize;
+- (NSUInteger) mouseDownFlags;
+- (void) setValidateSize: (BOOL) flag;
+- (void) sendAction: (SEL) action to: (id) target forAllCells: (BOOL) allCells;
 
 @end
 

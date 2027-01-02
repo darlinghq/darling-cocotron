@@ -28,31 +28,56 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSTextViewSharedData
 
-// The flag bits as the readers below and -[NSTextView _applySharedData:] take them.
-- initWithTextView: (NSTextView *) view {
-    _flags = ([view isSelectable] ? 0x1 : 0) | ([view isEditable] ? 0x2 : 0) | ([view isRichText] ? 0x4 : 0) |
-             ([view importsGraphics] ? 0x8 : 0) | ([view usesFontPanel] ? 0x20 : 0) |
-             ([view isContinuousSpellCheckingEnabled] ? 0x80 : 0) | ([view drawsBackground] ? 0x100 : 0) |
-             ([view smartInsertDeleteEnabled] ? 0x200 : 0) | ([view allowsUndo] ? 0x400 : 0) |
-             ([view usesFindPanel] ? 0x2000 : 0) | ([view allowsDocumentBackgroundColorChange] ? 0x4000 : 0) |
-             ([view isGrammarCheckingEnabled] ? 0x8000 : 0) | ([view allowsImageEditing] ? 0x10000 : 0) |
-             ([view isAutomaticQuoteSubstitutionEnabled] ? 0x20000 : 0) |
-             ([view isAutomaticLinkDetectionEnabled] ? 0x40000 : 0) | ([view displaysLinkToolTips] ? 0 : 0x80000) |
-             (([view enabledTextCheckingTypes] & 0x1) ? 0 : 0x200000) |
-             ([view isAutomaticDataDetectionEnabled] ? 0x400000 : 0) |
-             ([view isAutomaticDashSubstitutionEnabled] ? 0x1000000 : 0) |
-             ([view isIncrementalSearchingEnabled] ? 0x40000000 : 0) | ([view usesInspectorBar] ? 0x80000000u : 0);
-    _hasMoreFlags = YES;
-    _moreFlags = ([view usesRolloverButtonForSelection] ? 0x1 : 0) |
-                 ([view allowsCharacterPickerTouchBarItem] ? 0 : 0x2);
-    _finderStyle = [view usesFindBar] ? 2 : 0;
-    _automaticTextCompletionDisabled = ![view isAutomaticTextCompletionEnabled];
-    _backgroundColor = [[view backgroundColor] retain];
-    _insertionColor = [[view insertionPointColor] retain];
-    _defaultParagraphStyle = [[view defaultParagraphStyle] retain];
-    _linkAttributes = [[view linkTextAttributes] retain];
-    _markedAttributes = [[view markedTextAttributes] retain];
-    _selectedAttributes = [[view selectedTextAttributes] retain];
+- (instancetype) initWithTextView: (NSTextView *) view {
+    if ((self = [super init]) != nil) {
+        const struct {
+            BOOL set;
+            unsigned flag;
+        } flags[] = {
+            {[view isSelectable], 0x1},
+            {[view isEditable], 0x2},
+            {[view isRichText], 0x4},
+            {[view importsGraphics], 0x8},
+            {[view isFieldEditor], 0x10},
+            {[view usesFontPanel], 0x20},
+            {[view usesRuler], 0x40},
+            {[view isContinuousSpellCheckingEnabled], 0x80},
+            {[view drawsBackground], 0x100},
+            {[view smartInsertDeleteEnabled], 0x200},
+            {[view allowsUndo], 0x400},
+            {[view usesFindPanel], 0x2000},
+            {[view allowsDocumentBackgroundColorChange], 0x4000},
+            {[view isGrammarCheckingEnabled], 0x8000},
+            {[view allowsImageEditing], 0x10000},
+            {[view isAutomaticQuoteSubstitutionEnabled], 0x20000},
+            {[view isAutomaticLinkDetectionEnabled], 0x40000},
+            {![view displaysLinkToolTips], 0x80000},
+            {[view isRulerVisible], 0x100000},
+            {([view enabledTextCheckingTypes] & 0x1) == 0, 0x200000},
+            {[view isAutomaticDataDetectionEnabled], 0xC00000},
+            {[view isAutomaticDashSubstitutionEnabled], 0x1000000},
+            {[view isIncrementalSearchingEnabled], 0x40000000},
+            {[view usesInspectorBar], 0x80000000},
+        };
+        for (size_t i = 0; i < sizeof(flags) / sizeof(*flags); i++)
+            if (flags[i].set)
+                _flags |= flags[i].flag;
+        _hasMoreFlags = YES;
+        _moreFlags = ([view usesRolloverButtonForSelection] ? 0x1 : 0) |
+                     ([view allowsCharacterPickerTouchBarItem] ? 0 : 0x2) |
+                     ((unsigned) [view inlinePredictionType] & 0x3) << 3;
+        _writingToolsFlags = ((unsigned) [view allowedWritingToolsResultOptions] & 0xFF) |
+                             ([view writingToolsBehavior] == NSWritingToolsBehaviorNone ? 0 : 0x100);
+        _automaticTextCompletionDisabled = ![view isAutomaticTextCompletionEnabled];
+        _finderStyle = [view usesFindBar] ? 2 : [view usesFindPanel] ? 1 : 0;
+        _textHighlightAttributes = [[view textHighlightAttributes] copy];
+        _backgroundColor = [[view backgroundColor] retain];
+        _insertionColor = [[view insertionPointColor] retain];
+        _defaultParagraphStyle = [[view defaultParagraphStyle] copy];
+        _linkAttributes = [[view linkTextAttributes] copy];
+        _markedAttributes = [[view markedTextAttributes] copy];
+        _selectedAttributes = [[view selectedTextAttributes] copy];
+    }
     return self;
 }
 
@@ -70,8 +95,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [coder encodeObject: _selectedAttributes forKey: @"NSSelectedAttributes"];
     if (_hasMoreFlags)
         [coder encodeInt: (int) _moreFlags forKey: @"NSMoreFlags"];
+    [coder encodeInt: (int) _writingToolsFlags forKey: @"NSWritingToolsFlags"];
     [coder encodeBool: _automaticTextCompletionDisabled forKey: @"NSAutomaticTextCompletionDisabled"];
     [coder encodeInt: _finderStyle forKey: @"NSPreferredTextFinderStyle"];
+    [coder encodeObject: _textHighlightAttributes forKey: @"NSTextHighlightAttributes"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -97,6 +124,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _automaticTextCompletionDisabled =
                 [keyed decodeBoolForKey: @"NSAutomaticTextCompletionDisabled"];
         _finderStyle = [keyed decodeIntForKey: @"NSPreferredTextFinderStyle"];
+        _writingToolsFlags = [keyed decodeIntForKey: @"NSWritingToolsFlags"];
+        _textHighlightAttributes = [[keyed decodeObjectForKey: @"NSTextHighlightAttributes"] retain];
     } else {
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %s] is not implemented for coder %@",
@@ -113,6 +142,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_linkAttributes release];
     [_markedAttributes release];
     [_selectedAttributes release];
+    [_textHighlightAttributes release];
     [super dealloc];
 }
 
@@ -166,6 +196,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (int) finderStyle {
     return _finderStyle;
+}
+
+- (unsigned) writingToolsFlags {
+    return _writingToolsFlags;
+}
+
+- (NSDictionary *) textHighlightAttributes {
+    return _textHighlightAttributes;
 }
 
 - (NSDictionary *) linkAttributes {

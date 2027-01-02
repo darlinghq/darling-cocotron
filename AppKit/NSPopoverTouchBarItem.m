@@ -55,6 +55,42 @@
     _collapsedRepresentation = nil;
 }
 
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil) {
+        _popoverTouchBar = [[NSTouchBar alloc] init];
+        _customizationLabel = [@"" copy];
+        _usesDefaultRepresentation = YES;
+        _showsCloseButton = YES;
+        if ([coder allowsKeyedCoding]) {
+            if ([coder containsValueForKey: @"NSPopoverTouchBarItemPopoverTouchBar"])
+                [self setPopoverTouchBar: [coder decodeObjectForKey: @"NSPopoverTouchBarItemPopoverTouchBar"]];
+            [self setPressAndHoldTouchBar: [coder decodeObjectForKey: @"NSPopoverTouchBarItemPressAndHoldTouchBar"]];
+            [self setCollapsedRepresentation: [coder decodeObjectForKey: @"DarlingCollapsedRepresentation"]];
+            [self setCollapsedRepresentationImage: [coder decodeObjectForKey: @"NSPopoverTouchBarItemCollapsedRepresentationImage"]];
+            [self setCollapsedRepresentationLabel: [coder decodeObjectForKey: @"NSPopoverTouchBarItemCollapsedRepresentationLabel"]];
+            if ([coder containsValueForKey: @"NSTouchBarItemCustomizationLabel"])
+                [self setCustomizationLabel: [coder decodeObjectForKey: @"NSTouchBarItemCustomizationLabel"]];
+            if ([coder containsValueForKey: @"NSPopoverTouchBarItemShowsCloseButton"])
+                [self setShowsCloseButton: [coder decodeBoolForKey: @"NSPopoverTouchBarItemShowsCloseButton"]];
+        }
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject: _popoverTouchBar forKey: @"NSPopoverTouchBarItemPopoverTouchBar"];
+        [coder encodeObject: _pressAndHoldTouchBar forKey: @"NSPopoverTouchBarItemPressAndHoldTouchBar"];
+        if (!_usesDefaultRepresentation)
+            [coder encodeObject: _collapsedRepresentation forKey: @"DarlingCollapsedRepresentation"];
+        [coder encodeObject: _collapsedRepresentationImage forKey: @"NSPopoverTouchBarItemCollapsedRepresentationImage"];
+        [coder encodeObject: _collapsedRepresentationLabel forKey: @"NSPopoverTouchBarItemCollapsedRepresentationLabel"];
+        [coder encodeObject: _customizationLabel forKey: @"NSTouchBarItemCustomizationLabel"];
+        [coder encodeBool: _showsCloseButton forKey: @"NSPopoverTouchBarItemShowsCloseButton"];
+    }
+}
+
 - (void) dealloc {
     [self _darlingReleaseRepresentation];
     [_popoverTouchBar release];

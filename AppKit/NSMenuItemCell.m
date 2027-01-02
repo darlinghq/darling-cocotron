@@ -17,6 +17,9 @@
  * along with Darling.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#import <AppKit/NSGraphicsStyle.h>
+#import <AppKit/NSView.h>
+
  #import <AppKit/NSMenuItemCell.h>
  #import <AppKit/NSAttributedString.h>
  #import <AppKit/NSFont.h>
@@ -24,7 +27,7 @@
  #import <AppKit/NSMenuItem.h>
  #import <AppKit/NSStringDrawing.h>
 
- @implementation NSMenuItemCell
+@implementation NSMenuItemCell
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsSizing, _needsSizing, BOOL, needsSizing, setNeedsSizing:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItemCell, needsDisplay, _needsDisplay, BOOL, needsDisplay, setNeedsDisplay:)
@@ -199,4 +202,64 @@ static void initMenuItemCellState(NSMenuItemCell *self) {
     [self drawInteriorWithFrame: cellFrame inView: controlView];
 }
 
- @end
+
+- (NSRect) stateImageRectForBounds: (NSRect) bounds {
+    bounds.size.width = MIN(MAX(0, NSWidth(bounds)), [self stateImageWidth]);
+    return bounds;
+}
+
+- (NSRect) keyEquivalentRectForBounds: (NSRect) bounds {
+    NSString *key = [[self menuItem] _keyEquivalentDescription];
+    if ([key length] == 0)
+        return NSZeroRect;
+    NSFont *font = [self font];
+    NSDictionary *attributes = font != nil ? [NSDictionary dictionaryWithObject: font forKey: NSFontAttributeName] : nil;
+    CGFloat width = MIN(MAX(0, NSWidth(bounds)), ceil([key sizeWithAttributes: attributes].width));
+    return NSMakeRect(NSMaxX(bounds) - width, NSMinY(bounds), width, NSHeight(bounds));
+}
+
+- (void) drawImageWithFrame: (NSRect) frame inView: (NSView *) view {
+    NSImage *image = [[self menuItem] image];
+    NSSize size = [image size];
+    frame.origin.x += floor((NSWidth(frame) - size.width) / 2);
+    frame.origin.y += floor((NSHeight(frame) - size.height) / 2);
+    frame.size = size;
+    [[view graphicsStyle] drawButtonImage: image inRect: frame enabled: [[self menuItem] isEnabled] mixed: NO];
+}
+
+- (void) drawKeyEquivalentWithFrame: (NSRect) frame inView: (NSView *) view {
+    NSString *key = [[self menuItem] _keyEquivalentDescription];
+    if ([key length] != 0)
+        [[view graphicsStyle] drawMenuItemText: key inRect: frame enabled: [[self menuItem] isEnabled]
+                                     selected: [self isHighlighted]];
+}
+
+- (void) drawSeparatorItemWithFrame: (NSRect) frame inView: (NSView *) view {
+    [[view graphicsStyle] drawMenuSeparatorInRect: frame];
+}
+
+- (void) drawStateImageWithFrame: (NSRect) frame inView: (NSView *) view {
+    NSMenuItem *item = [self menuItem];
+    NSImage *image = [item offStateImage];
+    if ([item state] == NSControlStateValueOn)
+        image = [item onStateImage];
+    else if ([item state] == NSControlStateValueMixed)
+        image = [item mixedStateImage];
+    if (image != nil)
+        [[view graphicsStyle] drawMenuStateImage: image inRect: frame enabled: [item isEnabled]
+                                       selected: [self isHighlighted]];
+}
+
+- (void) drawTitleWithFrame: (NSRect) frame inView: (NSView *) view {
+    NSMenuItem *item = [self menuItem];
+    NSGraphicsStyle *style = [view graphicsStyle];
+    NSAttributedString *title = [item attributedTitle];
+    if ([title length] != 0)
+        [style drawAttributedMenuItemText: title inRect: frame enabled: [item isEnabled]
+                                 selected: [self isHighlighted]];
+    else if ([[item title] length] != 0)
+        [style drawMenuItemText: [item title] inRect: frame enabled: [item isEnabled]
+                       selected: [self isHighlighted]];
+}
+
+@end

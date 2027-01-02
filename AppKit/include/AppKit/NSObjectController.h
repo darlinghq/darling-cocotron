@@ -85,4 +85,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item;
 - (BOOL) validateMenuItem: (NSMenuItem *) menuItem;
 
+- (void) addObject: (id) object;
+- (void) removeObject: (id) object;
+
 @end

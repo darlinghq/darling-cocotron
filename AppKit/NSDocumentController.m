@@ -18,6 +18,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
+#if __BLOCKS__
+#import <dispatch/dispatch.h>
+#endif
+
 #import "NSDocumentTypeName.h"
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSApplication.h>
@@ -27,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSOpenPanel.h>
+#import <AppKit/NSTextView.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWorkspace.h>
@@ -109,7 +115,64 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSDocumentController ()
 - (NSArray *) _allOpenableTypes;
+- (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info;
+- (void) _reviewNextDocument: (NSDictionary *) context;
+- (void) _reportToDelegateOfContext: (NSDictionary *) context result: (BOOL) result;
 @end
+
+// What each document that said it may close looked like when it did, and the generation of the reviews still wanted.
+static NSMapTable *reviewAnswers;
+static NSUInteger reviewGeneration;
+
+// Ends the undo group of the last event, which counts its changes, as the run loop does only in the default mode and so
+// not while a NSTerminateLater reply is waited for. YES when actions are left in a group that the application holds
+// open (with -setGroupsByEvent: NO the document's first group never ends): they are not in the change count.
+static BOOL closeEventGroup(NSDocument *document) {
+    if (![document hasUndoManager])
+        return NO;
+
+    NSUndoManager *undoManager = [document undoManager];
+
+    if ([undoManager groupsByEvent] && [undoManager groupingLevel] == 1)
+        [undoManager endUndoGrouping];
+    return [undoManager groupingLevel] > 0 && [undoManager canUndo];
+}
+
+// Typing that is joined to an earlier undo action is not counted as a change.
+static void breakCoalescingInView(NSView *view) {
+    if ([view isKindOfClass: [NSTextView class]])
+        [(NSTextView *) view breakUndoCoalescing];
+    for (NSView *subview in [view subviews])
+        breakCoalescingInView(subview);
+}
+
+static void breakCoalescing(NSDocument *document) {
+    for (NSWindowController *controller in [document windowControllers]) {
+        NSWindow *window = [controller isWindowLoaded] ? [controller window] : nil;
+        NSView *content = [window contentView];
+
+        breakCoalescingInView([content superview] != nil ? [content superview] : content);
+        breakCoalescingInView((NSView *) [window fieldEditor: NO forObject: nil]);
+    }
+}
+
+static id fileDate(NSDocument *document) {
+    NSDate *date = [document fileModificationDate];
+
+    return date != nil ? (id) date : (id) [NSNull null];
+}
+
+// NSNull without unsaved changes; a held group counts as one. The count alone repeats after a save; the file date then
+// differs.
+static id changeState(NSDocument *document) {
+    BOOL held = closeEventGroup(document);
+
+    if (![document isDocumentEdited] && !held)
+        return [NSNull null];
+    return [NSArray arrayWithObjects: [NSNumber numberWithBool: held],
+                                      [document changeCountTokenForSaveOperation: NSSaveOperation],
+                                      [document fileModificationDate], nil];
+}
 
 @implementation NSDocumentController
 
@@ -730,10 +793,11 @@ static NSError *UntitledDocumentError(void) {
     if (result != nil)
         [self addDocument: result];
 
-    [result makeWindowControllers];
-
-    if (display)
-        [result showWindows];
+    if ([self shouldCreateUI]) {
+        [result makeWindowControllers];
+        if (display)
+            [result showWindows];
+    }
 
     return result;
 }
@@ -759,10 +823,11 @@ static NSError *UntitledDocumentError(void) {
     if (result != nil)
         [self addDocument: result];
 
-    [result makeWindowControllers];
-
-    if (display)
-        [result showWindows];
+    if ([self shouldCreateUI]) {
+        [result makeWindowControllers];
+        if (display)
+            [result showWindows];
+    }
 
     return result;
 }
@@ -776,10 +841,11 @@ static NSError *UntitledDocumentError(void) {
     if (result != nil)
         [self addDocument: result];
 
-    [result makeWindowControllers];
-
-    if (display)
-        [result showWindows];
+    if ([self shouldCreateUI]) {
+        [result makeWindowControllers];
+        if (display)
+            [result showWindows];
+    }
 
     [self noteNewRecentDocument: result];
 
@@ -810,11 +876,12 @@ static NSError *UntitledDocumentError(void) {
                                                error: error];
         if (result != nil) {
             [self addDocument: result];
-            [result makeWindowControllers];
+            if ([self shouldCreateUI])
+                [result makeWindowControllers];
             [self noteNewRecentDocument: result];
         }
     }
-    if (display)
+    if (display && [self shouldCreateUI])
         [result showWindows];
 
     return result;
@@ -928,17 +995,21 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
     }
 
     // Inform our closeAllDocuments delegate of the results.
+    [self _reportToDelegateOfContext: context result: [_documents count] == 0];
+}
+
+// Calls the delegate that closeAllDocuments or the review was given, and releases the context.
+- (void) _reportToDelegateOfContext: (NSDictionary *) context result: (BOOL) result {
     id delegate = [context objectForKey: @"delegate"];
     SEL selector = NSSelectorFromString([context objectForKey: @"selector"]);
     void *info = [[context objectForKey: @"contextInfo"] pointerValue];
-    [context release];
+    [context autorelease];
     if ([delegate respondsToSelector: selector]) {
         void (*delegateMethod)(id, SEL, id, BOOL, void *);
         delegateMethod =
                 (void (*)(id, SEL, id, BOOL,
                           void *)) [delegate methodForSelector: selector];
-        delegateMethod(delegate, selector, self, ([_documents count] == 0),
-                       info);
+        delegateMethod(delegate, selector, self, result, info);
     }
 }
 
@@ -960,9 +1031,125 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
                                   cancellable: (BOOL) cancellable
                                      delegate: delegate
                          didReviewAllSelector: (SEL) selector
-                                         info: (void *) info
+                                  contextInfo: (void *) info
 {
-    NSUnimplementedMethod();
+    // Assumption: no review-or-discard alert comes first; each document asks for itself, so nothing is dropped
+    // without its own answer, and `cancellable` changes nothing.
+    [self _forgetAnswers];
+    [self _reviewChangesWithDelegate: delegate didReviewAllSelector: selector contextInfo: info];
+}
+
+- (void) _forgetAnswers {
+    if (reviewAnswers == nil) {
+        reviewAnswers = [[NSMapTable alloc]
+                initWithKeyOptions: NSPointerFunctionsStrongMemory | NSPointerFunctionsObjectPointerPersonality
+                      valueOptions: NSPointerFunctionsStrongMemory
+                          capacity: 0];
+        // Undoing lowers the change count, which can then repeat with other contents.
+        [[NSNotificationCenter defaultCenter] addObserver: self
+                                                 selector: @selector(_forgetAnswerAfterUndo:)
+                                                     name: NSUndoManagerDidUndoChangeNotification
+                                                   object: nil];
+    }
+    [reviewAnswers removeAllObjects];
+}
+
+- (void) _forgetAnswerAfterUndo: (NSNotification *) note {
+    for (NSDocument *document in _documents) {
+        if ([document hasUndoManager] && [document undoManager] == [note object])
+            [reviewAnswers removeObjectForKey: document];
+    }
+}
+
+// The reviews under way are given up: their documents' late answers do nothing.
+- (void) _abandonReviews {
+    reviewGeneration++;
+}
+
+// A document that has not been asked, or has unsaved changes it was not asked about.
+- (NSDocument *) _unansweredDocument {
+    for (NSDocument *document in [_documents reverseObjectEnumerator]) {
+        id state = changeState(document);
+        id answered = [reviewAnswers objectForKey: document];
+
+        if (answered == nil || (state != [NSNull null] && ![answered isEqual: state]))
+            return document;
+    }
+    return nil;
+}
+
+- (BOOL) _hasUnansweredChanges {
+    return [self _unansweredDocument] != nil;
+}
+
+- (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info {
+    NSMutableDictionary *context = [[NSMutableDictionary alloc]
+            initWithObjectsAndKeys: [NSCountedSet set], @"asked",
+                                    [NSNumber numberWithUnsignedInteger: reviewGeneration], @"generation",
+                                    [NSValue valueWithPointer: info], @"contextInfo",
+                                    NSStringFromSelector(selector), @"selector",
+                                    delegate, @"delegate", nil];
+    [self _reviewNextDocument: context];
+}
+
+// Asks the documents one at a time whether they may close, and closes none: a later Cancel keeps every window.
+- (void) _reviewNextDocument: (NSDictionary *) context {
+    NSDocument *document = [self _unansweredDocument];
+
+    if (document == nil) {
+        [self _reportToDelegateOfContext: context result: YES];
+        return;
+    }
+
+    // Sheets are not queued: the question would drop the one that is up, and what it was about to do.
+    if ([document isDocumentEdited]) {
+        for (NSWindowController *controller in [document windowControllers]) {
+            NSWindow *window = [controller isWindowLoaded] ? [controller window] : nil;
+
+            if (([window isVisible] || [window isMiniaturized]) && [window attachedSheet] != nil) {
+                [window makeKeyAndOrderFront: nil];
+                NSBeep();
+                [self _reportToDelegateOfContext: context result: NO];
+                return;
+            }
+        }
+    }
+
+    // Asking cannot settle a document whose state never compares equal: stop quitting instead.
+    NSCountedSet *asked = [context objectForKey: @"asked"];
+
+    [asked addObject: document];
+    if ([asked countForObject: document] > 3) {
+        [self _reportToDelegateOfContext: context result: NO];
+        return;
+    }
+    breakCoalescing(document);
+    [(NSMutableDictionary *) context setObject: fileDate(document) forKey: @"date"];
+
+    [document canCloseDocumentWithDelegate: self
+                       shouldCloseSelector: @selector(_reviewedDocument:shouldClose:context:)
+                               contextInfo: context];
+}
+
+- (void) _reviewedDocument: (NSDocument *) document shouldClose: (BOOL) shouldClose context: (void *) info {
+    NSDictionary *context = info;
+
+    if ([[context objectForKey: @"generation"] unsignedIntegerValue] != reviewGeneration)
+        return;
+    if (!shouldClose) {
+        [self _reportToDelegateOfContext: context result: NO];
+        return;
+    }
+    // Counts the last event's changes before they are looked at.
+    closeEventGroup(document);
+    // Still changed after a save (the count is not zero): the changes made during it have no answer yet.
+    BOOL saved = ![fileDate(document) isEqual: [context objectForKey: @"date"]];
+
+    if (!saved || ![document isDocumentEdited] ||
+        [[document changeCountTokenForSaveOperation: NSSaveOperation] isEqual: [NSNumber numberWithInt: 0]])
+        [reviewAnswers setObject: changeState(document) forKey: document];
+    breakCoalescing(document);
+    [self _reviewNextDocument: context];
 }
 
 - (NSError *) willPresentError: (NSError *) error {
@@ -1513,12 +1700,71 @@ static BOOL actionIsDocumentController(SEL selector) {
 }
 
 + (BOOL) shouldCreateUI {
-    return YES;
+    return [[self sharedDocumentController] shouldCreateUI];
 }
 
 - (BOOL) shouldCreateUI {
-    return YES;
+    NSNumber *setting = objc_getAssociatedObject(self, @selector(shouldCreateUI));
+    return setting != nil ? [setting boolValue] : YES;
 }
+
+- (void) setShouldCreateUI: (BOOL) flag {
+    objc_setAssociatedObject(self, @selector(shouldCreateUI), [NSNumber numberWithBool: flag],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSDocument *) makeDocumentWithContentsOfURL: (NSURL *) url ofType: (NSString *) type {
+    return [self makeDocumentWithContentsOfURL: url ofType: type error: NULL];
+}
+
+- (NSDocument *) openDocumentWithContentsOfURL: (NSURL *) url display: (BOOL) display {
+    return [self openDocumentWithContentsOfURL: url display: display error: NULL];
+}
+
+- (BOOL) allowsAutomaticShareMenu {
+    return NO;
+}
+
+- (NSMenuItem *) standardShareMenuItem {
+    NSMenuItem *item = [[[NSMenuItem alloc] initWithTitle: @"Share" action: NULL
+                                         keyEquivalent: @""] autorelease];
+    [item setEnabled: NO];
+    return item;
+}
+
+#if __BLOCKS__
+- (void) reopenDocumentForURL: (NSURL *) url
+            withContentsOfURL: (NSURL *) contentsURL
+                      display: (BOOL) display
+            completionHandler: (void (^)(NSDocument *, BOOL, NSError *)) handler {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSDocument *document = url != nil ? [self documentForURL: url] : nil;
+        BOOL alreadyOpen = document != nil;
+        NSError *error = nil;
+        if (document == nil && contentsURL != nil && ![contentsURL isFileURL]) {
+            error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileReadUnsupportedSchemeError
+                                      userInfo: [NSDictionary dictionaryWithObject: contentsURL forKey: NSURLErrorKey]];
+        } else if (document == nil && contentsURL != nil) {
+            NSString *type = [self typeForContentsOfURL: contentsURL error: &error];
+            if (type != nil)
+                document = [self makeDocumentForURL: url withContentsOfURL: contentsURL ofType: type error: &error];
+            if (document != nil) {
+                // Its contents are in no file of its own.
+                if (url == nil && ![document isDocumentEdited])
+                    [document updateChangeCount: NSChangeDone];
+                [self addDocument: document];
+                if ([self shouldCreateUI])
+                    [document makeWindowControllers];
+            }
+        }
+        if (display && [self shouldCreateUI])
+            [document showWindows];
+        if (handler != nil)
+            handler(document, alreadyOpen, document != nil ? nil :
+                    (error != nil ? error : DocumentOpenFailureError(contentsURL)));
+    });
+}
+#endif
 
 @end
 

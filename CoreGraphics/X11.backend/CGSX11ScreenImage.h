@@ -76,11 +76,19 @@ BOOL CGSX11ScreenReaderIsComposited(CGSX11ScreenReader *reader);
 // Whether the server and this process can put a picture of chosen windows together.
 BOOL CGSX11ScreenReaderComposes(CGSX11ScreenReader *reader);
 
-// Prepares a picture of these windows. NO while it is worth waiting for a window to draw itself: the caller releases the
-// server, and asks again a little later, for the `last` time some time. A window that has not drawn itself by then is waited
-// for again only when `patient`. The caller holds the server.
-BOOL CGSX11ScreenReaderPrepareWindows(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count, BOOL patient,
-	BOOL last);
+// A window that comes to the screen has the screen's pixels until it is drawn, and those can be of a window that a picture
+// leaves out. So while a compositing window manager has the server keep the windows' pixels, the reader watches the windows.
+// The first function starts that and returns the file descriptor of the reader's connection, or -1 when there is nothing to
+// watch. The caller holds the server. Whenever the descriptor can be read, the caller calls the second one, soon, and does not
+// hold the server.
+int CGSX11ScreenReaderWatch(CGSX11ScreenReader *reader);
+void CGSX11ScreenReaderFollow(CGSX11ScreenReader *reader);
+
+// Prepares a picture of the first `count` of `all` windows. NO while it is worth waiting for a window to draw itself: the
+// caller releases the server, and asks again a little later, for the `last` time some time. A window that has not drawn itself
+// by then is waited for again only when `patient`. The caller holds the server.
+BOOL CGSX11ScreenReaderPrepareWindows(CGSX11ScreenReader *reader, const CGSX11ScreenWindow *windows, int count, int all,
+	BOOL patient, BOOL last);
 
 // The same rectangle with these windows alone, bottom to top, each with all of its own pixels wherever other windows cover
 // it. With `screen` over the root window's background, as an opaque image; a part that a window's owner did not draw in time

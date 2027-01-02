@@ -40,6 +40,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _updateFloatingSubviewContainers;
 @end
 
+@interface NSObject (NSClipViewTableRows)
+- (void) _layoutViewsOfVisibleRows;
+@end
+
 @implementation NSClipView
 
 // QUIRK: -_isAnimatingScroll is sent by Xcode to its clip views but is in no public header. The name is from
@@ -257,6 +261,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     color = [color copy];
     [_backgroundColor release];
     _backgroundColor = color;
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setDocumentCursor: (NSCursor *) value {
@@ -488,6 +493,14 @@ static BOOL hasOverlappingSiblingAbove(NSView *view) {
     } else {
         return NO;
     }
+}
+
+// A scroll marks only the clip view, so a view-based table it shows gets no -viewWillDraw of its own for the rows
+// that came into view.
+- (void) viewWillDraw {
+    if ([_docView respondsToSelector: @selector(_layoutViewsOfVisibleRows)])
+        [(id) _docView _layoutViewsOfVisibleRows];
+    [super viewWillDraw];
 }
 
 - (void) scrollToPoint: (NSPoint) point {

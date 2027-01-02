@@ -98,6 +98,7 @@ struct wl_proxy;
     NSMutableDictionary *_downClickState;
     // The previous position, and the part of the motion in points that the whole deltas did not carry.
     BOOL _located;
+    BOOL _retargetPending; // asked of the main thread already (atomic)
     CGPoint _lastPoint;
     double _remainderX, _remainderY;
     // The scroll frame being collected: axis values (positive is down and right), wheel steps, the source,
@@ -168,7 +169,7 @@ struct wl_proxy;
 // It is destroyed and will not be. (-surfaceDestroyed: comes for a window that is only hidden too.)
 - (void) forgetDetachedSurface: (struct wl_proxy *) surface;
 // The windows of the process changed under the pointer.
-- (void) retargetAfterChange;
+- (void) targetsChanged;
 // The connection closes, or the seat has no pointer any more.
 - (void) stop;
 // The window system object is gone: the pointer focus on it ends without a leave event.

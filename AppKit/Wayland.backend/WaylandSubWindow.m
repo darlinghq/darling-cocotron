@@ -276,8 +276,13 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
         _needsScaleRedraw = YES; _scaleRedrawRequested = NO;
     }
     _drawablePixelSize = pixels;
-    WL.wl_egl_window_resize(_eglWindow, (int)_drawablePixelSize.width,
-                            (int)_drawablePixelSize.height, 0, 0);
+    // Not while a swap is under way: the size that -getCrop:tracker: has for the swap's buffer is taken before it.
+    BOOL held = [self beginSurfaceChange];
+    // Applied after the next swap while another thread draws.
+    _CGLResizeWindowSurface(_eglWindow, (int)_drawablePixelSize.width, (int)_drawablePixelSize.height,
+                            (void (*)(void *, int, int, int, int)) WL.wl_egl_window_resize);
+    if (held)
+        [self endSurfaceChange];
     if (_needsScaleRedraw && _visible && !_scaleRedrawRequested) {
         _scaleRedrawRequested = YES;
         [_parent scheduleSubwindowRedraw];
@@ -418,7 +423,7 @@ static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
     if (color == NULL || _colorSurface == NULL || _surface == NULL)
         return;
     CGColorSpaceRef space = ExtendedSpaceForEDR([[_parent contentColorSpace] CGColorSpace],
-                                                [_edrLayers count] > 0);
+                                                [_edrLayers anyObject] != nil);
     if (space == NULL)
         return;
     NSDictionary *info = [self colorInfoForFeedback: _surfaceFeedback];
@@ -477,7 +482,13 @@ typedef struct {
 } WaylandDrawableCrop;
 
 - (BOOL) getCrop: (WaylandDrawableCrop *) crop tracker: (WaylandSwapchainViewportTracker *) tracker {
-    WL.wl_egl_window_get_attached_size(_eglWindow, &crop->width, &crop->height);
+    // wl_egl_window_get_attached_size() says the size of the last buffer, but some EGL platform libraries (NVIDIA's
+    // egl-wayland 1.x) report the window's new size from wl_egl_window_resize() on, while the buffers attached are
+    // still of the old one, and a viewport source taken from it reaches out of them, which is a protocol error. So
+    // the size is that of the surface as it was swapped, where CGL knows it.
+    // Test: tests/appkit-opengl-update-second-thread.m on that library.
+    if (!_CGLGetWindowBufferSize(_eglWindow, &crop->width, &crop->height))
+        WL.wl_egl_window_get_attached_size(_eglWindow, &crop->width, &crop->height);
     if (!WaylandScaleCrop((int32_t)_fullRect.size.width, crop->width,
             (int32_t)(_pendingRect.origin.x - _fullRect.origin.x),
             (int32_t)(CGRectGetMaxX(_pendingRect) - _fullRect.origin.x), &crop->x, &crop->w) ||

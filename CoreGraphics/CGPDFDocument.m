@@ -211,6 +211,10 @@ bool CGPDFDocumentUnlockWithPassword(CGPDFDocumentRef document, const char *pass
     return document != NULL && [(O2PDFDocument *)document unlockWithPassword: password];
 }
 
+CGPDFAccessPermissions CGPDFDocumentGetAccessPermissions(CGPDFDocumentRef document) {
+    return [(O2PDFDocument *)document accessPermissions];
+}
+
 bool CGPDFDocumentAllowsCopying(CGPDFDocumentRef self) {
     return [(O2PDFDocument *)self allowsCopying];
 }

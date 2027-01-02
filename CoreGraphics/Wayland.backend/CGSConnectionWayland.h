@@ -99,6 +99,7 @@ typedef enum {
     CGSWaylandObjectForeignToplevelHandle,
     CGSWaylandObjectFractionalScale, // the fractional-scale object of a UI layer window's surface
     CGSWaylandObjectFrameCallback,   // the frame callback of a UI layer window's presented frame
+    CGSWaylandObjectSizeSync,        // the sync before the commit of a UI layer window's new size
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
     CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
     CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
@@ -428,6 +429,11 @@ typedef enum {
                          arguments: (union wl_argument *) args
                               kind: (CGSWaylandObjectKind) kind
                             object: (id) object;
+
+// Off the main thread: no event is read until -letEventsBeRead: gets what is returned, so that a proxy made meanwhile has
+// its dispatcher when its first event is dispatched. NULL on the main thread, which dispatches them.
+- (struct wl_event_queue *) holdEventReading;
+- (void) letEventsBeRead: (struct wl_event_queue *) held;
 
 // The default event queue of the connection is the main thread's: only that thread dispatches it. libwayland ends the
 // process when two threads dispatch the same queue (an assertion of wl_display_dispatch_queue), the state the handlers

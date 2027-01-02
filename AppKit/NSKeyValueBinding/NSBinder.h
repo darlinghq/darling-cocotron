@@ -69,6 +69,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) suspendSourceObservation;
 - (void) resumeSourceObservation;
 
+// Writes a value that comes from the source into the destination, with
+// observation stopped so the change is not applied back to the source.
+- (void) writeValueToDestination: (id) value;
+
 @end
 
 @interface _NSBinder (BindingOptions)

@@ -1,5 +1,6 @@
 #import <Foundation/NSObjCRuntime.h>
 #import <Foundation/NSObject.h>
+#import <AppKit/NSEvent.h>
 
 @class NSHapticFeedbackManager;
 
@@ -28,7 +29,21 @@ typedef NS_ENUM(NSInteger, NSHapticFeedbackPerformanceTime) {
 
 @end
 
-// Still unimplemented.
-@interface NSAlignmentFeedbackFilter : NSObject
+@class NSPanGestureRecognizer, NSView;
+@protocol NSAlignmentFeedbackToken <NSObject>
+@end
 
+API_AVAILABLE(macos(10.11))
+@interface NSAlignmentFeedbackFilter : NSObject
+@property(class, readonly) NSEventMask inputEventMask;
+- (void) updateWithEvent: (NSEvent *) event;
+- (void) updateWithPanRecognizer: (NSPanGestureRecognizer *) panRecognizer;
+- (nullable id<NSAlignmentFeedbackToken>) alignmentFeedbackTokenForMovementInView: (NSView *) view
+                    previousPoint: (NSPoint) previous alignedPoint: (NSPoint) aligned defaultPoint: (NSPoint) proposed;
+- (nullable id<NSAlignmentFeedbackToken>) alignmentFeedbackTokenForHorizontalMovementInView: (NSView *) view
+                    previousX: (CGFloat) previous alignedX: (CGFloat) aligned defaultX: (CGFloat) proposed;
+- (nullable id<NSAlignmentFeedbackToken>) alignmentFeedbackTokenForVerticalMovementInView: (NSView *) view
+                    previousY: (CGFloat) previous alignedY: (CGFloat) aligned defaultY: (CGFloat) proposed;
+- (void) performFeedback: (NSArray<id<NSAlignmentFeedbackToken>> *) tokens
+         performanceTime: (NSHapticFeedbackPerformanceTime) performanceTime;
 @end

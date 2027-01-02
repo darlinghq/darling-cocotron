@@ -28,6 +28,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSCursor, NSTrackingArea;
 
+// Tells a view and its subviews of a new effective appearance, stopping at views with an appearance of their own.
+void propagateAppearanceChangeToView(NSView *view);
+
 @interface NSWindow (NSWindow_private)
 // The window system's edge of a window with a shadow that the window system does not frame (a borderless window with
 // -hasShadow, such as a menu window): drawn by the platform window over the outermost pixels of its backing every time
@@ -72,6 +75,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // inactive application the keyboard when it asks, or does not say whose window has it (Wayland): there such a panel
 // is like any other.
 - (BOOL) _isNonactivatingPanel;
+// Whether this is the window of an NSPopover.
+- (BOOL) _isPopoverWindow;
 - (void) _scheduleKeyViewLoopRecalculation;
 - (void) _flushKeyViewLoop;
 - (BOOL) _awaitsPlatformActivation;

@@ -68,6 +68,7 @@ APPKIT_EXPORT const NSNotificationName NSWorkspaceScreensDidWakeNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceWillSleepNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceWillLaunchApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceSessionDidBecomeActiveNotification;
+APPKIT_EXPORT const NSNotificationName NSWorkspaceSessionDidResignActiveNotification;
 APPKIT_EXPORT NSNotificationName const NSWorkspaceDidActivateApplicationNotification;
 APPKIT_EXPORT const NSNotificationName NSWorkspaceAccessibilityDisplayOptionsDidChangeNotification;
 
@@ -98,6 +99,8 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
     NSWorkspaceAuthorizationTypeSetAttributes,
     NSWorkspaceAuthorizationTypeReplaceFile,
 };
+
+@class NSWorkspaceAuthorization;
 
 @interface NSWorkspace : NSObject {
     NSNotificationCenter *_notificationCenter;
@@ -223,6 +226,24 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
         (NSString *) bundleIdentifier;
 - (nullable NSString *) fullPathForApplication: (NSString *) appName;
 
+- (nullable NSDictionary<NSWorkspaceDesktopImageOptionKey, id> *) desktopImageOptionsForScreen: (NSScreen *) screen;
+- (BOOL) setDesktopImageURL: (NSURL *) url forScreen: (NSScreen *) screen
+                    options: (NSDictionary<NSWorkspaceDesktopImageOptionKey, id> *) options
+                      error: (NSError **) error;
+- (BOOL) showSearchResultsForQueryString: (NSString *) queryString;
+#if __BLOCKS__
+- (void) requestAuthorizationOfType: (NSWorkspaceAuthorizationType) type
+                 completionHandler: (void (^)(NSWorkspaceAuthorization *_Nullable, NSError *_Nullable)) completionHandler API_AVAILABLE(macos(10.14));
+#endif
+@end
+
+// The permission of the user to change a file that the program may not change itself.
+API_AVAILABLE(macos(10.14))
+@interface NSWorkspaceAuthorization : NSObject
+@end
+
+@interface NSFileManager (NSWorkspaceAuthorization)
++ (instancetype) fileManagerWithAuthorization: (NSWorkspaceAuthorization *) authorization API_AVAILABLE(macos(10.14));
 @end
 
 @interface NSWorkspace (CocotronAdditions)
@@ -278,6 +299,18 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 @end
 
 @interface NSWorkspace (NSApplicationLaunching)
+- (BOOL) launchAppWithBundleIdentifier: (NSString *) bundleIdentifier
+                              options: (NSWorkspaceLaunchOptions) options
+       additionalEventParamDescriptor: (nullable NSAppleEventDescriptor *) descriptor
+                      launchIdentifier: (NSNumber * _Nullable * _Nullable) identifier;
+- (NSArray<NSURL *> *) URLsForApplicationsToOpenContentType: (UTType *) contentType API_AVAILABLE(macos(12.0));
+#if __BLOCKS__
+- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
+        toOpenContentTypeOfFileAtURL: (NSURL *) fileURL
+                  completionHandler: (void (^ _Nullable)(NSError *_Nullable)) completionHandler API_AVAILABLE(macos(12.0));
+- (void) duplicateURLs: (NSArray<NSURL *> *) URLs
+      completionHandler: (void (^ _Nullable)(NSDictionary<NSURL *, NSURL *> *newURLs, NSError *_Nullable error)) completionHandler;
+#endif
 - (nullable NSRunningApplication *) openURL: (NSURL *) url
                                     options: (NSWorkspaceLaunchOptions) options
                               configuration: (NSDictionary<NSString *, id> *) configuration

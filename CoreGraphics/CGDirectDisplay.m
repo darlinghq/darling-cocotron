@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2027 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -1800,6 +1801,7 @@ void CGRestorePermanentDisplayConfiguration(void) {
 // display that only has a change that needs nothing done). Every mode is checked before any is applied, and the
 // displays already switched are switched back when one fails.
 CGError CGDisplayApplyConfiguration(NSDictionary *changes, BOOL forSession) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     initDisplayState();
     NSMutableDictionary *wanted = [NSMutableDictionary dictionary], *before = [NSMutableDictionary dictionary];
     NSMutableDictionary *wantedDepths = [NSMutableDictionary dictionary], *beforeDepths = [NSMutableDictionary dictionary];
@@ -1947,6 +1949,7 @@ uint32_t CGDisplayGammaTableCapacity(CGDirectDisplayID display) {
 // nothing). Not documented. Evidence: black-box observation on macOS 10.14.4
 // (tier 2). Test: coregraphics-display-mode-switch, check 12.
 CGError CGDisplayCapture(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -1966,6 +1969,7 @@ CGError CGDisplayCapture(CGDirectDisplayID display) {
 // display that is neither captured nor was switched by this process, and one
 // that does not exist, give kCGErrorIllegalArgument (observed on macOS 10.14.4).
 CGError CGDisplayRelease(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -1987,6 +1991,7 @@ CGError CGDisplayRelease(CGDirectDisplayID display) {
 }
 
 CGError CGCaptureAllDisplays(void) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     BOOL connected;
     NSArray<CGSScreen *> *screens = activeScreens(&connected);
     if (!connected)
@@ -1998,6 +2003,7 @@ CGError CGCaptureAllDisplays(void) {
 
 // kCGErrorFailure when nothing was captured or switched (observed on macOS 10.14.4).
 CGError CGReleaseAllDisplays(void) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (displayConnection() == nil)
         return kCGErrorInvalidConnection;
     initDisplayState();
@@ -2020,6 +2026,7 @@ CGError CGReleaseAllDisplays(void) {
 }
 
 boolean_t CGDisplayIsCaptured(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     if (gDisplayState == nil)
         return FALSE;
     @synchronized(gDisplayStateLock) {
@@ -2301,6 +2308,7 @@ __attribute__((visibility("default"))) void _CGSDisplayFramebufferPresentDue(voi
 }
 
 void *CGDisplayBaseAddress(CGDirectDisplayID display) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     // Rows are counted in pixels, which are not points on a scaled display.
     NSDictionary *mode = legacyCurrentMode(display);
     unsigned pixelsHigh = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
@@ -2428,6 +2436,7 @@ static CGError framebufferApplyDepth(CGDirectDisplayID display, uint32_t bitsPer
 // is cleared and shown again as a whole. Nothing of the display changes. kCGErrorNoneAvailable for a program that does
 // not get such a block (see above), kCGErrorIllegalArgument for another depth.
 CGError _CGSDisplaySetFramebufferDepth(CGDirectDisplayID display, uint32_t bitsPerPixel) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     // The block is in pixels, which are not the points of CGDisplayPixelsWide on a scaled display.
     NSDictionary *mode = legacyCurrentMode(display);
     unsigned pointsWide = (unsigned) CGDisplayPixelsWide(display), pointsHigh = (unsigned) CGDisplayPixelsHigh(display);
@@ -3039,6 +3048,7 @@ static void presentFramebuffer(CFRunLoopTimerRef timer, void *info) {
 }
 
 void *CGDisplayAddressForPosition(CGDirectDisplayID display, CGDisplayCoord x, CGDisplayCoord y) {
+    DRAIN_AUTORELEASED_ON_RETURN;
     NSDictionary *mode = legacyCurrentMode(display);
     unsigned width = [[mode objectForKey: @"kCGDisplayPixelsWide"] unsignedIntValue];
     unsigned height = [[mode objectForKey: @"kCGDisplayPixelsHigh"] unsignedIntValue];
@@ -3158,8 +3168,12 @@ double CGDisplayRotation(CGDirectDisplayID display) {
     return 0.0;
 }
 
+// QUIRK: an ID that names no display has the sRGB colour space. Black-box observation of macOS 15.8.3 (arm64 and
+// x86_64, tier 2). No colour description of a display is used here, so every display has that space; unlike a
+// device space it has ICC data, from which ColorSync makes the profile of the display.
+// Test: tests/coregraphics-display-color-space.c
 CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
-    return CGColorSpaceCreateDeviceRGB();
+    return CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 }
 
 // The screen under `rect` as the window system gives it, NULL where it does not: a ScreenCast portal is then asked.

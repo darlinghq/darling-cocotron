@@ -27,6 +27,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <QuartzCore/CIContext.h>
 #import "NSGraphics-Private.h"
 
+NSGraphicsContextAttributeKey const NSGraphicsContextDestinationAttributeName = @"NSGraphicsContextDestinationAttributeName";
+NSGraphicsContextAttributeKey const NSGraphicsContextRepresentationFormatAttributeName = @"NSGraphicsContextRepresentationFormatAttributeName";
+NSString *const NSGraphicsContextPDFFormat = @"NSGraphicsContextPDFFormat";
+NSString *const NSGraphicsContextPSFormat = @"NSGraphicsContextPSFormat";
+
 @class NSColor;
 
 @interface NSBitmapGraphicsContext : NSGraphicsContext
@@ -65,9 +70,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen = YES;
     NS_EXTRA(NSGraphicsContext, self)->_isFlipped = NO;
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription = [[window deviceDescription] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
     if (![NSThread isMainThread])
         NS_EXTRA(NSGraphicsContext, self)->_flushedWindow = [window windowNumber];
     return self;
@@ -81,9 +83,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription =
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: NO]
                                          forKey: NSDeviceIsScreen] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
     return self;
 }
 
@@ -117,12 +116,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription =
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: YES]
                                          forKey: NSDeviceIsScreen] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
     return self;
 }
 
 - (void) dealloc {
+    if (NS_EXTRA(NSGraphicsContext, self)->_ownsPDFContext)
+        CGPDFContextClose(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+    [NS_EXTRA(NSGraphicsContext, self)->_attributes release];
     if (NS_EXTRA(NSGraphicsContext, self)->_graphicsPort != NULL)
         CGContextRelease(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
     [NS_EXTRA(NSGraphicsContext, self)->_ciContext release];
@@ -163,6 +163,46 @@ static Class classForContext(Class class) {
     return [[[classForContext(self) alloc]
             initWithGraphicsPort: context
                          flipped: flipped] autorelease];
+}
+
++ (NSGraphicsContext *) graphicsContextWithAttributes: (NSDictionary *) attributes {
+    id destination = [attributes objectForKey: NSGraphicsContextDestinationAttributeName];
+    NSString *format = [attributes objectForKey: NSGraphicsContextRepresentationFormatAttributeName];
+    NSGraphicsContext *context = nil;
+    if (format == nil && [destination isKindOfClass: [NSWindow class]]) {
+        context = [self graphicsContextWithWindow: destination];
+    } else if (format == nil && [destination isKindOfClass: [NSBitmapImageRep class]]) {
+        context = [self graphicsContextWithBitmapImageRep: destination];
+    } else if ([format isEqualToString: NSGraphicsContextPDFFormat]) {
+        CGContextRef port = NULL;
+        if ([destination isKindOfClass: [NSMutableData class]]) {
+            CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((CFMutableDataRef)destination);
+            if (consumer != NULL) {
+                port = CGPDFContextCreate(consumer, NULL, NULL);
+                CGDataConsumerRelease(consumer);
+            }
+        } else if ([destination isKindOfClass: [NSURL class]] && [destination isFileURL]) {
+            port = CGPDFContextCreateWithURL((CFURLRef)destination, NULL, NULL);
+        }
+        if (port != NULL) {
+            context = [self graphicsContextWithCGContext: port flipped: NO];
+            if (context != nil)
+                NS_EXTRA(NSGraphicsContext, context)->_ownsPDFContext = YES;
+            CGContextRelease(port);
+        }
+    }
+    // There is no PostScript drawing backend. A context for a window or a bitmap does not report its attributes.
+    if (context != nil && format != nil)
+        NS_EXTRA(NSGraphicsContext, context)->_attributes = [attributes copy];
+    return context;
+}
+
+- (NSDictionary *) attributes {
+    return NS_EXTRA(NSGraphicsContext, self)->_attributes;
+}
+
++ (void) setGraphicsState: (NSInteger) gState {
+    // No context publishes a window-server graphics state identifier.
 }
 
 static NSMutableArray *_contextStack() {
@@ -257,6 +297,12 @@ NSMutableArray *NSCurrentFocusStack() {
     return NS_EXTRA(NSGraphicsContext, self)->_focusStack;
 }
 
+- (void) setFocusStack: (NSMutableArray *) stack {
+    NSMutableArray *replacement = [stack retain];
+    [NS_EXTRA(NSGraphicsContext, self)->_focusStack release];
+    NS_EXTRA(NSGraphicsContext, self)->_focusStack = replacement;
+}
+
 - (BOOL) isDrawingToScreen {
     return NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen;
 }
@@ -272,7 +318,6 @@ NSMutableArray *NSCurrentFocusStack() {
 
 - (void) setShouldAntialias: (BOOL) flag {
     CGContextSetShouldAntialias(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, flag);
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = flag;
 }
 
 - (void) setImageInterpolation: (NSImageInterpolation) value {
@@ -281,23 +326,20 @@ NSMutableArray *NSCurrentFocusStack() {
 
 - (void) setColorRenderingIntent: (NSColorRenderingIntent) value {
     CGContextSetRenderingIntent(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, (CGColorRenderingIntent)value);
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = value;
 }
 
 - (void) setCompositingOperation: (NSCompositingOperation) value {
     if (value > NSCompositingOperationLuminosity)
         return;
     CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, _NSBlendModeForCompositingOperation(value));
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = value;
 }
 
 - (void) setPatternPhase: (NSPoint) phase {
     CGContextSetPatternPhase(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, CGSizeMake(phase.x, phase.y));
-    NS_EXTRA(NSGraphicsContext, self)->_patternPhase = phase;
 }
 
 - (BOOL) shouldAntialias {
-    return NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias;
+    return CGContextGetShouldAntialias(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
 }
 
 - (NSImageInterpolation) imageInterpolation {
@@ -305,15 +347,26 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (NSColorRenderingIntent) colorRenderingIntent {
-    return NS_EXTRA(NSGraphicsContext, self)->_renderingIntent;
+    return (NSColorRenderingIntent) CGContextGetRenderingIntent(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
 }
 
+// QUIRK: this is the blend mode of the CGContext, and the operations that are not Porter-Duff ones (highlight and
+// multiply to luminosity) read as source-over. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: appkit-context-compositing-operation.m
 - (NSCompositingOperation) compositingOperation {
-    return NS_EXTRA(NSGraphicsContext, self)->_compOperation;
+    CGBlendMode mode = CGContextGetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+
+    for (NSCompositingOperation op = NSCompositingOperationClear; op <= NSCompositingOperationPlusLighter; op++) {
+        if (_NSBlendModeForCompositingOperation(op) == mode)
+            return op;
+    }
+    return NSCompositingOperationSourceOver;
 }
 
 - (NSPoint) patternPhase {
-    return NS_EXTRA(NSGraphicsContext, self)->_patternPhase;
+    CGSize phase = CGContextGetPatternPhase(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+
+    return NSMakePoint(phase.width, phase.height);
 }
 
 - (CIContext *) CIContext {

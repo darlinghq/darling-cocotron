@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <ApplicationServices/ApplicationServices.h>
 #import <Foundation/Foundation.h>
 
+@class CIColor;
 @class NSColorSpace;
 
 APPKIT_EXPORT NSNotificationName const NSSystemColorsDidChangeNotification;
@@ -386,9 +387,14 @@ NS_ASSUME_NONNULL_END
 @property(copy, readonly) NSString *localizedCatalogNameComponent;
 @property(copy, readonly) NSString *localizedColorNameComponent;
 
-// Dynamic range (macOS 26): colors here are always standard dynamic range.
+// Dynamic range (macOS 26): 1 for every color but those made with an exposure.
 @property(readonly) CGFloat linearExposure;
 @property(copy, readonly) NSColor *standardDynamicRangeColor;
++ (NSColor *) colorWithCIColor: (CIColor *) color API_AVAILABLE(macos(10.8));
++ (nullable NSColor *) colorWithRed: (CGFloat) red green: (CGFloat) green blue: (CGFloat) blue
+                              alpha: (CGFloat) alpha exposure: (CGFloat) exposure API_AVAILABLE(macos(26.0));
++ (nullable NSColor *) colorWithRed: (CGFloat) red green: (CGFloat) green blue: (CGFloat) blue
+                              alpha: (CGFloat) alpha linearExposure: (CGFloat) exposure API_AVAILABLE(macos(26.0));
 - (NSColor *) colorByApplyingContentHeadroom: (CGFloat) contentHeadroom;
 
 - (void) set;

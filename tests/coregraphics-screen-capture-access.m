@@ -45,9 +45,9 @@ int main(void) {
 #else
         CHECK(allowed == (image != NULL));
 #endif
-        // The Wayland backend keeps the contents of windows drawn through CGSWindow only, so with capture off it has
-        // none of an NSWindow.
-        if (allowed)
+        // The Wayland backend keeps the contents of windows drawn through CGSWindow only: it has none of an NSWindow when
+        // capture is off, or when the host gave no capture session.
+        if (image != NULL)
             CHECK(own != NULL);
         CGImageRelease(image);
         CGImageRelease(own);

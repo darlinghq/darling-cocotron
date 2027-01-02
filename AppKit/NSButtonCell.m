@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSButton.h>
+#import <AppKit/NSUserInterfaceCompressionOptions.h>
 #import <AppKit/NSButtonCell.h>
 #import <objc/runtime.h>
 #import <AppKit/NSButtonImageSource.h>
@@ -76,6 +77,15 @@ static char toggleFocusRingPathKey;
 - (NSEdgeInsets) _toggleAlignmentInsets;
 - (NSButton *) _radioButton;
 - (void) _turnOffRadioSiblings;
+@end
+
+// NSCell.m
+@interface NSCell (NSTrackableCells)
+- (NSCellHitResult) _trackableHitForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view;
+@end
+
+@interface NSButton (NSButtonCompressionForDrawing)
+- (NSUserInterfaceCompressionOptions *) _activeButtonCompression;
 @end
 
 @implementation NSButtonCell
@@ -175,6 +185,8 @@ static const CGFloat kImageMargin = 2.;
     [super encodeWithCoder: coder];
     [coder encodeInt: (int) [self _buttonCellAppleFlags] forKey: @"NSButtonFlags"];
     [coder encodeInt: (int) [self _buttonCellAppleFlags2] forKey: @"NSButtonFlags2"];
+    if (NS_EXTRA(NSButtonCell, self)->_isMultiLevelAcceleratorType)
+        [coder encodeInteger: [self _maxAcceleratorLevel] forKey: @"NSMaxAcceleratorLevel"];
     // in milliseconds, as macOS writes them
     [coder encodeInt: (int) lroundf(NS_EXTRA(NSButtonCell, self)->_periodicDelay * 1000) forKey: @"NSPeriodicDelay"];
     [coder encodeInt: (int) lroundf(NS_EXTRA(NSButtonCell, self)->_periodicInterval * 1000) forKey: @"NSPeriodicInterval"];
@@ -319,6 +331,10 @@ static const CGFloat kImageMargin = 2.;
         _keyEquivalent =
                 [[keyed decodeObjectForKey: @"NSKeyEquivalent"] retain];
         NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask = flags2 >> 8;
+        if ([keyed containsValueForKey: @"NSMaxAcceleratorLevel"]) {
+            NS_EXTRA(NSButtonCell, self)->_isMultiLevelAcceleratorType = YES;
+            [self _setMaxAcceleratorLevel: [keyed decodeIntegerForKey: @"NSMaxAcceleratorLevel"]];
+        }
         [self setIntValue: NS_EXTRA(NSCell, self)->_state]; // make the int value of NSButtonCell to be
                                     // in synch with the bare _state of NSCell
     } else {
@@ -565,7 +581,8 @@ static const CGFloat kImageMargin = 2.;
     [self _applyDefaultHighlightingAndRepeat];
     NS_EXTRA(NSButtonCell, self)->_showsStateBy = 0;
     NS_EXTRA(NSButtonCell, self)->_isTransparent = NO;
-    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = NO;
+    // Documented: every button type but switch and radio buttons dims when disabled (-setButtonType: sets it again)
+    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
     NS_EXTRA(NSButtonCell, self)->_alternateImage = nil;
     _keyEquivalent = @"";
     NS_EXTRA(NSButtonCell, self)->_keyEquivalentModifierMask = 0;
@@ -583,6 +600,7 @@ static const CGFloat kImageMargin = 2.;
     [super initImageCell: image];
     NS_EXTRA(NSCell, self)->_titleOrAttributedTitle = @""; // empty string, not nil
     NS_EXTRA(NSButtonCell, self)->_imagePosition = NSImageOnly;
+    NS_EXTRA(NSButtonCell, self)->_imageDimsWhenDisabled = YES;
     [self _applyDefaultHighlightingAndRepeat];
     [self setObjectValue: [NSNumber numberWithBool: NO]];
 
@@ -787,9 +805,58 @@ static const CGFloat kImageMargin = 2.;
     return NS_EXTRA(NSButtonCell, self)->_backgroundColor;
 }
 
+// The levels a multi-level accelerator button goes through as it is pressed harder. No other button has more than one.
+//
+// QUIRK: two unless it was set, and never more than five. Not documented. Evidence: black-box observation on macOS
+// 10.14.4, 26.7.3 and 27.3 (tier 2). Test: tests/appkit-layout-controls-api.m
+- (NSInteger) _maxAcceleratorLevel {
+    if (!NS_EXTRA(NSButtonCell, self)->_isMultiLevelAcceleratorType)
+        return 1;
+    NSInteger level = NS_EXTRA(NSButtonCell, self)->_maxAcceleratorLevel;
+    return level > 0 ? level : 2;
+}
+
+- (void) _setMaxAcceleratorLevel: (NSInteger) level {
+    NS_EXTRA(NSButtonCell, self)->_maxAcceleratorLevel = MIN(MAX(level, 1), 5);
+}
+
+__attribute__((visibility("hidden")))
+extern NSString *_NSCellTitleWithoutMnemonic(NSString *title);
+
+// As the mnemonic of the title (NSCell.m).
+- (NSString *) alternateMnemonic {
+    return @"";
+}
+
+- (NSUInteger) alternateMnemonicLocation {
+    return NSNotFound;
+}
+
+- (void) setAlternateMnemonicLocation: (NSUInteger) location {
+}
+
+- (void) setAlternateTitleWithMnemonic: (NSString *) title {
+    [self setAlternateTitle: _NSCellTitleWithoutMnemonic(title)];
+}
+
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    if (![self isBordered] && ![self isBezeled] && [self _isStockToggleImage: [self image]]) {
+        // A check box or radio button is operated on its box and title only.
+        NSSize size = [self cellSize];
+        if ([self imagePosition] == NSImageRight)
+            frame.origin.x = MAX(NSMinX(frame), NSMaxX(frame) - size.width);
+        frame.origin.y += MAX(0, (NSHeight(frame) - size.height) / 2);
+        frame.size.width = MIN(NSWidth(frame), size.width);
+        frame.size.height = MIN(NSHeight(frame), size.height);
+    }
+    return [self _trackableHitForEvent: event inRect: frame ofView: view];
+}
+
 - (void) getPeriodicDelay: (float *) delay interval: (float *) interval {
-    *delay = NS_EXTRA(NSButtonCell, self)->_periodicDelay;
-    *interval = NS_EXTRA(NSButtonCell, self)->_periodicInterval;
+    if (delay != NULL)
+        *delay = NS_EXTRA(NSButtonCell, self)->_periodicDelay;
+    if (interval != NULL)
+        *interval = NS_EXTRA(NSButtonCell, self)->_periodicInterval;
 }
 
 - (NSControlStateValue) state {
@@ -1022,6 +1089,7 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 
 - (void) setButtonType: (NSButtonType) buttonType {
     NS_EXTRA(NSButtonCell, self)->_isRadioType = buttonType == NSRadioButton;
+    NS_EXTRA(NSButtonCell, self)->_isMultiLevelAcceleratorType = buttonType == NSButtonTypeMultiLevelAccelerator;
     switch (buttonType) {
     // QUIRK: highlightsBy and showsStateBy per button type are 12 and 0 for momentary light, 14 and 0 for momentary
     // push in, 14 and 12 for push on push off (the others as before: momentary change 1 and 0, on off 12 and 12,
@@ -1137,6 +1205,16 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 - (void) setPeriodicDelay: (float) delay interval: (float) interval {
     NS_EXTRA(NSButtonCell, self)->_periodicDelay = delay;
     NS_EXTRA(NSButtonCell, self)->_periodicInterval = interval;
+}
+
+- (NSCellImagePosition) _layoutImagePositionForCompression: (NSUserInterfaceCompressionOptions *) options {
+    if (options == nil)
+        return [self imagePosition];
+    if ([options containsOptions: [NSUserInterfaceCompressionOptions hideImagesOption]])
+        return NSNoImage;
+    if ([options containsOptions: [NSUserInterfaceCompressionOptions hideTextOption]])
+        return NSImageOnly;
+    return [self imagePosition];
 }
 
 - (NSAttributedString *) titleForHighlight {
@@ -2129,7 +2207,9 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
         titleRect.size.width = whole.size.width;
     }
     BOOL drawImage = YES, drawTitle = YES;
-    NSCellImagePosition imagePosition = [self imagePosition];
+    NSUserInterfaceCompressionOptions *options = [controlView respondsToSelector: @selector(_activeButtonCompression)]
+            ? [(NSButton *)controlView _activeButtonCompression] : nil;
+    NSCellImagePosition imagePosition = [self _layoutImagePositionForCompression: options];
 
     if ([self isTransparent])
         return;
@@ -2302,6 +2382,12 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 }
 
 - (NSSize) cellSize {
+    NSUserInterfaceCompressionOptions *options = [_controlView respondsToSelector: @selector(_activeButtonCompression)]
+            ? [(NSButton *)_controlView _activeButtonCompression] : nil;
+    return [self _cellSizeWithCompression: options];
+}
+
+- (NSSize) _cellSizeWithCompression: (NSUserInterfaceCompressionOptions *) options {
     NSSize result = NSMakeSize(0, 0);
     NSAttributedString *title = [self attributedTitle];
     // Disclosure buttons draw a built-in glyph even when image is nil.
@@ -2327,7 +2413,7 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     } else {
         titleSize = [title size];
     }
-    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle ? NSImageOnly : [self imagePosition]) {
+    switch (NS_EXTRA(NSButtonCell, self)->_bezelStyle == NSDisclosureBezelStyle ? NSImageOnly : [self _layoutImagePositionForCompression: options]) {
 
     case NSNoImage:
         result = titleSize;

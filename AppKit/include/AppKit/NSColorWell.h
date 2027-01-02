@@ -47,6 +47,11 @@ typedef NS_ENUM(NSInteger, NSColorWellStyle) {
     unsigned _doesNotSupportAlpha : 1; // inverted, so that a zeroed well supports alpha
     NS_EXTRA_IVARS_BEGIN(NSColorWell)
         NSColorWellStyle _colorWellStyle;
+        CGFloat _maximumLinearExposure;
+        BOOL _maximumLinearExposureSet;
+        SEL _pulldownAction;
+        id _pulldownTarget;
+        NSImage *_image;
     NS_SIDE_IVARS_END(NSColorWell)
 }
 
@@ -54,7 +59,14 @@ typedef NS_ENUM(NSInteger, NSColorWellStyle) {
 - (BOOL) isBordered;
 - (BOOL) isActive;
 
-// Which of the styles the well uses; stored only. Starts as NSColorWellStyleDefault.
++ (instancetype) colorWellWithStyle: (NSColorWellStyle) style API_AVAILABLE(macos(13.0));
+@property(nullable) SEL pulldownAction API_AVAILABLE(macos(13.0));
+@property(nullable, weak) id pulldownTarget API_AVAILABLE(macos(13.0));
+// Shown by the button of an expanded well
+@property(nullable, nonatomic, strong) NSImage *image API_AVAILABLE(macos(13.0));
+@property CGFloat maximumLinearExposure API_AVAILABLE(macos(26.0));
+
+// Which of the styles the well uses. Starts as NSColorWellStyleDefault.
 @property NSColorWellStyle colorWellStyle API_AVAILABLE(macos(13.0));
 
 - (void) setColor: (NSColor *) color;

@@ -34,14 +34,6 @@
 CG_FAIL_LOUD(CGSSessionCopyAllSessionProperties)
 CG_FAIL_LOUD(CGWindowContextCreate)
 CG_FAIL_LOUD(CGWindowContextCreateImage)
-// Public (macOS 12.0, CGColorSpace.h) with its real prototype. Cocotron has no ColorSync to read a profile
-// with, so this aborts instead of returning a color space that is not the profile's.
-CGColorSpaceRef CGColorSpaceCreateWithColorSyncProfile(CFTypeRef profile, CFDictionaryRef options)
-{
-    fprintf(stderr, "CoreGraphics: CGColorSpaceCreateWithColorSyncProfile is not implemented: Cocotron has no ColorSync\n");
-    abort();
-}
-
 CG_FAIL_LOUD(CGColorSpaceCreateWithID)
 CG_FAIL_LOUD(CGSGetOnScreenWindowCount)
 CG_FAIL_LOUD(CGSGetOnScreenWindowList)

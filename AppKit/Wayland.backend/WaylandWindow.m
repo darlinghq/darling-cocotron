@@ -724,14 +724,21 @@ static void sendRequest(struct wl_proxy *proxy, uint32_t opcode, uint32_t flags)
 - (void) didCommitParentSurface: (id) token {
     [self completeSubwindowsAfterParentCommit];
 }
+- (void) commitParentSurfaceAgain {
+    __atomic_exchange_n(&_parentCommitPending, 0, __ATOMIC_ACQ_REL); // before the commit: a later one asks again
+    [self commitParentSurface: _surface];
+    [_display flush];
+}
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface {
     if (!parentSurface)
         return;
     [self preparePendingSubwindowsFlushingStackIfNeeded: NO];
     [self stackSubwindows];
     [self updateDrawnRects];
-    union wl_argument none[] = {{.o = NULL}};
-    WaylandMarshal(parentSurface, WP_SURFACE_COMMIT, NULL, 0, none);
+    // Not in the middle of a frame that another thread presents.
+    // Test: tests/appkit-wayland-layer-commit-thread.m
+    if (![(CGSWindowWayland *) _cgsWindow commitPendingState])
+        [self askMainThread: @selector(commitParentSurfaceAgain) pending: &_parentCommitPending];
     [self completeSubwindowsAfterParentCommit];
     if (_mouseWhereDrawn && ![NSThread isMainThread])
         [self askMainThread: @selector(commitDrawnRects) pending: &_drawnRectsPending];
@@ -1148,10 +1155,29 @@ static BOOL isRecent(uint64_t since) {
         return nil;
     for (WaylandWindow *candidate in [_display levelParentCandidatesForWindow: self]) {
         if ([(CGSWindowWayland *) _cgsWindow canShowAsSubsurfaceOf: candidate->_cgsWindow
-                                                      surfaceRect: [self surfaceRectForAttachment]])
+                                                      surfaceRect: [self surfaceRectForAttachment]] &&
+            ![self mustBeInFrontOfAWindowOver: candidate])
             return candidate;
     }
     return nil;
+}
+
+// What is attached to a window is behind every toplevel that is in front of that window. That is the order of a child
+// window or a sheet and the window it belongs to, but not of another window: it is shown in front of the windows of its
+// level and below. (A modal alert over a modal panel, which is the key window but too small for the alert, would
+// otherwise be attached to the document window behind the panel.)
+- (BOOL) mustBeInFrontOfAWindowOver: (WaylandWindow *) owner {
+    if (owner == [[_delegate parentWindow] _platformWindow] || owner == [[_delegate sheetParent] _platformWindow])
+        return NO;
+    for (NSNumber *number in [_display orderedWindowNumbers]) {
+        WaylandWindow *window = (WaylandWindow *) [WaylandWindow windowWithWindowNumber: [number integerValue]];
+        if (window == owner)
+            break;
+        if (window != self && [window isKindOfClass: [WaylandWindow class]] && [window isMapped] &&
+            window->_toplevel != NULL && window->_level <= _level)
+            return YES;
+    }
+    return NO;
 }
 
 // A toplevel that is not an application window (see DarlingWindowPresentation.h) is left out of the
@@ -1289,6 +1315,8 @@ static BOOL isRecent(uint64_t since) {
     // The tracker survives hiding: _frame keeps the fullscreen size, so the size
     // from before fullscreen would be lost if the next map saved it again.
     _pendingFullscreen = _fullscreenRecheckPending = NO;
+    _pendingMaximized = _pendingTiled = _pendingResizing = NO;
+    _refusedSize = _refusedAgainst = NSZeroSize;
     _appSizeUncommitted = NO;
     _fullscreenReported = NO;
     _maximized = NO;
@@ -1368,6 +1396,10 @@ static BOOL isRecent(uint64_t since) {
     if (_unmapPending)
         [self ensureMapped];
     if (_invalidated || [self isMenuBar] || ![self wantsLayerSurface]) {
+        // A popup keeps its parent for as long as it is mapped: one attached to another window since is shown anew.
+        id parent = [[_delegate parentWindow] _platformWindow];
+        if (_mapped && _genericPopup && parent != _popupParent && [parent isKindOfClass: [WaylandWindow class]])
+            [self mapAgain];
         [self ensureMapped];
         return;
     }
@@ -1631,6 +1663,7 @@ static BOOL isRecent(uint64_t since) {
     BOOL wanted = [self wantsFullscreenOn: &output];
     if (wanted == [_cgsWindow toplevelFullscreenRequested])
         return;
+    _fullscreenBeforeShown = wanted && !_configured;
     // The window system window asks the compositor, and holds the drawing back until the compositor has answered (see
     // -toplevelFullscreenSettling).
     [(CGSWindowWayland *) _cgsWindow setToplevelFullscreen: wanted onOutput: output force: NO];
@@ -1719,6 +1752,9 @@ static BOOL isRecent(uint64_t since) {
 }
 
 - (void) updateDialogForToplevel {
+    // The window of the modal session; a sheet is modal to its own document only, so it is not one here.
+    if (_toplevel != NULL)
+        [_cgsWindow setToplevelModal: _delegate != nil && _delegate == [NSApp modalWindow]];
     BOOL dialog = _toplevel != NULL && [self isDialogToplevel] &&
                   _display->_dialogManager != NULL && [_cgsWindow toplevelParent] != nil;
     if (!dialog) {
@@ -2012,7 +2048,7 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
     }
     [self invalidateContextWithNewSize: frame.size];
     _frame = frame;
-    // A configure received before a commit of this size answers an older state (see -configured:).
+    // A configure sent before the compositor saw this size answers an older state (see -configured:).
     if (sized && _configured) {
         _appSizeUncommitted = YES;
     }
@@ -2361,11 +2397,14 @@ static int32_t WaylandToplevelLimit(CGFloat limit, CGFloat decoration) {
         NSUInteger masks[] = {NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable,
                                NSWindowStyleMaskResizable};
         NSColor *colors[] = {[NSColor redColor], [NSColor yellowColor], [NSColor greenColor]};
-        for (int i = 0; i < 3; ++i) {
+        // As +[NSWindow standardWindowButton:forStyleMask:]: none of these bits, no buttons. Our sheets have none.
+        BOOL hasButtons = (_styleMask & (masks[0] | masks[1] | masks[2])) != 0;
+        for (int i = 0; hasButtons && i < 3; ++i) {
             [(_styleMask & masks[i] ? colors[i] : [NSColor grayColor]) set];
             [[NSBezierPath bezierPathWithOvalInRect: NSMakeRect(7 + i * 20, h + 8, 12, 12)] fill];
         }
-        [_title drawInRect: NSMakeRect(76, h + 6, MAX(0, w - 90), 18)
+        CGFloat titleX = hasButtons ? 76 : 7;
+        [_title drawInRect: NSMakeRect(titleX, h + 6, MAX(0, w - titleX - 14), 18)
            withAttributes: [NSDictionary dictionaryWithObjectsAndKeys: [NSFont systemFontOfSize: 12],
                                                                        NSFontAttributeName,
                                                                        _darkFrame ? [NSColor whiteColor] : [NSColor blackColor],
@@ -2480,6 +2519,12 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     case kCGSToplevelEventDismissed:
         [self dismissed];
         break;
+    case kCGSToplevelEventModalCovered:
+        if (_mapped && !_invalidated && _delegate == [NSApp modalWindow]) {
+            [self mapAgain];
+            [_display flush];
+        }
+        break;
     case kCGSToplevelEventInputMethodPreedit:
     case kCGSToplevelEventInputMethodCommit:
     case kCGSToplevelEventInputMethodDeleteSurrounding:
@@ -2560,7 +2605,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
         _pendingHeight = placed ? 0 : configure->height != 0 ? configure->height : (int32_t) ceil(_frame.size.height);
         if (!placed)
             _pendingActivated = NO;
-        _pendingMaximized = _pendingFullscreen = NO;
+        _pendingMaximized = _pendingFullscreen = _pendingTiled = NO;
         [self scheduleConfigureApply];
         return;
     }
@@ -2570,17 +2615,20 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     _pendingMaximized = configure->maximized;
     _pendingFullscreen = configure->fullscreen;
     _pendingTiled = configure->tiled;
-    // The size the application asked for with -setFrame: is its own until it has been committed: a configure that is received
-    // before that was made before the compositor could see the size (the compositor learns of a size from the commit, and
-    // the events of a connection come in the order they were sent), so it answers an older state: a window that was made
-    // smaller and is configured again when its size limits are sent with the next commit, as a compositor that has a minimum
-    // size does, for instance. A configure received after the commit may answer it (a compositor that clamps the size it saw),
-    // and is obeyed. A window that is occluded gets no frame callbacks and may not commit what the application asked for, and
-    // the compositor may ask for any size meanwhile: it takes configures as it always did.
+    // The size the application asked for with -setFrame: is its own until the compositor has seen it: a configure that was sent
+    // before that (the compositor learns of a size from the commit, and the events of a connection come in the order they were
+    // sent) answers an older state: a window that was made smaller and is configured again when its size limits are sent with
+    // the next commit, as a compositor that has a minimum size does, for instance. It may be received after the commit: if it
+    // were obeyed then, the window would commit the older size, the compositor would answer the size committed before with a
+    // configure of its own, and the two sizes would take turns for ever. A configure sent after the compositor saw the commit
+    // may answer it (a compositor that clamps the size it saw), and is obeyed. A window that is occluded gets no frame
+    // callbacks and may not commit what the application asked for, and the compositor may ask for any size meanwhile: it takes
+    // configures as it always did.
     if (_appSizeUncommitted) {
         CGSize committed = [_cgsWindow presentedBackingLogicalSize];
         NSSize logical = [self logicalSurfaceSize];
-        if ((committed.width == (int32_t) logical.width && committed.height == (int32_t) logical.height) ||
+        if ((committed.width == (int32_t) logical.width && committed.height == (int32_t) logical.height &&
+             [_cgsWindow presentedBackingSizeReachedWindowSystem]) ||
             [_cgsWindow toplevelIsOccluded])
             _appSizeUncommitted = NO;
     }
@@ -2753,6 +2801,15 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
             _pendingWidth - (_clientDecorated ? 2 * WaylandBorder : 0),
             _pendingHeight - (_clientDecorated ? 2 * WaylandBorder + WaylandTitleHeight : 0),
             &width, &height);
+    // A window that is fullscreen from the start was never shown with a size of its own, so the size a compositor
+    // sends when it leaves fullscreen is not one it remembered: sway takes the title bar and borders it draws out of
+    // the window's size once more (a 400x300 window comes back as 396x276). The window's size from before wins, as
+    // one the application chose does.
+    if (_pendingFullscreen && _fullscreenBeforeShown) {
+        _fullscreenBeforeShown = NO;
+        WaylandFullscreenApplicationResized(&_fullscreenTracker,
+                                            _fullscreenTracker.savedWidth, _fullscreenTracker.savedHeight);
+    }
     // A window that cannot be resized keeps the size it asked for (its minimum and maximum size are both that
     // size). A compositor may still configure another one, for instance after the work area changed when a
     // layer-shell bar appeared; xdg-shell lets the client choose the surface size, and following the compositor
@@ -2828,7 +2885,7 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // resizes the window to another size is obeyed, also back to a size of the past. Where the size is binding
     // (xdg-shell says so for maximized and fullscreen windows; the compositors we know lay a tiled window or one that
     // is being resized out at the configured size) the size is always taken. Neither is a configure that was
-    // received before the commit of the size the application set with -setFrame: (see -configured:). The size a
+    // sent before the compositor saw the size the application set with -setFrame: (see -configured:). The size a
     // window goes back to when it leaves fullscreen is taken too: it may be the size of the last commit, when the
     // window left fullscreen before it committed at the fullscreen size.
     BOOL binding = _popupParent != nil || _pendingFullscreen || leavingFullscreen || _pendingMaximized || _pendingTiled ||
@@ -2978,6 +3035,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // The window was ordered out since: the focus it had went away with it, and must not make it key now.
     if (activationChanged && activated && !_shouldBeMapped)
         return;
+    // The compositor activates no popup. One that was made the key window before it was shown becomes it now.
+    if (firstConfigure && _genericPopup && _keyRequested && [delegate canBecomeKeyWindow] && ![delegate isKeyWindow])
+        [self makeKey];
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)
@@ -3004,6 +3064,14 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
 // Whether the compositor currently holds the window fullscreen.
 - (BOOL) isFullScreen {
     return _mapped && [_cgsWindow toplevelIsFullscreen];
+}
+
+// Whether the compositor dictates the window's size (fullscreen, maximized, or a resizable tiled
+// window), so automatic constraint-based window fitting must not override it.
+- (BOOL) hasCompositorBoundSize {
+    BOOL resizable = (_styleMask & NSWindowStyleMaskResizable) != 0;
+    return _toplevel != NULL && _configured && _popupParent == nil &&
+           (_pendingFullscreen || _pendingMaximized || (_pendingTiled && resizable));
 }
 
 - (void) fullScreenChangedDeferred: (NSNumber *) fullscreen {

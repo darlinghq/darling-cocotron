@@ -24,6 +24,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @class NSWindow, NSWindowController, NSSavePanel, NSMenuItem, NSFileWrapper,
         NSPrintOperation, NSPrintInfo, NSPageLayout, NSView;
 
+@class NSCloseCommand, NSScriptCommand, NSSharingService, NSSharingServicePicker, NSUserActivity;
+
 typedef enum NSDocumentChangeType : NSUInteger {
     NSChangeDone,
     NSChangeUndone,
@@ -41,7 +43,8 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
     NSAutosaveElsewhereOperation,
     NSAutosaveInPlaceOperation,
     NSAutosaveAsOperation,
-    NSAutosaveOperation,
+    // The old name; the AppKit release notes give both the value 3.
+    NSAutosaveOperation = NSAutosaveElsewhereOperation,
 };
 
 // Legacy ObjC ABI (i386): instance size must stay 0x34, Apple's; the ivars
@@ -64,11 +67,20 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         NSMutableArray *_activeEditors; // registered via NSEditorRegistration
         BOOL _draft;
         BOOL _autosaveScheduled;
+        BOOL _closedDocument; // -close ran and nothing has shown the document since
         NSString *_displayName;
         BOOL _displayNameReset;
         NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
         BOOL _removesAutosavedContents; // autosavedContentsFileURL is a temporary file of -duplicateAndReturnError:
         NSOperationQueue *_presenterQueue; // made when first asked for: -presentedItemOperationQueue
+        BOOL _autosaveFailureReported; // the user was told that autosaving fails
+        BOOL _discardingUndoActions;
+        NSUndoManager *_revertedInUndo; // not retained: reverted while it was undoing or redoing
+        BOOL _savedForClosing;
+        NSError *_oldWriterError; // from the default old writing methods
+        NSDate *_recordedFileDate; // the file's date at the last load or save, or failed write of ours
+        BOOL _wroteAside; // the last save wrote beside the file, not into it
+        NSDate *_agreedFileDate; // the date of the version the user agreed to overwrite
     NS_EXTRA_IVARS_END(NSDocument)
 }
 
@@ -307,14 +319,12 @@ completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
                          completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
 #endif /* __BLOCKS__ */
 
-// Cocotron has no asynchronous file access: the block runs at once on the
-// calling thread, which also covers a nested call.
+// Accesses to the file run one after another, in order. One that is made inside
+// the block of another runs at once.
 #if __BLOCKS__
 - (void) performSynchronousFileAccessUsingBlock: (void (NS_NOESCAPE ^)(void)) block;
 #endif /* __BLOCKS__ */
 
-// Cocotron has no document activity queue: each block runs at once on the
-// calling thread, and completion handlers passed to it do nothing.
 #if __BLOCKS__
 - (void) continueActivityUsingBlock: (void (^)(void)) block;
 #endif /* __BLOCKS__ */
@@ -326,10 +336,10 @@ completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
 - (void) performAsynchronousFileAccessUsingBlock: (void (^)(void (^fileAccessCompletionHandler)(void))) block;
 #endif /* __BLOCKS__ */
 
-// Saving is synchronous, so there is currently no blocked interaction to resume.
+// An opted-in writer calls this once the document has a stable snapshot.
 - (void) unblockUserInteraction;
-// Enqueues work on the main queue; this does not implement document activity
-// serialization or interruption of a blocked activity.
+// Runs the block on the main thread, also while that waits for an activity, for
+// an access to the file or for a save.
 #if __BLOCKS__
 - (void) continueAsynchronousWorkOnMainThreadUsingBlock: (void (^)(void)) block;
 #endif /* __BLOCKS__ */
@@ -351,6 +361,47 @@ completionHandler: (void (^)(NSError *errorOrNil)) completionHandler;
                            completionHandler: (void (^)(NSWindow *window, NSError *error)) completionHandler;
 #endif /* __BLOCKS__ */
 
++ (nullable NSArray<Class> *) allowedClassesForRestorableStateKeyPath: (NSString *) keyPath;
+@property(class, readonly) BOOL autosavesDrafts;
++ (BOOL) canConcurrentlyReadDocumentsOfType: (NSString *) typeName;
+@property(class, readonly) BOOL preservesVersions;
+@property(class, readonly) BOOL usesUbiquitousStorage;
+@property(readonly, nullable, strong) NSPrintOperation *PDFPrintOperation;
+@property(readonly) BOOL allowsDocumentSharing API_AVAILABLE(macos(10.13));
+@property(readonly) BOOL autosavingIsImplicitlyCancellable;
+@property(readonly, nullable, copy) NSURL *backupFileURL;
+- (BOOL) canAsynchronouslyWriteToURL: (NSURL *) url ofType: (NSString *) typeName
+                  forSaveOperation: (NSSaveOperationType) saveOperation;
+@property(readonly, copy) NSString *defaultDraftName;
+- (nullable id) handleCloseScriptCommand: (NSCloseCommand *) command;
+- (nullable id) handlePrintScriptCommand: (NSScriptCommand *) command;
+- (nullable id) handleSaveScriptCommand: (NSScriptCommand *) command;
+@property(readonly, getter=isBrowsingVersions) BOOL browsingVersions;
+@property(readonly, getter=isEntireFileLoaded) BOOL entireFileLoaded;
+@property(readonly, getter=isLocked) BOOL locked;
+@property(readonly, copy) NSString *lastComponentOfFileName;
+- (IBAction) lockDocument: (nullable id) sender;
+- (IBAction) moveDocument: (nullable id) sender;
+- (IBAction) moveDocumentToUbiquityContainer: (nullable id) sender;
+- (IBAction) renameDocument: (nullable id) sender;
+- (IBAction) saveDocumentToPDF: (nullable id) sender;
+- (IBAction) unlockDocument: (nullable id) sender;
+- (void) prepareSharingServicePicker: (NSSharingServicePicker *) picker API_AVAILABLE(macos(10.13));
+@property(nullable, copy) NSArray *previewRepresentableActivityItems API_AVAILABLE(macos(12.0));
+@property(nullable, strong) NSUserActivity *userActivity API_AVAILABLE(macos(10.10));
+- (void) updateUserActivityState: (NSUserActivity *) activity API_AVAILABLE(macos(10.10));
+@property(readonly) BOOL savePanelShowsFileFormatsControl;
+- (void) willNotPresentError: (NSError *) error;
+#if __BLOCKS__
+- (void) lockDocumentWithCompletionHandler: (nullable void (^)(BOOL)) completionHandler;
+- (void) lockWithCompletionHandler: (nullable void (^)(NSError *_Nullable)) completionHandler;
+- (void) moveDocumentWithCompletionHandler: (nullable void (^)(BOOL)) completionHandler;
+- (void) moveToURL: (NSURL *) url completionHandler: (nullable void (^)(NSError *_Nullable)) completionHandler;
+- (void) shareDocumentWithSharingService: (NSSharingService *) service completionHandler: (nullable void (^)(NSError *_Nullable)) completionHandler API_AVAILABLE(macos(10.13));
+- (void) stopBrowsingVersionsWithCompletionHandler: (nullable void (^)(void)) completionHandler;
+- (void) unlockDocumentWithCompletionHandler: (nullable void (^)(BOOL)) completionHandler;
+- (void) unlockWithCompletionHandler: (nullable void (^)(NSError *_Nullable)) completionHandler;
+#endif
 @end
 
 @interface NSDocument (NSDocumentViewingAndSaveType)

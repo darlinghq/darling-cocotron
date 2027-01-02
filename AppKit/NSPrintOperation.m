@@ -17,6 +17,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSPDFPanel.h>
+#import <objc/runtime.h>
+
 #import <ApplicationServices/ApplicationServices.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGraphicsContext.h>
@@ -125,6 +128,7 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     [NS_EXTRA(NSPrintOperation, self)->_context release];
     [NS_EXTRA(NSPrintOperation, self)->_mutableData release];
     [NS_EXTRA(NSPrintOperation, self)->_jobTitle release];
+    [NS_EXTRA(NSPrintOperation, self)->_accessoryView release];
     NS_EXTRA_FREE(NSPrintOperation, self);
     [super dealloc];
 }
@@ -260,28 +264,27 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     imageableRect.size.height /= scale;
 
     while (YES) {
-        CGFloat heightAdjustLimit = [NS_EXTRA(NSPrintOperation, self)->_view heightAdjustLimit];
         CGFloat widthAdjustLimit = [NS_EXTRA(NSPrintOperation, self)->_view widthAdjustLimit];
         CGFloat left = NSMinX(bounds);
         CGFloat right = left + imageableRect.size.width;
         CGFloat rightLimit = left + imageableRect.size.width * widthAdjustLimit;
-        CGFloat bottom = isFlipped ? top + imageableRect.size.height
-                                   : top - imageableRect.size.height;
-        CGFloat bottomLimit =
-                isFlipped ? top + imageableRect.size.height * heightAdjustLimit
-                          : top - imageableRect.size.height * heightAdjustLimit;
+        // 1 where y grows down the view, -1 where it grows up
+        CGFloat down = isFlipped ? 1 : -1;
+        CGFloat heightAdjustLimit =
+                fmin(fmax([NS_EXTRA(NSPrintOperation, self)->_view heightAdjustLimit], 0), 1);
+        CGFloat bottom = top + down * imageableRect.size.height;
+        // the highest the view may raise the bottom edge: that fraction of the page
+        CGFloat bottomLimit = bottom - down * imageableRect.size.height * heightAdjustLimit;
+        CGFloat end = isFlipped ? NSMaxY(bounds) : NSMinY(bounds);
 
         if (orientation == NSLandscapeOrientation) {
             // FIX
         }
 
-        if (isFlipped) {
-            if (bottom > NSMaxY(bounds))
-                bottom = NSMaxY(bounds);
-        } else {
-            if (bottom < NSMinY(bounds))
-                bottom = NSMinY(bounds);
-        }
+        if (down * (bottom - end) > 0)
+            bottom = end;
+        if (down * (bottomLimit - bottom) > 0)
+            bottomLimit = bottom;
 
         // a view narrower than the page is a page as wide as the view
         if (right > NSMaxX(bounds))
@@ -291,10 +294,17 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
                              left: left
                             right: right
                             limit: rightLimit];
-        [NS_EXTRA(NSPrintOperation, self)->_view adjustPageHeightNew: &bottom
+        CGFloat adjusted = bottom;
+        [NS_EXTRA(NSPrintOperation, self)->_view adjustPageHeightNew: &adjusted
                                top: top
                             bottom: bottom
                              limit: bottomLimit];
+        if (down * (adjusted - bottomLimit) < 0)
+            adjusted = bottomLimit;
+        // an edge past the proposed one, not a number, or leaving less than a point of the view to the page
+        // is not used
+        if (down * (adjusted - bottom) <= 0 && down * (adjusted - top) >= 1)
+            bottom = adjusted;
 
         // the rectangle of the page, whichever way the view runs
         [rects addObject: [NSValue valueWithRect: NSMakeRect(left, MIN(top, bottom), right - left, fabs(bottom - top))]];
@@ -701,6 +711,60 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
         [self destroyContext];
     }
     return delivered;
+}
+
++ (NSPrintOperation *) EPSOperationWithView: (NSView *) view insideRect: (NSRect) rect
+                                    toPath: (NSString *) path printInfo: (NSPrintInfo *) printInfo {
+    NSPrintOperation *operation = [self EPSOperationWithView: view insideRect: rect
+                                                   toData: [NSMutableData data] printInfo: printInfo];
+    // EPS currently fails at context creation, before deliverResult touches the path.
+    NS_EXTRA(NSPrintOperation, operation)->_path = [path copy];
+    return operation;
+}
+
+- (NSData *) _documentPDFData {
+    if (NS_EXTRA(NSPrintOperation, self)->_type != NSPrintOperationPDFInRect ||
+        NS_EXTRA(NSPrintOperation, self)->_path != nil)
+        return nil;
+    return NS_EXTRA(NSPrintOperation, self)->_mutableData;
+}
+
+- (NSView *) accessoryView {
+    return NS_EXTRA(NSPrintOperation, self)->_accessoryView;
+}
+
+- (void) setPrintInfo: (NSPrintInfo *) printInfo {
+    // The object itself, as on macOS (10.14.4, 26.7.3, 27.3).
+    [printInfo retain];
+    [NS_EXTRA(NSPrintOperation, self)->_printInfo release];
+    NS_EXTRA(NSPrintOperation, self)->_printInfo = printInfo;
+}
+
+- (void) setPrintPanel: (NSPrintPanel *) panel {
+    [panel retain];
+    [NS_EXTRA(NSPrintOperation, self)->_printPanel release];
+    NS_EXTRA(NSPrintOperation, self)->_printPanel = panel;
+}
+
+- (NSPDFPanel *) PDFPanel {
+    NSPDFPanel *panel = objc_getAssociatedObject(self, @selector(PDFPanel));
+    if (panel == nil) {
+        panel = [NSPDFPanel panel];
+        [self setPDFPanel: panel];
+    }
+    return panel;
+}
+
+- (void) setPDFPanel: (NSPDFPanel *) panel {
+    // Explicit PDF exports currently use their supplied output URL or data.
+    objc_setAssociatedObject(self, @selector(PDFPanel), panel, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+- (NSPrintPanelJobStyleHint) jobStyleHint {
+    return objc_getAssociatedObject(self, @selector(jobStyleHint));
+}
+
+- (void) setJobStyleHint: (NSPrintPanelJobStyleHint) value {
+    objc_setAssociatedObject(self, @selector(jobStyleHint), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 
 @end

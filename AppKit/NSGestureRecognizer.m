@@ -21,7 +21,12 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSView.h>
 #import "NSGestureRecognizer-Private.h"
+#import "NSGestureState.h"
+#import <AppKit/NSMagnificationGestureRecognizer.h>
+#import <AppKit/NSRotationGestureRecognizer.h>
+#include <math.h>
 #import "NSStubForwarding-Private.h"
+#import "NSWeakOwner.h"
 
 // Private. Darling has no force touch input, so the recognizer never fires.
 @interface NSImmediateActionGestureRecognizer : NSGestureRecognizer {
@@ -60,16 +65,6 @@
 
 @end
 
-@interface NSMagnificationGestureRecognizer : NSGestureRecognizer {
-    NS_LEGACY_IVAR_PAD(_NSMagnificationGestureRecognizerReserved, 32)
-}
-@end
-
-@interface NSRotationGestureRecognizer : NSGestureRecognizer {
-    NS_LEGACY_IVAR_PAD(_NSRotationGestureRecognizerReserved, 32)
-}
-@end
-
 @implementation NSGestureRecognizer
 #if __OBJC2__
 {
@@ -96,7 +91,7 @@ static const struct {
 
 - (instancetype) initWithTarget: (id) target action: (SEL) action {
     if ((self = [super init])) {
-        _target = target;
+        storeWeakOwner(&_target, target);
         _action = action;
         _enabled = YES;
         _delayedEvents = [[self class] _defaultDelayedEvents];
@@ -133,8 +128,9 @@ static const struct {
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %s]: only keyed archiving is supported", [self class], sel_getName(_cmd)];
     // The name and the pressure configuration aren't archived.
-    if (_target != nil)
-        [coder encodeConditionalObject: _target forKey: @"NSGestureRecognizer.target"];
+    id const target = objc_loadWeak(&_target);
+    if (target != nil)
+        [coder encodeConditionalObject: target forKey: @"NSGestureRecognizer.target"];
     if (_action != NULL)
         [coder encodeObject: NSStringFromSelector(_action) forKey: @"NSGestureRecognizer.action"];
     if (!_enabled)
@@ -147,18 +143,21 @@ static const struct {
 }
 
 - (void) dealloc {
+    objc_storeWeak(&_target, nil);
+    objc_storeWeak(&_delegate, nil);
     [_lastEvent release];
     [_pressureConfiguration release];
     [_name release];
     [super dealloc];
 }
 
+// The target and delegate are zeroing weak references, as the public documentation declares them
 - (id) target {
-    return _target;
+    return objc_loadWeak(&_target);
 }
 
 - (void) setTarget: (id) target {
-    _target = target;
+    storeWeakOwner(&_target, target);
 }
 
 - (SEL) action {
@@ -170,11 +169,11 @@ static const struct {
 }
 
 - (id<NSGestureRecognizerDelegate>) delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (void) setDelegate: (id<NSGestureRecognizerDelegate>) delegate {
-    _delegate = delegate;
+    storeWeakOwner(&_delegate, delegate);
 }
 
 - (NSView *) view {
@@ -202,6 +201,7 @@ static const struct {
 }
 
 - (void) setState: (NSGestureRecognizerState) state {
+    LOAD_DELEGATE;
     BOOL starting = _state == NSGestureRecognizerStatePossible &&
                     (state == NSGestureRecognizerStateBegan || state == NSGestureRecognizerStateEnded);
     if (starting && [_delegate respondsToSelector: @selector(gestureRecognizerShouldBegin:)] &&
@@ -209,7 +209,7 @@ static const struct {
         state = NSGestureRecognizerStateFailed;
     _state = state;
     if (state != NSGestureRecognizerStatePossible && state != NSGestureRecognizerStateFailed && _action != NULL)
-        [_target performSelector: _action withObject: self];
+        [objc_loadWeak(&_target) performSelector: _action withObject: self];
 }
 
 - (void) reset {
@@ -339,6 +339,7 @@ static const struct {
 
 // Called by NSWindow: returns NO when the recognizer does not take the event.
 - (BOOL) _receiveEvent: (NSEvent *) event {
+    LOAD_DELEGATE;
     // A press starts afresh after a recognizer finished between two events (by a timer).
     if (NSEventMaskFromType([event type]) &
         (NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown))
@@ -395,13 +396,54 @@ static const struct {
 
 @end
 
+static GestureInput gestureInputForPhase(NSEventPhase phase) {
+    if (phase & NSEventPhaseCancelled)
+        return GestureInterrupted;
+    if (phase & NSEventPhaseEnded)
+        return GestureStopping;
+    if (phase & NSEventPhaseBegan)
+        return GestureStarting;
+    if (phase & NSEventPhaseChanged)
+        return GestureMoving;
+    return GestureWaiting;
+}
+
 @implementation NSRotationGestureRecognizer
 
 + (unsigned int) _defaultDelayedEvents {
     return _NSGestureRecognizerDelaysRotationEvents;
 }
 
-NS_STUB_FORWARDING
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSRotationGestureRecognizer, rotation, _rotation, CGFloat, rotation, setRotation:)
+
+- (CGFloat) rotationInDegrees {
+    return [self rotation] * (180.0 / M_PI);
+}
+
+- (void) setRotationInDegrees: (CGFloat) degrees {
+    [self setRotation: degrees * (M_PI / 180.0)];
+}
+
+- (void) rotateWithEvent: (NSEvent *) event {
+    GestureState current = (GestureState) [self state];
+    NSEventPhase phase = [event phase];
+    GestureState next = GestureContinuousTransition(current, gestureInputForPhase(phase));
+    if (GestureStateIsActive(next))
+        NS_EXTRA(NSRotationGestureRecognizer, self)->_rotation += [event rotation] * (M_PI / 180.0);
+    // The action is sent for every event of the gesture, also when the state stays at changed.
+    if (next != current || next == GestureChanged)
+        [self setState: (NSGestureRecognizerState) next];
+}
+
+- (void) reset {
+    NS_EXTRA(NSRotationGestureRecognizer, self)->_rotation = 0;
+    [super reset];
+}
+
+- (void) dealloc {
+    NS_EXTRA_FREE(NSRotationGestureRecognizer, self);
+    [super dealloc];
+}
 
 @end
 
@@ -411,6 +453,27 @@ NS_STUB_FORWARDING
     return _NSGestureRecognizerDelaysMagnificationEvents;
 }
 
-NS_STUB_FORWARDING
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSMagnificationGestureRecognizer, magnification, _magnification, CGFloat, magnification, setMagnification:)
+
+- (void) magnifyWithEvent: (NSEvent *) event {
+    GestureState current = (GestureState) [self state];
+    NSEventPhase phase = [event phase];
+    GestureState next = GestureContinuousTransition(current, gestureInputForPhase(phase));
+    if (GestureStateIsActive(next))
+        NS_EXTRA(NSMagnificationGestureRecognizer, self)->_magnification += [event magnification];
+    // The action is sent for every event of the gesture, also when the state stays at changed.
+    if (next != current || next == GestureChanged)
+        [self setState: (NSGestureRecognizerState) next];
+}
+
+- (void) reset {
+    NS_EXTRA(NSMagnificationGestureRecognizer, self)->_magnification = 0;
+    [super reset];
+}
+
+- (void) dealloc {
+    NS_EXTRA_FREE(NSMagnificationGestureRecognizer, self);
+    [super dealloc];
+}
 
 @end

@@ -1,6 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Lubos Dolezel
+# Copyright (C) 2027 Marco Rolappe
 #
 # Driver of appkit-keyboard-numeric-pad on Wayland: types with a virtual keyboard (wtype) into the window
 # "kbd-numpad". $WAYLAND_DISPLAY, $XDG_RUNTIME_DIR and $SWAYSOCK must name a headless sway whose windows
@@ -22,7 +23,7 @@ swaymsg -q '[title="kbd-numpad"] focus'
 sleep 0.5
 
 # Every wtype run is a new virtual keyboard: see appkit-keyboard-cgevents-wayland.sh
-for key in KP_Add KP_1 KP_Equal Left KP_Enter; do
+for key in KP_Add KP_1 KP_Equal Left F5 Home KP_Enter; do
     wtype -s 300 -k $key
     sleep 0.3
 done

@@ -17,8 +17,10 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSFont.h>
 #import <AppKit/NSForm.h>
 #import <AppKit/NSFormCell.h>
 #import <AppKit/NSGraphics.h>
@@ -42,10 +44,22 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (CGFloat) _measuredTitleWidth;
 @end
 
+static char preferredTextWidthKey;
+
 @implementation NSFormCell
 
+// Keyed only; the keys -initWithCoder: reads, and a Darling one for the placeholder.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeDouble: _titleWidth forKey: @"NSTitleWidth"];
+    if ([self preferredTextFieldWidth] >= 0)
+        [coder encodeDouble: [self preferredTextFieldWidth] forKey: @"NSPreferredTextFieldWidth"];
+    [coder encodeObject: _titleCell forKey: @"NSTitleCell"];
+    [coder encodeObject: _placeholder forKey: @"DarlingPlaceholder"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -54,8 +68,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
 
-        _titleWidth = [keyed decodeFloatForKey: @"NSTitleWidth"];
+        _titleWidth = [keyed decodeDoubleForKey: @"NSTitleWidth"];
+        if ([keyed containsValueForKey: @"NSPreferredTextFieldWidth"])
+            [self setPreferredTextFieldWidth: [keyed decodeDoubleForKey: @"NSPreferredTextFieldWidth"]];
         _titleCell = [[keyed decodeObjectForKey: @"NSTitleCell"] retain];
+        _placeholder = [[keyed decodeObjectForKey: @"DarlingPlaceholder"] copy];
     } else {
         // The title width and the title cell; versions 17 to 40 read the cell separately.
         // The width is archived as a float, which is narrower than a CGFloat.
@@ -79,6 +96,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     copy->_titleCell = [_titleCell copy];
     copy->_placeholder = [_placeholder copy];
     copy->_controlView = nil; // it is not in the form
+    if ([self preferredTextFieldWidth] >= 0)
+        [copy setPreferredTextFieldWidth: [self preferredTextFieldWidth]];
 
     return copy;
 }
@@ -105,6 +124,28 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSCellType) type {
     return NSTextCellType;
+}
+
+// -1 until it is set, as observed on macOS 10.14.4 and 26.7.3
+- (CGFloat) preferredTextFieldWidth {
+    NSNumber *width = objc_getAssociatedObject(self, &preferredTextWidthKey);
+    return width != nil ? [width doubleValue] : -1;
+}
+
+- (void) setPreferredTextFieldWidth: (CGFloat) width {
+    objc_setAssociatedObject(self, &preferredTextWidthKey, [NSNumber numberWithDouble: width], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [[self controlView] invalidateIntrinsicContentSize];
+}
+
+// The title and the text beside it, or the preferred width of the text. Observed on macOS 10.14.4 and 26.7.3: 4 points are added to
+// a preferred width, 12 to the width of the text. Test: tests/appkit-matrix-form-settings.m
+- (NSSize) cellSize {
+    CGFloat preferred = [self preferredTextFieldWidth];
+    NSSize text = [[self attributedStringValue] size];
+    NSSize title = [[self attributedTitle] size];
+    CGFloat height = MAX(MAX(text.height, title.height), [(NSFont *) [self font] defaultLineHeightForFont]);
+    return NSMakeSize([self titleWidth] + (preferred >= 0 ? preferred + 4 : text.width + 12),
+                      ceil(height) + ([self isBezeled] ? 6 : [self isBordered] ? 2 : 0));
 }
 
 - (BOOL) isOpaque {

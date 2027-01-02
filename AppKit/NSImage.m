@@ -26,10 +26,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCustomImageRep.h>
 #import <AppKit/NSEPSImageRep.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
+#import <AppKit/NSCell.h>
 #import <AppKit/NSImage.h>
 #import "NSImage-Private.h"
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSWorkspace.h>
+#import <Onyx2D/O2Context.h>
 #import "NSCoder+AppKit.h"
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
@@ -343,6 +345,12 @@ NSImageName const NSImageNameTouchBarVolumeUpTemplate =
                  fromRect: (NSRect) source
                 operation: (NSCompositingOperation) operation
                  fraction: (CGFloat) fraction;
+- (void) _drawTiledInRect: (NSRect) rect
+                 tileSize: (NSSize) tile
+                 fromRect: (NSRect) source
+                operation: (NSCompositingOperation) operation
+                 fraction: (CGFloat) fraction
+                  flipped: (BOOL) flipped;
 @end
 
 @interface NSApplication (BundleIcon)
@@ -547,7 +555,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
 // archived as a TIFF of all its representations.
 - (void) encodeWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
-        if (_name != nil && [NSImage imageNamed: _name] != nil) {
+        if (NS_EXTRA(NSImage, self)->_locale == nil && _name != nil && [NSImage imageNamed: _name] != nil) {
             [coder encodeObject: _name forKey: @"NSName"];
             return;
         }
@@ -561,6 +569,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
         // Private key (ours, not an Apple archive key): keeps -_isSymbolImage across a round trip.
         if (NS_EXTRA(NSImage, self)->_symbolName != nil)
             [coder encodeObject: NS_EXTRA(NSImage, self)->_symbolName forKey: @"DarlingSymbolName"];
+        if (NS_EXTRA(NSImage, self)->_locale != nil)
+            [coder encodeObject: NS_EXTRA(NSImage, self)->_locale forKey: @"DarlingImageLocale"];
         return;
     }
     NSUnimplementedMethod();
@@ -605,6 +615,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
             _size = [keyed decodeSizeForKey: @"NSImageExplicitSize"];
         if ([keyed containsValueForKey: @"DarlingSymbolName"])
             NS_EXTRA(NSImage, self)->_symbolName = [[keyed decodeObjectOfClass: [NSString class] forKey: @"DarlingSymbolName"] copy];
+        NS_EXTRA(NSImage, self)->_locale = [[keyed decodeObjectOfClass: [NSLocale class] forKey: @"DarlingImageLocale"] copy];
     } else {
         NSInteger version = [coder versionForClassName: @"NSImage"];
 
@@ -1027,6 +1038,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     [NS_EXTRA(NSImage, self)->_backgroundColor release];
     [NS_EXTRA(NSImage, self)->_representations release];
     [NS_EXTRA(NSImage, self)->_accessibilityDescription release];
+    [NS_EXTRA(NSImage, self)->_locale release];
     [NS_EXTRA(NSImage, self)->_symbolConfiguration release];
     [NS_EXTRA(NSImage, self)->_symbolName release];
     [NS_EXTRA(NSImage, self)->_catalogSymbolSource release];
@@ -1042,6 +1054,7 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     NS_EXTRA_COPY(NSImage, result, self);
 
     result->_name = [_name copy];
+    NS_EXTRA(NSImage, result)->_locale = [NS_EXTRA(NSImage, self)->_locale copy];
     NS_EXTRA(NSImage, result)->_backgroundColor = [NS_EXTRA(NSImage, self)->_backgroundColor copy];
     NS_EXTRA(NSImage, result)->_representations = [NS_EXTRA(NSImage, self)->_representations mutableCopy];
     NS_EXTRA(NSImage, result)->_accessibilityDescription = [NS_EXTRA(NSImage, self)->_accessibilityDescription copy];
@@ -1052,6 +1065,21 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     NS_EXTRA(NSImage, result)->_drawingHandlerRepCache = nil;
 
     return result;
+}
+
+// Only a symbol image can look different in another language, so any other is returned as it is. The catalog reader has no
+// renditions for a language: the locale is kept, and the picture stays the same.
+- (NSImage *) imageWithLocale: (NSLocale *) locale {
+    if (NS_EXTRA(NSImage, self)->_symbolName == nil)
+        return self;
+    NSImage *result = [[self copy] autorelease];
+    [NS_EXTRA(NSImage, result)->_locale release];
+    NS_EXTRA(NSImage, result)->_locale = [locale copy];
+    return result;
+}
+
+- (NSLocale *) locale {
+    return NS_EXTRA(NSImage, self)->_locale;
 }
 
 - (NSString *) name {
@@ -2270,8 +2298,6 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
     CGFloat dstY[3] = {rect.origin.y, rect.origin.y + bottom, NSMaxY(rect) - top};
     CGFloat dstH[3] = {bottom, MAX(rect.size.height - bottom - top, 0), top};
 
-    CGContextRef context = NSCurrentGraphicsPort();
-
     // Bottom row first, then upwards, each row from left to right: where the caps overlap in
     // a destination smaller than they are, the later part is on top.
     for (int row = 0; row < 3; row++) {
@@ -2281,25 +2307,13 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
             NSRect from = NSMakeRect(srcX[column], srcY[row], srcW[column], srcH[row]);
             NSRect to = NSMakeRect(dstX[column], dstY[row], dstW[column], dstH[row]);
             BOOL isCorner = (column != 1 && row != 1);
-            // A very large number of tiles is drawn stretched instead.
-            BOOL tooManyTiles = ceil(to.size.width / from.size.width) * ceil(to.size.height / from.size.height) > 1000000;
-            if (isCorner || NS_EXTRA(NSImage, self)->_resizingMode != NSImageResizingModeTile || tooManyTiles) {
+            if (isCorner || NS_EXTRA(NSImage, self)->_resizingMode != NSImageResizingModeTile) {
                 [self _drawPlainInRect: to fromRect: from operation: operation fraction: fraction];
                 continue;
             }
-            // A tiled part: whole tiles from the lower left, clipped to the part. An edge
-            // is as thick as its cap, so it repeats along its length only.
-            CGContextSaveGState(context);
-            CGContextClipToRect(context, NSRectToCGRect(to));
-            for (CGFloat y = to.origin.y; y < NSMaxY(to); y += from.size.height) {
-                for (CGFloat x = to.origin.x; x < NSMaxX(to); x += from.size.width) {
-                    [self _drawPlainInRect: NSMakeRect(x, y, from.size.width, from.size.height)
-                                  fromRect: from
-                                 operation: operation
-                                  fraction: fraction];
-                }
-            }
-            CGContextRestoreGState(context);
+            // An edge is as thick as its cap, so it repeats along its length only.
+            [self _drawTiledInRect: to tileSize: from.size fromRect: from
+                         operation: operation fraction: fraction flipped: NO];
         }
     }
     return YES;
@@ -2320,6 +2334,45 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                      operation: operation
                       fraction: fraction];
     }
+}
+
+// Repeats the source over the rectangle in tiles of the given size, whole tiles from the
+// minimum x and y, clipped to the rectangle. With flipped each tile is mirrored around its
+// own middle, which keeps the image upright in a flipped coordinate system.
+- (void) _drawTiledInRect: (NSRect) rect
+                 tileSize: (NSSize) tile
+                 fromRect: (NSRect) source
+                operation: (NSCompositingOperation) operation
+                 fraction: (CGFloat) fraction
+                  flipped: (BOOL) flipped
+{
+    NSSize size = [self size];
+    if (!(size.width > 0) || !(size.height > 0) || !(tile.width > 0) || !(tile.height > 0) ||
+        !(rect.size.width > 0) || !(rect.size.height > 0))
+        return;
+    // A very large number of tiles is drawn stretched instead.
+    if (ceil(rect.size.width / tile.width) * ceil(rect.size.height / tile.height) > 1000000)
+        tile = rect.size;
+
+    CGContextRef context = NSCurrentGraphicsPort();
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, NSRectToCGRect(rect));
+    for (CGFloat y = rect.origin.y; y < NSMaxY(rect); y += tile.height) {
+        for (CGFloat x = rect.origin.x; x < NSMaxX(rect); x += tile.width) {
+            if (flipped) {
+                CGContextSaveGState(context);
+                CGContextTranslateCTM(context, 0, 2 * y + tile.height);
+                CGContextScaleCTM(context, 1, -1);
+            }
+            [self _drawPlainInRect: NSMakeRect(x, y, tile.width, tile.height)
+                          fromRect: source
+                         operation: operation
+                          fraction: fraction];
+            if (flipped)
+                CGContextRestoreGState(context);
+        }
+    }
+    CGContextRestoreGState(context);
 }
 
 // The image drawn as one piece, stretched to fill the rectangle.
@@ -2772,12 +2825,21 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
 + (instancetype) imageWithSymbolName: (NSString *) name
                        variableValue: (double) value
 {
-    NSImage *image = [[NSAssetCatalog catalogForBundle: [NSBundle mainBundle]] imageNamed: name];
-    if (image != nil) {
-        [image setTemplate: YES];
-        return image;
-    }
-    return nil;
+    return [self imageWithSymbolName: name bundle: nil variableValue: value];
+}
+
+// The same lookup in the asset catalog of the given bundle, "The bundle containing the image file or asset
+// catalog" (documentation of init(symbolName:bundle:variableValue:)); nil stands for the main bundle.
+// Test: tests/appkit-nsimage-symbol-name-bundle.m
++ (instancetype) imageWithSymbolName: (NSString *) name
+                              bundle: (NSBundle *) bundle
+                       variableValue: (double) value
+{
+    if (bundle == nil)
+        bundle = [NSBundle mainBundle];
+    NSImage *image = [[NSAssetCatalog catalogForBundle: bundle] imageNamed: name];
+    [image setTemplate: YES];
+    return image;
 }
 
 // Private spelling of imageWithSystemSymbolName:accessibilityDescription: (selector observed in a runtime
@@ -2893,6 +2955,118 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     return 13;
 }
 
+// NSDrawThreePartImage and NSDrawNinePartImage. Not documented by Apple: a nil or empty piece
+// draws nothing, and caps too big for the frame are clipped to it, the later one on top.
+typedef struct {
+    NSImage *image;
+    NSRect rect;
+    NSSize tile;
+} NSPartImage;
+
+// Moves the edges to whole device pixels, so that tiles of whole points share none.
+static NSRect pixelAlignedFrame(NSRect frame)
+{
+    CGAffineTransform m = CGContextGetUserSpaceToDeviceSpaceTransform(NSCurrentGraphicsPort());
+    if (NSIsEmptyRect(frame) || m.b != 0 || m.c != 0 || m.a == 0 || m.d == 0)
+        return frame;
+    CGRect device = CGRectApplyAffineTransform(NSRectToCGRect(frame), m);
+    CGFloat x = round(CGRectGetMinX(device)), y = round(CGRectGetMinY(device));
+    device = CGRectMake(x, y, MAX(round(CGRectGetMaxX(device)) - x, 1), MAX(round(CGRectGetMaxY(device)) - y, 1));
+    return NSRectFromCGRect(CGRectApplyAffineTransform(device, CGAffineTransformInvert(m)));
+}
+
+static void drawPartImages(NSRect frame, const NSPartImage *parts, int count,
+                           NSCompositingOperation operation, CGFloat alpha, BOOL flipped)
+{
+    if (NSIsEmptyRect(frame) || !isfinite(NSMinX(frame)) || !isfinite(NSMinY(frame)) ||
+        !isfinite(NSWidth(frame)) || !isfinite(NSHeight(frame)))
+        return;
+
+    CGContextRef context = NSCurrentGraphicsPort();
+    CGContextSaveGState(context);
+    CGContextClipToRect(context, NSRectToCGRect(frame));
+    // One sample at each pixel's centre gives a pixel to one of two abutting tiles. The shift, far
+    // below a pixel, keeps a shared edge off the centres, where the last bit of a coordinate decides.
+    O2ContextSetAntialiasingQuality((O2ContextRef) context, 1);
+    CGContextTranslateCTM(context, -1.7e-7, -1.3e-7);
+    for (int i = 0; i < count; i++)
+        [parts[i].image _drawTiledInRect: parts[i].rect tileSize: parts[i].tile fromRect: NSZeroRect
+                               operation: operation fraction: alpha flipped: flipped];
+    CGContextRestoreGState(context);
+}
+
+// A message to nil leaves a struct result unset in the 32-bit PowerPC slice
+static NSSize partSize(NSImage *image) {
+    return image != nil ? [image size] : NSZeroSize;
+}
+
+void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
+                          NSImage *endCap, BOOL vertical,
+                          NSCompositingOperation operation, CGFloat alpha,
+                          BOOL flipped)
+{
+    frame = pixelAlignedFrame(frame);
+    CGFloat x = NSMinX(frame), y = NSMinY(frame), w = NSWidth(frame), h = NSHeight(frame);
+    // The centre comes first, so that the caps are on top. A piece is scaled across the
+    // frame and keeps its own length along it.
+    NSPartImage parts[3] = {{centerFill}, {startCap}, {endCap}};
+    if (vertical) {
+        // Documented: the start cap is at the top of the screen unflipped and at the bottom
+        // flipped, which is the maximum y in both.
+        CGFloat start = partSize(startCap).height, end = partSize(endCap).height;
+        parts[0].rect = NSMakeRect(x, y + end, w, h - start - end);
+        parts[0].tile = NSMakeSize(w, partSize(centerFill).height);
+        parts[1].rect = NSMakeRect(x, NSMaxY(frame) - start, w, start);
+        parts[2].rect = NSMakeRect(x, y, w, end);
+    } else {
+        CGFloat start = partSize(startCap).width, end = partSize(endCap).width;
+        parts[0].rect = NSMakeRect(x + start, y, w - start - end, h);
+        parts[0].tile = NSMakeSize(partSize(centerFill).width, h);
+        parts[1].rect = NSMakeRect(x, y, start, h);
+        parts[2].rect = NSMakeRect(NSMaxX(frame) - end, y, end, h);
+    }
+    parts[1].tile = parts[1].rect.size;
+    parts[2].tile = parts[2].rect.size;
+    drawPartImages(frame, parts, 3, operation, alpha, flipped);
+}
+
+void NSDrawNinePartImage(NSRect frame, NSImage *topLeftCorner,
+                         NSImage *topEdgeFill, NSImage *topRightCorner,
+                         NSImage *leftEdgeFill, NSImage *centerFill,
+                         NSImage *rightEdgeFill, NSImage *bottomLeftCorner,
+                         NSImage *bottomEdgeFill, NSImage *bottomRightCorner,
+                         NSCompositingOperation operation, CGFloat alpha,
+                         BOOL flipped)
+{
+    NSImage *images[9] = {topLeftCorner,    topEdgeFill,    topRightCorner,
+                          leftEdgeFill,     centerFill,     rightEdgeFill,
+                          bottomLeftCorner, bottomEdgeFill, bottomRightCorner};
+    frame = pixelAlignedFrame(frame);
+    // Documented: the top left and bottom right corners give the thickness of the edges,
+    // and the other two corners are scaled to fit.
+    NSSize first = partSize(topLeftCorner), last = partSize(bottomRightCorner);
+    CGFloat columnX[3] = {NSMinX(frame), NSMinX(frame) + first.width, NSMaxX(frame) - last.width};
+    CGFloat columnW[3] = {first.width, NSWidth(frame) - first.width - last.width, last.width};
+    // Rows from the top, which flipped says is the minimum y.
+    CGFloat rowH[3] = {first.height, NSHeight(frame) - first.height - last.height, last.height};
+    CGFloat rowY[3] = {flipped ? NSMinY(frame) : NSMaxY(frame) - first.height,
+                       NSMinY(frame) + (flipped ? first.height : last.height),
+                       flipped ? NSMaxY(frame) - last.height : NSMinY(frame)};
+
+    NSPartImage parts[9];
+    for (int i = 0; i < 9; i++) {
+        int row = i / 3, column = i % 3;
+        NSRect rect = NSMakeRect(columnX[column], rowY[row], columnW[column], rowH[row]);
+        NSSize tile = rect.size;
+        if (column == 1)
+            tile.width = partSize(images[i]).width;
+        if (row == 1)
+            tile.height = partSize(images[i]).height;
+        parts[i] = (NSPartImage){images[i], rect, tile};
+    }
+    drawPartImages(frame, parts, 9, operation, alpha, flipped);
+}
+
 @implementation NSImage (NSAssetCatalogSymbol)
 
 - (void) _setCatalogSymbolSource: (NSAssetCatalog *) catalog name: (NSString *) name {
@@ -2906,7 +3080,28 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
 
 @end
 
+static char symbolColorRenderingModeKey, symbolVariableValueModeKey;
+
 @implementation NSImageSymbolConfiguration
+
+// The catalog renderer does not supply gradient layers or variable-draw geometry.
++ (instancetype) configurationWithColorRenderingMode: (NSImageSymbolColorRenderingMode) mode {
+    if (mode != NSImageSymbolColorRenderingModeFlat && mode != NSImageSymbolColorRenderingModeGradient)
+        mode = NSImageSymbolColorRenderingModeAutomatic;
+    NSImageSymbolConfiguration *result = [[[self alloc] init] autorelease];
+    objc_setAssociatedObject(result, &symbolColorRenderingModeKey,
+        [NSNumber numberWithInteger: mode], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
+
++ (instancetype) configurationWithVariableValueMode: (NSImageSymbolVariableValueMode) mode {
+    if (mode != NSImageSymbolVariableValueModeColor && mode != NSImageSymbolVariableValueModeDraw)
+        mode = NSImageSymbolVariableValueModeAutomatic;
+    NSImageSymbolConfiguration *result = [[[self alloc] init] autorelease];
+    objc_setAssociatedObject(result, &symbolVariableValueModeKey,
+        [NSNumber numberWithInteger: mode], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return result;
+}
 
 - (void) dealloc {
     [_paletteColors release];
@@ -3041,6 +3236,14 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     result->_paletteColors = [paletteColors copy];
     result->_hierarchicalColor = [hierarchicalColor retain];
     result->_textStyle = [textStyle copy];
+    const void *modeKeys[] = {&symbolColorRenderingModeKey, &symbolVariableValueModeKey};
+    for (size_t i = 0; i < sizeof modeKeys / sizeof modeKeys[0]; i++) {
+        id mode = objc_getAssociatedObject(configuration, modeKeys[i]);
+        if (mode == nil)
+            mode = objc_getAssociatedObject(self, modeKeys[i]);
+        if (mode != nil)
+            objc_setAssociatedObject(result, modeKeys[i], mode, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     return result;
 }
 
@@ -3059,6 +3262,10 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     _pointSize = [coder decodeDoubleForKey: @"NSPointSize"];
     _weight = [coder decodeDoubleForKey: @"NSFontWeight"];
     _scale = (NSImageSymbolScale) [coder decodeIntegerForKey: @"NSSymbolScale"];
+    objc_setAssociatedObject(self, &symbolColorRenderingModeKey,
+        [coder decodeObjectOfClass: [NSNumber class] forKey: @"DarlingSymbolColorRenderingMode"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(self, &symbolVariableValueModeKey,
+        [coder decodeObjectOfClass: [NSNumber class] forKey: @"DarlingSymbolVariableValueMode"], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return self;
 }
 
@@ -3066,6 +3273,12 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     [coder encodeDouble: _pointSize forKey: @"NSPointSize"];
     [coder encodeDouble: _weight forKey: @"NSFontWeight"];
     [coder encodeInteger: _scale forKey: @"NSSymbolScale"];
+    id rendering = objc_getAssociatedObject(self, &symbolColorRenderingModeKey);
+    id variable = objc_getAssociatedObject(self, &symbolVariableValueModeKey);
+    if (rendering != nil)
+        [coder encodeObject: rendering forKey: @"DarlingSymbolColorRenderingMode"];
+    if (variable != nil)
+        [coder encodeObject: variable forKey: @"DarlingSymbolVariableValueMode"];
 }
 
 - (BOOL) isEqual: (id) other {
@@ -3074,6 +3287,13 @@ static CGFloat symbolTextStylePointSize(NSFontTextStyle style) {
     if (![other isKindOfClass: [NSImageSymbolConfiguration class]])
         return NO;
     NSImageSymbolConfiguration *o = other;
+    const void *modeKeys[] = {&symbolColorRenderingModeKey, &symbolVariableValueModeKey};
+    for (size_t i = 0; i < sizeof modeKeys / sizeof modeKeys[0]; i++) {
+        id a = objc_getAssociatedObject(self, modeKeys[i]);
+        id b = objc_getAssociatedObject(o, modeKeys[i]);
+        if (a != b && ![a isEqual: b])
+            return NO;
+    }
     return o->_pointSize == _pointSize && o->_weight == _weight &&
            o->_scale == _scale &&
            o->_prefersMulticolor == _prefersMulticolor &&

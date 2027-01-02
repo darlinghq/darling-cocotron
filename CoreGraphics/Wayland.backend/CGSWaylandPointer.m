@@ -693,7 +693,15 @@ static uint64_t sProcessLastGlobalTime; // of what wl_pointer last said, see CGS
     _wirePoint = CGPointMake(_wirePoint.x - offset.x, _wirePoint.y - offset.y);
 }
 
+// On any thread. One call on the main thread looks at every change made before it: each change asking for its own would
+// leave the run loop a call for every configure of a window that is being resized.
+- (void) targetsChanged {
+    if (!__atomic_exchange_n(&_retargetPending, YES, __ATOMIC_ACQ_REL))
+        [self performSelectorOnMainThread: @selector(retargetAfterChange) withObject: nil waitUntilDone: NO];
+}
+
 - (void) retargetAfterChange {
+    __atomic_store_n(&_retargetPending, NO, __ATOMIC_SEQ_CST); // before the look: what changes during it asks again
     if (_pressed == 0)
         [self retarget];
 }
