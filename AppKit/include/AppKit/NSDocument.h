@@ -68,6 +68,7 @@ typedef NS_ENUM(NSUInteger, NSSaveOperationType) {
         BOOL _draft;
         BOOL _autosaveScheduled;
         BOOL _closedDocument; // -close ran and nothing has shown the document since
+        BOOL _closing;        // inside -close
         NSString *_displayName;
         BOOL _displayNameReset;
         NSString *_duplicateBaseName; // the name a duplicate's copies are numbered from
