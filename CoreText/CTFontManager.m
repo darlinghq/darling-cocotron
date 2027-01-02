@@ -106,6 +106,7 @@ CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void)
 // not listed.
 CFArrayRef CTFontManagerCopyAvailableFontURLs(void)
 {
+    O2_SCOPED_POOL;
     NSArray *faces = O2FontCopyInstalledFaces(nil, nil, nil, nil);
     NSMutableArray *urls = [[NSMutableArray alloc] init];
     NSMutableSet *seen = [NSMutableSet set];
@@ -169,6 +170,7 @@ static bool registerFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFEr
 
 bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
 {
+    O2_SCOPED_POOL;
     if (!registerFontsForURL(fontURL, scope, error))
         return false;
     postFontsChanged(kCTFontManagerAvailableFontURLsAddedKey, [NSArray arrayWithObject: (NSURL *) fontURL]);
@@ -177,6 +179,7 @@ bool CTFontManagerRegisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope
 
 bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef * errors)
 {
+    O2_SCOPED_POOL;
     CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
     NSMutableArray *errList = [NSMutableArray array];
     NSMutableArray *added = [NSMutableArray array];
@@ -204,6 +207,7 @@ bool CTFontManagerRegisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope s
 
 bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope scope, CFArrayRef * errors)
 {
+    O2_SCOPED_POOL;
     CFIndex count = fontURLs != NULL ? CFArrayGetCount(fontURLs) : 0;
     NSMutableArray *errList = [NSMutableArray array];
     bool failed = false;
@@ -228,6 +232,7 @@ bool CTFontManagerUnregisterFontsForURLs(CFArrayRef fontURLs, CTFontManagerScope
 // and another code for a NULL URL.
 bool CTFontManagerUnregisterFontsForURL(CFURLRef fontURL, CTFontManagerScope scope, CFErrorRef * error)
 {
+    O2_SCOPED_POOL;
     NSURL *url = (NSURL *) fontURL;
     NSString *path = [url isFileURL] ? [url path] : nil;
 
@@ -408,6 +413,9 @@ static CTFontDescriptorRef createDescriptorForFace(CFDataRef data, int faceIndex
 // that holds no font.
 static CFArrayRef createDescriptorsFromData(CFDataRef data, NSURL *url)
 {
+    O2_SCOPED_POOL;
+    // The caller may own the bytes of the data, or change it later. The descriptors of all faces share this copy.
+    data = (CFDataRef) [[(NSData *) data copy] autorelease];
     NSMutableArray *descriptors = [NSMutableArray array];
     NSArray *suitcase = KTFontSuitcaseCopyFaces((NSData *) data);
     long count = suitcase != nil ? (long) [suitcase count]
@@ -450,6 +458,7 @@ CFArrayRef CTFontManagerCreateFontDescriptorsFromData(CFDataRef data)
 
 CFArrayRef CTFontManagerCreateFontDescriptorsFromURL(CFURLRef fileURL)
 {
+    O2_SCOPED_POOL;
     if (fileURL == NULL)
         return NULL;
     NSData *data = [NSData dataWithContentsOfURL: (NSURL *) fileURL];
@@ -506,6 +515,7 @@ CTFontManagerScope CTFontManagerGetScopeForURL(CFURLRef fontURL)
 // Only files registered for the process change: disabling an installed font does nothing visible on macOS 26.7.3.
 void CTFontManagerEnableFontDescriptors(CFArrayRef descriptors, bool enable)
 {
+    O2_SCOPED_POOL;
     NSMutableArray *paths = [NSMutableArray array];
     for (id descriptor in (NSArray *) descriptors) {
         NSDictionary *attributes = (NSDictionary *) CTFontDescriptorCopyAttributes((CTFontDescriptorRef) descriptor);
@@ -611,6 +621,7 @@ static CFComparisonResult compareNames(NSString *name1, NSString *name2)
 // without a family come first, then those without a style. Test: tests/coretext-font-compare.m
 CFComparisonResult CTFontManagerCompareFontDescriptors2(CTFontDescriptorRef descriptor1, CTFontDescriptorRef descriptor2, void *context)
 {
+    O2_SCOPED_POOL;
     FaceOrder face1 = orderOfFace(descriptor1), face2 = orderOfFace(descriptor2);
     CFComparisonResult families = compareNames(face1.family, face2.family);
     if (families != kCFCompareEqualTo)

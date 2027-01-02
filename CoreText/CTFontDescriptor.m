@@ -63,7 +63,7 @@ const CFStringRef KTFontUIFontTypeAttribute = CFSTR("KTFontUIFontTypeAttribute")
     if (self == nil)
         return nil;
     _attributes = attributes ? [attributes copy] : [[NSDictionary alloc] init];
-    _fontData = [data copy];
+    _fontData = [data retain];
     _faceIndex = faceIndex;
     _options = options;
     return self;
