@@ -1203,6 +1203,10 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
 }
 
 - (void) setPeriodicDelay: (float) delay interval: (float) interval {
+    if (delay > 60.0f)
+        delay = 60.0f;
+    if (interval > 60.0f)
+        interval = 60.0f;
     NS_EXTRA(NSButtonCell, self)->_periodicDelay = delay;
     NS_EXTRA(NSButtonCell, self)->_periodicInterval = interval;
 }
