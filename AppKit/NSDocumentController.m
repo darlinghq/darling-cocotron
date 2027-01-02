@@ -217,6 +217,11 @@ static NSDocumentController *shared = nil;
     return self;
 }
 
+// For a controller made before the main menu was set, called as -finishLaunching returns.
++ (void) _listRecentDocumentsAtLaunch {
+    [shared _updateRecentDocumentsMenu];
+}
+
 - (void) _applicationDidFinishLaunching: (NSNotification *) note {
     [self _updateRecentDocumentsMenu];
 }
