@@ -544,8 +544,8 @@ typedef struct {
 
 static void vflFail(VFLParser *p, NSString *reason) {
     [NSException raise: NSInvalidArgumentException
-                format: @"Unable to parse constraint format: %@ at index %lu of \"%@\"",
-                        reason, (unsigned long) p->position, p->format];
+                format: @"The visual format \"%@\" cannot be used, index %lu: %@",
+                        p->format, (unsigned long) p->position, reason];
 }
 
 static unichar vflPeek(VFLParser *p) {
