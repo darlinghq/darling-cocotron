@@ -618,9 +618,10 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
     return YES;
 }
 
-// The ring of a text field is drawn around its bounds while it is being edited (its field editor has the focus).
+// The ring of a text field is drawn around its bounds while it is being edited (its field editor has the focus). A field
+// whose text can only be selected has none (macOS 10.14.4; test: appkit-label-selected-look.m).
 - (NSRect) focusRingMaskBounds {
-    return [self currentEditor] != nil ? [self bounds] : NSZeroRect;
+    return [self isEditable] && [self currentEditor] != nil ? [self bounds] : NSZeroRect;
 }
 
 - (void) drawFocusRingMask {

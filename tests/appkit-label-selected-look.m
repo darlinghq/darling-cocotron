@@ -3,8 +3,8 @@
 //
 // Selecting the text of a selectable label does not change how the label looks: one that draws no background shows the
 // window behind its text (-[NSTextField drawsBackground]), and its lines break where they did, between characters
-// for NSLineBreakByCharWrapping, while the next field edited, with word wrapping, breaks between words again. Needs a
-// display.
+// for NSLineBreakByCharWrapping, while the next field edited, with word wrapping, breaks between words again.
+// Only a field being edited has a focus ring. macOS 10.14.4 does the same. Needs a display.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 
@@ -57,6 +57,8 @@ int main(void) {
             expect(![(NSClipView *) view drawsBackground], "nor does the view around it");
     expect(editorMode(characters) == NSLineBreakByCharWrapping, "the editor breaks lines between characters");
 
+    expect(NSIsEmptyRect([characters focusRingMaskBounds]), "a label has no focus ring");
+
     [words selectText: nil];
     expect(editorMode(words) == NSLineBreakByWordWrapping, "the next one breaks them between words");
 
@@ -65,6 +67,7 @@ int main(void) {
     [words setEditable: YES];
     [words setStringValue: @""];
     [words selectText: nil];
+    expect(NSEqualRects([words focusRingMaskBounds], [words bounds]), "a field being edited has a focus ring");
     [(NSTextView *) [words currentEditor] insertText: @"typed" replacementRange: NSMakeRange(0, 0)];
     expect(editorMode(words) == NSLineBreakByWordWrapping, "text typed into an empty field breaks between words");
 
