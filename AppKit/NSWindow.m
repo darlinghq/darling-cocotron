@@ -2129,6 +2129,10 @@ static void observeThreads(void) {
         [[NSScreen screens] count] == 0) {
         return;
     }
+    // A pop-up attached to a window belongs at its offset from that window, which is the one that is kept on a screen.
+    // The frame such a window is believed to have may be off the screen where the window system does not tell its place.
+    if ([self parentWindow] != nil && [self _windowPresentation] == DarlingWindowPresentationPopup)
+        return;
 
     NSRect frame = _frame;
     BOOL changed = NO;
@@ -3511,6 +3515,7 @@ static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *))
         .isPanel = [self isKindOfClass: [NSPanel class]],
         .isMenu = [self isKindOfClass: [NSMenuWindow class]] || [self isKindOfClass: [NSPopUpWindow class]],
         .isTooltip = [self isKindOfClass: [NSToolTipWindow class]],
+        .isPopover = [self _isPopoverWindow],
         .isModal = [self isSheet] || [NSApp modalWindow] == self,
         .ignoresMouse = [self ignoresMouseEvents],
         .isNonactivatingPanel = (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) != 0 &&
@@ -6639,6 +6644,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (BOOL) _isActive {
     return NS_EXTRA(NSWindow, self)->_isActive;
+}
+
+- (BOOL) _isPopoverWindow {
+    return NO;
 }
 
 - (BOOL) _isNonactivatingPanel {

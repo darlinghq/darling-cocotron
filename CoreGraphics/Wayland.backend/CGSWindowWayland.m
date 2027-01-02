@@ -2787,7 +2787,13 @@ static const CGFloat kTitleStripHeight = 22;
             union wl_argument ack[1] = {{.u = args[0].u}};
             WaylandMarshal(_xdgSurface, WP_XDG_SURFACE_ACK_CONFIGURE, NULL, 0, ack);
             _uiConfigureSerial = args[0].u;
+            // The new place of a popup takes effect with the next commit, and a popup that only moves draws nothing. One
+            // that gets another size commits when it has drawn it.
+            BOOL moves = _role == CGSWaylandRolePopup && _uiConfigured && _uiPending.width == (int32_t) _uiCommittedSize.width &&
+                         _uiPending.height == (int32_t) _uiCommittedSize.height;
             [self postConfigured];
+            if (moves && _surface != NULL && _role == CGSWaylandRolePopup)
+                WaylandMarshal(_surface, WP_SURFACE_COMMIT, NULL, 0, NULL);
         }
         break;
 
