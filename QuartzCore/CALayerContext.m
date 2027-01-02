@@ -480,9 +480,10 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 }
 
 // Gives the subwindow the mask of the frame before, if the GPU is done with it, and asks for that of the frame just drawn.
-// There is one mask at a time, with a pause after it: the timer comes back for the frame that got none. Nothing waits for the
-// GPU here, unless the subwindow is cut to the mask: then the frame and its outline belong together. Only the main thread does this, and only within a pass: that the context is current here would not keep another
-// thread from using it between two commands.
+// There is one mask at a time, with a pause after it: the timer comes back for the frame that got none. Nothing waits for
+// the GPU here, unless the subwindow is cut to the mask: then the frame and its outline belong together. Only the main
+// thread does this, and only within a pass: that the context is current here would not keep another thread from using it
+// between two commands.
 - (void) _updateDrawnMaskOfSize: (CGSize) size scale: (CGFloat) scale {
     const CFTimeInterval start = CACurrentMediaTime();
     const BOOL cut = [_subwindow isCutToDrawnMask];
