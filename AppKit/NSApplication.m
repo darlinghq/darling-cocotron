@@ -1597,7 +1597,15 @@ static void invalidateSystemAppearance(void) {
 }
 
 - (NSWindow *) makeWindowsPerform: (SEL) selector inOrder: (BOOL) inOrder {
-    NSUnimplementedMethod();
+    if (selector == NULL)
+        return nil;
+
+    NSArray *list = inOrder ? [[[self orderedWindows] copy] autorelease]
+                            : [[[self windows] copy] autorelease];
+    for (NSWindow *window in list) {
+        if ([window performSelector: selector] != nil)
+            return window;
+    }
     return nil;
 }
 
