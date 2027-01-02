@@ -64,6 +64,10 @@ int main(void) {
         NSInteger kind = [list columnWithIdentifier: @"kind"];
         NSCell *cell = [list preparedCellAtColumn: kind row: 0];
         expect([[cell stringValue] isEqual: longKind(nil, NULL, nil)]);
+        // whether the text fits depends on the font, so show what was measured
+        printf("kind cell %.1f wide in a frame of %.1f, font %s %.1f\n", [cell cellSize].width,
+               NSWidth([list frameOfCellAtColumn: kind row: 0]), [[[cell font] fontName] UTF8String],
+               [[cell font] pointSize]);
         expect([cell cellSize].width <= NSWidth([list frameOfCellAtColumn: kind row: 0]));
         expectColumnsFit(list);
 

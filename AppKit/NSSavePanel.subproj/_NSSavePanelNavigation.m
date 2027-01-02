@@ -29,7 +29,7 @@ static const char delegateCacheOwnerKey;
 static const CGFloat contentWidth = 660, contentHeight = 460;
 static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
 // Our own choice: the Kind column's starting width, and its widest, beyond which names get the room.
-static const CGFloat kindColumnWidth = 180, kindColumnMaxWidth = 260;
+static const CGFloat kindColumnWidth = 190, kindColumnMaxWidth = 260;
 // The message: measured on macOS 10.14.4, 16 points below the top of the content and 18 from each side, centred,
 // in the small system font.
 static const CGFloat messageTop = 16, messageInset = 18, messageSidebarGap = 8;
