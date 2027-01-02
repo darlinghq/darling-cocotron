@@ -34,6 +34,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSSortDescriptor.h>
 #import <AppKit/NSLinkedOnOrAfter.h>
+#import <objc/runtime.h>
+
+static const void *const draggedStateKey = &draggedStateKey;
+
+@interface _NSTableHeaderDragState : NSObject {
+@public
+    NSInteger column;
+    CGFloat distance;
+}
+@end
+
+@implementation _NSTableHeaderDragState
+@end
 
 @interface NSTableView (NSTableView_private)
 - (void) noteColumnDidResizeWithOldWidth: (CGFloat) oldWidth;
@@ -82,13 +95,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSInteger) draggedColumn {
-    NSUnimplementedMethod();
-    return -1;
+    _NSTableHeaderDragState *state = objc_getAssociatedObject(self, draggedStateKey);
+    return state != nil ? state->column : -1;
 }
 
 - (CGFloat) draggedDistance {
-    NSUnimplementedMethod();
-    return -1;
+    _NSTableHeaderDragState *state = objc_getAssociatedObject(self, draggedStateKey);
+    return state != nil ? state->distance : 0.0;
 }
 
 - (void) setTableView: (NSTableView *) tableView {
@@ -311,31 +324,46 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // Dragging a header cell moves its column when the table allows reordering
     if ([_tableView allowsColumnReordering]) {
         id delegate = [_tableView delegate];
-        BOOL dragged = NO, mayMove = YES;
+        BOOL dragged = NO, mayMove = YES, dragStateSet = NO;
         NSInteger target = clickedColumn;
         NSPoint start = location;
 
-        do {
-            theEvent = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask];
-            NSPoint point = [self convertPoint: [theEvent locationInWindow] fromView: nil];
+        @try {
+            do {
+                theEvent = [[self window] nextEventMatchingMask: NSLeftMouseUpMask | NSLeftMouseDraggedMask];
+                NSPoint point = [self convertPoint: [theEvent locationInWindow] fromView: nil];
 
-            if ([theEvent type] != NSLeftMouseDragged)
-                break;
-            if (!dragged) {
-                if (fabs(point.x - start.x) < 3.0)
-                    continue;
-                dragged = YES;
-                // The delegate is first asked about the column as a whole
-                if ([delegate respondsToSelector: @selector(tableView:shouldReorderColumn:toColumn:)])
-                    mayMove = [delegate tableView: _tableView shouldReorderColumn: clickedColumn toColumn: -1];
-            }
-            if (mayMove) {
-                NSInteger column = [self columnAtPoint: point];
+                if ([theEvent type] != NSLeftMouseDragged)
+                    break;
+                if (!dragged) {
+                    if (fabs(point.x - start.x) < 3.0)
+                        continue;
+                    dragged = YES;
+                    // The delegate is first asked about the column as a whole
+                    if ([delegate respondsToSelector: @selector(tableView:shouldReorderColumn:toColumn:)])
+                        mayMove = [delegate tableView: _tableView shouldReorderColumn: clickedColumn toColumn: -1];
+                }
+                if (mayMove) {
+                    _NSTableHeaderDragState *state = objc_getAssociatedObject(self, draggedStateKey);
+                    if (state == nil) {
+                        state = [[_NSTableHeaderDragState alloc] init];
+                        objc_setAssociatedObject(self, draggedStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                        [state release];
+                        dragStateSet = YES;
+                    }
+                    state->column = clickedColumn;
+                    state->distance = point.x - start.x;
 
-                if (column >= 0)
-                    target = column;
-            }
-        } while ([theEvent type] != NSLeftMouseUp);
+                    NSInteger column = [self columnAtPoint: point];
+
+                    if (column >= 0)
+                        target = column;
+                }
+            } while ([theEvent type] != NSLeftMouseUp);
+        } @finally {
+            if (dragStateSet)
+                objc_setAssociatedObject(self, draggedStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
 
         if (dragged) {
             // The column goes where the mouse went up, the delegate being asked once more, with the column's original
