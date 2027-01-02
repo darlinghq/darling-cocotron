@@ -443,39 +443,73 @@ static int fontFolderRank(const char *hostFile) {
 
 static BOOL isRegisteredFontFile(const char *hostFile);
 
+typedef struct {
+    const char *name; // the PostScript name, of the pattern
+    int rank; // of the folder
+} FolderFont;
+
+// Returns false for a font without a name or file, and for one that a program registered: that one stays in the list.
+static bool getFolderFont(FcPattern *pattern, FolderFont *font) {
+    FcChar8 *file = NULL, *name = NULL;
+    if (FcPatternGetString(pattern, FC_FILE, 0, &file) != FcResultMatch ||
+        FcPatternGetString(pattern, FC_POSTSCRIPT_NAME, 0, &name) != FcResultMatch || isRegisteredFontFile((const char *) file))
+        return false;
+    font->name = (const char *) name;
+    font->rank = fontFolderRank((const char *) file);
+    return true;
+}
+
+static int compareFolderFontNames(const void *a, const void *b) {
+    return strcmp(((const FolderFont *) a)->name, ((const FolderFont *) b)->name);
+}
+
+static int compareFolderFonts(const void *a, const void *b) {
+    const int order = compareFolderFontNames(a, b);
+    return order != 0 ? order : ((const FolderFont *) a)->rank - ((const FolderFont *) b)->rank;
+}
+
 // A font installed in two of the folders, or in one and on the host, is one font: that of the folder that comes first.
 // Removes the others, told by their PostScript names, from a list that has the files and these names. The caller holds the
 // class lock.
 static void removeSupersededFonts(FcFontSet *fonts) {
-    NSMutableDictionary *ranks = nil;
-    for (int pass = 0; fonts != NULL && pass < 2; pass++) {
-        int kept = 0;
-        for (int i = 0; i < fonts->nfont; i++) {
-            FcPattern *font = fonts->fonts[i];
-            FcChar8 *file = NULL, *name = NULL;
-            NSString *key = nil;
-            if (FcPatternGetString(font, FC_FILE, 0, &file) == FcResultMatch &&
-                FcPatternGetString(font, FC_POSTSCRIPT_NAME, 0, &name) == FcResultMatch && !isRegisteredFontFile((const char *) file))
-                key = [NSString stringWithUTF8String: (const char *) name];
-            int rank = key == nil ? 0 : fontFolderRank((const char *) file);
-            NSNumber *best = key == nil ? nil : [ranks objectForKey: key];
-            if (pass == 0) {
-                if (key != nil && rank < kFontFolderCount && (best == nil || rank < [best intValue])) {
-                    if (ranks == nil)
-                        ranks = [NSMutableDictionary dictionary];
-                    [ranks setObject: [NSNumber numberWithInt: rank] forKey: key];
-                }
-            } else if (best != nil && rank > [best intValue]) {
-                FcPatternDestroy(font);
-            } else {
-                fonts->fonts[kept++] = font;
-            }
-        }
-        if (ranks == nil)
-            return; // none of the fonts is in a folder
-        if (pass == 1)
-            fonts->nfont = kept;
+    // Few fonts are in the folders, and a host can have thousands: only the former are collected.
+    FolderFont *inFolders = NULL;
+    int count = 0;
+    for (int i = 0; fonts != NULL && i < fonts->nfont; i++) {
+        FolderFont font;
+        if (!getFolderFont(fonts->fonts[i], &font) || font.rank == kFontFolderCount)
+            continue;
+        if (inFolders == NULL && (inFolders = malloc(fonts->nfont * sizeof(*inFolders))) == NULL)
+            return;
+        inFolders[count++] = font;
     }
+    if (count == 0)
+        return;
+    qsort(inFolders, count, sizeof(*inFolders), compareFolderFonts);
+    // the best of each name
+    int names = 1;
+    for (int i = 1; i < count; i++)
+        if (strcmp(inFolders[i].name, inFolders[names - 1].name) != 0)
+            inFolders[names++] = inFolders[i];
+
+    // The names belong to the fonts: what goes is destroyed at the end.
+    int kept = 0, removed = 0;
+    FcPattern **superseded = malloc(fonts->nfont * sizeof(*superseded));
+    for (int i = 0; superseded != NULL && i < fonts->nfont; i++) {
+        FolderFont font;
+        const FolderFont *best = getFolderFont(fonts->fonts[i], &font)
+                                     ? bsearch(&font, inFolders, names, sizeof(*inFolders), compareFolderFontNames) : NULL;
+        if (best != NULL && best->rank < font.rank)
+            superseded[removed++] = fonts->fonts[i];
+        else
+            fonts->fonts[kept++] = fonts->fonts[i];
+    }
+    if (superseded != NULL)
+        fonts->nfont = kept;
+    for (int i = 0; i < removed; i++)
+        FcPatternDestroy(superseded[i]);
+    free(superseded);
+    free(inFolders);
 }
 
 // The fonts the application's Info.plist names.
