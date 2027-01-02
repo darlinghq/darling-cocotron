@@ -355,6 +355,11 @@ static inline void _CGSDrainScopedPool(NSAutoreleasePool **pool)
 // backends report it from their native focus events (-[CGSConnectionX11 _activeWindowChanged], the Wayland
 // keyboard enter and leave). The front process follows it: see CGS.m.
 extern void _CGSNativeFocusReport(BOOL ours);
+// For a backend whose focused window goes away.
+extern bool _CGSKeepsFocusWithoutWindow(void);
+// Told by the framework that draws the menu bar, for a backend that keeps the focus only for an application with one.
+extern void _CGSSetApplicationHasTopMenuBar(bool has);
+extern bool _CGSApplicationHasTopMenuBar(void);
 
 #endif
 

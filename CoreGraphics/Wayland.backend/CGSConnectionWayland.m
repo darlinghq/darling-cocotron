@@ -25,6 +25,7 @@
 #import "CGSWaylandTouch.h"
 #import "CGSWaylandForeignToplevels.h"
 #import "CGSWaylandFreeArea.h"
+#import "CGSWaylandFocusHolder.h"
 #import "CGSWaylandInputMethod.h"
 #import "CGSWaylandTablet.h"
 #import "CGSWaylandKeymap.h"
@@ -144,6 +145,9 @@ static int CGSWaylandDispatchEvent(const void *kind, void *proxy, uint32_t opcod
                 [(CGSWindowWayland *) object handleEvent: opcode
                                                     kind: objectKind
                                                arguments: args];
+                break;
+            case CGSWaylandObjectFocusHolder:
+                [(CGSWaylandFocusHolder *) object handleEvent: opcode arguments: args];
                 break;
             case CGSWaylandObjectBuffer:
                 [(CGSWindowWayland *) object bufferReleased: (struct wl_proxy *) proxy opcode: opcode];
@@ -623,6 +627,7 @@ static const CGEventFlags kHotKeyModifierMask =
     WaylandRenderManager *render = (WaylandRenderManager *) _render;
     [render shutdown];
     [self releaseKeyboard];
+    [self endFocusHolder];
     [_keyboardDecoder release];
     [(CGSWaylandPointer *) _pointerDecoder stop];
     [_pointerDecoder release];
@@ -2097,6 +2102,49 @@ static const CFTimeInterval kInputSerialGrace = 1.0;
 
 - (void) surfaceUnmapped: (struct wl_proxy *) surface {
     [(CGSWaylandKeyboard *) _keyboardDecoder surfaceUnmapped: surface];
+}
+
+// The window is about to go. If it has the keyboard and the application keeps it (it stays the front one and shows its
+// menu bar at the top of the screen), the focus moves to a holder first; otherwise the compositor decides who gets it.
+- (BOOL) holdKeyboardFocusOfWindow: (CGSWindowWayland *) window {
+    struct wl_proxy *focus = [self keyboardFocus];
+
+    if (focus == NULL || [self toplevelForSurface: focus] != window || !_CGSApplicationHasTopMenuBar() ||
+        !_CGSKeepsFocusWithoutWindow())
+        return NO;
+    // For the last window: with another one shown, the compositor passes the focus on as it does.
+    NSArray *windows = [self copyAllWindows];
+    BOOL last = YES;
+    for (CGSWindow *other in windows)
+        if (other != window && [other isKindOfClass: [CGSWindowWayland class]] && [(CGSWindowWayland *) other isShown] &&
+            [(CGSWindowWayland *) other role] == CGSWaylandRoleToplevel)
+            last = NO;
+    [windows release];
+    if (!last)
+        return NO;
+    [self endFocusHolder];
+    _focusHolder = [[CGSWaylandFocusHolder alloc] initWithConnection: self];
+    return _focusHolder != nil;
+}
+
+- (void) letHeldKeyboardFocusGo {
+    [(CGSWaylandFocusHolder *) _focusHolder letFocusGo];
+}
+
+// The holder ends when another surface of the process has the keyboard, or when the keyboard leaves it.
+- (void) keyboardEnteredSurface: (struct wl_proxy *) surface {
+    if (_focusHolder != nil && surface != [(CGSWaylandFocusHolder *) _focusHolder surface])
+        [self endFocusHolder];
+}
+
+- (void) keyboardLeftSurface: (struct wl_proxy *) surface {
+    if (_focusHolder != nil && surface == [(CGSWaylandFocusHolder *) _focusHolder surface])
+        [self endFocusHolder];
+}
+
+- (void) endFocusHolder {
+    [_focusHolder release];
+    _focusHolder = nil;
 }
 
 - (void) inputMethodWindowUnmapped: (CGSWindow *) window {
