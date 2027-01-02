@@ -169,6 +169,7 @@ extern NSString *const X11WindowBackingDidFlushNotification;
 - (void) toplevelEvent: (const CGSToplevelEvent *) event;
 // Whether the window takes the mouse only where it draws something. The subwindows then tell what they draw with each frame.
 - (BOOL) takesMouseWhereDrawn;
+- (BOOL) isCutToContents;
 // On the main thread: what a subwindow draws changed.
 - (void) updateDrawnRects;
 @end

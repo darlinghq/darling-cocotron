@@ -37,6 +37,10 @@ NSString *const CGSubWindowContentsWereLostNotification = @"CGSubWindowContentsW
     (void) size;
     (void) swapFollows;
 }
+- (void) ownerTellsDrawnMask {
+}
+- (BOOL) isCutToDrawnMask { return NO; }
+- (BOOL) waitsForDrawnMask { return NO; }
 - (CGFloat) backingScaleFactor { return 1.0; }
 - (CGSize) drawablePixelSize { return CGSizeZero; }
 - (void) flush {}

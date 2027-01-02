@@ -3,7 +3,7 @@
 // A window that is not opaque (a pop-up menu, for one) whose content is layer-backed shows that content, and what
 // is below the window where it draws nothing. A green window lies below a transparent one that has a red
 // layer-backed view in its middle. With "content" it is the content view that is layer-backed: the layers cover the
-// whole window and draw only the red middle. That one needs a compositing manager. Run by appkit-layer-backed-translucent-window-x11.sh, or by hand:
+// whole window and draw only the red middle. Run by appkit-layer-backed-translucent-window-x11.sh, or by hand:
 //   appkit-layer-backed-translucent-window [content] <seconds>
 // It prints "READY <x> <y>", the screen position (from the top left) of the transparent 200x200 window.
 #import <AppKit/AppKit.h>

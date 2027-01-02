@@ -1,6 +1,7 @@
 #import "X11SubWindow.h"
 #import "X11Display.h"
 #import "X11Window.h"
+#import "../../CoreGraphics/X11.backend/X11AlphaShape.h"
 #import <AppKit/NSWindow.h>
 #import <X11/extensions/shape.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -310,6 +311,7 @@ static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t
     [_backdropPixels release];
     [self keepBackdropImage: NULL];
     free(_drawnRects);
+    [_outline release];
     [_parent release];
     [super dealloc];
 }
@@ -455,15 +457,16 @@ static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t
 
     if (!XShapeQueryExtension(_display, &eventBase, &errorBase))
         return;
-    if (CGRectIsInfinite(_clipRect)) {
+    const BOOL cut = [self isCutToDrawnMask];
+    if (CGRectIsInfinite(_clipRect) && !(cut && (_outline != nil || !_maskKnown))) {
         XShapeCombineMask(_display, _window, ShapeBounding, 0, 0, None, ShapeSet);
         return;
     }
 
     // The part of the frame that shows, in the child window's own coordinates (points, origin at the top left),
     // then in its pixels like the window itself.
-    CGRect shown = CGRectIntersection(_frame, _clipRect);
-    if (CGRectIsNull(shown) || CGRectIsEmpty(shown)) {
+    CGRect shown = CGRectIsInfinite(_clipRect) ? _frame : CGRectIntersection(_frame, _clipRect);
+    if (CGRectIsNull(shown) || CGRectIsEmpty(shown) || (cut && !_maskKnown)) {
         XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, NULL, 0, ShapeSet, Unsorted);
         return;
     }
@@ -475,7 +478,62 @@ static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t
     rect.y = (short) floor(top);
     rect.width = (unsigned short) fmax(ceil(left + shown.size.width * scale) - rect.x, 1);
     rect.height = (unsigned short) fmax(ceil(top + shown.size.height * scale) - rect.y, 1);
-    XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, &rect, 1, ShapeSet, Unsorted);
+    if (!cut || _outline == nil) {
+        XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, &rect, 1, ShapeSet, Unsorted);
+        return;
+    }
+
+    XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, (XRectangle *) [_outline bytes],
+                            (int) ([_outline length] / sizeof(XRectangle)), ShapeSet, YXBanded);
+    // The child windows of Metal layers are not in the mask: all of them shows.
+    @synchronized(self) {
+        for (NSValue *value in [_metalFrames objectEnumerator]) {
+            CGRect frame = NSRectToCGRect([value rectValue]);
+            O2Rect device = [self metalDeviceRectForFrame: frame];
+            XRectangle metal = {(short) device.origin.x, (short) device.origin.y, (unsigned short) device.size.width,
+                                (unsigned short) device.size.height};
+            XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, &metal, 1, ShapeUnion, Unsorted);
+        }
+    }
+    XShapeCombineRectangles(_display, _window, ShapeBounding, 0, 0, &rect, 1, ShapeIntersect, Unsorted);
+}
+
+// Without a compositing manager the transparent pixels of a child window would be black. In a window that is not opaque it
+// has the outline of what its owner draws instead, and the parent adds that to its own (see -[CGSWindowX11
+// _applyContentsShape]). Until the owner has told it there is nothing of it on the screen.
+// Test: tests/appkit-layer-backed-translucent-window-x11.sh
+- (BOOL) isCutToDrawnMask {
+    return _ownerTellsMask && [_parent isCutToContents];
+}
+
+- (void) ownerTellsDrawnMask {
+    _ownerTellsMask = YES;
+    [self updateClipShape];
+}
+
+// A Metal layer can be placed on any thread.
+- (void) metalFramesDidChange {
+    if (![self isCutToDrawnMask])
+        return;
+    if (![NSThread isMainThread]) {
+        [self performSelectorOnMainThread: _cmd withObject: nil waitUntilDone: NO];
+        return;
+    }
+    [self updateClipShape];
+    [self tellParentOfChange];
+}
+
+- (BOOL) waitsForDrawnMask {
+    return [self isCutToDrawnMask] && (!_maskKnown || !CGSizeEqualToSize(_drawnRectsSize, [self drawablePixelSize]));
+}
+
+- (void) parentOpacityDidChange {
+    if (!_ownerTellsMask)
+        return;
+    [self updateClipShape];
+    [self tellParentOfChange];
+    // for a new mask
+    [[NSNotificationCenter defaultCenter] postNotificationName: CGSubWindowBackdropDidChangeNotification object: self];
 }
 
 // A subwindow draws at the display's scale, like the window that holds it.
@@ -491,7 +549,7 @@ static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t
 }
 
 - (BOOL) wantsDrawnMask {
-    return [_parent takesMouseWhereDrawn];
+    return [_parent takesMouseWhereDrawn] || [self isCutToDrawnMask];
 }
 
 - (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows {
@@ -505,6 +563,24 @@ static CGRect changedPixels(const uint8_t *a, size_t aBytesPerRow, const uint8_t
         _drawnRects = CGSDrawnMaskCopyRects(mask, ((size_t) size.width + cell - 1) / cell, ((size_t) size.height + cell - 1) / cell,
                                             (double) cell * _drawableFrame.size.width / size.width, &_drawnRectCount);
     [_parent updateDrawnRects];
+
+    NSData *outline = nil;
+    size_t count = 0;
+    const BOOL cut = [self isCutToDrawnMask];
+    if (mask != NULL && cell == 1 && cut) {
+        XRectangle *rects = X11MaskOutlineCreate(mask, 1, (size_t) size.width, (int) size.width, (int) size.height, &count);
+        if (rects != NULL)
+            outline = [[NSData alloc] initWithBytesNoCopy: rects length: count * sizeof(XRectangle) freeWhenDone: YES];
+    }
+    const BOOL same = _maskKnown && (outline == _outline || [outline isEqualToData: _outline]);
+    // One with larger squares was asked for before the subwindow was cut to it.
+    _maskKnown = mask == NULL || cell == 1;
+    [_outline release];
+    _outline = outline;
+    if (cut && !same) {
+        [self updateClipShape];
+        [self tellParentOfChange];
+    }
 }
 
 static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
@@ -621,6 +697,7 @@ static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
         [_metalFrames setObject: [NSValue valueWithRect: NSRectFromCGRect(frame)] forKey: layer];
         [_ownedMetalWindows addObject: handle];
     }
+    [self metalFramesDidChange];
     [self updateMapping];
 
     // the layer's frames cover every pixel
@@ -648,6 +725,7 @@ static void appendDrawnRect(NSMutableData *rects, CGRect rect) {
     @synchronized(self) {
         [_metalFrames setObject: [NSValue valueWithRect: NSRectFromCGRect(frame)] forKey: layer];
     }
+    [self metalFramesDidChange];
 
     Window window = [handle unsignedLongValue];
     [handle release];
