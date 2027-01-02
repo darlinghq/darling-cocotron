@@ -356,7 +356,7 @@ static char kNSColorListBuiltInKey;
     _name = [name copy];
     _path = [path copy];
 
-    if (_path != nil) {
+    if ([_path length] > 0) {
         NSData *data = [NSData dataWithContentsOfFile: _path];
         if (data != nil) {
             // A file that is neither a typedstream nor a keyed archive of keys and
