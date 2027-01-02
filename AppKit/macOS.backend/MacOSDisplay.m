@@ -25,6 +25,7 @@
 #import <CoreGraphics/CoreGraphicsPrivate.h>
 #import <CoreGraphics/CGSConnection.h>
 #import <CoreGraphics/CGSWindow.h>
+#import "MacOSMenuBar.h"
 #import "MacOSMenuWindow.h"
 #include <unistd.h>
 
@@ -49,6 +50,12 @@
     // The process has one display and keeps it, so neither the list nor the observer is ever taken back.
     _windows = CFArrayCreateMutable(NULL, 0, NULL);
     _CGSSetNativeConnectionObserver(self);
+    // A user who wants the menu in the windows (DarlingMenuBarStyle) gets it there.
+    CGSMenuBarStyle style = _CGSMenuBarStyle();
+    if (style != kCGSMenuBarStyleWindow && style != kCGSMenuBarStyleMainWindow)
+        _menuBar = [[MacOSMenuBar alloc] initWithConnection: connection];
+    if (_menuBar != nil)
+        _CGSNativeConnectionSetGlobalMenuAvailable(YES); // the windows draw no menu
     return self;
 }
 
@@ -58,7 +65,19 @@
     _CGSProcessNativeConnectionEvents();
 }
 
+- (void) nativeConnectionHostMenuItemChosen: (uint32_t) number {
+    [_menuBar itemChosen: number];
+}
+
+- (void) nativeConnectionQuitRequested {
+    [_menuBar quitRequested];
+}
+
 - (void) _mainMenuDidChange: (NSMenu *) menu {
+    if (_menuBar != nil) {
+        [_menuBar setMainMenu: menu];
+        return;
+    }
     if (_menuWindow == nil)
         _menuWindow = [MacOSMenuWindow new];
     [_menuWindow setMainMenu: menu];

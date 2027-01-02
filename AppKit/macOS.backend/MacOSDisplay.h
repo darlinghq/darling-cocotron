@@ -28,15 +28,16 @@
 #import "../private-include/AppKit/DarlingDisplay.h"
 #import <CoreGraphics/CGSNativeConnection.h>
 
-@class MacOSWindow, MacOSMenuWindow;
+@class MacOSWindow, MacOSMenuWindow, MacOSMenuBar;
 
-// The observer is registered only to keep the connection alive at shutdown (CGSShutdownServerConnections() returns
-// early while there is one): it has no method.
+// The observer hears of the host's menu bar, and keeps the connection alive at shutdown (CGSShutdownServerConnections()
+// returns early while there is one).
 @interface MacOSDisplay : DarlingDisplay <CGSNativeConnectionObserver> {
     CFMutableArrayRef _windows; // MacOSWindow, not retained
     // The window that was key when the host's focus last arrived (or after its report), and the window that the program made key
     // since, if one is (a key window that differs from it): neither is retained, both are forgotten when the window goes.
     MacOSWindow *_hostKeyWindow, *_programKeyWindow;
+    MacOSMenuBar *_menuBar;       // the main menu in the host's menu bar, nil when it has none for this process. Then:
     MacOSMenuWindow *_menuWindow; // the main menu while no window carries it
 }
 - (void) windowCreated: (MacOSWindow *) window;

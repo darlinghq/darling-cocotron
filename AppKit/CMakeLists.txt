@@ -1341,6 +1341,8 @@ if (EXISTS "${CMAKE_SOURCE_DIR}/src/desktop-integration/darlinghost/include/darl
 	add_backend(macOS
 		SOURCES
 			macOS.backend/MacOSDisplay.m
+			macOS.backend/MacOSMenuBar.m
+			macOS.backend/MacOSMenuTable.c
 			macOS.backend/MacOSMenuWindow.m
 			macOS.backend/MacOSWindow.m
 			macOS.backend/MacOSWindowDrawing.m

@@ -3447,6 +3447,11 @@ static BOOL terminateReplyPending, terminateReply;
 // How many calls of a termination are on the stack, and which termination is the current one.
 static NSUInteger terminateDepth, terminateAttempt;
 
+// Whether -terminate: is still asking the documents.
+- (BOOL) _isTerminateInProgress {
+    return NS_EXTRA(NSApplication, self)->_terminateInProgress;
+}
+
 - (void) terminate: sender {
     NSDocumentController *controller = [NSDocumentController sharedDocumentController];
 
