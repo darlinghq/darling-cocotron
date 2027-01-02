@@ -1,5 +1,5 @@
 // Copyright (C) 2026 Lubos Dolezel
-// CAGradientLayer: the defaults, the properties, and the pixels of an axial gradient drawn into a
+// CAGradientLayer: the defaults, the properties, and the pixels of axial, radial, and conic gradients drawn into a
 // bitmap context. Colors are compared by their dominant channels because macOS converts them to the
 // color space of the output.
 #import <QuartzCore/QuartzCore.h>
@@ -92,6 +92,94 @@ int main(void)
         render(empty, context);
         p = CGBitmapContextGetData(context);
         CHECK(pixel(p, 10, 10, 20)[3] == 0);
+        CGContextRelease(context);
+
+        // Radial gradient: startPoint is the center and endPoint sets rx and ry.
+        CAGradientLayer *radial = [CAGradientLayer layer];
+        radial.type = kCAGradientLayerRadial;
+        radial.frame = CGRectMake(0, 0, 100, 100);
+        radial.colors = [NSArray arrayWithObjects: (id) red, (id) blue, nil];
+        radial.locations = [NSArray arrayWithObjects: [NSNumber numberWithDouble: 0], [NSNumber numberWithDouble: 1], nil];
+        radial.startPoint = CGPointMake(0.5, 0.5);
+        radial.endPoint = CGPointMake(1.0, 1.0);
+        context = CGBitmapContextCreate(NULL, 100, 100, 8, 400, rgb, kCGImageAlphaPremultipliedLast);
+        render(radial, context);
+        p = CGBitmapContextGetData(context);
+        CHECK(pixel(p, 50, 50, 100)[0] > 200 && pixel(p, 50, 50, 100)[2] < 60 && pixel(p, 50, 50, 100)[3] == 255);
+        CHECK(pixel(p, 2, 2, 100)[2] > 200 && pixel(p, 2, 2, 100)[0] < 60 && pixel(p, 2, 2, 100)[3] == 255);
+        CHECK(pixel(p, 97, 97, 100)[2] > 200 && pixel(p, 97, 97, 100)[0] < 60 && pixel(p, 97, 97, 100)[3] == 255);
+        CHECK(pixel(p, 75, 50, 100)[0] > 70 && pixel(p, 75, 50, 100)[2] > 70);
+        CHECK(pixel(p, 50, 25, 100)[0] > 70 && pixel(p, 50, 25, 100)[2] > 70);
+
+        // Elliptical radial gradient: rx = 50, ry = 20 so 20 px along x stays red while 20 px along y reaches blue.
+        radial.endPoint = CGPointMake(1.0, 0.7);
+        CGContextClearRect(context, CGRectMake(0, 0, 100, 100));
+        render(radial, context);
+        CHECK(pixel(p, 70, 50, 100)[0] > pixel(p, 70, 50, 100)[2]);
+        CHECK(pixel(p, 50, 30, 100)[2] > 200 && pixel(p, 50, 30, 100)[0] < 60);
+
+        // Degenerate radial radii (zero radius and zero ry): checks Darling's non-crashing guard (not yet measured on macOS).
+        radial.endPoint = CGPointMake(0.5, 0.5);
+        CGContextClearRect(context, CGRectMake(0, 0, 100, 100));
+        render(radial, context);
+        CHECK(pixel(p, 50, 50, 100)[3] == 0);
+        radial.endPoint = CGPointMake(1.0, 0.5);
+        CGContextClearRect(context, CGRectMake(0, 0, 100, 100));
+        render(radial, context);
+        CHECK(pixel(p, 50, 50, 100)[3] == 0);
+
+        // Single-color radial gradient fills the bounds with that color.
+        CAGradientLayer *singleRadial = [CAGradientLayer layer];
+        singleRadial.type = kCAGradientLayerRadial;
+        singleRadial.frame = CGRectMake(0, 0, 100, 100);
+        singleRadial.colors = [NSArray arrayWithObjects: (id) red, nil];
+        singleRadial.startPoint = CGPointMake(0.5, 0.5);
+        singleRadial.endPoint = CGPointMake(1.0, 1.0);
+        CGContextClearRect(context, CGRectMake(0, 0, 100, 100));
+        render(singleRadial, context);
+        CHECK(pixel(p, 50, 50, 100)[0] > 200 && pixel(p, 50, 50, 100)[2] < 60 && pixel(p, 50, 50, 100)[3] == 255);
+        CHECK(pixel(p, 2, 2, 100)[0] > 200 && pixel(p, 2, 2, 100)[2] < 60 && pixel(p, 2, 2, 100)[3] == 255);
+
+        // Conic gradient: sweeps from +X toward +Y in layer bounds coordinates (counterclockwise in memory rows,
+        // where row 0 is the top edge). endPoint = (1.0, 0.5) places angle 0 on the right.
+        CAGradientLayer *conic = [CAGradientLayer layer];
+        conic.type = kCAGradientLayerConic;
+        conic.frame = CGRectMake(0, 0, 100, 100);
+        conic.colors = [NSArray arrayWithObjects: (id) red, (id) blue, nil];
+        conic.locations = [NSArray arrayWithObjects: [NSNumber numberWithDouble: 0], [NSNumber numberWithDouble: 1], nil];
+        conic.startPoint = CGPointMake(0.5, 0.5);
+        conic.endPoint = CGPointMake(1.0, 0.5);
+        CGContextClearRect(context, CGRectMake(0, 0, 100, 100));
+        render(conic, context);
+        unsigned char *cRight = pixel(p, 90, 49, 100);
+        unsigned char *cTop = pixel(p, 50, 9, 100);
+        unsigned char *cLeft = pixel(p, 9, 49, 100);
+        unsigned char *cBottom = pixel(p, 50, 89, 100);
+        CHECK(cRight[0] > 200 && cRight[2] < 60 && cRight[3] == 255);
+        CHECK(cTop[0] > cTop[2] && cTop[0] > 150 && cTop[2] > 25);
+        CHECK(cLeft[0] > 90 && cLeft[0] < 165 && cLeft[2] > 90 && cLeft[2] < 165);
+        CHECK(cBottom[2] > cBottom[0] && cBottom[2] > 150 && cBottom[0] > 25);
+        CHECK(pixel(p, 90, 44, 100)[0] > 200);
+        CHECK(pixel(p, 90, 54, 100)[2] > 200);
+        CHECK(pixel(p, 0, 0, 100)[3] == 255);
+
+        // Rotated conic start angle: endPoint = (0.5, 1.0) places angle 0 at the top.
+        // Sample at x = 45 (just left of the seam at x = 50) for angle slightly past 0.
+        conic.endPoint = CGPointMake(0.5, 1.0);
+        CGContextClearRect(context, CGRectMake(0, 0, 100, 100));
+        render(conic, context);
+        CHECK(pixel(p, 45, 9, 100)[0] > 200 && pixel(p, 45, 9, 100)[2] < 60);
+        CHECK(pixel(p, 55, 9, 100)[2] > 200 && pixel(p, 55, 9, 100)[0] < 60);
+        CHECK(pixel(p, 9, 49, 100)[0] > pixel(p, 9, 49, 100)[2] && pixel(p, 9, 49, 100)[2] > 25);
+        CHECK(pixel(p, 50, 89, 100)[0] > 90 && pixel(p, 50, 89, 100)[2] > 90);
+        CHECK(pixel(p, 90, 49, 100)[2] > pixel(p, 90, 49, 100)[0] && pixel(p, 90, 49, 100)[0] > 25);
+
+        // Degenerate conic (startPoint == endPoint): checks Darling's non-crashing guard (not yet measured on macOS).
+        conic.endPoint = CGPointMake(0.5, 0.5);
+        CGContextClearRect(context, CGRectMake(0, 0, 100, 100));
+        render(conic, context);
+        CHECK(pixel(p, 50, 50, 100)[3] == 0);
+
         CGContextRelease(context);
         CGColorSpaceRelease(rgb);
         CGColorRelease(red);
