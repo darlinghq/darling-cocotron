@@ -140,6 +140,10 @@ typedef enum {
 // -[CGSWindow setToplevelHoldsInputForMenu:]). Another grab of the observer's (the confinement of the pointer to a window)
 // is replaced by it and has to be taken again when it ends.
 - (void) nativeConnectionMenuGrabChanged: (BOOL) active;
+// macOS: the user chose the item with this number in the menu that the host shows for this process (the newest one sent).
+- (void) nativeConnectionHostMenuItemChosen: (uint32_t) number;
+// macOS: the user wants the application to quit. The host ends it after a few seconds without an answer.
+- (void) nativeConnectionQuitRequested;
 @end
 
 // The kind of the process' connection to the window system, opening it if needed.

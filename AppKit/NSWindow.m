@@ -5883,7 +5883,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         imageWindow = [[NSWindowDragImageWindow alloc]
                 initWithContentRect: NSMakeRect(imageOrigin.x, imageOrigin.y,
                                                 imageSize.width, imageSize.height)
-                          styleMask: NSBorderlessWindowMask
+                          styleMask: NSBorderlessWindowMask | NSAppKitPrivateWindow
                             backing: NSBackingStoreBuffered
                               defer: NO];
         [imageWindow setReleasedWhenClosed: NO];
