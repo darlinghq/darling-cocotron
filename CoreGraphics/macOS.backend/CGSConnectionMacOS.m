@@ -382,9 +382,17 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
 }
 
 - (CGSWindow *) newWindow: (CGSRegionRef) region {
-    [NSException raise: NSInvalidArgumentException
-                format: @"macOS.backend: CGSNewWindow is not supported, use a toplevel"];
-    return nil;
+    CGSWindowID windowID = [self _allocateWindowID];
+    CGSWindowMacOS *window = [[CGSWindowMacOS alloc] initWithRegion: region
+                                                         connection: self
+                                                           windowID: windowID];
+    if (window == nil)
+        return nil;
+    @synchronized(_windows) {
+        [_windows setObject: window forKey: [NSNumber numberWithInt: windowID]];
+    }
+    [window release];
+    return window;
 }
 
 - (void) orderWindowID: (CGSWindowID) windowID mode: (CGSWindowOrderingMode) mode relativeTo: (CGSWindowID) relativeID {

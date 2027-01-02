@@ -66,6 +66,19 @@ static uint32_t hostStyle(unsigned int mask) {
            (mask & 8u ? DH_STYLE_RESIZABLE : 0);
 }
 
+static uint32_t hostStyleFromCGS(uint32_t flags) {
+    if (flags & kCGSWindowStyleUnmanaged)
+        return DH_STYLE_BORDERLESS | DH_STYLE_POPUP;
+    if (flags & kCGSWindowStyleBorderless)
+        return DH_STYLE_BORDERLESS;
+    uint32_t s = DH_STYLE_TITLED;
+    if (!(flags & kCGSWindowStyleNoClose))
+        s |= DH_STYLE_CLOSABLE;
+    if (!(flags & kCGSWindowStyleFixedSize))
+        s |= DH_STYLE_RESIZABLE;
+    return s;
+}
+
 @implementation CGSWindowMacOS
 
 - (CGSConnectionMacOS *) macConnection {
@@ -148,6 +161,33 @@ static uint32_t hostStyle(unsigned int mask) {
         [self release];
         return nil;
     }
+    return self;
+}
+
+- (instancetype) initWithRegion: (CGSRegionRef) region
+                     connection: (CGSConnectionMacOS *) connection
+                       windowID: (CGSWindowID) windowID {
+    CGRect rect = CGRectMake(0, 0, 1, 1);
+    if (region != NULL)
+        CGSRegionToRect(region, &rect);
+    if (!(rect.size.width >= 1) || !(rect.size.height >= 1)) {
+        [self release];
+        return nil;
+    }
+    uint32_t scale;
+    double mainMaxY;
+    if (![connection getMainScalePct: &scale maxY: &mainMaxY]) {
+        [self release];
+        return nil;
+    }
+    CGSToplevelAttributes attrs;
+    memset(&attrs, 0, sizeof attrs);
+    attrs.frame = CGRectMake(rect.origin.x, mainMaxY - rect.origin.y - rect.size.height,
+                             rect.size.width, rect.size.height);
+    attrs.frameStyle = 1u | 2u | 8u;
+    self = [self initToplevelWithAttributes: &attrs connection: connection windowID: windowID];
+    if (self != nil)
+        _carbonWindow = YES;
     return self;
 }
 
@@ -346,9 +386,41 @@ static uint32_t hostStyle(unsigned int mask) {
     return NULL;
 }
 
+- (CGError) setStyle: (uint32_t) styleFlags {
+    [super setStyle: styleFlags];
+    uint32_t newStyle = hostStyleFromCGS(styleFlags);
+    uint32_t newAlpha = (styleFlags & kCGSWindowStyleTransparent) ? DH_ALPHA_PREMUL : DH_ALPHA_OPAQUE_X;
+    if (!_shown && !_invalidated && _hwin != NULL && (newStyle != _hostStyle || newAlpha != _hostAlpha)) {
+        _hostStyle = newStyle;
+        _hostAlpha = newAlpha;
+        cgs_rect points = {_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
+        dh_window_desc desc;
+        cgs_frame_to_host(points, _ev.main_max_y, _scalePct, &desc);
+        uint32_t maxW = cgs_max_dim(points.w, desc.w), maxH = cgs_max_dim(points.h, desc.h);
+        if (_hostStyle & DH_STYLE_RESIZABLE) {
+            CGSize display = CGDisplayBounds(CGMainDisplayID()).size;
+            maxW = MIN(MAX(maxW, (uint32_t) ceil(display.width * _scalePct / 100.0)), DH_WINDOW_MAX_DIM);
+            maxH = MIN(MAX(maxH, (uint32_t) ceil(display.height * _scalePct / 100.0)), DH_WINDOW_MAX_DIM);
+        }
+        if (maxW > 0 && maxH > 0 && [self recreateWithWidth: desc.w height: desc.h maxW: maxW maxH: maxH])
+            [self applyFrame: _frame];
+    }
+    return kCGSErrorSuccess;
+}
+
 - (CGError) setRegion: (CGSRegionRef) region {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window shapes are not supported"];
-    return kCGErrorNotImplemented;
+    if (_invalidated || _hwin == NULL || region == NULL)
+        return kCGErrorIllegalArgument;
+    CGRect rect;
+    CGSRegionToRect(region, &rect);
+    if (!(rect.size.width >= 1) || !(rect.size.height >= 1))
+        return kCGErrorIllegalArgument;
+    CGRect frame = CGRectMake(rect.origin.x, _ev.main_max_y - rect.origin.y - rect.size.height,
+                              rect.size.width, rect.size.height);
+    CGError err = [self applyFrame: frame];
+    if (err == kCGSErrorSuccess)
+        [self resizeContentsTo: rect.size];
+    return err;
 }
 
 - (CGSSurface *) createSurface {
@@ -568,12 +640,17 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
     case CGS_ACTION_CLOSE: {
         CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
         [self postToplevelEvent: &close];
+        if (_carbonWindow)
+            _CGSPostWindowEvent(kCGSWindowEventCloseRequested, _windowId, CGRectZero);
         break;
     }
     case CGS_ACTION_FOCUS: {
         CGSToplevelEvent focus = {.kind = action.focused ? kCGSToplevelEventFocusGained : kCGSToplevelEventFocusLost,
                                   .rect = CGRectNull};
         [self postToplevelEvent: &focus];
+        if (_carbonWindow)
+            _CGSPostWindowEvent(action.focused ? kCGSWindowEventActivated : kCGSWindowEventDeactivated,
+                                _windowId, CGRectZero);
         break;
     }
     case CGS_ACTION_SCALE: {
@@ -594,6 +671,12 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
         _ev.frame = (cgs_rect){_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
         CGSToplevelEvent size = {.kind = kCGSToplevelEventFrameChanged, .rect = _frame, .resized = true};
         [self postToplevelEvent: &size];
+        if (_carbonWindow) {
+            [self resizeContentsTo: _frame.size];
+            CGRect cgRect;
+            if ([self getRect: &cgRect] == kCGSErrorSuccess)
+                _CGSPostWindowEvent(kCGSWindowEventBounds, _windowId, cgRect);
+        }
         break;
     }
     case CGS_ACTION_MOVE: {
@@ -604,6 +687,11 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
         _ev.frame.y = _frame.origin.y;
         CGSToplevelEvent move = {.kind = kCGSToplevelEventFrameChanged, .rect = _frame};
         [self postToplevelEvent: &move];
+        if (_carbonWindow) {
+            CGRect cgRect;
+            if ([self getRect: &cgRect] == kCGSErrorSuccess)
+                _CGSPostWindowEvent(kCGSWindowEventBounds, _windowId, cgRect);
+        }
         break;
     }
     case CGS_ACTION_LOG:
@@ -624,6 +712,8 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
     [self releaseHeldButtons];
     CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
     [self postToplevelEvent: &close];
+    if (_carbonWindow)
+        _CGSPostWindowEvent(kCGSWindowEventCloseRequested, _windowId, CGRectZero);
 }
 
 // A tracking loop that waits for the mouse up ends with a synthesised one.

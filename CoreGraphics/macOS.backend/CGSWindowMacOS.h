@@ -18,8 +18,9 @@
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
 
-// A toplevel window of the application's UI layer, drawn by the UI layer into its own backing. The window shows the
-// backing by giving its pixels to the host (-presentBackingBytes:...), and receives the host's mouse and close events.
+// A host window for both AppKit toplevel windows (drawn by the UI layer into its own backing) and CGSNewWindow
+// Carbon/HIToolbox windows (drawn into CGSWindow's contents bitmap and presented via -presentRect:). The window shows
+// pixels by giving them to the host (-presentBackingBytes:...), and receives the host's input, geometry and close events.
 // The host does the compositing, the decoration and the shape, so what it cannot do is refused loudly: every
 // method that is not supported raises an exception whose reason starts with "macOS.backend:".
 
@@ -41,6 +42,7 @@
     uint32_t _hostAlpha; // DH_ALPHA_*
     uint32_t _presentScalePct; // what the UI layer draws at
     BOOL _invalidated, _lostClosePosted;
+    BOOL _carbonWindow; // created via CGSNewWindow: forward events to _CGSPostWindowEvent
     BOOL _shown; // what the UI layer asked for last: SHOW or HIDE
     BOOL _hostShown; // the host took the last SHOW (and no HIDE came after it): only then is a later order no SHOW
     NSMutableArray<NSValue *> *_retired; // cgs_hwin of the windows an enlargement replaced
@@ -52,6 +54,10 @@
 - (instancetype) initToplevelWithAttributes: (const CGSToplevelAttributes *) attributes
                                  connection: (CGSConnectionMacOS *) connection
                                    windowID: (CGSWindowID) windowID;
+// Carbon/HIToolbox window from CGSNewWindow. nil when the region is empty or the host cannot make the window.
+- (instancetype) initWithRegion: (CGSRegionRef) region
+                     connection: (CGSConnectionMacOS *) connection
+                       windowID: (CGSWindowID) windowID;
 // Dispatches what the host's queue of this window holds. Main thread.
 - (void) drainEvents;
 // The display layout changed: the main display's height moves the window's global coordinates.

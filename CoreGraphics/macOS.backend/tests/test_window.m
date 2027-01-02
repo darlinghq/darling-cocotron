@@ -16,10 +16,18 @@
 #pragma clang diagnostic ignored "-Wunused-function"
 
 const CGRect CGRectNull = {{INFINITY, INFINITY}, {0, 0}};
+const CGRect CGRectZero = {{0, 0}, {0, 0}};
 typedef uint32_t CGSWindowID;
 typedef int CGError;
+enum { kCGSErrorSuccess = 0 };
 enum { kCGSToplevelEventCloseRequested, kCGSToplevelEventBackingScaleChanged, kCGSToplevelEventFrameChanged,
        kCGSToplevelEventFocusGained, kCGSToplevelEventFocusLost };
+typedef enum {
+    kCGSWindowEventCloseRequested = 1,
+    kCGSWindowEventActivated = 2,
+    kCGSWindowEventDeactivated = 3,
+    kCGSWindowEventBounds = 4,
+} CGSWindowEventKind;
 typedef struct {
     int kind;
     CGRect rect;
@@ -40,8 +48,20 @@ static cgs_action mouse[40];
 static cgs_action scrolls[4];
 static int toplevel[16];
 static unsigned ntoplevel;
+static int carbonKinds[16];
+static CGRect carbonRects[16];
+static unsigned ncarbon;
+static int resizedCount;
 static int destroyed, hostMade;
 static void note(char c) { trace[ntrace++] = c; trace[ntrace] = 0; }
+static void _CGSPostWindowEvent(CGSWindowEventKind kind, CGSWindowID window, CGRect rect) {
+    (void) window;
+    if (ncarbon < 16) {
+        carbonKinds[ncarbon] = kind;
+        carbonRects[ncarbon] = rect;
+    }
+    ncarbon++;
+}
 
 @interface CGSConnectionMacOS : NSObject
 - (void) postMouseAction: (const cgs_action *) a forWindow: (id) w;
@@ -77,6 +97,7 @@ static void cgs_hwin_destroy(cgs_hwin *h) { destroyed++; note('D'); }
     NSString *_title;
     uint32_t _scalePct, _windowId;
     BOOL _invalidated, _lostClosePosted;
+    BOOL _carbonWindow;
     NSMutableArray<NSValue *> *_retired;
     CGSMacOSDoorbell *_doorbell;
     CGSConnectionMacOS *conn;
@@ -97,6 +118,12 @@ static uint32_t sLoggedWindowEventTypes;
 - (void) cancelRetryTimer { note('c'); }
 - (void) invalidateHost { note('H'); }
 - (void) setProperty: (id) k value: (id) v { note('P'); }
+- (void) resizeContentsTo: (CGSize) size { (void) size; resizedCount++; }
+- (CGError) getRect: (CGRect *) outRect {
+    *outRect = CGRectMake(_frame.origin.x, _ev.main_max_y - _frame.origin.y - _frame.size.height,
+                          _frame.size.width, _frame.size.height);
+    return kCGSErrorSuccess;
+}
 - (cgs_hwin *) makeHostWindowWidth: (uint32_t) w height: (uint32_t) h maxW: (uint32_t) mw maxH: (uint32_t) mh doorbell: (CGSMacOSDoorbell **) d {
     hostMade++;
     *d = calloc(1, sizeof **d);
@@ -110,8 +137,8 @@ static int bad;
 
 static CGSWindowMacOS *fresh(void) {
     memset(trace, 0, sizeof trace);
-    ntrace = nkeys = nmouse = nscroll = ntoplevel = 0;
-    destroyed = hostMade = 0;
+    ntrace = nkeys = nmouse = nscroll = ntoplevel = ncarbon = 0;
+    resizedCount = destroyed = hostMade = 0;
     CGSWindowMacOS *w = [CGSWindowMacOS new];
     w->conn = [CGSConnectionMacOS new];
     w->_windowId = 5;
@@ -269,5 +296,38 @@ int main(void) {
     [w postAction: &a];
     CHECK(w->_frame.origin.x == 40 && w->_frame.origin.y == 650 && w->_frame.size.width == 300 && w->_frame.size.height == 200);
     CHECK(w->_ev.frame.x == 40 && w->_ev.frame.y == 650);
+    CHECK(ncarbon == 0 && resizedCount == 0); // AppKit toplevel window does not post Carbon window events
+
+    // Carbon/HIToolbox window (_carbonWindow = YES): forwards close, focus, size (with resizeContentsTo:), move, and loss.
+    w = fresh();
+    w->_carbonWindow = YES;
+    w->_scalePct = 100;
+    w->_ev.main_max_y = 1000;
+    w->_frame = CGRectMake(10, 500, 200, 100);
+    memset(&a, 0, sizeof a);
+    a.kind = CGS_ACTION_CLOSE;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_FOCUS;
+    a.focused = 1;
+    [w postAction: &a];
+    a.focused = 0;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_SIZE;
+    a.size_w = 320;
+    a.size_h = 240;
+    [w postAction: &a];
+    a.kind = CGS_ACTION_MOVE;
+    a.move_x = 40;
+    a.move_y = 150;
+    [w postAction: &a];
+    [w hostWindowGone];
+    CHECK(ncarbon == 6 && resizedCount == 1);
+    CHECK(carbonKinds[0] == kCGSWindowEventCloseRequested);
+    CHECK(carbonKinds[1] == kCGSWindowEventActivated);
+    CHECK(carbonKinds[2] == kCGSWindowEventDeactivated);
+    CHECK(carbonKinds[3] == kCGSWindowEventBounds && carbonRects[3].size.width == 320 && carbonRects[3].size.height == 240);
+    CHECK(carbonKinds[4] == kCGSWindowEventBounds && carbonRects[4].origin.x == 40 && carbonRects[4].origin.y == 150 &&
+          carbonRects[4].size.width == 320 && carbonRects[4].size.height == 240);
+    CHECK(carbonKinds[5] == kCGSWindowEventCloseRequested);
     return bad;
 }
