@@ -2,7 +2,8 @@
 //
 // Event taps see the input of the other processes: keys typed into a window of one process pass the tap of another one
 // first, which can listen, change or swallow them. They get no key while secure event input is on. A tap that takes too
-// long, stops or dies does not keep the keyboard from working.
+// long, stops or dies does not keep the keyboard from working. What a callback posts with CGEventTapPostEvent goes to the
+// process whose event the callback was given, also while events of several processes wait for the tap.
 //
 // The keys have to come from the window system: appkit-event-tap-other-process.sh runs the test and types what it asks for.
 // The test starts itself again for each process that has a window or a tap.
@@ -29,6 +30,7 @@ static NSString *mode;
 static NSTextField *plain, *secure;
 static NSWindow *window;
 static CFMachPortRef tap;
+static CGEventTapProxy lastProxy;
 
 static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRef event, void *info) {
     if (type == kCGEventTapDisabledByTimeout) {
@@ -55,8 +57,17 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
         CGEventPost(kCGSessionEventTap, more);
         CFRelease(more);
     }
-    if ([mode isEqual: @"proxy"] && character == 'a') {
-        CGEventRef more = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_X, type == kCGEventKeyDown);
+    lastProxy = proxy;
+    if ([mode hasPrefix: @"proxy"] || [mode isEqual: @"listen-proxy"]) { // x in front of a, y in front of b
+        if ([mode isEqual: @"proxy-wait"] && type == kCGEventKeyDown)
+            usleep(250000);
+        if ([mode isEqual: @"proxy-nested"] && character == 'a')
+            CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.25, false);
+        if ([mode isEqual: @"proxy-late"] && type == kCGEventKeyDown)
+            usleep(1500000);
+        if ([mode isEqual: @"proxy-untap"])
+            CFMachPortInvalidate(tap);
+        CGEventRef more = CGEventCreateKeyboardEvent(NULL, character == 'a' ? kVK_ANSI_X : kVK_ANSI_Y, type == kCGEventKeyDown);
         CGEventTapPostEvent(proxy, more);
         CFRelease(more);
     }
@@ -71,6 +82,13 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
     if ([event type] == NSEventTypeKeyDown || [event type] == NSEventTypeKeyUp)
         [received appendFormat: @"%@%c ", [event characters], [event type] == NSEventTypeKeyDown ? '+' : '-'];
     [super sendEvent: event];
+}
+
+- (void) postWithProxy: (NSString *) which {
+    usleep(300000);
+    CGEventRef event = CGEventCreateKeyboardEvent(NULL, kVK_ANSI_X, true);
+    CGEventTapPostEvent([which isEqual: @"last"] ? lastProxy : NULL, event);
+    CFRelease(event);
 }
 
 - (NSString *) perform: (NSArray *) words {
@@ -105,6 +123,15 @@ static CGEventRef tapCallback(CGEventTapProxy proxy, CGEventType type, CGEventRe
     }
     if ([command isEqual: @"mode"])
         mode = [[words objectAtIndex: 1] copy];
+    if ([command isEqual: @"self"]) { // <a or b>, for this process only
+        for (int down = 1; down >= 0; down--) {
+            CGEventRef event = CGEventCreateKeyboardEvent(NULL, [[words objectAtIndex: 1] isEqual: @"a"] ? kVK_ANSI_A : kVK_ANSI_B, down);
+            CGEventPostToPid(getpid(), event);
+            CFRelease(event);
+        }
+    }
+    if ([command isEqual: @"outside"]) // <last or none>: posts with that proxy, from no callback, in 0.3 seconds
+        [self performSelector: @selector(postWithProxy:) withObject: [words objectAtIndex: 1] afterDelay: 0];
     if ([command isEqual: @"enable"])
         CGEventTapEnable(tap, true);
     if ([command isEqual: @"enabled"])
@@ -304,6 +331,55 @@ static int withoutLaunchd(void) {
     return failures != 0;
 }
 
+// CGEventTapPostEvent while events of several processes wait for the tap. Each process posts for itself only.
+static void postedFromTap(void) {
+    Process first = start(), second = start(), other = startTap(first, @"tap proxy-wait 2 0");
+    tell(second, @"received");
+
+    tell(other, @"self a");
+    tell(first, @"self b");
+    expect(see(other, @"received", @"x+ a+ x- a-"), @"x+ a+ x- a-", "what the callback posts for a key of its own process goes there, while a key of another one waits");
+    expect(see(first, @"received", @"y+ b+ y- b-"), @"y+ b+ y- b-", "  and what it posts for that one goes to the other");
+
+    tell(other, @"mode proxy-nested");
+    tell(first, @"self a");
+    usleep(50000);
+    tell(second, @"self b");
+    expect(see(first, @"received", @"x+ a+ x- a-"), @"x+ a+ x- a-", "a callback within another one, for two processes: the first one gets what was posted for it");
+    expect(see(second, @"received", @"y+ b+ y- b-"), @"y+ b+ y- b-", "  and the second one");
+    expect(tell(other, @"received"), @"", "  and the process with the tap nothing");
+
+    tell(other, @"mode pass");
+    tell(other, @"outside last");
+    tell(first, @"self a");
+    expect(see(first, @"received", @"a+ a-"), @"a+ a-", "posted from no callback while a key of another process waits: that one does not get it");
+    expect(see(other, @"received", @"x+"), @"x+", "  but the process that posts");
+    tell(other, @"outside none");
+    expect(see(other, @"received", @"x+"), @"x+", "  which also gets what is posted with no proxy");
+
+    tell(other, @"mode proxy-late");
+    tell(first, @"self a");
+    sleep(3);
+    expect(tell(first, @"received"), @"a+ a-", "posted after the key went on without the tap: the process with the key does not get it");
+    expect(tell(other, @"received"), @"", "  nor the one with the tap");
+    tell(other, @"mode proxy-untap");
+    tell(other, @"enable");
+    usleep(500000);
+    tell(first, @"self a");
+    sleep(1);
+    expect(tell(first, @"received"), @"a+ a-", "the same when the callback has ended its tap");
+    expect(tell(other, @"received"), @"", "  nor the one with the tap");
+    quit(other);
+
+    other = startTap(first, @"tap listen-proxy 2 0");
+    tell(first, @"self a");
+    expect(see(other, @"received", @"x+ x-"), @"x+ x-", "posted by a tap that only listens: its own process gets it");
+    expect(see(first, @"received", @"a+ a-"), @"a+ a-", "  and not the one with the key");
+    quit(other);
+    quit(first);
+    quit(second);
+}
+
 int main(int argc, char **argv) {
     [NSAutoreleasePool new];
     if (argc > 1 && strcmp(argv[1], "helper") == 0)
@@ -450,6 +526,8 @@ int main(int argc, char **argv) {
     expect(tell(other, @"tapped"), @"", "a tap for another process sees nothing of it");
     quit(other);
     quit(front);
+
+    postedFromTap();
 
     // A tap and secure input that have been there for a while
     other = start();

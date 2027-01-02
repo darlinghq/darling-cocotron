@@ -110,6 +110,16 @@ static uint64_t nowNs(void)
 }
 @end
 
+// A callback of an active tap that runs now, and the event it was given: it may have gone on without the tap by now.
+@interface CGEventCallout : NSObject {
+@public
+	CGEventTap* tap;
+	CGEventPass* pass;
+}
+@end
+@implementation CGEventCallout
+@end
+
 // More than a program posts before the first one comes back
 #define kSeenEvents 256
 typedef struct {
@@ -172,6 +182,8 @@ static uint64_t g_nextPass;
 static NSMutableArray* g_pending;
 // Events that came after an event that is held (or after one of these) and wait to go on, in order.
 static NSMutableArray* g_parked;
+// Callbacks of active taps that run now, in the order in which they began.
+static NSMutableArray* g_callouts;
 // Objects that are released once g_lock is dropped: the last release of a tap takes g_lock.
 static NSMutableArray* g_garbage;
 // Events held or parked: while this is not zero a new event may not take the short way.
@@ -721,7 +733,7 @@ static void submitPassLocked(CGEventPass* pass, CGEventTap* via)
 	{
 		for (CGEventPass* held in g_pending)
 		{
-			if (held->waiting == via)
+			if (held->waiting == via && held->answerPort == MACH_PORT_NULL)
 			{
 				viaHolds = YES;
 				break;
@@ -958,6 +970,12 @@ static void cgEventTapCallout(CFMachPortRef mp, void* msg, CFIndex size, void* i
 	pthread_mutex_lock(&g_lock);
 	BOOL abandoned = (pass->timedOutSeq == message->seq);
 	uint64_t sentAt = pass->sentAt;
+	CGEventCallout* callout = [[CGEventCallout alloc] init];
+	callout->tap = tap;
+	callout->pass = pass;
+	if (!g_callouts)
+		g_callouts = [[NSMutableArray alloc] init];
+	[g_callouts addObject: callout];
 	pthread_mutex_unlock(&g_lock);
 
 	if (!abandoned && tap->_enabled)
@@ -978,6 +996,8 @@ static void cgEventTapCallout(CFMachPortRef mp, void* msg, CFIndex size, void* i
 		recordLatency(tap, sentAt);
 
 	pthread_mutex_lock(&g_lock);
+	[g_callouts removeObjectIdenticalTo: callout];
+	[callout release];
 	// The tap may have taken too long while it ran.
 	abandoned = (pass->timedOutSeq == message->seq);
 	if (abandoned)
@@ -1547,16 +1567,19 @@ void CGEventTapPostEvent(CGEventTapProxy proxy, CGEventRef event)
 	pass->event = (CGEventRef) e;
 
 	pthread_mutex_lock(&g_lock);
-	// Posted for an event of another process: that one takes it on from this tap.
-	for (CGEventPass* held in g_pending)
+	// Posted from the callback for an event of another process: that one takes it on from this tap, or drops it when the
+	// event has gone on without the tap. The last callback that began is the one that runs: it can be within another one,
+	// in a run loop of that. The proxy is only compared, as it need not be a tap.
+	CGEventPass* current = nil;
+	for (CGEventCallout* callout in g_callouts)
+		if (callout->tap == tap)
+			current = callout->pass;
+	if (current != nil && current->answerPort != MACH_PORT_NULL)
 	{
-		if (held->waiting == tap && held->answerPort != MACH_PORT_NULL)
-		{
-			_CGEventPortPostAfterTap(held->answerPort, held->ticket, (CGEventRef) e);
-			pthread_mutex_unlock(&g_lock);
-			[pass release];
-			return;
-		}
+		_CGEventPortPostAfterTap(current->answerPort, current->ticket, (CGEventRef) e);
+		pthread_mutex_unlock(&g_lock);
+		[pass release];
+		return;
 	}
 	pthread_mutex_unlock(&g_lock);
 
