@@ -312,11 +312,22 @@ static const NSTimeInterval barHideDelay = 0.5;
 
 // Whether the bar would be wanted if the application were active.
 - (BOOL) barWantedWhileActive {
+    // Asked before anything else that can rule the bar out: asking also tells the other frameworks of the process
+    // whether a window of AppKit carries the menu strip.
+    return [self hasMenuForBar] && !visibleWindowCarriesMenuStrip() && [self barHasPlace];
+}
+
+- (BOOL) barWantedWhenNoWindowCarries {
+    return [self hasMenuForBar] && [self barHasPlace];
+}
+
+- (BOOL) hasMenuForBar {
+    return _menu != nil && NSApp != nil && ![_delegate menuBarControllerDesktopShowsMenu: self];
+}
+
+- (BOOL) barHasPlace {
     // A menu bar window of the Menu Manager of a Carbon application in the same process is the process's bar already
-    return _menu != nil && NSApp != nil &&
-           ![_delegate menuBarControllerDesktopShowsMenu: self] &&
-           !visibleWindowCarriesMenuStrip() && !menuBarHiddenByApplication() &&
-           !_CGSMenuBarWindowShownByOthers(self);
+    return !menuBarHiddenByApplication() && !_CGSMenuBarWindowShownByOthers(self);
 }
 
 + (BOOL) menuBarCoversScreen {
@@ -396,6 +407,8 @@ static void redrawBar(CFRunLoopObserverRef observer, CFRunLoopActivity activity,
     // shown and the windows of the other frameworks of the process (which wake the run loop when that changes).
     [NSWindow _updateMenuStripsForMenuBarVisibility];
     [NSWindow _updateMainWindowMenuStrips];
+    // For the window system: whether the bar is wanted once no window carries the menu.
+    _CGSSetApplicationHasTopMenuBar([controller barWantedWhenNoWindowCarries]);
     if ([controller barWanted] != [controller barShown])
         [controller update];
     [[controller bar] displayIfNeeded];

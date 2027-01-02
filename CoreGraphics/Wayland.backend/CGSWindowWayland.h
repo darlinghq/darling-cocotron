@@ -250,6 +250,7 @@ typedef enum {
     struct CGSWaylandPresentBuffer _uiBuffers[2];
     struct wl_proxy *_uiFrameCallback;
     BOOL _uiReleasePollPending; // a look at the release points of the buffers is scheduled
+    int _uiPresentRunning, _uiPresentWanted; // one thread presents at a time (atomic), see -presentBackingIfPossible
     // The UI layer applied a configure of this showing, and the last one it was told of is not applied yet.
     BOOL _uiConfigureApplied, _uiConfigureUnapplied;
     struct wl_proxy *_uiFractionalScale, *_uiViewport;

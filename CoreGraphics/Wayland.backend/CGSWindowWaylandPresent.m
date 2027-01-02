@@ -148,6 +148,9 @@ static void discardBuffer(CGSConnectionWayland *connection, struct CGSWaylandPre
 // Guards _uiBacking with its size, _uiDrawnElsewhere and _uiInputRegion. Nothing waits or takes another lock under it.
 static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
 
+// The frame callback is replaced by the thread that presents and ended by the main thread; guards the pointer.
+static pthread_mutex_t sFrameCallbackLock = PTHREAD_MUTEX_INITIALIZER;
+
 - (BOOL) presentBackingBytes: (const void *) bytes
                        width: (size_t) width
                       height: (size_t) height
@@ -233,10 +236,12 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
 // backing stays, to be shown again with the next showing.
 - (void) presentSurfaceHidden {
     _uiCommittedSize = CGSizeZero;
+    pthread_mutex_lock(&sFrameCallbackLock);
     if (_uiFrameCallback != NULL) {
         WL.wl_proxy_destroy(_uiFrameCallback);
         _uiFrameCallback = NULL;
     }
+    pthread_mutex_unlock(&sFrameCallbackLock);
     pthread_mutex_lock(&sSizeSyncLock);
     [self forgetSizeSync];
     pthread_mutex_unlock(&sSizeSyncLock);
@@ -613,11 +618,15 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
 }
 
 - (void) frameCallbackDone: (struct wl_proxy *) callback {
-    if (callback != _uiFrameCallback)
-        return;
-    WL.wl_proxy_destroy(_uiFrameCallback);
-    _uiFrameCallback = NULL;
-    [self presentBackingIfPossible];
+    pthread_mutex_lock(&sFrameCallbackLock);
+    const BOOL current = callback == _uiFrameCallback;
+    if (current) {
+        WL.wl_proxy_destroy(_uiFrameCallback);
+        _uiFrameCallback = NULL;
+    }
+    pthread_mutex_unlock(&sFrameCallbackLock);
+    if (current)
+        [self presentBackingIfPossible];
 }
 
 // The compositor answers in order: a configure received before the answer to a sync was sent before the compositor saw
@@ -693,9 +702,23 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
     [self presentBackingIfPossible];
 }
 
+// A window is presented by the thread that drew its contents, and by the main thread when a frame callback or a buffer's
+// release comes: one of them at a time, or both pass the checks, and one destroys the frame callback that the other has
+// just committed, which then never comes and the window shows no frame again. Never waited for (the main thread can be
+// what the presenting thread waits for): the thread that finds another one presenting leaves it the request.
+- (void) presentBackingIfPossible {
+    __atomic_store_n(&_uiPresentWanted, 1, __ATOMIC_SEQ_CST);
+    while (__atomic_load_n(&_uiPresentWanted, __ATOMIC_SEQ_CST) &&
+           !__atomic_exchange_n(&_uiPresentRunning, 1, __ATOMIC_SEQ_CST)) {
+        while (__atomic_exchange_n(&_uiPresentWanted, 0, __ATOMIC_SEQ_CST))
+            [self presentBacking];
+        __atomic_store_n(&_uiPresentRunning, 0, __ATOMIC_SEQ_CST);
+    }
+}
+
 // Copies the backing into a buffer and commits it, at most once per frame callback, and only while the window is ready: shown,
 // configured, the last configure applied by the UI layer, and no change of fullscreen waiting for the compositor's answer.
-- (void) presentBackingIfPossible {
+- (void) presentBacking {
     if (!_uiBackingPending || !_ui || !_shown || _role == CGSWaylandRoleNone || _surface == NULL || !_uiConfigureApplied ||
         _uiConfigureUnapplied || _uiFullscreenSettling || _uiBacking == nil)
         return;
@@ -829,9 +852,11 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
     if (!CGSizeEqualToSize(_uiCommittedSize, CGSizeMake(logicalWidth, logicalHeight)))
         [self syncBeforeSizeCommit];
     _uiCommittedSize = CGSizeMake(logicalWidth, logicalHeight);
+    pthread_mutex_lock(&sFrameCallbackLock);
     if (_uiFrameCallback != NULL)
         WL.wl_proxy_destroy(_uiFrameCallback);
     _uiFrameCallback = [self newFrameCallback];
+    pthread_mutex_unlock(&sFrameCallbackLock);
 
     [self updateWindowGeometryForSize: _uiCommittedSize];
     // fifo (and explicit sync for a dma-buf buffer, if one was attached) must be set before commit.
