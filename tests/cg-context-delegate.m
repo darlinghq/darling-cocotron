@@ -481,12 +481,19 @@ static void testSetCallbacks(void) {
     CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
     CHECK(st.altPaths == 0 && st.paths == 2, "a table with kind 200 installs nothing");
 
+    int expectedAlt = 0;
+#if __LP64__
     // Only the low 32 bits of the first word are the kind.
-    CallbackEntry highBits[1] = {{(1ULL << 32) | deDrawPath, (CGContextDelegateCallback) onDrawPathAlt}};
+    struct {
+        uint64_t kind;
+        CGContextDelegateCallback callback;
+    } highBits[1] = {{(1ULL << 32) | (uint32_t) deDrawPath, (CGContextDelegateCallback) onDrawPathAlt}};
     CGContextDelegateSetCallbacks(delegate, highBits, 1);
     CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
     CHECK(st.altPaths == 1, "high bits of the kind word are ignored");
+    expectedAlt = 1;
     CGContextDelegateSetCallbacks(delegate, valid, 1);
+#endif
 
     // Fewer than 64 kinds exist, so a larger count is not a table.
     CallbackEntry big[65];
@@ -496,7 +503,7 @@ static void testSetCallbacks(void) {
     }
     CGContextDelegateSetCallbacks(delegate, big, 65);
     CGContextFillRect(ctx, CGRectMake(0, 0, 10, 10));
-    CHECK(st.altPaths == 1 && st.paths == 3, "a count above 64 installs nothing");
+    CHECK(st.altPaths == expectedAlt && st.paths == 3, "a count above 64 installs nothing");
 
     CallbackEntry nullCallback[1] = {{deDrawPath, NULL}};
     CGContextDelegateSetCallbacks(delegate, nullCallback, 1);

@@ -16,6 +16,7 @@
 #pragma clang diagnostic ignored "-Wunused-function"
 
 const CGRect CGRectNull = {{INFINITY, INFINITY}, {0, 0}};
+static bool rectIsNull(CGRect r) { return r.origin.x == INFINITY && r.origin.y == INFINITY; }
 const CGRect CGRectZero = {{0, 0}, {0, 0}};
 typedef uint32_t CGSWindowID;
 typedef int CGError;
@@ -322,12 +323,12 @@ int main(void) {
     [w postAction: &a];
     [w hostWindowGone];
     CHECK(ncarbon == 6 && resizedCount == 1);
-    CHECK(carbonKinds[0] == kCGSWindowEventCloseRequested);
-    CHECK(carbonKinds[1] == kCGSWindowEventActivated);
-    CHECK(carbonKinds[2] == kCGSWindowEventDeactivated);
+    CHECK(carbonKinds[0] == kCGSWindowEventCloseRequested && rectIsNull(carbonRects[0]));
+    CHECK(carbonKinds[1] == kCGSWindowEventActivated && rectIsNull(carbonRects[1]));
+    CHECK(carbonKinds[2] == kCGSWindowEventDeactivated && rectIsNull(carbonRects[2]));
     CHECK(carbonKinds[3] == kCGSWindowEventBounds && carbonRects[3].size.width == 320 && carbonRects[3].size.height == 240);
     CHECK(carbonKinds[4] == kCGSWindowEventBounds && carbonRects[4].origin.x == 40 && carbonRects[4].origin.y == 150 &&
           carbonRects[4].size.width == 320 && carbonRects[4].size.height == 240);
-    CHECK(carbonKinds[5] == kCGSWindowEventCloseRequested);
+    CHECK(carbonKinds[5] == kCGSWindowEventCloseRequested && rectIsNull(carbonRects[5]));
     return bad;
 }

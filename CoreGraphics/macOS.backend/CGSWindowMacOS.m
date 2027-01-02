@@ -391,6 +391,7 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
     uint32_t newStyle = hostStyleFromCGS(styleFlags);
     uint32_t newAlpha = (styleFlags & kCGSWindowStyleTransparent) ? DH_ALPHA_PREMUL : DH_ALPHA_OPAQUE_X;
     if (!_shown && !_invalidated && _hwin != NULL && (newStyle != _hostStyle || newAlpha != _hostAlpha)) {
+        uint32_t oldStyle = _hostStyle, oldAlpha = _hostAlpha;
         _hostStyle = newStyle;
         _hostAlpha = newAlpha;
         cgs_rect points = {_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
@@ -404,6 +405,10 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
         }
         if (maxW > 0 && maxH > 0 && [self recreateWithWidth: desc.w height: desc.h maxW: maxW maxH: maxH])
             [self applyFrame: _frame];
+        else {
+            _hostStyle = oldStyle;
+            _hostAlpha = oldAlpha;
+        }
     }
     return kCGSErrorSuccess;
 }
@@ -419,7 +424,7 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
                               rect.size.width, rect.size.height);
     CGError err = [self applyFrame: frame];
     if (err == kCGSErrorSuccess)
-        [self resizeContentsTo: rect.size];
+        [self resizeContentsTo: _frame.size];
     return err;
 }
 
@@ -641,7 +646,7 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
         CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
         [self postToplevelEvent: &close];
         if (_carbonWindow)
-            _CGSPostWindowEvent(kCGSWindowEventCloseRequested, _windowId, CGRectZero);
+            _CGSPostWindowEvent(kCGSWindowEventCloseRequested, _windowId, CGRectNull);
         break;
     }
     case CGS_ACTION_FOCUS: {
@@ -650,7 +655,7 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
         [self postToplevelEvent: &focus];
         if (_carbonWindow)
             _CGSPostWindowEvent(action.focused ? kCGSWindowEventActivated : kCGSWindowEventDeactivated,
-                                _windowId, CGRectZero);
+                                _windowId, CGRectNull);
         break;
     }
     case CGS_ACTION_SCALE: {
@@ -713,7 +718,7 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
     CGSToplevelEvent close = {.kind = kCGSToplevelEventCloseRequested, .rect = CGRectNull};
     [self postToplevelEvent: &close];
     if (_carbonWindow)
-        _CGSPostWindowEvent(kCGSWindowEventCloseRequested, _windowId, CGRectZero);
+        _CGSPostWindowEvent(kCGSWindowEventCloseRequested, _windowId, CGRectNull);
 }
 
 // A tracking loop that waits for the mouse up ends with a synthesised one.

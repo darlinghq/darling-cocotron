@@ -163,7 +163,7 @@ post-key-numpad-mod	CGSConnectionMacOS.m	    if (action->cg_type != CGS_CGEVENT_
 post-key-flags-mask	CGSConnectionMacOS.m	(kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);	(kCGEventFlagMaskNumericPad);
 post-key-nochars	CGSConnectionMacOS.m	else if (action->no_chars)	else if (0)
 post-key-chars	CGSConnectionMacOS.m	        if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString	        if (0)\n            CGEventKeyboardSetUnicodeString
-post-key-chars-prio	CGSConnectionMacOS.m	        if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);\n        else if (action->no_chars)\n            _CGEventKeyboardSetNoCharacters(event);	        if (action->no_chars)\n            _CGEventKeyboardSetNoCharacters(event);\n        else if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);
+post-key-chars-prio	CGSConnectionMacOS.m	        if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);\n        else if (action->no_chars)\n            setEventNoCharacters(event);	        if (action->no_chars)\n            setEventNoCharacters(event);\n        else if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);
 post-key-repeat	CGSConnectionMacOS.m	kCGKeyboardEventAutorepeat, action->repeat);	kCGKeyboardEventAutorepeat, 0);
 post-key-unmod-drop	CGSConnectionMacOS.m	if (action->unmod_len > 0) {	if (0) {
 post-key-unmod-pack	CGSConnectionMacOS.m	(int64_t) action->unmod[i] << (16 * i);	(int64_t) action->unmod[i];

@@ -30,7 +30,9 @@
 #define CGSMACOSHOST_H
 
 #include <pthread.h>
+#if defined(__clang__) || !defined(__OBJC__) /* the ppc ObjC slice gets atomics from its compat header */
 #include <stdatomic.h>
+#endif
 #include <stdint.h>
 
 #include "CGSMacOSPresent.h"

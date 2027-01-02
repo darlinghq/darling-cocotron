@@ -229,7 +229,8 @@ static uint32_t firstScalar(NSString *string) {
 // Actions and questions run the run loop, and the host's event is still being read here.
 - (void) later: (SEL) selector with: (id) object {
     [self performSelector: selector withObject: object afterDelay: 0
-                  inModes: @[ NSDefaultRunLoopMode, NSModalPanelRunLoopMode, NSEventTrackingRunLoopMode ]];
+                  inModes: [NSArray arrayWithObjects: NSDefaultRunLoopMode, NSModalPanelRunLoopMode,
+                                                      NSEventTrackingRunLoopMode, nil]];
 }
 
 - (void) itemChosen: (uint32_t) number {

@@ -75,7 +75,7 @@ static void CGEventKeyboardSetUnicodeString(CGEventRef e, unsigned n, const UniC
     e->nchars = n;
     memcpy(e->chars, s, n * sizeof *s);
 }
-static void _CGEventKeyboardSetNoCharacters(CGEventRef e) { e->no_chars = 1; }
+static void setEventNoCharacters(CGEventRef e) { e->no_chars = 1; }
 static void _CGSEventStreamPost(CGEventRef e) {
     // The event is copied: the poster sets the type of the same event again for the key up of a TEXT.
     post_at[nposted] = ++seq;

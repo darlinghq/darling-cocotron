@@ -25,6 +25,7 @@
 #import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSScreen.h>
 #import <IOKit/hidsystem/IOLLEvent.h>
+#include <dlfcn.h>
 #include <pthread.h>
 #include <string.h>
 
@@ -225,7 +226,7 @@ static int connectionEvent(const dh_event *event, void *context);
     do
         next = last >= INT32_MAX || last == 0 ? 1 : last + 1;
     while (!atomic_compare_exchange_strong(&_nextWindowId, &last, next));
-    return last;
+    return next;
 }
 
 #pragma mark - Doorbells
@@ -444,6 +445,18 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
     CFRelease(event);
 }
 
+// Optional in older CoreGraphics builds (such as nightly PPC); present when CoreGraphics is built from this tree.
+static void (*sSetNoCharacters)(CGEventRef);
+static void resolveSetNoCharacters(void) {
+    sSetNoCharacters = (void (*)(CGEventRef)) dlsym(RTLD_DEFAULT, "_CGEventKeyboardSetNoCharacters");
+}
+static void setEventNoCharacters(CGEventRef event) {
+    static pthread_once_t once = PTHREAD_ONCE_INIT;
+    pthread_once(&once, resolveSetNoCharacters);
+    if (sSetNoCharacters != NULL)
+        sSetNoCharacters(event);
+}
+
 // A scroll wheel event names its window in kCGSTouchWindowNumber: the mouse fields do not belong to it
 // (NSEventQueue.m), and the event carries no native window.
 - (void) postScrollAction: (const cgs_action *) action forWindow: (CGSWindowMacOS *) window {
@@ -487,7 +500,7 @@ static NSDictionary *modeDictionary(const dh_screen_info_t *info) {
         if (action->chars_len > 0)
             CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);
         else if (action->no_chars)
-            _CGEventKeyboardSetNoCharacters(event);
+            setEventNoCharacters(event);
         CGEventSetIntegerValueField(event, kCGKeyboardEventAutorepeat, action->repeat);
         if (action->unmod_len > 0) {
             int64_t packed = 0;
