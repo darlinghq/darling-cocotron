@@ -948,6 +948,17 @@ static BOOL menuStripMainTouched;
     return NSPointInRect([NSEvent mouseLocation], strip);
 }
 
+// The click on the strip gave this window the focus of the window system, which then shows it as the active one,
+// while an auxiliary window is still the key window: asks for the focus to follow the key window. A Wayland
+// compositor may refuse; the keys reach the key window either way.
+- (void) _returnFocusFromStrip {
+    NSWindow *key = [NSApp keyWindow];
+
+    if (NS_EXTRA(NSWindow, self)->_isActive && key != self && [key _isAuxiliaryWindow] && [key isVisible] &&
+        ![key isMiniaturized])
+        [[key _platformWindow] makeKey];
+}
+
 - (void) _setCarriesMenuStrip: (BOOL) carries {
     if (NS_EXTRA(NSWindow, self)->_carriesMenuStrip == carries)
         return;
@@ -5237,7 +5248,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         NSView *view = [_backgroundView hitTest: [event locationInWindow]];
 
         // A press on the strip opens the menu at once and leaves an auxiliary key window key.
-        if (view == nil || view != NS_EXTRA(NSWindow, self)->_menuView || ![self _menuStripLeavesKeyWithAuxiliary]) {
+        BOOL forAuxiliary =
+                view != nil && view == NS_EXTRA(NSWindow, self)->_menuView && [self _menuStripLeavesKeyWithAuxiliary];
+        if (!forAuxiliary) {
             if ([self _withholdsFirstMouseEvent: event fromView: view]) {
                 [self _makeKeyForMouseDownInView: view];
                 break;
@@ -5265,6 +5278,9 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
         _NSControlTrackingBegin(view, event);
         [view mouseDown: event];
         _NSControlTrackingFinish();
+        // The menu is closed now.
+        if (forAuxiliary)
+            [self _returnFocusFromStrip];
         break;
     }
 
