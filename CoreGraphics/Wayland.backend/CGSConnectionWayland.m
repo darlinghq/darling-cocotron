@@ -881,6 +881,7 @@ static const CGEventFlags kHotKeyModifierMask =
 // would. The part of the pass that tells the framework above, which a program in the middle of an event must not run into,
 // is left to the run loop; the next turn of it does that, since nothing is left on the connection to wake it.
 - (void) refreshHardwareState {
+    CGS_SCOPED_POOL; // for the handlers, as in -processPendingEvents
     if (_wlDisplay == NULL || _dispatching || _refreshingInput || !pthread_main_np())
         return;
 
@@ -975,6 +976,7 @@ static const CGEventFlags kHotKeyModifierMask =
 }
 
 - (void) runQueuedPass {
+    CGS_SCOPED_POOL; // as in -processPendingEvents
     BOOL events = __atomic_exchange_n(&_refreshFinishQueued, NO, __ATOMIC_ACQ_REL);
 
     __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
@@ -2645,6 +2647,9 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (BOOL) globalLocation: (CGPoint *) location ofSurface: (struct wl_proxy *) surface point: (CGPoint) point {
+    // The answer is a point, and a program that asks where the mouse is all the time need not have a pool: without this one it
+    // would keep the window, with its picture, after disposing of it.
+    CGS_SCOPED_POOL;
     uint32_t windowID = [self windowIDForSurface: surface];
     CGSWindowWayland *window = windowID != 0 ? (CGSWindowWayland *) [self windowForId: (CGSWindowID) windowID] : nil;
 

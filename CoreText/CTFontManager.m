@@ -4,6 +4,7 @@
 #import <Foundation/Foundation.h>
 #import "CTFontSPI.h"
 #import <Onyx2D/O2Font_freetype.h>
+#import <Onyx2D/O2ScopedPool.h>
 #include <errno.h>
 #include <pthread.h>
 
@@ -75,6 +76,7 @@ static NSMutableSet *installedFaceValues(NSString *key)
 
 CFArrayRef CTFontManagerCopyAvailableFontFamilyNames(void)
 {
+    O2_SCOPED_POOL;
     NSArray *sorted = [[installedFaceValues(@"family") allObjects]
             sortedArrayUsingSelector: @selector(localizedStandardCompare:)];
     return (CFArrayRef) [sorted copy];
@@ -90,6 +92,7 @@ static NSInteger compareCharacters(id a, id b, void *context)
 // (CTFontManagerRegisterGraphicsFont) are not listed.
 CFArrayRef CTFontManagerCopyAvailablePostScriptNames(void)
 {
+    O2_SCOPED_POOL;
     NSMutableSet *names = installedFaceValues(@"postScriptName");
     for (NSString *name in [names allObjects]) {
         if ([name hasPrefix: @"."])

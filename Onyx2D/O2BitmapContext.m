@@ -32,10 +32,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             flipped ? O2AffineTransformIdentity
                     : O2AffineTransformMake(1, 0, 0, -1, 0,
                                             O2ImageGetHeight(surface));
-    O2GState *initialState =
-            [[[O2GState alloc] initWithDeviceTransform: flip] autorelease];
+    // Released, not autoreleased: a program that makes bitmap contexts without an autorelease pool would never free it.
+    O2GState *initialState = [[O2GState alloc] initWithDeviceTransform: flip];
 
     [super initWithGraphicsState: initialState];
+    [initialState release];
     _surface = [surface retain];
     return self;
 }
