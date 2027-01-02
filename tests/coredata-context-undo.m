@@ -89,7 +89,9 @@ int main(void) {
             [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
         child.parentContext = queued;
         checkDefault("a child context", child, NO);
-        NSPersistentDocument *document = [[NSPersistentDocument alloc] init];
+        /* looked up by name: Darling's AppKit headers leave the class out */
+        id document = [[NSClassFromString(@"NSPersistentDocument") alloc] init];
+        CHECK(document != nil);
         CHECK([[document managedObjectContext] undoManager] != nil);
         CHECK([document undoManager] == [[document managedObjectContext] undoManager]);
 
