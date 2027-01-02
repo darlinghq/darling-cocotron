@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSAlert.h>
 #import <AppKit/NSAppearance.h>
 #import <AppKit/NSApplication.h>
@@ -3446,6 +3447,11 @@ static BOOL terminateReplyPending, terminateReply;
 // How many calls of a termination are on the stack, and which termination is the current one.
 static NSUInteger terminateDepth, terminateAttempt;
 
+// Whether -terminate: is still asking the documents.
+- (BOOL) _isTerminateInProgress {
+    return NS_EXTRA(NSApplication, self)->_terminateInProgress;
+}
+
 - (void) terminate: sender {
     NSDocumentController *controller = [NSDocumentController sharedDocumentController];
 
@@ -3655,12 +3661,17 @@ static NSUInteger terminateDepth, terminateAttempt;
 
 // This is a method removed from official headers in 10.4,
 // but it still exists and is widely used.
-// The application menu is the first menu of the main menu; a menu given here is only kept. Setting it leaves the main
-// menu as it is (black-box, macOS 26.7.3).
+// The application menu is the first menu of the main menu; a menu given here is kept, and named as the application
+// menu when it has no name so the menu bar shows the application's name for it (-[NSMainMenuView isApplicationMenuItem:]).
 - (void) setAppleMenu: (NSMenu *) menu {
     [menu retain];
     [NS_EXTRA(NSApplication, self)->_appleMenu release];
     NS_EXTRA(NSApplication, self)->_appleMenu = menu;
+    if (menu == nil)
+        return;
+    if ([menu _name] == nil)
+        [menu _setMenuName: @"_NSAppleMenu"];
+    [[NSNotificationCenter defaultCenter] postNotificationName: _NSMenuDidChangeTitleNotification object: menu];
 }
 
 - (NSMenu *) servicesMenu {

@@ -65,11 +65,14 @@ static const CGEventField kScrollDeltaFields[] = {
 	kCGScrollWheelEventRawDeltaAxis1, kCGScrollWheelEventRawDeltaAxis2,
 };
 
-// What two scroll wheel events must have in common to be one scroll: the same unit, phase and native
-// window (the window under the pointer is not a field of a scroll wheel event).
+// What two scroll wheel events must have in common to be one scroll: the same unit, phase, native window
+// and, for an event of the application (or of a backend that names no native window: macOS.backend), the window
+// number of kCGSTouchWindowNumber. The window under the pointer is not a field of a scroll wheel event.
+// kCGSTouchWindowNumber is 0 on the events of X11 and Wayland, which name their window natively, so for them
+// the comparison is of 0 with 0 and nothing changes.
 static const CGEventField kScrollSameFields[] = {
 	kCGScrollWheelEventIsContinuous, kCGScrollWheelEventScrollPhase, kCGScrollWheelEventMomentumPhase,
-	kCGScrollWheelEventMomentumOptionPhase, kCGSEventNativeWindow,
+	kCGScrollWheelEventMomentumOptionPhase, kCGSEventNativeWindow, kCGSTouchWindowNumber,
 };
 
 // Only the events inside a phase merge: the phase that starts or ends a gesture (began, ended,

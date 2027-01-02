@@ -413,8 +413,24 @@ size_t _CGEventGetKeyCharacters(CGEventRef event, bool ignoringModifiers, UniCha
 		memcpy(out, e->_unicodeString, count * sizeof(UniChar));
 		return count;
 	}
+	// The event was made to have no characters (_CGEventKeyboardSetNoCharacters).
+	if (e->_unicodeDerived && e->_unicodeLength == 0)
+		return 0;
 	CGKeyCode key = (CGKeyCode) e->_fields[kCGKeyboardEventKeycode];
 	return _CGKeyCharacters(key, e->_flags, ignoringModifiers ? kCGKeyCharactersIgnoringModifiers : kCGKeyCharactersWithModifiers, out, max);
+}
+
+// A derived string is never empty, so a derived flag with no string says "no characters": the key code gives none either.
+// CGEventKeyboardSetUnicodeString() with a length of 0 is left as it was (it gives back the characters of the key code).
+// The state survives CGEventCreateCopy and the mach message of a posted event (both carry the flag); CGEventCreateData does
+// not carry the flag, so an event made from its data derives the characters again.
+void _CGEventKeyboardSetNoCharacters(CGEventRef event)
+{
+	CGEvent* e = (CGEvent*) event;
+	if (!e)
+		return;
+	[e setUnicodeString: NULL length: 0];
+	e->_unicodeDerived = YES;
 }
 
 CGEventRef CGEventCreateMouseEvent(CGEventSourceRef source, CGEventType mouseType, CGPoint mouseCursorPosition, CGMouseButton mouseButton)
