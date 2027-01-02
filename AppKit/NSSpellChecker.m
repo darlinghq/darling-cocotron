@@ -566,6 +566,56 @@ static NSString *candidateReplacement(NSString *word) {
 }
 #endif
 
+- (NSArray *) guessesForWord: (NSString *) word {
+    if ([word length] == 0)
+        return nil;
+    return [self guessesForWordRange: NSMakeRange(0, [word length]) inString: word
+                            language: [self language] inSpellDocumentWithTag: 0];
+}
+
+// nil when the orthography does not tell (macOS 10.14.4 and 27.3); the language is not guessed from the text.
+- (NSString *) languageForWordRange: (NSRange) range inString: (NSString *) string
+                         orthography: (NSOrthography *) orthography {
+    return [orthography dominantLanguage];
+}
+
+static BOOL characterIsOneOf(unichar character, const unichar *characters, size_t count) {
+    for (size_t i = 0; i < count; i++)
+        if (characters[i] == character)
+            return YES;
+    return NO;
+}
+
+// Whether what follows takes the place of the space that completing a word added. Like
+// -preventsAutocorrectionBeforeString:language:, it goes by the first character after the word alone.
+// QUIRK: the characters. Not documented. Evidence: black-box observation on macOS 10.14.4 and 27.3 (tier 2) with every
+// character up to U+00FF and in U+2000-U+206F, which also do not depend on the language or the text before.
+// Test: tests/appkit-text-system-apis.m
+- (BOOL) deletesAutospaceBetweenString: (NSString *) preceding andString: (NSString *) following
+                               language: (NSString *) language {
+    static const unichar deleting[] = {' ', '!', ')', ',', '-', '.', '/', ':', ';', '?', ']', '}',
+                                       0xA0, 0x203C, 0x203D, 0x2048, 0x2049};
+    if ([following length] == 0)
+        return NO;
+    return characterIsOneOf([following characterAtIndex: 0], deleting, sizeof(deleting) / sizeof(*deleting));
+}
+
+- (BOOL) preventsAutocorrectionBeforeString: (NSString *) string language: (NSString *) language {
+    static const unichar preventing[] = {'#', '$', '%', '&', '\'', '(', '*', '+', '=', '>', '@', '[', '\\', ']', '^', '_',
+                                         '|', 0x2019};
+    return [string length] > 0 &&
+           characterIsOneOf([string characterAtIndex: 0], preventing, sizeof(preventing) / sizeof(*preventing));
+}
+
++ (BOOL) isAutomaticInlinePredictionEnabled {
+    // The current spell engine does not provide inline predictions.
+    return NO;
+}
+
+- (void) showInlinePredictionForCandidates: (NSArray *) candidates client: (id<NSTextInputClient>) client {
+    // There is no inline-prediction presentation service.
+}
+
 - (NSArray *) guessesForWordRange: (NSRange) range
                          inString: (NSString *) string
                          language: (NSString *) language
@@ -661,11 +711,17 @@ static NSString *candidateReplacement(NSString *word) {
 }
 
 - (void) unlearnWord: (NSString *) word {
-    NSUnimplementedMethod();
+    if (word != nil)
+        [_learnedWords removeObject: word];
+}
+
+- (void) forgetWord: (NSString *) word {
+    [self unlearnWord: word];
 }
 
 - (void) learnWord: (NSString *) word {
-    [_learnedWords addObject: [[word copy] autorelease]];
+    if (word != nil)
+        [_learnedWords addObject: [[word copy] autorelease]];
 }
 
 - (NSArray *) userQuotesArrayForLanguage: (NSString *) language {

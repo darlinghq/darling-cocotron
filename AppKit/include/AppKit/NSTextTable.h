@@ -20,6 +20,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextBlock.h>
 #import <AppKit/AppKitIvarLayout.h>
 
+@class NSTextTableBlock;
+
 typedef NS_ENUM(NSUInteger, NSTextTableLayoutAlgorithm) {
     NSTextTableAutomaticLayoutAlgorithm,
     NSTextTableFixedLayoutAlgorithm
@@ -49,11 +51,9 @@ typedef NS_ENUM(NSUInteger, NSTextTableLayoutAlgorithm) {
 - (void) setHidesEmptyCells: (BOOL) yorn;
 - (void) setLayoutAlgorithm: (NSTextTableLayoutAlgorithm) algorithm;
 
-#if 0
 -(NSRect)boundsRectForBlock:(NSTextTableBlock *)block contentRect:(NSRect)contentRect inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range;
 -(NSRect)rectForBlock:(NSTextTableBlock *)block layoutAtPoint:(NSPoint)point inRect:(NSRect)rect textContainer:(NSTextContainer *)textContainer characterRange:(NSRange)range;
 
 -(void)drawBackgroundForBlock:(NSTextTableBlock *)block withFrame:(NSRect)frame inView:(NSView *)view characterRange:(NSRange)range layoutManager:(NSLayoutManager *)layoutManager;
-#endif
 
 @end

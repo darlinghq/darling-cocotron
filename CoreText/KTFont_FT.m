@@ -166,7 +166,7 @@ static BOOL KTUIFontSpecForType(CTFontUIFontType type, KTUIFontSpec *spec) {
         return NSZeroPoint;
 
     CGSize advance = CGSizeZero;
-    [self getAdvancements: &advance forGlyphs: &current count: 1];
+    [self _getHorizontalAdvances: &advance forGlyphs: &current count: 1];
     // The kerning with the glyph before is folded into the width of the glyph
     // that follows it, so the widths of a run still add up to the kerned line.
     return CGPointMake(advance.width + [self kerningBetweenGlyph: previous andGlyph: current],

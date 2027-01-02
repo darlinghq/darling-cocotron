@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
+#import <Foundation/NSGeometry.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 #import <Foundation/NSDictionary.h>
@@ -144,7 +145,7 @@ APPKIT_EXPORT NSFontDescriptorSystemDesign const NSFontDescriptorSystemDesignRou
 typedef NSString *NSFontTextStyle NS_TYPED_ENUM;
 typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
 
-@interface NSFontDescriptor : NSObject <NSCopying> {
+@interface NSFontDescriptor : NSObject <NSCopying, NSSecureCoding> {
     NSDictionary *_attributes;
     NS_LEGACY_IVAR_PAD(_NSFontDescriptorReserved, 20)
 }
@@ -162,6 +163,8 @@ typedef NSString *NSFontTextStyleOptionKey NS_TYPED_ENUM;
 
 - (nullable id) objectForKey: (NSFontDescriptorAttributeName) attributeKey;
 
+@property(nullable, readonly) NSString *postscriptName;
+@property(nonatomic, readonly) BOOL requiresFontAssetRequest API_AVAILABLE(macos(10.13));
 @property (readonly) CGFloat pointSize;
 - (NSAffineTransform *) matrix;
 - (NSFontSymbolicTraits) symbolicTraits;

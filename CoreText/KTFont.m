@@ -212,8 +212,8 @@ static CGFloat systemTracking(CGFloat size) {
     }
 }
 
-- (void) getAdvancements: (CGSize *) advancements
-               forGlyphs: (const CGGlyph *) glyphs
+- (void) _getHorizontalAdvances: (CGSize *) advancements
+                       forGlyphs: (const CGGlyph *) glyphs
                    count: (NSUInteger) count
 {
     int advances[count];
@@ -244,14 +244,25 @@ static CGFloat systemTracking(CGFloat size) {
 
 // The rest of NSFont's glyph interface. A CTFontRef is toll-free bridged to
 // NSFont, so code holding one can send these messages to it. The glyph
-// parameters are NSGlyph (NSUInteger) as in NSFont.
+// parameters in the legacy methods are NSGlyph (unsigned int).
 
-- (CGRect) boundingRectForGlyph: (NSUInteger) glyph {
-    CGGlyph cgGlyph = (CGGlyph) glyph;
+- (CGRect) boundingRectForGlyph: (unsigned int) glyph {
+    return [self boundingRectForCGGlyph: (CGGlyph) glyph];
+}
+
+- (CGRect) boundingRectForCGGlyph: (CGGlyph) glyph {
     CGRect rect = CGRectZero;
-    CTFontGetBoundingRectsForGlyphs((CTFontRef) self, kCTFontOrientationDefault, &cgGlyph,
-                                    &rect, 1);
+    [self getBoundingRects: &rect forCGGlyphs: &glyph count: 1];
     return rect;
+}
+
+- (void) getBoundingRects: (CGRect *) rects forCGGlyphs: (const CGGlyph *) glyphs count: (NSUInteger) count {
+    if (rects == NULL || glyphs == NULL || count == 0)
+        return;
+    CTFontRef font = (CTFontRef) self;
+    CTFontOrientation orientation = KTFontIsVertical(self)
+            ? kCTFontOrientationVertical : kCTFontOrientationHorizontal;
+    CTFontGetBoundingRectsForGlyphs(font, orientation, glyphs, rects, count);
 }
 
 // NSNativeShortGlyphPacking
@@ -268,10 +279,37 @@ static CGFloat systemTracking(CGFloat size) {
 }
 
 - (CGSize) advancementForGlyph: (uint32_t) glyph {
-    CGGlyph cgGlyph = (CGGlyph) glyph;
+    return [self advancementForCGGlyph: (CGGlyph) glyph];
+}
+
+- (CGSize) advancementForCGGlyph: (CGGlyph) glyph {
     CGSize advance = CGSizeZero;
-    [self getAdvancements: &advance forGlyphs: &cgGlyph count: 1];
+    [self getAdvancements: &advance forCGGlyphs: &glyph count: 1];
     return advance;
+}
+
+- (void) getAdvancements: (CGSize *) advancements forCGGlyphs: (const CGGlyph *) glyphs count: (NSUInteger) count {
+    if (advancements == NULL || glyphs == NULL || count == 0)
+        return;
+    CTFontRef font = (CTFontRef) self;
+    CTFontOrientation orientation = KTFontIsVertical(self)
+            ? kCTFontOrientationVertical : kCTFontOrientationHorizontal;
+    CTFontGetAdvancesForGlyphs(font, orientation, glyphs, advancements, count);
+}
+
+- (void) getAdvancements: (CGSize *) advancements forGlyphs: (const unsigned int *) glyphs count: (NSUInteger) count {
+    if (advancements == NULL || glyphs == NULL)
+        return;
+    CGGlyph converted[128];
+    while (count != 0) {
+        NSUInteger length = MIN(count, sizeof(converted) / sizeof(*converted));
+        for (NSUInteger i = 0; i < length; i++)
+            converted[i] = (CGGlyph) glyphs[i];
+        [self getAdvancements: advancements forCGGlyphs: converted count: length];
+        count -= length;
+        glyphs += length;
+        advancements += length;
+    }
 }
 
 - (CGSize) maximumAdvancement {
@@ -285,7 +323,7 @@ static CGFloat systemTracking(CGFloat size) {
         NSUInteger batch = MIN((NSUInteger) batchSize, glyphCount - offset);
         for (NSUInteger i = 0; i < batch; i++)
             glyphs[i] = (CGGlyph) (offset + i);
-        [self getAdvancements: advances forGlyphs: glyphs count: batch];
+        [self _getHorizontalAdvances: advances forGlyphs: glyphs count: batch];
         for (NSUInteger i = 0; i < batch; i++) {
             max.width = MAX(max.width, advances[i].width);
             max.height = MAX(max.height, advances[i].height);
