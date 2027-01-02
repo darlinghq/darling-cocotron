@@ -572,6 +572,9 @@ static char observedProgressKey;
 - _replacementKeyPathForBinding: (id) binding {
     if ([binding isEqual: @"value"])
         return @"doubleValue";
+    // the binding's name has no setter; key-value coding needs the property's name to reach -setIndeterminate:
+    if ([binding isEqual: @"isIndeterminate"])
+        return @"indeterminate";
     return [super _replacementKeyPathForBinding: binding];
 }
 

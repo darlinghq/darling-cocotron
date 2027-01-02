@@ -171,7 +171,7 @@ static void isReadOnlyBindingInit(void) {
         @"title", @"alternateTitle", @"attributedTitle", @"toolTip", @"label",
         @"font", @"fontBold", @"fontItalic", @"fontName", @"fontSize", @"fontFamilyName",
         @"textColor", @"backgroundColor", @"image", @"alternateImage",
-        @"minValue", @"maxValue", @"warningValue", @"criticalValue", @"animate",
+        @"minValue", @"maxValue", @"warningValue", @"criticalValue", @"animate", @"isIndeterminate",
         nil];
     viewOnlyContentBindings = [[NSSet alloc] initWithObjects:
         @"content", @"contentObjects", @"contentValues", @"contentArray", @"contentSet",
