@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSAttributedString.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontCollection.h>
+#import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontFamily.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSFontPanel.h>
@@ -266,8 +267,20 @@ static Class _fontPanelFactory;
 - (NSArray *) availableFontNamesMatchingFontDescriptor:
         (NSFontDescriptor *) descriptor
 {
-    NSUnimplementedMethod();
-    return nil;
+    if (descriptor == nil)
+        return [NSArray array];
+
+    NSArray *matches = [descriptor matchingFontDescriptorsWithMandatoryKeys: nil];
+    NSMutableArray *names = [NSMutableArray arrayWithCapacity: [matches count]];
+    NSMutableSet *seen = [NSMutableSet setWithCapacity: [matches count]];
+    for (NSFontDescriptor *match in matches) {
+        NSString *name = [match postscriptName];
+        if (name != nil && ![seen containsObject: name]) {
+            [seen addObject: name];
+            [names addObject: name];
+        }
+    }
+    return names;
 }
 
 - (NSArray *) availableFontNamesWithTraits: (NSFontTraitMask) traits {
@@ -733,8 +746,18 @@ static const char NSFontManagerEnabledKey;
 }
 
 - (NSDictionary *) convertAttributes: (NSDictionary *) attributes {
-    NSUnimplementedMethod();
-    return nil;
+    if (attributes == nil)
+        return nil;
+
+    NSMutableDictionary *result = [[attributes mutableCopy] autorelease];
+    id fontObj = [result objectForKey: NSFontAttributeName];
+    NSFont *font = _NSFontUnwrappingUIFont(fontObj);
+    if ([font isKindOfClass: [NSFont class]]) {
+        NSFont *converted = [self convertFont: font];
+        if (converted != nil && converted != font)
+            [result setObject: converted forKey: NSFontAttributeName];
+    }
+    return result;
 }
 
 - (void) addFontTrait: sender {
