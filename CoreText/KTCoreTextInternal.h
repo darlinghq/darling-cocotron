@@ -3,6 +3,8 @@
 #import <CoreText/CTRun.h>
 #import <CoreText/CTStringAttributes.h>
 #import "CTLineSPI.h"
+#include <math.h>
+#include <stdbool.h>
 
 @class NSString;
 
@@ -75,6 +77,25 @@ void **KTFontShaperSlot(CTFontRef font);
 // a font without colour bitmaps.
 __attribute__((visibility("hidden")))
 CFIndex KTFontGetPictureGlyphs(CTFontRef font, const UniChar *characters, CFIndex count, CGGlyph *glyphs);
+
+static inline bool KTCoreTextIsFiniteRect(CGRect rect)
+{
+    return isfinite(rect.origin.x) && isfinite(rect.origin.y) &&
+           isfinite(rect.size.width) && isfinite(rect.size.height);
+}
+
+static inline bool KTCoreTextIsFiniteTransform(CGAffineTransform t)
+{
+    return isfinite(t.a) && isfinite(t.b) && isfinite(t.c) &&
+           isfinite(t.d) && isfinite(t.tx) && isfinite(t.ty);
+}
+
+// Returns CGRectNull when a valid run has no visible ink glyphs (so callers
+// unioning multiple runs do not pull origin toward zero). Sets *outValid to
+// false on invalid arguments or non-finite transforms.
+__attribute__((visibility("hidden")))
+CGRect KTCoreTextRunImageBounds(CTRunRef run, const CGAffineTransform *textMatrix,
+                                CFRange range, bool *outValid);
 
 CFIndex KTCoreTextDictionaryGetIndex(CFDictionaryRef dictionary,
                                     CFStringRef key);

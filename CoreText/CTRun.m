@@ -1,6 +1,7 @@
 #import <CoreText/CTRun.h>
 #import <Foundation/NSException.h>
 #import "KTCoreTextInternal.h"
+#include "KTDefaultIgnorables.h"
 #import "CTFontSPI.h"
 #include <string.h>
 #include <math.h>
@@ -155,14 +156,118 @@ double CTRunGetTypographicBounds(CTRunRef run, CFRange range, CGFloat *ascent,
     return width;
 }
 
+CGRect KTCoreTextRunImageBounds(CTRunRef run, const CGAffineTransform *textMatrix,
+                                CFRange range, bool *outValid)
+{
+    if (outValid != NULL)
+        *outValid = false;
+    if (run == NULL)
+        return CGRectNull;
+    CFIndex glyphCount = CTRunGetGlyphCount(run);
+    if (range.location < 0 || range.length < 0 || range.location > glyphCount ||
+        (range.location == glyphCount && range.length > 0))
+        return CGRectNull;
+    if (textMatrix != NULL && !KTCoreTextIsFiniteTransform(*textMatrix))
+        return CGRectNull;
+
+    range = normalizedRange(run, range);
+    if (range.length == 0) {
+        if (outValid != NULL)
+            *outValid = true;
+        return CGRectNull;
+    }
+
+    CFDictionaryRef attributes = CTRunGetAttributes(run);
+    if (attributes == NULL)
+        return CGRectNull;
+    CTFontRef font = (CTFontRef)CFDictionaryGetValue(attributes, kCTFontAttributeName);
+    if (font == NULL)
+        return CGRectNull;
+    const CGGlyph *glyphs = CTRunGetGlyphsPtr(run);
+    const CGPoint *positions = CTRunGetPositionsPtr(run);
+    if (glyphs == NULL || positions == NULL)
+        return CGRectNull;
+    glyphs += range.location;
+    positions += range.location;
+
+    if (outValid != NULL)
+        *outValid = true;
+
+    bool hasMatrix = textMatrix != NULL && !CGAffineTransformIsIdentity(*textMatrix);
+    bool transformPerGlyph = hasMatrix && (textMatrix->b != 0 || textMatrix->c != 0);
+
+    enum { KT_BOUNDS_STACK_CAP = 128 };
+    CGRect rects[KT_BOUNDS_STACK_CAP];
+    CGRect total = CGRectNull;
+    CFIndex offset = 0;
+    while (offset < range.length) {
+        CFIndex chunk = range.length - offset;
+        if (chunk > KT_BOUNDS_STACK_CAP)
+            chunk = KT_BOUNDS_STACK_CAP;
+        const CGGlyph *chunkGlyphs = glyphs + offset;
+        const CGPoint *chunkPositions = positions + offset;
+        // Skip the chunk if the font has no graphics font (leaving rects unset)
+        // or if every glyph in the chunk has an empty bounding box.
+        CGRect chunkBounds = CTFontGetBoundingRectsForGlyphs(font, kCTFontOrientationDefault,
+                                                             chunkGlyphs, rects, chunk);
+        if (!CGRectIsNull(chunkBounds) && !CGRectIsEmpty(chunkBounds)) {
+            for (CFIndex i = 0; i < chunk; ++i) {
+                if (chunkGlyphs[i] == KT_DELETED_GLYPH)
+                    continue;
+                CGRect rect = rects[i];
+                CGPoint pos = chunkPositions[i];
+                if (CGRectIsNull(rect) || CGRectIsEmpty(rect) ||
+                    !KTCoreTextIsFiniteRect(rect) || !isfinite(pos.x) || !isfinite(pos.y))
+                    continue;
+                rect = CGRectStandardize(rect);
+                rect.origin.x += pos.x;
+                rect.origin.y += pos.y;
+                if (!isfinite(rect.origin.x) || !isfinite(rect.origin.y) ||
+                    !isfinite(rect.origin.x + rect.size.width) ||
+                    !isfinite(rect.origin.y + rect.size.height))
+                    continue;
+                if (transformPerGlyph) {
+                    rect = CGRectApplyAffineTransform(rect, *textMatrix);
+                    if (CGRectIsNull(rect) || !KTCoreTextIsFiniteRect(rect))
+                        continue;
+                    rect = CGRectStandardize(rect);
+                }
+                CGRect merged = CGRectUnion(total, rect);
+                if (!KTCoreTextIsFiniteRect(merged))
+                    continue;
+                total = merged;
+            }
+        }
+        offset += chunk;
+    }
+
+    if (!CGRectIsNull(total) && hasMatrix && !transformPerGlyph) {
+        CGRect transformed = CGRectApplyAffineTransform(total, *textMatrix);
+        if (CGRectIsNull(transformed) || !KTCoreTextIsFiniteRect(transformed)) {
+            if (outValid != NULL)
+                *outValid = false;
+            return CGRectNull;
+        }
+        total = CGRectStandardize(transformed);
+    }
+    return total;
+}
+
 CGRect CTRunGetImageBounds(CTRunRef run, CGContextRef context, CFRange range)
 {
-    CGFloat ascent = 0;
-    CGFloat descent = 0;
-    CGFloat leading = 0;
-    CGFloat width = CTRunGetTypographicBounds(run, range, &ascent, &descent,
-                                               &leading);
-    return CGRectMake(0, -descent, width, ascent + descent + leading);
+    if (run == NULL)
+        return CGRectNull;
+    CGAffineTransform textMatrix;
+    const CGAffineTransform *matrixPtr = NULL;
+    if (context != NULL) {
+        textMatrix = CGContextGetTextMatrix(context);
+        matrixPtr = &textMatrix;
+    }
+    bool valid = false;
+    CGRect bounds = KTCoreTextRunImageBounds(run, matrixPtr, range, &valid);
+    if (!valid)
+        return CGRectNull;
+    return CGRectIsNull(bounds) ? CGRectZero : bounds;
 }
 
 CGAffineTransform CTRunGetTextMatrix(CTRunRef run)
