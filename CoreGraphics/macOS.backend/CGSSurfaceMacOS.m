@@ -277,8 +277,6 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
         }
     }
 
-    [delegate release];
-    [win release];
     pthread_mutex_lock(&_lock);
     if (presented)
         _hasPresented = YES;
@@ -286,6 +284,8 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
     if (_inFlightPresents == 0)
         pthread_cond_broadcast(&_drainCond);
     pthread_mutex_unlock(&_lock);
+    [delegate release];
+    [win release];
     return presented ? 1 : 0;
 }
 
