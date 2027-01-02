@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <Foundation/NSBundle.h>
 #import <Foundation/NSGeometry.h>
 #import <Foundation/NSMapTable.h>
 #import <Foundation/NSObject.h>
@@ -50,4 +51,9 @@ APPKIT_EXPORT NSString *const NSHelpManagerSystemBook;
 - (void) openHelpAnchor: (NSString *) anchor inBook: (NSString *) bookName;
 
 - (BOOL) registerBooksInBundle: (NSBundle *) bundle;
+@end
+
+@interface NSBundle (NSBundleHelpExtension)
+// The help the bundle has for the key, or nil.
+- (NSAttributedString *) contextHelpForKey: (NSString *) key;
 @end

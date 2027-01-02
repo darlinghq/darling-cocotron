@@ -929,6 +929,18 @@ static char const *AdditionalLSOpenOptionsKey = "NSWorkspaceOpenConfiguration._a
 
 @end
 
+@implementation NSWorkspaceAuthorization
+@end
+
+// Does what the process itself may do; its errors are those of an ordinary file manager.
+@implementation NSFileManager (NSWorkspaceAuthorization)
+
++ (instancetype) fileManagerWithAuthorization: (NSWorkspaceAuthorization *) authorization {
+    return [[[self alloc] init] autorelease];
+}
+
+@end
+
 NSNotificationName const NSWorkspaceDidHideApplicationNotification = @"NSWorkspaceDidHideApplicationNotification";
 NSNotificationName const NSWorkspaceDidUnhideApplicationNotification = @"NSWorkspaceDidUnhideApplicationNotification";
 NSString * const NSWorkspaceVolumeLocalizedNameKey = @"NSWorkspaceVolumeLocalizedNameKey";
