@@ -1558,6 +1558,22 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
     return shown;
 }
 
+- (NSArray *) _itemsWithAlternates {
+    NSMutableArray *result = [NSMutableArray array];
+    NSMenuItem *previous = nil;
+
+    for (NSMenuItem *item in [self itemArray]) {
+        if (isAlternateOfItem(item, previous)) {
+            if (![previous isHidden] && [result lastObject] != previous)
+                [result addObject: previous];
+            if (![item isHidden])
+                [result addObject: item];
+        }
+        previous = item;
+    }
+    return result;
+}
+
 @end
 
 // Values observed on macOS 26.1 (black-box probe of the exported symbols).
