@@ -10,9 +10,18 @@ static int deallocCount;
 
 #define CHECK(cond, msg) do { if (!(cond)) { printf("FAIL %d: %s\n", __LINE__, msg); failures++; } } while (0)
 
-@interface NSApplication (DockTileTest)
-- (void) _checkForReleasedWindows;
-@end
+// The application looks for released windows at the start of an event pass, before
+// the delayed updates of a window, which retain it, have run: one pass is not enough.
+static void drainReleasedWindows(void) {
+    for (int pass = 0; pass < 10; pass++) {
+        @autoreleasepool {
+            [NSApp nextEventMatchingMask: NSEventMaskAny
+                               untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
+                                  inMode: NSDefaultRunLoopMode
+                                 dequeue: NO];
+        }
+    }
+}
 
 @interface TrackedWindow : NSWindow
 @end
@@ -51,7 +60,7 @@ int main(void) {
         [win close];
         [win release];
     }
-    [[NSApplication sharedApplication] _checkForReleasedWindows];
+    drainReleasedWindows();
     CHECK(deallocCount == 1, "window deallocates without retain cycle from dockTile");
     CHECK([retainedTile owner] == nil, "dockTile owner cleared to nil on window dealloc");
     [retainedTile release];
