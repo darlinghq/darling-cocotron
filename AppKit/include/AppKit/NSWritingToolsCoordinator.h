@@ -30,7 +30,6 @@ typedef NSInteger NSWritingToolsCoordinatorState API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextAnimation API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextReplacementReason API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextUpdateReason API_AVAILABLE(macos(15.2));
-typedef NSUInteger NSWritingToolsResultOptions API_AVAILABLE(macos(15.0));
 
 // Never called: there are no Writing Tools.
 API_AVAILABLE(macos(15.2))
