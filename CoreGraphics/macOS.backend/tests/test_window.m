@@ -150,6 +150,7 @@ static uint32_t sLoggedWindowEventTypes;
 - (void) invalidateHost { note('H'); }
 - (void) setProperty: (id) k value: (id) v { note('P'); }
 - (void) resizeContentsTo: (CGSize) size { (void) size; resizedCount++; }
+- (void) notifySurfacesSizeAndScale {}
 - (CGError) getRect: (CGRect *) outRect {
     *outRect = CGRectMake(_frame.origin.x, _ev.main_max_y - _frame.origin.y - _frame.size.height,
                           _frame.size.width, _frame.size.height);

@@ -18,15 +18,37 @@
  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
  SOFTWARE. */
 
-// Surfaces carry OpenGL contexts, which the macOS backend does not have. The window refuses to make one; this class
-// exists to refuse the two methods that only a surface has.
-
 #ifndef CGSSURFACEMACOS_H
 #define CGSSURFACEMACOS_H
 
+#import <CoreGraphics/CGSMacOSSurface.h>
 #import <CoreGraphics/CGSSurface.h>
+#include <pthread.h>
 
-@interface CGSSurfaceMacOS : CGSSurface
+@protocol CGSSurfaceMacOSPresentDelegate <NSObject>
+- (BOOL) surfaceDidPresentBytes: (const void *) bytes
+                          width: (uint32_t) width
+                         height: (uint32_t) height
+                    bytesPerRow: (uint32_t) bytesPerRow
+                         opaque: (BOOL) opaque;
+@end
+
+@interface CGSSurfaceMacOS : CGSSurface {
+    pthread_mutex_t _lock;
+    cgs_macos_surface _surface;
+    CGRect _framePt; // in parent window points, top-left origin
+    CGSize _windowSizePt;
+    BOOL _invalidated;
+    BOOL _hasPresented;
+    id<CGSSurfaceMacOSPresentDelegate> _presentDelegate; // not retained: owner clears on dealloc
+}
+
+- (void) setPresentDelegate: (id<CGSSurfaceMacOSPresentDelegate>) delegate;
+- (void) setOpaque: (BOOL) opaque;
+- (void) updateBackingScalePct: (uint32_t) scalePct;
+- (void) updateWindowSize: (CGSize) windowSizePt;
+- (BOOL) hasPresented;
+
 @end
 
 #endif

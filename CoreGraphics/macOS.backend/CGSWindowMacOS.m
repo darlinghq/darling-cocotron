@@ -194,6 +194,13 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
 // What the host holds of this window goes: the doorbell source before the window (it belongs to the window's queue).
 - (void) invalidateHost {
     [self cancelRetryTimer];
+    NSArray *surfaces = nil;
+    @synchronized(_surfaces) {
+        surfaces = [[_surfaces allValues] copy];
+    }
+    for (CGSSurface *surface in surfaces)
+        [surface invalidate];
+    [surfaces release];
     CGSConnectionMacOS *connection = [self macConnection];
     [connection removeDoorbell: _doorbell];
     _doorbell = NULL;
@@ -311,6 +318,20 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
 // The frame in Cocoa global points (bottom left of the main display, y up). A size above what the window was made for
 // makes it again (hidden or shown), and is clamped only when it cannot be recreated, with the frame that holds reported
 // to the UI layer.
+- (void) notifySurfacesSizeAndScale {
+    NSArray *surfaces = nil;
+    @synchronized(_surfaces) {
+        surfaces = [[_surfaces allValues] copy];
+    }
+    for (CGSSurface *surface in surfaces) {
+        if ([surface isKindOfClass: [CGSSurfaceMacOS class]]) {
+            [(CGSSurfaceMacOS *) surface updateWindowSize: _frame.size];
+            [(CGSSurfaceMacOS *) surface updateBackingScalePct: _scalePct];
+        }
+    }
+    [surfaces release];
+}
+
 - (CGError) applyFrame: (CGRect) frame {
     if (_invalidated || _hwin == NULL)
         return kCGErrorIllegalArgument;
@@ -346,6 +367,7 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
     }
     _frame = CGRectMake(points.x, points.y, points.w, points.h);
     _ev.frame = points;
+    [self notifySurfacesSizeAndScale];
     if (clamped) {
         NSLog(@"macOS.backend: window %u cannot be larger than %u x %u pixels, it was made that size", _windowId,
               _hwin->max_w, _hwin->max_h);
@@ -486,8 +508,17 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
 }
 
 - (CGSSurface *) createSurface {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: surfaces are not supported at G3"];
-    return nil;
+    if (_invalidated)
+        return nil;
+    CGSSurfaceID surfaceID = atomic_fetch_add(&_nextSurfaceId, 1);
+    CGSSurfaceMacOS *surface = [[CGSSurfaceMacOS alloc] initWithWindow: self surfaceID: surfaceID];
+    if (surface == nil)
+        return nil;
+    @synchronized(_surfaces) {
+        [_surfaces setObject: surface forKey: [NSNumber numberWithInt: surfaceID]];
+    }
+    [surface release];
+    return surface;
 }
 
 typedef struct {
@@ -733,6 +764,7 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
         _ev.frame = (cgs_rect){_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
         CGSToplevelEvent size = {.kind = kCGSToplevelEventFrameChanged, .rect = _frame, .resized = true};
         [self postToplevelEvent: &size];
+        [self notifySurfacesSizeAndScale];
         if (_carbonWindow) {
             [self resizeContentsTo: _frame.size];
             CGRect cgRect;
