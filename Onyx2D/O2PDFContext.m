@@ -21,7 +21,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSData.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
+#include <limits.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #import <Foundation/NSPathUtilities.h>
 #import <Foundation/NSProcessInfo.h>
@@ -474,56 +476,55 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
     [self contentWithString: @"Q "];
 }
 
-- (void) emitCurrentGState {
-    O2GState *gState = O2ContextCurrentGState(self); {
-        const O2Float *components = O2ColorGetComponents(gState->_strokeColor);
+- (void) emitColor: (O2ColorRef) color isStroke: (BOOL) isStroke {
+    if (color == nil)
+        return;
 
-        switch ([O2ColorGetColorSpace(gState->_strokeColor) type]) {
+    O2ColorSpaceRef colorSpace = O2ColorGetColorSpace(color);
+    if (colorSpace == nil)
+        return;
 
-        case kO2ColorSpaceModelMonochrome:
-            [self contentWithFormat: @"%f G ", components[0]];
-            break;
+    const O2Float *components = O2ColorGetComponents(color);
 
-        case kO2ColorSpaceModelRGB:
-            [self contentWithFormat: @"%f %f %f RG ", components[0],
-                                     components[1], components[2]];
-            break;
+    switch ([colorSpace type]) {
 
-        case kO2ColorSpaceModelCMYK:
-            [self contentWithFormat: @"%f %f %f %f K ", components[0],
-                                     components[1], components[2],
-                                     components[3]];
-            break;
+    case kO2ColorSpaceModelMonochrome:
+        [self contentWithFormat: isStroke ? @"%f G " : @"%f g ", components[0]];
+        break;
 
-        default:
-            O2UnimplementedMethod();
-            break;
+    case kO2ColorSpaceModelRGB:
+        [self contentWithFormat: isStroke ? @"%f %f %f RG " : @"%f %f %f rg ",
+                                 components[0], components[1], components[2]];
+        break;
+
+    case kO2ColorSpaceModelCMYK:
+        [self contentWithFormat: isStroke ? @"%f %f %f %f K " : @"%f %f %f %f k ",
+                                 components[0], components[1], components[2],
+                                 components[3]];
+        break;
+
+    default: {
+        O2ColorSpaceRef rgbSpace = O2ColorSpaceCreateDeviceRGB();
+        O2ColorRef rgbColor =
+                O2ColorCreateCopyByMatchingToColorSpace(rgbSpace, color);
+        if (rgbColor != NULL) {
+            const O2Float *rgb = O2ColorGetComponents(rgbColor);
+            [self contentWithFormat: isStroke ? @"%f %f %f RG " : @"%f %f %f rg ",
+                                     rgb[0], rgb[1], rgb[2]];
+            O2ColorRelease(rgbColor);
+        } else {
+            [self contentWithString: isStroke ? @"0 0 0 RG " : @"0 0 0 rg "];
         }
-    } {
-        const O2Float *components = O2ColorGetComponents(gState->_fillColor);
-
-        switch ([O2ColorGetColorSpace(gState->_fillColor) type]) {
-
-        case kO2ColorSpaceModelMonochrome:
-            [self contentWithFormat: @"%f g ", components[0]];
-            break;
-
-        case kO2ColorSpaceModelRGB:
-            [self contentWithFormat: @"%f %f %f rg ", components[0],
-                                     components[1], components[2]];
-            break;
-
-        case kO2ColorSpaceModelCMYK:
-            [self contentWithFormat: @"%f %f %f %f k ", components[0],
-                                     components[1], components[2],
-                                     components[3]];
-            break;
-
-        default:
-            O2UnimplementedMethod();
-            break;
-        }
+        O2ColorSpaceRelease(rgbSpace);
+        break;
     }
+    }
+}
+
+- (void) emitCurrentGState {
+    O2GState *gState = O2ContextCurrentGState(self);
+    [self emitColor: gState->_strokeColor isStroke: YES];
+    [self emitColor: gState->_fillColor isStroke: NO];
 
     // The opacity of the fill and the stroke is not part of the colour
     // operators, it is the /ca and /CA entries of a graphics state parameter
@@ -661,33 +662,83 @@ static BOOL O2PDFReadBoxes(NSDictionary *info, O2Rect *boxes, BOOL *present) {
            advances: (const O2Size *) advances
               count: (NSUInteger) count
 {
-    // FIXME: use advances if not null
+    if (count == 0 || glyphs == NULL)
+        return;
+
+    O2GState *state = O2ContextCurrentGState(self);
+    O2Font *font = O2GStateFont(state);
+    if (font == nil)
+        return;
 
     [self emitSaveGState];
     [self emitCurrentGState];
     [self contentWithString: @"BT "];
 
-    O2GState *state = O2ContextCurrentGState(self);
-    O2PDFObject *pdfObject = [O2GStateFont(state)
+    O2PDFObject *pdfObject = [font
             encodeReferenceWithContext: self
                                   size: O2GStatePointSize(state)];
     O2PDFObject *name = [self nameForResource: pdfObject inCategory: "Font"];
 
-    [self contentWithFormat: @"%@ %f Tf ", name,
-                             O2GStatePointSize(O2ContextCurrentGState(self))];
+    [self contentWithFormat: @"%@ %f Tf ", name, O2GStatePointSize(state)];
 
     O2AffineTransform matrix = O2ContextGetTextMatrix(self);
     [self contentWithFormat: @"%f %f %f %f %f %f Tm ", matrix.a, matrix.b,
                              matrix.c, matrix.d, matrix.tx, matrix.ty];
 
-    unsigned char text[count];
+    if (advances != NULL) {
+        NSUInteger i;
+        for (i = 0; i < count; i++) {
+            unsigned char byte = 0;
+            if (i > 0)
+                [self contentWithFormat: @"%f %f Td ", advances[i - 1].width,
+                                         advances[i - 1].height];
+            [font getMacRomanBytes: &byte forGlyphs: glyphs + i length: 1];
+            [self contentPDFStringWithBytes: &byte length: 1];
+            [self contentWithString: @"Tj "];
+        }
+        O2ContextConcatAdvancesToTextMatrix(self, advances, count);
+    } else {
+        enum { STACK_BYTES = 256 };
+        unsigned char stackText[STACK_BYTES];
+        unsigned char *heapText = NULL;
+        unsigned char *text = stackText;
+        if (count > STACK_BYTES) {
+            heapText = malloc(count);
+            if (heapText == NULL) {
+                [self contentWithString: @"ET "];
+                [self emitRestoreGState];
+                return;
+            }
+            text = heapText;
+        }
 
-    [O2GStateFont(O2ContextCurrentGState(self)) getMacRomanBytes: text
-                                                       forGlyphs: glyphs
-                                                          length: count];
+        NSUInteger offset = 0;
+        while (offset < count) {
+            NSUInteger chunk = count - offset;
+            if (chunk > (NSUInteger) INT_MAX)
+                chunk = (NSUInteger) INT_MAX;
+            [font getMacRomanBytes: text + offset
+                         forGlyphs: glyphs + offset
+                            length: (unsigned) chunk];
+            offset += chunk;
+        }
 
-    [self contentPDFStringWithBytes: text length: count];
-    [self contentWithString: @" Tj "];
+        [self contentPDFStringWithBytes: text length: count];
+        [self contentWithString: @" Tj "];
+        free(heapText);
+
+        O2Size defaultAdvances[64];
+        offset = 0;
+        while (offset < count) {
+            NSUInteger chunk = count - offset;
+            if (chunk > 64)
+                chunk = 64;
+            O2ContextGetDefaultAdvances(self, glyphs + offset, defaultAdvances,
+                                        chunk);
+            O2ContextConcatAdvancesToTextMatrix(self, defaultAdvances, chunk);
+            offset += chunk;
+        }
+    }
 
     [self contentWithString: @"ET "];
     [self emitRestoreGState];
