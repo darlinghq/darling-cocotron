@@ -49,6 +49,8 @@ int main(void) {
                                                      styleMask: NSWindowStyleMaskBorderless
                                                        backing: NSBackingStoreBuffered
                                                          defer: NO] autorelease];
+        [win setReleasedWhenClosed: NO];
+        [win orderFront: nil];
         DirtyTrackingView *v = [[[DirtyTrackingView alloc] initWithFrame: NSMakeRect(80, 80, 100, 100)] autorelease];
         [[win contentView] addSubview: v];
         [v setFrameRotation: 30.0];
@@ -61,8 +63,9 @@ int main(void) {
         CHECK(v->drawCount >= 1, "rotated partial repaint drew");
         // With the fix: 10x10 converts once to window (~13.66 -> integral 14) and back (~19.12).
         // Without the fix: it round-trips twice (~19.12 -> ~26.12 -> integral 27 -> ~36.88).
-        CHECK(NSWidth(v->lastDirty) <= 22.0 && NSHeight(v->lastDirty) <= 22.0,
-              "rotated partial repaint avoids double bbox growth");
+        CHECK(NSWidth(v->lastDirty) >= 10.0 && NSHeight(v->lastDirty) >= 10.0 &&
+              NSWidth(v->lastDirty) <= 22.0 && NSHeight(v->lastDirty) <= 22.0,
+              "rotated partial repaint covers patch without double bbox growth");
 
         // 2. NSClipView copy-on-scroll falls back to redisplay when clip view or document view is rotated
         SpyClipView *clip = [[[SpyClipView alloc] initWithFrame: NSMakeRect(10, 10, 100, 100)] autorelease];
