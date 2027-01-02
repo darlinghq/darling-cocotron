@@ -18,6 +18,7 @@
 
 #import "MacOSMenuBar.h"
 #import "../private-include/AppKit/NSMenu+Private.h"
+#import "../private-include/AppKit/NSMenuBarController.h"
 #include <stdlib.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSMenuItem.h>
@@ -48,22 +49,40 @@ static void beforeWaiting(CFRunLoopObserverRef observer, CFRunLoopActivity activ
     [(MacOSMenuBar *) info update];
 }
 
+static NSString *hostApplicationName(NSMenuItem *firstItem) {
+    NSString *appName = [NSMenuBarController applicationName];
+    if ([appName length] != 0)
+        return appName;
+    if (firstItem == nil)
+        return @"";
+    return [[[firstItem submenu] title] length] != 0 ? [[firstItem submenu] title] : [firstItem title];
+}
+
 - (instancetype) initWithConnection: (CGSConnection *) connection {
     if ((self = [super init]) == nil)
         return nil;
-    // An empty menu asks whether there is a bar. It has to be known before the first window decides where its menu goes.
-    if (![connection respondsToSelector: @selector(setHostMenuItems:count:text:length:)] ||
-        ![connection setHostMenuItems: NULL count: 0 text: NULL length: 0]) {
+    if (![connection respondsToSelector: @selector(setHostMenuItems:count:text:length:)]) {
         [self release];
         return nil;
     }
-    _connection = connection;
     _sent = calloc(1, sizeof *_sent);
     _built = calloc(1, sizeof *_built);
     if (_sent == NULL || _built == NULL) {
         [self release];
         return nil;
     }
+    // An initial entry carries the app's name while probing whether the host has a menu bar.
+    NSString *appName = [NSMenuBarController applicationName];
+    if ([appName length] != 0)
+        mab_menu_add(_sent, 0, DH_MENU_SUBMENU, DH_MENU_ENABLED, 0, 0, [appName UTF8String]);
+    if (![connection setHostMenuItems: _sent->count != 0 ? _sent->items : NULL
+                                count: _sent->count
+                                 text: _sent->text_len != 0 ? _sent->text : NULL
+                               length: _sent->text_len]) {
+        [self release];
+        return nil;
+    }
+    _connection = connection;
     CFRunLoopObserverContext context = {.version = 0, .info = self};
     _observer = CFRunLoopObserverCreate(kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0, beforeWaiting, &context);
     CFRunLoopAddObserver(CFRunLoopGetMain(), _observer, kCFRunLoopCommonModes);
@@ -149,7 +168,8 @@ static uint32_t firstScalar(NSString *string) {
         // The bar holds menus only: a title that is an item itself has nothing to open.
         if ([title isHidden] || [title submenu] == nil)
             continue;
-        NSString *name = [[[title submenu] title] length] != 0 ? [[title submenu] title] : [title title];
+        NSString *name = first ? hostApplicationName(title)
+                               : ([[[title submenu] title] length] != 0 ? [[title submenu] title] : [title title]);
         uint32_t number = mab_menu_add(_built, 0, DH_MENU_SUBMENU, DH_MENU_ENABLED, 0, 0, [name UTF8String]);
         if (number == 0)
             break;
