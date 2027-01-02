@@ -74,6 +74,8 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
         BOOL _drawsBackground;
         BOOL _drawsCellBackground;
         BOOL _refusesFirstResponder;
+        NSMutableDictionary *_cellToolTips;
+        NSMutableArray *_cellToolTipTags;
     NS_EXTRA_IVARS_END(NSMatrix)
 }
 
