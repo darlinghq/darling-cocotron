@@ -1275,7 +1275,7 @@ static Class _rulerViewClass = nil;
 }
 
 - (NSCursor *) documentCursor {
-    return NS_EXTRA(NSScrollView, self)->_documentCursor;
+    return [_clipView documentCursor];
 }
 
 - (CGFloat) magnification {
@@ -1602,11 +1602,7 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) setDocumentCursor: (NSCursor *) cursor {
-    [_clipView discardCursorRects];
-    [NS_EXTRA(NSScrollView, self)->_documentCursor release];
-    NS_EXTRA(NSScrollView, self)->_documentCursor = [cursor retain];
-    if (NS_EXTRA(NSScrollView, self)->_documentCursor != nil)
-        [_clipView addCursorRect: [_clipView bounds] cursor: NS_EXTRA(NSScrollView, self)->_documentCursor];
+    [_clipView setDocumentCursor: cursor];
 }
 
 - (void) setAutohidesScrollers: (BOOL) value {
@@ -1837,9 +1833,6 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     [self _updateFloatingSubviewContainers];
 
     [self reflectScrolledClipView: _clipView];
-    [_clipView discardCursorRects];
-    if (NS_EXTRA(NSScrollView, self)->_documentCursor != nil)
-        [_clipView addCursorRect: [_clipView bounds] cursor: NS_EXTRA(NSScrollView, self)->_documentCursor];
 }
 
 // The document with the content inset above it, which the vertical scroller scrolls through.
