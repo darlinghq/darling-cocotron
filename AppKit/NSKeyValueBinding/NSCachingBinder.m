@@ -107,6 +107,9 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
             isPlaceholder = YES;
         }
 
+        if (![self allowsReverseTransformation])
+            editable = NO;
+
         if ([self conditionallySetsEditable])
             [_source setEditable: editable];
         if ([self conditionallySetsEnabled])

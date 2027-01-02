@@ -255,6 +255,9 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
                 containsPlaceholder = isPlaceholder = YES;
         }
 
+        if (![binder allowsReverseTransformation])
+            isEditable = NO;
+
         if (!isPlaceholder)
             dstValue = [binder transformedObject: dstValue];
 
