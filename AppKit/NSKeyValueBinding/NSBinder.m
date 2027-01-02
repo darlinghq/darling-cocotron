@@ -351,6 +351,8 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
                          change: (NSDictionary *) change
                         context: (void *) context
 {
+    // Setting the value can reorder bound content and unbind the view that owns this binder
+    [[self retain] autorelease];
 
     NSBindingDebugLog(
             kNSBindingDebugLogLevel1,

@@ -330,7 +330,7 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
     }
 
     if (isValidKeyPath == NO || (inPlace && currentValue == value) ||
-        (currentValue != value && [currentValue isEqual: value] == NO)) {
+        (currentValue != value && ![self isCurrentValue: currentValue equalTo: value])) {
         // Only update the source if the value is actually different
         NSBindingDebugLog(kNSBindingDebugLogLevel2,
                           @"setting value: %@ on _source: %@ forKeyPath: %@",
@@ -367,6 +367,11 @@ NSString *NSFormatDisplayPattern(NSString *pattern, id *values,
     if (containsPlaceholder &&
         [_source respondsToSelector: @selector(_setCurrentValueIsPlaceholder:)])
         [_source _setCurrentValueIsPlaceholder: YES];
+}
+
+// Whether the source already has the destination's value, so that it is not set again
+- (BOOL) isCurrentValue: (id) currentValue equalTo: (id) value {
+    return [currentValue isEqual: value];
 }
 
 - (void) syncUp {
