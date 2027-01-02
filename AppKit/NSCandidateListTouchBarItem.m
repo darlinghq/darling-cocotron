@@ -24,14 +24,6 @@
 #import "NSWeakOwner.h"
 
 
-@implementation NSView (NSCandidateListTouchBarItem)
-
-- (NSCandidateListTouchBarItem *) candidateListTouchBarItem {
-    return nil;
-}
-
-@end
-
 @implementation NSCandidateListTouchBarItem
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSCandidateListTouchBarItem, allowsCollapsing, _allowsCollapsing, BOOL, allowsCollapsing, setAllowsCollapsing:)

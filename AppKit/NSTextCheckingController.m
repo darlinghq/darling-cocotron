@@ -379,9 +379,4 @@ static BOOL checkingContainsRange(NSRange outer, NSRange inner) {
     return self;
 }
 
-- (NSCandidateListTouchBarItem *) candidateListTouchBarItem {
-    // The text view exposes no candidate item unless a subclass supplies one.
-    return nil;
-}
-
 @end
