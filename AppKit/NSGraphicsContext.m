@@ -70,8 +70,6 @@ NSString *const NSGraphicsContextPSFormat = @"NSGraphicsContextPSFormat";
     NS_EXTRA(NSGraphicsContext, self)->_isDrawingToScreen = YES;
     NS_EXTRA(NSGraphicsContext, self)->_isFlipped = NO;
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription = [[window deviceDescription] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
     if (![NSThread isMainThread])
         NS_EXTRA(NSGraphicsContext, self)->_flushedWindow = [window windowNumber];
     return self;
@@ -85,8 +83,6 @@ NSString *const NSGraphicsContextPSFormat = @"NSGraphicsContextPSFormat";
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription =
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: NO]
                                          forKey: NSDeviceIsScreen] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
     return self;
 }
 
@@ -120,7 +116,6 @@ NSString *const NSGraphicsContextPSFormat = @"NSGraphicsContextPSFormat";
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription =
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: YES]
                                          forKey: NSDeviceIsScreen] copy];
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
     return self;
 }
 
@@ -323,7 +318,6 @@ NSMutableArray *NSCurrentFocusStack() {
 
 - (void) setShouldAntialias: (BOOL) flag {
     CGContextSetShouldAntialias(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, flag);
-    NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = flag;
 }
 
 - (void) setImageInterpolation: (NSImageInterpolation) value {
@@ -332,7 +326,6 @@ NSMutableArray *NSCurrentFocusStack() {
 
 - (void) setColorRenderingIntent: (NSColorRenderingIntent) value {
     CGContextSetRenderingIntent(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, (CGColorRenderingIntent)value);
-    NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = value;
 }
 
 - (void) setCompositingOperation: (NSCompositingOperation) value {
@@ -343,11 +336,10 @@ NSMutableArray *NSCurrentFocusStack() {
 
 - (void) setPatternPhase: (NSPoint) phase {
     CGContextSetPatternPhase(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, CGSizeMake(phase.x, phase.y));
-    NS_EXTRA(NSGraphicsContext, self)->_patternPhase = phase;
 }
 
 - (BOOL) shouldAntialias {
-    return NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias;
+    return CGContextGetShouldAntialias(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
 }
 
 - (NSImageInterpolation) imageInterpolation {
@@ -355,7 +347,7 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (NSColorRenderingIntent) colorRenderingIntent {
-    return NS_EXTRA(NSGraphicsContext, self)->_renderingIntent;
+    return (NSColorRenderingIntent) CGContextGetRenderingIntent(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
 }
 
 // QUIRK: this is the blend mode of the CGContext, and the operations that are not Porter-Duff ones (highlight and
@@ -372,7 +364,9 @@ NSMutableArray *NSCurrentFocusStack() {
 }
 
 - (NSPoint) patternPhase {
-    return NS_EXTRA(NSGraphicsContext, self)->_patternPhase;
+    CGSize phase = CGContextGetPatternPhase(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+
+    return NSMakePoint(phase.width, phase.height);
 }
 
 - (CIContext *) CIContext {

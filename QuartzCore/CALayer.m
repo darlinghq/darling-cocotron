@@ -1118,6 +1118,7 @@ static char CALayerModelLayerKey;
     [copy setGeometryFlipped: [self isGeometryFlipped]];
     [copy setCornerRadius: [self cornerRadius]];
     [copy setCornerCurve: [self cornerCurve]];
+    NS_EXTRA(CALayer, copy)->_wantsDynamicContentScaling = NS_EXTRA(CALayer, self)->_wantsDynamicContentScaling;
     [copy setMaskedCorners: [self maskedCorners]];
     [copy setBorderWidth: [self borderWidth]];
     [copy setBorderColor: [self borderColor]];
@@ -1278,6 +1279,7 @@ static BOOL isOpaqueBlack(CGColorRef color) {
 // Subclasses add their keys by overriding -_encodeAttributes:.
 - (void) encodeWithCoder: (NSCoder *) coder {
     CAArchiveWriter *writer = [CAArchiveWriter writerWithCoder: coder];
+    [writer setLayer: self];
     [self _encodeAttributes: writer];
     [writer finish];
 }
@@ -1287,6 +1289,8 @@ static BOOL isOpaqueBlack(CGColorRef color) {
     [w encodeBool: NS_EXTRA(CALayer, self)->_allowsGroupOpacity forKey: @"allowsGroupOpacity"];
     [w encodeObject: NS_EXTRA(CALayer, self)->_contentsFormat forKey: @"contentsFormat"];
     [w encodeObject: NS_EXTRA(CALayer, self)->_cornerCurve forKey: @"cornerCurve"];
+    if (NS_EXTRA(CALayer, self)->_wantsDynamicContentScaling)
+        [w encodeBool: YES forKey: @"wantsDynamicContentScaling"];
 
     if ([NS_EXTRA(CALayer, self)->_sublayers count] > 0)
         [w encodeArray: NS_EXTRA(CALayer, self)->_sublayers forKey: @"sublayers"];
@@ -1458,6 +1462,8 @@ static BOOL isOpaqueBlack(CGColorRef color) {
         NS_EXTRA(CALayer, self)->_bounds = rect;
     if ([r decodeFloat: &single forKey: @"opacity"])
         NS_EXTRA(CALayer, self)->_opacity = single;
+    if ([r decodeBool: &flag forKey: @"wantsDynamicContentScaling"])
+        NS_EXTRA(CALayer, self)->_wantsDynamicContentScaling = flag;
     if ([r decodeBool: &flag forKey: @"opaque"])
         NS_EXTRA(CALayer, self)->_opaque = flag;
     if ([r decodeDouble: &real forKey: @"contentsScale"])
@@ -1697,6 +1703,16 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
     NS_EXTRA(CALayer, self)->_cornerRadius = value;
     [self _markShadowChanged];
     [self _startContextTimer];
+}
+
+// Dynamic content scaling needs a display-list backing store. Keep the
+// request for callers while drawing with the existing contents scale.
+NS_EXTRA_SYNTHESIZE_ASSIGN(CALayer, wantsDynamicContentScaling, _wantsDynamicContentScaling, BOOL, wantsDynamicContentScaling, setWantsDynamicContentScaling:)
+
+// QUIRK: 1.528665 for the continuous curve. Only documented as a factor to multiply the radius with. Evidence: black-box
+// observation on macOS 26.7.3 and 27.3 (tier 2). Test: test_quirk_corner_curve_factor in tests/appkit-controls-properties.m
++ (CGFloat) cornerCurveExpansionFactor: (CALayerCornerCurve) curve {
+    return [curve isEqualToString: kCACornerCurveContinuous] ? CAContinuousCornerExtent : 1;
 }
 
 - (CALayerCornerCurve) cornerCurve {
@@ -2492,6 +2508,42 @@ static CGRect applyToRect(CATransform3D m, CGRect rect) {
         maxY = MAX(maxY, corners[i].y);
     }
     return CGRectMake(minX, minY, maxX - minX, maxY - minY);
+}
+
+// Whether the layer itself can be what a point hits, and not only its sublayers
+- (BOOL) _isHitItself {
+    return YES;
+}
+
+// The farthest descendant at the point, which is in the coordinates of the superlayer.
+// QUIRK: a fully transparent layer is not hit, a sublayer outside of its superlayer is unless the superlayer masks to its
+// bounds, and a mask layer cuts off what is outside of its bounds. Not documented. Evidence: black-box observation on
+// macOS 10.14.4, 26.7.3 and 27.3 (tier 2). Test: test_quirk_layer_hit_test in tests/appkit-controls-properties.m
+- (CALayer *) hitTest: (CGPoint) point {
+    if ([self isHidden] || ![self allowsHitTesting] || [self opacity] <= 0)
+        return nil;
+
+    CGPoint local = [self convertPoint: point fromLayer: [self superlayer]];
+    BOOL inside = [self containsPoint: local];
+    CALayer *mask = [self mask];
+
+    if ((!inside && [self masksToBounds]) ||
+        (mask != nil && ![mask containsPoint: [mask convertPoint: local fromLayer: self]]))
+        return nil;
+
+    CALayer *best = nil;
+    CGFloat bestZ = 0;
+    for (CALayer *child in [[self sublayers] reverseObjectEnumerator]) {
+        CGFloat z = [child zPosition];
+        if (best != nil && z <= bestZ)
+            continue;
+        CALayer *hit = [child hitTest: local];
+        if (hit != nil) {
+            best = hit;
+            bestZ = z;
+        }
+    }
+    return best ?: (inside && [self _isHitItself] ? self : nil);
 }
 
 // The point is in the layer's own coordinates; whether it is hidden does not matter.
@@ -3559,6 +3611,10 @@ static void makeLayerDefaults(void) {
     static pthread_once_t once = PTHREAD_ONCE_INIT;
     pthread_once(&once, makeLayerDefaults);
     return [layerDefaults objectForKey: key];
+}
+
+- (BOOL) shouldArchiveValueForKey: (NSString *) key {
+    return YES;
 }
 
 // Whether a change of the property needs the layer redrawn; none of CALayer's own do.

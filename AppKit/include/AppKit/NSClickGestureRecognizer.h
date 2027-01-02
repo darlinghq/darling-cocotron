@@ -28,6 +28,8 @@
     NS_EXTRA_IVARS_BEGIN(NSClickGestureRecognizer)
         NSInteger _numberOfClicksRequired;
         BOOL _numberOfClicksRequiredSet; // NO until set: the count is 1
+        NSInteger _numberOfTouchesRequired;
+        BOOL _numberOfTouchesRequiredSet; // NO until set: the count is 1
         BOOL _hadAllButtons;
         NSUInteger _buttonMask;
         NSUInteger _pressedButtons; // those of the mask
@@ -40,5 +42,6 @@
 // All of these buttons have to be down together for a click (1: the primary one, 2: the secondary one, and so on).
 @property NSUInteger buttonMask;
 @property NSInteger numberOfClicksRequired;
+@property NSInteger numberOfTouchesRequired API_AVAILABLE(macos(10.12.2));
 
 @end

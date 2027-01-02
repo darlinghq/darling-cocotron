@@ -1,4 +1,5 @@
 /* Copyright (c) 2007 Christopher J. W. Lloyd
+Copyright (C) 2027 Marco Rolappe
 
 Permission is hereby granted, free of charge, to any person obtaining a copy of
 this software and associated documentation files (the "Software"), to deal in
@@ -81,6 +82,12 @@ void CGColorRelease(CGColorRef self) {
 
 CGColorRef CGColorCreate(CGColorSpaceRef colorSpace, const CGFloat *components)
 {
+    // QUIRK: without a colour space or without components there is no colour. Not documented. Black-box observation
+    // on macOS 15.8.3 (arm64 and x86_64, tier 2).
+    // Test: tests/coregraphics-display-color-space.c
+    if (colorSpace == NULL || components == NULL)
+        return NULL;
+
     return (CGColorRef)O2ColorCreate((O2ColorSpaceRef)colorSpace, components);
 }
 

@@ -1,6 +1,7 @@
 #include <AppKit/NSTextInput.h>
 #include <AppKit/NSTextInput_Internal.h>
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSAttributedString.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSKeyboardBinding.h>
@@ -59,6 +60,11 @@ NSString *const NSTextInsertionUndoableAttributeName = @"NSTextInsertionUndoable
     return self;
 }
 
+- (void) dealloc {
+    NS_EXTRA_FREE(NSTextInputContext, self);
+    [super dealloc];
+}
+
 - (id<NSTextInputClient>) client {
     return _client;
 }
@@ -84,6 +90,34 @@ static BOOL hidesCursorAccessories;
 }
 
 - (void) deactivate {
+}
+
+- (BOOL) acceptsGlyphInfo {
+    // Until it is set, the attributes that the client takes decide.
+    if (!NS_EXTRA(NSTextInputContext, self)->_acceptsGlyphInfoSet)
+        return [[_client validAttributesForMarkedText] containsObject: NSGlyphInfoAttributeName];
+    return NS_EXTRA(NSTextInputContext, self)->_acceptsGlyphInfo;
+}
+
+- (void) setAcceptsGlyphInfo: (BOOL) acceptsGlyphInfo {
+    NS_EXTRA(NSTextInputContext, self)->_acceptsGlyphInfo = acceptsGlyphInfo;
+    NS_EXTRA(NSTextInputContext, self)->_acceptsGlyphInfoSet = YES;
+}
+
+- (void) textInputClientDidUpdateSelection {
+    [self invalidateCharacterCoordinates];
+}
+
+- (void) textInputClientWillStartScrollingOrZooming {
+    // The backend owns the candidate window and offers no suspension hook.
+}
+
+- (void) textInputClientDidScroll {
+    [self invalidateCharacterCoordinates];
+}
+
+- (void) textInputClientDidEndScrollingOrZooming {
+    [self invalidateCharacterCoordinates];
 }
 
 - (void) invalidateCharacterCoordinates {

@@ -125,6 +125,18 @@ static char centersPlaceholderKey;
     [self setNeedsDisplay: YES];
 }
 
+- (NSRect) searchTextBounds {
+    return [self rectForSearchTextWhenCentered: [self centersPlaceholder]];
+}
+
+- (NSRect) searchButtonBounds {
+    return [self rectForSearchButtonWhenCentered: [self centersPlaceholder]];
+}
+
+- (NSRect) cancelButtonBounds {
+    return [self rectForCancelButtonWhenCentered: [self centersPlaceholder]];
+}
+
 // The parts are where the cell lays them out in the field's bounds.
 // QUIRK: the centred layout is the same as the other one: both are returned
 // for either argument, whatever centersPlaceholder, the placeholder and the

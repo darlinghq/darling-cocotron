@@ -392,6 +392,14 @@ static const CGEventFlags kHotKeyModifierMask =
 
 @implementation CGSConnectionWayland
 
+- (void) getKeyRepeatDelay: (CFTimeInterval *) delay interval: (CFTimeInterval *) interval {
+    if (_keyboard != NULL)
+        [_keyboardDecoder getKeyRepeatDelay: delay interval: interval];
+    else
+        [super getKeyRepeatDelay: delay interval: interval];
+}
+
+
 + (BOOL) isAvailable {
     // WaylandBackendSelected() is the decision AppKit's Wayland backend makes too (see
     // WaylandLibrary.h); CGS.m selects by NSPriority alone, so asking the same question keeps

@@ -43,6 +43,7 @@ APPKIT_EXPORT const NSAppearanceName NSAppearanceNameFunctionRow; // Undocumente
 // Undocumented: whether the macOS 26 system design is in use.
 APPKIT_EXPORT BOOL NSSolariumEnabled(void);
 
+@class NSBundle;
 @class NSColor;
 
 // Legacy ABI instance size: Apple's 28 bytes (see AppKitIvarLayout.h).
@@ -57,6 +58,7 @@ APPKIT_EXPORT BOOL NSSolariumEnabled(void);
 
 // One shared appearance per known name; nil for any other name.
 + (nullable NSAppearance *) appearanceNamed: (NSAppearanceName) name;
+- (nullable instancetype) initWithAppearanceNamed: (NSAppearanceName) name bundle: (nullable NSBundle *) bundle;
 
 @property(readonly, copy) NSAppearanceName name;
 // YES for the two vibrant appearances (NSAppearanceNameVibrantLight and ...VibrantDark), NO for the others.

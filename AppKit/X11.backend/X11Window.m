@@ -352,7 +352,8 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
         kind = kCGSToplevelKindDropdownMenu;
     } else if (isPopUp) {
         kind = kCGSToplevelKindPopupMenu;
-    } else if (presentation == DarlingWindowPresentationPopup) {
+    } else if (presentation == DarlingWindowPresentationPopup && ![delegate _isPopoverWindow]) {
+        // A popover can have the keyboard, which a window manager need not give to a menu: it is a utility window.
         // A tool tip never takes the focus and does not react to the mouse; any other pop-up is a
         // pop-up menu to the window manager.
         kind = !canBecomeKey && [delegate ignoresMouseEvents] ? kCGSToplevelKindTooltip : kCGSToplevelKindPopupMenu;

@@ -939,6 +939,11 @@ extern size_t _CGEventGetKeyCharacters(CGEventRef event, bool ignoringModifiers,
 
 #ifdef __OBJC__
 @class CGSConnection;
+// How long a key is held until it repeats, and the time between repeats, in seconds. GUESS: a keyboard that is set to not
+// repeat answers CGS_KEY_REPEAT_OFF, a time nobody waits for.
+#define CGS_KEY_REPEAT_OFF 86400.0
+COREGRAPHICS_EXPORT void _CGSGetKeyRepeatSettings(CFTimeInterval *delay, CFTimeInterval *interval);
+
 CGSConnection* _CGSConnectionForID(CGSConnectionID connId);
 CGSConnection* _CGSConnectionFromEventRecord(const CGSEventRecordPtr record);
 #endif

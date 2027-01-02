@@ -75,6 +75,8 @@ void propagateAppearanceChangeToView(NSView *view);
 // inactive application the keyboard when it asks, or does not say whose window has it (Wayland): there such a panel
 // is like any other.
 - (BOOL) _isNonactivatingPanel;
+// Whether this is the window of an NSPopover.
+- (BOOL) _isPopoverWindow;
 - (void) _scheduleKeyViewLoopRecalculation;
 - (void) _flushKeyViewLoop;
 - (BOOL) _awaitsPlatformActivation;
