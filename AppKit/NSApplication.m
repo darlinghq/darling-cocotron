@@ -2998,6 +2998,15 @@ static BOOL responderChainContains(id start, id obj) {
     [self updateWindows];
 }
 
+// The display backend reports the input focus moving between two windows of
+// the application as the focus leaving one window and then arriving in the
+// other. The application must not resign in between, as on macOS, so the
+// decision to resign is taken once the current run-loop pass has finished,
+// and is dropped when a window has taken the focus by then.
+static BOOL resignPending;
+// Set when the window system itself reported another client having the focus.
+static BOOL resignForced;
+
 // Whether a window of this application may ask the window system for the input focus now. Ordering a
 // window in and making it key does not make an inactive application the active one (activation is
 // -activateIgnoringOtherApps:, or the user choosing one of its windows), so once launching is over an
@@ -3895,15 +3904,6 @@ static NSUInteger terminateDepth, terminateAttempt;
                               object: self];
     }
 }
-
-// The display backend reports the input focus moving between two windows of
-// the application as the focus leaving one window and then arriving in the
-// other. The application must not resign in between, as on macOS, so the
-// decision to resign is taken once the current run-loop pass has finished,
-// and is dropped when a window has taken the focus by then.
-static BOOL resignPending;
-// Set when the window system itself reported another client having the focus.
-static BOOL resignForced;
 
 static NSTimeInterval lastActivationTime;
 
