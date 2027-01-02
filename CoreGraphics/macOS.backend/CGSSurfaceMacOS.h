@@ -35,6 +35,8 @@
 
 @interface CGSSurfaceMacOS : CGSSurface {
     pthread_mutex_t _lock;
+    pthread_cond_t _drainCond;
+    unsigned _inFlightPresents;
     cgs_macos_surface _surface;
     CGRect _framePt; // in parent window points, top-left origin
     CGSize _windowSizePt;

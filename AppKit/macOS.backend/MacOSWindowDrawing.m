@@ -193,7 +193,12 @@
                 bytesPerRow: (uint32_t) bytesPerRow
                   cocoaRect: (CGRect) cocoaRect
                      opaque: (BOOL) opaque {
-    if (bytes == NULL || width == 0u || height == 0u || bytesPerRow < width * 4u)
+    if (bytes == NULL || width == 0u || height == 0u ||
+        width > UINT32_MAX / 4u || bytesPerRow < width * 4u ||
+        (bytesPerRow % 4u) != 0u || height > UINT32_MAX / bytesPerRow ||
+        !isfinite(cocoaRect.origin.x) || !isfinite(cocoaRect.origin.y) ||
+        !isfinite(cocoaRect.size.width) || !isfinite(cocoaRect.size.height) ||
+        cocoaRect.size.width < 0.0 || cocoaRect.size.height < 0.0)
         return NO;
     O2Context *context = nil;
     @synchronized(self) {
@@ -222,27 +227,27 @@
         }
         double scaleX = _contextPoints.width > 0.0 ? (double) dstW / _contextPoints.width : 1.0;
         double scaleY = _contextPoints.height > 0.0 ? (double) dstH / _contextPoints.height : 1.0;
-        long dstX = lround(cocoaRect.origin.x * scaleX);
-        long dstY = lround((_contextPoints.height - CGRectGetMaxY(cocoaRect)) * scaleY);
-        long x0 = dstX < 0 ? 0 : dstX;
-        long y0 = dstY < 0 ? 0 : dstY;
-        long x1 = dstX + (long) width > (long) dstW ? (long) dstW : dstX + (long) width;
-        long y1 = dstY + (long) height > (long) dstH ? (long) dstH : dstY + (long) height;
+        int64_t dstX = (int64_t) llround(cocoaRect.origin.x * scaleX);
+        int64_t dstY = (int64_t) llround((_contextPoints.height - CGRectGetMaxY(cocoaRect)) * scaleY);
+        int64_t x0 = dstX < 0 ? 0 : dstX;
+        int64_t y0 = dstY < 0 ? 0 : dstY;
+        int64_t x1 = dstX + (int64_t) width > (int64_t) dstW ? (int64_t) dstW : dstX + (int64_t) width;
+        int64_t y1 = dstY + (int64_t) height > (int64_t) dstH ? (int64_t) dstH : dstY + (int64_t) height;
         if (x1 <= x0 || y1 <= y0) {
             [context release];
             return NO;
         }
         const uint8_t *srcBase = (const uint8_t *) bytes;
-        for (long y = y0; y < y1; y++) {
+        for (int64_t y = y0; y < y1; y++) {
             const uint8_t *sr = srcBase + (size_t) (y - dstY) * bytesPerRow + (size_t) (x0 - dstX) * 4u;
             uint8_t *dr = dstBase + (size_t) y * dstStride + (size_t) x0 * 4u;
-            long count = x1 - x0;
+            int64_t count = x1 - x0;
             if (opaque) {
                 memcpy(dr, sr, (size_t) count * 4u);
-                for (long x = 0; x < count; x++)
+                for (int64_t x = 0; x < count; x++)
                     dr[x * 4 + 3] = 0xFFu;
             } else {
-                for (long x = 0; x < count; x++) {
+                for (int64_t x = 0; x < count; x++) {
                     unsigned a = sr[x * 4 + 3];
                     unsigned inv = 255u - a;
                     for (int c = 0; c < 4; c++) {

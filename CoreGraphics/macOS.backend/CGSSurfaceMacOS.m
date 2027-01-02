@@ -88,6 +88,7 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
         return nil;
 
     pthread_mutex_init(&_lock, NULL);
+    pthread_cond_init(&_drainCond, NULL);
 
     CGRect winRect = CGRectZero;
     [window getRect: &winRect];
@@ -118,7 +119,10 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
     _presentDelegate = nil;
     _surface.present = NULL;
     _surface.ctx = NULL;
+    while (_inFlightPresents > 0)
+        pthread_cond_wait(&_drainCond, &_lock);
     pthread_mutex_unlock(&_lock);
+    pthread_cond_destroy(&_drainCond);
     pthread_mutex_destroy(&_lock);
     [super dealloc];
 }
@@ -126,6 +130,10 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
 - (void) setPresentDelegate: (id<CGSSurfaceMacOSPresentDelegate>) delegate {
     pthread_mutex_lock(&_lock);
     _presentDelegate = delegate;
+    if (delegate == nil) {
+        while (_inFlightPresents > 0)
+            pthread_cond_wait(&_drainCond, &_lock);
+    }
     pthread_mutex_unlock(&_lock);
 }
 
@@ -209,6 +217,8 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
     _surface.visible = 0u;
     _surface.present = NULL;
     _surface.ctx = NULL;
+    while (_inFlightPresents > 0)
+        pthread_cond_wait(&_drainCond, &_lock);
     pthread_mutex_unlock(&_lock);
     if (!wasInvalidated)
         [super invalidate];
@@ -221,7 +231,7 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
               opaque: (uint32_t) opaque {
     if (bytes == NULL || width == 0u || height == 0u ||
         width > UINT32_MAX / 4u || bytesPerRow < width * 4u ||
-        height > UINT32_MAX / bytesPerRow)
+        (bytesPerRow % 4u) != 0u || height > UINT32_MAX / bytesPerRow)
         return 0;
 
     CGSWindowMacOS *win = nil;
@@ -235,6 +245,7 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
         pthread_mutex_unlock(&_lock);
         return 0;
     }
+    _inFlightPresents++;
     win = (CGSWindowMacOS *) [_window retain];
     delegate = [_presentDelegate retain];
     scalePct = _surface.scale_pct;
@@ -250,25 +261,31 @@ static int cgsMacOSSurfacePresent(void *ctx, const void *bgra_pixels,
                                          bytesPerRow: bytesPerRow
                                               opaque: opaque != 0u];
     } else {
-        uint32_t scale120 = (uint32_t) llround((double) scalePct * 1.2);
-        int32_t intScale = (int32_t) ceil((double) scalePct / 100.0);
-        [win setPresentedBackingScale: scale120 integerScale: intScale logicalSize: logicalSize];
-        presented = [win presentBackingBytes: bytes
-                                       width: width
-                                      height: height
-                                 bytesPerRow: bytesPerRow
-                                      damage: CGRectMake(0.0, 0.0, (CGFloat) width, (CGFloat) height)
-                                      opaque: opaque != 0u
-                                       owner: nil];
+        NSData *copy = [[NSData alloc] initWithBytes: bytes length: (size_t) height * bytesPerRow];
+        if (copy != nil) {
+            uint32_t scale120 = (uint32_t) llround((double) scalePct * 1.2);
+            int32_t intScale = (int32_t) ceil((double) scalePct / 100.0);
+            [win setPresentedBackingScale: scale120 integerScale: intScale logicalSize: logicalSize];
+            presented = [win presentBackingBytes: [copy bytes]
+                                           width: width
+                                          height: height
+                                     bytesPerRow: bytesPerRow
+                                          damage: CGRectMake(0.0, 0.0, (CGFloat) width, (CGFloat) height)
+                                          opaque: opaque != 0u
+                                           owner: copy];
+            [copy release];
+        }
     }
 
-    if (presented) {
-        pthread_mutex_lock(&_lock);
-        _hasPresented = YES;
-        pthread_mutex_unlock(&_lock);
-    }
     [delegate release];
     [win release];
+    pthread_mutex_lock(&_lock);
+    if (presented)
+        _hasPresented = YES;
+    _inFlightPresents--;
+    if (_inFlightPresents == 0)
+        pthread_cond_broadcast(&_drainCond);
+    pthread_mutex_unlock(&_lock);
     return presented ? 1 : 0;
 }
 

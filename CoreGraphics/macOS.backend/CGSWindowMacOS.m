@@ -750,6 +750,7 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
         if (action.clamped)
             NSLog(@"macOS.backend: window %u: the host's new size is above the window's maximum", _windowId);
         _scalePct = action.scale_pct;
+        [self notifySurfacesSizeAndScale];
         CGSToplevelEvent scale = {.kind = kCGSToplevelEventBackingScaleChanged, .rect = CGRectNull,
                                   .oldScale = action.old_scale_pct / 100.0};
         [self postToplevelEvent: &scale];
@@ -762,9 +763,9 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
         _frame.size = CGSizeMake(action.size_w * 100.0 / _scalePct, action.size_h * 100.0 / _scalePct);
         _frame.origin.y = top - _frame.size.height;
         _ev.frame = (cgs_rect){_frame.origin.x, _frame.origin.y, _frame.size.width, _frame.size.height};
+        [self notifySurfacesSizeAndScale];
         CGSToplevelEvent size = {.kind = kCGSToplevelEventFrameChanged, .rect = _frame, .resized = true};
         [self postToplevelEvent: &size];
-        [self notifySurfacesSizeAndScale];
         if (_carbonWindow) {
             [self resizeContentsTo: _frame.size];
             CGRect cgRect;

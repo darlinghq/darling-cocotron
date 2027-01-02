@@ -21,6 +21,7 @@
 #ifndef CGSMACOSSURFACE_H
 #define CGSMACOSSURFACE_H
 
+#include <stddef.h>
 #include <stdint.h>
 
 #ifdef __cplusplus
@@ -33,7 +34,9 @@ extern "C" {
 typedef int (*cgs_macos_surface_present_fn)(void *ctx, const void *bgra_pixels,
     uint32_t width, uint32_t height, uint32_t bytes_per_row, uint32_t opaque);
 
-/* 8 x uint32_t = 32 bytes before pointers: naturally 8-byte aligned on i386/x86_64/arm64/ppc. */
+/* 8 x uint32_t = 32 bytes before pointers: naturally 8-byte aligned on i386/x86_64/arm64/ppc.
+ * Callers must stop invoking present before the owning CGSSurface is released; invalidate waits
+ * for any in-flight present call that has already entered the callback. */
 typedef struct cgs_macos_surface {
     uint32_t magic;       /* CGS_MACOS_SURFACE_MAGIC */
     uint32_t version;     /* CGS_MACOS_SURFACE_VERSION */
@@ -48,7 +51,8 @@ typedef struct cgs_macos_surface {
 } cgs_macos_surface;
 
 #if defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
-_Static_assert(sizeof(((cgs_macos_surface *) 0)->magic) == 4, "magic");
+_Static_assert(offsetof(cgs_macos_surface, present) == 32, "present offset");
+_Static_assert(sizeof(cgs_macos_surface) == 32 + 2 * sizeof(void *), "cgs_macos_surface size");
 #endif
 
 #ifdef __cplusplus
