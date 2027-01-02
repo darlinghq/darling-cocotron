@@ -140,5 +140,36 @@ int main(void) {
     CHECK(mab_menu_window_width(20, 1440) == 160);
     CHECK(mab_menu_window_width(2000, 1440) == 1440);
 
+
+    // What the host leaves out, as a set of bits (nothing raises): a splash with a shadow, a fade, a window the mouse goes through.
+    mab_props q = ok;
+    CHECK(mab_props_ignored(&q) == 0);
+    q.level = 3; q.has_shadow = 1; // a borderless splash with a shadow: the level and the shadow, it is shown
+    CHECK(mab_props_ignored(&q) == (MAB_IGNORED_LEVEL | MAB_IGNORED_SHADOW));
+    q.menu_like = 1; // a menu is a pop-up, which has both
+    CHECK(mab_props_ignored(&q) == 0);
+    q = ok; q.opaque = 0;
+    CHECK(mab_props_ignored(&q) == MAB_IGNORED_OPAQUE);
+    q = ok; q.alpha = 0.5;
+    CHECK(mab_props_ignored(&q) == MAB_IGNORED_ALPHA);
+    q.alpha = 1.5;
+    CHECK(mab_props_ignored(&q) == MAB_IGNORED_ALPHA);
+    q = ok; q.ignores_mouse = 1;
+    CHECK(mab_props_ignored(&q) == MAB_IGNORED_MOUSE);
+    q = ok; q.style_mask = 0x04;
+    CHECK((mab_props_ignored(&q) & MAB_IGNORED_STYLE) != 0);
+    q = ok; q.style_mask = 0x01; q.level = 8; q.has_shadow = 1; q.opaque = 0; // an alert: the host draws its shadow
+    CHECK(mab_props_ignored(&q) == (MAB_IGNORED_OPAQUE | MAB_IGNORED_LEVEL));
+    // The style the host makes the window with: frame bits without a title bar are left out.
+    CHECK(mab_effective_style(0x0E) == 0 && mab_effective_style(0x8000006) == 0x8000000);
+    CHECK(mab_effective_style(0x01) == 0x01 && mab_effective_style(0x0F) == 0x0F && mab_effective_style(0) == 0);
+    // The helpers of AppKit: the classes of the menus, or a borderless window of the private style. Not any other.
+    CHECK(mab_is_menu_like(0, 1) && mab_is_menu_like(0x8000000, 0) && !mab_is_menu_like(0, 0));
+    CHECK(!mab_is_menu_like(0x8000001, 0) && !mab_is_menu_like(0x8000004, 0) && !mab_is_menu_like(0x01, 0));
+    // A change later: a pop-up stays above the others, any other window at the normal level; a window that is not see-through stays so.
+    CHECK(!mab_level_set_ignored(1, 101) && !mab_level_set_ignored(1, 3) && mab_level_set_ignored(1, 0) && mab_level_set_ignored(1, -1));
+    CHECK(!mab_level_set_ignored(0, 0) && mab_level_set_ignored(0, 3) && mab_level_set_ignored(0, 8) && mab_level_set_ignored(0, -1));
+    CHECK(mab_opaque_set_ignored(0, 0) && !mab_opaque_set_ignored(1, 0) && !mab_opaque_set_ignored(0, 1) &&
+          !mab_opaque_set_ignored(1, 1));
     CHECK_DONE();
 }

@@ -20,6 +20,7 @@
 
 #import "MacOSDisplay.h"
 #import "MacOSProps.h"
+#import "../NSWindow-Private.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
 #import <CoreGraphics/CGDirectDisplay.h>
@@ -32,6 +33,7 @@ _Static_assert((NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowSt
                 NSWindowStyleMaskResizable) == MAB_STYLE_FRAME_BITS,
                "NSWindowStyleMask");
 _Static_assert(NSNormalWindowLevel == 0, "NSNormalWindowLevel");
+_Static_assert(NSAppKitPrivateWindow == MAB_STYLE_PRIVATE, "NSAppKitPrivateWindow");
 
 // What AppKit makes for a menu or as a helper of one, and puts above the other windows: the windows of the menus, the list of a
 // pop-up button and of a combo box, the tool tip, the panel of a pop-over, and the strip that carries the main menu. They are
@@ -57,38 +59,20 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     if ((self = [super init]) == nil)
         return nil;
     _delegate = delegate;
-    _styleMask = [delegate styleMask];
+    NSUInteger rawStyle = [delegate styleMask];
+    _styleMask = mab_effective_style(rawStyle);
     _deviceDictionary = [NSMutableDictionary new];
 
     // A setter of the NSWindow before the platform window existed messaged nothing (NSWindow.m:2305, 2417), so the values
-    // are read now.
-    _menuLike = MacOSWindowIsMenuLike(delegate);
-    mab_props props = {[delegate level], _styleMask, [delegate isOpaque], [delegate alphaValue], [delegate hasShadow],
+    // are read now. What the host cannot honour is left out, with one log line each: the window is shown all the same.
+    _menuLike = mab_is_menu_like(rawStyle, MacOSWindowIsMenuLike(delegate));
+    mab_props props = {[delegate level], rawStyle, [delegate isOpaque], [delegate alphaValue], [delegate hasShadow],
                        [delegate ignoresMouseEvents], _menuLike};
     [self noteFullScreenStyle: _styleMask];
-    [self noteIgnoredLevel: props.level style: _styleMask];
-    mab_prop_problem problem = mab_props_problem(&props);
-    if (problem != MAB_PROP_OK) {
-        [self release];
-        switch (problem) {
-        case MAB_PROP_LEVEL:
-            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
-        case MAB_PROP_STYLE:
-            [NSException raise: NSInvalidArgumentException
-                        format: @"macOS.backend: a window with buttons or resizing needs a title bar"];
-        case MAB_PROP_ALPHA:
-            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window alpha is not supported at G3"];
-        case MAB_PROP_SHADOW:
-            [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the host owns window shadows"];
-        default:
-            [NSException raise: NSInvalidArgumentException
-                        format: @"macOS.backend: ignoresMouseEvents is not supported at G3"];
-        }
-    }
+    [self noteIgnored: mab_props_ignored(&props)];
 
     _popup = mab_is_popup(props.level, _styleMask, _menuLike);
     _translucent = _popup && !props.opaque;
-    [self noteOpaqueIgnored: props.opaque];
     _display = [(MacOSDisplay *) [NSDisplay currentDisplay] retain];
     _frame = NSRectToCGRect([delegate frame]);
     _frame.size.width = MAX(_frame.size.width, 1.0);
@@ -159,7 +143,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     // setIgnoresMouseEvents: and setAcceptsMouseMovedEvents: come here; a move is told to the window the pointer is over
     // by AppKit itself, so only a window that does not take the mouse is refused.
     if ([_delegate ignoresMouseEvents])
-        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: ignoresMouseEvents is not supported at G3"];
+        [self noteIgnored: MAB_IGNORED_MOUSE];
 }
 
 - (CGSWindow *) cgsWindow {
@@ -181,14 +165,33 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     }
 }
 
-// The host has no levels for a window with a title bar it draws: an alert or a panel above the others (NSModalPanelWindowLevel,
-// NSFloatingWindowLevel) is shown as an ordinary titled window, at the normal level, and the level stays what AppKit has.
-- (void) noteIgnoredLevel: (long) level style: (NSUInteger) mask {
-    static BOOL logged;
-    if (mab_level_is_ignored(level, mask, _menuLike) && !logged) {
-        logged = YES;
-        NSLog(@"macOS.backend: the window level %ld is ignored: a window with a title bar is shown at the normal level", level);
+// What the host cannot honour is left out, and said once each (never raised: a program that asks for a level, a shadow, a
+// see-through window, a fade, a frame change or a window the mouse goes through is not wrong, the host is only less). The window
+// is shown all the same.
++ (void) noteIgnored: (unsigned) bits {
+    static const struct {
+        unsigned bit;
+        const char *text;
+    } table[] = {
+        {MAB_IGNORED_LEVEL, "the window level is ignored: the window is shown at the normal level"},
+        {MAB_IGNORED_STYLE, "the frame of a window is the one it was made with: a change of Closable, Miniaturizable or Resizable "
+                            "(or one without a title bar) is ignored"},
+        {MAB_IGNORED_OPAQUE, "a window that is not opaque is shown opaque, its transparent pixels black"},
+        {MAB_IGNORED_ALPHA, "the window alpha is ignored: the window is shown opaque"},
+        {MAB_IGNORED_SHADOW, "the shadow of a borderless window is ignored"},
+        {MAB_IGNORED_MOUSE, "ignoresMouseEvents is ignored: the window takes the mouse"},
+    };
+    static unsigned said;
+    for (size_t i = 0; i < sizeof table / sizeof table[0]; i++) {
+        if ((bits & table[i].bit) && !(said & table[i].bit)) {
+            said |= table[i].bit;
+            NSLog(@"macOS.backend: %s", table[i].text);
+        }
     }
+}
+
+- (void) noteIgnored: (unsigned) bits {
+    [MacOSWindow noteIgnored: bits];
 }
 
 - (NSUInteger) styleMask {
@@ -207,9 +210,11 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
         }
         mask = (mask & ~(NSUInteger) MAB_STYLE_FRAME_BITS) | (_styleMask & MAB_STYLE_FRAME_BITS);
     }
-    // The host gives a window its frame when it makes it.
-    if ((mask ^ _styleMask) & MAB_STYLE_FRAME_BITS)
-        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the frame of a window cannot be changed yet"];
+    // The host gives a window its frame when it makes it, and keeps it.
+    if ((mask ^ _styleMask) & MAB_STYLE_FRAME_BITS) {
+        [self noteIgnored: MAB_IGNORED_STYLE];
+        mask = (mask & ~(NSUInteger) MAB_STYLE_FRAME_BITS) | (_styleMask & MAB_STYLE_FRAME_BITS);
+    }
     _styleMask = mask;
 }
 
@@ -220,36 +225,26 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
 // The host has two levels, the normal one and that of a pop-up, and a window keeps the one it was made with.
 - (void) setLevel: (int) value {
-    if (mab_level_is_ignored(value, _styleMask, _menuLike)) {
-        [self noteIgnoredLevel: value style: _styleMask];
-        return;
-    }
-    if (_popup ? !mab_is_popup(value, _styleMask, _menuLike) : value != NSNormalWindowLevel)
-        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
+    if (mab_level_set_ignored(_popup, value))
+        [self noteIgnored: MAB_IGNORED_LEVEL];
 }
 
 // A window that is not opaque and is no pop-up is made opaque towards the host (the host keeps transparency only for pop-ups), now
-// and whenever the program asks: what it drew as transparent shows as black (see mab_opaque_is_ignored), and nothing raises.
-- (void) noteOpaqueIgnored: (BOOL) opaque {
-    static BOOL logged;
-    if (mab_opaque_is_ignored(opaque, _popup) && !logged) {
-        logged = YES;
-        NSLog(@"macOS.backend: a window that is not opaque is shown opaque, its transparent pixels black");
-    }
-}
-
+// and whenever the program asks: what it drew as transparent shows as black (see mab_opaque_is_ignored).
 - (void) setOpaque: (BOOL) value {
-    [self noteOpaqueIgnored: value];
+    if (mab_opaque_set_ignored(value, _translucent))
+        [self noteIgnored: MAB_IGNORED_OPAQUE];
 }
 
 - (void) setAlphaValue: (CGFloat) value {
     if (value != 1.0)
-        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window alpha is not supported at G3"];
+        [self noteIgnored: MAB_IGNORED_ALPHA];
 }
 
+// A titled window has the shadow the host gives it; a pop-up has its own.
 - (void) setHasShadow: (BOOL) value {
-    if (value && !_popup)
-        [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the host owns window shadows"];
+    if (value && !_popup && !(_styleMask & MAB_STYLE_TITLED))
+        [self noteIgnored: MAB_IGNORED_SHADOW];
 }
 
 - (void) setTitle: (NSString *) title {
@@ -382,7 +377,12 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 }
 
 - (void) flashWindow {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: flashWindow is not supported at G3"];
+    // The host has no request for the attention of the user: nothing flashes.
+    static BOOL logged;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"macOS.backend: flashWindow does nothing");
+    }
 }
 
 - (void) sendEvent: (CGEvent *) event {

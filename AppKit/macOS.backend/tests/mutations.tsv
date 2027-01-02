@@ -203,3 +203,18 @@ window-orders-in	MacOSProps.c	return !visible;	return 1;
 opaque-ignored-popup	MacOSProps.c	return !opaque && !popup;	return !opaque;
 opaque-ignored-never	MacOSProps.c	return !opaque && !popup;	return 0;
 opaque-ignored-opaque	MacOSProps.c	return !opaque && !popup;	return !popup;
+ignored-level	MacOSProps.c	    if (props->level != 0 && !popup)\n        ignored |= MAB_IGNORED_LEVEL;	    if (props->level < 0 && !popup)\n        ignored |= MAB_IGNORED_LEVEL;
+ignored-style	MacOSProps.c	    if (!mab_style_ok(props->style_mask))\n        ignored |= MAB_IGNORED_STYLE;	    if (0)\n        ignored |= MAB_IGNORED_STYLE;
+ignored-alpha	MacOSProps.c	    if (props->alpha != 1.0)\n        ignored |= MAB_IGNORED_ALPHA;	    if (props->alpha < 1.0)\n        ignored |= MAB_IGNORED_ALPHA;
+ignored-shadow-popup	MacOSProps.c	    if (props->has_shadow && !popup && (props->style_mask & MAB_STYLE_TITLED) == 0)\n        ignored |= MAB_IGNORED_SHADOW;	    if (props->has_shadow && (props->style_mask & MAB_STYLE_TITLED) == 0)\n        ignored |= MAB_IGNORED_SHADOW;
+ignored-shadow-titled	MacOSProps.c	    if (props->has_shadow && !popup && (props->style_mask & MAB_STYLE_TITLED) == 0)\n        ignored |= MAB_IGNORED_SHADOW;	    if (props->has_shadow && !popup)\n        ignored |= MAB_IGNORED_SHADOW;
+ignored-mouse	MacOSProps.c	    if (props->ignores_mouse)\n        ignored |= MAB_IGNORED_MOUSE;	<empty>
+effective-style	MacOSProps.c	return mab_style_ok(style_mask) ? style_mask : style_mask & ~(uint64_t) MAB_STYLE_FRAME_BITS;	return style_mask;
+effective-style-all	MacOSProps.c	style_mask & ~(uint64_t) MAB_STYLE_FRAME_BITS;	0;
+menu-like-class	MacOSProps.c	return class_match || ((style_mask	return ((style_mask
+menu-like-private	MacOSProps.c	(style_mask & MAB_STYLE_PRIVATE) != 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0	(style_mask & MAB_STYLE_PRIVATE) != 0
+menu-like-any	MacOSProps.c	return class_match || ((style_mask & MAB_STYLE_PRIVATE) != 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0);	return class_match || style_mask != 0;
+level-set-popup	MacOSProps.c	return popup ? value <= 0 : value != 0;	return popup ? value < 0 : value != 0;
+level-set-normal	MacOSProps.c	return popup ? value <= 0 : value != 0;	return popup ? value <= 0 : value > 0;
+opaque-set	MacOSProps.c	return !opaque && !translucent;	return !opaque;
+opaque-set-translucent	MacOSProps.c	return !opaque && !translucent;	return !translucent;

@@ -102,3 +102,37 @@ mab_menu_window_step mab_menu_window_update(int wanted, int visible, int timer_a
 int mab_menu_window_orders_in(int visible) {
     return !visible;
 }
+
+int mab_is_menu_like(uint64_t style_mask, int class_match) {
+    return class_match || ((style_mask & MAB_STYLE_PRIVATE) != 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0);
+}
+
+uint64_t mab_effective_style(uint64_t style_mask) {
+    return mab_style_ok(style_mask) ? style_mask : style_mask & ~(uint64_t) MAB_STYLE_FRAME_BITS;
+}
+
+unsigned mab_props_ignored(const mab_props *props) {
+    unsigned ignored = 0;
+    int popup = mab_is_popup(props->level, props->style_mask, props->menu_like);
+    if (props->level != 0 && !popup)
+        ignored |= MAB_IGNORED_LEVEL;
+    if (!mab_style_ok(props->style_mask))
+        ignored |= MAB_IGNORED_STYLE;
+    if (mab_opaque_is_ignored(props->opaque, popup))
+        ignored |= MAB_IGNORED_OPAQUE;
+    if (props->alpha != 1.0)
+        ignored |= MAB_IGNORED_ALPHA;
+    if (props->has_shadow && !popup && (props->style_mask & MAB_STYLE_TITLED) == 0)
+        ignored |= MAB_IGNORED_SHADOW;
+    if (props->ignores_mouse)
+        ignored |= MAB_IGNORED_MOUSE;
+    return ignored;
+}
+
+int mab_level_set_ignored(int popup, long value) {
+    return popup ? value <= 0 : value != 0;
+}
+
+int mab_opaque_set_ignored(int opaque, int translucent) {
+    return !opaque && !translucent;
+}

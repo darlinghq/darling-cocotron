@@ -218,13 +218,20 @@ static void logCursorOnce(void) {
 
 - (void) grabMouse: (BOOL) doGrab {
     // CGAssociateMouseAndMouseCursorPosition(true) reaches this with NO: that is the normal state.
-    if (doGrab)
-        [NSException raise: NSInvalidArgumentException
-                    format: @"macOS.backend: the mouse cannot be disassociated at G3"];
+    // A game that takes the pointer for itself is not wrong, the host only keeps it: said once, the pointer stays associated.
+    static BOOL logged;
+    if (doGrab && !logged) {
+        logged = YES;
+        NSLog(@"macOS.backend: the mouse cannot be disassociated from the pointer; it stays associated");
+    }
 }
 
 - (void) warpMouse: (NSPoint) position {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the host pointer cannot be warped"];
+    static BOOL logged;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"macOS.backend: the host pointer cannot be warped; it stays where it is");
+    }
 }
 
 // The host has no call for a sound in interface v1.

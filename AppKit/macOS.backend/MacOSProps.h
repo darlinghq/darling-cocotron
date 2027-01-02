@@ -31,6 +31,9 @@
 // MacOSWindow.m asserts that they are the values of NSWindow.h.
 #define MAB_STYLE_FRAME_BITS 0x0Fu
 #define MAB_STYLE_TITLED 0x01u
+// NSAppKitPrivateWindow (NSWindow-Private.h): the style of AppKit's own helper windows, which the program does not find among its
+// windows (the menu bar strip, the image of a drag, the poof of a removed item). MacOSWindow.m asserts the value.
+#define MAB_STYLE_PRIVATE 0x8000000u
 
 // The window properties that are sent before the platform window exists, and so are read when it is made.
 typedef struct mab_props {
@@ -69,6 +72,26 @@ int mab_level_is_ignored(long level, uint64_t style_mask, int menu_like);
 // opaque (alpha forced to 255) and shows as BLACK, a partly transparent pixel as its colour over black (the backing is
 // premultiplied). The host's own layer is never seen through.
 int mab_opaque_is_ignored(int opaque, int popup);
+// Whether a window is one of AppKit's own menu-like helpers, which are the pop-ups of the host: one of the classes of the menus
+// (class_match, decided by MacOSWindow.m) or a borderless window of the private style. Only those.
+int mab_is_menu_like(uint64_t style_mask, int class_match);
+// The style the host makes the window with: the frame bits (Closable, Miniaturizable, Resizable) without a title bar are left
+// out, as the host draws no frame that is not a title bar.
+uint64_t mab_effective_style(uint64_t style_mask);
+// What the host cannot honour of a window and leaves out (the window is shown all the same, one log line each, nothing raises).
+enum {
+    MAB_IGNORED_LEVEL = 1u << 0,
+    MAB_IGNORED_STYLE = 1u << 1,
+    MAB_IGNORED_OPAQUE = 1u << 2,
+    MAB_IGNORED_ALPHA = 1u << 3,
+    MAB_IGNORED_SHADOW = 1u << 4,
+    MAB_IGNORED_MOUSE = 1u << 5
+};
+unsigned mab_props_ignored(const mab_props *props);
+// The same for a change made later: the level a window is given (a pop-up stays above the others, any other stays at the normal
+// level), and the opacity a window that is not translucent is given (it stays opaque).
+int mab_level_set_ignored(int popup, long value);
+int mab_opaque_set_ignored(int opaque, int translucent);
 // The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
 mab_prop_problem mab_props_problem(const mab_props *props);
 
