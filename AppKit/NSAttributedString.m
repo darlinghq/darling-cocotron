@@ -695,8 +695,29 @@ static NSSet *fontAttributeKeys(void) {
 - (NSUInteger) lineBreakBeforeIndex: (NSUInteger) index
                         withinRange: (NSRange) range
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSString *string = [self string];
+    NSUInteger length = [string length];
+
+    if (length == 0 || range.length == 0 || range.location >= length ||
+        index <= range.location)
+        return NSNotFound;
+
+    NSUInteger maxLen = length - range.location;
+    NSUInteger rangeEnd = range.length < maxLen ? range.location + range.length : length;
+    NSUInteger limit = index < rangeEnd ? index : rangeEnd;
+
+    NSCharacterSet *breakSet = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    for (NSUInteger i = limit; i > range.location; i--) {
+        unichar prev = [string characterAtIndex: i - 1];
+        if (prev == 0x00A0 || prev == 0x202F)
+            continue;
+        if ([breakSet characterIsMember: prev] || prev == '-') {
+            if (prev == '\r' && i < length && [string characterAtIndex: i] == '\n')
+                continue;
+            return i;
+        }
+    }
+    return NSNotFound;
 }
 
 - (NSUInteger) lineBreakByHyphenatingBeforeIndex: (NSUInteger) index
