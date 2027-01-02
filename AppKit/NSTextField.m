@@ -641,13 +641,24 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
     return YES;
 }
 
+static BOOL fieldTakesEditor(NSTextField *field) {
+    NSCell *cell = [field selectedCell];
+    return [field window] != nil && [cell isEnabled] && ([cell isEditable] || [cell isSelectable]);
+}
+
+// The controls of a window share the field editor, so the one that is being edited has to end that first, also if it is this field.
+// QUIRK: that happens even if its delegate refuses. The text it refused stays in the cell here; on macOS only if somebody read the
+// value since it was typed. Evidence: black-box observation on
+// macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-field-editor-owner.m
 - (void) _selectTextWithRange: (NSRange) range {
     NSTextFieldCell *cell = [self selectedCell];
 
-    if (![cell isEnabled])
+    if (!fieldTakesEditor(self))
         return;
+    [[self retain] autorelease]; // who hears of the end may release the field, or take it out of the window
+    [[self window] endEditingFor: self];
 
-    if ([cell isEditable] || [cell isSelectable]) {
+    if (fieldTakesEditor(self)) {
         if (NS_EXTRA(NSControl, self)->_currentEditor == nil) {
             NSText *editor = [[self window] fieldEditor: YES forObject: self];
             NS_EXTRA(NSControl, self)->_currentEditor = [[cell setUpFieldEditorAttributes: editor] retain];
@@ -655,6 +666,7 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
             [NS_EXTRA(NSControl, self)->_currentEditor registerForDraggedTypes: [self _draggedTypes]];
             [NS_EXTRA(NSControl, self)->_currentEditor becomeFirstResponder];
         }
+        range = NSIntersectionRange(range, NSMakeRange(0, [[NS_EXTRA(NSControl, self)->_currentEditor string] length]));
 
         [cell selectWithFrame: [self bounds]
                        inView: self
@@ -666,7 +678,7 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
 }
 
 - (void) selectText: sender {
-    [self _selectTextWithRange: NSMakeRange(0, [[self stringValue] length])];
+    [self _selectTextWithRange: NSMakeRange(0, NSIntegerMax)];
 }
 
 - (void) setPreviousText: text {
@@ -749,11 +761,22 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
     }
 }
 
-- (BOOL) _isInTableView {
+// An observer that reads the value must get what was stored last, not the editor's text once more.
+- (void) _announceEndOfEditing: (NSNotification *) note {
+    BOOL wasSuppressing = NS_EXTRA(NSTextField, self)->_suppressesEditorFlush;
+    NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = YES;
+    @try {
+        [super _announceEndOfEditing: note];
+    } @finally {
+        NS_EXTRA(NSTextField, self)->_suppressesEditorFlush = wasSuppressing;
+    }
+}
+
+- (NSView *) _enclosingTableView {
     for (NSView *view = [self superview]; view != nil; view = [view superview])
         if ([view isKindOfClass: [NSTableView class]])
-            return YES;
-    return NO;
+            return view;
+    return nil;
 }
 
 - (void) textDidEndEditing: (NSNotification *) note {
@@ -764,8 +787,6 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
     [[self retain] autorelease];
     NSWindow *window = [[[self window] retain] autorelease];
     BOOL wasVisible = [window isVisible];
-    // A secure field is edited in a view of its own, and is left as it was after Return
-    BOOL sharedEditor = movement == NSReturnTextMovement && [note object] == [window fieldEditor: NO forObject: self];
 
     [super textDidEndEditing: note];
 
@@ -787,20 +808,29 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
     }
 
     // QUIRK: after Return the field is edited again, all of its text selected. Evidence: black-box observation on
-    // macOS 26.7.3 (tier 2). Test: tests/appkit-textfield-return-keeps-editing.m
-    // The field is still the
-    // first responder unless the action or the button moved the focus or closed the window, and a field in a table
-    // ends its editing there.
+    // macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-textfield-return-keeps-editing.m
+    // The window is the first responder after the end of editing unless the action or the button moved the focus, and a
+    // field in a table gives it to the table.
     // A value the formatter rejected gets no editor: its field would refuse to give up the focus again
-    if (sharedEditor && [[self window] firstResponder] == self &&
-        [[self selectedCell] hasValidObjectValue] && (!wasVisible || [window isVisible]) && ![self _isInTableView])
-        [self selectText: nil];
+    if (movement == NSReturnTextMovement && [self window] != nil && [[self window] firstResponder] == [self window] &&
+        [[self selectedCell] hasValidObjectValue] && (!wasVisible || [window isVisible])) {
+        NSView *table = [self _enclosingTableView];
+        if (table != nil)
+            [[self window] makeFirstResponder: table];
+        else
+            [self selectText: nil];
+    }
 
     if (movement == NSTabTextMovement)
         [[self window] selectKeyViewFollowingView: self];
 
     if (movement == NSBacktabTextMovement)
         [[self window] selectKeyViewPrecedingView: self];
+
+    // QUIRK: without another view to go to, the field is edited again. Evidence and test as for Return above.
+    if ((movement == NSTabTextMovement || movement == NSBacktabTextMovement) && [self window] != nil &&
+        [[self window] firstResponder] == [self window] && [[self selectedCell] hasValidObjectValue])
+        [self selectText: nil];
 }
 
 - (void) mouseDown: (NSEvent *) event {
@@ -816,7 +846,7 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
     if (![cell isEnabled])
         return;
 
-    if ([[self window] firstResponder] != self) {
+    if (NS_EXTRA(NSControl, self)->_currentEditor == nil && [[self window] firstResponder] != self) {
         // This will create our editor if needed
         [[self window] makeFirstResponder: self];
     }
@@ -846,19 +876,11 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
 }
 
 - (BOOL) textShouldEndEditing: (NSText *) text {
-    id delegate = objc_loadWeak(&_delegate);
-    if ([delegate respondsToSelector: @selector(control:
-                                               textShouldEndEditing:)])
-        if ([delegate control: self textShouldEndEditing: text] == NO) {
-            NSBeep();
-            return NO;
-        }
-
     NSFormatter *formatter = [[self selectedCell] formatter];
     BOOL acceptsString = YES;
     id objectValue = [text string];
     if (formatter) {
-        // Ask the formatter if the string is valid
+        // Ask the formatter if the string is valid, before the delegate
         // If it's not, then we'll present an error and refuse the end of the
         // editing
 
@@ -899,9 +921,7 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
             [self presentError: error];
         }
     }
-    if (acceptsString && [delegate respondsToSelector: @selector(control:isValidObject:)])
-        return [delegate control: self isValidObject: objectValue];
-    return acceptsString;
+    return acceptsString && [self _delegateAcceptsValue: objectValue andEndOfEditing: text];
 }
 
 - (void) setEditable: (BOOL) flag {

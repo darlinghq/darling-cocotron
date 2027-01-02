@@ -18,38 +18,42 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSNibOutletConnector.h>
+#import <Foundation/NSKeyValueCoding.h>
 #import <objc/runtime.h>
 
 @implementation NSNibOutletConnector
 
 - (void) establishConnection {
-    NSString *methodName = [NSString
-            stringWithFormat: @"set%@%@:",
+    if (_source == nil || [_label length] == 0)
+        return;
+
+    NSString *capitalized = [NSString
+            stringWithFormat: @"%@%@",
                               [[_label substringToIndex: 1] uppercaseString],
                               [_label substringFromIndex: 1]];
-    SEL selector = NSSelectorFromString(methodName);
-
-    if (selector != NULL) {
-        if ([_source respondsToSelector: selector]) {
-            [_source performSelector: selector withObject: _destination];
-            return;
-        }
+    SEL selector = NSSelectorFromString([NSString stringWithFormat: @"set%@:", capitalized]);
+    if (selector != NULL && [_source respondsToSelector: selector]) {
+        [_source performSelector: selector withObject: _destination];
+        return;
     }
 
-    if (_source != nil && _label != nil) {
-        if (object_setInstanceVariable(_source, [_label UTF8String], _destination) != nil) {
-            return;
-        }
-
-        NSString *ivarName = [@"_" stringByAppendingString: _label];
-        if (object_setInstanceVariable(_source, [ivarName UTF8String], _destination) != nil) {
-            return;
-        }
-
-        // Key-value coding raises for an outlet the source cannot accept, as it
-        // does for any other key; the exception is not swallowed here.
+    SEL privateSelector = NSSelectorFromString([NSString stringWithFormat: @"_set%@:", capitalized]);
+    if (privateSelector != NULL && [_source respondsToSelector: privateSelector]) {
         [_source setValue: _destination forKey: _label];
+        return;
     }
+
+    if (object_setInstanceVariable(_source, [_label UTF8String], _destination) != nil)
+        return;
+
+    NSString *ivarName = [@"_" stringByAppendingString: _label];
+    if (object_setInstanceVariable(_source, [ivarName UTF8String], _destination) != nil)
+        return;
+
+    // On macOS (measured on 26.7.3 and 10.14.4), an outlet the source does not have is
+    // logged and skipped without raising or calling -setValue:forUndefinedKey:.
+    NSLog(@"Could not connect outlet %@ to target of class %@", _label,
+          NSStringFromClass([_source class]));
 }
 
 @end

@@ -26,6 +26,7 @@
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSNib.h>
 #import <AppKit/NSNibConnector.h>
+#import <AppKit/NSNibOutletConnector.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDebug.h>
 #import <Foundation/NSIndexSet.h>
@@ -679,11 +680,19 @@ static NSInteger compareOids(id key1, id key2, void *oidTable) {
     int i, count = [_connections count];
 
     for (i = 0; i < count; i++) {
-        NS_DURING[[_connections objectAtIndex: i] establishConnection];
-        NS_HANDLER
-        if (NSDebugEnabled)
-            NSLog(@"Exception during -establishConnection %@", localException);
-        NS_ENDHANDLER
+        id connection = [_connections objectAtIndex: i];
+        if ([connection isKindOfClass: [NSNibOutletConnector class]]) {
+            // Outlet connectors skip unknown keys themselves; propagate any
+            // exception thrown by an outlet's own setter (macOS 26.1, P6).
+            [connection establishConnection];
+        } else {
+            NS_DURING
+            [connection establishConnection];
+            NS_HANDLER
+            if (NSDebugEnabled)
+                NSLog(@"Exception during -establishConnection %@", localException);
+            NS_ENDHANDLER
+        }
     }
 }
 

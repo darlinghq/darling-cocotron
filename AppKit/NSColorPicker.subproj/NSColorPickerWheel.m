@@ -57,6 +57,17 @@
                                                                alpha]]];
 }
 
+- (NSColorPanelMode) currentMode {
+    return NSWheelModeColorPanel;
+}
+
+- (BOOL) supportsMode: (NSColorPanelMode) mode {
+    return mode == NSWheelModeColorPanel;
+}
+
+- (void) setMode: (NSColorPanelMode) mode {
+}
+
 - (void) setColor: (NSColor *) color {
     [self _syncToNewColor];
 }

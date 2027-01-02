@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSView.h>
 #import <Onyx2D/O2BitmapContext.h>
 #import <Onyx2D/O2ImageDestination.h>
+#import <Onyx2D/O2ImageSource.h>
 #import <QuartzCore/CIImage.h>
 #include <limits.h>
 #include <stdint.h>
@@ -102,6 +103,10 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
         }
     }
 }
+
+@interface NSBitmapImageRep (AnimatedPrivate)
+- (id) _initWithAnimatedImageSource: (CGImageSourceRef) imageSource;
+@end
 
 @implementation NSBitmapImageRep
 
@@ -197,6 +202,37 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
     return YES;
 }
 
+static BOOL isAnimatedGIFSource(CGImageSourceRef imageSource) {
+    if (imageSource == NULL || CGImageSourceGetCount(imageSource) <= 1)
+        return NO;
+    CFStringRef type = CGImageSourceGetType(imageSource);
+    return type != NULL && [(NSString *) type isEqualToString: @"com.compuserve.gif"];
+}
+
+static NSTimeInterval frameDurationFromProperties(CFDictionaryRef properties) {
+    if (properties != NULL) {
+        NSDictionary *gif = (NSDictionary *) CFDictionaryGetValue(properties, @"{GIF}");
+        NSNumber *delay = [gif objectForKey: @"DelayTime"];
+        if (delay != nil)
+            return [delay doubleValue];
+    }
+    return 0.1;
+}
+
+static NSNumber *loopCountFromSource(CGImageSourceRef imageSource) {
+    if ([(id) imageSource respondsToSelector: @selector(copyProperties:)]) {
+        CFDictionaryRef props = [(O2ImageSource *) imageSource copyProperties: NULL];
+        if (props != NULL) {
+            NSDictionary *gif = (NSDictionary *) CFDictionaryGetValue(props, @"{GIF}");
+            NSNumber *loopCount = [[gif objectForKey: @"LoopCount"] copy];
+            CFRelease(props);
+            if (loopCount != nil)
+                return [loopCount autorelease];
+        }
+    }
+    return [NSNumber numberWithInteger: 1];
+}
+
 + (NSArray *) imageRepsWithData: (NSData *) data {
     NSMutableArray *result = [NSMutableArray array];
     CGImageSourceRef imageSource =
@@ -204,6 +240,16 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
 
     if (imageSource == nil)
         return nil;
+
+    if (isAnimatedGIFSource(imageSource)) {
+        NSBitmapImageRep *imageRep = [[self alloc] _initWithAnimatedImageSource: imageSource];
+        if (imageRep != nil) {
+            [result addObject: imageRep];
+            [imageRep release];
+        }
+        CFRelease(imageSource);
+        return result;
+    }
 
     size_t i, count = CGImageSourceGetCount(imageSource);
 
@@ -425,6 +471,43 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
     return self;
 }
 
+- (id) _initWithAnimatedImageSource: (CGImageSourceRef) imageSource {
+    CGImageRef cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, NULL);
+    if (cgImage == NULL) {
+        [self release];
+        return nil;
+    }
+
+    CFDictionaryRef properties = CGImageSourceCopyPropertiesAtIndex(imageSource, 0, NULL);
+    NSNumber *xres = properties ? [[(id) CFDictionaryGetValue(properties, kCGImagePropertyDPIWidth) copy] autorelease] : nil;
+    NSNumber *yres = properties ? [[(id) CFDictionaryGetValue(properties, kCGImagePropertyDPIHeight) copy] autorelease] : nil;
+    NSTimeInterval duration = frameDurationFromProperties(properties);
+    if (properties != NULL)
+        CFRelease(properties);
+
+    self = [self initWithCGImage: cgImage];
+    CGImageRelease(cgImage);
+    if (self == nil)
+        return nil;
+
+    if (xres != nil && [xres doubleValue] > 0)
+        _size.width *= 72.0 / [xres doubleValue];
+    if (yres != nil && [yres doubleValue] > 0)
+        _size.height *= 72.0 / [yres doubleValue];
+
+    size_t count = CGImageSourceGetCount(imageSource);
+    NS_EXTRA(NSBitmapImageRep, self)->_imageSource = (CGImageSourceRef) CFRetain(imageSource);
+    NS_EXTRA(NSBitmapImageRep, self)->_frameCount = count;
+    NS_EXTRA(NSBitmapImageRep, self)->_currentFrame = 0;
+    NS_EXTRA(NSBitmapImageRep, self)->_properties = [[NSMutableDictionary alloc] initWithObjectsAndKeys:
+        [NSNumber numberWithUnsignedInteger: count], NSImageFrameCount,
+        [NSNumber numberWithUnsignedInteger: 0], NSImageCurrentFrame,
+        [NSNumber numberWithDouble: duration], NSImageCurrentFrameDuration,
+        loopCountFromSource(imageSource), NSImageLoopCount,
+        nil];
+    return self;
+}
+
 - initWithData: (NSData *) data {
     CGImageSourceRef imageSource =
             CGImageSourceCreateWithData((CFDataRef) data, nil);
@@ -432,6 +515,12 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
     if (imageSource == nil) {
         [self dealloc];
         return nil;
+    }
+
+    if (isAnimatedGIFSource(imageSource)) {
+        self = [self _initWithAnimatedImageSource: imageSource];
+        CFRelease(imageSource);
+        return self;
     }
 
     CGImageRef cgImage = CGImageSourceCreateImageAtIndex(imageSource, 0, nil);
@@ -752,6 +841,9 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
     NS_EXTRA_COPY(NSBitmapImageRep, result, self);
     CGImageRetain(NS_EXTRA(NSBitmapImageRep, result)->_cgImage);
     [NS_EXTRA(NSBitmapImageRep, result)->_colorSpace retain];
+    NS_EXTRA(NSBitmapImageRep, result)->_properties = [NS_EXTRA(NSBitmapImageRep, self)->_properties mutableCopy];
+    if (NS_EXTRA(NSBitmapImageRep, result)->_imageSource != NULL)
+        CFRetain(NS_EXTRA(NSBitmapImageRep, result)->_imageSource);
 
     unsigned char **planes = NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes;
 
@@ -805,6 +897,9 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
         }
         CGImageRelease(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
         [NS_EXTRA(NSBitmapImageRep, self)->_colorSpace release];
+        [NS_EXTRA(NSBitmapImageRep, self)->_properties release];
+        if (NS_EXTRA(NSBitmapImageRep, self)->_imageSource != NULL)
+            CFRelease(NS_EXTRA(NSBitmapImageRep, self)->_imageSource);
     }
     NS_EXTRA_FREE(NSBitmapImageRep, self);
     [super dealloc];
@@ -1059,12 +1154,124 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
     [self setPixel: pixels atX: x y: y];
 }
 
+- (void) _releaseCachedBitmapPlanes {
+    if (NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes != NULL) {
+        if (NS_EXTRA(NSBitmapImageRep, self)->_freeWhenDone) {
+            int i, numberOfPlanes = [self numberOfPlanes];
+            for (i = 0; i < numberOfPlanes; i++)
+                if (NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[i] != NULL)
+                    NSZoneFree(NULL, NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes[i]);
+        }
+        NSZoneFree(NULL, NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes);
+        NS_EXTRA(NSBitmapImageRep, self)->_bitmapPlanes = NULL;
+    }
+    NS_EXTRA(NSBitmapImageRep, self)->_freeWhenDone = NO;
+}
+
+- (void) _updateAlphaMetadataFromCGImage: (CGImageRef) cgImage {
+    CGImageAlphaInfo alphaInfo = CGImageGetAlphaInfo(cgImage);
+    switch (alphaInfo) {
+    case kCGImageAlphaPremultipliedLast:
+    case kCGImageAlphaPremultipliedFirst:
+    case kCGImageAlphaLast:
+    case kCGImageAlphaFirst:
+        _hasAlpha = YES;
+        break;
+    default:
+        _hasAlpha = NO;
+        break;
+    }
+    CGColorSpaceRef colorSpace = CGImageGetColorSpace(cgImage);
+    _samplesPerPixel = (int) CGColorSpaceGetNumberOfComponents(colorSpace) + (_hasAlpha ? 1 : 0);
+    _bitmapFormat = 0;
+    if (CGImageGetBitmapInfo(cgImage) & kCGBitmapFloatComponents)
+        _bitmapFormat |= NSFloatingPointSamplesBitmapFormat;
+    if (alphaInfo == kCGImageAlphaPremultipliedFirst || alphaInfo == kCGImageAlphaFirst)
+        _bitmapFormat |= NSAlphaFirstBitmapFormat;
+    if (alphaInfo == kCGImageAlphaLast || alphaInfo == kCGImageAlphaFirst)
+        _bitmapFormat |= NSAlphaNonpremultipliedBitmapFormat;
+    _bitsPerPixel = (int) CGImageGetBitsPerPixel(cgImage);
+    _bytesPerRow = (int) CGImageGetBytesPerRow(cgImage);
+}
+
 - valueForProperty: (NSString *) property {
     return [NS_EXTRA(NSBitmapImageRep, self)->_properties objectForKey: property];
 }
 
 - (void) setProperty: (NSString *) property withValue: value {
+    if (property == nil)
+        return;
+
+    if (value == nil) {
+        [NS_EXTRA(NSBitmapImageRep, self)->_properties removeObjectForKey: property];
+        return;
+    }
+
+    if (NS_EXTRA(NSBitmapImageRep, self)->_properties == nil)
+        NS_EXTRA(NSBitmapImageRep, self)->_properties = [[NSMutableDictionary alloc] init];
+
+    if ([property isEqualToString: NSImageCurrentFrame] &&
+        NS_EXTRA(NSBitmapImageRep, self)->_imageSource != NULL &&
+        NS_EXTRA(NSBitmapImageRep, self)->_frameCount > 1) {
+        NSInteger requested = [value integerValue];
+        NSUInteger frameCount = NS_EXTRA(NSBitmapImageRep, self)->_frameCount;
+        NSUInteger clamped = 0;
+        if (requested > 0)
+            clamped = (NSUInteger) requested >= frameCount ? frameCount - 1 : (NSUInteger) requested;
+
+        if (clamped != NS_EXTRA(NSBitmapImageRep, self)->_currentFrame) {
+            CGImageRef newImage = CGImageSourceCreateImageAtIndex(
+                    NS_EXTRA(NSBitmapImageRep, self)->_imageSource, clamped, NULL);
+            if (newImage != NULL) {
+                CGImageRelease(NS_EXTRA(NSBitmapImageRep, self)->_cgImage);
+                NS_EXTRA(NSBitmapImageRep, self)->_cgImage = newImage;
+                [self _releaseCachedBitmapPlanes];
+                [self _updateAlphaMetadataFromCGImage: newImage];
+                NS_EXTRA(NSBitmapImageRep, self)->_currentFrame = clamped;
+
+                NSTimeInterval duration = [self _durationForFrame: clamped];
+                [NS_EXTRA(NSBitmapImageRep, self)->_properties
+                        setObject: [NSNumber numberWithDouble: duration]
+                           forKey: NSImageCurrentFrameDuration];
+            }
+        }
+        [NS_EXTRA(NSBitmapImageRep, self)->_properties
+                setObject: [NSNumber numberWithUnsignedInteger: NS_EXTRA(NSBitmapImageRep, self)->_currentFrame]
+                   forKey: NSImageCurrentFrame];
+        return;
+    }
+
     [NS_EXTRA(NSBitmapImageRep, self)->_properties setObject: value forKey: property];
+}
+
+- (CGImageRef) _copyCGImageForFrame: (NSUInteger) frameIndex {
+    CGImageSourceRef source = NS_EXTRA(NSBitmapImageRep, self)->_imageSource;
+    NSUInteger count = NS_EXTRA(NSBitmapImageRep, self)->_frameCount;
+    if (source == NULL || count == 0)
+        return NULL;
+    if (frameIndex >= count)
+        frameIndex = count - 1;
+    return CGImageSourceCreateImageAtIndex(source, frameIndex, NULL);
+}
+
+- (NSTimeInterval) _durationForFrame: (NSUInteger) frameIndex {
+    CGImageSourceRef source = NS_EXTRA(NSBitmapImageRep, self)->_imageSource;
+    NSUInteger count = NS_EXTRA(NSBitmapImageRep, self)->_frameCount;
+    if (source == NULL || count == 0)
+        return 0.1;
+    if (frameIndex >= count)
+        frameIndex = count - 1;
+    CFDictionaryRef props = CGImageSourceCopyPropertiesAtIndex(source, frameIndex, NULL);
+    NSTimeInterval duration = frameDurationFromProperties(props);
+    if (props != NULL)
+        CFRelease(props);
+    return duration;
+}
+
+- (CGImageRef) _swapCGImage: (CGImageRef) newImage {
+    CGImageRef previous = NS_EXTRA(NSBitmapImageRep, self)->_cgImage;
+    NS_EXTRA(NSBitmapImageRep, self)->_cgImage = newImage != NULL ? CGImageRetain(newImage) : NULL;
+    return previous;
 }
 
 - (void) colorizeByMappingGray: (CGFloat) gray
@@ -1276,6 +1483,9 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
 }
 
 - (CGImageRef) CGImage {
+    // Another frame of an animated image replaces the image, which the caller may still use then.
+    if (NS_EXTRA(NSBitmapImageRep, self)->_imageSource != NULL)
+        return (CGImageRef)[(id) CGImageRetain(NS_EXTRA(NSBitmapImageRep, self)->_cgImage) autorelease];
     if (NS_EXTRA(NSBitmapImageRep, self)->_cgImage != NULL)
         return NS_EXTRA(NSBitmapImageRep, self)->_cgImage;
 

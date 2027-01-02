@@ -55,7 +55,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSystemInfoPanel.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindowController.h>
+#import <AppKit/NSHelpManager.h>
 #import <AppKit/NSWorkspace.h>
+
+@interface NSHelpManager (NSPrivate)
+- (BOOL) _openHelpAnchor: (NSString *) anchor inBook: (NSString *) bookName;
+@end
 #import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSServerSPI.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
@@ -251,6 +256,7 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 - (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate;
 - (void) _orderFrontStandardAboutPanelWithOptions: (nullable NSDictionary *) options;
 - (void) _resignIfNoWindowIsActive;
+- (void) _resignActive;
 @end
 
 // Makes the application the handler of a standard Apple event unless the program has a handler for it already
@@ -2997,6 +3003,15 @@ static BOOL responderChainContains(id start, id obj) {
     [self updateWindows];
 }
 
+// The display backend reports the input focus moving between two windows of
+// the application as the focus leaving one window and then arriving in the
+// other. The application must not resign in between, as on macOS, so the
+// decision to resign is taken once the current run-loop pass has finished,
+// and is dropped when a window has taken the focus by then.
+static BOOL resignPending;
+// Set when the window system itself reported another client having the focus.
+static BOOL resignForced;
+
 // Whether a window of this application may ask the window system for the input focus now. Ordering a
 // window in and making it key does not make an inactive application the active one (activation is
 // -activateIgnoringOtherApps:, or the user choosing one of its windows), so once launching is over an
@@ -3043,7 +3058,32 @@ static BOOL activationInProgress;
 }
 
 - (void) deactivate {
-    NSUnimplementedMethod();
+    if (![self isActive])
+        return;
+
+    resignPending = NO;
+    resignForced = NO;
+
+    for (NSWindow *window in [[_windows copy] autorelease]) {
+        if ([window _isActive])
+            [window _clearActiveForDeactivation];
+    }
+
+    if (_keyWindow != nil) {
+        NSWindow *key = [[_keyWindow retain] autorelease];
+        [self _setKeyWindow: nil];
+        [key resignKeyWindow];
+        if ([key _isNonactivatingPanel])
+            [key _updatePlatformPresentation];
+    }
+    if (_mainWindow != nil) {
+        NSWindow *main = [[_mainWindow retain] autorelease];
+        [self _setMainWindow: nil];
+        [main resignMainWindow];
+    }
+
+    [self _resignActive];
+    [self _checkForAppActivation];
 }
 
 // Cooperative activation: an application tells the system that another one
@@ -3390,7 +3430,12 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) hideOtherApplications: sender {
-    NSUnimplementedMethod();
+    pid_t selfPid = getpid();
+    for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        if ([app processIdentifier] != selfPid &&
+            [app activationPolicy] == NSApplicationActivationPolicyRegular)
+            [app hide];
+    }
 }
 
 - (void) unhide: sender {
@@ -3412,7 +3457,14 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) unhideAllApplications: sender {
-    NSUnimplementedMethod();
+    if ([self isHidden])
+        [self unhideWithoutActivation];
+
+    pid_t selfPid = getpid();
+    for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        if ([app processIdentifier] != selfPid && [app isHidden])
+            [app unhide];
+    }
 }
 
 - (void) unhideWithoutActivation {
@@ -3746,7 +3798,7 @@ static NSUInteger terminateDepth, terminateAttempt;
 }
 
 - (void) activateContextHelpMode: sender {
-    NSUnimplementedMethod();
+    [NSHelpManager setContextHelpModeActive: YES];
 }
 
 - (void) showGuessPanel: sender {
@@ -3755,46 +3807,8 @@ static NSUInteger terminateDepth, terminateAttempt;
 }
 
 - (void) showHelp: sender {
-    NSString *helpBookFolder = [[[NSBundle mainBundle] infoDictionary]
-            objectForKey: @"CFBundleHelpBookFolder"];
-    if (helpBookFolder != nil) {
-        BOOL isDir;
-        NSString *folder =
-                [[NSBundle mainBundle] pathForResource: helpBookFolder
-                                                ofType: nil];
-        if (folder != nil &&
-            [[NSFileManager defaultManager] fileExistsAtPath: folder
-                                                 isDirectory: &isDir] &&
-            isDir) {
-            NSBundle *helpBundle = [NSBundle bundleWithPath: folder];
-            if (helpBundle) {
-                NSString *helpBookName = [[helpBundle infoDictionary]
-                        objectForKey: @"CFBundleHelpTOCFile"];
-                if (helpBookName != nil) {
-                    NSString *helpFilePath =
-                            [helpBundle pathForResource: helpBookName
-                                                 ofType: nil];
-                    if (helpFilePath) {
-                        if ([[NSWorkspace sharedWorkspace]
-                                           openFile: helpFilePath
-                                    withApplication: @"Help Viewer"] == YES) {
-                            return;
-                        }
-                    }
-                }
-                // Perhaps there's an index.html file that'll be usable?
-                NSString *helpFilePath = [helpBundle pathForResource: @"index"
-                                                              ofType: @"html"];
-                if (helpFilePath) {
-                    if ([[NSWorkspace sharedWorkspace]
-                                       openFile: helpFilePath
-                                withApplication: @"Help Viewer"] == YES) {
-                        return;
-                    }
-                }
-            }
-        }
-    }
+    if ([[NSHelpManager sharedHelpManager] _openHelpAnchor: nil inBook: nil])
+        return;
 
     NSString *processName = [[NSProcessInfo processInfo] processName];
     NSAlert *alert = [[NSAlert alloc] init];
@@ -3857,15 +3871,6 @@ static NSUInteger terminateDepth, terminateAttempt;
                               object: self];
     }
 }
-
-// The display backend reports the input focus moving between two windows of
-// the application as the focus leaving one window and then arriving in the
-// other. The application must not resign in between, as on macOS, so the
-// decision to resign is taken once the current run-loop pass has finished,
-// and is dropped when a window has taken the focus by then.
-static BOOL resignPending;
-// Set when the window system itself reported another client having the focus.
-static BOOL resignForced;
 
 static NSTimeInterval lastActivationTime;
 
@@ -3975,6 +3980,10 @@ static NSTimeInterval lastActivationTime;
                 return;
     }
 
+    [self _resignActive];
+}
+
+- (void) _resignActive {
     // The system's front process is no longer this application when the notifications go out, as on
     // macOS: the front process observers (HIToolbox's application events) run before them.
     _CGSResignFrontProcess(getpid());

@@ -264,6 +264,9 @@ static NSMutableDictionary *cellClassDictionary = nil;
 - (void) viewWillMoveToWindow: (NSWindow *) newWindow {
     NSWindow *oldWindow = [self window];
     if (oldWindow != nil && newWindow != oldWindow) {
+        // Who watches the editing hears that it ends (macOS 10.14.4 and 26.7.3; test: appkit-field-editor-owner.m)
+        if (NS_EXTRA(NSControl, self)->_currentEditor != nil && ![oldWindow _isTearingDown])
+            [oldWindow endEditingFor: self];
         if (NS_EXTRA(NSControl, self)->_currentEditor != nil)
             [self abortEditing];
         if ([oldWindow firstResponder] == self)
@@ -888,23 +891,24 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (BOOL) abortEditing {
-    if (NS_EXTRA(NSControl, self)->_currentEditor != nil) {
-        // this may be invalid after endEditingFor: if we dont retain it
-        NSView *superview = [[[NS_EXTRA(NSControl, self)->_currentEditor superview] retain] autorelease];
+    NSText *editor = NS_EXTRA(NSControl, self)->_currentEditor;
+    if (editor == nil)
+        return NO;
 
-        // we don't want delegate messages when aborting
-        [NS_EXTRA(NSControl, self)->_currentEditor setDelegate: nil];
-
-        [[self window] endEditingFor: self];
-
+    NS_EXTRA(NSControl, self)->_currentEditor = nil;
+    // we don't want delegate messages when aborting
+    [editor setDelegate: nil];
+    if ([self window] != nil) {
+        [[self window] _retireFieldEditor: (NSTextView *) editor];
+    } else {
+        NSView *superview = [[[editor superview] retain] autorelease];
+        [editor removeFromSuperview];
         if ([superview isKindOfClass: [NSClipView class]])
             [superview removeFromSuperview];
-
-        [NS_EXTRA(NSControl, self)->_currentEditor release];
-        NS_EXTRA(NSControl, self)->_currentEditor = nil;
-        return YES;
     }
-    return NO;
+    [editor release];
+    [self _focusRingStateChanged];
+    return YES;
 }
 
 - (void) calcSize {
@@ -1075,9 +1079,51 @@ static NSMutableDictionary *cellClassDictionary = nil;
     if ([note object] != NS_EXTRA(NSControl, self)->_currentEditor)
         return;
 
+    NSText *editor = [[[note object] retain] autorelease];
     [self validateEditing];
-    [self abortEditing];
+    [self _announceEndOfEditing: note];
+    [self _releaseEditor: editor];
 
+    // If this control's value is bound to an object that conforms to
+    // NSEditorRegistration, unregister as an editor.
+    NSDictionary *bindingInfo = nil; // [self infoForBinding:@"value"];
+    if (bindingInfo) {
+        id observedObject = [bindingInfo objectForKey: NSObservedObjectKey];
+        if ([observedObject
+                    respondsToSelector: @selector(objectDidEndEditing:)])
+            [observedObject objectDidEndEditing: self];
+    }
+
+    [self setNeedsDisplay: YES];
+}
+
+- (void) _releaseEditor: (NSText *) editor {
+    id owner = [[[editor delegate] retain] autorelease];
+
+    if (NS_EXTRA(NSControl, self)->_currentEditor == editor)
+        [self abortEditing];
+    else if ([owner isKindOfClass: [NSControl class]] && [(NSControl *) owner currentEditor] == editor)
+        [(NSControl *) owner abortEditing];
+}
+
+// QUIRK: the value comes first. Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2).
+// Test: tests/appkit-field-editor-owner.m
+- (BOOL) _delegateAcceptsValue: (id) value andEndOfEditing: (NSText *) editor {
+    id delegate = [(id) self delegate];
+
+    if ([delegate respondsToSelector: @selector(control:isValidObject:)] && ![delegate control: self isValidObject: value])
+        return NO;
+    if ([delegate respondsToSelector: @selector(control:textShouldEndEditing:)] &&
+        ![delegate control: self textShouldEndEditing: editor]) {
+        NSBeep();
+        return NO;
+    }
+    return YES;
+}
+
+// QUIRK: the control still has its editor, and the editor its text, while the observers hear of the end. Evidence: black-box
+// observation on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-field-editor-owner.m
+- (void) _announceEndOfEditing: (NSNotification *) note {
     // How the editing ended; delegates read it here as well as in the editor's notification.
     NSNumber *movement = [[note userInfo] objectForKey: @"NSTextMovement"];
     if (movement == nil)
@@ -1092,18 +1138,6 @@ static NSMutableDictionary *cellClassDictionary = nil;
                                                                         movement,
                                                                         @"NSTextMovement",
                                                                         nil]];
-
-    // If this control's value is bound to an object that conforms to
-    // NSEditorRegistration, unregister as an editor.
-    NSDictionary *bindingInfo = nil; // [self infoForBinding:@"value"];
-    if (bindingInfo) {
-        id observedObject = [bindingInfo objectForKey: NSObservedObjectKey];
-        if ([observedObject
-                    respondsToSelector: @selector(objectDidEndEditing:)])
-            [observedObject objectDidEndEditing: self];
-    }
-
-    [self setNeedsDisplay: YES];
 }
 
 - (void) drawRect: (NSRect) rect {

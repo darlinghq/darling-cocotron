@@ -188,8 +188,7 @@ uint64_t CGImageGetIdentifier(CGImageRef image) {
     }
 }
 
-// GUESS: CGImageRef(CGImageRef), the mask set on the image (not retained). CGImageCreateWithMask exists but only logs
-// via O2UnimplementedMethod, so no mask is ever stored and this is NULL in practice.
+// GUESS: CGImageRef(CGImageRef), the mask set on the image (not retained), or NULL when unmasked.
 CGImageRef CGImageGetMask(CGImageRef image) {
     return (CGImageRef)O2ImageGetMask((O2ImageRef)image);
 }

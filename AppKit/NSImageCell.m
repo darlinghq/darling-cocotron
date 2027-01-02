@@ -55,11 +55,14 @@ static BOOL _isDarkDrawingAppearance(void) {
     [super initWithCoder: coder];
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
-        _animates = [keyed decodeBoolForKey: @"NSAnimates"];
+        _animates = [keyed containsValueForKey: @"NSAnimates"]
+                ? [keyed decodeBoolForKey: @"NSAnimates"]
+                : YES;
         _imageAlignment = [keyed decodeIntForKey: @"NSAlign"];
         _imageScaling = [keyed decodeIntForKey: @"NSScale"];
         _frameStyle = [keyed decodeIntForKey: @"NSStyle"];
     } else {
+        _animates = YES;
         if (version >= 41) {
             // Alignment in the low four bits of the first word; the higher bits have
             // an unknown meaning.
@@ -82,16 +85,34 @@ static BOOL _isDarkDrawingAppearance(void) {
     return self;
 }
 
+// Like every cell, it does not go through -initImageCell:. Test: tests/appkit-slider-cell-replacement.m
+- init {
+    if ((self = [super init]) != nil)
+        _animates = YES;
+    return self;
+}
+
 // An image cell's image is its object value: setting either sets both, the
 // image is kept without being copied, and a nib stores it as the contents.
 // Observed on macOS 26.7.3 and Mac OS X 10.14.4. Test: tests/appkit-image-cell-object-value.m
 - initImageCell: (NSImage *) image {
     self = [super initImageCell: nil];
-    if (self != nil && image != nil) {
-        NS_EXTRA(NSCell, self)->_objectValue = [image retain];
-        NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
+    if (self != nil) {
+        _animates = YES;
+        if (image != nil) {
+            NS_EXTRA(NSCell, self)->_objectValue = [image retain];
+            NS_EXTRA(NSCell, self)->_hasValidObjectValue = YES;
+        }
     }
     return self;
+}
+
+- (BOOL) _animates {
+    return _animates;
+}
+
+- (void) _setAnimates: (BOOL) flag {
+    _animates = flag;
 }
 
 - (NSImage *) image {

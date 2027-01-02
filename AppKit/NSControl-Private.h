@@ -1,6 +1,7 @@
 // Copyright (C) 2026 Darling contributors
 
 #import <AppKit/NSControl.h>
+#import <AppKit/NSWindow.h>
 
 @class NSEvent;
 
@@ -28,4 +29,21 @@ void _NSControlTrackingCancel(void);
 - (void) textDidBeginEditing: (NSNotification *) note;
 - (void) textDidChange: (NSNotification *) note;
 - (void) textDidEndEditing: (NSNotification *) note;
+@end
+
+@interface NSControl (NSControl_endOfEditing)
+- (NSCell *) _cellOfFieldEditor;
+- (void) _storeTextOfFieldEditor: (NSString *) text;
+// Tells the observers that editing ended, while the control still has the editor.
+- (void) _announceEndOfEditing: (NSNotification *) note;
+// Takes the editor away after that, also from a control that an observer gave it to.
+- (void) _releaseEditor: (NSText *) editor;
+// Asks the delegate about the value, then about the end of editing.
+- (BOOL) _delegateAcceptsValue: (id) value andEndOfEditing: (NSText *) editor;
+@end
+
+@interface NSWindow (NSControl_endOfEditing)
+- (void) _retireFieldEditor: (NSTextView *) editor;
+- (BOOL) _finishEditing;
+- (BOOL) _isTearingDown;
 @end
