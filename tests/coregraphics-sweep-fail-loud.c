@@ -60,6 +60,7 @@ int main(void) {
         "CGSSetSystemDefinedCursor",
         "CGSSetEventCapture",
         "CGSCaptureWindowsContentsToRectWithOptions",
+        "CGContextCopyWindowCaptureContentsToRect",
         "CGImageGetData",
         "CGContextGetAlpha",
         "CGContextGetInterpolationQualityRange",
