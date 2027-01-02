@@ -50,7 +50,7 @@ int main(void) {
         const char *backend = getenv("DARLING_APPKIT_BACKEND");
         if (backend == NULL || strcasecmp(backend, "wayland") != 0 || getenv("WAYLAND_DISPLAY") == NULL) {
             puts("SKIP: needs DARLING_APPKIT_BACKEND=wayland and WAYLAND_DISPLAY");
-            return 0;
+            return 77;
         }
         alarm(60);
         [NSApplication sharedApplication];
