@@ -204,10 +204,38 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
     return nil;
 }
 
+static CGFloat _NSImageScaleFactorForPath(NSString *path) {
+    if (path == nil)
+        return 1.0;
+    NSString *stem = [[path lastPathComponent] stringByDeletingPathExtension];
+    if ([stem hasSuffix: @"@2x"])
+        return 2.0;
+    if ([stem hasSuffix: @"@3x"])
+        return 3.0;
+    return 1.0;
+}
+
+static void _NSApplyScaleFactorToImageReps(NSArray *reps, CGFloat scale) {
+    if (scale <= 1.0)
+        return;
+    for (NSImageRep *rep in reps) {
+        NSInteger pw = [rep pixelsWide];
+        NSInteger ph = [rep pixelsHigh];
+        if (pw > 0 && ph > 0) {
+            NSSize sz = [rep size];
+            if (fabs(sz.width - (CGFloat) pw) < 0.5 &&
+                fabs(sz.height - (CGFloat) ph) < 0.5) {
+                [rep setSize: NSMakeSize((CGFloat) pw / scale, (CGFloat) ph / scale)];
+            }
+        }
+    }
+}
+
 + (NSArray *) imageRepsWithContentsOfFile: (NSString *) path {
     // Try to guess which class to use from the path extension
     NSString *type = [path pathExtension];
     Class class = [self imageRepClassForFileType: type];
+    NSArray *reps = nil;
     if (class == nil) {
         // Else use the content of the file to guess the class to use
         NSData *data = [NSData dataWithContentsOfFile: path];
@@ -219,9 +247,12 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
         if (self == [NSImageRep class]) {
             class = [self imageRepClassForData: data];
         }
-        return [class imageRepsWithData: data];
+        reps = [class imageRepsWithData: data];
+    } else {
+        reps = [class imageRepsWithContentsOfFile: path];
     }
-    return [class imageRepsWithContentsOfFile: path];
+    _NSApplyScaleFactorToImageReps(reps, _NSImageScaleFactorForPath(path));
+    return reps;
 }
 
 + (NSArray *) imageRepsWithContentsOfURL: (NSURL *) url {
@@ -236,7 +267,9 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
             return nil;
     }
 
-    return [class imageRepsWithData: data];
+    NSArray *reps = [class imageRepsWithData: data];
+    _NSApplyScaleFactorToImageReps(reps, _NSImageScaleFactorForPath([url path]));
+    return reps;
 }
 
 + (NSArray *) imageRepsWithPasteboard: (NSPasteboard *) pasteboard {
@@ -274,7 +307,10 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
             return nil;
     }
 
-    return [class imageRepWithData: data];
+    NSImageRep *rep = [class imageRepWithData: data];
+    if (rep != nil)
+        _NSApplyScaleFactorToImageReps([NSArray arrayWithObject: rep], _NSImageScaleFactorForPath(path));
+    return rep;
 }
 
 + imageRepWithContentsOfURL: (NSURL *) url {
@@ -289,7 +325,10 @@ static NSArray *typesForFileTypes(NSArray *fileTypes) {
             return nil;
     }
 
-    return [class imageRepWithData: data];
+    NSImageRep *rep = [class imageRepWithData: data];
+    if (rep != nil)
+        _NSApplyScaleFactorToImageReps([NSArray arrayWithObject: rep], _NSImageScaleFactorForPath([url path]));
+    return rep;
 }
 
 + imageRepWithPasteboard: (NSPasteboard *) pasteboard {

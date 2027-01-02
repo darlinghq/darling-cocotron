@@ -58,6 +58,9 @@ typedef NS_ENUM(NSUInteger, NSBoxType) {
         id _customData;
         NSView *_contentView; // not retained, it is a subview
         BOOL _isSettingSubviews;
+        NSUInteger _bFlags;
+        NSRect _borderRect;
+        NSRect _titleRect;
     NS_EXTRA_IVARS_END(NSBox)
 }
 

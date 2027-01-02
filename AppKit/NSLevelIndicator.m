@@ -83,7 +83,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 + (Class) cellClass {
-    return [NSLevelIndicatorCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSLevelIndicator class]];
+    return registered != Nil ? registered : [NSLevelIndicatorCell class];
 }
 
 - (NSLevelIndicatorCell *) _indicatorCell {

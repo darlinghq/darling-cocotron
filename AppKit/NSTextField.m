@@ -217,7 +217,8 @@ static void setPlaceholders(NSTextField *self, NSArray *plain, NSArray *attribut
 }
 
 + (Class) cellClass {
-    return [NSTextFieldCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSTextField class]];
+    return registered != Nil ? registered : [NSTextFieldCell class];
 }
 
 + (instancetype) labelWithString: (NSString *) stringValue {

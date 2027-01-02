@@ -25,8 +25,12 @@
 }
 
 - (void) establishConnection {
-    for (int i = 0; i < [_values count]; i++) {
-        [_object setValue: [_values objectAtIndex: i] forKeyPath: [_keyPaths objectAtIndex: i]];
+    NSNull *nullValue = [NSNull null];
+    for (NSUInteger i = 0; i < [_values count]; i++) {
+        id value = [_values objectAtIndex: i];
+        if (value == nullValue)
+            value = nil;
+        [_object setValue: value forKeyPath: [_keyPaths objectAtIndex: i]];
     }
 }
 

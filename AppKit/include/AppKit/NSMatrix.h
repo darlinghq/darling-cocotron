@@ -53,6 +53,7 @@ typedef NS_ENUM(NSUInteger, NSMatrixMode) {
     NS_EXTRA_IVARS_BEGIN(NSMatrix)
         NSUInteger _lastMouseDownFlags;
         BOOL _autorecalculatesCellSize;
+        NSUInteger _mFlags;
         id _target;
         SEL _action;
         NSColor *_cellBackgroundColor;

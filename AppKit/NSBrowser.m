@@ -64,7 +64,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 @implementation NSBrowser
 
 + (Class) cellClass {
-    return [NSBrowserCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSBrowser class]];
+    return registered != Nil ? registered : [NSBrowserCell class];
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -775,6 +776,14 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     color = [color retain];
     [NS_EXTRA(NSBrowser, self)->_backgroundColor release];
     NS_EXTRA(NSBrowser, self)->_backgroundColor = color;
+    BOOL draws = (color != nil && [color alphaComponent] > 0.0);
+    for (NSScrollView *scrollView in NS_EXTRA(NSBrowser, self)->_scrollViews) {
+        [scrollView setDrawsBackground: draws];
+        if (color != nil)
+            [scrollView setBackgroundColor: color];
+        [scrollView setNeedsDisplay: YES];
+    }
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setDoubleAction: (SEL) action {
@@ -1813,6 +1822,10 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [view setHasHorizontalScroller: NO];
         [view setAutohidesScrollers: NS_EXTRA(NSBrowser, self)->_autohidesScroller];
         [view setAutoresizesSubviews: YES];
+        NSColor *bg = [self backgroundColor];
+        [view setDrawsBackground: (bg != nil && [bg alphaComponent] > 0.0)];
+        if (bg != nil)
+            [view setBackgroundColor: bg];
 
         [NS_EXTRA(NSBrowser, self)->_scrollViews addObject: view];
         [self addSubview: view];
@@ -2007,3 +2020,35 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
 // Values observed on macOS 26.1 (black-box probe of the exported symbols).
 NSString *const _NSBrowserDidUserResizeColumns = @"_NSBrowserDidUserResizeColumns";
+
+#import <AppKit/NSSplitView.h>
+
+@interface _NSBrowserColumnView : NSView
+@end
+@implementation _NSBrowserColumnView
+@end
+
+@interface _NSBrowserScrollView : NSScrollView
+@end
+@implementation _NSBrowserScrollView
+@end
+
+@interface NSNavSplitView : NSSplitView
+@end
+@implementation NSNavSplitView
+@end
+
+@interface NSInputFeedbackManager : NSObject
++ (instancetype)defaultPerformer;
+- (void)performFeedbackPattern:(NSInteger)pattern performanceTime:(NSUInteger)performanceTime;
+@end
+@implementation NSInputFeedbackManager
++ (instancetype)defaultPerformer {
+    static NSInputFeedbackManager *shared = nil;
+    if (!shared) shared = [[self alloc] init];
+    return shared;
+}
+- (void)performFeedbackPattern:(NSInteger)pattern performanceTime:(NSUInteger)performanceTime {
+    (void)pattern; (void)performanceTime;
+}
+@end

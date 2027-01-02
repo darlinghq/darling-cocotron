@@ -47,7 +47,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 
 + (Class) cellClass {
-    return [NSStepperCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSStepper class]];
+    return registered != Nil ? registered : [NSStepperCell class];
 }
 
 // An NSArchiver archive of a stepper has four more ints after the control part (unused).

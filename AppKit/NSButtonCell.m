@@ -673,7 +673,7 @@ static const CGFloat kImageMargin = 2.;
     return [NS_EXTRA(NSCell, self)->_titleOrAttributedTitle isKindOfClass: [NSString class]];
 }
 
-- (NSAttributedString *) _attributedTitleForString: (NSString *) title {
+- (NSMutableDictionary *) _textAttributes {
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
     NSMutableParagraphStyle *paraStyle =
             [[[NSParagraphStyle defaultParagraphStyle] mutableCopy]
@@ -694,6 +694,37 @@ static const CGFloat kImageMargin = 2.;
     else
         [attributes setObject: [NSColor disabledControlTextColor]
                        forKey: NSForegroundColorAttributeName];
+
+    return attributes;
+}
+
+- (NSButtonType) _buttonType {
+    if (NS_EXTRA(NSButtonCell, self)->_isRadioType)
+        return NSButtonTypeRadio;
+
+    unsigned highlightsBy = NS_EXTRA(NSButtonCell, self)->_highlightsBy;
+    unsigned showsStateBy = NS_EXTRA(NSButtonCell, self)->_showsStateBy;
+
+    if (highlightsBy == NSContentsCellMask && showsStateBy == NSContentsCellMask) {
+        if ([[[self image] name] isEqualToString: @"NSRadioButton"])
+            return NSButtonTypeRadio;
+        return NSButtonTypeSwitch;
+    }
+    if (highlightsBy == (NSPushInCellMask | NSContentsCellMask) && showsStateBy == NSContentsCellMask)
+        return NSButtonTypeToggle;
+    if ((highlightsBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask)) &&
+        (showsStateBy & (NSChangeGrayCellMask | NSChangeBackgroundCellMask))) {
+        return (highlightsBy & NSPushInCellMask) ? NSButtonTypePushOnPushOff : NSButtonTypeOnOff;
+    }
+    if (highlightsBy == NSContentsCellMask && showsStateBy == NSNoCellMask)
+        return NSButtonTypeMomentaryChange;
+    if ((highlightsBy & NSPushInCellMask) && showsStateBy == NSNoCellMask)
+        return NSButtonTypeMomentaryPushIn;
+    return NSButtonTypeMomentaryLight;
+}
+
+- (NSAttributedString *) _attributedTitleForString: (NSString *) title {
+    NSMutableDictionary *attributes = [self _textAttributes];
 
     return [[[NSAttributedString alloc] initWithString: title ?: @""
                                             attributes: attributes]
@@ -1286,6 +1317,63 @@ static int buttonAttributeMask(NSCellAttribute attribute, BOOL *highlight) {
     }
     return NSMakeRect(rect.origin.x, rect.origin.y, imageSize.width,
                       imageSize.height);
+}
+
+- (NSRect) _imageRectWithRect: (NSRect *) rect {
+    if (rect == NULL || [self imagePosition] == NSNoImage)
+        return NSZeroRect;
+
+    NSRect bounds = *rect;
+    NSImage *image = [self imageForHighlight];
+    if (image == nil)
+        return NSZeroRect;
+
+    NSSize imageSize = [image size];
+    if (imageSize.width <= 0.0 || imageSize.height <= 0.0)
+        return NSZeroRect;
+
+    // Scale image to fit bounds if requested.
+    switch ([self imageScaling]) {
+    case NSImageScaleProportionallyDown:
+        if (imageSize.width > bounds.size.width || imageSize.height > bounds.size.height) {
+            CGFloat sx = bounds.size.width / imageSize.width;
+            CGFloat sy = bounds.size.height / imageSize.height;
+            CGFloat s = MIN(sx, sy);
+            imageSize.width *= s;
+            imageSize.height *= s;
+        }
+        break;
+    case NSImageScaleAxesIndependently:
+        imageSize = bounds.size;
+        break;
+    case NSImageScaleProportionallyUpOrDown: {
+        CGFloat sx = bounds.size.width / imageSize.width;
+        CGFloat sy = bounds.size.height / imageSize.height;
+        CGFloat s = MIN(sx, sy);
+        imageSize.width *= s;
+        imageSize.height *= s;
+        break;
+    }
+    default:
+        break;
+    }
+
+    NSPoint origin = NSMakePoint(
+            bounds.origin.x + floor((bounds.size.width - imageSize.width) / 2.0),
+            bounds.origin.y + floor((bounds.size.height - imageSize.height) / 2.0));
+
+    switch ([self imagePosition]) {
+    case NSImageLeft:
+        origin.x = bounds.origin.x + 2.0;
+        break;
+    case NSImageRight:
+        origin.x = NSMaxX(bounds) - imageSize.width - 2.0;
+        break;
+    default:
+        break;
+    }
+
+    return NSMakeRect(origin.x, origin.y, imageSize.width, imageSize.height);
 }
 
 - (BOOL) isVisuallyHighlighted {

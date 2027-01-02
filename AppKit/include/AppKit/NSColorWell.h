@@ -52,6 +52,7 @@ typedef NS_ENUM(NSInteger, NSColorWellStyle) {
         SEL _pulldownAction;
         id _pulldownTarget;
         NSImage *_image;
+        NSUInteger _cwFlags;
     NS_SIDE_IVARS_END(NSColorWell)
 }
 

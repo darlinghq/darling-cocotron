@@ -52,10 +52,13 @@ NSString *const NSControlTextDidEndEditingNotification =
 // Not declared in a public header.
 APPKIT_EXPORT const NSNotificationName NSControlWillBeginContinuousTrackingNotification;
 APPKIT_EXPORT const NSNotificationName NSControlDidEndContinuousTrackingNotification;
+APPKIT_EXPORT const NSNotificationName NSControlDidCancelContinuousTrackingNotification;
 const NSNotificationName NSControlWillBeginContinuousTrackingNotification =
         @"NSControlWillBeginContinuousTrackingNotification";
 const NSNotificationName NSControlDidEndContinuousTrackingNotification =
         @"NSControlDidEndContinuousTrackingNotification";
+const NSNotificationName NSControlDidCancelContinuousTrackingNotification =
+        @"NSControlDidCancelContinuousTrackingNotification";
 
 API_AVAILABLE(macos(11.0))
 @interface NSControlEventTarget : NSObject {
@@ -128,12 +131,29 @@ static NSMutableDictionary *cellClassDictionary = nil;
         cellClassDictionary = [[NSMutableDictionary alloc] init];
 }
 
++ (Class) _registeredCellClassUpTo: (Class) stopClass {
+    for (Class cls = self; cls != Nil; cls = class_getSuperclass(cls)) {
+        Class registered = [cellClassDictionary objectForKey: NSStringFromClass(cls)];
+        if (registered != Nil)
+            return registered;
+        if (cls == stopClass)
+            break;
+    }
+    return Nil;
+}
+
 + (Class) cellClass {
-    return [cellClassDictionary objectForKey: [[self class] description]];
+    return [self _registeredCellClassUpTo: [NSControl class]];
 }
 
 + (void) setCellClass: (Class) aClass {
-    [cellClassDictionary setObject: aClass forKey: [[self class] description]];
+    if (cellClassDictionary == nil)
+        cellClassDictionary = [[NSMutableDictionary alloc] init];
+    NSString *key = NSStringFromClass(self);
+    if (aClass == Nil)
+        [cellClassDictionary removeObjectForKey: key];
+    else
+        [cellClassDictionary setObject: aClass forKey: key];
 }
 
 - (NSControlSize) controlSize {

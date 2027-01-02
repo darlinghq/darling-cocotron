@@ -24,7 +24,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @implementation NSDatePicker
 
 + (Class) cellClass {
-    return [NSDatePickerCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSDatePicker class]];
+    return registered != Nil ? registered : [NSDatePickerCell class];
 }
 
 // A new picker has a bezel and no border (the cell on its own has neither): macOS 26.7.3 and 10.14.4, probe p768b.m

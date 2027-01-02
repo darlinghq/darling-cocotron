@@ -167,6 +167,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
         NSLineBreakMode _lineBreakMode;
         NSBackgroundStyle _backgroundStyle;
         NSUInteger _cFlags; // required for Xcode
+        id _contents;
         NSUserInterfaceItemIdentifier _identifier;
 
         BOOL _isEnabled;
@@ -297,6 +298,7 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 
 - (NSSize) cellSize;
 - (NSSize) cellSizeForBounds: (NSRect) rect;
+- (void) calcDrawInfo: (NSRect) aRect;
 
 - (NSRect) imageRectForBounds: (NSRect) rect;
 - (NSRect) titleRectForBounds: (NSRect) rect;

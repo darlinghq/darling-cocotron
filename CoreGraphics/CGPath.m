@@ -32,6 +32,19 @@ void CGPathRelease(CGPathRef self) {
     O2PathRelease((O2PathRef)self);
 }
 
+CFTypeID CGPathGetTypeID(void) {
+    return (CFTypeID) [O2Path self];
+}
+
+// CGPathRef is an O2Path; give it CGPath's type ID for CFGetTypeID.
+@implementation O2Path (CGPathTypeID)
+
+- (CFTypeID) _cfTypeID {
+    return CGPathGetTypeID();
+}
+
+@end
+
 CGPathRef CGPathRetain(CGPathRef self) {
     return (CGPathRef) O2PathRetain((O2PathRef)self);
 }

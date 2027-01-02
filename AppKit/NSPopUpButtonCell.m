@@ -505,7 +505,13 @@ extern void _NSMenuTrackingEnd(id session);
         [self didChangeValueForKey: @"selectedItem"];
     }
     [self _setStateOfItemAtIndex: _selectedIndex to: NSControlStateValueOn];
-    [self synchronizeTitleAndSelectedItem];
+    // Synchronize the displayed title directly rather than invoking
+    // -synchronizeTitleAndSelectedItem, because subclasses (e.g. MAToolKit's
+    // MAPopUpButtonCell) override -synchronizeTitleAndSelectedItem to call
+    // -selectItem:, which would otherwise infinitely recurse.
+    NSAttributedString *oldAttr = [[self attributedTitle] retain];
+    [self _synchronizeTitleWithDisplayedItemFromOldAttributedTitle: oldAttr];
+    [oldAttr release];
     if (_selectedIndex != previousIndex)
         _NSAccessibilityCellValueChanged(self);
 }

@@ -40,7 +40,8 @@ NSString *const NSComboBoxWillPopUpNotification =
 @implementation NSComboBox
 
 + (Class) cellClass {
-    return [NSComboBoxCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSComboBox class]];
+    return registered != Nil ? registered : [NSComboBoxCell class];
 }
 
 // The delegate is also an observer of the combo box's own notifications, besides the text editing ones

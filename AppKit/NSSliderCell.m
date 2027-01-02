@@ -335,6 +335,31 @@ static void initSliderCellState(NSSliderCell *self) {
     // deprecated, do nothing
 }
 
+- (void) setDoubleValue: (double) value {
+    if (_allowsTickMarkValuesOnly && _numberOfTickMarks > 0)
+        value = [self closestTickMarkValueToValue: value];
+    if (value < _minValue)
+        value = _minValue;
+    else if (value > _maxValue)
+        value = _maxValue;
+    // Call super's setObjectValue: directly so subclasses (such as
+    // MAMixerPannerCell) that override setObjectValue: to forward to
+    // setDoubleValue: do not recurse infinitely.
+    [super setObjectValue: [NSNumber numberWithDouble: value]];
+}
+
+- (void) setFloatValue: (float) value {
+    [self setDoubleValue: (double) value];
+}
+
+- (void) setIntValue: (int) value {
+    [self setDoubleValue: (double) value];
+}
+
+- (void) setIntegerValue: (NSInteger) value {
+    [self setDoubleValue: (double) value];
+}
+
 // _isVertical is -1 until the orientation is known, then 0 or 1: taken from the frame the cell
 // draws in, or with kVerticalSet added when it was set explicitly, which the frame does not change.
 enum { kVerticalSet = 2 };

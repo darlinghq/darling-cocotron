@@ -126,7 +126,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 + (Class) cellClass {
-    return [NSSegmentedCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSSegmentedControl class]];
+    return registered != Nil ? registered : [NSSegmentedCell class];
 }
 
 // Segmented controls are flipped views on macOS 10.14.4 and 26.7.3.

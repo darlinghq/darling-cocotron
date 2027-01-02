@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextFieldCell.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import "NSInterfacePart/NSGraphicsStyleInternal.h"
+#import <Foundation/NSNull.h>
 
 @interface NSView (NSArchivedSubviews)
 - (void) _adoptArchivedSubviews: (NSArray *) views;
@@ -94,8 +95,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         for (NSString *key in [NSArray arrayWithObjects: @"NSBorderWidth2", @"NSCornerRadius2", @"NSBorderColor2", @"NSFillColor2", nil]) {
             id value = [keyed decodeObjectForKey: key];
 
-            if (value != nil)
+            if (value != nil && ![value isKindOfClass: [NSNull class]]) {
+                if (([key isEqualToString: @"NSBorderColor2"] || [key isEqualToString: @"NSFillColor2"]) &&
+                    ![value isKindOfClass: [NSColor class]])
+                    continue;
                 [[self _customBoxProperties] setObject: value forKey: key];
+            }
         }
     } else {
         NSInteger version = [coder versionForClassName: @"NSBox"];
@@ -711,11 +716,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (NSColor *) borderColor; {
-    return [[self _customBoxProperties] objectForKey: @"NSBorderColor2"];
+    id color = [[self _customBoxProperties] objectForKey: @"NSBorderColor2"];
+    return [color isKindOfClass: [NSColor class]] ? color : nil;
 }
 
 - (NSColor *) fillColor; {
-    return [[self _customBoxProperties] objectForKey: @"NSFillColor2"];
+    id color = [[self _customBoxProperties] objectForKey: @"NSFillColor2"];
+    return [color isKindOfClass: [NSColor class]] ? color : nil;
 }
 
 - (void) setBorderWidth: (CGFloat) value {
@@ -729,13 +736,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setBorderColor: (NSColor *) value {
-    if (value != nil)
+    if (value != nil && [value isKindOfClass: [NSColor class]])
         [[self _customBoxProperties] setObject: value forKey: @"NSBorderColor2"];
     [self setNeedsDisplay: YES];
 }
 
 - (void) setFillColor: (NSColor *) value {
-    if (value != nil)
+    if (value != nil && [value isKindOfClass: [NSColor class]])
         [[self _customBoxProperties] setObject: value forKey: @"NSFillColor2"];
     [self setNeedsDisplay: YES];
 }

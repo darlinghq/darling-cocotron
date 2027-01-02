@@ -57,7 +57,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 + (Class) cellClass {
-    return [NSSliderCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSSlider class]];
+    return registered != Nil ? registered : [NSSliderCell class];
 }
 
 + (instancetype) sliderWithTarget: (id) target action: (SEL) action {

@@ -1288,6 +1288,23 @@ static const char menuPluginTypesKey;
                              OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+- (void) _collectMenusWithName: (NSString *) name into: (NSMutableArray *) result {
+    if (name != nil && [NS_EXTRA(NSMenu, self)->_name isEqual: name])
+        [result addObject: self];
+    NSInteger count = [NS_EXTRA(NSMenu, self)->_itemArray count];
+    for (NSInteger i = 0; i < count; i++) {
+        [[[NS_EXTRA(NSMenu, self)->_itemArray objectAtIndex: i] submenu]
+                _collectMenusWithName: name into: result];
+    }
+}
+
++ (NSArray *) _menusWithName: (NSString *) name {
+    NSMutableArray *result = [NSMutableArray array];
+    if (name != nil)
+        [[NSApp mainMenu] _collectMenusWithName: name into: result];
+    return result;
+}
+
 - (NSMenu *) _menuWithName: (NSString *) name {
     if ([NS_EXTRA(NSMenu, self)->_name isEqual: name])
         return self;
@@ -1572,6 +1589,22 @@ static NSMenuItem *shownItemOfGroup(NSArray *group, NSEventModifierFlags flags) 
         previous = item;
     }
     return result;
+}
+
++ (void) _drawOverlayForMenuHelpResultsInRect: (NSRect) rect
+                                 withClipRect: (NSRect) clipRect
+                                        flags: (NSUInteger) flags {
+    (void) rect;
+    (void) clipRect;
+    (void) flags;
+}
+
++ (void) _drawHelpResultsSeparatorInRect: (NSRect) rect
+                            withClipRect: (NSRect) clipRect
+                                   flags: (NSUInteger) flags {
+    (void) rect;
+    (void) clipRect;
+    (void) flags;
 }
 
 @end

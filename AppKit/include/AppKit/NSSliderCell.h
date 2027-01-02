@@ -62,6 +62,8 @@ enum {
         NSColor *_trackFillColor;
         double _neutralValue;
         BOOL _hasNeutralValue;
+        NSUInteger _scFlags;
+        NSRect _trackRect;
     NS_EXTRA_IVARS_END(NSSliderCell)
 }
 

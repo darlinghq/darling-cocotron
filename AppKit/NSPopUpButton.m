@@ -317,7 +317,8 @@ static NSString *const NSPopUpButtonBindingObservationContext =
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSPopUpButton, sizingBehavior, _sizingBehavior, NSInteger, sizingBehavior, setSizingBehavior:)
 
 + (Class) cellClass {
-    return [NSPopUpButtonCell class];
+    Class registered = [self _registeredCellClassUpTo: [NSPopUpButton class]];
+    return registered != Nil ? registered : [NSPopUpButtonCell class];
 }
 
 - initWithCoder: (NSCoder *) coder {
