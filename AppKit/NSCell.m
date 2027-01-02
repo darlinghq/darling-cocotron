@@ -346,6 +346,8 @@ NS_EXTRA_SYNTHESIZE_ASSIGN(NSCell, controlTint, _controlTint, NSControlTint, con
         id check;
 
         [self _applyAppleFlags: flags flags2: flags2];
+        if (flags2 & NSCellAppleFlag2InMixedState)
+            NS_EXTRA(NSCell, self)->_state = NSControlStateValueMixed;
 
         NS_EXTRA(NSCell, self)->_objectValue = [[keyed decodeObjectForKey: @"NSContents"] retain];
         check = [keyed decodeObjectForKey: @"NSNormalImage"];
@@ -1824,22 +1826,3 @@ static NSString *NSStringFromCellType(NSCellType type) {
 }
 
 @end
-
-void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
-                          NSImage *endCap, BOOL vertical,
-                          NSCompositingOperation operation, CGFloat alpha,
-                          BOOL flipped)
-{
-    NSUnimplementedFunction();
-}
-
-void NSDrawNinePartImage(NSRect frame, NSImage* topLeftCorner,
-                          NSImage* topEdgeFill, NSImage* topRightCorner,
-                          NSImage* leftEdgeFill, NSImage* centerFill,
-                          NSImage* rightEdgeFill, NSImage* bottomLeftCorner,
-                          NSImage* bottomEdgeFill, NSImage* bottomRightCorner,
-                          NSCompositingOperation operation, CGFloat alpha,
-                          BOOL flipped)
-{
-    NSUnimplementedFunction();
-};

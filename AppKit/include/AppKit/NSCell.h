@@ -375,9 +375,12 @@ APPKIT_EXPORT NSNotificationName NSControlTintDidChangeNotification;
 @interface NSCell (NSAccessibility) <NSAccessibility, NSAccessibilityElement>
 @end
 
-void NSDrawThreePartImage(NSRect frame, NSImage *startCap, NSImage *centerFill,
-                          NSImage *endCap, BOOL vertical,
-                          NSCompositingOperation operation, CGFloat alpha,
-                          BOOL flipped);
+APPKIT_EXPORT void NSDrawThreePartImage(NSRect frame, NSImage *_Nullable startCap, NSImage *_Nullable centerFill,
+        NSImage *_Nullable endCap, BOOL vertical, NSCompositingOperation operation, CGFloat alpha, BOOL flipped);
+
+APPKIT_EXPORT void NSDrawNinePartImage(NSRect frame, NSImage *_Nullable topLeftCorner, NSImage *_Nullable topEdgeFill,
+        NSImage *_Nullable topRightCorner, NSImage *_Nullable leftEdgeFill, NSImage *_Nullable centerFill,
+        NSImage *_Nullable rightEdgeFill, NSImage *_Nullable bottomLeftCorner, NSImage *_Nullable bottomEdgeFill,
+        NSImage *_Nullable bottomRightCorner, NSCompositingOperation operation, CGFloat alpha, BOOL flipped);
 
 NS_ASSUME_NONNULL_END

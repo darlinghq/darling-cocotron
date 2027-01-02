@@ -62,31 +62,62 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_view setFont: font];
 }
 
-- (void) setSelectedIndex: (int) index {
+- (void) setSelectedIndex: (NSInteger) index {
     [_view setSelectedIndex: index];
 }
 
-- (int) runTrackingWithEvent: (NSEvent *) event {
+// A list that fits shows every item. A longer one is limited to numberOfVisibleItems rows (5 if that
+// is not positive) and to the height of the screen, and stays on the screen.
+- (void) layoutListWithVisibleItems: (NSInteger) visibleItems scroller: (BOOL) hasScroller {
     NSSize size = [_view sizeForContents];
-    NSSize scrollViewSize = [NSScrollView
-            frameSizeForContentSize: size
-              hasHorizontalScroller: [_scrollView hasHorizontalScroller]
-                hasVerticalScroller: [_scrollView hasVerticalScroller]
-                         borderType: NSLineBorder];
-    NSRect frame;
+    CGFloat rowHeight = [_view rowHeight];
+    NSRect screen = [([self screen] != nil ? [self screen] : [NSScreen mainScreen]) visibleFrame];
+    NSInteger rows = visibleItems > 0 ? visibleItems : 5;
 
-    frame = [self frame];
+    if (!NSIsEmptyRect(screen) && rowHeight > 0)
+        rows = MIN(rows, MAX((NSInteger) floor((NSHeight(screen) - 2) / rowHeight), 1));
+
+    BOOL scrolls = size.height > rows * rowHeight;
+    NSSize shown = NSMakeSize(size.width, scrolls ? rows * rowHeight : size.height);
+    // The line border takes a point on each side. +frameSizeForContentSize: counts one point in all,
+    // which would leave the clip view a point short of the rows.
+    NSSize scrollViewSize = NSMakeSize(shown.width + 2, shown.height + 2);
+    NSRect frame = [self frame];
+
     frame.size = scrollViewSize;
-    frame.origin.y -= size.height;
+    frame.origin.y -= shown.height + 1;
+    if (scrolls && !NSIsEmptyRect(screen))
+        frame.origin.y = MAX(frame.origin.y, NSMinY(screen));
     [self setFrame: frame display: YES];
 
+    [_scrollView setHasVerticalScroller: scrolls && hasScroller];
+    // Overlay scrollers show and fade with timers, which do not run while the list tracks the mouse.
+    [_scrollView setScrollerStyle: NSScrollerStyleLegacy];
+    [_scrollView setVerticalLineScroll: rowHeight];
     [_scrollView setFrameSize: scrollViewSize];
     [_scrollView setFrameOrigin: NSMakePoint(0, 0)];
+    [_scrollView tile];
 
+    if (scrolls) {
+        size.width = [[_scrollView contentView] frame].size.width;
+        [_view setRowWidth: size.width];
+    }
     [_view setFrameSize: size];
     [_view setFrameOrigin: NSMakePoint(0, 0)];
+    [_scrollView reflectScrolledClipView: [_scrollView contentView]];
+}
 
-    return [_view runTrackingWithEvent: event];
+- (void) scrollItemAtIndex: (NSInteger) index toTop: (BOOL) toTop {
+    [_view scrollItemAtIndex: index toTop: toTop];
+}
+
+- (NSInteger) runTrackingWithEvent: (NSEvent *) event {
+    @try {
+        return [_view runTrackingWithEvent: event];
+    } @finally {
+        // A scrolling list runs periodic events, which must not outlive it.
+        [NSEvent stopPeriodicEvents];
+    }
 }
 
 @end

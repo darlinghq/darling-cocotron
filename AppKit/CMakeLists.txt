@@ -655,7 +655,6 @@ set(AppKit_resources
 	SystemSymbols/dialog-error-symbolic.svg SystemSymbols/dialog-error-symbolic.svg
 	SystemSymbols/starred-symbolic.svg SystemSymbols/starred-symbolic.svg
 	SystemSymbols/system-lock-screen-symbolic.svg SystemSymbols/system-lock-screen-symbolic.svg
-	SystemSymbols/mail-attachment-symbolic.svg SystemSymbols/mail-attachment-symbolic.svg
 	SystemSymbols/mail-unread-symbolic.svg SystemSymbols/mail-unread-symbolic.svg
 	SystemSymbols/mail-read-symbolic.svg SystemSymbols/mail-read-symbolic.svg
 	SystemSymbols/preferences-system-symbolic.svg SystemSymbols/preferences-system-symbolic.svg
@@ -721,7 +720,6 @@ set(AppKit_resources
 	SystemSymbols/display-brightness-symbolic.svg SystemSymbols/display-brightness-symbolic.svg
 	SystemSymbols/edit-cut-symbolic.svg SystemSymbols/edit-cut-symbolic.svg
 	SystemSymbols/emote-love-symbolic.svg SystemSymbols/emote-love-symbolic.svg
-	SystemSymbols/face-smile-symbolic.svg SystemSymbols/face-smile-symbolic.svg
 	SystemSymbols/input-gaming-symbolic.svg SystemSymbols/input-gaming-symbolic.svg
 	SystemSymbols/input-keyboard-symbolic.svg SystemSymbols/input-keyboard-symbolic.svg
 	SystemSymbols/mark-location-symbolic.svg SystemSymbols/mark-location-symbolic.svg

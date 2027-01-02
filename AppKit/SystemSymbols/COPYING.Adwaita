@@ -57,7 +57,6 @@ Files (the icon name is the file name without ".svg"):
   emoji-flags-symbolic.svg
   emoji-food-symbolic.svg
   emote-love-symbolic.svg
-  face-smile-symbolic.svg
   find-location-symbolic.svg
   focus-windows-symbolic.svg
   folder-download-symbolic.svg
@@ -86,7 +85,6 @@ Files (the icon name is the file name without ".svg"):
   insert-link-symbolic.svg
   list-add-symbolic.svg
   list-remove-symbolic.svg
-  mail-attachment-symbolic.svg
   mail-forward-symbolic.svg
   mail-read-symbolic.svg
   mail-reply-sender-symbolic.svg

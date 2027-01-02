@@ -47,6 +47,7 @@
 #import <AppKit/NSRulerMarker.h>
 #import <AppKit/NSRulerView.h>
 #import <AppKit/NSScrollView.h>
+#import <AppKit/AKSpellEngines.h>
 #import <AppKit/NSSpellChecker.h>
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextContainer.h>
@@ -97,6 +98,7 @@ NSString *const NSTouchBarItemIdentifierTextFormat =
 - (void) _detachInspectorBar;
 - (NSArray *) _textViewsSharingLayoutManager;
 - (void) _takeInspectorBarSetting;
+- (void) _drawPlaceholderForEmptyText;
 // NSTextKit2.m: a view that uses TextKit 2 draws, and places the caret, from its text layout manager; NO for other views.
 - (BOOL) _drawTextWithTextLayoutManagerInRect: (NSRect) rect usingViewport: (BOOL) usingViewport;
 - (BOOL) _textLayoutManagerViewRect: (NSRect *) result forCharacterRange: (NSRange) range;
@@ -1077,29 +1079,14 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 - (NSArray *) completionsForPartialWordRange: (NSRange) range
                          indexOfSelectedItem: (NSInteger *) index
 {
-    NSArray *result;
-    // replace this with a real completion list source...
-    NSArray *source = [NSArray
-            arrayWithObjects: @"selector", @"Class", @"Classic", @"object",
-                              @"objects d'art", @"objection", @"objectivism",
-                              @"objective-c", @"NSString", nil];
-    NSMutableArray *completions = [NSMutableArray new];
-    NSString *string = [[NS_EXTRA(NSTextView, self)->_textStorage string] substringWithRange: range];
-    NSInteger i, count = [source count];
+    NSArray *result = [[NSSpellChecker sharedSpellChecker]
+            completionsForPartialWordRange: range
+                                  inString: [NS_EXTRA(NSTextView, self)->_textStorage string]
+                                  language: nil
+                    inSpellDocumentWithTag: [self spellCheckerDocumentTag]];
 
-    *index = NSNotFound;
-
-    // we will want to cache this if we are going to use a large list which
-    // changes infrequently.
-    source = [source sortedArrayUsingSelector: @selector(compare:)];
-    for (i = 0; i < count; ++i)
-        if ([[source objectAtIndex: i] hasPrefix: string] == YES)
-            [completions addObject: [source objectAtIndex: i]];
-
-    if ([completions count] > 0)
-        *index = 0;
-
-    result = completions;
+    // The delegate is handed the first completion, and answers -1 for none.
+    *index = 0;
 
     if ([NS_EXTRA(NSTextView, self)->_delegate
                 respondsToSelector: @selector
@@ -1360,8 +1347,19 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     rect.origin.y = roundf(rect.origin.y);
     CGContextClipToRect(context, rect);
 
+    if (![self isOpaque]) {
+        // Nothing to erase with: -drawRect: calls this with the text and what is behind it drawn.
+        if (turnedOn)
+            [[self graphicsStyle] drawTextViewInsertionPointInRect: rect
+                                                             color: color];
+        CGContextRestoreGState(context);
+        return;
+    }
+
     [NS_EXTRA(NSTextView, self)->_backgroundColor setFill];
     NSRectFill(rect);
+    // as in -drawRect:, under the text; it draws only while there is none
+    [self _drawPlaceholderForEmptyText];
 
     if ([self _drawTextWithTextLayoutManagerInRect: rect usingViewport: NO]) {
         if (turnedOn)
@@ -1480,6 +1478,16 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
 
 - (void) _displayInsertionPointWithState: (BOOL) ison {
     NS_EXTRA(NSTextView, self)->_insertionPointOn = ison;
+
+    // Behind a view that is not opaque, its superviews draw: have the caret's line drawn again. All of the
+    // line, since an override of -drawInsertionPointInRect:color:turnedOn: may draw beside the caret's rect.
+    if (![self isOpaque]) {
+        NSRect caret = NS_EXTRA(NSTextView, self)->_insertionPointRect;
+        if (!NSIsEmptyRect(caret))
+            [self setNeedsDisplayInRect: NSMakeRect(NSMinX([self bounds]), NSMinY(caret) - 3,
+                                                    NSWidth([self bounds]), NSHeight(caret) + 6)];
+        return;
+    }
 
     [self lockFocus];
     [self drawInsertionPointInRect: NS_EXTRA(NSTextView, self)->_insertionPointRect
@@ -3729,7 +3737,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     [self _updateInspectorBar];
     [NS_EXTRA(NSTextView, self)->_inspectorBarView setClient: self];
     [self updateInsertionPointStateAndRestartTimer: YES];
-    if (![self needsDisplay] && [self shouldDrawInsertionPoint])
+    // not opaque, it only invalidates, which an earlier loss of the focus may have done already
+    if ((![self needsDisplay] || ![self isOpaque]) && [self shouldDrawInsertionPoint])
         [self _displayInsertionPointWithState: YES];
     else
         NS_EXTRA(NSTextView, self)->_insertionPointOn = NO;
@@ -3774,10 +3783,13 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
         // in a death spiral.
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = YES;
         NS_EXTRA(NSTextView, self)->_editing = NO;
+        // GUESS: a text view that is not a field editor reports no movement (0); not measured on macOS
         NSNotification *note = [NSNotification
                 notificationWithName: NSTextDidEndEditingNotification
                               object: self
-                            userInfo: nil];
+                            userInfo: [NSDictionary
+                                              dictionaryWithObject: [NSNumber numberWithInt: 0]
+                                                            forKey: @"NSTextMovement"]];
 
         [[NSNotificationCenter defaultCenter] postNotification: note];
         NS_EXTRA(NSTextView, self)->_didSendTextDidEndNotification = NO;
@@ -4182,6 +4194,45 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                  color: NS_EXTRA(NSTextView, self)->_insertionPointColor
                               turnedOn: NS_EXTRA(NSTextView, self)->_insertionPointOn];
     }
+}
+
+// A page does not end inside a line of text. Without a TextKit 1 layout manager the lines are not looked at.
+- (void) adjustPageHeightNew: (CGFloat *) adjust
+                         top: (CGFloat) top
+                      bottom: (CGFloat) bottom
+                       limit: (CGFloat) limit
+{
+    NSLayoutManager *layoutManager = [self _backingLayoutManager];
+
+    const CGFloat tolerance = 0.01;
+
+    // the end of the view is not a page break: a line it cuts gets no page of its own
+    if (layoutManager != nil && [[self textStorage] length] > 0 && *adjust < NSMaxY([self bounds]) - tolerance) {
+        CGFloat origin = [self textContainerOrigin].y;
+        CGFloat y = *adjust - origin;
+        CGFloat start = y;
+        // lays the text out as far as the edge
+        NSRange glyphs = [layoutManager
+                glyphRangeForBoundingRect: NSMakeRect(0, y, NSWidth([self bounds]), tolerance)
+                          inTextContainer: [self textContainer]];
+
+        if (glyphs.location != NSNotFound) {
+            for (NSUInteger glyph = glyphs.location; glyph < NSMaxRange(glyphs);) {
+                NSRange line = NSMakeRange(glyph, 1);
+                NSRect rect = [layoutManager lineFragmentRectForGlyphAtIndex: glyph effectiveRange: &line];
+
+                if (NSMinY(rect) < y - tolerance && NSMaxY(rect) > y + tolerance)
+                    start = MIN(start, NSMinY(rect));
+                glyph = MAX(NSMaxRange(line), glyph + 1);
+            }
+        }
+
+        CGFloat edge = start + origin;
+        if (start < y - tolerance && edge >= limit - tolerance && edge > top + tolerance)
+            *adjust = MAX(edge, limit);
+    }
+
+    [super adjustPageHeightNew: adjust top: top bottom: bottom limit: limit];
 }
 
 - (void) mouseDown: (NSEvent *) event {
@@ -4867,13 +4918,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
     if (NS_EXTRA(NSTextView, self)->_isContinuousSpellCheckingEnabled) {
         NSSpellChecker *checker = [NSSpellChecker sharedSpellChecker];
 
-        NSArray *checking = [checker checkString: string
-                                           range: invalidatedRange
-                                           types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
-                                         options: nil
-                          inSpellDocumentWithTag: [self spellCheckerDocumentTag]
-                                     orthography: NULL
-                                       wordCount: NULL];
+        NSArray *checking = [checker _misspellingsInString: string
+                                                     range: invalidatedRange
+                                                   options: nil
+                                    inSpellDocumentWithTag: [self spellCheckerDocumentTag]
+                                                 wordCount: NULL];
 
         NSUInteger selectionLocation = [self selectedRange].location;
 
@@ -4916,13 +4965,11 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                                 [string length] - selection.location);
 
     NSSpellChecker *checker = [NSSpellChecker sharedSpellChecker];
-    NSArray *checking = [checker checkString: string
-                                       range: range
-                                       types: (NSTextCheckingTypes)NSTextCheckingTypeSpelling
-                                     options: nil
-                      inSpellDocumentWithTag: [self spellCheckerDocumentTag]
-                                 orthography: NULL
-                                   wordCount: NULL];
+    NSArray *checking = [checker _misspellingsInString: string
+                                                 range: range
+                                               options: nil
+                                inSpellDocumentWithTag: [self spellCheckerDocumentTag]
+                                             wordCount: NULL];
 
     if ([checking count] == 0) {
         [checker updateSpellingPanelWithMisspelledWord: @""];
@@ -5053,7 +5100,9 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
              [[self textStorage] layoutManagers])
             for (NSTextContainer *checkContainer in
                  [checkLayout textContainers])
-                if (NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag != 0) {
+                // A container need not have a text view.
+                if ([checkContainer textView] != nil &&
+                    NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag != 0) {
                     // Direct access the ivar to avoid the method logic here.
                     NS_EXTRA(NSTextView, self)->_spellCheckerDocumentTag =
                             NS_EXTRA(NSTextView, [checkContainer textView])->_spellCheckerDocumentTag;

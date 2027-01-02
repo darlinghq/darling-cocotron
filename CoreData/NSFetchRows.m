@@ -223,6 +223,10 @@ static BOOL expressionCanMatch(NSExpression *expression, struct RowAnalysis *ana
             && [arguments count] == 1 && [[arguments objectAtIndex: 0] respondsToSelector: @selector(keyPath)]) {
         NSEntityDescription *base = nil;
 
+        // a key path of a substituted object, such as $FETCH_SOURCE.name, is the same value for every row
+        if ([operand expressionType] == NSConstantValueExpressionType)
+            return !holdsObjects([expression expressionValueWithObject: nil context: nil]);
+
         if (!expressionCanMatch(operand, analysis, NO, &base) || base == nil)
             return NO;
         [analysis->reached addObject: base];
