@@ -1658,6 +1658,26 @@ static BOOL eventIsInRect(NSEvent *event, NSRect rect, NSView *view) {
     [editor setString: strValue];
     [editor setFont: [self font]];
     [editor setAlignment: [self alignment]];
+    // The lines break where the cell breaks them. The editor is shared, so a cell that breaks between words says so too.
+    if ([editor isKindOfClass: [NSTextView class]] && ![editor isRichText]) {
+        NSTextView *textView = (NSTextView *) editor;
+        NSLineBreakMode mode = [self lineBreakMode] == NSLineBreakByCharWrapping ? NSLineBreakByCharWrapping
+                                                                                 : NSLineBreakByWordWrapping;
+        NSMutableDictionary *typing = [[[textView typingAttributes] mutableCopy] autorelease];
+        NSParagraphStyle *current = [typing objectForKey: NSParagraphStyleAttributeName];
+
+        if (current == nil)
+            current = [NSParagraphStyle defaultParagraphStyle];
+        if (typing != nil && [current lineBreakMode] != mode) {
+            NSMutableParagraphStyle *style = [[current mutableCopy] autorelease];
+            [style setLineBreakMode: mode];
+            [[textView textStorage] addAttribute: NSParagraphStyleAttributeName
+                                           value: style
+                                           range: NSMakeRange(0, [[textView textStorage] length])];
+            [typing setObject: style forKey: NSParagraphStyleAttributeName];
+            [textView setTypingAttributes: typing];
+        }
+    }
     if ([self respondsToSelector: @selector(drawsBackground)])
         [editor setDrawsBackground: (BOOL)(int) [self performSelector: @selector
                                                       (drawsBackground)]];
@@ -1695,6 +1715,10 @@ static BOOL eventIsInRect(NSEvent *event, NSRect rect, NSView *view) {
             [view addSubview: clipView];
         }
 
+        // The clip view shows where the text ends: it is as transparent as the editor, which has the cell's background
+        // (-setUpFieldEditorAttributes:).
+        [clipView setBackgroundColor: [editor backgroundColor]];
+        [clipView setDrawsBackground: [editor drawsBackground]];
         [clipView
                 setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
         [editor setAutoresizingMask: 0];
