@@ -55,6 +55,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _view = view;
 
     [[self contentView] addSubview: _view];
+    [_view _layoutItemViews];
     [self setAcceptsMouseMovedEvents: YES];
     return self;
 }
@@ -77,6 +78,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _view = view;
 
     [[self contentView] addSubview: _view];
+    [_view _layoutItemViews];
     [self setAcceptsMouseMovedEvents: YES];
 
     return self;
@@ -85,6 +87,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 // The menu window takes the appearance its menu is drawn in (the menu's own, else its supermenu's, else the application's).
 - (NSAppearance *) effectiveAppearance {
     return [_view menu] != nil ? _NSMenuDrawingAppearance([_view menu]) : [super effectiveAppearance];
+}
+
+- (void) close {
+    [_view _removeItemViews];
+    [super close];
 }
 
 - (void) dealloc {

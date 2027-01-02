@@ -61,8 +61,42 @@ struct NSMatrixKeptCells {
     return YES;
 }
 
+// Keyed only; the keys -initWithCoder: reads, and Darling ones for the rest.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    NSMatrixMode mode = NS_EXTRA(NSMatrix, self)->_mode;
+    // 0x00100000 says that the tab key bit is meant
+    unsigned flags = 0x00100000;
+    flags |= NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells ? 0x00200000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_autosizesCells ? 0x00800000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_drawsBackground ? 0x01000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_drawsCellBackground ? 0x02000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_selectionByRect ? 0x04000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_isAutoscroll ? 0x08000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_allowsEmptySelection ? 0x10000000 : 0;
+    flags |= mode == NSListModeMatrix ? 0x20000000 : 0;
+    flags |= mode == NSRadioModeMatrix ? 0x40000000 : 0;
+    flags |= mode == NSHighlightModeMatrix ? 0x80000000 : 0;
+    [coder encodeInt: (int) flags forKey: @"NSMatrixFlags"];
+    [coder encodeInt: (int) _numberOfRows forKey: @"NSNumRows"];
+    [coder encodeInt: (int) _numberOfColumns forKey: @"NSNumCols"];
+    [coder encodeSize: _cellSize forKey: @"NSCellSize"];
+    [coder encodeSize: _intercellSpacing forKey: @"NSIntercellSpacing"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: NS_EXTRA(NSMatrix, self)->_cellBackgroundColor forKey: @"NSCellBackgroundColor"];
+    [coder encodeObject: NSStringFromClass(_cellClass) forKey: @"NSCellClass"];
+    [coder encodeObject: _protoCell forKey: @"NSProtoCell"];
+    [coder encodeObject: _cells forKey: @"NSCells"];
+    [coder encodeObject: _font forKey: @"DarlingMatrixFont"];
+    [coder encodeConditionalObject: NS_EXTRA(NSMatrix, self)->_target forKey: @"DarlingMatrixTarget"];
+    if (NS_EXTRA(NSMatrix, self)->_action != NULL)
+        [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSMatrix, self)->_action) forKey: @"DarlingMatrixAction"];
+    if (_doubleAction != NULL)
+        [coder encodeObject: NSStringFromSelector(_doubleAction) forKey: @"DarlingMatrixDoubleAction"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -96,6 +130,11 @@ struct NSMatrixKeptCells {
         _cells = [[NSMutableArray alloc]
                 initWithArray: [keyed decodeObjectForKey: @"NSCells"]];
         selectedCell = [keyed decodeObjectForKey: @"NSSelectedCell"];
+        _font = [[keyed decodeObjectForKey: @"DarlingMatrixFont"] retain];
+        NS_EXTRA(NSMatrix, self)->_target = [keyed decodeObjectForKey: @"DarlingMatrixTarget"];
+        NS_EXTRA(NSMatrix, self)->_action =
+                NSSelectorFromString([keyed decodeObjectForKey: @"DarlingMatrixAction"]);
+        _doubleAction = NSSelectorFromString([keyed decodeObjectForKey: @"DarlingMatrixDoubleAction"]);
     } else {
         NSInteger version = [coder versionForClassName: @"NSMatrix"];
 

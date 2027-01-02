@@ -42,8 +42,7 @@ typedef id (^NSStoryboardControllerCreator)(NSCoder *coder);
 
 - (id) instantiateInitialController;
 - (id) instantiateControllerWithIdentifier: (NSStoryboardSceneIdentifier) identifier;
-// A nil creator is the plain method. A creator raises NSInvalidArgumentException: the nib decoder here has no hook
-// that hands a scene's coder to a block.
+// A nil creator is the plain method. A creator is called for the scene's own controller; nil takes the default one.
 #if __BLOCKS__
 - (id) instantiateInitialControllerWithCreator: (NSStoryboardControllerCreator) block;
 #endif /* __BLOCKS__ */

@@ -32,6 +32,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <AppKit/NSPrivateConstants.h>
+#import "NSWeakOwner.h"
 
 @interface NSBrowser (Private)
 - (NSRect) frameOfScroller;
@@ -191,6 +192,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) dealloc {
+    objc_storeWeak(&_delegate, nil);
+    objc_storeWeak(&NS_EXTRA(NSBrowser, self)->_target, nil);
     [_cellPrototype release];
     [NS_EXTRA(NSBrowser, self)->_explicitTitles release];
     [_titles release];
@@ -219,8 +222,9 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         NS_EXTRA(NSBrowser, self)->_cellClass = [cell class];
 }
 
+// The target and delegate are zeroing weak references, as the public documentation declares them
 - target {
-    return NS_EXTRA(NSBrowser, self)->_target;
+    return objc_loadWeak(&NS_EXTRA(NSBrowser, self)->_target);
 }
 
 - (SEL) action {
@@ -228,7 +232,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) setTarget: target {
-    NS_EXTRA(NSBrowser, self)->_target = target;
+    storeWeakOwner(&NS_EXTRA(NSBrowser, self)->_target, target);
 }
 
 - (void) setAction: (SEL) action {
@@ -236,7 +240,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (NSColor *) backgroundColor {
@@ -520,6 +524,7 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (nullable id) parentForItemsInColumn: (NSInteger) column {
+    LOAD_DELEGATE;
     if (column == 0) {
         if ([_delegate respondsToSelector: @selector(rootItemForBrowser:)])
             return [_delegate rootItemForBrowser: self];
@@ -640,9 +645,9 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         {NSBrowserColumnConfigurationDidChangeNotification, @selector(browserColumnConfigurationDidChange:)},
         {nil, NULL}};
 
-    NSDelegateNotificationsRemove(_delegate, self, notes);
-    _delegate = delegate;
-    NSDelegateNotificationsAdd(_delegate, self, notes);
+    NSDelegateNotificationsRemove(objc_loadWeak(&_delegate), self, notes);
+    storeWeakOwner(&_delegate, delegate);
+    NSDelegateNotificationsAdd(objc_loadWeak(&_delegate), self, notes);
     // The first column is loaded in -viewWillDraw, which only a view that needs display is sent.
     [self setNeedsDisplay: YES];
 }
@@ -936,14 +941,14 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     [matrix setAllowsEmptySelection: YES];
     [matrix renewRows: 0 columns: 1];
 
-    if ([_delegate respondsToSelector: @selector(browser:
+    if ([[self delegate] respondsToSelector: @selector(browser:
                                                createRowsForColumn:inMatrix:)]) {
-        [_delegate browser: self createRowsForColumn: column inMatrix: matrix];
-    } else if ([_delegate respondsToSelector: @selector(browser:numberOfChildrenOfItem:)]) {
+        [[self delegate] browser: self createRowsForColumn: column inMatrix: matrix];
+    } else if ([[self delegate] respondsToSelector: @selector(browser:numberOfChildrenOfItem:)]) {
         id parentItem = [self parentForItemsInColumn: column];
         NSInteger nrows = 0;
         if (column == 0 || parentItem != nil)
-            nrows = [_delegate browser: self numberOfChildrenOfItem: parentItem];
+            nrows = [[self delegate] browser: self numberOfChildrenOfItem: parentItem];
 
         if (NS_EXTRA(NSBrowser, self)->_columnItems == nil)
             NS_EXTRA(NSBrowser, self)->_columnItems = [NSMutableArray new];
@@ -954,33 +959,33 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [items removeAllObjects];
 
         [matrix renewRows: nrows columns: 1];
-        BOOL hasChild = [_delegate respondsToSelector: @selector(browser:child:ofItem:)];
-        BOOL hasIsLeaf = [_delegate respondsToSelector: @selector(browser:isLeafItem:)];
-        BOOL hasObjectValue = [_delegate respondsToSelector: @selector(browser:objectValueForItem:)];
-        BOOL hasWillDisplay = [_delegate respondsToSelector: @selector(browser:willDisplayCell:atRow:column:)];
+        BOOL hasChild = [[self delegate] respondsToSelector: @selector(browser:child:ofItem:)];
+        BOOL hasIsLeaf = [[self delegate] respondsToSelector: @selector(browser:isLeafItem:)];
+        BOOL hasObjectValue = [[self delegate] respondsToSelector: @selector(browser:objectValueForItem:)];
+        BOOL hasWillDisplay = [[self delegate] respondsToSelector: @selector(browser:willDisplayCell:atRow:column:)];
 
         for (NSInteger i = 0; i < nrows; i++) {
-            id item = hasChild ? [_delegate browser: self child: i ofItem: parentItem] : nil;
+            id item = hasChild ? [[self delegate] browser: self child: i ofItem: parentItem] : nil;
             [items addObject: item ?: [NSNull null]];
             id cell = [matrix cellAtRow: i column: 0];
             if (item != nil) {
                 if ([cell respondsToSelector: @selector(setLeaf:)])
-                    [cell setLeaf: hasIsLeaf ? [_delegate browser: self isLeafItem: item] : YES];
+                    [cell setLeaf: hasIsLeaf ? [[self delegate] browser: self isLeafItem: item] : YES];
                 if (hasObjectValue)
-                    [cell setObjectValue: [_delegate browser: self objectValueForItem: item]];
+                    [cell setObjectValue: [[self delegate] browser: self objectValueForItem: item]];
             }
             if (hasWillDisplay)
-                [_delegate browser: self willDisplayCell: cell atRow: i column: column];
+                [[self delegate] browser: self willDisplayCell: cell atRow: i column: column];
         }
     } else {
-        NSInteger nrows = [_delegate browser: self
+        NSInteger nrows = [[self delegate] browser: self
                         numberOfRowsInColumn: column];
         NSInteger i;
 
         [matrix renewRows: nrows columns: 1];
 
         for (i = 0; i < nrows; i++) {
-            [_delegate browser: self
+            [[self delegate] browser: self
                     willDisplayCell: [matrix cellAtRow: i column: 0]
                               atRow: i
                              column: column];
@@ -997,8 +1002,8 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 
     [matrix setNeedsDisplay: YES];
 
-    if ([_delegate respondsToSelector: @selector(browser:titleOfColumn:)])
-        title = [_delegate browser: self titleOfColumn: column];
+    if ([[self delegate] respondsToSelector: @selector(browser:titleOfColumn:)])
+        title = [[self delegate] browser: self titleOfColumn: column];
     else if (NS_EXTRA(NSBrowser, self)->_takesTitleFromPreviousColumn) {
         if (column > 0) {
             title = [[[self matrixInColumn: column - 1] selectedCell]
@@ -1031,12 +1036,12 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 - (void) validateVisibleColumns {
     NSInteger i;
 
-    if ([_delegate respondsToSelector: @selector(browser:isColumnValid:)]) {
+    if ([[self delegate] respondsToSelector: @selector(browser:isColumnValid:)]) {
         for (i = [self firstVisibleColumn]; i <= [self lastVisibleColumn];
              i++) {
             NSMatrix *matrix;
 
-            if (![_delegate browser: self isColumnValid: i])
+            if (![[self delegate] browser: self isColumnValid: i])
                 [self _reloadColumn: i preserveSelection: YES];
 
             matrix = [self matrixInColumn: i];

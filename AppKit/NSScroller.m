@@ -415,17 +415,42 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
     return NSAppleScrollBarVariantSingle;
 }
 
+// -initWithCoder: takes the orientation from the frame; besides the control's keys only the size is kept
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    // Our key: how an Apple archive holds the size is not known
+    [coder encodeInteger: NS_EXTRA(NSScroller, self)->_controlSize forKey: @"DarlingControlSize"];
+}
+
+// A scroll view decides the direction of its scrollers; the shape of the first
+// frame decides only for a scroller outside one.
+- (void) _setHorizontalInScrollView: (BOOL) horizontal {
+    NS_EXTRA(NSScroller, self)->sFlags.isHoriz = horizontal;
+    NS_EXTRA(NSScroller, self)->sFlags.isHorizGiven = YES;
+    [self checkSpaceForParts];
+    [self setNeedsDisplay: YES];
+}
+
+// Decoding the next responder can decode the scroll view, which then gives the
+// direction while this scroller is still being decoded.
+- (void) _takeDirectionFromFrameUnlessGiven {
+    if (!NS_EXTRA(NSScroller, self)->sFlags.isHorizGiven)
+        NS_EXTRA(NSScroller, self)->sFlags.isHoriz = (_bounds.size.width < _bounds.size.height) ? NO : YES;
 }
 
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
     if ([coder allowsKeyedCoding]) {
-        NS_EXTRA(NSScroller, self)->sFlags.isHoriz = (_bounds.size.width < _bounds.size.height) ? NO : YES;
+        [self _takeDirectionFromFrameUnlessGiven];
         _floatValue = 0;
         _knobProportion = 0;
+        if ([coder containsValueForKey: @"DarlingControlSize"])
+            NS_EXTRA(NSScroller, self)->_controlSize = (NSControlSize) [coder decodeIntegerForKey: @"DarlingControlSize"];
         [self checkSpaceForParts];
     } else {
         // Layout per class version as recorded from Mac archives: the target, the value,
@@ -434,7 +459,7 @@ static NSAppleScrollBarVariant appleScrollBarVariant(NSScroller *self) {
         // the second byte, bits 5-6 hold the control size and the low two bits the arrows
         // position (only the values for the default and for none were observed).
         NSInteger version = [coder versionForClassName: @"NSScroller"];
-        NS_EXTRA(NSScroller, self)->sFlags.isHoriz = (_bounds.size.width < _bounds.size.height) ? NO : YES;
+        [self _takeDirectionFromFrameUnlessGiven];
         _floatValue = 0;
         _knobProportion = 0;
 

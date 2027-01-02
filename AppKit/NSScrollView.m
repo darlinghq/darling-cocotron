@@ -185,6 +185,10 @@ static const char NSScrollViewMotionKey;
 + (NSSize) _contentSizeForFrameSize: (NSSize) frameSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
 @end
 
+@interface NSScroller (NSScrollViewDirection)
+- (void) _setHorizontalInScrollView: (BOOL) horizontal;
+@end
+
 @interface NSView (NSScrollViewDisplayPass)
 - (void) _displayIfNeededWithoutViewWillDraw;
 @end
@@ -369,8 +373,50 @@ static Class _rulerViewClass = nil;
     return _rulerViewClass;
 }
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    // Rulers are left out of the subviews: -initWithCoder: does not adopt them, so a decoded one would stay as a stray view
+    NSMutableArray *subviews = _subviews;
+    NSMutableArray *archived = [subviews mutableCopy];
+    NSRulerView *horizontalRuler = NS_EXTRA(NSScrollView, self)->_horizontalRuler;
+    NSRulerView *verticalRuler = NS_EXTRA(NSScrollView, self)->_verticalRuler;
+    if (horizontalRuler != nil)
+        [archived removeObjectIdenticalTo: horizontalRuler];
+    if (verticalRuler != nil)
+        [archived removeObjectIdenticalTo: verticalRuler];
+    _subviews = archived;
+    @try {
+        [super encodeWithCoder: coder];
+    } @finally {
+        _subviews = subviews;
+        [archived release];
+    }
+
+    unsigned flags = NS_EXTRA(NSScrollView, self)->_borderType & 0x03;
+    flags |= NS_EXTRA(NSScrollView, self)->_hasVerticalScroller ? 0x10 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller ? 0x20 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_autohidesScrollers ? 0x200 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling ? 0x10000 : 0;
+    [coder encodeInt: flags forKey: @"NSsFlags"];
+    [coder encodeObject: _clipView forKey: @"NSContentView"];
+    [coder encodeObject: _verticalScroller forKey: @"NSVScroller"];
+    [coder encodeObject: _horizontalScroller forKey: @"NSHScroller"];
+    [coder encodeObject: _headerClipView forKey: @"NSHeaderClipView"];
+    [coder encodeObject: _cornerView forKey: @"NSCornerView"];
+    NSSwappedFloat amounts[4] = {
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_horizontalPageScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_verticalPageScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_horizontalLineScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_verticalLineScroll),
+    };
+    [coder encodeBytes: (const uint8_t *) amounts length: sizeof(amounts) forKey: @"NSScrollAmts"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_magnification forKey: @"NSMagnification"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_minMagnification forKey: @"NSMinMagnification"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_maxMagnification forKey: @"NSMaxMagnification"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -389,6 +435,8 @@ static Class _rulerViewClass = nil;
         _verticalScroller = [[keyed decodeObjectForKey: @"NSVScroller"] retain];
         _horizontalScroller =
                 [[keyed decodeObjectForKey: @"NSHScroller"] retain];
+        [_verticalScroller _setHorizontalInScrollView: NO];
+        [_horizontalScroller _setHorizontalInScrollView: YES];
         [_verticalScroller setTarget: self];
         [_verticalScroller setAction: @selector(_verticalScroll:)];
         [_horizontalScroller setTarget: self];
@@ -531,6 +579,8 @@ static Class _rulerViewClass = nil;
         if (_cornerView == nil)
             [corner release];
 
+        [_verticalScroller _setHorizontalInScrollView: NO];
+        [_horizontalScroller _setHorizontalInScrollView: YES];
         [_verticalScroller setTarget: self];
         [_verticalScroller setAction: @selector(_verticalScroll:)];
         [_horizontalScroller setTarget: self];
@@ -932,11 +982,11 @@ static Class _rulerViewClass = nil;
 
 - (void) createVerticalScrollerIfNeeded {
     if (_verticalScroller == nil) {
-        // NSScroller takes its orientation from its first frame, and an unsized
-        // scroll view's scroller frame does not have the right shape.
         _verticalScroller = [[NSScroller alloc]
-                initWithFrame: NSMakeRect(0, 0, 1, 2)];
-        [_verticalScroller setFrame: [self verticalScrollerFrame]];
+                initWithFrame: [self verticalScrollerFrame]];
+        [_verticalScroller _setHorizontalInScrollView: NO];
+        [_verticalScroller setScrollerStyle: [self scrollerStyle]];
+        [_verticalScroller setKnobStyle: [self scrollerKnobStyle]];
         [_verticalScroller
                 setAutoresizingMask: NSViewMinXMargin | NSViewHeightSizable];
         [_verticalScroller setTarget: self];
@@ -947,8 +997,10 @@ static Class _rulerViewClass = nil;
 - (void) createHorizontalScrollerIfNeeded {
     if (_horizontalScroller == nil) {
         _horizontalScroller = [[NSScroller alloc]
-                initWithFrame: NSMakeRect(0, 0, 2, 1)];
-        [_horizontalScroller setFrame: [self horizontalScrollerFrame]];
+                initWithFrame: [self horizontalScrollerFrame]];
+        [_horizontalScroller _setHorizontalInScrollView: YES];
+        [_horizontalScroller setScrollerStyle: [self scrollerStyle]];
+        [_horizontalScroller setKnobStyle: [self scrollerKnobStyle]];
         [_horizontalScroller
                 setAutoresizingMask: NSViewMaxYMargin | NSViewWidthSizable];
         [_horizontalScroller setTarget: self];
@@ -1354,6 +1406,7 @@ static Class _rulerViewClass = nil;
     [_verticalScroller removeFromSuperview];
     [_verticalScroller release];
     _verticalScroller = scroller;
+    [_verticalScroller _setHorizontalInScrollView: NO];
     [_verticalScroller setTarget: self];
     [_verticalScroller setAction: @selector(_verticalScroll:)];
 
@@ -1447,6 +1500,7 @@ static Class _rulerViewClass = nil;
     [_horizontalScroller removeFromSuperview];
     [_horizontalScroller release];
     _horizontalScroller = scroller;
+    [_horizontalScroller _setHorizontalInScrollView: YES];
     [_horizontalScroller setTarget: self];
     [_horizontalScroller setAction: @selector(_horizontalScroll:)];
 

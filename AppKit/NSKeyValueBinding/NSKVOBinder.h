@@ -23,4 +23,5 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSUInteger _sourceSuspendDepth;
 }
 - (void) writeDestinationToSourceAfterChangeInPlace: (BOOL) inPlace;
+- (BOOL) isCurrentValue: (id) currentValue equalTo: (id) value;
 @end

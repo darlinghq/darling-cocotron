@@ -22,6 +22,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSBezierPath.h>
+#import <AppKit/NSTableView.h>
+#import <AppKit/NSMatrix.h>
+#import <AppKit/NSScroller.h>
+#import <AppKit/NSControl.h>
+#import <AppKit/NSBrowser.h>
 #import <AppKit/NSViewController-Private.h>
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSColor.h>
@@ -34,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContextFunctions.h>
 #import <AppKit/NSMenu.h>
+#import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSObject+BindingSupport.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSPrintInfo.h>
@@ -2030,7 +2036,12 @@ static NSView *validKeyView(NSView *start, BOOL forward) {
 }
 
 - (NSMenuItem *) enclosingMenuItem {
-    NSUnimplementedMethod();
+    for (NSView *view = self; view != nil; view = [view superview]) {
+        NSMenuItem *item = _NSMenuItemOfView(view);
+
+        if (item != nil)
+            return item;
+    }
     return nil;
 }
 
@@ -5500,12 +5511,66 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
     // FIX, give subviews a chance
 }
 
+// Raises the bottom edge of a page so that it does not cut a subview, or this view itself when it is a small
+// control. Edges are in this view's coordinates; an override calls this after its own adjustment, which is
+// why the edge starts at *adjust and only moves towards the top. Which subviews are asked and what counts as
+// small are not documented.
 - (void) adjustPageHeightNew: (CGFloat *) adjust
                          top: (CGFloat) top
                       bottom: (CGFloat) bottom
                        limit: (CGFloat) limit
 {
-    // FIX, give subviews a chance
+    // 1 where y grows down the view, -1 where it grows up
+    CGFloat down = [self isFlipped] ? 1 : -1;
+    CGFloat edge = *adjust;
+    // in points; converted coordinates are not exact
+    const CGFloat tolerance = 0.01;
+    BOOL raised;
+
+    // a raised edge may cut a sibling that was already asked; it only rises, and not past the limit
+    do {
+        raised = NO;
+        // a copy: an override may add or remove a sibling
+        for (NSView *subview in [[[self subviews] copy] autorelease]) {
+            if ([subview superview] != self || [subview isHidden] || [subview frameRotation] != 0 ||
+                [subview boundsRotation] != 0)
+                continue;
+            NSRect shown = NSIntersectionRect([subview frame], [self bounds]);
+            if (NSIsEmptyRect(shown) || NSMinY(shown) >= edge - tolerance || NSMaxY(shown) <= edge + tolerance)
+                continue;
+
+            CGFloat childTop = [self convertPoint: NSMakePoint(0, top) toView: subview].y;
+            CGFloat childEdge = [self convertPoint: NSMakePoint(0, edge) toView: subview].y;
+            CGFloat childLimit = [self convertPoint: NSMakePoint(0, limit) toView: subview].y;
+            CGFloat answer = childEdge;
+            [subview adjustPageHeightNew: &answer top: childTop bottom: childEdge limit: childLimit];
+            answer = [self convertPoint: NSMakePoint(0, answer) fromView: subview].y;
+            if (down * (answer - limit) < 0)
+                answer = limit;
+            if (down * (answer - edge) < -tolerance) {
+                edge = answer;
+                raised = YES;
+            }
+        }
+    } while (raised);
+
+    // A small view moves to the next page whole, if that is within the limit. Never the printed view.
+    if ([self isKindOfClass: [NSControl class]] && [[self subviews] count] == 0 &&
+        ![self isKindOfClass: [NSTableView class]] && ![self isKindOfClass: [NSMatrix class]] &&
+        ![self isKindOfClass: [NSBrowser class]] && ![self isKindOfClass: [NSScroller class]] &&
+        [[NSPrintOperation currentOperation] view] != self) {
+        NSRect shown = [self bounds];
+        if ([self superview] != nil)
+            shown = NSIntersectionRect(shown, [self convertRect: [[self superview] bounds]
+                                                       fromView: [self superview]]);
+        CGFloat start = down > 0 ? NSMinY(shown) : NSMaxY(shown);
+        CGFloat finish = down > 0 ? NSMaxY(shown) : NSMinY(shown);
+        if (!NSIsEmptyRect(shown) && down * (start - top) > tolerance && down * (start - limit) >= -tolerance &&
+            down * (start - edge) < -tolerance && down * (finish - edge) > tolerance)
+            edge = start;
+    }
+
+    *adjust = edge;
 }
 
 - (BOOL) knowsPageRange: (NSRange *) range {

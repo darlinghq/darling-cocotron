@@ -35,6 +35,14 @@
     return [item autorelease];
 }
 
+// A separator takes next to no room: only a divider widens it.
+- (instancetype) initWithItemIdentifier: (NSToolbarItemIdentifier) identifier {
+    self = [super initWithItemIdentifier: identifier];
+    [self setMinSize: NSMakeSize(1, 1)];
+    [self setMaxSize: NSMakeSize(1, 1)];
+    return self;
+}
+
 // NSToolbarItem copies with NSCopyObject, which shares _splitView without
 // retaining it.
 - (id) copyWithZone: (NSZone *) zone {
