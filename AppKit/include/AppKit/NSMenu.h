@@ -25,7 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSUserInterfaceItemIdentification.h>
 #import <AppKit/NSUserInterfaceLayoutDirection.h>
 
-@class NSScreen, NSMenu, NSMenuItem, NSWindow, NSEvent, NSView, NSFont;
+@class NSScreen, NSMenu, NSMenuItem, NSWindow, NSEvent, NSView, NSFont, NSColor, NSImage;
 
 @protocol NSMenuDelegate;
 
@@ -43,6 +43,11 @@ typedef NS_ENUM(NSInteger, NSMenuSelectionMode) {
     NSMenuSelectionModeAutomatic = 0,
     NSMenuSelectionModeSelectOne = 1,
     NSMenuSelectionModeSelectAny = 2,
+};
+
+typedef NS_ENUM(NSInteger, NSMenuPresentationStyle) {
+    NSMenuPresentationStyleRegular = 0,
+    NSMenuPresentationStylePalette = 1,
 };
 
 typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
@@ -166,6 +171,29 @@ typedef NS_OPTIONS(NSUInteger, NSMenuProperties) {
 // The height of the menu bar when this is the application's main menu, 0 for any other menu.
 @property(readonly) CGFloat menuBarHeight;
 
++ (void) setMenuZone: (nullable NSZone *) zone;
++ (void) popUpContextMenu: (NSMenu *) menu withEvent: (NSEvent *) event
+                  forView: (NSView *) view withFont: (nullable NSFont *) font;
+#if __BLOCKS__
++ (NSMenu *) paletteMenuWithColors: (NSArray<NSColor *> *) colors titles: (nullable NSArray<NSString *> *) titles
+                  selectionHandler: (nullable void (^)(NSMenu *)) selectionHandler API_AVAILABLE(macos(14.0));
++ (NSMenu *) paletteMenuWithColors: (NSArray<NSColor *> *) colors titles: (nullable NSArray<NSString *> *) titles
+                    templateImage: (nullable NSImage *) templateImage
+                 selectionHandler: (nullable void (^)(NSMenu *)) selectionHandler API_AVAILABLE(macos(14.0));
+#endif
+@property(readonly, nullable, strong) NSMenu *attachedMenu;
+@property(readonly, getter=isAttached) BOOL attached;
+@property(readonly, getter=isTornOff) BOOL tornOff;
+@property(nullable, strong) id contextMenuRepresentation;
+@property(nullable, strong) id tearOffMenuRepresentation;
+- (void) helpRequested: (NSEvent *) event;
+@property(readonly, nullable, strong) NSMenuItem *highlightedItem API_AVAILABLE(macos(10.6));
+- (NSPoint) locationForSubmenu: (NSMenu *) submenu;
+- (BOOL) menuChangedMessagesEnabled;
+@property NSMenuPresentationStyle presentationStyle API_AVAILABLE(macos(14.0));
+@property NSMenuSelectionMode selectionMode API_AVAILABLE(macos(14.0));
+@property(copy) NSArray<NSMenuItem *> *selectedItems API_AVAILABLE(macos(14.0));
+- (void) sizeToFit;
 @end
 
 // The view that displays the menu, as older SDKs declared it. Applications that look at it expect nil when the menu

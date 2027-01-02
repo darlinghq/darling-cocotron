@@ -1,0 +1,278 @@
+/* Copyright (C) 2027 Lubos Dolezel */
+// CFLAGS: -framework AppKit -framework Foundation
+#import <AppKit/AppKit.h>
+#import <objc/runtime.h>
+#include <stdio.h>
+
+#ifndef __BLOCKS__
+#define __BLOCKS__ 0
+#endif
+
+enum { AppliesWithoutBlocks, NeedsBlocks, OpenPullRequest, DelegateMethod };
+
+static const struct {
+    const char *className;
+    const char *selectorName;
+    BOOL classMethod;
+    int requirement;
+} selectors[] = {
+    { "NSApplication", "application:printFiles:", NO, DelegateMethod },
+    { "NSApplication", "beginModalSessionForWindow:relativeToWindow:", NO, AppliesWithoutBlocks },
+    { "NSApplication", "isProtectedDataAvailable", NO, AppliesWithoutBlocks },
+    { "NSApplication", "runModalForWindow:relativeToWindow:", NO, AppliesWithoutBlocks },
+    { "NSApplication", "searchString:inUserInterfaceItemString:searchRange:foundRange:", NO, AppliesWithoutBlocks },
+    { "NSColorPanel", "maximumLinearExposure", NO, AppliesWithoutBlocks },
+    { "NSColorPanel", "setMaximumLinearExposure:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "allowedClassesForRestorableStateKeyPath:", YES, AppliesWithoutBlocks },
+    { "NSDocument", "autosavesDrafts", YES, AppliesWithoutBlocks },
+    { "NSDocument", "canConcurrentlyReadDocumentsOfType:", YES, AppliesWithoutBlocks },
+    { "NSDocument", "preservesVersions", YES, AppliesWithoutBlocks },
+    { "NSDocument", "usesUbiquitousStorage", YES, AppliesWithoutBlocks },
+    { "NSDocument", "PDFPrintOperation", NO, AppliesWithoutBlocks },
+    { "NSDocument", "accommodatePresentedItemDeletionWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "allowsDocumentSharing", NO, AppliesWithoutBlocks },
+    { "NSDocument", "autosavingIsImplicitlyCancellable", NO, AppliesWithoutBlocks },
+    { "NSDocument", "backupFileURL", NO, AppliesWithoutBlocks },
+    { "NSDocument", "canAsynchronouslyWriteToURL:ofType:forSaveOperation:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "defaultDraftName", NO, AppliesWithoutBlocks },
+    { "NSDocument", "handleCloseScriptCommand:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "handlePrintScriptCommand:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "handleSaveScriptCommand:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "isBrowsingVersions", NO, AppliesWithoutBlocks },
+    { "NSDocument", "isEntireFileLoaded", NO, AppliesWithoutBlocks },
+    { "NSDocument", "isLocked", NO, AppliesWithoutBlocks },
+    { "NSDocument", "lastComponentOfFileName", NO, AppliesWithoutBlocks },
+    { "NSDocument", "lockDocument:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "lockDocumentWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "lockWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "moveDocument:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "moveDocumentToUbiquityContainer:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "moveDocumentWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "moveToURL:completionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "observedPresentedItemUbiquityAttributes", NO, AppliesWithoutBlocks },
+    { "NSDocument", "prepareSharingServicePicker:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "presentedItemDidChange", NO, AppliesWithoutBlocks },
+    { "NSDocument", "presentedItemDidChangeUbiquityAttributes:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "presentedItemDidGainVersion:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "presentedItemDidLoseVersion:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "presentedItemDidMoveToURL:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "presentedItemDidResolveConflictVersion:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "previewRepresentableActivityItems", NO, AppliesWithoutBlocks },
+    { "NSDocument", "relinquishPresentedItemToReader:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "relinquishPresentedItemToWriter:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "renameDocument:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "saveDocumentToPDF:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "savePanelShowsFileFormatsControl", NO, AppliesWithoutBlocks },
+    { "NSDocument", "savePresentedItemChangesWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "setPreviewRepresentableActivityItems:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "setUserActivity:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "shareDocumentWithSharingService:completionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "stopBrowsingVersionsWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "unlockDocument:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "unlockDocumentWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "unlockWithCompletionHandler:", NO, NeedsBlocks },
+    { "NSDocument", "updateUserActivityState:", NO, AppliesWithoutBlocks },
+    { "NSDocument", "userActivity", NO, AppliesWithoutBlocks },
+    { "NSDocument", "willNotPresentError:", NO, AppliesWithoutBlocks },
+    { "NSDocumentController", "allowsAutomaticShareMenu", NO, AppliesWithoutBlocks },
+    { "NSDocumentController", "makeDocumentWithContentsOfURL:ofType:", NO, AppliesWithoutBlocks },
+    { "NSDocumentController", "openDocumentWithContentsOfURL:display:", NO, NeedsBlocks },
+    { "NSDocumentController", "reopenDocumentForURL:withContentsOfURL:display:completionHandler:", NO, NeedsBlocks },
+    { "NSDocumentController", "reviewUnsavedDocumentsWithAlertTitle:cancellable:delegate:didReviewAllSelector:contextInfo:", NO, OpenPullRequest },
+    { "NSDocumentController", "setShouldCreateUI:", NO, AppliesWithoutBlocks },
+    { "NSDocumentController", "standardShareMenuItem", NO, AppliesWithoutBlocks },
+    { "NSHelpManager", "registerBooksInBundle:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "paletteMenuWithColors:titles:selectionHandler:", YES, NeedsBlocks },
+    { "NSMenu", "paletteMenuWithColors:titles:templateImage:selectionHandler:", YES, NeedsBlocks },
+    { "NSMenu", "popUpContextMenu:withEvent:forView:withFont:", YES, AppliesWithoutBlocks },
+    { "NSMenu", "setMenuZone:", YES, AppliesWithoutBlocks },
+    { "NSMenu", "attachedMenu", NO, AppliesWithoutBlocks },
+    { "NSMenu", "contextMenuRepresentation", NO, AppliesWithoutBlocks },
+    { "NSMenu", "helpRequested:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "highlightedItem", NO, AppliesWithoutBlocks },
+    { "NSMenu", "isAttached", NO, AppliesWithoutBlocks },
+    { "NSMenu", "isTornOff", NO, AppliesWithoutBlocks },
+    { "NSMenu", "locationForSubmenu:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "menuChangedMessagesEnabled", NO, AppliesWithoutBlocks },
+    { "NSMenu", "presentationStyle", NO, AppliesWithoutBlocks },
+    { "NSMenu", "selectedItems", NO, AppliesWithoutBlocks },
+    { "NSMenu", "selectionMode", NO, AppliesWithoutBlocks },
+    { "NSMenu", "setContextMenuRepresentation:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "setPresentationStyle:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "setSelectedItems:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "setSelectionMode:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "setTearOffMenuRepresentation:", NO, AppliesWithoutBlocks },
+    { "NSMenu", "sizeToFit", NO, AppliesWithoutBlocks },
+    { "NSMenu", "submenuAction:", NO, OpenPullRequest },
+    { "NSMenu", "tearOffMenuRepresentation", NO, AppliesWithoutBlocks },
+    { "NSMenuItem", "setUsesUserKeyEquivalents:", YES, AppliesWithoutBlocks },
+    { "NSMenuItem", "usesUserKeyEquivalents", YES, AppliesWithoutBlocks },
+    { "NSMenuItem", "writingToolsItems", YES, AppliesWithoutBlocks },
+    { "NSMenuItem", "isHiddenOrHasHiddenAncestor", NO, AppliesWithoutBlocks },
+    { "NSMenuItem", "isHighlighted", NO, OpenPullRequest },
+    { "NSMenuItem", "setMenu:", NO, AppliesWithoutBlocks },
+    { "NSMenuItem", "userKeyEquivalent", NO, AppliesWithoutBlocks },
+    { "NSMenuItemCell", "drawImageWithFrame:inView:", NO, AppliesWithoutBlocks },
+    { "NSMenuItemCell", "drawKeyEquivalentWithFrame:inView:", NO, AppliesWithoutBlocks },
+    { "NSMenuItemCell", "drawSeparatorItemWithFrame:inView:", NO, AppliesWithoutBlocks },
+    { "NSMenuItemCell", "drawStateImageWithFrame:inView:", NO, AppliesWithoutBlocks },
+    { "NSMenuItemCell", "drawTitleWithFrame:inView:", NO, AppliesWithoutBlocks },
+    { "NSMenuItemCell", "keyEquivalentRectForBounds:", NO, AppliesWithoutBlocks },
+    { "NSMenuItemCell", "stateImageRectForBounds:", NO, AppliesWithoutBlocks },
+    { "NSOpenPanel", "beginForDirectory:file:types:modelessDelegate:didEndSelector:contextInfo:", NO, AppliesWithoutBlocks },
+    { "NSOpenPanel", "canDownloadUbiquitousContents", NO, AppliesWithoutBlocks },
+    { "NSOpenPanel", "canResolveUbiquitousConflicts", NO, AppliesWithoutBlocks },
+    { "NSOpenPanel", "setCanDownloadUbiquitousContents:", NO, AppliesWithoutBlocks },
+    { "NSOpenPanel", "setCanResolveUbiquitousConflicts:", NO, AppliesWithoutBlocks },
+    { "NSOpenPanel", "setShowsContentTypes:", NO, AppliesWithoutBlocks },
+    { "NSOpenPanel", "showsContentTypes", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "accessoryControllers", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "accessoryView", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "addAccessoryController:", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "beginSheetUsingPrintInfo:onWindow:completionHandler:", NO, NeedsBlocks },
+    { "NSPageLayout", "printInfo", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "readPrintInfo", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "removeAccessoryController:", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "setAccessoryView:", NO, AppliesWithoutBlocks },
+    { "NSPageLayout", "writePrintInfo", NO, AppliesWithoutBlocks },
+    { "NSPasteboard", "detectMetadataForTypes:completionHandler:", NO, NeedsBlocks },
+    { "NSPasteboard", "detectPatternsForPatterns:completionHandler:", NO, NeedsBlocks },
+    { "NSPasteboard", "detectValuesForPatterns:completionHandler:", NO, NeedsBlocks },
+    { "NSPasteboardItem", "detectMetadataForTypes:completionHandler:", NO, NeedsBlocks },
+    { "NSPasteboardItem", "detectPatternsForPatterns:completionHandler:", NO, NeedsBlocks },
+    { "NSPasteboardItem", "detectValuesForPatterns:completionHandler:", NO, NeedsBlocks },
+    { "NSPersistentDocument", "configurePersistentStoreCoordinatorForURL:ofType:error:", NO, AppliesWithoutBlocks },
+    { "NSPopUpButton", "popUpButtonWithMenu:target:action:", YES, AppliesWithoutBlocks },
+    { "NSPopUpButton", "pullDownButtonWithImage:menu:", YES, AppliesWithoutBlocks },
+    { "NSPopUpButton", "pullDownButtonWithTitle:image:menu:", YES, AppliesWithoutBlocks },
+    { "NSPopUpButton", "pullDownButtonWithTitle:menu:", YES, AppliesWithoutBlocks },
+    { "NSPopUpButton", "altersStateOfSelectedItem", NO, AppliesWithoutBlocks },
+    { "NSPopUpButton", "setAltersStateOfSelectedItem:", NO, AppliesWithoutBlocks },
+    { "NSPopUpButton", "setUsesItemFromMenu:", NO, AppliesWithoutBlocks },
+    { "NSPopUpButton", "usesItemFromMenu", NO, AppliesWithoutBlocks },
+    { "NSPrintInfo", "setDefaultPrinter:", YES, AppliesWithoutBlocks },
+    { "NSPrintInfo", "sizeForPaperName:", YES, AppliesWithoutBlocks },
+    { "NSPrintInfo", "initWithCoder:", NO, AppliesWithoutBlocks },
+    { "NSPrintInfo", "isSelectionOnly", NO, AppliesWithoutBlocks },
+    { "NSPrintInfo", "setSelectionOnly:", NO, AppliesWithoutBlocks },
+    { "NSPrintOperation", "EPSOperationWithView:insideRect:toPath:printInfo:", YES, AppliesWithoutBlocks },
+    { "NSPrintOperation", "PDFPanel", NO, AppliesWithoutBlocks },
+    { "NSPrintOperation", "accessoryView", NO, AppliesWithoutBlocks },
+    { "NSPrintOperation", "jobStyleHint", NO, AppliesWithoutBlocks },
+    { "NSPrintOperation", "setJobStyleHint:", NO, AppliesWithoutBlocks },
+    { "NSPrintOperation", "setPDFPanel:", NO, AppliesWithoutBlocks },
+    { "NSPrintOperation", "setPrintInfo:", NO, AppliesWithoutBlocks },
+    { "NSPrintOperation", "setPrintPanel:", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "accessoryView", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "beginSheetUsingPrintInfo:onWindow:completionHandler:", NO, NeedsBlocks },
+    { "NSPrintPanel", "defaultButtonTitle", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "helpAnchor", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "jobStyleHint", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "printInfo", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "setAccessoryView:", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "setDefaultButtonTitle:", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "setHelpAnchor:", NO, AppliesWithoutBlocks },
+    { "NSPrintPanel", "setJobStyleHint:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "printerWithName:domain:includeUnavailable:", YES, AppliesWithoutBlocks },
+    { "NSPrinter", "acceptsBinary", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "booleanForKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "domain", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "floatForKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "host", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "imageRectForPaper:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "intForKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "isColor", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "isFontAvailable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "isKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "isOutputStackInReverseOrder", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "note", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "rectForKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "sizeForKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "statusForTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "stringForKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSPrinter", "stringListForKey:inTable:", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "allowsOtherFileTypes", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "currentContentType", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "isExpanded", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "selectText:", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "setCurrentContentType:", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "setShowsContentTypes:", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "showsContentTypes", NO, AppliesWithoutBlocks },
+    { "NSSavePanel", "validateVisibleColumns", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "accountName", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "attachmentFileURLs", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "messageBody", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "permanentLink", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "recipients", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "setRecipients:", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "setSubject:", NO, AppliesWithoutBlocks },
+    { "NSSharingService", "subject", NO, AppliesWithoutBlocks },
+    { "NSSharingServicePicker", "standardShareMenuItem", NO, AppliesWithoutBlocks },
+    { "NSToolbar", "fullScreenAccessoryView", NO, AppliesWithoutBlocks },
+    { "NSToolbar", "fullScreenAccessoryViewMaxHeight", NO, AppliesWithoutBlocks },
+    { "NSToolbar", "fullScreenAccessoryViewMinHeight", NO, AppliesWithoutBlocks },
+    { "NSToolbar", "setFullScreenAccessoryView:", NO, AppliesWithoutBlocks },
+    { "NSToolbar", "setFullScreenAccessoryViewMaxHeight:", NO, AppliesWithoutBlocks },
+    { "NSToolbar", "setFullScreenAccessoryViewMinHeight:", NO, AppliesWithoutBlocks },
+    { "NSToolbarItem", "isVisible", NO, AppliesWithoutBlocks },
+    { "NSToolbarItemGroup", "isSelectedAtIndex:", NO, AppliesWithoutBlocks },
+    { "NSToolbarItemGroup", "setSelected:atIndex:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "URLForApplicationToOpenContentType:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "URLForApplicationToOpenURL:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "URLForApplicationWithBundleIdentifier:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "URLsForApplicationsToOpenContentType:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "URLsForApplicationsToOpenURL:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "URLsForApplicationsWithBundleIdentifier:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "activateFileViewerSelectingURLs:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "desktopImageOptionsForScreen:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "duplicateURLs:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "iconForContentType:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "launchAppWithBundleIdentifier:options:additionalEventParamDescriptor:launchIdentifier:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "launchApplicationAtURL:options:configuration:error:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "openApplicationAtURL:configuration:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "openURL:options:configuration:error:", NO, NeedsBlocks },
+    { "NSWorkspace", "openURLs:withApplicationAtURL:configuration:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "requestAuthorizationOfType:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "setDefaultApplicationAtURL:toOpenContentType:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "setDefaultApplicationAtURL:toOpenContentTypeOfFileAtURL:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "setDefaultApplicationAtURL:toOpenFileAtURL:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "setDefaultApplicationAtURL:toOpenURLsWithScheme:completionHandler:", NO, NeedsBlocks },
+    { "NSWorkspace", "setDesktopImageURL:forScreen:options:error:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "setIcon:forFile:options:", NO, AppliesWithoutBlocks },
+    { "NSWorkspace", "showSearchResultsForQueryString:", NO, AppliesWithoutBlocks },
+};
+
+int main(void) {
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
+    unsigned failures = 0, checked = 0, deferred = 0;
+    for (size_t i = 0; i < sizeof(selectors) / sizeof(*selectors); i++) {
+        const char *name = selectors[i].selectorName;
+        SEL selector = sel_registerName(name);
+        Class cls = objc_getClass(selectors[i].className);
+        if (selectors[i].requirement == OpenPullRequest ||
+            (selectors[i].requirement == NeedsBlocks && !__BLOCKS__)) {
+            deferred++;
+            continue;
+        }
+        BOOL present;
+        if (selectors[i].requirement == DelegateMethod) {
+            Protocol *protocol = @protocol(NSApplicationDelegate);
+            present = protocol_getMethodDescription(protocol, selector, NO, YES).name != NULL;
+        } else if (selectors[i].classMethod) {
+            present = [cls respondsToSelector: selector];
+        } else {
+            // The workspace can be of a subclass.
+            if (cls == [NSWorkspace class])
+                cls = [[NSWorkspace sharedWorkspace] class];
+            present = [cls instancesRespondToSelector: selector];
+        }
+        checked++;
+        if (!present) {
+            fprintf(stderr, "Missing %s %s\n", selectors[i].className, name);
+            failures++;
+        }
+    }
+    printf("%u checked, %u deferred, %u missing\n", checked, deferred, failures);
+    [pool drain];
+    return failures != 0;
+}

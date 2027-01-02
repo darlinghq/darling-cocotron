@@ -87,6 +87,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray *) subitems;
 - (void) setSubitems: (NSArray *) subitems;
 
+- (BOOL) isSelectedAtIndex: (NSInteger) index API_AVAILABLE(macos(10.15));
+- (void) setSelected: (BOOL) selected atIndex: (NSInteger) index API_AVAILABLE(macos(10.15));
 @end
 
 NS_ASSUME_NONNULL_END

@@ -17,6 +17,9 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <objc/runtime.h>
+#import <AppKit/NSViewController.h>
+
 #import <AppKit/NSPageLayout.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSPrintInfo.h>
@@ -41,13 +44,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NSMutableArray *_papers;	// the sizes of the papers in the menu, as values
     NSMutableArray *_names;
 }
-- initWithPrintInfo: (NSPrintInfo *) printInfo;
+- initWithPrintInfo: (NSPrintInfo *) printInfo accessoryView: (NSView *) accessory;
 - (NSInteger) run;
+- (NSWindow *) dialogWindow;
 @end
 
 @implementation _NSPageLayoutController
 
-- initWithPrintInfo: (NSPrintInfo *) printInfo {
+- initWithPrintInfo: (NSPrintInfo *) printInfo accessoryView: (NSView *) accessory {
     NSSize current = [printInfo paperSize];
     PMPrintSession session = [printInfo PMPrintSession];
     PMPrinter printer = NULL;
@@ -98,6 +102,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _scale = NSPrintDialogField([NSString stringWithFormat: @"%g", [printInfo scalingFactor] * 100], NSMakeRect(120, 66, 60, 24));
     [content addSubview: _scale];
     [content addSubview: NSPrintDialogLabel(@"%", NSMakeRect(186, 68, 30, 22))];
+    NSPrintDialogAddAccessory(_window, accessory);
     NSPrintDialogAddButtons(_window, @"OK", self);
     return self;
 }
@@ -122,27 +127,63 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // a scale that is not a percentage that a page can have stays as it was
     if (scale >= 1 && scale <= 10000)
         [_printInfo setScalingFactor: scale / 100];
-    [NSApp stopModalWithCode: NSOKButton];
+    NSPrintDialogEnd(_window, NSOKButton);
 }
 
 - (void) cancel: (id) sender {
-    [NSApp stopModalWithCode: NSCancelButton];
+    NSPrintDialogEnd(_window, NSCancelButton);
 }
 
 - (NSInteger) run {
     return NSPrintDialogRun(_window);
 }
 
+- (NSWindow *) dialogWindow {
+    return _window;
+}
+
 @end
 
 @implementation NSPageLayout
+
+// Accessory controller views are presented below the page settings.
+- (NSView *) _layoutAccessory {
+    NSArray *controllers = [self accessoryControllers];
+    if ([controllers count] == 0)
+        return [self accessoryView];
+
+    NSMutableArray *views = [NSMutableArray array];
+    NSView *standalone = [self accessoryView];
+    if (standalone != nil && [standalone superview] == nil)
+        [views addObject: standalone];
+    for (NSViewController *controller in controllers) {
+        NSView *view = [controller view];
+        if (view != nil && [view superview] == nil && [views indexOfObjectIdenticalTo: view] == NSNotFound)
+            [views addObject: view];
+    }
+    if ([views count] == 0)
+        return nil;
+
+    NSView *stack = [[[NSView alloc] initWithFrame: NSZeroRect] autorelease];
+    NSSize size = NSZeroSize;
+    for (NSView *view in views) {
+        NSSize current = [view frame].size;
+        [view setFrameOrigin: NSMakePoint(0, size.height)];
+        [stack addSubview: view];
+        size.height += current.height + 6;
+        size.width = MAX(size.width, current.width);
+    }
+    [stack setFrameSize: size];
+    return stack;
+}
 
 + (NSPageLayout *) pageLayout {
     return AKThreadSharedInstance(@"NSPageLayout");
 }
 
 - (int) runModalWithPrintInfo: (NSPrintInfo *) printInfo {
-    _NSPageLayoutController *controller = [[_NSPageLayoutController alloc] initWithPrintInfo: printInfo];
+    objc_setAssociatedObject(self, @selector(printInfo), printInfo, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _NSPageLayoutController *controller = [[_NSPageLayoutController alloc] initWithPrintInfo: printInfo accessoryView: [self _layoutAccessory]];
     NSInteger result = [controller run];
 
     [controller release];
@@ -163,6 +204,66 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (delegate != nil && didEndSelector != NULL)
         ((void (*)(id, SEL, NSPageLayout *, NSInteger, void *)) objc_msgSend)(
                 delegate, didEndSelector, self, returnCode, contextInfo);
+}
+
+- (NSView *) accessoryView {
+    return objc_getAssociatedObject(self, @selector(accessoryView));
+}
+
+- (void) setAccessoryView: (NSView *) value {
+    objc_setAssociatedObject(self, @selector(accessoryView), value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSPrintInfo *) printInfo {
+    return objc_getAssociatedObject(self, @selector(printInfo));
+}
+
+#if __BLOCKS__
+- (void) beginSheetUsingPrintInfo: (NSPrintInfo *) printInfo onWindow: (NSWindow *) window
+              completionHandler: (void (^)(NSInteger)) handler {
+    [NSApplication sharedApplication];
+    if (window == nil) {
+        NSInteger code = [self runModalWithPrintInfo: printInfo];
+        if (handler != nil)
+            handler(code == NSOKButton ? NSPageLayoutResultChanged : NSPageLayoutResultCancelled);
+        return;
+    }
+    objc_setAssociatedObject(self, @selector(printInfo), printInfo, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    _NSPageLayoutController *controller = [[[_NSPageLayoutController alloc] initWithPrintInfo: printInfo accessoryView: [self _layoutAccessory]] autorelease];
+    [window beginSheet: [controller dialogWindow] completionHandler: ^(NSModalResponse code) {
+        [[controller dialogWindow] orderOut: nil];
+        if (handler != nil)
+            handler(code == NSOKButton ? NSPageLayoutResultChanged : NSPageLayoutResultCancelled);
+    }];
+}
+#endif
+
+- (NSArray *) accessoryControllers {
+    NSArray *controllers = objc_getAssociatedObject(self, @selector(accessoryControllers));
+    return controllers != nil ? [[controllers copy] autorelease] : [NSArray array];
+}
+
+- (void) addAccessoryController: (NSViewController *) controller {
+    if (controller == nil)
+        return;
+    NSMutableArray *controllers = objc_getAssociatedObject(self, @selector(accessoryControllers));
+    if (controllers == nil) {
+        controllers = [NSMutableArray array];
+        objc_setAssociatedObject(self, @selector(accessoryControllers), controllers, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [controllers addObject: controller];
+}
+
+- (void) removeAccessoryController: (NSViewController *) controller {
+    [objc_getAssociatedObject(self, @selector(accessoryControllers)) removeObjectIdenticalTo: controller];
+}
+
+- (void) readPrintInfo {
+    // Each presentation reads the current print info into a fresh controller.
+}
+
+- (void) writePrintInfo {
+    // The controller applies settings only when the user accepts.
 }
 
 @end

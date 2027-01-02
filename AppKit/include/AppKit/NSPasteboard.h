@@ -26,6 +26,9 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NSString *NSPasteboardType NS_EXTENSIBLE_STRING_ENUM;
 typedef NSString *NSPasteboardName NS_EXTENSIBLE_STRING_ENUM;
 
+typedef NSString *NSPasteboardDetectionPattern NS_TYPED_EXTENSIBLE_ENUM;
+typedef NSString *NSPasteboardMetadataType NS_TYPED_EXTENSIBLE_ENUM;
+
 // New Pasteboard Types (added in 10.6) and interchangeable with the old
 // pasteboard types in Cocotron
 APPKIT_EXPORT const NSPasteboardType NSPasteboardTypeString;
@@ -174,6 +177,14 @@ typedef NS_OPTIONS(NSUInteger, NSPasteboardReadingOptions) {
 - (BOOL) setString: (NSString *) string forType: (NSPasteboardType) type;
 - (BOOL) setPropertyList: (id) plist forType: (NSPasteboardType) type;
 
+#if __BLOCKS__
+- (void) detectPatternsForPatterns: (NSSet<NSPasteboardDetectionPattern> *) patterns
+                completionHandler: (void (^)(NSSet<NSPasteboardDetectionPattern> * _Nullable, NSError * _Nullable)) completionHandler API_AVAILABLE(macos(15.4));
+- (void) detectMetadataForTypes: (NSSet<NSPasteboardMetadataType> *) types
+             completionHandler: (void (^)(NSDictionary<NSPasteboardMetadataType, id> * _Nullable, NSError * _Nullable)) completionHandler API_AVAILABLE(macos(15.4));
+- (void) detectValuesForPatterns: (NSSet<NSPasteboardDetectionPattern> *) patterns
+              completionHandler: (void (^)(NSDictionary<NSPasteboardDetectionPattern, id> * _Nullable, NSError * _Nullable)) completionHandler API_AVAILABLE(macos(15.4));
+#endif
 @end
 
 // Services that convert the contents of a pasteboard (deprecated, 10.0 - 10.12 in practice): no

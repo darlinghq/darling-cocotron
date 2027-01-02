@@ -423,4 +423,18 @@ static const char sizeLimitsKey;
     [self setColor: color];
 }
 
+// The color pickers stay within the standard range; the value is only kept.
+// QUIRK: 0 until it is set, and a value below 1 is ignored. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-panel-and-print-settings.m (test_quirk_maximum_linear_exposure)
+- (CGFloat) maximumLinearExposure {
+    return [objc_getAssociatedObject(self, @selector(maximumLinearExposure)) doubleValue];
+}
+
+- (void) setMaximumLinearExposure: (CGFloat) value {
+    if (value >= 1)
+        objc_setAssociatedObject(self, @selector(maximumLinearExposure),
+                [NSNumber numberWithDouble: value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 @end

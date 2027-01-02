@@ -84,4 +84,9 @@ static BOOL _isContextHelpModeActive = NO;
     NSUnimplementedMethod();
 }
 
+- (BOOL) registerBooksInBundle: (NSBundle *) bundle {
+    // There is no Help Book registration service.
+    return NO;
+}
+
 @end

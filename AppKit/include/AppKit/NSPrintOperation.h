@@ -18,9 +18,11 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <Foundation/Foundation.h>
+#import <AppKit/NSPrintPanel.h>
 #import <AppKit/AppKitIvarLayout.h>
 
 @class NSPrintInfo, NSPrintPanel, NSView, NSGraphicsContext;
+@class NSPDFPanel;
 
 typedef NS_ENUM(NSInteger, NSPrintingPageOrder) {
     NSDescendingPageOrder = -1,
@@ -131,6 +133,13 @@ typedef NS_ENUM(NSInteger, NSPrintRenderingQuality) {
 // Called by -runOperation once, however it ends: the operation stops being the current one.
 - (void) cleanUpOperation;
 
++ (NSPrintOperation *) EPSOperationWithView: (NSView *) view insideRect: (NSRect) rect
+                                    toPath: (NSString *) path printInfo: (NSPrintInfo *) printInfo;
+- (nullable NSView *) accessoryView;
+- (void) setPrintInfo: (NSPrintInfo *) printInfo;
+- (void) setPrintPanel: (NSPrintPanel *) panel;
+@property(null_resettable, retain) NSPDFPanel *PDFPanel;
+@property(nullable, copy) NSPrintPanelJobStyleHint jobStyleHint;
 @end
 
 @interface NSPrintOperation (NSJobTitle)

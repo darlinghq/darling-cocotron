@@ -290,4 +290,31 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self _rebuildSegments];
 }
 
+// An index that is not one of the subitems raises NSRangeException.
+- (BOOL) isSelectedAtIndex: (NSInteger) index {
+    [_subitems objectAtIndex: index];
+    if ([self selectionMode] == NSToolbarItemGroupSelectionModeSelectOne)
+        return index == [self selectedIndex];
+    if ([self selectionMode] == NSToolbarItemGroupSelectionModeSelectAny)
+        return [NS_EXTRA(NSToolbarItemGroup, self)->_segments isSelectedForSegment: index];
+    return NO;
+}
+
+// QUIRK: with one selected subitem, NO does not take the selection away, and
+// with any number of them the selected index stays the one that was selected
+// last. Not documented. Evidence: black-box observation on macOS 26.7.3 and
+// 27.3 (tier 2).
+// Test: tests/appkit-panel-and-print-settings.m (test_quirk_toolbar_group_selection)
+- (void) setSelected: (BOOL) selected atIndex: (NSInteger) index {
+    [_subitems objectAtIndex: index];
+    if ([self selectionMode] == NSToolbarItemGroupSelectionModeSelectOne) {
+        if (selected)
+            [self setSelectedIndex: index];
+    } else if ([self selectionMode] == NSToolbarItemGroupSelectionModeSelectAny) {
+        [NS_EXTRA(NSToolbarItemGroup, self)->_segments setSelected: selected forSegment: index];
+        if (selected)
+            NS_EXTRA(NSToolbarItemGroup, self)->_selectedIndexPlusOne = index + 1;
+    }
+}
+
 @end
