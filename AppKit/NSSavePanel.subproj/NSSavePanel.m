@@ -1036,6 +1036,12 @@ static NSString *extensionForAllowedType(NSString *type) {
     [_nameField selectText: sender];
 }
 
+// Unlike a plain NSPanel, open and save panels can be the main window unless
+// they are attached as a sheet (macOS 26.1 black-box probe W1).
+- (BOOL) canBecomeMainWindow {
+    return ![self isSheet] && !_runsAsSheet;
+}
+
 - (void) validateVisibleColumns {
     [[_NSSavePanelNavigation navigationForPanel: self] reloadList];
 }
