@@ -1656,7 +1656,9 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) addColumn {
-    NSUnimplementedMethod();
+    NSInteger newColumn = [self lastColumn] + 1;
+    [self reloadColumn: newColumn];
+    [self scrollColumnToVisible: newColumn];
 }
 
 - (void) setLastColumn: (NSInteger) column {
@@ -1689,23 +1691,30 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) scrollColumnsLeftBy: (NSInteger) offset {
-    NSInteger i, scrollViewIndex = 0;
-
-    if (NS_EXTRA(NSBrowser, self)->_firstVisibleColumn - offset < 0)
-        offset = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn;
+    NSInteger i;
 
     if (offset < 1)
         return;
 
-    NS_EXTRA(NSBrowser, self)->_firstVisibleColumn -= offset;
+    NSInteger firstVisible = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn;
+    if (offset > firstVisible)
+        offset = firstVisible;
+    if (offset < 1)
+        return;
 
-    for (i = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn;
-         i <= [self lastVisibleColumn] && i < [NS_EXTRA(NSBrowser, self)->_matrices count]; i++) {
-        NSView *matrix =
-                (i < [NS_EXTRA(NSBrowser, self)->_matrices count]) ? [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: i] : nil;
+    firstVisible -= offset;
+    NS_EXTRA(NSBrowser, self)->_firstVisibleColumn = (int) firstVisible;
 
-        [[NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex: scrollViewIndex++]
-                setDocumentView: matrix];
+    NSInteger scrollCount = (NSInteger) [NS_EXTRA(NSBrowser, self)->_scrollViews count];
+    NSInteger matrixCount = (NSInteger) [NS_EXTRA(NSBrowser, self)->_matrices count];
+    NSInteger visibleEnd = [self lastVisibleColumn];
+    if (visibleEnd >= firstVisible + scrollCount)
+        visibleEnd = firstVisible + scrollCount - 1;
+    if (visibleEnd >= matrixCount)
+        visibleEnd = matrixCount - 1;
+    for (i = firstVisible; i <= visibleEnd; i++) {
+        [[NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex: i - firstVisible]
+                setDocumentView: [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: i]];
     }
     if ([self _usesColumnWidths])
         [self tile];
@@ -1714,21 +1723,31 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
 }
 
 - (void) scrollColumnsRightBy: (NSInteger) offset {
-    NSInteger i, scrollViewIndex = 0;
-
-    if ([self lastVisibleColumn] + offset >= [NS_EXTRA(NSBrowser, self)->_matrices count])
-        offset = [NS_EXTRA(NSBrowser, self)->_matrices count] - [self lastVisibleColumn] - 1;
+    NSInteger i;
 
     if (offset < 1)
         return;
 
-    NS_EXTRA(NSBrowser, self)->_firstVisibleColumn += offset;
+    NSInteger matrixCount = (NSInteger) [NS_EXTRA(NSBrowser, self)->_matrices count];
+    NSInteger maxOffset = matrixCount - [self lastVisibleColumn] - 1;
+    if (maxOffset < 1)
+        return;
+    if (offset > maxOffset)
+        offset = maxOffset;
+
+    NSInteger firstVisible = NS_EXTRA(NSBrowser, self)->_firstVisibleColumn + offset;
+    NS_EXTRA(NSBrowser, self)->_firstVisibleColumn = (int) firstVisible;
 
     // NB here we swap in reverse, since a view doesn't display properly if it
     // is the docView of two scrollViews at once. bug or feature?
-    scrollViewIndex = [NS_EXTRA(NSBrowser, self)->_scrollViews count] - 1;
-    for (i = [self lastVisibleColumn]; i >= NS_EXTRA(NSBrowser, self)->_firstVisibleColumn; --i) {
-        [[NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex: scrollViewIndex--]
+    NSInteger scrollCount = (NSInteger) [NS_EXTRA(NSBrowser, self)->_scrollViews count];
+    NSInteger visibleEnd = [self lastVisibleColumn];
+    if (visibleEnd >= firstVisible + scrollCount)
+        visibleEnd = firstVisible + scrollCount - 1;
+    if (visibleEnd >= matrixCount)
+        visibleEnd = matrixCount - 1;
+    for (i = visibleEnd; i >= firstVisible; --i) {
+        [[NS_EXTRA(NSBrowser, self)->_scrollViews objectAtIndex: i - firstVisible]
                 setDocumentView: [NS_EXTRA(NSBrowser, self)->_matrices objectAtIndex: i]];
     }
     if ([self _usesColumnWidths])
