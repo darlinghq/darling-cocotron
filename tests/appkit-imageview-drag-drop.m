@@ -254,8 +254,41 @@ int main(void) {
         expect(NSEqualSizes([[view image] size], NSMakeSize(4, 4)) && recorder.count == 4,
                "valid image file URL updates image and sends action");
 
+        // NSFilenamesPboardType drop (Wayland/X11 file-manager wire path).
+        [pb declareTypes: [NSArray arrayWithObject: NSFilenamesPboardType] owner: nil];
+        [pb setPropertyList: [NSArray arrayWithObject: pngPath] forType: NSFilenamesPboardType];
+        expect([view draggingEntered: info] == NSDragOperationCopy && [view performDragOperation: info],
+               "NSFilenamesPboardType drop succeeds");
+        expect(recorder.count == 5, "NSFilenamesPboardType drop sends action");
+
         [[NSFileManager defaultManager] removeItemAtPath: dirPath error: NULL];
     }
+
+    // 8b. Disabled editable view refuses drops and actions.
+    [pb clearContents];
+    [pb setData: pngData forType: NSPasteboardTypePNG];
+    [view setEnabled: NO];
+    expect([view draggingEntered: info] == NSDragOperationNone,
+           "disabled editable view refuses draggingEntered:");
+    expect(![view prepareForDragOperation: info] && ![view performDragOperation: info] && recorder.count == 5,
+           "disabled editable view refuses drop and does not send action");
+    [view setEnabled: YES];
+
+    // 8c. draggingUpdated: recovers after transient modifier-key mask drop, and accepts NSDragOperationGeneric.
+    info.mask = NSDragOperationCopy;
+    expect([view draggingEntered: info] == NSDragOperationCopy,
+           "draggingEntered: accepts Copy before mask change");
+    info.mask = NSDragOperationLink;
+    expect([view draggingUpdated: info] == NSDragOperationNone,
+           "draggingUpdated: returns None when mask drops Copy/Generic");
+    info.mask = NSDragOperationCopy;
+    expect([view draggingUpdated: info] == NSDragOperationCopy,
+           "draggingUpdated: recovers Copy after mask is restored");
+    info.mask = NSDragOperationGeneric;
+    expect([view draggingUpdated: info] == NSDragOperationGeneric,
+           "draggingUpdated: accepts NSDragOperationGeneric");
+    [view draggingExited: info];
+    info.mask = NSDragOperationCopy;
 
     // 9. Keyed archive NSEditable decoding.
     NSImageView *plain = [[[NSImageView alloc] initWithFrame: NSMakeRect(0, 0, 20, 20)] autorelease];

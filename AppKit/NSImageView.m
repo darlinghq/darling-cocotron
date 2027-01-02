@@ -414,7 +414,6 @@ static NSArray *_imageViewDraggedTypes(void) {
                       @"com.compuserve.gif",
                       NSPasteboardTypePNG,
                       NSPasteboardTypeTIFF,
-                      NSTIFFPboardType,
                       @"public.jpeg",
                       nil] retain];
     }
@@ -450,26 +449,41 @@ static NSArray *_imageViewDraggedTypes(void) {
     return nil;
 }
 
+- (NSDragOperation) _dragOperationForSender: (id<NSDraggingInfo>) sender {
+    if (![self isEnabled] || ![self isEditable] || [sender draggingSource] == self)
+        return NSDragOperationNone;
+
+    NSDragOperation mask = [sender draggingSourceOperationMask];
+    if (mask & NSDragOperationCopy)
+        return NSDragOperationCopy;
+    if (mask & NSDragOperationGeneric)
+        return NSDragOperationGeneric;
+    return NSDragOperationNone;
+}
+
 - (NSDragOperation) draggingEntered: (id<NSDraggingInfo>) sender {
-    if (![self isEditable] || [sender draggingSource] == self ||
-        ([sender draggingSourceOperationMask] & NSDragOperationCopy) == 0 ||
-        [self _imageFromPasteboard: [sender draggingPasteboard]] == nil) {
+    NSDragOperation op = [self _dragOperationForSender: sender];
+    if (op == NSDragOperationNone || [self _imageFromPasteboard: [sender draggingPasteboard]] == nil) {
         [self _setDragHighlighted: NO];
         return NSDragOperationNone;
     }
 
     [self _setDragHighlighted: YES];
-    return NSDragOperationCopy;
+    return op;
 }
 
 - (NSDragOperation) draggingUpdated: (id<NSDraggingInfo>) sender {
-    if (![self isEditable] || [sender draggingSource] == self ||
-        ([sender draggingSourceOperationMask] & NSDragOperationCopy) == 0 ||
-        ![self _isDragHighlighted]) {
+    NSDragOperation op = [self _dragOperationForSender: sender];
+    if (op == NSDragOperationNone) {
         [self _setDragHighlighted: NO];
         return NSDragOperationNone;
     }
-    return NSDragOperationCopy;
+    if (![self _isDragHighlighted]) {
+        if ([self _imageFromPasteboard: [sender draggingPasteboard]] == nil)
+            return NSDragOperationNone;
+        [self _setDragHighlighted: YES];
+    }
+    return op;
 }
 
 - (void) draggingExited: (id<NSDraggingInfo>) sender {
@@ -482,14 +496,14 @@ static NSArray *_imageViewDraggedTypes(void) {
 
 - (BOOL) prepareForDragOperation: (id<NSDraggingInfo>) sender {
     [self _setDragHighlighted: NO];
-    if (![self isEditable] || [sender draggingSource] == self)
+    if (![self isEnabled] || ![self isEditable] || [sender draggingSource] == self)
         return NO;
     return [self _imageFromPasteboard: [sender draggingPasteboard]] != nil;
 }
 
 - (BOOL) performDragOperation: (id<NSDraggingInfo>) sender {
     [self _setDragHighlighted: NO];
-    if (![self isEditable] || [sender draggingSource] == self)
+    if (![self isEnabled] || ![self isEditable] || [sender draggingSource] == self)
         return NO;
 
     NSImage *image = [self _imageFromPasteboard: [sender draggingPasteboard]];
@@ -508,10 +522,10 @@ static NSArray *_imageViewDraggedTypes(void) {
 - (void) drawRect: (NSRect) rect {
     [super drawRect: rect];
     if ([self _isDragHighlighted]) {
-        NSRect bounds = [self bounds];
-        if (bounds.size.width > 0 && bounds.size.height > 0) {
+        NSRect highlightRect = NSInsetRect([self bounds], 1.0, 1.0);
+        if (!NSIsEmptyRect(highlightRect)) {
             [[NSColor selectedControlColor] setStroke];
-            NSBezierPath *path = [NSBezierPath bezierPathWithRect: NSInsetRect(bounds, 1.0, 1.0)];
+            NSBezierPath *path = [NSBezierPath bezierPathWithRect: highlightRect];
             [path setLineWidth: 2.0];
             [path stroke];
         }
