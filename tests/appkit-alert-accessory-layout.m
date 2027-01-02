@@ -190,10 +190,13 @@ int main(void) {
                           420, 198, 204, 46, 56);
 
         // Constraint-arranged NSStackView (tamic=NO triggers _constraintArrangementIsActive).
+        // Editable NSTextFields have intrinsic width NSViewNoIntrinsicMetric, so activate width constraints.
         NSTextField *cf1 = makeTextField(@"Name");
         NSTextField *cf2 = makeTextField(@"Email");
         [cf1 setTranslatesAutoresizingMaskIntoConstraints: NO];
         [cf2 setTranslatesAutoresizingMaskIntoConstraints: NO];
+        [[cf1.widthAnchor constraintEqualToConstant: 200] setActive: YES];
+        [[cf2.widthAnchor constraintEqualToConstant: 200] setActive: YES];
         NSStackView *stackConstraint = [NSStackView stackViewWithViews: @[cf1, cf2]];
         [stackConstraint setOrientation: NSUserInterfaceLayoutOrientationVertical];
         [stackConstraint setTranslatesAutoresizingMaskIntoConstraints: NO];
