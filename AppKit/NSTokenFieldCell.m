@@ -30,6 +30,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [NSCharacterSet characterSetWithCharactersInString: @","];
 }
 
+// Keyed only: NSCell raises for any other coder.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeInteger: _style forKey: @"DarlingTokenStyle"];
+    [coder encodeObject: _set forKey: @"DarlingTokenizingCharacterSet"];
+    [coder encodeDouble: _completionDelay forKey: @"DarlingCompletionDelay"];
+    [coder encodeConditionalObject: _delegate forKey: @"NSDelegate"];
+}
+
+- (id) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil && [coder allowsKeyedCoding]) {
+        _style = [coder decodeIntegerForKey: @"DarlingTokenStyle"];
+        _set = [[coder decodeObjectForKey: @"DarlingTokenizingCharacterSet"] copy];
+        _completionDelay = [coder decodeDoubleForKey: @"DarlingCompletionDelay"];
+        _delegate = [coder decodeObjectForKey: @"NSDelegate"];
+    }
+    return self;
+}
+
 - (NSTokenStyle) tokenStyle {
     return _style;
 }

@@ -64,7 +64,6 @@ int main(void) {
 
         NSButton *button = [[alert buttons] objectAtIndex: 0];
         SEL action = [button action];
-        id target = [button target];
         IMP original = class_getMethodImplementation([NSAlert class], action);
         class_addMethod([SpyAlert class], action,
                         imp_implementationWithBlock(^(id self_, id sender) {
@@ -75,7 +74,8 @@ int main(void) {
                         "v@:@");
 
         @autoreleasepool {
-            [NSApp sendAction: action to: target from: button];
+            // The target is a weak reference; reading it keeps the alert until the pool is drained
+            [NSApp sendAction: action to: [button target] from: button];
         }
 
         expect(handlerRan, "the completion handler ran when the button was chosen");

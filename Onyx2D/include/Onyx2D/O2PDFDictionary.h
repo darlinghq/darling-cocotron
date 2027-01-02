@@ -24,11 +24,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface O2PDFDictionary : O2PDFObject {
     NSMapTable *_table;
+    BOOL _leftOutName;
+    // The keys a file listed more than once; NULL without any.
+    NSMapTable *_doubledKeys;
 }
 
 + (O2PDFDictionary *) pdfDictionary;
 
 - (void) setObjectForKey: (const char *) key value: (O2PDFObject *) object;
+// Whether a name was too long to be held: such a dictionary is not complete and
+// must not be written in place of the one that was read.
+- (BOOL) hasLeftOutName;
+// For the reader of a file, which hands over the entries last to first.
+- (void) setParsedObjectForKey: (const char *) key
+                         value: (O2PDFObject *) object;
+// Whether the file listed `key` more than once; only one of the values is held.
+// It answers for what the file listed: it stays YES when the value is replaced,
+// and a copy of the dictionary does not carry it.
+- (BOOL) hasDoubledKey: (const char *) key;
 - (void) setBooleanForKey: (const char *) key value: (O2PDFBoolean) value;
 - (void) setIntegerForKey: (const char *) key value: (O2PDFInteger) value;
 - (void) setNumberForKey: (const char *) key value: (O2PDFReal) value;
@@ -55,6 +68,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                   info: (void *) info;
 
 @end
+
+// Hash and table for numbers read from a document; see O2PDFDictionary.m.
+NSUInteger O2PDFHashIntegers(O2PDFInteger first, O2PDFInteger second);
+NSMapTable *O2PDFCreateIntegerMapTable(NSMapTableValueCallBacks valueCallBacks);
 
 NSUInteger O2PDFHashCString(NSMapTable *table, const void *data);
 BOOL O2PDFIsEqualCString(NSMapTable *table, const void *data1,

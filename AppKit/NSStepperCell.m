@@ -28,8 +28,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 
 @implementation NSStepperCell
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    [coder encodeObject: NS_EXTRA(NSCell, self)->_objectValue forKey: @"NSValue"];
+    [coder encodeBool: _valueWraps forKey: @"NSValueWraps"];
+    [coder encodeBool: _autorepeat forKey: @"NSAutorepeat"];
+    [coder encodeDouble: _increment forKey: @"NSIncrement"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -183,7 +194,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
         if (untilMouseUp) {
             if (_autorepeat && sendAction)
-                [(NSControl *) controlView sendAction: _action to: _target];
+                [(NSControl *) controlView sendAction: _action to: [self target]];
 
             event = [[controlView window]
                     nextEventMatchingMask: NSPeriodicMask | NSLeftMouseUpMask |

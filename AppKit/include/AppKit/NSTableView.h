@@ -155,6 +155,9 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
     SEL _doubleAction;
     NS_LEGACY_IVAR_PAD(_NSTableViewReserved4, 44)
     NS_EXTRA_IVARS_BEGIN(NSTableView)
+        NSMutableIndexSet *_hiddenRows;
+        NSInteger _focusedColumnPlusOne;
+        id _diffableDelegate;
         id _target;
         SEL _action;
 
@@ -219,6 +222,10 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         BOOL _dataSourceCheckPending;
         NSString *_autosaveName;
         BOOL _autosaveTableColumns;
+        // Above zero while the table itself changes its columns, which is not saved
+        int _columnSavingSuspensions;
+        // A saved sort order was restored before there was a data source to hear of it
+        BOOL _restoredSortUnannounced;
         // The columns were fitted to the clip view by an autoresize (see -resizeWithOldSuperviewSize:)
         BOOL _columnsFitClip;
         NSInteger _shiftAnchor, _shiftEnd; // where a Shift-click starts, and the far end of the extension before it
@@ -370,6 +377,22 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
         byExtendingSelection: (BOOL) extend;
 
 @property(nonatomic, copy) NSArray<NSSortDescriptor *> *sortDescriptors;
+@property NSInteger focusedColumn;
+@property(readonly, copy) NSIndexSet *hiddenRowIndexes API_AVAILABLE(macos(10.11));
+@property(readonly, copy) NSDictionary<NSUserInterfaceItemIdentifier, NSNib *> *registeredNibsByIdentifier;
+- (void) hideRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animation API_AVAILABLE(macos(10.11));
+- (void) unhideRowsAtIndexes: (NSIndexSet *) indexes withAnimation: (NSTableViewAnimationOptions) animation API_AVAILABLE(macos(10.11));
+- (BOOL) canDragRowsWithIndexes: (NSIndexSet *) indexes atPoint: (NSPoint) point;
+- (nullable NSImage *) dragImageForRows: (NSArray<NSNumber *> *) rows event: (NSEvent *) event dragImageOffset: (nullable NSPoint *) offset;
+- (nullable NSImage *) dragImageForRowsWithIndexes: (NSIndexSet *) rows tableColumns: (NSArray<NSTableColumn *> *) columns
+                                              event: (NSEvent *) event offset: (nullable NSPoint *) offset;
+- (void) didAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
+- (void) didRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
+- (void) performClickOnCellAtColumn: (NSInteger) column row: (NSInteger) row;
+- (BOOL) shouldFocusCell: (NSCell *) cell atColumn: (NSInteger) column row: (NSInteger) row;
+- (BOOL) textShouldBeginEditing: (NSText *) text;
+- (BOOL) textShouldEndEditing: (NSText *) text;
+
 @end
 
 // Sent by the field editor. Some are implemented in NSControl.
@@ -470,3 +493,38 @@ typedef NS_ENUM(NSInteger, NSTableRowActionEdge) {
 @end
 
 NS_ASSUME_NONNULL_END
+
+
+@class NSDiffableDataSourceSnapshot, NSTableViewDiffableState;
+
+#if __BLOCKS__
+typedef NSView * _Nullable (^NSTableViewDiffableDataSourceCellProvider)(NSTableView *, NSTableColumn *, NSInteger, id);
+typedef NSTableRowView * _Nullable (^NSTableViewDiffableDataSourceRowViewProvider)(NSTableView *, NSInteger, id);
+typedef NSView * _Nullable (^NSTableViewDiffableDataSourceSectionHeaderViewProvider)(NSTableView *, NSInteger, id);
+#endif
+
+NS_SWIFT_NAME(NSTableViewDiffableDataSourceReference)
+API_AVAILABLE(macos(11.0))
+@interface NSTableViewDiffableDataSource : NSObject <NSTableViewDataSource> {
+    @private
+    NSTableViewDiffableState *_diffableState;
+}
+
++ (instancetype) new NS_UNAVAILABLE;
+- (instancetype) init NS_UNAVAILABLE;
+#if __BLOCKS__
+- (instancetype) initWithTableView: (NSTableView *) tableView cellProvider: (NSTableViewDiffableDataSourceCellProvider) cellProvider;
+@property(copy, nullable) NSTableViewDiffableDataSourceRowViewProvider rowViewProvider;
+@property(copy, nullable) NSTableViewDiffableDataSourceSectionHeaderViewProvider sectionHeaderViewProvider;
+- (void) applySnapshot: (NSDiffableDataSourceSnapshot *) snapshot animatingDifferences: (BOOL) animatingDifferences
+            completion: (void (^ _Nullable)(void)) completion;
+#endif
+@property NSTableViewAnimationOptions defaultRowAnimation;
+- (void) applySnapshot: (NSDiffableDataSourceSnapshot *) snapshot animatingDifferences: (BOOL) animatingDifferences;
+- (NSDiffableDataSourceSnapshot *) snapshot;
+- (nullable id) itemIdentifierForRow: (NSInteger) row;
+- (NSInteger) rowForItemIdentifier: (id) identifier;
+- (nullable id) sectionIdentifierForRow: (NSInteger) row;
+- (NSInteger) rowForSectionIdentifier: (id) identifier;
+
+@end

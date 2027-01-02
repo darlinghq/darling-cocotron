@@ -1512,8 +1512,9 @@ static void textFieldBezelOutline(NSRect rect, BOOL enabled) {
 - (void) drawTextViewInsertionPointInRect: (NSRect) rect
                                     color: (NSColor *) color
 {
+    // over the text, not a copy: a clear color, used to hide the caret, changes nothing
     [color setFill];
-    NSRectFill(rect);
+    NSRectFillUsingOperation(rect, NSCompositeSourceOver);
 }
 
 @end

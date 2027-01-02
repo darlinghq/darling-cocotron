@@ -4,7 +4,7 @@
 #import <Foundation/NSComparisonPredicate.h>
 #import <AppKit/AppKitIvarLayout.h>
 
-@class NSArray, NSView;
+@class NSArray, NSView, NSEntityDescription;
 
 @interface NSPredicateEditorRowTemplate : NSObject <NSCoding, NSCopying> {
     // 36 bytes in all on the legacy ABI: isa, 28 reserved, 4 for the extras pointer
@@ -21,6 +21,9 @@
     NSArray *_templateViews;
     NS_EXTRA_IVARS_END(NSPredicateEditorRowTemplate)
 }
+
++ (NSArray<NSPredicateEditorRowTemplate *> *) templatesWithAttributeKeyPaths: (NSArray<NSString *> *) keyPaths
+                                                          inEntityDescription: (NSEntityDescription *) entityDescription;
 
 - (instancetype) initWithLeftExpressions: (NSArray *) leftExpressions
             rightExpressionAttributeType: (NSUInteger) attributeType

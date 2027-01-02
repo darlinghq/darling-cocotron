@@ -172,6 +172,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSProgressIndicator.h>
 #import <AppKit/NSQuickDrawView.h>
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSPredicateEditorRowTemplate.h>
 #import <AppKit/NSRuleEditor.h>
 #import <AppKit/NSRulerMarker.h>
 #import <AppKit/NSRulerView.h>

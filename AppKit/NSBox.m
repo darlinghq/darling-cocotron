@@ -59,10 +59,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
-    [coder encodeInt: NS_EXTRA(NSBox, self)->_borderType forKey: @"NSBox borderType"];
-    [coder encodeInt: NS_EXTRA(NSBox, self)->_titlePosition forKey: @"NSBox titlePosition"];
-    [coder encodeSize: _contentViewMargins forKey: @"NSBox contentViewMargins"];
-    [coder encodeObject: _titleCell forKey: @"NSBox titleCell"];
+    // the keys -initWithCoder: reads
+    [coder encodeInt: NS_EXTRA(NSBox, self)->_boxType forKey: @"NSBoxType"];
+    [coder encodeInt: NS_EXTRA(NSBox, self)->_borderType forKey: @"NSBorderType"];
+    [coder encodeInt: NS_EXTRA(NSBox, self)->_titlePosition forKey: @"NSTitlePosition"];
+    [coder encodeSize: _contentViewMargins forKey: @"NSOffsets"];
+    [coder encodeObject: _titleCell forKey: @"NSTitleCell"];
+    [coder encodeBool: NS_EXTRA(NSBox, self)->_isTransparent forKey: @"NSFullyTransparent"];
+    for (NSString *key in [NSArray arrayWithObjects: @"NSBorderWidth2", @"NSCornerRadius2", @"NSBorderColor2", @"NSFillColor2", nil])
+        [coder encodeObject: [[self _customBoxProperties] objectForKey: key] forKey: key];
     [coder encodeObject: [self contentView] forKey: @"NSContentView"];
 }
 

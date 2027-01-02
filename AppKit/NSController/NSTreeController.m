@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTreeNode.h>
 #import <Foundation/NSIndexPath.h>
 #import <Foundation/NSKeyValueObserving.h>
+#import <Foundation/NSKeyValueCoding.h>
 #import <Foundation/NSOrderedSet.h>
 #import <Foundation/NSSet.h>
 #import <objc/runtime.h>
@@ -32,12 +33,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _selectionWillChange;
 - (void) _selectionDidChange;
 - (void) _contentWasSet;
+- (void) _setContentWithoutKVO: (id) value;
 @end
 
 @interface NSTreeController (private)
 - (NSArray *) _childNodesOfNode: (NSTreeNode *) node;
 - (BOOL) _isLeafNode: (NSTreeNode *) node;
-- (NSIndexPath *) _indexPathOfObject: (id) object below: (NSTreeNode *) node;
 - (void) _childrenDidChangeOfNode: (NSTreeNode *) node;
 - (void) _collectSelectionPaths: (NSMutableArray *) paths objects: (NSMutableArray *) objects;
 - (void) _restoreSelectionPaths: (NSArray *) paths objects: (NSArray *) objects;
@@ -49,12 +50,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _childNodesLoaded;
     BOOL _reloadingChildNodes;
     NSString *_observedKeyPath;
+    NSUInteger _siblingIndex;
 }
 - (instancetype) initWithRepresentedObject: (id) object
                                 controller: (NSTreeController *) controller;
 - (void) _detachController;
 - (void) _reloadChildNodes;
 - (void) _rearrange;
+- (void) _replaceArrangedChildren: (NSArray *) children;
+- (void) _clearParent;
 @end
 
 static char ChildrenObservationContext;
@@ -83,7 +87,7 @@ static char ChildrenObservationContext;
 
 // The model can change after its children were read, and nothing else tells the controller.
 - (void) _observeChildren {
-    NSString *keyPath = [_controller childrenKeyPath];
+    NSString *keyPath = [_controller childrenKeyPathForNode: self];
 
     if (_observedKeyPath != nil && ![_observedKeyPath isEqualToString: keyPath])
         [self _stopObservingChildren];
@@ -102,9 +106,7 @@ static char ChildrenObservationContext;
 - (NSArray *) childNodes {
     if (!_childNodesLoaded && _controller != nil) {
         _childNodesLoaded = YES;
-        _childNodes = [[_controller _childNodesOfNode: self] mutableCopy];
-        for (_NSTreeControllerNode *child in _childNodes)
-            child->_parentNode = self;
+        [self _replaceArrangedChildren: [_controller _childNodesOfNode: self]];
         [self _observeChildren];
     }
     return [super childNodes];
@@ -130,7 +132,7 @@ static char ChildrenObservationContext;
     if (!_childNodesLoaded || _controller == nil)
         return;
     NSMutableDictionary *previous = [NSMutableDictionary dictionary];
-    for (_NSTreeControllerNode *child in _childNodes) {
+    for (_NSTreeControllerNode *child in [_childNodes reverseObjectEnumerator]) {
         NSValue *key = [NSValue valueWithNonretainedObject: child->_representedObject];
         NSMutableArray *nodes = [previous objectForKey: key];
         if (nodes == nil) {
@@ -149,33 +151,61 @@ static char ChildrenObservationContext;
     }
     for (_NSTreeControllerNode *fresh in freshNodes) {
         NSMutableArray *nodes = [previous objectForKey: [NSValue valueWithNonretainedObject: fresh->_representedObject]];
-        _NSTreeControllerNode *kept = [nodes firstObject];
+        _NSTreeControllerNode *kept = [[nodes lastObject] retain];
         if (kept != nil)
-            [nodes removeObjectAtIndex: 0];
+            [nodes removeLastObject];
         [reloaded addObject: kept != nil ? kept : fresh];
+        [kept release];
     }
-    NSArray *oldNodes = [_childNodes autorelease];
-    _childNodes = [reloaded mutableCopy];
-    for (_NSTreeControllerNode *child in _childNodes)
-        child->_parentNode = self;
-    for (_NSTreeControllerNode *old in oldNodes)
-        if ([_childNodes indexOfObjectIdenticalTo: old] == NSNotFound) {
+    [self _replaceArrangedChildren: reloaded];
+    for (NSArray *removed in [previous allValues])
+        for (_NSTreeControllerNode *old in removed) {
             old->_parentNode = nil;
             [old _detachController];
         }
 }
 
+- (void) _replaceArrangedChildren: (NSArray *) children {
+    NSMutableArray *replacement = [children mutableCopy];
+    [_childNodes release];
+    _childNodes = replacement;
+    _childNodesLoaded = YES;
+    NSUInteger index = 0;
+    for (_NSTreeControllerNode *child in _childNodes) {
+        child->_parentNode = self;
+        child->_siblingIndex = index++;
+    }
+}
+
+- (void) _clearParent { _parentNode = nil; }
+
+- (NSIndexPath *) indexPath {
+    NSUInteger count = 0;
+    for (NSTreeNode *node = self; [node parentNode] != nil; node = [node parentNode])
+        count++;
+    NSMutableData *data = [NSMutableData dataWithLength: count * sizeof(NSUInteger)];
+    NSUInteger *indexes = [data mutableBytes];
+    NSUInteger position = count;
+    for (_NSTreeControllerNode *node = self; node->_parentNode != nil; node = (_NSTreeControllerNode *) node->_parentNode)
+        indexes[--position] = node->_siblingIndex;
+    return [NSIndexPath indexPathWithIndexes: indexes length: count];
+}
+
 // -rearrangeObjects: this node and every node below it that read its children reads them again, in place; a node
 // whose represented object is still a child keeps its identity, and so what views hold of the tree stays valid.
 - (void) _rearrange {
-    if (!_childNodesLoaded || _controller == nil)
-        return;
-    [self willChangeValueForKey: @"childNodes"];
-    [self _reloadChildNodes];
-    [self didChangeValueForKey: @"childNodes"];
-    [self _observeChildren];
-    for (_NSTreeControllerNode *child in [[_childNodes copy] autorelease])
-        [child _rearrange];
+    NSMutableArray *pending = [NSMutableArray arrayWithObject: self];
+    while ([pending count] != 0) {
+        _NSTreeControllerNode *node = [[[pending lastObject] retain] autorelease];
+        [pending removeLastObject];
+        if (!node->_childNodesLoaded || node->_controller == nil)
+            continue;
+        [node willChangeValueForKey: @"childNodes"];
+        [node _reloadChildNodes];
+        [node didChangeValueForKey: @"childNodes"];
+        [node _observeChildren];
+        [pending addObjectsFromArray: node->_childNodes];
+    }
 }
 
 - (BOOL) isLeaf {
@@ -184,13 +214,47 @@ static char ChildrenObservationContext;
 
 // Views can keep nodes alive after their controller is gone.
 - (void) _detachController {
-    _controller = nil;
-    [self _stopObservingChildren];
-    for (_NSTreeControllerNode *child in _childNodes)
-        [child _detachController];
+    NSMutableArray *pending = [NSMutableArray arrayWithObject: self];
+    while ([pending count] != 0) {
+        _NSTreeControllerNode *node = [[[pending lastObject] retain] autorelease];
+        [pending removeLastObject];
+        node->_controller = nil;
+        [node _stopObservingChildren];
+        if (node->_childNodes != nil)
+            [pending addObjectsFromArray: node->_childNodes];
+    }
 }
 
 @end
+
+// The children of one node while they are edited: the nodes in the order they are shown, and the objects of the model in the
+// model's order, which is another one while the controller sorts.
+@interface NSTreeControllerEdit : NSObject {
+    @public
+    _NSTreeControllerNode *parent;
+    NSMutableArray *nodes;
+    NSMutableArray *objects;
+    Class collectionClass;
+}
+@end
+
+@implementation NSTreeControllerEdit
+- (void) dealloc {
+    [parent release];
+    [nodes release];
+    [objects release];
+    [super dealloc];
+}
+@end
+
+static NSInteger compareArrangedNodes(id left, id right, void *context) {
+    for (NSSortDescriptor *descriptor in (NSArray *) context) {
+        NSComparisonResult result = [descriptor compareObject: [left representedObject] toObject: [right representedObject]];
+        if (result != NSOrderedSame)
+            return result;
+    }
+    return NSOrderedSame;
+}
 
 @implementation NSTreeController
 
@@ -205,6 +269,10 @@ static char ChildrenObservationContext;
             triggerChangeNotificationsForDependentKey: @"selectedObjects"];
     [self setKeys: selectionKeys
             triggerChangeNotificationsForDependentKey: @"selectedNodes"];
+    NSArray *actionKeys = [NSArray arrayWithObjects: @"selectionIndexPaths", @"editable", nil];
+    [self setKeys: actionKeys triggerChangeNotificationsForDependentKey: @"canAddChild"];
+    [self setKeys: actionKeys triggerChangeNotificationsForDependentKey: @"canInsert"];
+    [self setKeys: actionKeys triggerChangeNotificationsForDependentKey: @"canInsertChild"];
 }
 
 // QUIRK: the controller posts the changes of the keys below itself and
@@ -270,18 +338,42 @@ static char ChildrenObservationContext;
         _alwaysUsesMultipleValuesMarker =
                 [coder decodeBoolForKey: @"NSAlwaysUsesMultipleValuesMarker"];
         _selectionIndexPaths = [[NSArray alloc] init];
+        _sortDescriptors = [[coder decodeObjectForKey: @"NSSortDescriptors"] copy];
         [self rearrangeObjects];
     }
     return self;
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject: _childrenKeyPath forKey: @"NSTreeContentChildrenKey"];
+        [coder encodeObject: _countKeyPath forKey: @"NSTreeContentCountKey"];
+        [coder encodeObject: _leafKeyPath forKey: @"NSTreeContentLeafKey"];
+        [coder encodeBool: _avoidsEmptySelection forKey: @"NSAvoidsEmptySelection"];
+        [coder encodeBool: _preservesSelection forKey: @"NSPreservesSelection"];
+        [coder encodeBool: _selectsInsertedObjects forKey: @"NSSelectsInsertedObjects"];
+        [coder encodeBool: _alwaysUsesMultipleValuesMarker forKey: @"NSAlwaysUsesMultipleValuesMarker"];
+        // The content and the selection are not archived (observed on macOS 10.14.4 and 26.7.3).
+        [coder encodeObject: _sortDescriptors forKey: @"NSSortDescriptors"];
+    }
 }
 
-- copyWithZone: (NSZone *) zone {
-    NSUnimplementedMethod();
-    return [self retain];
+- (id) copyWithZone: (NSZone *) zone {
+    NSTreeController *copy = [[[self class] allocWithZone: zone] initWithContent: nil];
+    [copy setObjectClass: [self objectClass]];
+    [copy setEditable: [self isEditable]];
+    copy->_childrenKeyPath = [_childrenKeyPath copy];
+    copy->_countKeyPath = [_countKeyPath copy];
+    copy->_leafKeyPath = [_leafKeyPath copy];
+    copy->_sortDescriptors = [_sortDescriptors copy];
+    copy->_avoidsEmptySelection = _avoidsEmptySelection;
+    copy->_preservesSelection = _preservesSelection;
+    copy->_selectsInsertedObjects = _selectsInsertedObjects;
+    copy->_alwaysUsesMultipleValuesMarker = _alwaysUsesMultipleValuesMarker;
+    [copy setContent: [self content]];
+    [copy setSelectionIndexPaths: _selectionIndexPaths];
+    return copy;
 }
 
 - (void) dealloc {
@@ -414,7 +506,8 @@ static char ChildrenObservationContext;
 
 // Arranges the tree before the "content" change is posted (see NSObjectController -_contentWasSet).
 - (void) _contentWasSet {
-    [self rearrangeObjects];
+    if (!_mutatingTree)
+        [self rearrangeObjects];
 }
 
 // Target of the "contentArray" binding.
@@ -442,17 +535,45 @@ static char ChildrenObservationContext;
 }
 
 - (void) _restoreSelectionPaths: (NSArray *) oldPaths objects: (NSArray *) oldObjects {
-    NSMutableArray *paths = [NSMutableArray array];
-    NSUInteger i;
-    for (i = 0; i < [oldObjects count]; i++) {
+    NSMutableSet *missing = [NSMutableSet set];
+    NSMutableArray *paths = [NSMutableArray arrayWithCapacity: [oldObjects count]];
+    for (NSUInteger i = 0; i < [oldObjects count]; i++) {
         id object = [oldObjects objectAtIndex: i];
-        NSIndexPath *path = [oldPaths objectAtIndex: i];
-        if ([[_arrangedRoot descendantNodeAtIndexPath: path] representedObject] != object)
-            path = [self _indexPathOfObject: object below: _arrangedRoot];
-        if (path != nil)
-            [paths addObject: path];
+        NSIndexPath *old = [oldPaths objectAtIndex: i];
+        if ([[_arrangedRoot descendantNodeAtIndexPath: old] representedObject] == object) {
+            [paths addObject: old];
+        } else {
+            NSValue *key = [NSValue valueWithNonretainedObject: object];
+            [missing addObject: key];
+            [paths addObject: key];
+        }
     }
-    [self setSelectionIndexPaths: paths];
+
+    NSMutableDictionary *recovered = [NSMutableDictionary dictionary];
+    if ([missing count] != 0 && _arrangedRoot != nil) {
+        NSMutableArray *pending = [NSMutableArray arrayWithObject: _arrangedRoot];
+        while ([pending count] != 0 && [missing count] != 0) {
+            NSTreeNode *node = [[[pending lastObject] retain] autorelease];
+            [pending removeLastObject];
+            id object = [node representedObject];
+            if (object != nil) {
+                NSValue *key = [NSValue valueWithNonretainedObject: object];
+                if ([missing containsObject: key]) {
+                    [recovered setObject: [node indexPath] forKey: key];
+                    [missing removeObject: key];
+                }
+            }
+            for (NSTreeNode *child in [[node childNodes] reverseObjectEnumerator])
+                [pending addObject: child];
+        }
+    }
+    NSMutableArray *restored = [NSMutableArray arrayWithCapacity: [paths count]];
+    for (id entry in paths) {
+        NSIndexPath *path = [entry isKindOfClass: [NSIndexPath class]] ? entry : [recovered objectForKey: entry];
+        if (path != nil)
+            [restored addObject: path];
+    }
+    [self setSelectionIndexPaths: restored];
 }
 
 // QUIRK: the tree is refreshed in place: the root and the nodes of objects that are still there stay the same objects
@@ -499,6 +620,8 @@ static char ChildrenObservationContext;
 // The model is expected to change on the main thread, as the views are.
 // Test: tests/appkit-outline-view-navigator.m
 - (void) _childrenDidChangeOfNode: (NSTreeNode *) node {
+    if (_mutatingTree)
+        return;
     NSArray *oldPaths = [[_selectionIndexPaths copy] autorelease];
 
     [self _selectionWillChange];
@@ -517,18 +640,6 @@ static char ChildrenObservationContext;
     [self _selectionDidChange];
 }
 
-// Depth-first search by identity; used to keep the selected objects selected.
-- (NSIndexPath *) _indexPathOfObject: (id) object below: (NSTreeNode *) node {
-    for (NSTreeNode *child in [node childNodes]) {
-        if ([child representedObject] == object)
-            return [child indexPath];
-        NSIndexPath *path = [self _indexPathOfObject: object below: child];
-        if (path != nil)
-            return path;
-    }
-    return nil;
-}
-
 - (NSArray *) _childNodesOfNode: (NSTreeNode *) node {
     NSArray *objects;
 
@@ -540,12 +651,13 @@ static char ChildrenObservationContext;
             objects = content;
         else
             objects = [NSArray arrayWithObject: content];
-    } else if (_childrenKeyPath == nil ||
-               ((_leafKeyPath != nil || _countKeyPath != nil) &&
-                [self _isLeafNode: node])) {
-        return [NSArray array];
     } else {
-        objects = [[node representedObject] valueForKeyPath: _childrenKeyPath];
+        NSString *children = [self childrenKeyPathForNode: node];
+        if (children == nil ||
+            (([self leafKeyPathForNode: node] != nil || [self countKeyPathForNode: node] != nil) &&
+             [self _isLeafNode: node]))
+            return [NSArray array];
+        objects = [[node representedObject] valueForKeyPath: children];
     }
 
     if ([_sortDescriptors count] > 0)
@@ -566,10 +678,12 @@ static char ChildrenObservationContext;
     if (node == _arrangedRoot)
         return NO;
     id object = [node representedObject];
-    if (_leafKeyPath != nil)
-        return [[object valueForKeyPath: _leafKeyPath] boolValue];
-    if (_countKeyPath != nil)
-        return [[object valueForKeyPath: _countKeyPath] integerValue] == 0;
+    NSString *leaf = [self leafKeyPathForNode: node];
+    NSString *count = [self countKeyPathForNode: node];
+    if (leaf != nil)
+        return [[object valueForKeyPath: leaf] boolValue];
+    if (count != nil)
+        return [[object valueForKeyPath: count] integerValue] == 0;
     return [[node childNodes] count] == 0;
 }
 
@@ -636,20 +750,316 @@ static char ChildrenObservationContext;
     return [[self selectedNodes] valueForKey: @"representedObject"];
 }
 
-// NSTreeController does not yet implement tree-aware add:/remove:, so do not
-// let NSObjectController's add:/remove: replace or wipe the tree content.
-- (void) add: (id) sender {
+- (NSString *) childrenKeyPathForNode: (NSTreeNode *) node { return [self childrenKeyPath]; }
+- (NSString *) countKeyPathForNode: (NSTreeNode *) node { return [self countKeyPath]; }
+- (NSString *) leafKeyPathForNode: (NSTreeNode *) node { return [self leafKeyPath]; }
+
+- (BOOL) _canEditChildrenOfNode: (NSTreeNode *) node {
+    if (node == nil)
+        return NO;
+    if (node == _arrangedRoot)
+        return YES;
+    NSString *leaf = [self leafKeyPathForNode: node];
+    return [self childrenKeyPathForNode: node] != nil && [self countKeyPathForNode: node] == nil &&
+        (leaf == nil || ![[[node representedObject] valueForKeyPath: leaf] boolValue]);
+}
+
+// The root takes any number of objects, unlike the single content object of an object controller.
+- (BOOL) canAdd {
+    return [self isEditable];
+}
+
+- (BOOL) canAddChild {
+    return [self isEditable] && [[self selectionIndexPaths] count] == 1 &&
+        [self _canEditChildrenOfNode: [[self selectedNodes] firstObject]];
+}
+
+- (BOOL) canInsert {
+    return [self isEditable] && [[self selectionIndexPaths] count] <= 1 &&
+        [self _canEditChildrenOfNode: [[[self selectedNodes] firstObject] parentNode] ?: _arrangedRoot];
+}
+
+- (BOOL) canInsertChild { return [self canAddChild]; }
+
+- (NSTreeControllerEdit *) _editOfParent: (_NSTreeControllerNode *) parent inEdits: (NSMutableDictionary *) edits {
+    if (![self _canEditChildrenOfNode: parent])
+        [NSException raise: NSInvalidArgumentException format: @"The tree node's children cannot be changed"];
+    NSValue *key = [NSValue valueWithNonretainedObject: parent];
+    NSTreeControllerEdit *edit = [edits objectForKey: key];
+    if (edit == nil) {
+        edit = [[[NSTreeControllerEdit alloc] init] autorelease];
+        edit->parent = [parent retain];
+        edit->nodes = [[parent childNodes] mutableCopy];
+        edit->objects = [NSMutableArray new];
+        edit->collectionClass = [NSArray class];
+        id model = parent == _arrangedRoot ? [self content] :
+            [[parent representedObject] valueForKeyPath: [self childrenKeyPathForNode: parent]];
+        if ([model isKindOfClass: [NSSet class]] || [model isKindOfClass: [NSOrderedSet class]])
+            edit->collectionClass = [model isKindOfClass: [NSSet class]] ? [NSMutableSet class] : [NSMutableOrderedSet class];
+        if ([model isKindOfClass: [NSArray class]] || edit->collectionClass != [NSArray class])
+            for (id object in model)
+                [edit->objects addObject: object];
+        else if (model != nil)
+            [edit->objects addObject: model];
+        [edits setObject: edit forKey: key];
+    }
+    return edit;
+}
+
+- (void) _insertNode: (_NSTreeControllerNode *) node atIndex: (NSUInteger) index inEdit: (NSTreeControllerEdit *) edit {
+    if (index > [edit->nodes count])
+        [NSException raise: NSRangeException format: @"Tree insertion index %lu is beyond the %lu children",
+                                                     (unsigned long) index, (unsigned long) [edit->nodes count]];
+    // A sorted tree shows the object where its value puts it.
+    BOOL sorted = [_sortDescriptors count] != 0;
+    [edit->nodes insertObject: node atIndex: index];
+    [edit->objects insertObject: [node representedObject] atIndex: sorted ? [edit->objects count] : MIN(index, [edit->objects count])];
+}
+
+- (void) _removeNode: (_NSTreeControllerNode *) node inEdit: (NSTreeControllerEdit *) edit {
+    NSUInteger index = [edit->nodes indexOfObjectIdenticalTo: node];
+    id object = [node representedObject];
+    // The same object can be a child twice.
+    NSUInteger modelIndex = index < [edit->objects count] && [edit->objects objectAtIndex: index] == object ? index :
+        [edit->objects indexOfObjectIdenticalTo: object];
+    if (modelIndex != NSNotFound)
+        [edit->objects removeObjectAtIndex: modelIndex];
+    [edit->nodes removeObjectAtIndex: index];
+}
+
+- (_NSTreeControllerNode *) _parentAtPath: (NSIndexPath *) path {
+    if ([path length] == 0)
+        [NSException raise: NSInvalidArgumentException format: @"The root of the arranged tree cannot be edited"];
+    return (_NSTreeControllerNode *) [_arrangedRoot descendantNodeAtIndexPath: [path indexPathByRemovingLastIndex]];
+}
+
+// An array the content can be changed in. The copy of an immutable array is the array itself.
+static BOOL arrayIsMutable(id array) {
+    if (![array isKindOfClass: [NSMutableArray class]])
+        return NO;
+    id copy = [array copy];
+    BOOL isMutable = copy != array;
+    [copy release];
+    return isMutable;
+}
+
+// Gives the model and the arranged tree the edited children. removed are the nodes that left the tree, inserted is the node to
+// select afterwards; without one the selected nodes stay selected where they are now.
+// QUIRK: a mutable content array is changed in place, without a change of "content"; the children of a node are set as a new
+// mutable array. Not documented. Evidence: black-box observation on macOS 26.7.3 and 10.14.4 (tier 2).
+// Test: tests/appkit-tree-controller-editing.m
+- (void) _applyTreeEdits: (NSDictionary *) edits selectingNode: (NSTreeNode *) inserted removedNodes: (NSArray *) removed {
+    if ([edits count] == 0)
+        return;
+    if (_mutatingTree)
+        [NSException raise: NSInternalInconsistencyException format: @"A tree update is already in progress"];
+
+    NSArray *groups = [edits allValues];
+    NSArray *selection = [self selectedNodes];
+    BOOL finished = NO;
+    _mutatingTree = YES;
+    [self _selectionWillChange];
+    [self willChangeValueForKey: @"arrangedObjects"];
+    @try {
+        for (NSTreeControllerEdit *edit in groups) {
+            _NSTreeControllerNode *parent = edit->parent;
+            if ([_sortDescriptors count] != 0)
+                [edit->nodes sortUsingFunction: compareArrangedNodes context: _sortDescriptors];
+            [parent willChangeValueForKey: @"childNodes"];
+            @try {
+                if (parent != _arrangedRoot) {
+                    id children = edit->objects;
+                    if (edit->collectionClass != [NSArray class])
+                        children = [[[edit->collectionClass alloc] initWithArray: children] autorelease];
+                    [[parent representedObject] setValue: children forKeyPath: [self childrenKeyPathForNode: parent]];
+                } else if (arrayIsMutable([self content])) {
+                    [[self content] setArray: edit->objects];
+                } else {
+                    [self willChangeValueForKey: @"content"];
+                    [self _setContentWithoutKVO: edit->objects];
+                    [self didChangeValueForKey: @"content"];
+                }
+                [parent _replaceArrangedChildren: edit->nodes];
+            } @finally {
+                [parent didChangeValueForKey: @"childNodes"];
+            }
+            [parent _observeChildren];
+        }
+        for (_NSTreeControllerNode *node in removed) {
+            [node _detachController];
+            [node _clearParent];
+        }
+        finished = YES;
+    } @finally {
+        _mutatingTree = NO;
+        // A model that refuses a change may have taken a part of it.
+        if (!finished)
+            [(_NSTreeControllerNode *) _arrangedRoot _rearrange];
+        [self didChangeValueForKey: @"arrangedObjects"];
+        NSMutableArray *paths = [NSMutableArray array];
+        for (NSTreeNode *node in (finished && inserted != nil ? [NSArray arrayWithObject: inserted] : selection)) {
+            NSTreeNode *root = node;
+            while ([root parentNode] != nil)
+                root = [root parentNode];
+            if (root == _arrangedRoot)
+                [paths addObject: [node indexPath]];
+        }
+        [self setSelectionIndexPaths: paths];
+        [self _selectionDidChange];
+    }
+}
+
+- (void) insertObject: (id) object atArrangedObjectIndexPath: (NSIndexPath *) path {
+    if (object == nil || path == nil)
+        return;
+    [self insertObjects: [NSArray arrayWithObject: object] atArrangedObjectIndexPaths: [NSArray arrayWithObject: path]];
+}
+
+// The objects go in one after the other, so each index path counts the objects inserted before it, and the last one is selected.
+- (void) insertObjects: (NSArray *) objects atArrangedObjectIndexPaths: (NSArray *) paths {
+    if ([objects count] != [paths count])
+        [NSException raise: NSInvalidArgumentException format: @"Tree insertions require one index path per object"];
+    for (NSUInteger i = 0; i < [paths count]; i++) {
+        NSIndexPath *path = [paths objectAtIndex: i];
+        NSMutableDictionary *edits = [NSMutableDictionary dictionary];
+        NSTreeControllerEdit *edit = [self _editOfParent: [self _parentAtPath: path] inEdits: edits];
+        _NSTreeControllerNode *node = [[[_NSTreeControllerNode alloc] initWithRepresentedObject: [objects objectAtIndex: i]
+                                                                                    controller: self] autorelease];
+        [self _insertNode: node atIndex: [path indexAtPosition: [path length] - 1] inEdit: edit];
+        [self _applyTreeEdits: edits selectingNode: _selectsInsertedObjects ? node : nil removedNodes: nil];
+    }
+}
+
+- (void) removeObjectAtArrangedObjectIndexPath: (NSIndexPath *) path {
+    if (path != nil)
+        [self removeObjectsAtArrangedObjectIndexPaths: [NSArray arrayWithObject: path]];
+}
+
+- (void) removeObjectsAtArrangedObjectIndexPaths: (NSArray *) paths {
+    NSMutableDictionary *edits = [NSMutableDictionary dictionary];
+    NSMutableSet *removing = [NSMutableSet set];
+    NSMutableArray *removed = [NSMutableArray array];
+    for (NSIndexPath *path in paths) {
+        _NSTreeControllerNode *parent = [self _parentAtPath: path];
+        NSUInteger index = [path indexAtPosition: [path length] - 1];
+        NSArray *children = [parent childNodes];
+        if (index >= [children count])
+            [NSException raise: NSRangeException format: @"There is no tree node at %@", path];
+        [removing addObject: [children objectAtIndex: index]];
+    }
+    for (NSTreeNode *node in removing) {
+        _NSTreeControllerNode *parent = (_NSTreeControllerNode *) [node parentNode];
+        NSTreeNode *ancestor = parent;
+        while (ancestor != nil && ![removing containsObject: ancestor])
+            ancestor = [ancestor parentNode];
+        if (ancestor == nil) {
+            [self _removeNode: (_NSTreeControllerNode *) node inEdit: [self _editOfParent: parent inEdits: edits]];
+            [removed addObject: node];
+        }
+    }
+    [self _applyTreeEdits: edits selectingNode: nil removedNodes: removed];
+}
+
+- (void) moveNode: (NSTreeNode *) node toIndexPath: (NSIndexPath *) path {
+    if (node != nil)
+        [self moveNodes: [NSArray arrayWithObject: node] toIndexPath: path];
+}
+
+// QUIRK: the index counts the children as they are before the move, as the child index of a drop does: the first of four children
+// moved to index 2 becomes the second. Several nodes end up next to each other, in the order given. The selection stays with the selected objects. Not documented. Evidence: black-box observation on macOS 26.7.3 and
+// 10.14.4 (tier 2). Test: tests/appkit-tree-controller-editing.m
+- (void) moveNodes: (NSArray *) nodes toIndexPath: (NSIndexPath *) path {
+    if ([nodes count] == 0 || path == nil)
+        return;
+    _NSTreeControllerNode *destination = [self _parentAtPath: path];
+    NSMutableSet *ancestors = [NSMutableSet set];
+    for (NSTreeNode *ancestor = destination; ancestor != nil; ancestor = [ancestor parentNode])
+        [ancestors addObject: ancestor];
+    for (NSTreeNode *node in nodes)
+        if ([ancestors containsObject: node] || [node parentNode] == nil ||
+            [_arrangedRoot descendantNodeAtIndexPath: [node indexPath]] != node)
+            [NSException raise: NSInvalidArgumentException format: @"The node cannot be moved to %@", path];
+
+    NSMutableDictionary *edits = [NSMutableDictionary dictionary];
+    NSTreeControllerEdit *target = [self _editOfParent: destination inEdits: edits];
+    NSUInteger index = [path indexAtPosition: [path length] - 1];
+    for (_NSTreeControllerNode *node in nodes) {
+        NSTreeControllerEdit *source = [self _editOfParent: (_NSTreeControllerNode *) [node parentNode] inEdits: edits];
+        if ([source->nodes indexOfObjectIdenticalTo: node] == NSNotFound)
+            source = target; // named twice
+        if (source == target && [source->nodes indexOfObjectIdenticalTo: node] < index)
+            index--;
+        [self _removeNode: node inEdit: source];
+        [self _insertNode: node atIndex: index inEdit: target];
+        index++; // the next one goes after it
+    }
+    [self _applyTreeEdits: edits selectingNode: nil removedNodes: nil];
+}
+
+- (void) _insertNewObjectAtPath: (NSIndexPath *) path {
+    id object = [[self newObject] autorelease];
+    if (object != nil)
+        [self insertObject: object atArrangedObjectIndexPath: path];
+}
+
+- (void) _performAdd: (id) sender {
+    [self _insertNewObjectAtPath: [NSIndexPath indexPathWithIndex: [[_arrangedRoot childNodes] count]]];
+}
+
+- (void) _performAddChild: (id) sender {
+    if ([self canAddChild])
+        [self _insertNewObjectAtPath: [[self selectionIndexPath]
+                indexPathByAddingIndex: [[[[self selectedNodes] firstObject] childNodes] count]]];
+}
+
+// The new object takes the place of the selected one, which moves down.
+- (void) _performInsert: (id) sender {
+    NSIndexPath *selection = [self selectionIndexPath];
+    if ([selection length] == 0)
+        [self _performAdd: sender];
+    else if ([self canInsert])
+        [self _insertNewObjectAtPath: selection];
+}
+
+- (void) _performInsertChild: (id) sender {
+    if ([self canInsertChild])
+        [self _insertNewObjectAtPath: [[self selectionIndexPath] indexPathByAddingIndex: 0]];
+}
+
+- (void) _performRemove: (id) sender {
+    if ([self canRemove])
+        [self removeObjectsAtArrangedObjectIndexPaths: [self selectionIndexPaths]];
+}
+
+// The documentation of these actions says that their result is deferred until the next pass of the run loop, as for -add:.
+- (void) addChild: (id) sender {
+    if ([self canAddChild])
+        [self performSelector: @selector(_performAddChild:) withObject: sender afterDelay: 0.0];
+}
+
+- (void) insert: (id) sender {
+    if ([self canInsert])
+        [self performSelector: @selector(_performInsert:) withObject: sender afterDelay: 0.0];
+}
+
+- (void) insertChild: (id) sender {
+    if ([self canInsertChild])
+        [self performSelector: @selector(_performInsertChild:) withObject: sender afterDelay: 0.0];
 }
 
 - (void) remove: (id) sender {
+    if ([self canRemove])
+        [self performSelector: @selector(_performRemove:) withObject: sender afterDelay: 0.0];
 }
 
 - (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
     SEL action = item != nil ? [item action] : NULL;
-    if (action != NULL && (sel_isEqual(action, @selector(add:)) ||
-                           sel_isEqual(action, @selector(remove:))))
-        return NO;
-
+    if (sel_isEqual(action, @selector(addChild:)))
+        return [self canAddChild];
+    if (sel_isEqual(action, @selector(insert:)))
+        return [self canInsert];
+    if (sel_isEqual(action, @selector(insertChild:)))
+        return [self canInsertChild];
     return [super validateUserInterfaceItem: item];
 }
 

@@ -72,7 +72,8 @@ typedef NS_ENUM(NSInteger, NSCollectionViewScrollDirection) {
     NSMutableArray *_sectionLines; // per section, the rect (an NSValue) of each item's row or column
     NSMutableArray *_sectionStarts; // per section, where its first line begins (an NSNumber, along the flow)
     NSSize _contentSize;
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewFlowLayoutReserved, 44)
+    NSMutableIndexSet *_collapsedSections;
+    NS_LEGACY_IVAR_PAD(_NSCollectionViewFlowLayoutReserved, 40)
 }
 
 @property NSSize itemSize;
@@ -85,6 +86,10 @@ typedef NS_ENUM(NSInteger, NSCollectionViewScrollDirection) {
 @property NSSize footerReferenceSize;
 @property BOOL sectionHeadersPinToVisibleBounds;
 @property BOOL sectionFootersPinToVisibleBounds;
+
+- (void) collapseSectionAtIndex: (NSInteger) section API_AVAILABLE(macos(10.12));
+- (void) expandSectionAtIndex: (NSInteger) section API_AVAILABLE(macos(10.12));
+- (BOOL) sectionAtIndexIsCollapsed: (NSInteger) section API_AVAILABLE(macos(10.12));
 
 @end
 

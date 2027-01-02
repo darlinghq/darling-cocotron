@@ -1809,6 +1809,7 @@ static void takeRelated(void *argument) {
     for (NSManagedObject *object in _insertedObjects) {
         [_registeredObjects removeObject:object];
         NSMapRemove(_objectIdToObject, [object objectID]);
+        [object _dropFetchedValues]; // they may hold the object itself
     }
     [_insertedObjects removeAllObjects]; [_updatedObjects removeAllObjects]; [_deletedObjects removeAllObjects];
     [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects];
@@ -2975,6 +2976,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         [object prepareForDeletion];
     [_registeredObjects removeObject: object];
     NSMapRemove(_objectIdToObject, [object objectID]);
+    [object _dropFetchedValues];
     [_insertedObjects removeObject: object];
     [_updatedObjects removeObject: object];
     // also a deletion that had no undo step: a save must not meet the object again
@@ -3154,8 +3156,10 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
     BOOL inserted = [_insertedObjects containsObject: object];
 
-    if (inserted && flag)
+    if (inserted && flag) {
+        [object _dropFetchedValues]; // nothing to reload, but what was fetched is fetched again
         return;
+    }
 
     BOOL wasMerging = _mergingChanges;
 
@@ -3511,6 +3515,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
     for (NSManagedObject *object in _deletedObjects) {
         NSMapRemove(_objectIdToObject, [object objectID]);
         [_registeredObjects removeObject: object];
+        [object _dropFetchedValues];
         if ([object _isRowFoundGone]) [object _detach];
     }
     [_insertedObjects removeAllObjects];
@@ -4006,6 +4011,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
                 // undoing the deletion registers the object again
                 NSMapRemove(_objectIdToObject, [object objectID]);
                 [_registeredObjects removeObject:object];
+                [object _dropFetchedValues];
                 if ([object _isRowFoundGone]) [object _detach];
             }
             [_state->deletedByMerge minusSet:_deletedObjects];

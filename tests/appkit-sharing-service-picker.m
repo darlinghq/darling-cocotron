@@ -24,7 +24,10 @@
 //  - QUIRK (macOS 26.7.3 x86_64): a second show before the first has presented replaces it, the delegate being
 //    asked in each call (test_second_show_replaces_the_first);
 //  - QUIRK (macOS 10.14.4 x86_64): a show made while the picker is up asks the delegate, sends it
-//    didChooseSharingService: nil and leaves the picker that is up alone (test_show_while_up_is_ignored).
+//    didChooseSharingService: nil and leaves the picker that is up alone (test_show_while_up_is_ignored);
+//  - a dismissal without a choice sends didChooseSharingService: nil (test_dismissal_is_reported;
+//    GUESS for -close);
+//  - the delegate is a weak reference, as in the public interface (test_delegate_freed_while_the_menu_is_up).
 // Darling has no system services, so the proposed list is empty and the services here are
 // custom ones made with a handler. The menu of services is read through -menu, which is not in
 // the reference. Showing the picker runs a menu: those tests need a window server.
@@ -405,7 +408,8 @@ static void test_show_while_up_is_ignored(void) {
     spin(0.3, nil);
     CHECK(finished);
     CHECK(delegate->asked == 2);
-    CHECK([log_ isEqual: [NSArray arrayWithObject: @"didChoose-nil"]]);
+    // the second show is refused, then -close ends the first
+    CHECK([log_ isEqual: ([NSArray arrayWithObjects: @"didChoose-nil", @"didChoose-nil", nil])]);
     CHECK(NSEqualRects(before, after));
     [host close];
 }
@@ -431,6 +435,102 @@ static void test_close_before_presenting(void) {
     spin(0.6, nil);
     [watch invalidate];
     CHECK(!appeared);
+    [host close];
+}
+
+static void postKey(NSWindow *window, unichar character, unsigned short keyCode) {
+    NSString *string = [NSString stringWithCharacters: &character length: 1];
+
+    [NSApp postEvent: [NSEvent keyEventWithType: NSKeyDown location: NSZeroPoint modifierFlags: 0
+                                      timestamp: [NSDate timeIntervalSinceReferenceDate]
+                                   windowNumber: [window windowNumber] context: nil characters: string
+                    charactersIgnoringModifiers: string isARepeat: NO keyCode: keyCode]
+             atStart: NO];
+}
+
+// Shows a picker, runs `dismiss` once its menu is up and returns what its delegate heard.
+static NSArray *reportsWhen(void (^dismiss)(NSSharingServicePicker *, NSWindow *)) {
+    NSWindow *host = makeHost();
+    PickerDelegate *delegate = [[PickerDelegate new] autorelease];
+    delegate->custom = [[[NSSharingService alloc] initWithTitle: @"Custom" image: nil alternateImage: nil
+                                                         handler: ^{ [log_ addObject: @"handler"]; }] autorelease];
+    NSSharingServicePicker *picker = [[[NSSharingServicePicker alloc] initWithItems: [NSArray arrayWithObject: @"item"]] autorelease];
+    __block BOOL done = NO;
+
+    log_ = [NSMutableArray array];
+    [picker setDelegate: delegate];
+    NSTimer *timer = poll(^(NSTimer *t) {
+        if (openMenuWindow() == nil)
+            return;
+        done = YES;
+        [t invalidate];
+        dismiss(picker, host);
+    });
+    [picker showRelativeToRect: NSMakeRect(200, 150, 60, 30) ofView: [host contentView] preferredEdge: NSMinYEdge];
+    CHECK([log_ count] == 0);
+    spin(5.0, ^BOOL { return done; });
+    spin(0.5, nil);
+    [timer invalidate];
+    CHECK(done);
+    [host close];
+    return log_;
+}
+
+// The delegate hears how the menu ended.
+static void test_dismissal_is_reported(void) {
+    NSArray *cancelled = [NSArray arrayWithObject: @"didChoose-nil"];
+
+    CHECK([reportsWhen(^(NSSharingServicePicker *picker, NSWindow *host) { [picker close]; }) isEqual: cancelled]);
+    CHECK([reportsWhen(^(NSSharingServicePicker *picker, NSWindow *host) { postKey(host, 27, 53); }) isEqual: cancelled]);
+    NSArray *picked = reportsWhen(^(NSSharingServicePicker *picker, NSWindow *host) {
+        postKey(host, NSDownArrowFunctionKey, 125);
+        postKey(host, '\r', 36);
+    });
+    CHECK([picked isEqual: ([NSArray arrayWithObjects: @"didChoose", @"delegateFor", @"handler", nil])]);
+}
+
+static BOOL delegateFreed;
+
+@interface ShortLivedDelegate : PickerDelegate
+@end
+@implementation ShortLivedDelegate
+- (void) dealloc {
+    delegateFreed = YES;
+    [super dealloc];
+}
+@end
+
+// The picker does not retain its delegate, and one freed while the menu is up is not messaged.
+static void test_delegate_freed_while_the_menu_is_up(void) {
+    NSWindow *host = makeHost();
+    NSSharingService *custom = [[[NSSharingService alloc] initWithTitle: @"Custom" image: nil alternateImage: nil
+                                                                handler: ^{}] autorelease];
+    NSSharingServicePicker *picker = [[[NSSharingServicePicker alloc] initWithItems: [NSArray arrayWithObject: @"item"]] autorelease];
+    ShortLivedDelegate *delegate = [ShortLivedDelegate new];
+    __block BOOL done = NO;
+
+    delegate->custom = custom;
+    delegateFreed = NO;
+    log_ = [NSMutableArray array];
+    NSTimer *timer = poll(^(NSTimer *t) {
+        if (openMenuWindow() == nil)
+            return;
+        done = YES;
+        [t invalidate];
+        [delegate release];
+        CHECK(delegateFreed);
+        CHECK([picker delegate] == nil);
+        [picker close];
+    });
+    @autoreleasepool {
+        [picker setDelegate: delegate];
+        [picker showRelativeToRect: NSMakeRect(200, 150, 60, 30) ofView: [host contentView] preferredEdge: NSMinYEdge];
+    }
+    spin(5.0, ^BOOL { return done; });
+    spin(0.5, nil);
+    [timer invalidate];
+    CHECK(done);
+    CHECK([log_ count] == 0);
     [host close];
 }
 
@@ -461,6 +561,8 @@ int main(int argc, char **argv) {
     RUN(test_close_before_presenting());
     RUN(test_second_show_replaces_the_first());
     RUN(test_show_while_up_is_ignored());
+    RUN(test_dismissal_is_reported());
+    RUN(test_delegate_freed_while_the_menu_is_up());
     RUN(test_placement());
     if (failures == 0)
         printf("PASS appkit-sharing-service-picker\n");

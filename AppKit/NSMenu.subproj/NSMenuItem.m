@@ -47,13 +47,22 @@ static char kMenuItemAutoLocKey;
 static char kMenuItemAutoMirrorKey;
 static char kMenuItemMatchImageKey;
 static char kMenuItemAlternateNonmatchingKey;
+static char kViewMenuItemKey;
+
+// Not retained: the item retains the view, and takes the association away before it goes.
+NSMenuItem *_NSMenuItemOfView(NSView *view) {
+    return objc_getAssociatedObject(view, &kViewMenuItemKey);
+}
+
+void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item) {
+    objc_setAssociatedObject(view, &kViewMenuItemKey, item, OBJC_ASSOCIATION_ASSIGN);
+}
 
 @implementation NSMenuItem
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItem, alternate, _alternate, BOOL, isAlternate, setAlternate:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSMenuItem, allowsKeyEquivalentWhenHidden, _allowsKeyEquivalentWhenHidden, BOOL, allowsKeyEquivalentWhenHidden, setAllowsKeyEquivalentWhenHidden:)
 NS_EXTRA_SYNTHESIZE_COPY(NSMenuItem, identifier, _identifier, NSUserInterfaceItemIdentifier, identifier, setIdentifier:)
-NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, view, _view, NSView *, view, setView:)
 NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, setBadge:)
 
 // QUIRK: the private class method +_systemImageNameForAction:tag: exists and answers nil instead of
@@ -94,8 +103,10 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenuItem, badge, _badge, NSMenuItemBadge *, badge, 
     [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_submenu forKey: @"NSSubmenu"];
     [coder encodeInt: NS_EXTRA(NSMenuItem, self)->_tag forKey: @"NSTag"];
     [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSMenuItem, self)->_action) forKey: @"NSAction"];
-    [coder encodeObject: [self target] forKey: @"NSTarget"];
-    if (NS_EXTRA(NSMenuItem, self)->_representedObject != nil)
+    // The target is a weak reference: archived only if something else in the graph archives it.
+    [coder encodeConditionalObject: [self target] forKey: @"NSTarget"];
+    // GUESS: one that cannot be archived is left out, so that the menu of a copied view does not raise.
+    if ([NS_EXTRA(NSMenuItem, self)->_representedObject respondsToSelector: @selector(encodeWithCoder:)])
         [coder encodeObject: NS_EXTRA(NSMenuItem, self)->_representedObject forKey: @"NSRepObject"];
     if (!NS_EXTRA(NSMenuItem, self)->_enabled)
         [coder encodeBool: YES forKey: @"NSIsDisabled"];
@@ -231,6 +242,8 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     [NS_EXTRA(NSMenuItem, self)->_offStateImage release];
     [NS_EXTRA(NSMenuItem, self)->_representedObject release];
     [NS_EXTRA(NSMenuItem, self)->_identifier release];
+    if (NS_EXTRA(NSMenuItem, self)->_view != nil && _NSMenuItemOfView(NS_EXTRA(NSMenuItem, self)->_view) == self)
+        _NSMenuItemSetViewOwner(NS_EXTRA(NSMenuItem, self)->_view, nil);
     [NS_EXTRA(NSMenuItem, self)->_view release];
     [NS_EXTRA(NSMenuItem, self)->_toolTip release];
     [NS_EXTRA(NSMenuItem, self)->_badge release];
@@ -244,6 +257,7 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
 - copyWithZone: (NSZone *) zone {
     NSMenuItem *copy = NSCopyObject(self, 0, zone);
     NS_EXTRA_COPY(NSMenuItem, copy, self);
+    NS_EXTRA(NSMenuItem, copy)->_highlighted = NO;
     // The copied weak slot is not registered with the runtime yet.
     NS_EXTRA(NSMenuItem, copy)->_target = nil;
     objc_storeWeak(&NS_EXTRA(NSMenuItem, copy)->_target, [self target]);
@@ -259,7 +273,9 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     NS_EXTRA(NSMenuItem, copy)->_offStateImage = [NS_EXTRA(NSMenuItem, self)->_offStateImage retain];
     NS_EXTRA(NSMenuItem, copy)->_representedObject = [NS_EXTRA(NSMenuItem, self)->_representedObject retain];
     NS_EXTRA(NSMenuItem, copy)->_identifier = [NS_EXTRA(NSMenuItem, self)->_identifier copyWithZone: zone];
-    NS_EXTRA(NSMenuItem, copy)->_view = [NS_EXTRA(NSMenuItem, self)->_view retain];
+    // No view, unlike the archive way of Apple's archived guide: unarchiving runs the application's -initWithCoder:,
+    // which traps in many Swift views.
+    NS_EXTRA(NSMenuItem, copy)->_view = nil;
     NS_EXTRA(NSMenuItem, copy)->_toolTip = [NS_EXTRA(NSMenuItem, self)->_toolTip copyWithZone: zone];
     NS_EXTRA(NSMenuItem, copy)->_badge = [NS_EXTRA(NSMenuItem, self)->_badge retain];
     NS_EXTRA(NSMenuItem, copy)->_actionImage = [NS_EXTRA(NSMenuItem, self)->_actionImage retain];
@@ -293,6 +309,21 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     if (_NSAccessibilityStoredValue(self, NSAccessibilityDescriptionAttribute, &label))
         _NSAccessibilitySetStoredValue(copy, NSAccessibilityDescriptionAttribute, label);
     return copy;
+}
+
+- (NSView *) view {
+    return NS_EXTRA(NSMenuItem, self)->_view;
+}
+
+- (void) setView: (NSView *) view {
+    NSView *old = NS_EXTRA(NSMenuItem, self)->_view;
+
+    if (old != nil && _NSMenuItemOfView(old) == self)
+        _NSMenuItemSetViewOwner(old, nil);
+    NS_EXTRA(NSMenuItem, self)->_view = [view retain];
+    if (view != nil)
+        _NSMenuItemSetViewOwner(view, self);
+    [old release];
 }
 
 // Stored only: Darling's menus don't show tooltips.
@@ -338,7 +369,17 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
     return nil;
 }
 
+- (BOOL) isHighlighted {
+    return NS_EXTRA(NSMenuItem, self)->_highlighted;
+}
+
+- (void) _setHighlighted: (BOOL) highlighted {
+    NS_EXTRA(NSMenuItem, self)->_highlighted = highlighted;
+}
+
 - (void) _setMenu: (NSMenu *) menu {
+    if (menu == nil)
+        NS_EXTRA(NSMenuItem, self)->_highlighted = NO;
     _menu = menu;
     NS_EXTRA(NSMenuItem, self)->_submenu.supermenu = menu;
 }

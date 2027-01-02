@@ -23,6 +23,8 @@
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSImageView.h>
 
+#import "NSViewDraggingImage-Private.h"
+
 @implementation NSTableCellView
 
 @synthesize textField = _textField;
@@ -74,6 +76,14 @@
         return nil;
     }
     return hit;
+}
+
+- (NSArray *) draggingImageComponents {
+    NSMutableArray *components = [NSMutableArray arrayWithCapacity: 2];
+    NSView *container = self;
+    NSAddViewDraggingImageComponent(components, [self imageView], container, NSDraggingImageComponentIconKey);
+    NSAddViewDraggingImageComponent(components, [self textField], container, NSDraggingImageComponentLabelKey);
+    return components;
 }
 
 @end

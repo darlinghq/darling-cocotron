@@ -73,6 +73,7 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
         SEL _action;
         struct {
             unsigned isHoriz : 1;
+            unsigned isHorizGiven : 1;
             NSUsableScrollerParts partsUsable : 2;
         } sFlags;
 

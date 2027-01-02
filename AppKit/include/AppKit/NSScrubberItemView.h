@@ -17,25 +17,54 @@
  * along with Darling.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#pragma once
+
 #import <AppKit/NSView.h>
 #import <AppKit/AppKitIvarLayout.h>
+#import <AppKit/NSImageView.h>
 
+@class NSScrubberLayoutAttributes, NSTextField;
+
+NS_ASSUME_NONNULL_BEGIN
+
+API_AVAILABLE(macos(10.12.2))
 @interface NSScrubberArrangedView : NSView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberArrangedViewReserved, 20)
+    @private
+    BOOL _selected;
+    BOOL _highlighted;
+    NS_LEGACY_IVAR_PAD(_NSScrubberArrangedViewReserved, 18)
 }
+@property(getter=isSelected) BOOL selected;
+@property(getter=isHighlighted) BOOL highlighted;
+- (void) applyLayoutAttributes: (NSScrubberLayoutAttributes *) layoutAttributes;
 @end
 
+API_AVAILABLE(macos(10.12.2))
 @interface NSScrubberItemView : NSScrubberArrangedView {
     NS_LEGACY_IVAR_PAD(_NSScrubberItemViewReserved, 32)
 }
+- (void) prepareForReuse;
 @end
 
+API_AVAILABLE(macos(10.12.2))
 @interface NSScrubberTextItemView : NSScrubberItemView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberTextItemViewReserved, 20)
+    @private
+    NSTextField *_textField;
+    NS_LEGACY_IVAR_PAD(_NSScrubberTextItemViewReserved, 16)
 }
+@property(copy) NSString *title;
+@property(readonly, retain) NSTextField *textField;
 @end
 
+API_AVAILABLE(macos(10.12.2))
 @interface NSScrubberImageItemView : NSScrubberItemView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberImageItemViewReserved, 24)
+    @private
+    NSImageView *_imageView;
+    NS_LEGACY_IVAR_PAD(_NSScrubberImageItemViewReserved, 20)
 }
+@property(nullable, copy) NSImage *image;
+@property NSImageAlignment imageAlignment;
+@property(readonly, retain) NSImageView *imageView;
 @end
+
+NS_ASSUME_NONNULL_END

@@ -75,8 +75,19 @@ static NSColorWell *exclusiveColorPanelOwner;
 NSNotificationName _NSColorWellDidBecomeExclusiveNotification =
         @"_NSColorWellDidBecomeExclusiveNotification";
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    // replaces the control's value for a view without a cell
+    [coder encodeBool: _isEnabled forKey: @"NSEnabled"];
+    [coder encodeBool: !_isContinuous forKey: @"NSIsNotContinuous"];
+    [coder encodeBool: _isBordered forKey: @"NSIsBordered"];
+    [coder encodeObject: _color forKey: @"NSColor"];
+    [coder encodeInteger: NS_EXTRA(NSColorWell, self)->_colorWellStyle forKey: @"NSColorWellStyle"];
 }
 
 - (instancetype) initWithCoder: (NSCoder *) coder {

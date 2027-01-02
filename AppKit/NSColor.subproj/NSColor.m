@@ -1007,12 +1007,17 @@ static NSColor *focusIndicatorColor(NSAppearance *appearance, id unused) {
     return selectionColor(accentSelectionColors()->focus[isDarkAppearance(appearance) ? 1 : 0]);
 }
 
-void NSColorInitializeDynamicSystemColors(void) {
-    static BOOL initialized = NO;
-    if (initialized)
-        return;
-    initialized = YES;
+// A System color the display backends may not know: the value a backend gives it,
+// else the default.
+static void registerDefaultSystemColor(NSColorName name, NSColor *fallback) {
+    if (NSColorGetCatalogColor(@"System", name) == nil) {
+        NSDisplay *display = [NSDisplay currentDisplay];
+        NSColor *color = display != nil ? [display colorWithName: name] : [DarlingDisplay systemColorWithName: name];
+        NSColorSetCatalogColor(@"System", name, color ? color : fallback);
+    }
+}
 
+static void registerSystemColors(void) {
     registerDynamicSystemColor(@"textColor", constantWhite(0.0, 1.0), constantWhite(1.0, 1.0));
     registerDynamicSystemColor(@"textBackgroundColor", constantWhite(1.0, 1.0), constantRGB(0.118, 0.118, 0.118, 1.0));
     registerDynamicSystemColor(@"controlColor", [NSColor colorWithCalibratedWhite: 0.93 alpha: 1.0], constantWhite(1.0, 0.247));
@@ -1076,19 +1081,49 @@ void NSColorInitializeDynamicSystemColors(void) {
     // Test: appkit-focus-ring.m (test_quirk_keyboard_focus_indicator_color) pins the Blue light value.
     NSColorSetCatalogColor(@"System", @"keyboardFocusIndicatorColor",
                            dynamicColor(@"keyboardFocusIndicatorColor", focusIndicatorColor));
+
+    // The Aqua values (the appearance of this implementation) of colors that macOS's System catalog
+    // has. Registered here, so that a name is known before its class method has run. The fills are
+    // black at decreasing alpha (macOS 11 and later; the values of 26.7.3).
+    registerDefaultSystemColor(@"quinaryLabelColor", constantWhite(0.0, 0.047));
+    registerDefaultSystemColor(@"underPageBackgroundColor", constantWhite(0.588, 0.898));
+    registerDefaultSystemColor(@"findHighlightColor", constantRGB(1.0, 1.0, 0.0, 1.0));
+    registerDefaultSystemColor(@"systemFillColor", constantWhite(0.0, 0.098));
+    registerDefaultSystemColor(@"secondarySystemFillColor", constantWhite(0.0, 0.078));
+    registerDefaultSystemColor(@"tertiarySystemFillColor", constantWhite(0.0, 0.047));
+    registerDefaultSystemColor(@"quaternarySystemFillColor", constantWhite(0.0, 0.027));
+    registerDefaultSystemColor(@"quinarySystemFillColor", constantWhite(0.0, 0.008));
+    registerDefaultSystemColor(@"systemRedColor", constantRGB(1.0, 0.23, 0.19, 1.0));
+    registerDefaultSystemColor(@"systemGreenColor", constantRGB(0.20, 0.78, 0.35, 1.0));
+    registerDefaultSystemColor(@"systemBlueColor", constantRGB(0.0, 0.48, 1.0, 1.0));
+    registerDefaultSystemColor(@"systemOrangeColor", constantRGB(1.0, 0.58, 0.0, 1.0));
+    registerDefaultSystemColor(@"systemYellowColor", constantRGB(1.0, 0.80, 0.0, 1.0));
+    registerDefaultSystemColor(@"systemBrownColor", constantRGB(0.64, 0.52, 0.37, 1.0));
+    registerDefaultSystemColor(@"systemPinkColor", constantRGB(1.0, 0.18, 0.57, 1.0));
+    registerDefaultSystemColor(@"systemPurpleColor", constantRGB(0.69, 0.32, 0.87, 1.0));
+    registerDefaultSystemColor(@"systemGrayColor", constantRGB(0.56, 0.56, 0.58, 1.0));
+    registerDefaultSystemColor(@"systemTealColor", constantRGB(0.35, 0.78, 0.98, 1.0));
+    registerDefaultSystemColor(@"systemIndigoColor", constantRGB(0.35, 0.34, 0.84, 1.0));
+    registerDefaultSystemColor(@"systemMintColor", constantRGB(0.0, 0.78, 0.75, 1.0));
+    registerDefaultSystemColor(@"systemCyanColor", constantRGB(0.33, 0.75, 0.95, 1.0));
 }
 
-// A System catalog color that display backends may not know: the value a
-// backend registered in the catalog, else the given default, returned as
-// the shared System catalog instance.
-static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
-    NSColorInitializeDynamicSystemColors();
-    if (NSColorGetCatalogColor(@"System", name) == nil) {
-        NSDisplay *display = [NSDisplay currentDisplay];
-        NSColor *color = display != nil ? [display colorWithName: name] : [DarlingDisplay systemColorWithName: name];
-        NSColorSetCatalogColor(@"System", name, color ? color : fallback);
+// A thread that asks while another one registers waits for all the names. The
+// registering thread itself comes back here: NSColorList's
+// +_createDefaultColorLists calls class methods of NSColor.
+void NSColorInitializeDynamicSystemColors(void) {
+    static BOOL started = NO;
+    @synchronized([NSColor_catalog class]) {
+        if (started)
+            return;
+        started = YES;
+        @try {
+            registerSystemColors();
+        } @catch (id exception) {
+            started = NO;
+            @throw;
+        }
     }
-    return [NSColor colorWithCatalogName: @"System" colorName: name];
 }
 
 // Label text at decreasing emphasis: black with less alpha than labelColor.
@@ -1104,10 +1139,8 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
     return [NSColor colorWithCatalogName: @"System" colorName: @"quaternaryLabelColor"];
 }
 
-// The Aqua values (the appearance of this implementation) of colors that macOS's System catalog
-// has; a display backend may register another value.
 + (NSColor *) quinaryLabelColor {
-    return systemCatalogColor(@"quinaryLabelColor", constantWhite(0.0, 0.047));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"quinaryLabelColor"];
 }
 
 + (NSColor *) placeholderTextColor {
@@ -1115,97 +1148,83 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
 }
 
 + (NSColor *) underPageBackgroundColor {
-    return systemCatalogColor(@"underPageBackgroundColor", constantWhite(0.588, 0.898));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"underPageBackgroundColor"];
 }
 
 + (NSColor *) findHighlightColor {
-    return systemCatalogColor(@"findHighlightColor", constantRGB(1.0, 1.0, 0.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"findHighlightColor"];
 }
 
-// Fills for controls: black at decreasing alpha (macOS 11 and later; the Aqua values of 26.7.3).
 + (NSColor *) systemFillColor {
-    return systemCatalogColor(@"systemFillColor", constantWhite(0.0, 0.098));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemFillColor"];
 }
 
 + (NSColor *) secondarySystemFillColor {
-    return systemCatalogColor(@"secondarySystemFillColor", constantWhite(0.0, 0.078));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"secondarySystemFillColor"];
 }
 
 + (NSColor *) tertiarySystemFillColor {
-    return systemCatalogColor(@"tertiarySystemFillColor", constantWhite(0.0, 0.047));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"tertiarySystemFillColor"];
 }
 
 + (NSColor *) quaternarySystemFillColor {
-    return systemCatalogColor(@"quaternarySystemFillColor", constantWhite(0.0, 0.027));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"quaternarySystemFillColor"];
 }
 
 + (NSColor *) quinarySystemFillColor {
-    return systemCatalogColor(@"quinarySystemFillColor", constantWhite(0.0, 0.008));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"quinarySystemFillColor"];
 }
 
 + (NSColor *) systemRedColor {
-    return systemCatalogColor(@"systemRedColor",
-                              constantRGB(1.0, 0.23, 0.19, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemRedColor"];
 }
 
 + (NSColor *) systemGreenColor {
-    return systemCatalogColor(@"systemGreenColor",
-                              constantRGB(0.20, 0.78, 0.35, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemGreenColor"];
 }
 
 + (NSColor *) systemBlueColor {
-    return systemCatalogColor(@"systemBlueColor",
-                              constantRGB(0.0, 0.48, 1.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemBlueColor"];
 }
 
 + (NSColor *) systemOrangeColor {
-    return systemCatalogColor(@"systemOrangeColor",
-                              constantRGB(1.0, 0.58, 0.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemOrangeColor"];
 }
 
 + (NSColor *) systemYellowColor {
-    return systemCatalogColor(@"systemYellowColor",
-                              constantRGB(1.0, 0.80, 0.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemYellowColor"];
 }
 
 + (NSColor *) systemBrownColor {
-    return systemCatalogColor(@"systemBrownColor",
-                              constantRGB(0.64, 0.52, 0.37, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemBrownColor"];
 }
 
 + (NSColor *) systemPinkColor {
-    return systemCatalogColor(@"systemPinkColor",
-                              constantRGB(1.0, 0.18, 0.57, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemPinkColor"];
 }
 
 + (NSColor *) systemPurpleColor {
-    return systemCatalogColor(@"systemPurpleColor",
-                              constantRGB(0.69, 0.32, 0.87, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemPurpleColor"];
 }
 
 + (NSColor *) systemGrayColor {
-    return systemCatalogColor(@"systemGrayColor",
-                              constantRGB(0.56, 0.56, 0.58, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemGrayColor"];
 }
 
 + (NSColor *) systemTealColor {
-    return systemCatalogColor(@"systemTealColor",
-                              constantRGB(0.35, 0.78, 0.98, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemTealColor"];
 }
 
 + (NSColor *) systemIndigoColor {
-    return systemCatalogColor(@"systemIndigoColor",
-                              constantRGB(0.35, 0.34, 0.84, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemIndigoColor"];
 }
 
 + (NSColor *) systemMintColor {
-    return systemCatalogColor(@"systemMintColor",
-                              constantRGB(0.0, 0.78, 0.75, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemMintColor"];
 }
 
 + (NSColor *) systemCyanColor {
-    return systemCatalogColor(@"systemCyanColor",
-                              constantRGB(0.33, 0.75, 0.95, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemCyanColor"];
 }
 
 + (NSColor *) unemphasizedSelectedTextColor {

@@ -23,7 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSArray, NSImage, NSMenu;
 
-@interface NSSegmentItem : NSObject {
+@interface NSSegmentItem : NSObject <NSCopying> {
     NSInteger _tag;
     NSImage *_image;
     BOOL _isEnabled;

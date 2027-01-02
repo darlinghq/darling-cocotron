@@ -260,28 +260,27 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
     imageableRect.size.height /= scale;
 
     while (YES) {
-        CGFloat heightAdjustLimit = [NS_EXTRA(NSPrintOperation, self)->_view heightAdjustLimit];
         CGFloat widthAdjustLimit = [NS_EXTRA(NSPrintOperation, self)->_view widthAdjustLimit];
         CGFloat left = NSMinX(bounds);
         CGFloat right = left + imageableRect.size.width;
         CGFloat rightLimit = left + imageableRect.size.width * widthAdjustLimit;
-        CGFloat bottom = isFlipped ? top + imageableRect.size.height
-                                   : top - imageableRect.size.height;
-        CGFloat bottomLimit =
-                isFlipped ? top + imageableRect.size.height * heightAdjustLimit
-                          : top - imageableRect.size.height * heightAdjustLimit;
+        // 1 where y grows down the view, -1 where it grows up
+        CGFloat down = isFlipped ? 1 : -1;
+        CGFloat heightAdjustLimit =
+                fmin(fmax([NS_EXTRA(NSPrintOperation, self)->_view heightAdjustLimit], 0), 1);
+        CGFloat bottom = top + down * imageableRect.size.height;
+        // the highest the view may raise the bottom edge: that fraction of the page
+        CGFloat bottomLimit = bottom - down * imageableRect.size.height * heightAdjustLimit;
+        CGFloat end = isFlipped ? NSMaxY(bounds) : NSMinY(bounds);
 
         if (orientation == NSLandscapeOrientation) {
             // FIX
         }
 
-        if (isFlipped) {
-            if (bottom > NSMaxY(bounds))
-                bottom = NSMaxY(bounds);
-        } else {
-            if (bottom < NSMinY(bounds))
-                bottom = NSMinY(bounds);
-        }
+        if (down * (bottom - end) > 0)
+            bottom = end;
+        if (down * (bottomLimit - bottom) > 0)
+            bottomLimit = bottom;
 
         // a view narrower than the page is a page as wide as the view
         if (right > NSMaxX(bounds))
@@ -291,10 +290,17 @@ static NSString *const NSPrintOperationCurrentKey = @"NSPrintOperationCurrent";
                              left: left
                             right: right
                             limit: rightLimit];
-        [NS_EXTRA(NSPrintOperation, self)->_view adjustPageHeightNew: &bottom
+        CGFloat adjusted = bottom;
+        [NS_EXTRA(NSPrintOperation, self)->_view adjustPageHeightNew: &adjusted
                                top: top
                             bottom: bottom
                              limit: bottomLimit];
+        if (down * (adjusted - bottomLimit) < 0)
+            adjusted = bottomLimit;
+        // an edge past the proposed one, not a number, or leaving less than a point of the view to the page
+        // is not used
+        if (down * (adjusted - bottom) <= 0 && down * (adjusted - top) >= 1)
+            bottom = adjusted;
 
         // the rectangle of the page, whichever way the view runs
         [rects addObject: [NSValue valueWithRect: NSMakeRect(left, MIN(top, bottom), right - left, fabs(bottom - top))]];
