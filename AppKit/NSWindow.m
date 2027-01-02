@@ -1965,6 +1965,10 @@ static void observeThreads(void) {
         [[NSScreen screens] count] == 0) {
         return;
     }
+    // A pop-up attached to a window belongs at its offset from that window, which is the one that is kept on a screen.
+    // The frame such a window is believed to have may be off the screen where the window system does not tell its place.
+    if ([self parentWindow] != nil && [self _windowPresentation] == DarlingWindowPresentationPopup)
+        return;
 
     NSRect frame = _frame;
     BOOL changed = NO;
