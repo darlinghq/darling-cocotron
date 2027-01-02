@@ -69,8 +69,3 @@ changeSelectionFromCandidateAtIndex: (NSInteger) previousIndex toIndex: (NSInteg
 - (void) candidateListTouchBarItem: (NSCandidateListTouchBarItem *) item endSelectingCandidateAtIndex: (NSInteger) index;
 - (void) candidateListTouchBarItem: (NSCandidateListTouchBarItem *) item changedCandidateListVisibility: (BOOL) isVisible;
 @end
-
-@interface NSView (NSCandidateListTouchBarItem)
-// nil here; a view that offers candidates overrides it
-@property(nullable, readonly, strong) NSCandidateListTouchBarItem *candidateListTouchBarItem API_AVAILABLE(macos(10.12.2));
-@end
