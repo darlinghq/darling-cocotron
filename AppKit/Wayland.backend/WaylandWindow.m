@@ -1377,6 +1377,10 @@ static BOOL isRecent(uint64_t since) {
     if (_unmapPending)
         [self ensureMapped];
     if (_invalidated || [self isMenuBar] || ![self wantsLayerSurface]) {
+        // A popup keeps its parent for as long as it is mapped: one attached to another window since is shown anew.
+        id parent = [[_delegate parentWindow] _platformWindow];
+        if (_mapped && _genericPopup && parent != _popupParent && [parent isKindOfClass: [WaylandWindow class]])
+            [self mapAgain];
         [self ensureMapped];
         return;
     }
@@ -3012,6 +3016,9 @@ static void WaylandWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent
     // The window was ordered out since: the focus it had went away with it, and must not make it key now.
     if (activationChanged && activated && !_shouldBeMapped)
         return;
+    // The compositor activates no popup. One that was made the key window before it was shown becomes it now.
+    if (firstConfigure && _genericPopup && _keyRequested && [delegate canBecomeKeyWindow] && ![delegate isKeyWindow])
+        [self makeKey];
     if (activationChanged && activated) {
         [_display windowActivated: self];
         if ([delegate attachedSheet] != nil)

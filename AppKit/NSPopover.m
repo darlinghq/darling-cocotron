@@ -84,6 +84,10 @@ __attribute__((visibility("hidden")))
     return YES;
 }
 
+- (BOOL) _isPopoverWindow {
+    return YES;
+}
+
 // A click never has to activate a popover first (observed on macOS 26.7.3).
 - (BOOL) _withholdsFirstMouseEvent: (NSEvent *) event fromView: (NSView *) view {
     return NO;
@@ -236,20 +240,22 @@ __attribute__((visibility("hidden")))
         [_panel makeKeyWindow];
 }
 
-- (NSRect) _frameForSize: (NSSize) size {
+// The anchor is kept in the coordinates of the window the popover is shown from, which it moves with.
+- (NSRect) _frameForSize: (NSSize) size relativeToWindow: (NSWindow *) window {
+    NSRect anchor = [window convertRectToScreen: _anchor];
     NSPoint origin;
     switch (_anchorEdge) {
     case NSMinXEdge:
-        origin = NSMakePoint(NSMinX(_anchor) - size.width, NSMidY(_anchor) - size.height / 2);
+        origin = NSMakePoint(NSMinX(anchor) - size.width, NSMidY(anchor) - size.height / 2);
         break;
     case NSMaxXEdge:
-        origin = NSMakePoint(NSMaxX(_anchor), NSMidY(_anchor) - size.height / 2);
+        origin = NSMakePoint(NSMaxX(anchor), NSMidY(anchor) - size.height / 2);
         break;
     case NSMinYEdge:
-        origin = NSMakePoint(NSMidX(_anchor) - size.width / 2, NSMinY(_anchor) - size.height);
+        origin = NSMakePoint(NSMidX(anchor) - size.width / 2, NSMinY(anchor) - size.height);
         break;
     default:
-        origin = NSMakePoint(NSMidX(_anchor) - size.width / 2, NSMaxY(_anchor));
+        origin = NSMakePoint(NSMidX(anchor) - size.width / 2, NSMaxY(anchor));
         break;
     }
     return NSMakeRect(origin.x, origin.y, size.width, size.height);
@@ -257,7 +263,9 @@ __attribute__((visibility("hidden")))
 
 // The content asked for another size: the popover stays next to what it is shown for.
 - (void) _panelDidResize: (NSNotification *) notification {
-    [_panel setFrameOrigin: [self _frameForSize: [_panel frame].size].origin];
+    NSWindow *window = [(DarlingPopoverPanel *) _panel shownFrom];
+    if (window != nil)
+        [_panel setFrameOrigin: [self _frameForSize: [_panel frame].size relativeToWindow: window].origin];
 }
 
 - (void) showRelativeToRect: (NSRect) positioningRect
@@ -283,8 +291,7 @@ __attribute__((visibility("hidden")))
     // The edge is given in the positioning view's coordinates; screen coordinates are never flipped.
     if ([positioningView isFlipped] && (preferredEdge == NSMinYEdge || preferredEdge == NSMaxYEdge))
         preferredEdge = preferredEdge == NSMinYEdge ? NSMaxYEdge : NSMinYEdge;
-    NSRect anchor = [window convertRectToScreen: [positioningView convertRect: positioningRect toView: nil]];
-    _anchor = anchor;
+    _anchor = [positioningView convertRect: positioningRect toView: nil];
     _anchorEdge = preferredEdge;
 
     if (_panel == nil) {
@@ -311,7 +318,7 @@ __attribute__((visibility("hidden")))
     }
     [(DarlingPopoverPanel *) _panel setShownFrom: window];
     [(DarlingPopoverPanel *) _panel setPopover: self];
-    [_panel setFrame: [self _frameForSize: size] display: NO];
+    [_panel setFrame: [self _frameForSize: size relativeToWindow: window] display: NO];
 
     if (closingPopovers == NULL)
         closingPopovers = CFDictionaryCreateMutable(kCFAllocatorDefault, 0, NULL, NULL);
@@ -327,6 +334,11 @@ __attribute__((visibility("hidden")))
     if (!keepsFocus)
         [_panel makeFirstResponder: nil];
     [(DarlingPopoverPanel *) _panel setIsShown: YES];
+    // QUIRK: the window of a popover is a child window of the window it is shown from, until it closes. Not documented.
+    // Evidence: black-box observation on macOS 26.7.3 and 27.3 (tier 2). It moves with that window, and a window system
+    // that does not tell where its windows are (Wayland) places it relative to that window.
+    // Test: tests/appkit-popover-parent-window.m
+    [window addChildWindow: _panel ordered: NSWindowAbove];
     [_panel orderFront: nil];
     if (!keepsFocus && [self isShown])
         [self _chooseFocus];

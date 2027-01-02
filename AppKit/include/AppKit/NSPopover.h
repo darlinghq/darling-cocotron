@@ -56,7 +56,7 @@ typedef NS_ENUM(NSInteger, NSPopoverAppearance) {
     NSRect _positioningRect;
     NSPanel *_panel;
     NSAppearance *_appearance;
-    NSRect _anchor; // what it is shown next to, in screen coordinates
+    NSRect _anchor; // what it is shown next to, in the coordinates of the window it is shown from
     NSRectEdge _anchorEdge;
     NS_LEGACY_IVAR_PAD(_NSPopoverReserved, 40 - sizeof(NSRect) - sizeof(NSRectEdge))
 }

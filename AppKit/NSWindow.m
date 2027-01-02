@@ -3254,6 +3254,7 @@ static void observeThreads(void) {
         .isPanel = [self isKindOfClass: [NSPanel class]],
         .isMenu = [self isKindOfClass: [NSMenuWindow class]] || [self isKindOfClass: [NSPopUpWindow class]],
         .isTooltip = [self isKindOfClass: [NSToolTipWindow class]],
+        .isPopover = [self _isPopoverWindow],
         .isModal = [self isSheet] || [NSApp modalWindow] == self,
         .ignoresMouse = [self ignoresMouseEvents],
         .isNonactivatingPanel = (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskNonactivatingPanel) != 0 &&
@@ -6319,6 +6320,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (BOOL) _isActive {
     return NS_EXTRA(NSWindow, self)->_isActive;
+}
+
+- (BOOL) _isPopoverWindow {
+    return NO;
 }
 
 - (BOOL) _isNonactivatingPanel {
