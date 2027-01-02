@@ -357,6 +357,22 @@ static int O2PDFCompareEntries(const void *first, const void *second) {
     return NSCountMapTable(_table);
 }
 
+- (O2PDFObject *) rawObjectForKey: (const char *) key {
+    return O2PDFNameIsTooLong(key) ? nil : NSMapGet(_table, key);
+}
+
+- (void) applyRawFunction: (void (*)(const char *key, O2PDFObject *value,
+                                    void *info)) function
+                     info: (void *) info
+{
+    NSUInteger i, count;
+    O2PDFDictionaryEntry *entries = [self copySortedEntries: &count];
+
+    for (i = 0; i < count; i++)
+        function(entries[i].key, entries[i].value, info);
+    NSZoneFree(NULL, entries);
+}
+
 // The entries ordered by name, so that callers and written files see the same
 // order in every process. The caller frees the result.
 - (O2PDFDictionaryEntry *) copySortedEntries: (NSUInteger *) countp {

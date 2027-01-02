@@ -188,6 +188,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _previous;
 }
 
+- (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number {
+    id check = NSMapGet(_numberToEntries, (void *) number);
+
+    if (check == nil)
+        return [_previous entryWithNumber: number];
+    return [check isKindOfClass: [NSArray class]] ? [check objectAtIndex: 0] : check;
+}
+
 - (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number
                           generation: (O2PDFInteger) generation
 {
@@ -342,6 +350,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (O2PDFDictionary *) trailer {
     return _trailer;
+}
+
+- (O2PDFInteger) startxref {
+    return _startxref;
+}
+
+- (void) setStartxref: (O2PDFInteger) offset {
+    _startxref = offset;
+}
+
+- (O2PDFInteger) objectNumberLimit {
+    O2PDFInteger limit = 0;
+
+    for (O2PDFxref *table = self; table != nil; table = table->_previous) {
+        O2PDFInteger size, i, count = [table->_entriesInOrder count];
+
+        if ([table->_trailer getIntegerForKey: "Size" value: &size] && size > limit)
+            limit = size;
+        for (i = 0; i < count; i++) {
+            O2PDFInteger number = [[table->_entriesInOrder objectAtIndex: i] number];
+
+            if (number >= limit)
+                limit = number + 1;
+        }
+    }
+    return limit;
 }
 
 - (void) setPreviousTable: (O2PDFxref *) table {
