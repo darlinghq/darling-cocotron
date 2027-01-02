@@ -1135,6 +1135,16 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
                     rotationTransformForDegrees(frameRotation), result);
     }
 
+    if (NS_EXTRA(NSView, view)->_hasBoundsTransform) {
+        if (flip) {
+            CGAffineTransform flipTransform =
+                    CGAffineTransformMake(1, 0, 0, -1, 0, frame.size.height);
+            result = CGAffineTransformConcat(flipTransform, result);
+        }
+        return CGAffineTransformConcat(
+                NS_EXTRA(NSView, view)->_boundsToFrameTransform, result);
+    }
+
     // Apply bounds scaling to fit in the frame
     // Empty bounds have no defined scale on that axis. Preserve translation
     // and the other axis rather than introducing 0/0 into the view hierarchy.
@@ -1179,6 +1189,16 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
 - (CGAffineTransform) createTransformToLayer {
     CGAffineTransform result = CGAffineTransformIdentity;
     NSRect bounds = [self bounds];
+
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        if ([self isFlipped]) {
+            CGAffineTransform flip =
+                    CGAffineTransformMake(1, 0, 0, -1, 0, _frame.size.height);
+            result = CGAffineTransformConcat(flip, result);
+        }
+        return CGAffineTransformConcat(
+                NS_EXTRA(NSView, self)->_boundsToFrameTransform, result);
+    }
 
     if ([self isFlipped]) {
         CGAffineTransform flip =
@@ -1368,6 +1388,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
             buildTransformsIfNeeded(superview);
         NS_EXTRA(NSView, self)->_rotatedInChain =
                 NS_EXTRA(NSView, self)->_frameRotation != 0 ||
+                NS_EXTRA(NSView, self)->_boundsRotation != 0 ||
                 (superview != nil && NS_EXTRA(NSView, superview)->_rotatedInChain);
         NS_EXTRA(NSView, self)->_validTransforms = YES;
 
@@ -1448,10 +1469,6 @@ static NSRect viewRectInSuperview(NSView *view, NSView *superview) {
 
 - (void) translateOriginToPoint: (NSPoint) point {
     NSUnimplementedMethod();
-}
-
-- (void) rotateByAngle: (CGFloat) angle {
-    [self setBoundsRotation: [self boundsRotation] + angle];
 }
 
 - (BOOL) postsFrameChangedNotifications {
@@ -1795,6 +1812,10 @@ static void concatChildTransform(CGContextRef port, NSView *child, NSView *view)
     if ([child isFlipped] != [view isFlipped]) {
         CGContextTranslateCTM(port, 0, frame.size.height);
         CGContextScaleCTM(port, 1, -1);
+    }
+    if (NS_EXTRA(NSView, child)->_hasBoundsTransform) {
+        CGContextConcatCTM(port, NS_EXTRA(NSView, child)->_boundsToFrameTransform);
+        return;
     }
     CGContextScaleCTM(port, NSWidth(bounds) == 0 ? 1 : NSWidth(frame) / NSWidth(bounds),
                       NSHeight(bounds) == 0 ? 1 : NSHeight(frame) / NSHeight(bounds));
@@ -2514,6 +2535,46 @@ static void frameInputChanged(NSView *self) {
         layoutInputsChanged(self);
 }
 
+static void ensureBoundsTransform(NSView *self) {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform)
+        return;
+
+    CGFloat sx = (self->_bounds.size.width != 0)
+            ? self->_frame.size.width / self->_bounds.size.width
+            : 1;
+    CGFloat sy = (self->_bounds.size.height != 0)
+            ? self->_frame.size.height / self->_bounds.size.height
+            : 1;
+    NS_EXTRA(NSView, self)->_boundsToFrameTransform = CGAffineTransformMake(
+            sx, 0, 0, sy,
+            -self->_bounds.origin.x * sx, -self->_bounds.origin.y * sy);
+    NS_EXTRA(NSView, self)->_hasBoundsTransform = YES;
+}
+
+static void recomputeBoundsFromTransform(NSView *self) {
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+    CGFloat det = m.a * m.d - m.b * m.c;
+    if (det != 0) {
+        CGAffineTransform inv = CGAffineTransformInvert(m);
+        self->_bounds = CGRectApplyAffineTransform(
+                CGRectMake(0, 0, self->_frame.size.width, self->_frame.size.height),
+                inv);
+    }
+
+    double deg = 0.0;
+    if (m.a != 0 || m.b != 0) {
+        deg = atan2((double) m.b, (double) m.a) * (180.0 / M_PI);
+        double snapped = round(deg / 90.0) * 90.0;
+        if (fabs(deg - snapped) < 1e-12)
+            deg = snapped;
+        if (deg == -180.0)
+            deg = 180.0;
+        if (deg == 0.0)
+            deg = 0.0;
+    }
+    NS_EXTRA(NSView, self)->_boundsRotation = (CGFloat) deg;
+}
+
 // Stores a new frame and lays out the subviews, without posting
 // NSViewFrameDidChangeNotification. Returns whether the frame changed.
 static BOOL applyFrame(NSView *self, NSRect frame) {
@@ -2527,9 +2588,13 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     if (geometryIsLayoutInput(self) && !givenBySizedLayout)
         frameInputChanged(self);
 
-    if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        self->_frame = frame;
+        recomputeBoundsFromTransform(self);
+    } else if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
         // No valid current bounds value - just update it to use the frame size
         self->_bounds.size = frame.size;
+        self->_frame = frame;
     } else {
         // Get the bounds->frame transform
         CGAffineTransform transform = concatViewTransform(
@@ -2540,8 +2605,8 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
 
         self->_bounds.size =
                 CGSizeApplyAffineTransform(frame.size, transform);
+        self->_frame = frame;
     }
-    self->_frame = frame;
 
     // Subviews resized below may convert their frames to window coordinates,
     // so they must see this view's new transform, and its layer the new
@@ -2715,8 +2780,30 @@ static void postFrameChange(NSView *self) {
     [self setFrameRotation: angle];
 }
 
+static void finishBoundsTransformChange(NSView *self) {
+    NSRect oldBounds = self->_bounds;
+    recomputeBoundsFromTransform(self);
+    NS_EXTRA(NSView, self)->_textOverhang = NSZeroRect;
+    NS_EXTRA(NSView, self)->_textOverhangKnown = NO;
+    if (!NSEqualSizes(oldBounds.size, self->_bounds.size) && geometryIsLayoutInput(self))
+        layoutInputsChanged(self);
+    invalidateTransform(self);
+    configureLayerGeometry(self);
+    if (NS_EXTRA(NSView, self)->_hasSafeAreaGuideInSubtree)
+        [self _updateSafeAreaConstantsBelow];
+    [self->_window invalidateCursorRectsForView: self];
+    updateLayerContextFrames(self);
+    if (NS_EXTRA(NSView, self)->_postsNotificationOnBoundsChange)
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSViewBoundsDidChangeNotification
+                              object: self];
+}
+
 - (void) setBounds: (NSRect) bounds {
-    if (!NSEqualRects(bounds, _bounds)) {
+    BOOL hadBoundsTransform = NS_EXTRA(NSView, self)->_hasBoundsTransform;
+    if (hadBoundsTransform || !NSEqualRects(bounds, _bounds)) {
+        NS_EXTRA(NSView, self)->_hasBoundsTransform = NO;
+        NS_EXTRA(NSView, self)->_boundsRotation = 0;
         // The subviews' autoresizing follows the bounds size; scrolling (a new origin) changes
         // no layout result.
         if (!NSEqualSizes(bounds.size, _bounds.size) && geometryIsLayoutInput(self))
@@ -2744,6 +2831,20 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setBoundsSize: (NSSize) size {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        CGFloat sx = (size.width != 0) ? _frame.size.width / size.width : 1;
+        CGFloat sy = (size.height != 0) ? _frame.size.height / size.height : 1;
+        CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+        CGAffineTransform next = CGAffineTransformConcat(
+                CGAffineTransformMakeScale(sx, sy),
+                rotationTransformForDegrees(NS_EXTRA(NSView, self)->_boundsRotation));
+        next.tx = m.tx;
+        next.ty = m.ty;
+        NS_EXTRA(NSView, self)->_boundsToFrameTransform = next;
+        finishBoundsTransformChange(self);
+        return;
+    }
+
     NSRect bounds = [self bounds];
 
     bounds.size = size;
@@ -2752,6 +2853,20 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setBoundsOrigin: (NSPoint) origin {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        CGAffineTransform *m = &NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+        CGFloat sx = hypot(m->a, m->b);
+        CGFloat sy = hypot(m->c, m->d);
+        CGFloat newTx = -origin.x * sx;
+        CGFloat newTy = -origin.y * sy;
+        if (m->tx == newTx && m->ty == newTy)
+            return;
+        m->tx = newTx;
+        m->ty = newTy;
+        finishBoundsTransformChange(self);
+        return;
+    }
+
     NSRect bounds = [self bounds];
 
     bounds.origin = origin;
@@ -2760,7 +2875,38 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setBoundsRotation: (CGFloat) angle {
-    NSUnimplementedMethod();
+    angle = fmod(angle, 360.0);
+    if (angle == 0)
+        angle = 0;
+
+    ensureBoundsTransform(self);
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+    CGFloat sx = hypot(m.a, m.b);
+    CGFloat sy = hypot(m.c, m.d);
+    CGAffineTransform next = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(sx, sy),
+            rotationTransformForDegrees(angle));
+    next.tx = m.tx;
+    next.ty = m.ty;
+    NS_EXTRA(NSView, self)->_boundsToFrameTransform = next;
+
+    finishBoundsTransformChange(self);
+}
+
+- (void) rotateByAngle: (CGFloat) angle {
+    if (angle == 0)
+        return;
+
+    CGFloat normalized = fmod(angle, 360.0);
+    if (normalized == 0)
+        normalized = 0;
+
+    ensureBoundsTransform(self);
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+    NS_EXTRA(NSView, self)->_boundsToFrameTransform =
+            CGAffineTransformConcat(rotationTransformForDegrees(normalized), m);
+
+    finishBoundsTransformChange(self);
 }
 
 - (void) setPostsFrameChangedNotifications: (BOOL) flag {

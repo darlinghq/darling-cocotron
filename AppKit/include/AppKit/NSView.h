@@ -143,6 +143,8 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
         NSInteger _rectsBeingRedrawnCount;
         CGFloat _frameRotation;
         CGFloat _boundsRotation;
+        BOOL _hasBoundsTransform;
+        CGAffineTransform _boundsToFrameTransform;
         BOOL _translatesAutoresizingMaskIntoConstraints;
 
         BOOL _validTrackingAreas;
