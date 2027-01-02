@@ -1026,6 +1026,30 @@ static BOOL menuStripMainTouched;
            [self _menuStripPossible] && [self _hasMenuItemsToShow];
 }
 
+// Whether the program declares the window auxiliary. Apple documents NSWindowCollectionBehaviorFullScreenAuxiliary for
+// full screen only. Reading it for the strip as well is Darling's own design decision: macOS has no menu inside windows,
+// so there is nothing to follow there.
+- (BOOL) _isAuxiliaryWindow {
+    return (NS_EXTRA(NSWindow, self)->_collectionBehavior & NSWindowCollectionBehaviorFullScreenAuxiliary) != 0;
+}
+
+// Whether the window has the strip while an auxiliary window is the key window. Using the strip then leaves that window
+// key and main, as the menu bar of macOS does, so that the menu commands reach it.
+- (BOOL) _menuStripLeavesKeyWithAuxiliary {
+    NSWindow *key = [NSApp keyWindow];
+
+    return [NSWindow _menuStripOnMainWindowOnly] && NS_EXTRA(NSWindow, self)->_carriesMenuStrip && key != self &&
+           [key _isAuxiliaryWindow] && [key isVisible] && ![key isMiniaturized];
+}
+
+// Whether the pointer is on the window's strip.
+- (BOOL) _pointerIsOnMenuStrip {
+    NSView *menuView = NS_EXTRA(NSWindow, self)->_menuView;
+    NSRect strip = [self convertRectToScreen: [menuView convertRect: [menuView bounds] toView: nil]];
+
+    return NSPointInRect([NSEvent mouseLocation], strip);
+}
+
 - (void) _setCarriesMenuStrip: (BOOL) carries {
     if (NS_EXTRA(NSWindow, self)->_carriesMenuStrip == carries)
         return;
@@ -1048,9 +1072,11 @@ static BOOL menuStripMainTouched;
 // That is the application's main window (NSApp's mainWindow: Apple's Window Programming Guide, "Key and Main Windows").
 // While the main window cannot carry it (a sheet, a panel or a modal window is main, or there is none: the application
 // is not active, or the main window was closed and no other has taken over yet), the window that was main most recently
-// and could carry it keeps it, as long as it is shown. A window of another framework of the process (a Carbon window)
-// that was made main more recently takes it from all of them (_CGSMenuStripGoesToOwner()). With no window to carry it,
-// the menu bar along the top of the screen is shown (NSMenuBarController).
+// and could carry it keeps it, as long as it is shown. An auxiliary window (-_isAuxiliaryWindow) does not take it from a
+// window that is not one and can carry it; it has it only while there is no such window. A window of another framework
+// of the process (a Carbon window) that was made main more recently takes it from all of them
+// (_CGSMenuStripGoesToOwner()). With no window to carry it, the menu bar along the top of the screen is shown
+// (NSMenuBarController).
 + (void) _updateMainWindowMenuStrips {
     static char stripOwner;
     // Giving or taking the strip changes the window, which asks again (-_updateMenuViewForInvisibleTitlebar)
@@ -1077,9 +1103,26 @@ static BOOL menuStripMainTouched;
     for (NSWindow *window in windows) {
         NSUInteger sequence = NS_EXTRA(NSWindow, window)->_menuStripMainSequence;
 
-        if (sequence != 0 && (chosen == nil || sequence > NS_EXTRA(NSWindow, chosen)->_menuStripMainSequence) &&
-            [window _canCarryMainWindowMenuStrip])
+        if (![window _canCarryMainWindowMenuStrip])
+            continue;
+        if (chosen == nil) {
+            if (sequence != 0)
+                chosen = window;
+        } else if ([window _isAuxiliaryWindow] != [chosen _isAuxiliaryWindow]) {
+            if (![window _isAuxiliaryWindow])
+                chosen = window;
+        } else if (sequence > NS_EXTRA(NSWindow, chosen)->_menuStripMainSequence) {
             chosen = window;
+        }
+    }
+    // Rather than an auxiliary window, a window that was never main, if one can carry it.
+    if ([chosen _isAuxiliaryWindow]) {
+        for (NSWindow *window in windows) {
+            if (![window _isAuxiliaryWindow] && [window _canCarryMainWindowMenuStrip]) {
+                chosen = window;
+                break;
+            }
+        }
     }
 
     if (madeMain)
@@ -3461,6 +3504,8 @@ static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *))
     // The collection behavior decides whether the window is an application window (see
     // -_windowPresentation), which a window that is already on screen has to tell the window system.
     [self _updatePlatformPresentation];
+    // It also decides which window carries the in-window menu (-_isAuxiliaryWindow).
+    [NSWindow _updateMainWindowMenuStrips];
 }
 
 - (void) _updatePlatformPresentation {
@@ -5394,11 +5439,14 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     case NSLeftMouseDown: {
         NSView *view = [_backgroundView hitTest: [event locationInWindow]];
 
-        if ([self _withholdsFirstMouseEvent: event fromView: view]) {
+        // A press on the strip opens the menu at once and leaves an auxiliary key window key.
+        if (view == nil || view != NS_EXTRA(NSWindow, self)->_menuView || ![self _menuStripLeavesKeyWithAuxiliary]) {
+            if ([self _withholdsFirstMouseEvent: event fromView: view]) {
+                [self _makeKeyForMouseDownInView: view];
+                break;
+            }
             [self _makeKeyForMouseDownInView: view];
-            break;
         }
-        [self _makeKeyForMouseDownInView: view];
         // A press with Control asks the view under the pointer for its context
         // menu; where there is one, the menu is shown and the view gets no
         // -mouseDown:.
@@ -6895,12 +6943,16 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     BOOL keyStays = !requested &&
                     [currentKeyPlatform respondsToSelector: @selector(isFullyTransparent)] &&
                     [currentKeyPlatform isFullyTransparent];
+    // The window system gives the focus to a window that is clicked, also for a click on its strip. The menu then
+    // belongs to the auxiliary window that is key, which stays key and main.
+    BOOL forStrip = !requested && [self _menuStripLeavesKeyWithAuxiliary] && [self _pointerIsOnMenuStrip];
+    keyStays = keyStays || forStrip;
     if ([self attachedSheet] != nil) {
         [[self attachedSheet] makeKeyWindow];
     } else if ([self canBecomeKeyWindow] && !keyStays) {
         [self becomeKeyWindow];
     }
-    if ([self canBecomeMainWindow] && ![self isMainWindow]) {
+    if ([self canBecomeMainWindow] && ![self isMainWindow] && !forStrip) {
         [self becomeMainWindow];
     } else if ([self isMainWindow]) {
         [self _menuStripWindowMadeMain];
