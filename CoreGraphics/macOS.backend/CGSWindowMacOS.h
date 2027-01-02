@@ -42,6 +42,7 @@
     uint32_t _presentScalePct; // what the UI layer draws at
     BOOL _invalidated, _lostClosePosted;
     BOOL _shown; // what the UI layer asked for last: SHOW or HIDE
+    BOOL _hostShown; // the host took the last SHOW (and no HIDE came after it): only then is a later order no SHOW
     NSMutableArray<NSValue *> *_retired; // cgs_hwin of the windows an enlargement replaced
     CGSMacOSDoorbell *_doorbell;
     CFRunLoopTimerRef _retryTimer;

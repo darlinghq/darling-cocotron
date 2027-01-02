@@ -300,10 +300,11 @@ static uint32_t hostStyle(unsigned int mask) {
         return kCGErrorIllegalArgument;
     CGSConnectionMacOS *connection = [self macConnection];
     CGSWindowID relativeId = window != nil ? window.windowId : 0;
-    BOOL wasShown = _shown;
+    BOOL wasShown = _hostShown;
     [connection orderWindowID: _windowId mode: place relativeTo: relativeId];
     _shown = place != kCGSOrderOut;
     if (place == kCGSOrderOut) {
+        _hostShown = NO;
         [self cancelRetryTimer];
         cgs_hwin_retry_cancel(_hwin);
     } else if (!cgs_order_needs_show(wasShown, (cgs_order_mode) place, (int32_t) relativeId)) {
@@ -313,6 +314,9 @@ static uint32_t hostStyle(unsigned int mask) {
     }
     int32_t status = cgs_hwin_set(_hwin, place == kCGSOrderOut ? DH_WSET_HIDE : DH_WSET_SHOW, NULL, NULL, 0);
     [connection noteStatus: status call: place == kCGSOrderOut ? "dh_window_set(HIDE)" : "dh_window_set(SHOW)"];
+    // Only a SHOW the host took counts: after a failed one, the next order that is no order to the front tries SHOW again.
+    if (place != kCGSOrderOut)
+        _hostShown = status == DH_OK;
     // The provider no longer has the window. A hide of it asks for nothing: it is hidden from the UI layer's side.
     if (status == DH_E_HANDLE && place != kCGSOrderOut)
         [self hostWindowGone];
