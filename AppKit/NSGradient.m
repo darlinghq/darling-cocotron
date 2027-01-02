@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSBezierPath.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorSpace.h>
+#import <Foundation/Foundation.h>
 #import <AppKit/NSGradient.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSRaise.h>
@@ -164,6 +165,60 @@ static void evaluate(void *info, CGFloat const *input, CGFloat *output) {
     }
 
     return self;
+}
+
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
+
+// The keys are those of an archive made on macOS: an array of dictionaries with a color and its place. The color space is
+// left out, because the colors are always converted to device RGB here.
+static NSString *const gradientColorsKey = @"NSGradientColorArray";
+static NSString *const gradientColorKey = @"NSGradientColor";
+static NSString *const gradientPositionKey = @"NSGradientPosition";
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    NSMutableArray *stops = [NSMutableArray arrayWithCapacity: _numberOfColors];
+    for (NSInteger i = 0; i < _numberOfColors; i++) {
+        NSColor *color = [NSColor colorWithDeviceRed: _components[i][0] green: _components[i][1] blue: _components[i][2]
+                                               alpha: _components[i][3]];
+        [stops addObject: [NSDictionary dictionaryWithObjectsAndKeys: color, gradientColorKey,
+            [NSNumber numberWithDouble: _locations[i]], gradientPositionKey, nil]];
+    }
+    if ([coder allowsKeyedCoding])
+        [coder encodeObject: stops forKey: gradientColorsKey];
+    else
+        [coder encodeObject: stops];
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    NSArray *stops;
+    if ([coder allowsKeyedCoding])
+        stops = [coder decodeObjectOfClasses: [NSSet setWithObjects: [NSArray class], [NSDictionary class], [NSString class],
+                                                                     [NSColor class], [NSNumber class], nil]
+                                      forKey: gradientColorsKey];
+    else
+        stops = [coder decodeObject];
+
+    NSUInteger count = [stops isKindOfClass: [NSArray class]] ? [stops count] : 0;
+    NSMutableArray *colors = [NSMutableArray arrayWithCapacity: count];
+    NSMutableData *data = [NSMutableData dataWithLength: count * sizeof(CGFloat)];
+    CGFloat *locations = [data mutableBytes];
+    for (NSDictionary *stop in count != 0 ? stops : nil) {
+        if (![stop isKindOfClass: [NSDictionary class]])
+            break;
+        NSColor *color = [stop objectForKey: gradientColorKey];
+        NSNumber *position = [stop objectForKey: gradientPositionKey];
+        if (![color isKindOfClass: [NSColor class]] || ![position isKindOfClass: [NSNumber class]])
+            break;
+        locations[[colors count]] = [position doubleValue];
+        [colors addObject: color];
+    }
+    if (count == 0 || [colors count] != count) {
+        [self release];
+        return nil;
+    }
+    return [self initWithColors: colors atLocations: locations colorSpace: [NSColorSpace deviceRGBColorSpace]];
 }
 
 - (void) dealloc {

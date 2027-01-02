@@ -1389,6 +1389,36 @@ static inline CGFloat degreesToRadians(CGFloat degrees) {
     }
 }
 
+- (void) appendBezierPathWithCGGlyph: (CGGlyph) glyph inFont: (NSFont *) font {
+    [self appendBezierPathWithCGGlyphs: &glyph count: 1 inFont: font];
+}
+
+- (void) appendBezierPathWithCGGlyphs: (const CGGlyph *) glyphs count: (NSInteger) count inFont: (NSFont *) font {
+    if (glyphs == NULL || count <= 0 || font == nil)
+        return;
+    if ([self isEmpty])
+        [NSException raise: NSGenericException format: @"The path has no current point to put the glyphs at"];
+
+    CTFontRef ctFont = CTFontCreateWithName((CFStringRef)[font fontName], [font pointSize], NULL);
+    if (ctFont == NULL)
+        return;
+    CGPoint offset = [self currentPoint];
+    CGAffineTransform translation = CGAffineTransformMakeTranslation(offset.x, offset.y);
+    for (NSInteger i = 0; i < count; i++) {
+        CGPathRef outline = CTFontCreatePathForGlyph(ctFont, glyphs[i], &translation);
+        if (outline != NULL) {
+            [self appendBezierPath: [NSBezierPath bezierPathWithCGPath: outline]];
+            CGPathRelease(outline);
+        }
+        CGSize advance;
+        CTFontGetAdvancesForGlyphs(ctFont, kCTFontOrientationHorizontal, &glyphs[i], &advance, 1);
+        translation.tx += advance.width;
+        translation.ty += advance.height;
+    }
+    [self moveToPoint: NSMakePoint(translation.tx, translation.ty)];
+    CFRelease(ctFont);
+}
+
 - (void) appendBezierPathWithPackedGlyphs: (const char *) packed {
     //   NSGlyph *glyphs;
     //   unsigned count=0;

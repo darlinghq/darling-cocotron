@@ -144,6 +144,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _currentPage = (int) page;
 }
 
+// The crop box of the current page moved to the origin, whatever size the representation has been given.
+- (NSRect) bounds {
+    CGPDFPageRef page = _document ? CGPDFDocumentGetPage(_document, _currentPage + 1) : NULL;
+    if (page == NULL)
+        return NSZeroRect;
+    NSRect box = CGPDFPageGetBoxRect(page, kCGPDFCropBox);
+    return NSMakeRect(0, 0, NSWidth(box), NSHeight(box));
+}
+
 - (NSSize) size {
     // A size given with -setSize: (or archived) replaces the page's media box.
     if (_size.width > 0 && _size.height > 0)
