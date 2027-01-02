@@ -147,6 +147,7 @@ APPKIT_EXPORT NSDefinitionPresentationType const NSDefinitionPresentationTypeDic
 
         BOOL _validTrackingAreas;
         BOOL _validTransforms;
+        BOOL _rotatedInChain;
         CGAffineTransform _transformFromWindow;
         CGAffineTransform _transformToWindow;
         CGAffineTransform _transformToLayer;
