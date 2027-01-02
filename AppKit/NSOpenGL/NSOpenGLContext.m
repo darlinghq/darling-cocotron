@@ -567,12 +567,21 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
 }
 
 - (int) currentVirtualScreen {
-    NSUnimplementedMethod();
-    return 0;
+    GLint screen = -1;
+    CGLError error = CGLGetVirtualScreen(_glContext, &screen);
+    if (error != kCGLNoError) {
+        NSLog(@"CGLGetVirtualScreen failed with %d in %s %d", error, __FILE__,
+              __LINE__);
+        return 0;
+    }
+    return (int) screen;
 }
 
 - (void) setCurrentVirtualScreen: (int) screen {
-    NSUnimplementedMethod();
+    CGLError error = CGLSetVirtualScreen(_glContext, (GLint) screen);
+    if (error != kCGLNoError)
+        NSLog(@"CGLSetVirtualScreen failed with %d in %s %d", error, __FILE__,
+              __LINE__);
 }
 
 - (NSOpenGLPixelFormat *) pixelFormat {
@@ -712,7 +721,22 @@ static void _willFirstSwapNotification(CFNotificationCenterRef center, void *obs
 - (void) copyAttributesFromContext: (NSOpenGLContext *) context
                           withMask: (unsigned long) mask
 {
-    NSUnimplementedMethod();
+    if (context == nil)
+        return;
+    GLbitfield glMask;
+    if (mask == (unsigned long) -1) {
+        glMask = UINT_MAX;
+    } else if (mask > UINT_MAX) {
+        NSLog(@"CGLCopyContext mask 0x%lx exceeds GLbitfield range in %s %d",
+              mask, __FILE__, __LINE__);
+        return;
+    } else {
+        glMask = (GLbitfield) mask;
+    }
+    CGLError error = CGLCopyContext([context CGLContextObj], _glContext, glMask);
+    if (error != kCGLNoError)
+        NSLog(@"CGLCopyContext failed with %d in %s %d", error, __FILE__,
+              __LINE__);
 }
 
 - (void) createTexture: (unsigned long) identifier
