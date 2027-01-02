@@ -618,6 +618,10 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
     [_window setMaxSize: frame.size];
 
     [_window setFrame: frame display: NO];
+    // Return answers a laid out alert, also one whose window the program runs itself (black-box observation on macOS
+    // 10.14.4). Test: tests/appkit-alert-empty-button-title.m
+    if ([_buttons count] > 0)
+        [_window setDefaultButtonCell: [[self _defaultButton] cell]];
     _needsLayout = NO;
 }
 
