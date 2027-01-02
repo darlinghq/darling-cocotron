@@ -11,7 +11,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#if __has_include(<CoreGraphics/CGSServerSPI.h>)
+#include <CoreGraphics/CGSServerSPI.h>
+#else
 extern int CGSMainConnectionID(void);
+#endif
 
 static int run(char *program, char *mode) {
     char *arguments[] = {program, mode, NULL}, *nothing[] = {NULL};
