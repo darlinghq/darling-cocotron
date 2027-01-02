@@ -116,7 +116,7 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 
         CGImageRef _cgImage;
         NSColorSpace *_colorSpace;
-        CGImageSourceRef _imageSource;
+        struct CGImageSource *_imageSource; // CGImageSourceRef: AppKit's headers do not import ImageIO
         NSUInteger _frameCount;
         NSUInteger _currentFrame;
     NS_EXTRA_IVARS_END(NSBitmapImageRep)
