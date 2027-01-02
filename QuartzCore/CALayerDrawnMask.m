@@ -13,8 +13,11 @@
 #include <stdlib.h>
 
 #ifdef __ppc__ // the OpenGL of this slice is that of Mac OS X 10.5 and has no glFenceSync: its layers count as a whole
-bool CALayerDrawnMaskStart(struct CALayerDrawnMask **where, int width, int height, double scale) {
+bool CALayerDrawnMaskStart(struct CALayerDrawnMask **where, int width, int height, int cell) {
     return false;
+}
+
+void CALayerDrawnMaskWait(struct CALayerDrawnMask *mask) {
 }
 
 bool CALayerDrawnMaskReady(struct CALayerDrawnMask *mask) {
@@ -79,14 +82,13 @@ static void makeTexture(GLuint *texture, GLenum internalFormat, GLenum format, i
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 }
 
-bool CALayerDrawnMaskStart(struct CALayerDrawnMask **where, int width, int height, double scale) {
+bool CALayerDrawnMaskStart(struct CALayerDrawnMask **where, int width, int height, int cell) {
     if (*where == NULL)
         *where = calloc(1, sizeof(**where));
     struct CALayerDrawnMask *mask = *where;
     if (mask->unavailable)
         return false;
 
-    const int cell = (int) fmax(1, lround(kCGSDrawnCellPoints * scale));
     const int cellsWide = (width + cell - 1) / cell, cellsHigh = (height + cell - 1) / cell;
     if (mask->programCell != cell) {
         if (mask->program != 0)
@@ -175,6 +177,10 @@ bool CALayerDrawnMaskStart(struct CALayerDrawnMask **where, int width, int heigh
 
 bool CALayerDrawnMaskReady(struct CALayerDrawnMask *mask) {
     return glClientWaitSync(mask->fence, 0, 0) != GL_TIMEOUT_EXPIRED;
+}
+
+void CALayerDrawnMaskWait(struct CALayerDrawnMask *mask) {
+    glClientWaitSync(mask->fence, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000);
 }
 
 const uint8_t *CALayerDrawnMaskMap(struct CALayerDrawnMask *mask) {

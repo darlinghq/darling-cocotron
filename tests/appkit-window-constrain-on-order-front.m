@@ -74,6 +74,38 @@ int main(void) {
         CHECK(fabs(NSMaxY([t frame]) - NSMaxY(vis)) < 0.5, "tall window top not at the top of the visible area: maxY=%g", NSMaxY([t frame]));
         CHECK(fabs([t frame].size.height - (vis.size.height + 400)) < 40, "tall window was resized");
 
+        // A resizable one is made as high as the visible frame (documented; macOS 10.14.4), also one that is no higher than
+        // the screen with its menu bar.
+        for (int i = 0; i < 2; i++) {
+            CGFloat height = i == 0 ? [[NSScreen mainScreen] frame].size.height + 1 : vis.size.height + 400;
+            Probe *z = make(NSMakeRect(100, 0, 300, height), titled | NSWindowStyleMaskResizable);
+            CHECK(NSEqualRects([z constrainFrameRect:[z frame] toScreen:[NSScreen mainScreen]],
+                               NSMakeRect(100, NSMinY(vis), 300, NSHeight(vis))), "resizable window of height %g constrained to %s",
+                  height, [NSStringFromRect([z constrainFrameRect:[z frame] toScreen:[NSScreen mainScreen]]) UTF8String]);
+            [z orderFront:nil];
+            CHECK(NSEqualRects([z frame], NSMakeRect(100, NSMinY(vis), 300, NSHeight(vis))), "resizable window of height %g shown at %s",
+                  height, [NSStringFromRect([z frame]) UTF8String]);
+            [z close];
+        }
+
+        // But not below its minimum, whichever way that was set; the top edge is still the one that shows (macOS 10.14.4).
+        for (int i = 0; i < 2; i++) {
+            Probe *m = make(NSMakeRect(100, 0, 300, vis.size.height + 400), titled | NSWindowStyleMaskResizable);
+            if (i == 0)
+                [m setMinSize:NSMakeSize(100, vis.size.height + 150)];
+            else
+                [m setContentMinSize:NSMakeSize(100, vis.size.height + 150)];
+            const CGFloat least = [m minSize].height;
+            const NSRect whole = [m frame], wanted = NSMakeRect(100, NSMaxY(vis) - least, 300, least);
+            CHECK(NSEqualRects([m constrainFrameRect:whole toScreen:[NSScreen mainScreen]], wanted), "window with a minimum constrained to %s",
+                  [NSStringFromRect([m constrainFrameRect:whole toScreen:[NSScreen mainScreen]]) UTF8String]);
+            [m orderFront:nil];
+            CHECK(NSEqualRects([m frame], wanted), "window with a minimum shown at %s", [NSStringFromRect([m frame]) UTF8String]);
+            [m setFrame:whole display:YES];
+            CHECK(NSEqualRects([m frame], wanted), "shown window with a minimum set to %s", [NSStringFromRect([m frame]) UTF8String]);
+            [m close];
+        }
+
         // Child windows are constrained when ordered in.
         Probe *parent = make(NSMakeRect(100, 300, 300, 200), titled);
         [parent orderFront:nil];

@@ -568,6 +568,9 @@ static NSArray<NSData *> *windowIconImages(X11Display *display) {
     // not the one the owner's context was created for.
     if (_hasAlpha)
         return NULL;
+    // The window takes the outline of what its subwindows show.
+    if ([self isCutToContents])
+        return NULL;
     return _cglWindow;
 }
 
@@ -1085,6 +1088,14 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     _isOpaque = value;
     [self updateOpaqueRegion];
     [self updateMouseWhereDrawn];
+    for (X11SubWindow *subwindow in [self orderedSubWindows])
+        [subwindow parentOpacityDidChange];
+}
+
+// Whether the window is cut to what it shows, for want of a compositing manager that would blend it (see
+// -[CGSWindowX11 _shapeToplevelToContents:rowBytes:size:]).
+- (BOOL) isCutToContents {
+    return _delegate != nil && ![_delegate isOpaque] && ![_cgsWindow toplevelWindowSystemComposites];
 }
 
 - (void) sheetOrderFrontFromFrame: (NSRect) frame
@@ -1644,7 +1655,9 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     }
     if (_window == 0 || _delegate == nil)
         return;
-    BOOL whereDrawn = [_delegate _takesMouseWhereDrawn] && !(_styleMask & NSWindowStyleMaskTitled);
+    // X gives the parts that are cut out of a window no press, whatever the window asks for: the lookups say so too.
+    BOOL whereDrawn = ([_delegate _takesMouseWhereDrawn] || (![_delegate ignoresMouseEvents] && [self isCutToContents])) &&
+                      !(_styleMask & NSWindowStyleMaskTitled);
     if (whereDrawn == _mouseWhereDrawn)
         return;
     _mouseWhereDrawn = whereDrawn;

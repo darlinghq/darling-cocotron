@@ -305,6 +305,7 @@ static void UpdateSubwindowEDRContent(CALayer *layer, CGSubWindow *subwindow) {
     _drawnSinceSwap = NO;
 
     [_subwindow setClipRect: _clipRect];
+    [_subwindow ownerTellsDrawnMask];
     [_subwindow show];
 
     // As in -dealloc: a replaced subwindow is no longer drawn into.
@@ -479,25 +480,38 @@ static BOOL drawableSizes(CGSubWindow *subwindow, CGSize size, GLint *width,
 }
 
 // Gives the subwindow the mask of the frame before, if the GPU is done with it, and asks for that of the frame just drawn.
-// Nothing waits here, and there is one mask at a time, with a pause after it: the timer comes back for the frame that got
-// none. Only the main thread does this, and only within a pass: that the context is current here would not keep another
-// thread from using it between two commands.
+// There is one mask at a time, with a pause after it: the timer comes back for the frame that got none. Nothing waits for
+// the GPU here, unless the subwindow is cut to the mask: then the frame and its outline belong together. Only the main
+// thread does this, and only within a pass: that the context is current here would not keep another thread from using it
+// between two commands.
 - (void) _updateDrawnMaskOfSize: (CGSize) size scale: (CGFloat) scale {
     const CFTimeInterval start = CACurrentMediaTime();
-    _drawnMaskMissed = ![self _readDrawnMaskBeforeSwap: YES] || start < _drawnMaskPause;
+    const BOOL cut = [_subwindow isCutToDrawnMask];
+    if (cut && CALayerDrawnMaskPending(_drawnMask))
+        CALayerDrawnMaskWait(_drawnMask);
+    _drawnMaskMissed = ![self _readDrawnMaskBeforeSwap: YES] || (start < _drawnMaskPause && ![_subwindow waitsForDrawnMask]);
     if (_drawnMaskMissed)
         return;
     GLint opaque = 0;
     CGLGetParameter(_glContext, kCGLCPSurfaceOpacity, &opaque);
     BOOL started = NO;
-    if (!opaque)
-        started = CALayerDrawnMaskStart(&_drawnMask, (int) size.width, (int) size.height, scale);
+    if (!opaque) {
+        const int cell = cut ? 1 : (int) fmax(1, lround(kCGSDrawnCellPoints * scale));
+        started = CALayerDrawnMaskStart(&_drawnMask, (int) size.width, (int) size.height, cell);
+    }
     if (!started)
         [_subwindow setDrawnMask: NULL cell: 1 drawableSize: size swapFollows: YES];
     if (opaque)
         return;
+    if (started && cut) {
+        CALayerDrawnMaskWait(_drawnMask);
+        [self _readDrawnMaskBeforeSwap: YES];
+    }
     const CFTimeInterval now = CACurrentMediaTime();
-    _drawnMaskPause = now + CGSDrawnMaskPause(now - start, &_drawnMaskTook);
+    // A frame without its outline shows black where it is transparent: no pause after a mask that took little of a frame's time.
+    const BOOL quick = cut && fmin(now - start, _drawnMaskTook) < .004;
+    const double pause = CGSDrawnMaskPause(now - start, &_drawnMaskTook);
+    _drawnMaskPause = quick ? 0 : now + pause;
 }
 
 - (void) renderLayerTree: (CALayer *) layer {

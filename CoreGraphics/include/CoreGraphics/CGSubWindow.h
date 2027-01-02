@@ -57,6 +57,12 @@ extern NSString *const CGSubWindowContentsWereLostNotification;
 // The mask of a frame that was drawn, with a byte for a square of `cell` pixels of a drawable of this size; NULL when the
 // owner cannot tell. On the main thread. swapFollows: the owner swaps the drawable right after this.
 - (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows;
+// The owner passes masks when they are wanted.
+- (void) ownerTellsDrawnMask;
+// Whether the backend cuts the subwindow to the mask, which then has to have a byte for each pixel. The default is NO.
+- (BOOL) isCutToDrawnMask;
+// Whether it shows nothing until it has a mask, so that the one of a frame has to be there before the swap.
+- (BOOL) waitsForDrawnMask;
 
 // For the surface of an application's OpenGL context, which shows nothing until a frame was swapped to it:
 // -showAtFirstPresent keeps the subwindow out of sight, and -willPresent, called on the swapping thread before its

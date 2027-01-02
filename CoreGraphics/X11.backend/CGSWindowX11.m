@@ -491,6 +491,7 @@ static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
 			[self _applyToplevelLevelState];
 			[self _keepFocusFromBackgroundProgram];
 			[self _surfacesWillShow];
+			[self _shapeToplevelBeforeContents];
 			XMapWindow(_display, _window);
 			if (_toplevel && !_toplevelUnmanaged)
 				[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
@@ -505,6 +506,7 @@ static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
 			// The window system asks for the contents with an expose event once it is shown
 			[self _keepFocusFromBackgroundProgram];
 			[self _surfacesWillShow];
+			[self _shapeToplevelBeforeContents];
 			XMapRaised(_display, _window);
 			[self _keepDesktopWindowBelow];
 			// A window manager answers a raise late, and several in a row in no order to rely on: while the focus is the
@@ -952,6 +954,18 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 		return;
 	[self _applyContentsShape];
 	XFlush(_display);
+}
+
+// A toplevel window that takes the outline of its contents and has none yet: nothing of it is on the screen until it is
+// told what to show, where the server would show black. Its child windows count, as some windows show nothing else.
+// Test: tests/appkit-layer-backed-translucent-window-x11.sh
+-(void) _shapeToplevelBeforeContents
+{
+	if (!_toplevel || _shapeEmpty || _contentsShaped || _contentsOpaque || X11CompositorRunning(_display, DefaultScreen(_display)))
+		return;
+	[_contentsOutline release];
+	_contentsOutline = [[NSData alloc] init];
+	[self _applyContentsShape];
 }
 
 // The window's shape no longer follows its contents: it is the whole rectangle again.

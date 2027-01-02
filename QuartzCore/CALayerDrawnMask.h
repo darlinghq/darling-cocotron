@@ -21,13 +21,15 @@ struct CALayerDrawnMask {
     GLuint program, copy, reduced, framebuffer, buffer;
 };
 
-// Asks for the mask of what the back buffer holds; scale is the number of pixels of a point. Returns false when the GL
+// Asks for the mask of what the back buffer holds; cell is the side of a square in pixels. Returns false when the GL
 // cannot do it. There must be none on its way.
-bool CALayerDrawnMaskStart(struct CALayerDrawnMask **mask, int width, int height, double scale);
+bool CALayerDrawnMaskStart(struct CALayerDrawnMask **mask, int width, int height, int cell);
 static inline bool CALayerDrawnMaskPending(const struct CALayerDrawnMask *mask) {
     return mask != NULL && mask->fence != NULL;
 }
 bool CALayerDrawnMaskReady(struct CALayerDrawnMask *mask);
+// Waits for the one that is on its way, for at most a second.
+void CALayerDrawnMaskWait(struct CALayerDrawnMask *mask);
 // The bytes, the top row first, until -Unmap, which has to follow. NULL when they were lost.
 const uint8_t *CALayerDrawnMaskMap(struct CALayerDrawnMask *mask);
 void CALayerDrawnMaskUnmap(struct CALayerDrawnMask *mask);

@@ -20,12 +20,13 @@
 #include <stdint.h>
 #include <stdlib.h>
 
-/* The rectangles of the outline, malloc'd (an empty outline has none, but the array is still allocated); NULL when
+/* The outline of the pixels whose byte is not zero; the first pixel's is at bytes, and the next one's is pixelBytes after it.
+ * The rectangles, malloc'd (an empty outline has none, but the array is still allocated); NULL when
  * out of memory or the size is not one a window can have. *count is their number. */
-static inline XRectangle *X11AlphaOutlineCreate(const uint8_t *bytes, size_t rowBytes, int width, int height,
-                                                size_t *count) {
+static inline XRectangle *X11MaskOutlineCreate(const uint8_t *bytes, size_t pixelBytes, size_t rowBytes, int width, int height,
+                                               size_t *count) {
     if (bytes == NULL || count == NULL || width <= 0 || height <= 0 || width > 32767 || height > 32767 ||
-        rowBytes < (size_t) width * 4)
+        rowBytes < (size_t) width * pixelBytes)
         return NULL;
     size_t capacity = 64, used = 0, bandStart = 0, bandCount = 0;
     XRectangle *rects = malloc(capacity * sizeof(XRectangle));
@@ -37,10 +38,10 @@ static inline XRectangle *X11AlphaOutlineCreate(const uint8_t *bytes, size_t row
         size_t rowStart = used;
         int x = 0;
         while (x < width) {
-            while (x < width && row[(size_t) x * 4 + 3] == 0)
+            while (x < width && row[(size_t) x * pixelBytes] == 0)
                 x++;
             int start = x;
-            while (x < width && row[(size_t) x * 4 + 3] != 0)
+            while (x < width && row[(size_t) x * pixelBytes] != 0)
                 x++;
             if (x == start)
                 continue;
@@ -73,6 +74,12 @@ static inline XRectangle *X11AlphaOutlineCreate(const uint8_t *bytes, size_t row
     }
     *count = used;
     return rects;
+}
+
+/* The same for the alpha of a window's pixels. */
+static inline XRectangle *X11AlphaOutlineCreate(const uint8_t *bytes, size_t rowBytes, int width, int height,
+                                                size_t *count) {
+    return X11MaskOutlineCreate(bytes != NULL ? bytes + 3 : NULL, 4, rowBytes, width, height, count);
 }
 
 #endif

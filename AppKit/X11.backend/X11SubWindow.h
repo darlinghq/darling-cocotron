@@ -39,6 +39,10 @@
     CGSDrawnRect *_drawnRects;
     size_t _drawnRectCount;
     CGSize _drawnRectsSize;
+    // The same as XRectangles in pixels, for a subwindow that is cut to it; nil: not known, or all of it (_maskKnown).
+    NSData *_outline;
+    BOOL _ownerTellsMask;
+    BOOL _maskKnown;
 }
 
 - initWithParentWindow: (X11Window *) parent frame: (CGRect) frame;
@@ -54,6 +58,7 @@
 
 // The window that holds this one has a new height (see -[X11Window placeSubWindows]).
 - (void) parentHeightDidChange;
+- (void) parentOpacityDidChange;
 // Appends where this subwindow draws something, in points from the upper left corner of the parent (CGSDrawnRect).
 - (void) appendDrawnRectsTo: (NSMutableData *) rects;
 @end
