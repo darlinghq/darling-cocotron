@@ -520,6 +520,8 @@ static BOOL hasOverlappingSiblingAbove(NSView *view) {
         BOOL canReusePartial = ![self needsDisplay] || ([self isOpaque] && [self _hasOnlyPartialInvalidRects]);
         if (NS_EXTRA(NSClipView, self)->_copiesOnScroll &&
             _layer == nil &&
+            ![self isRotatedFromBase] &&
+            ![_docView isRotatedFromBase] &&
             !NSIsEmptyRect(overlap) &&
             canReusePartial &&
             dx == floor(dx) && dy == floor(dy) &&
