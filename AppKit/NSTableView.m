@@ -1167,6 +1167,26 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [super adjustPageHeightNew: adjust top: top bottom: bottom limit: limit];
 }
 
+// A page does not end inside a column.
+- (void) adjustPageWidthNew: (CGFloat *) adjust
+                       left: (CGFloat) left
+                      right: (CGFloat) right
+                      limit: (CGFloat) limit
+{
+    const CGFloat tolerance = 0.01;
+    CGFloat edge = *adjust;
+    NSInteger column = [self columnAtPoint: NSMakePoint(edge + tolerance, NSMinY([self bounds]))];
+
+    if (column >= 0 && edge < NSMaxX([self bounds]) - tolerance) {
+        CGFloat start = NSMinX([self rectOfColumn: column]);
+
+        if (start < edge - tolerance && start >= limit - tolerance && start > left + tolerance)
+            *adjust = MAX(start, limit);
+    }
+
+    [super adjustPageWidthNew: adjust left: left right: right limit: limit];
+}
+
 - (NSInteger) columnAtPoint: (NSPoint) point {
     NSInteger column = -1;
     NSRange range;

@@ -86,6 +86,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSPrintOperation (NSViewPrinting)
 - (BOOL) _printCorePageIsOpen;
 - (BOOL) _isAutopaginated;
+- (CGFloat) _autopaginatedScale;
 - (CGAffineTransform) _pageTransform;
 - (void) _setPageTransform: (CGAffineTransform) transform;
 - (BOOL) _usesPrintCore;
@@ -5846,7 +5847,7 @@ static BOOL shouldDrawPageHeaderAndFooter(NSPrintInfo *printInfo) {
 // source does, to shrink a page to the paper. Evidence: that source, and black-box observation on macOS 26.7.3 (tier
 // 2). Test: tests/appkit-print-page-borders.m
 - (CGFloat) _provideTotalScaleFactorForPrintOperation: (NSPrintOperation *) operation {
-    return [operation _isAutopaginated] ? [[operation printInfo] scalingFactor] : 1;
+    return [operation _isAutopaginated] ? [operation _autopaginatedScale] : 1;
 }
 
 // The scale the pages of a printing operation have; the PDF and EPS operations are made at the size of the view.
@@ -5959,19 +5960,67 @@ static NSAttributedString *pageMark(NSString *text) {
 }
 
 - (CGFloat) widthAdjustLimit {
-    return 0.5;
+    return 0.2;
 }
 
 - (CGFloat) heightAdjustLimit {
-    return 0.5;
+    return 0.2;
 }
 
+// Pulls the right edge of a page left so that it does not cut a subview, or this view itself when it is a
+// small control. Mirrors -adjustPageHeightNew:top:bottom:limit: along the x axis.
 - (void) adjustPageWidthNew: (CGFloat *) adjusted
                        left: (CGFloat) left
                       right: (CGFloat) right
                       limit: (CGFloat) limit
 {
-    // FIX, give subviews a chance
+    CGFloat edge = *adjusted;
+    const CGFloat tolerance = 0.01;
+    BOOL narrowed;
+
+    do {
+        narrowed = NO;
+        for (NSView *subview in [[[self subviews] copy] autorelease]) {
+            if ([subview superview] != self || [subview isHidden] || [subview frameRotation] != 0 ||
+                [subview boundsRotation] != 0)
+                continue;
+            NSRect shown = NSIntersectionRect([subview frame], [self bounds]);
+            if (NSIsEmptyRect(shown) || NSMinX(shown) >= edge - tolerance || NSMaxX(shown) <= edge + tolerance)
+                continue;
+
+            CGFloat childLeft = [self convertPoint: NSMakePoint(left, 0) toView: subview].x;
+            CGFloat childEdge = [self convertPoint: NSMakePoint(edge, 0) toView: subview].x;
+            CGFloat childLimit = [self convertPoint: NSMakePoint(limit, 0) toView: subview].x;
+            if (!(childEdge > childLeft))
+                continue;
+            CGFloat answer = childEdge;
+            [subview adjustPageWidthNew: &answer left: childLeft right: childEdge limit: childLimit];
+            answer = [self convertPoint: NSMakePoint(answer, 0) fromView: subview].x;
+            if (answer < limit)
+                answer = limit;
+            if (answer < edge - tolerance) {
+                edge = answer;
+                narrowed = YES;
+            }
+        }
+    } while (narrowed);
+
+    if ([self isKindOfClass: [NSControl class]] && [[self subviews] count] == 0 &&
+        ![self isKindOfClass: [NSTableView class]] && ![self isKindOfClass: [NSMatrix class]] &&
+        ![self isKindOfClass: [NSBrowser class]] && ![self isKindOfClass: [NSScroller class]] &&
+        [[NSPrintOperation currentOperation] view] != self) {
+        NSRect shown = [self bounds];
+        if ([self superview] != nil)
+            shown = NSIntersectionRect(shown, [self convertRect: [[self superview] bounds]
+                                                       fromView: [self superview]]);
+        CGFloat start = NSMinX(shown);
+        CGFloat finish = NSMaxX(shown);
+        if (!NSIsEmptyRect(shown) && start > left + tolerance && start >= limit - tolerance &&
+            start < edge - tolerance && finish > edge + tolerance)
+            edge = MAX(start, limit);
+    }
+
+    *adjusted = edge;
 }
 
 // Raises the bottom edge of a page so that it does not cut a subview, or this view itself when it is a small
