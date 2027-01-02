@@ -41,6 +41,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSRect) _scaledAndAlignedImageFrame: (NSRect) frame;
 @end
 
+@class _NSImageViewAnimationState;
+
 @interface NSImageView (AnimationPrivate)
 - (void) _advanceAnimationFrame: (NSTimer *) timer;
 - (void) _updateAnimationTimer;
