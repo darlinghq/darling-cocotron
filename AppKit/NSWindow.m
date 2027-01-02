@@ -1578,6 +1578,18 @@ static NSArray *onScreenWindowDescriptions(void) {
 
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
+    // The views leave the window first: -viewWillMoveToWindow: and -viewDidMoveToWindow are application
+    // code that may use any part of the window, so nothing of it is released before. The window
+    // reports no content view meanwhile, as on macOS.
+    NSView *contentView = _contentView;
+    _contentView = nil;
+    // The toolbar does not retain its window; one that outlives this window (another owner
+    // holds it, or toolbars with one identifier follow each other's appearance) must not
+    // keep reaching the freed window.
+    [_toolbar _setWindow: nil];
+    [_backgroundView setNextResponder: nil];
+    [_backgroundView _setWindow: nil];
+    [self _dropPendingCursorRects];
     [self _unbindTitleFromContentViewController];
     for (NSUInteger i = 0; i < 3; i++)
         [NS_EXTRA(NSWindow, self)->_standardWindowButtons[i] release];
@@ -1603,19 +1615,12 @@ static NSArray *onScreenWindowDescriptions(void) {
     [delegate release];
     objc_storeWeak((id *) &NS_EXTRA(NSWindow, self)->_windowController, nil);
     objc_storeWeak(&NS_EXTRA(NSWindow, self)->_appearanceSource, nil);
-    // The toolbar does not retain its window; one that outlives this window (another owner
-    // holds it, or toolbars with one identifier follow each other's appearance) must not
-    // keep reaching the freed window.
-    [_toolbar _setWindow: nil];
     [_toolbar release];
     _toolbar = nil;
-    [_backgroundView setNextResponder: nil];
-    [_backgroundView _setWindow: nil];
-    [self _dropPendingCursorRects];
     [_backgroundView release];
     [NS_EXTRA(NSWindow, self)->_menu release];
     [NS_EXTRA(NSWindow, self)->_menuView release];
-    [_contentView release];
+    [contentView release];
     [NS_EXTRA(NSWindow, self)->_contentViewController release];
     [_backgroundColor release];
     [_sharedFieldEditor release];

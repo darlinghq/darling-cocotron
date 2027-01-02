@@ -56,6 +56,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     O2PDFSecurity *_security;
     O2PDFInteger _encryptObjectNumber;
     NSMutableArray *_replacedObjects;
+    O2PDFInteger _startxref;
 }
 
 - initWithData: (NSData *) data;
@@ -79,6 +80,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                       generation: (O2PDFInteger) generation;
 
 - (O2PDFDictionary *) trailer;
+
+// The entry of the newest section that lists the number, of any generation; free entries are not kept.
+- (O2PDFxrefEntry *) entryWithNumber: (O2PDFInteger) number;
+
+// The startxref value that ends the file, as written there. Set on the newest table only.
+- (O2PDFInteger) startxref;
+- (void) setStartxref: (O2PDFInteger) offset;
+
+// The first object number above every /Size and every entry of this table and the ones before it.
+- (O2PDFInteger) objectNumberLimit;
 
 - (void) setPreviousTable: (O2PDFxref *) table;
 // Call when all sections are read.

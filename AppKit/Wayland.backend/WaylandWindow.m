@@ -1078,7 +1078,7 @@ static BOOL isRecent(uint64_t since) {
                           : menu ? kCGSToplevelKindDropdownMenu : kCGSToplevelKindPopupMenu,
         .transientFor = parent != nil ? parent->_cgsWindow : owner != nil ? owner->_cgsWindow : nil,
         .owned = owner != nil,
-        .ownedRect = owner != nil ? [self surfaceRectForAttachment] : CGRectNull,
+        .ownedRect = owner != nil ? [self surfaceRectForAttachmentTo: owner] : CGRectNull,
         .aboveFullscreen = _mappedAboveFullscreen,
         .acceptsKeyboardInput = layerRole && ![self isMenuBar] &&
                                 ([_delegate canBecomeKeyWindow] || [(NSWindow *) _delegate isKeyWindow]),
@@ -1137,9 +1137,16 @@ static BOOL isRecent(uint64_t since) {
 
 // The window's whole surface once it is attached to its owner: the frame with the frame the client draws around it, in the same
 // space as the frame.
-- (CGRect) surfaceRectForAttachment {
+// Whether this window is a sheet and `owner` the window it hangs from.
+- (BOOL) isSheetOf: (WaylandWindow *) owner {
+    return owner != nil && [_delegate respondsToSelector: @selector(isSheet)] && [(NSWindow *) _delegate isSheet] &&
+           owner == [[(NSWindow *) _delegate sheetParent] _platformWindow];
+}
+
+// Where the surface of the window is when it is attached to `owner`: a sheet hanging from its window has no frame.
+- (CGRect) surfaceRectForAttachmentTo: (WaylandWindow *) owner {
     NSRect frame = _frame;
-    if ([self hasTitlebar] && ![self wantsChromeless])
+    if (![self isSheetOf: owner] && [self hasTitlebar] && ![self wantsChromeless])
         frame = NSMakeRect(frame.origin.x - WaylandBorder, frame.origin.y - WaylandBorder,
                            frame.size.width + 2 * WaylandBorder, frame.size.height + 2 * WaylandBorder + WaylandTitleHeight);
     return NSRectToCGRect(frame);
@@ -1155,7 +1162,7 @@ static BOOL isRecent(uint64_t since) {
         return nil;
     for (WaylandWindow *candidate in [_display levelParentCandidatesForWindow: self]) {
         if ([(CGSWindowWayland *) _cgsWindow canShowAsSubsurfaceOf: candidate->_cgsWindow
-                                                      surfaceRect: [self surfaceRectForAttachment]] &&
+                                                      surfaceRect: [self surfaceRectForAttachmentTo: candidate]] &&
             ![self mustBeInFrontOfAWindowOver: candidate])
             return candidate;
     }
@@ -1533,13 +1540,11 @@ static BOOL isRecent(uint64_t since) {
 
 // Whether the window has a title bar (see -setTitlebarKind:).
 - (BOOL) hasTitlebar {
-    // A sheet is drawn over its window on macOS, but xdg-shell lets the compositor place every toplevel and
-    // gives a client no way to put one at a position over its parent. A sheet left without a frame then
-    // appears as a bare rectangle at a place of the compositor's choosing, which looks like a glitch. It is
-    // presented as what the compositor can show well: a dialog related to its window (see
-    // -updateLevelParent) with the compositor's frame.
+    // A sheet hangs from its window without a title bar, as on macOS, when it can be attached to it (see
+    // -ownerForAttachment). As a toplevel it is at a place of the compositor's choosing, where a bare rectangle looks
+    // like a glitch: it is presented as a dialog related to its window (see -updateLevelParent) with a frame.
     if ([_delegate respondsToSelector: @selector(isSheet)] && [(NSWindow *) _delegate isSheet])
-        return YES;
+        return ![self isSheetOf: _subsurfaceOwner];
     return _titlebarKind != kCGSToplevelTitlebarNone;
 }
 
