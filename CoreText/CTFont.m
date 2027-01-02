@@ -2318,12 +2318,14 @@ static bool opbdLookupRecord(const UInt8 *bytes, size_t length, CGGlyph glyph,
 
     uint16_t lookupFormat = readUInt16(bytes + lookupBase);
     uint16_t recordOffset = 0;
+    size_t minRecordOffset = 0;
     bool found = false;
 
     switch (lookupFormat) {
     case 0: {
         if (length < lookupBase + 4)
             return false;
+        minRecordOffset = lookupBase + 4;
         size_t count = (length - (lookupBase + 2)) / 2;
         if ((size_t) glyph >= count)
             return false;
@@ -2335,6 +2337,7 @@ static bool opbdLookupRecord(const UInt8 *bytes, size_t length, CGGlyph glyph,
     case 4: {
         if (length < lookupBase + 12)
             return false;
+        minRecordOffset = lookupBase + 12;
         uint16_t unitSize = readUInt16(bytes + lookupBase + 2);
         uint16_t nUnits = readUInt16(bytes + lookupBase + 4);
         if (unitSize < 6)
@@ -2356,7 +2359,8 @@ static bool opbdLookupRecord(const UInt8 *bytes, size_t length, CGGlyph glyph,
                     uint16_t valuesOffset = readUInt16(bytes + off + 4);
                     size_t delta = (size_t) (glyph - firstGlyph);
                     size_t tableLen = length - lookupBase;
-                    if (valuesOffset <= tableLen && tableLen - valuesOffset >= 2 &&
+                    if (valuesOffset >= 12 && valuesOffset <= tableLen &&
+                        tableLen - valuesOffset >= 2 &&
                         delta < (tableLen - valuesOffset) / 2) {
                         recordOffset = readUInt16(bytes + lookupBase + valuesOffset + delta * 2);
                         found = true;
@@ -2370,6 +2374,7 @@ static bool opbdLookupRecord(const UInt8 *bytes, size_t length, CGGlyph glyph,
     case 6: {
         if (length < lookupBase + 12)
             return false;
+        minRecordOffset = lookupBase + 12;
         uint16_t unitSize = readUInt16(bytes + lookupBase + 2);
         uint16_t nUnits = readUInt16(bytes + lookupBase + 4);
         if (unitSize < 4)
@@ -2393,6 +2398,7 @@ static bool opbdLookupRecord(const UInt8 *bytes, size_t length, CGGlyph glyph,
     case 8: {
         if (length < lookupBase + 6)
             return false;
+        minRecordOffset = lookupBase + 6;
         uint16_t firstGlyph = readUInt16(bytes + lookupBase + 2);
         uint16_t glyphCount = readUInt16(bytes + lookupBase + 4);
         if (glyph < firstGlyph)
@@ -2408,7 +2414,7 @@ static bool opbdLookupRecord(const UInt8 *bytes, size_t length, CGGlyph glyph,
         return false;
     }
 
-    if (!found || recordOffset < 8 || recordOffset > length - 8)
+    if (!found || recordOffset < minRecordOffset || recordOffset > length - 8)
         return false;
 
     for (size_t k = 0; k < 4; k++)
@@ -2431,6 +2437,14 @@ CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font, const CGGlyph *glyphs,
 
     int units = CGFontGetUnitsPerEm(graphicsFont);
     CGFloat scale = units > 0 ? CTFontGetSize(font) / units : 0;
+    if (!isfinite(scale)) {
+        if (boundingRects != NULL) {
+            for (CFIndex i = 0; i < count; i++)
+                boundingRects[i] = CGRectZero;
+        }
+        CGFontRelease(graphicsFont);
+        return CGRectNull;
+    }
     CFDataRef opbdData = CTFontCopyTable(font, kCTFontTableOpbd, kCTFontTableOptionNoOptions);
     const UInt8 *opbdBytes = opbdData != NULL ? CFDataGetBytePtr(opbdData) : NULL;
     CFIndex opbdLen = opbdData != NULL ? CFDataGetLength(opbdData) : 0;
@@ -2467,14 +2481,16 @@ CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font, const CGGlyph *glyphs,
                         face->glyph != NULL &&
                         face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
                         FT_Outline *outline = &face->glyph->outline;
-                        if (values[0] >= 0 && (unsigned int) values[0] < (unsigned int) outline->n_points)
-                            minX = outline->points[values[0]].x;
-                        if (values[1] >= 0 && (unsigned int) values[1] < (unsigned int) outline->n_points)
-                            maxY = outline->points[values[1]].y;
-                        if (values[2] >= 0 && (unsigned int) values[2] < (unsigned int) outline->n_points)
-                            maxX = outline->points[values[2]].x;
-                        if (values[3] >= 0 && (unsigned int) values[3] < (unsigned int) outline->n_points)
-                            minY = outline->points[values[3]].y;
+                        if (outline->points != NULL && outline->n_points > 0) {
+                            if (values[0] >= 0 && (unsigned int) values[0] < (unsigned int) outline->n_points)
+                                minX = outline->points[values[0]].x;
+                            if (values[1] >= 0 && (unsigned int) values[1] < (unsigned int) outline->n_points)
+                                maxY = outline->points[values[1]].y;
+                            if (values[2] >= 0 && (unsigned int) values[2] < (unsigned int) outline->n_points)
+                                maxX = outline->points[values[2]].x;
+                            if (values[3] >= 0 && (unsigned int) values[3] < (unsigned int) outline->n_points)
+                                minY = outline->points[values[3]].y;
+                        }
                     }
                 }
             }
