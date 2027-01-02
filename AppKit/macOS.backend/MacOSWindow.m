@@ -32,7 +32,10 @@
 _Static_assert((NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable |
                 NSWindowStyleMaskResizable) == MAB_STYLE_FRAME_BITS,
                "NSWindowStyleMask");
+_Static_assert(kCGNormalWindowLevel == 0, "kCGNormalWindowLevel");
+#if defined(__clang__)
 _Static_assert(NSNormalWindowLevel == 0, "NSNormalWindowLevel");
+#endif
 _Static_assert(NSAppKitPrivateWindow == MAB_STYLE_PRIVATE, "NSAppKitPrivateWindow");
 
 // What AppKit makes for a menu or as a helper of one, and puts above the other windows: the windows of the menus, the list of a
