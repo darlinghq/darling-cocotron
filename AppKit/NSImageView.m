@@ -26,8 +26,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import <AppKit/NSImageCell.h>
 #import <AppKit/NSImageView.h>
+#import <AppKit/NSMenuItem.h>
 #import <AppKit/NSPasteboard.h>
 #import <AppKit/NSRaise.h>
+#import <AppKit/NSUserInterfaceValidation.h>
+#import <AppKit/NSWindow.h>
 #import <objc/runtime.h>
 
 @interface NSImage (SymbolImage)
@@ -37,6 +40,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSImageView ()
 - (BOOL) _isDragHighlighted;
 - (void) _setDragHighlighted: (BOOL) highlighted;
+- (BOOL) _copyToPasteboard: (NSPasteboard *) pasteboard;
+- (BOOL) _pasteFromPasteboard: (NSPasteboard *) pasteboard;
+- (BOOL) _cutToPasteboard: (NSPasteboard *) pasteboard;
+- (BOOL) _deleteImage;
+- (BOOL) _validateAction: (SEL) action pasteboard: (NSPasteboard *) pasteboard;
 @end
 
 @implementation NSImageView
@@ -125,6 +133,8 @@ static char symbolImageHiddenKey;
     if ([coder allowsKeyedCoding]) {
         if ([coder containsValueForKey: @"NSEditable"])
             [self setEditable: [coder decodeBoolForKey: @"NSEditable"]];
+        if ([coder containsValueForKey: @"NSAllowsCutCopyPaste"])
+            [self setAllowsCutCopyPaste: [coder decodeBoolForKey: @"NSAllowsCutCopyPaste"]];
     } else {
         // A single byte follows the control; its meaning is unknown (no accessor of the
         // view changes with it).
@@ -132,6 +142,12 @@ static char symbolImageHiddenKey;
         [coder decodeValuesOfObjCTypes: "c", &unknown];
     }
     return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding])
+        [coder encodeBool: [self allowsCutCopyPaste] forKey: @"NSAllowsCutCopyPaste"];
 }
 
 - (instancetype) initWithImage: (NSImage *) image {
@@ -160,9 +176,10 @@ static char symbolImageHiddenKey;
     _action = action;
 }
 
+static char imageViewAllowsCutCopyPasteKey;
+
 - (BOOL) allowsCutCopyPaste {
-    // Because cut, copy, paste isn't implemented yet ...
-    return NO;
+    return objc_getAssociatedObject(self, &imageViewAllowsCutCopyPasteKey) != nil;
 }
 
 - (BOOL) animates {
@@ -201,9 +218,12 @@ static char symbolImageHiddenKey;
     return [_cell imageScaling];
 }
 
+- (BOOL) acceptsFirstResponder {
+    return [self isEditable] && [self isEnabled] && ![super refusesFirstResponder];
+}
+
 - (BOOL) refusesFirstResponder {
-    // we don't have an NSCell
-    return YES;
+    return ![self acceptsFirstResponder];
 }
 
 - (BOOL) isEditable {
@@ -216,15 +236,18 @@ static char symbolImageHiddenKey;
 // handles -mouseDown: and -mouseUp: itself; it works on macOS (inferred from the application, not measured
 // on a Mac). Test: tests/appkit-image-view-forwards-mouse.m
 - (void) mouseDown: (NSEvent *) event {
-    if ([self isEditable] || [self action] != NULL)
+    if ([self isEditable] || [self action] != NULL) {
+        if ([self acceptsFirstResponder] && [self window] != nil)
+            [[self window] makeFirstResponder: self];
         [super mouseDown: event];
-    else
+    } else
         [[self nextResponder] mouseDown: event];
 }
 
 - (void) setAllowsCutCopyPaste: (BOOL) allow {
-    if (allow != NO)
-        NSUnimplementedMethod();
+    objc_setAssociatedObject(self, &imageViewAllowsCutCopyPasteKey,
+                             allow ? [NSNumber numberWithBool: YES] : nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 - (void) setAnimates: (BOOL) flag {
@@ -517,6 +540,93 @@ static NSArray *_imageViewDraggedTypes(void) {
 
 - (void) concludeDragOperation: (id<NSDraggingInfo>) sender {
     [self _setDragHighlighted: NO];
+}
+
+- (BOOL) _copyToPasteboard: (NSPasteboard *) pasteboard {
+    NSImage *image = [self image];
+    if (![self allowsCutCopyPaste] || image == nil || pasteboard == nil)
+        return NO;
+
+    NSData *tiffData = [image TIFFRepresentation];
+    if ([tiffData length] == 0)
+        return NO;
+
+    [pasteboard clearContents];
+    return [pasteboard setData: tiffData forType: NSPasteboardTypeTIFF];
+}
+
+- (BOOL) _pasteFromPasteboard: (NSPasteboard *) pasteboard {
+    if (![self allowsCutCopyPaste] || ![self isEditable] || ![self isEnabled] || pasteboard == nil)
+        return NO;
+
+    NSImage *image = [self _imageFromPasteboard: pasteboard];
+    if (image == nil)
+        return NO;
+
+    [self setImage: image];
+    [self sendAction: [self action] to: [self target]];
+    return YES;
+}
+
+- (BOOL) _cutToPasteboard: (NSPasteboard *) pasteboard {
+    if (![self allowsCutCopyPaste] || ![self isEditable] || ![self isEnabled] || [self image] == nil || pasteboard == nil)
+        return NO;
+
+    if (![self _copyToPasteboard: pasteboard])
+        return NO;
+
+    [self setImage: nil];
+    [self sendAction: [self action] to: [self target]];
+    return YES;
+}
+
+- (BOOL) _deleteImage {
+    if (![self allowsCutCopyPaste] || ![self isEditable] || ![self isEnabled] || [self image] == nil)
+        return NO;
+
+    [self setImage: nil];
+    [self sendAction: [self action] to: [self target]];
+    return YES;
+}
+
+- (void) copy: (id) sender {
+    [self _copyToPasteboard: [NSPasteboard generalPasteboard]];
+}
+
+- (void) paste: (id) sender {
+    [self _pasteFromPasteboard: [NSPasteboard generalPasteboard]];
+}
+
+- (void) cut: (id) sender {
+    [self _cutToPasteboard: [NSPasteboard generalPasteboard]];
+}
+
+- (void) delete: (id) sender {
+    [self _deleteImage];
+}
+
+- (BOOL) _validateAction: (SEL) action pasteboard: (NSPasteboard *) pasteboard {
+    if (action == @selector(copy:))
+        return [self allowsCutCopyPaste] && [self image] != nil;
+    if (action == @selector(cut:) || action == @selector(delete:))
+        return [self allowsCutCopyPaste] && [self isEditable] && [self isEnabled] && [self image] != nil;
+    if (action == @selector(paste:))
+        return [self allowsCutCopyPaste] && [self isEditable] && [self isEnabled] &&
+               [self _imageFromPasteboard: pasteboard] != nil;
+    return YES;
+}
+
+- (BOOL) validateUserInterfaceItem: (id<NSValidatedUserInterfaceItem>) item {
+    SEL action = [item action];
+    NSPasteboard *pb = (action == @selector(paste:) && [self allowsCutCopyPaste] &&
+                        [self isEditable] && [self isEnabled])
+            ? [NSPasteboard generalPasteboard]
+            : nil;
+    return [self _validateAction: action pasteboard: pb];
+}
+
+- (BOOL) validateMenuItem: (NSMenuItem *) menuItem {
+    return [self validateUserInterfaceItem: menuItem];
 }
 
 - (void) drawRect: (NSRect) rect {
