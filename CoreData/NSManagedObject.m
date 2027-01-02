@@ -224,6 +224,7 @@ struct _NSManagedObjectState {
     BOOL asking;                           // the context is being asked about the missing row
     BOOL rowFoundGone;                     // emptied: no fetch lists it unless its store does
     BOOL hadContext;                       // it has one, or had one that was deallocated; NO after a reset
+    BOOL everHadContext;                   // also after that
     NSMutableSet *unfiredSets;             // to-many keys whose set was given out but not used
     NSUInteger takingOldValue;             // key-value observing asks what an ordered relationship holds before a change
     NSMutableDictionary *openChanges;      // of modeled properties: key to a stack, see -_willChangeModeledKey:
@@ -926,6 +927,7 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 - (void) _setContext: (NSManagedObjectContext *) context {
     objc_storeWeak((id *) &_context, context);
     _state->hadContext = context != nil;
+    _state->everHadContext |= context != nil;
 }
 
 // Not for an object that has since been inserted into another context.
@@ -1142,16 +1144,21 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
 - (void) willSave {
 }
 
-// The objects a fetched property's request finds, fetched at the first use and kept.
+// The objects a fetched property's request finds, fetched at the first use and kept, or what was set in their place.
+// QUIRK: an object that never had a context has an empty array, and a fetch that fails raises. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 and 27.3 (tier 2), where the array itself fetches, when it is first
+// used. Test: tests/coredata-fetched-property.m
 - (id) _fetchedValueForProperty: (NSFetchedPropertyDescription *) property {
     NSArray *result = [_state->fetched objectForKey: [property name]];
 
     if (result != nil)
-        return [[result retain] autorelease];
+        return (id) result == [NSNull null] ? nil : [[result retain] autorelease];
+    if (_context == nil)
+        return _state->everHadContext ? nil : [NSArray array];
     // the copy takes the variables and the entity of this context; the model's request stays as it is
     NSFetchRequest *request = [[[property fetchRequest] copy] autorelease];
 
-    if (request == nil || _context == nil)
+    if (request == nil)
         return nil;
     if ([request predicate] != nil) {
         NSDictionary *variables = [NSDictionary dictionaryWithObjectsAndKeys:
@@ -1162,30 +1169,20 @@ static id valueInCacheNode(NSAtomicStoreCacheNode *node, NSPropertyDescription *
     NSError *error = nil;
     NSArray *found = [_context executeFetchRequest: request error: &error];
 
-    if (found == nil) {
-        NSLog(@"CoreData: error: the fetched property %@.%@ could not be fetched: %@", [[self entity] name],
-              [property name], error);
-        return nil;
-    }
+    if (found == nil)
+        [NSException raise: NSObjectInaccessibleException
+                    format: @"The fetched property %@.%@ could not be fetched: %@", [[self entity] name], [property name],
+                            [error localizedDescription]];
     result = [NSArray arrayWithArray: found];
-    if (_state->fetched == nil)
-        _state->fetched = [[NSMutableDictionary alloc] init];
-    [_state->fetched setObject: result forKey: [property name]];
+    [self _setFetchedValue: result forKey: [property name]];
     return result;
 }
 
-// QUIRK: a fetched property takes a value, which is read back in place of what its request finds, until it would be
-// fetched anew; the documentation has it read-only. Evidence: black-box observation on Mac OS X 10.14.4 (tier 2),
-// -setValue:forKey: and -setPrimitiveValue:forKey: of NSManagedObject and of a subclass.
-// Test: tests/coredata-fetched-property.m
-- (void) _keepFetchedValue: (id) value forKey: (NSString *) key {
-    if (value == nil) {
-        [_state->fetched removeObjectForKey: key];
-        return;
-    }
+// Kept as what was fetched is: nothing of it is saved, and a refresh drops it.
+- (void) _setFetchedValue: (id) value forKey: (NSString *) key {
     if (_state->fetched == nil)
         _state->fetched = [[NSMutableDictionary alloc] init];
-    [_state->fetched setObject: value forKey: key];
+    [_state->fetched setObject: value ?: [NSNull null] forKey: key];
 }
 
 // The stored value of a modeled property, as key-value coding and the generated accessors reach it.
@@ -1438,7 +1435,7 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
 - (void) _willChangeModeledKey: (NSString *) key {
     NSPropertyDescription *property = [[self entity] _propertyNamed: key];
 
-    // a fetched property never changes, and reading it would fetch
+    // no value of a fetched property is saved or undone, and reading it would fetch
     if (property == nil || _context == nil || [property isKindOfClass: [NSFetchedPropertyDescription class]])
         return;
     id value = DarlingValueNotRead;
@@ -1610,6 +1607,15 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
         [ownGroup endUndoGrouping];
         [refused _raiseInaccessible];
         return;
+    } else if ([property isKindOfClass: [NSFetchedPropertyDescription class]]) {
+        // QUIRK: taken and kept until the object is refreshed; the object counts as updated, without a changed value.
+        // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+        // Test: tests/coredata-fetched-property.m
+        [self willChangeValueForKey: propertyName];
+        [self _setFetchedValue: value forKey: propertyName];
+        [_context _noteUnmodeledChange: self];
+        [self didChangeValueForKey: propertyName];
+        return;
     }
 
     [super setValue: value forKey: propertyName];
@@ -1618,15 +1624,9 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
 - (void) setValue: value forKey: (NSString *) key {
     NSPropertyDescription *property = [[self entity] _propertyForKey: key];
 
-    if ([property isKindOfClass: [NSFetchedPropertyDescription class]] &&
-        [[self entity] _classSetterKeyForProperty: property ofClass: [self class]] == nil) {
-        [self willChangeValueForKey: key];
-        [self _keepFetchedValue: value forKey: [property name]];
-        [self didChangeValueForKey: key];
-        return;
-    }
     if (![property isKindOfClass: [NSAttributeDescription class]] &&
-        ![property isKindOfClass: [NSRelationshipDescription class]]) {
+        ![property isKindOfClass: [NSRelationshipDescription class]] &&
+        ![property isKindOfClass: [NSFetchedPropertyDescription class]]) {
         [super setValue: value forKey: key];
         return;
     }
@@ -1768,7 +1768,9 @@ static NSString *const DarlingValueNotRead = @"DarlingValueNotRead";
     NSRelationshipDescription *relationship = [self _relationshipNamed: key];
 
     if ([[[self entity] _propertyNamed: key] isKindOfClass: [NSFetchedPropertyDescription class]]) {
-        [self _keepFetchedValue: value forKey: key];
+        if (_isFault)
+            [self _use: key];
+        [self _setFetchedValue: value forKey: key];
         return;
     }
     // also for nil: the pair around it takes the object out of the inverse

@@ -63,6 +63,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) getStreamForKey: (const char *) key value: (O2PDFStream **) streamp;
 - (NSUInteger) count;
 - (O2PDFInteger) objectNumberOfReferenceForKey: (const char *) key;
+// The value as it is written in the dictionary, a reference not followed; nil when the key is absent.
+- (O2PDFObject *) rawObjectForKey: (const char *) key;
+// As applyFunction:info:, but a reference is handed over as it is, not the object it refers to.
+- (void) applyRawFunction: (void (*)(const char *key, O2PDFObject *value,
+                                    void *info)) function
+                     info: (void *) info;
 - (void) applyFunction: (void (*)(const char *key, O2PDFObject *value,
                                  void *info)) function
                   info: (void *) info;
