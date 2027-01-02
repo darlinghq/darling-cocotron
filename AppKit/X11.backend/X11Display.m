@@ -499,11 +499,11 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         // window we have unmapped; an ordered-out window must not become key.
         if (window != nil && ![window isMapped])
             return;
-        if ([delegate attachedSheet]) {
-            [[delegate attachedSheet] makeKeyAndOrderFront: delegate];
-            return;
-        }
+        // The window has the focus for its sheet too (see -[X11Window makeKey]): the application is active, and the
+        // sheet, which the window manager may have put behind the window, is in front of it and key.
         [self windowHoldsFocus: window];
+        if ([delegate attachedSheet] != nil)
+            [[delegate attachedSheet] makeKeyAndOrderFront: delegate];
         [self updatePointerConfinement];
         return;
     }

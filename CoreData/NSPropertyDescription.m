@@ -107,7 +107,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     _indexed = [coder decodeBoolForKey: @"NSIsIndexed"];
     _indexedBySpotlight = [coder decodeBoolForKey: @"NSIndexedBySpotlight"];
     _storedInExternalRecord = [coder decodeBoolForKey: @"NSIsStoredInTruth"];
-    // GUESS: the key an entity has its user info under; a property's is not documented
+    // the key an entity has its user info under, and a property too in an archive made on macOS 26.7.3
     _userInfo = [[coder decodeObjectForKey: @"NSUserInfo"] copy];
 
     return self;

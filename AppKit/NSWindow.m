@@ -5475,6 +5475,20 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     for (NSGestureRecognizer *recognizer in recognizers)
         [recognizer _receiveEvent: event];
 
+    switch ([event type]) {
+    case NSLeftMouseDown:
+    case NSRightMouseDown:
+    case NSOtherMouseDown: {
+        // The user acts on what the tool tip describes, and it would cover that.
+        NSToolTipWindow *toolTipWindow = [NSToolTipWindow _existingSharedToolTipWindow];
+        if (toolTipWindow != nil && [toolTipWindow _trackingWindow] == self)
+            [toolTipWindow _hideUntilPointerLeaves];
+        break;
+    }
+    default:
+        break;
+    }
+
     BOOL shouldValidateToolbarItems = YES;
     // OK let's see if anyone else wants it.
     switch ([event type]) {
@@ -6961,6 +6975,11 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
     [NS_EXTRA(NSWindow, self)->_sheetContext release];
     NS_EXTRA(NSWindow, self)->_sheetContext = nil;
+
+    // The window the sheet was attached to has the keyboard again. Where it held the window system's focus for the sheet,
+    // no focus change tells it.
+    if ([sheet isKeyWindow])
+        [self makeKeyWindow];
 
     [self postNotificationName: NSWindowDidEndSheetNotification];
     [NSPopover _windowWasOrderedOut: sheet];
