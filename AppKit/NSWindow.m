@@ -1033,6 +1033,20 @@ static BOOL menuStripMainTouched;
            [self _menuStripPossible] && [self _hasMenuItemsToShow];
 }
 
+// Whether a visible titled non-panel window uses a full-size content view and therefore relies on
+// the screen menu bar when the backend can show one. Keeping the screen menu bar while such a window
+// is on screen prevents a secondary titled window (such as Settings) from taking the bar into its frame.
+- (BOOL) _usesScreenMenuBarForFullSizeContent {
+    NSWindowStyleMask styleMask = NS_EXTRA(NSWindow, self)->_styleMask;
+
+    return [self isVisible] && ![self isMiniaturized] && ![self isSheet] &&
+           [NSApp modalWindow] != self && ![self isKindOfClass: [NSPanel class]] &&
+           ![self _isAuxiliaryWindow] && [self canBecomeMainWindow] &&
+           (styleMask & NSTitledWindowMask) != 0 &&
+           (styleMask & NSWindowStyleMaskFullSizeContentView) != 0 &&
+           (styleMask & NSWindowStyleMaskFullScreen) == 0;
+}
+
 // Whether the program declares the window auxiliary. Apple documents NSWindowCollectionBehaviorFullScreenAuxiliary for
 // full screen only. Reading it for the strip as well is Darling's own design decision: macOS has no menu inside windows,
 // so there is nothing to follow there.
@@ -1091,9 +1105,12 @@ static BOOL menuStripMainTouched;
 // While the main window cannot carry it (a sheet, a panel or a modal window is main, or there is none: the application
 // is not active, or the main window was closed and no other has taken over yet), the window that was main most recently
 // and could carry it keeps it, as long as it is shown. An auxiliary window (-_isAuxiliaryWindow) does not take it from a
-// window that is not one and can carry it; it has it only while there is no such window. A window of another framework
-// of the process (a Carbon window) that was made main more recently takes it from all of them
-// (_CGSMenuStripGoesToOwner()). With no window to carry it, the menu bar along the top of the screen is shown
+// window that is not one and can carry it; it has it only while there is no such window. While any visible titled
+// non-panel window with a full-size content view is on screen and the backend can show the screen menu bar for the
+// application's main menu, no window takes the strip so the screen menu bar stays in place instead of moving into a
+// secondary window (such as Settings). A window of another framework of the process (a Carbon window) that was made
+// main more recently takes it from all of them (_CGSMenuStripGoesToOwner()). With no window to carry it, the menu bar
+// along the top of the screen is shown
 // (NSMenuBarController).
 + (void) _updateMainWindowMenuStrips {
     static char stripOwner;
@@ -1118,27 +1135,41 @@ static BOOL menuStripMainTouched;
     }
     menuStripMainTouched = NO;
 
-    for (NSWindow *window in windows) {
-        NSUInteger sequence = NS_EXTRA(NSWindow, window)->_menuStripMainSequence;
-
-        if (![window _canCarryMainWindowMenuStrip])
-            continue;
-        if (chosen == nil) {
-            if (sequence != 0)
-                chosen = window;
-        } else if ([window _isAuxiliaryWindow] != [chosen _isAuxiliaryWindow]) {
-            if (![window _isAuxiliaryWindow])
-                chosen = window;
-        } else if (sequence > NS_EXTRA(NSWindow, chosen)->_menuStripMainSequence) {
-            chosen = window;
+    BOOL keepScreenBar = NO;
+    if (![NSWindow _menuStripIsOnlyMenu] && [[NSApp mainMenu] numberOfItems] > 0) {
+        for (NSWindow *window in windows) {
+            if ([window _usesScreenMenuBarForFullSizeContent]) {
+                keepScreenBar = YES;
+                break;
+            }
         }
     }
-    // Rather than an auxiliary window, a window that was never main, if one can carry it.
-    if ([chosen _isAuxiliaryWindow]) {
+
+    if (keepScreenBar) {
+        madeMain = NO;
+    } else {
         for (NSWindow *window in windows) {
-            if (![window _isAuxiliaryWindow] && [window _canCarryMainWindowMenuStrip]) {
+            NSUInteger sequence = NS_EXTRA(NSWindow, window)->_menuStripMainSequence;
+
+            if (![window _canCarryMainWindowMenuStrip])
+                continue;
+            if (chosen == nil) {
+                if (sequence != 0)
+                    chosen = window;
+            } else if ([window _isAuxiliaryWindow] != [chosen _isAuxiliaryWindow]) {
+                if (![window _isAuxiliaryWindow])
+                    chosen = window;
+            } else if (sequence > NS_EXTRA(NSWindow, chosen)->_menuStripMainSequence) {
                 chosen = window;
-                break;
+            }
+        }
+        // Rather than an auxiliary window, a window that was never main, if one can carry it.
+        if ([chosen _isAuxiliaryWindow]) {
+            for (NSWindow *window in windows) {
+                if (![window _isAuxiliaryWindow] && [window _canCarryMainWindowMenuStrip]) {
+                    chosen = window;
+                    break;
+                }
             }
         }
     }
@@ -5151,6 +5182,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             ![self isExcludedFromWindowsMenu]) {
             [NSApp changeWindowsItem: self title: NS_EXTRA(NSWindow, self)->_title filename: NO];
         }
+        [NSWindow _updateMainWindowMenuStrips];
         break;
 
     case NSWindowBelow:
@@ -5173,6 +5205,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
             ![self isExcludedFromWindowsMenu]) {
             [NSApp changeWindowsItem: self title: NS_EXTRA(NSWindow, self)->_title filename: NO];
         }
+        [NSWindow _updateMainWindowMenuStrips];
         break;
 
     case NSWindowOut:
