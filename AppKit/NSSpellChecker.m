@@ -26,12 +26,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPanel.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSpellChecker.h>
+#import <AppKit/NSViewController.h>
 #import <Foundation/NSBundle.h>
 #import <Foundation/NSNumber.h>
 #import <Foundation/NSOrthography.h>
 #import <dispatch/dispatch.h>
 #import <Foundation/NSUserDefaults.h>
 #import <AppKit/NSPrivateConstants.h>
+#import <objc/runtime.h>
+#include <math.h>
 #include "darling-ustring.h"
 
 // Values observed on macOS 26.1 (black-box probe of the public constants).
@@ -130,10 +133,15 @@ static NSDictionary *languageOptions(NSString *language) {
     return self;
 }
 
+static char kSubstitutionsAccessoryVCKey;
+static char kInstalledAccessoryHeightKey;
+static char kBasePanelMinSizeKey;
+
 - (void) dealloc {
     [_tagToData release];
     [_learnedWords release];
     [_language release];
+    [_accessoryView release];
     [super dealloc];
 }
 
@@ -264,6 +272,8 @@ static NSSpellChecker *shared = nil;
         [view setFrameOrigin: NSMakePoint(0, 10)];
         [[_spellingPanel contentView] addSubview: view];
         [_spellingPanel setMinSize: frame.size];
+        if (_accessoryView != nil)
+            [self _installAccessoryView: nil];
         [_spellingPanel center];
     }
 
@@ -288,22 +298,96 @@ static NSSpellChecker *shared = nil;
     return _accessoryView;
 }
 
+- (void) _installAccessoryView: (NSView *) oldView {
+    NSView *content = [_spellingPanel contentView];
+    NSNumber *prevHeightObj = objc_getAssociatedObject(self, &kInstalledAccessoryHeightKey);
+    CGFloat oldHeight = (oldView != nil && [oldView superview] == content && prevHeightObj != nil)
+                                ? (CGFloat) [prevHeightObj doubleValue]
+                                : 0.0;
+    CGFloat newHeight = _accessoryView != nil ? NSHeight([_accessoryView frame]) : 0.0;
+    if (!isfinite(oldHeight) || oldHeight <= 0.0)
+        oldHeight = 0.0;
+    if (!isfinite(newHeight) || newHeight <= 0.0)
+        newHeight = 0.0;
+
+    if (oldView != nil && [oldView superview] == content)
+        [oldView removeFromSuperview];
+
+    NSValue *baseMinObj = objc_getAssociatedObject(self, &kBasePanelMinSizeKey);
+    if (baseMinObj == nil) {
+        baseMinObj = [NSValue valueWithSize: [_spellingPanel minSize]];
+        objc_setAssociatedObject(self, &kBasePanelMinSizeKey, baseMinObj,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    NSSize baseMin = [baseMinObj sizeValue];
+    CGFloat newWidth = (_accessoryView != nil && isfinite(NSWidth([_accessoryView frame])) &&
+                        NSWidth([_accessoryView frame]) > 0.0)
+                               ? NSWidth([_accessoryView frame])
+                               : 0.0;
+    CGFloat delta = newHeight - oldHeight;
+
+    BOOL resizes = [content autoresizesSubviews];
+    [content setAutoresizesSubviews: NO];
+    if (delta != 0.0 || newWidth > NSWidth([content bounds])) {
+        NSRect panelFrame = [_spellingPanel frame];
+        CGFloat nextHeight = panelFrame.size.height + delta;
+        if (nextHeight < 0.0)
+            nextHeight = 0.0;
+        CGFloat appliedDelta = nextHeight - panelFrame.size.height;
+        panelFrame.size.height = nextHeight;
+        panelFrame.origin.y -= appliedDelta;
+        if (newWidth > NSWidth([content bounds]))
+            panelFrame.size.width += (newWidth - NSWidth([content bounds]));
+        [_spellingPanel setFrame: panelFrame display: NO];
+        if (appliedDelta != 0.0) {
+            for (NSView *subview in [content subviews]) {
+                if (subview != _accessoryView) {
+                    NSPoint origin = [subview frame].origin;
+                    [subview setFrameOrigin: NSMakePoint(origin.x, origin.y + appliedDelta)];
+                }
+            }
+        }
+    }
+    [content setAutoresizesSubviews: resizes];
+
+    [_spellingPanel setMinSize: NSMakeSize(MAX(baseMin.width, newWidth),
+                                           baseMin.height + newHeight)];
+
+    if (_accessoryView != nil) {
+        NSRect f = [_accessoryView frame];
+        f.origin.x = 0.0;
+        f.origin.y = 0.0;
+        [_accessoryView setFrame: f];
+        [content addSubview: _accessoryView];
+    }
+
+    objc_setAssociatedObject(self, &kInstalledAccessoryHeightKey,
+                             [NSNumber numberWithDouble: (double) newHeight],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
 - (void) setAccessoryView: (NSView *) view {
-    view = [view retain];
-    [_accessoryView release];
-    _accessoryView = view;
-    NSUnimplementedMethod();
+    if (_accessoryView == view)
+        return;
+
+    NSView *oldView = _accessoryView;
+    _accessoryView = [view retain];
+
+    if (_spellingPanel != nil)
+        [self _installAccessoryView: oldView];
+
+    [oldView release];
 }
 
 - (NSViewController *) substitutionsPanelAccessoryViewController {
-    NSUnimplementedMethod();
-    return 0;
+    return objc_getAssociatedObject(self, &kSubstitutionsAccessoryVCKey);
 }
 
 - (void) setSubstitutionsPanelAccessoryViewController:
         (NSViewController *) viewController
 {
-    NSUnimplementedMethod();
+    objc_setAssociatedObject(self, &kSubstitutionsAccessoryVCKey, viewController,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 #pragma mark -
@@ -651,7 +735,7 @@ static BOOL characterIsOneOf(unichar character, const unichar *characters, size_
 }
 
 - (void) closeSpellDocumentWithTag: (NSInteger) tag {
-    NSUnimplementedMethod();
+    [_tagToData removeObjectForKey: [NSNumber numberWithInteger: tag]];
 }
 
 - (void) ignoreWord: (NSString *) word inSpellDocumentWithTag: (NSInteger) tag {
@@ -669,7 +753,7 @@ static BOOL characterIsOneOf(unichar character, const unichar *characters, size_
 }
 
 - (void) setWordFieldStringValue: (NSString *) string {
-    NSUnimplementedMethod();
+    [[self _spellingViewController] setWordFieldStringValue: string];
 }
 
 - (void) updateSpellingPanelWithMisspelledWord: (NSString *) word {
@@ -724,14 +808,71 @@ static BOOL characterIsOneOf(unichar character, const unichar *characters, size_
         [_learnedWords addObject: [[word copy] autorelease]];
 }
 
+static BOOL languageMatches(NSString *tag, NSString *prefix) {
+    return [tag isEqualToString: prefix] ||
+           [tag hasPrefix: [prefix stringByAppendingString: @"-"]];
+}
+
 - (NSArray *) userQuotesArrayForLanguage: (NSString *) language {
-    NSUnimplementedMethod();
-    return 0;
+    NSString *lang = [self _languageOrDefault: language];
+    if (lang != nil && [lang length] > 0) {
+        NSString *lower = [[lang lowercaseString]
+                stringByReplacingOccurrencesOfString: @"_"
+                                          withString: @"-"];
+        if (languageMatches(lower, @"de-ch") || languageMatches(lower, @"fr")) {
+            return [NSArray arrayWithObjects: DARLING_USTR("\u00AB"),
+                                              DARLING_USTR("\u00BB"),
+                                              DARLING_USTR("\u2039"),
+                                              DARLING_USTR("\u203A"), nil];
+        }
+        if (languageMatches(lower, @"de")) {
+            return [NSArray arrayWithObjects: DARLING_USTR("\u201E"),
+                                              DARLING_USTR("\u201C"),
+                                              DARLING_USTR("\u201A"),
+                                              DARLING_USTR("\u2018"), nil];
+        }
+        if (languageMatches(lower, @"ru")) {
+            return [NSArray arrayWithObjects: DARLING_USTR("\u00AB"),
+                                              DARLING_USTR("\u00BB"),
+                                              DARLING_USTR("\u201E"),
+                                              DARLING_USTR("\u201C"), nil];
+        }
+        if (languageMatches(lower, @"ja") || languageMatches(lower, @"zh-hant")) {
+            return [NSArray arrayWithObjects: DARLING_USTR("\u300C"),
+                                              DARLING_USTR("\u300D"),
+                                              DARLING_USTR("\u300E"),
+                                              DARLING_USTR("\u300F"), nil];
+        }
+    }
+    return [NSArray arrayWithObjects: DARLING_USTR("\u201C"),
+                                      DARLING_USTR("\u201D"),
+                                      DARLING_USTR("\u2018"),
+                                      DARLING_USTR("\u2019"), nil];
 }
 
 - (NSDictionary *) userReplacementsDictionary {
-    NSUnimplementedMethod();
-    return 0;
+    NSArray *items = [[NSUserDefaults standardUserDefaults]
+            arrayForKey: @"NSUserDictionaryReplacementItems"];
+    if (![items isKindOfClass: [NSArray class]] || [items count] == 0)
+        return [NSDictionary dictionary];
+
+    NSMutableDictionary *result = [NSMutableDictionary dictionary];
+    for (id item in items) {
+        if (![item isKindOfClass: [NSDictionary class]])
+            continue;
+        id onValue = [item objectForKey: @"on"];
+        if (onValue != nil &&
+            ([onValue isKindOfClass: [NSNumber class]] ||
+             [onValue isKindOfClass: [NSString class]]) &&
+            ![onValue boolValue])
+            continue;
+        id key = [item objectForKey: @"replace"];
+        id replacement = [item objectForKey: @"with"];
+        if ([key isKindOfClass: [NSString class]] && [key length] > 0 &&
+            [replacement isKindOfClass: [NSString class]])
+            [result setObject: replacement forKey: key];
+    }
+    return [NSDictionary dictionaryWithDictionary: result];
 }
 
 #pragma mark -
