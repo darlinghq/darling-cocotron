@@ -356,9 +356,41 @@ static uint32_t hostStyle(unsigned int mask) {
     return nil;
 }
 
+typedef struct {
+    NSData *data;
+    size_t width, height, rowBytes;
+} cgs_contents_copy;
+
+static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize size, void *context) {
+    cgs_contents_copy *out = context;
+    if (bytes == NULL || size.width < 1 || size.height < 1)
+        return;
+    size_t w = (size_t) size.width, h = (size_t) size.height;
+    if (rowBytes < w * 4 || h > SIZE_MAX / rowBytes)
+        return;
+    out->data = [[NSData alloc] initWithBytes: bytes length: h * rowBytes];
+    if (out->data != nil) {
+        out->width = w;
+        out->height = h;
+        out->rowBytes = rowBytes;
+    }
+}
+
 - (void) presentRect: (CGRect) rect {
-    [NSException raise: NSInvalidArgumentException
-                format: @"macOS.backend: presentRect: is not supported, present through presentBackingBytes:"];
+    if (_invalidated || _hwin == NULL)
+        return;
+    cgs_contents_copy copy = {nil, 0, 0, 0};
+    [self withContentsFunction: copyContentsForPresent context: &copy];
+    if (copy.data == nil)
+        return;
+    [self presentBackingBytes: [copy.data bytes]
+                        width: copy.width
+                       height: copy.height
+                  bytesPerRow: copy.rowBytes
+                       damage: rect
+                       opaque: YES
+                        owner: copy.data];
+    [copy.data release];
 }
 
 #pragma mark - Present
