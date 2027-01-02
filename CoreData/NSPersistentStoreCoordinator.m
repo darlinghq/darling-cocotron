@@ -660,9 +660,6 @@ static BOOL sameFile(NSString *path, NSString *other) {
     NSManagedObjectModel *model = [self managedObjectModel];
 
     if ([_stores count] == 0) {
-        [NSException
-                 raise: NSInvalidArgumentException
-                format: @"-[%@ %s] no persistent stores", [self class], _cmd];
         return nil;
     }
 
