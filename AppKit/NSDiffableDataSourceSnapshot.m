@@ -29,6 +29,7 @@
         _items = [NSMutableArray new];
         _reloadedSections = [NSMutableArray new];
         _reloadedItems = [NSMutableArray new];
+        _allItemIdentifiers = [NSMutableSet new];
     }
     return self;
 }
@@ -38,6 +39,7 @@
     [_items release];
     [_reloadedSections release];
     [_reloadedItems release];
+    [_allItemIdentifiers release];
     [super dealloc];
 }
 
@@ -51,20 +53,16 @@
     }
     [copy->_reloadedSections addObjectsFromArray: _reloadedSections];
     [copy->_reloadedItems addObjectsFromArray: _reloadedItems];
+    [copy->_allItemIdentifiers unionSet: _allItemIdentifiers];
     return copy;
 }
 
 
+// QUIRK: a section or an item that has to be in the snapshot and is not, and an identifier given twice, raise
+// NSInternalInconsistencyException. The documentation only says that numberOfItemsInSection: raises. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-diffable-snapshot.m
 - (void) raise: (NSString *) why {
-    [NSException raise: NSInvalidArgumentException
-                format: @"NSDiffableDataSourceSnapshot: %@ (GUESS: raising is not in the public documentation)", why];
-}
-
-// Public reports of the UIKit implementation of the same class name NSInternalInconsistencyException for identifiers that
-// are not unique; GUESS (not in the public documentation, not observed on AppKit) that AppKit does the same.
-- (void) raiseNotUnique: (NSString *) why {
-    [NSException raise: NSInternalInconsistencyException
-                format: @"NSDiffableDataSourceSnapshot: %@ (GUESS: raising is not in the public documentation)", why];
+    [NSException raise: NSInternalInconsistencyException format: @"NSDiffableDataSourceSnapshot: %@", why];
 }
 
 - (NSInteger) indexOfSectionIdentifier: (id) identifier {
@@ -118,25 +116,32 @@
     return section;
 }
 
-// New identifiers must be unique among themselves and absent from the snapshot.
+// New sections must be unique among themselves and absent from the snapshot.
 - (void) checkNewSections: (NSArray *) identifiers {
-    NSMutableArray *seen = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet setWithArray: _sections];
     for (id identifier in identifiers) {
-        if ([_sections containsObject: identifier] || [seen containsObject: identifier]) {
-            [self raiseNotUnique: [NSString stringWithFormat: @"section identifier %@ is already in the snapshot", identifier]];
+        if ([seen containsObject: identifier]) {
+            [self raise: [NSString stringWithFormat: @"section identifier %@ is already in the snapshot", identifier]];
         }
         [seen addObject: identifier];
     }
 }
 
-- (void) checkNewItems: (NSArray *) identifiers {
-    NSMutableArray *seen = [NSMutableArray array];
+// QUIRK: an item that the snapshot has already leaves its old place, as if it were moved. Not documented. Evidence: black-box
+// observation on macOS 26.7.3 (tier 2). Test: tests/appkit-diffable-snapshot.m
+- (void) prepareNewItems: (NSArray *) identifiers besideItem: (id) anchor {
+    NSMutableSet *seen = [NSMutableSet setWithCapacity: [identifiers count]];
+    NSMutableArray *present = [NSMutableArray array];
     for (id identifier in identifiers) {
-        if ([self sectionIndexOfItem: identifier position: NULL] != NSNotFound || [seen containsObject: identifier]) {
-            [self raiseNotUnique: [NSString stringWithFormat: @"item identifier %@ is already in the snapshot", identifier]];
-        }
+        if ([seen containsObject: identifier])
+            [self raise: [NSString stringWithFormat: @"item identifier %@ is given twice", identifier]];
+        if (anchor != nil && [identifier isEqual: anchor])
+            [self raise: [NSString stringWithFormat: @"item identifier %@ cannot be inserted beside itself", identifier]];
         [seen addObject: identifier];
+        if ([_allItemIdentifiers containsObject: identifier])
+            [present addObject: identifier];
     }
+    [self deleteItemsWithIdentifiers: present];
 }
 
 
@@ -200,17 +205,18 @@
     [self insertSections: identifiers atIndex: index + 1];
 }
 
-// Validate everything first so that a call with an absent identifier changes nothing.
+// QUIRK: identifiers that are not in the snapshot are passed over. Not documented. Evidence: black-box observation on macOS
+// 26.7.3 (tier 2). Test: tests/appkit-diffable-snapshot.m
 - (void) deleteSectionsWithIdentifiers: (NSArray *) identifiers {
-    for (id identifier in identifiers) {
-        [self existingSectionIndex: identifier];
-    }
     for (id identifier in identifiers) {
         NSUInteger index = [_sections indexOfObject: identifier];
         if (index == NSNotFound) {
             continue;
         }
-        [_reloadedItems removeObjectsInArray: [_items objectAtIndex: index]];
+        NSArray *items = [_items objectAtIndex: index];
+        [_reloadedItems removeObjectsInArray: items];
+        for (id item in items)
+            [_allItemIdentifiers removeObject: item];
         [_sections removeObjectAtIndex: index];
         [_items removeObjectAtIndex: index];
         [_reloadedSections removeObject: identifier];
@@ -255,22 +261,26 @@
     if (![_sections count]) {
         [self raise: @"there is no section to append items to"];
     }
-    [self checkNewItems: identifiers];
+    [self prepareNewItems: identifiers besideItem: nil];
     [[_items lastObject] addObjectsFromArray: identifiers];
+    [_allItemIdentifiers addObjectsFromArray: identifiers];
 }
 
 - (void) appendItemsWithIdentifiers: (NSArray *) identifiers intoSectionWithIdentifier: (id) sectionIdentifier {
     NSUInteger section = [self existingSectionIndex: sectionIdentifier];
-    [self checkNewItems: identifiers];
+    [self prepareNewItems: identifiers besideItem: nil];
     [[_items objectAtIndex: section] addObjectsFromArray: identifiers];
+    [_allItemIdentifiers addObjectsFromArray: identifiers];
 }
 
 - (void) insertItems: (NSArray *) identifiers relativeTo: (id) anchor offset: (NSUInteger) offset {
     NSUInteger position;
+    [self existingItemSection: anchor position: NULL];
+    [self prepareNewItems: identifiers besideItem: anchor];
     NSUInteger section = [self existingItemSection: anchor position: &position];
-    [self checkNewItems: identifiers];
     NSIndexSet *at = [NSIndexSet indexSetWithIndexesInRange: NSMakeRange(position + offset, [identifiers count])];
     [[_items objectAtIndex: section] insertObjects: identifiers atIndexes: at];
+    [_allItemIdentifiers addObjectsFromArray: identifiers];
 }
 
 - (void) insertItemsWithIdentifiers: (NSArray *) identifiers beforeItemWithIdentifier: (id) anchor {
@@ -283,9 +293,6 @@
 
 - (void) deleteItemsWithIdentifiers: (NSArray *) identifiers {
     for (id identifier in identifiers) {
-        [self existingItemSection: identifier position: NULL];
-    }
-    for (id identifier in identifiers) {
         NSUInteger position;
         NSUInteger section = [self sectionIndexOfItem: identifier position: &position];
         if (section == NSNotFound) {
@@ -293,15 +300,18 @@
         }
         [[_items objectAtIndex: section] removeObjectAtIndex: position];
         [_reloadedItems removeObject: identifier];
+        [_allItemIdentifiers removeObject: identifier];
     }
 }
 
-// The sections stay, empty (GUESS: the documentation does not say whether sections survive).
+// QUIRK: the sections go too. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-diffable-snapshot.m
 - (void) deleteAllItems {
-    for (NSMutableArray *items in _items) {
-        [items removeAllObjects];
-    }
+    [_sections removeAllObjects];
+    [_items removeAllObjects];
+    [_reloadedSections removeAllObjects];
     [_reloadedItems removeAllObjects];
+    [_allItemIdentifiers removeAllObjects];
 }
 
 - (void) moveItem: (id) identifier to: (id) anchor offset: (NSUInteger) offset {
@@ -343,6 +353,15 @@
 
 - (NSArray *) reloadedItemIdentifiers {
     return [[_reloadedItems copy] autorelease];
+}
+
+- (NSArray *) _itemsInSectionAtIndex: (NSUInteger) index {
+    return [_items objectAtIndex: index];
+}
+
+- (void) _clearReloadMarks {
+    [_reloadedSections removeAllObjects];
+    [_reloadedItems removeAllObjects];
 }
 
 @end

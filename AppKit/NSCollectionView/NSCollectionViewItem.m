@@ -265,3 +265,19 @@ static id copyOf(id object, id prototype, id item, NSArray *views, NSArray *copi
 }
 
 @end
+
+#import "../NSViewDraggingImage-Private.h"
+#import <AppKit/NSImageView.h>
+#import <AppKit/NSTextField.h>
+
+@implementation NSCollectionViewItem (DraggingImage)
+
+- (NSArray *) draggingImageComponents {
+    NSMutableArray *components = [NSMutableArray arrayWithCapacity: 2];
+    NSView *container = [self view];
+    NSAddViewDraggingImageComponent(components, [self imageView], container, NSDraggingImageComponentIconKey);
+    NSAddViewDraggingImageComponent(components, [self textField], container, NSDraggingImageComponentLabelKey);
+    return components;
+}
+
+@end

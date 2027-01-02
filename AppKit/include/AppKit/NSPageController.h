@@ -42,6 +42,7 @@ typedef NS_ENUM(NSInteger, NSPageControllerTransitionStyle) {
         NSMutableDictionary *_viewControllersByIdentifier;
         NSInteger _selectedIndex;
         NSPageControllerTransitionStyle _transitionStyle;
+        NSUInteger _animatorCalls; // in progress: these tell the delegate nothing
     NS_EXTRA_IVARS_END(NSPageController)
 }
 

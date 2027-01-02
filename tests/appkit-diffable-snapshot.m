@@ -5,7 +5,7 @@
 
 // The members are the ones Apple's documentation lists (numberOfItemsInSection: throws for an unknown section is
 // documented). Everything marked GUESS is not in the public documentation: raising for a duplicate identifier or an
-// absent anchor, the sections surviving deleteAllItems, the reload marks. Each GUESS EXPECT pins one of those.
+// absent anchor, the sections going with deleteAllItems, the reload marks; all but the reload marks observed on macOS 26.7.3.
 static BOOL raisesNamed(NSString *name, void (^block)(void)) {
     @try {
         block();
@@ -14,7 +14,7 @@ static BOOL raisesNamed(NSString *name, void (^block)(void)) {
     }
     return NO;
 }
-static BOOL raises(void (^block)(void)) { return raisesNamed(NSInvalidArgumentException, block); }
+static BOOL raises(void (^block)(void)) { return raisesNamed(NSInternalInconsistencyException, block); }
 static BOOL notUnique(void (^block)(void)) { return raisesNamed(NSInternalInconsistencyException, block); }
 
 int main(void) {
@@ -65,11 +65,12 @@ int main(void) {
     EXPECT([[s itemIdentifiersInSectionWithIdentifier: @"A"] isEqual: (@[ @"a1", @"a2" ])], "delete items");
     [s deleteItemsWithIdentifiers: @[ @"a1", @"a2" ]];
     EXPECT([s.sectionIdentifiers containsObject: @"A"] && [s numberOfItemsInSection: @"A"] == 0,
-           "GUESS: deleting the last item of a section keeps the section");
+           "deleting the last item of a section keeps the section");
     [s deleteSectionsWithIdentifiers: @[ @"S0", @"S1" ]];
     EXPECT([s.sectionIdentifiers isEqual: (@[ @"A", @"B" ])] && s.numberOfItems == 2, "delete sections");
     [s deleteAllItems];
-    EXPECT(s.numberOfItems == 0 && s.numberOfSections == 2, "GUESS: deleteAllItems keeps the sections");
+    EXPECT(s.numberOfItems == 0 && s.numberOfSections == 0, "deleteAllItems deletes the sections too");
+    [s appendSectionsWithIdentifiers: @[ a, b ]];
 
     [s appendItemsWithIdentifiers: @[ @"x", @"y" ] intoSectionWithIdentifier: @"B"];
     NSDiffableDataSourceSnapshot *copy = [s copy];
@@ -81,29 +82,32 @@ int main(void) {
     EXPECT([s.itemIdentifiers isEqual: @[ @"y" ]], "changes to a copy do not reach the original");
 
     EXPECT(raises(^{ [s numberOfItemsInSection: @"nope"]; }), "numberOfItemsInSection: an unknown section raises");
-    EXPECT(notUnique(^{ [s appendSectionsWithIdentifiers: @[ @"A" ]]; }), "GUESS: a duplicate section raises NSInternalInconsistencyException");
+    EXPECT(notUnique(^{ [s appendSectionsWithIdentifiers: @[ @"A" ]]; }), "a duplicate section raises NSInternalInconsistencyException");
     EXPECT(notUnique(^{ [s appendSectionsWithIdentifiers: @[ @"Q", @"Q" ]]; }) && s.numberOfSections == 3,
-           "GUESS: duplicates within one call raise before anything is added");
-    EXPECT(notUnique(^{ [s appendItemsWithIdentifiers: @[ @"y" ]]; }), "GUESS: a duplicate item raises NSInternalInconsistencyException");
+           "duplicates within one call raise before anything is added");
+    [s appendItemsWithIdentifiers: @[ @"y" ]];
+    EXPECT(s.numberOfItems == 1 && [[s itemIdentifiersInSectionWithIdentifier: @"C"] isEqual: @[ @"y" ]],
+           "an item that is there already moves to where it is added");
     EXPECT(notUnique(^{ [s appendItemsWithIdentifiers: @[ @"fresh", @"fresh" ]]; }) && s.numberOfItems == 1,
-           "GUESS: duplicates within one append call raise before anything is added");
+           "duplicates within one append call raise before anything is added");
     EXPECT(notUnique(^{ [s insertItemsWithIdentifiers: @[ @"y" ] beforeItemWithIdentifier: @"y"]; }) && s.numberOfItems == 1,
-           "GUESS: inserting an identifier that is already present raises");
+           "inserting an identifier that is already present raises");
     EXPECT(notUnique(^{ [s insertSectionsWithIdentifiers: @[ @"A" ] afterSectionWithIdentifier: @"B"]; }) && s.numberOfSections == 3,
-           "GUESS: inserting a section identifier that is already present raises");
+           "inserting a section identifier that is already present raises");
     EXPECT(raises(^{ [s appendItemsWithIdentifiers: @[ @"n" ] intoSectionWithIdentifier: @"nope"]; }),
-           "GUESS: an absent section raises");
+           "an absent section raises");
     EXPECT(raises(^{ [s insertItemsWithIdentifiers: @[ @"n" ] beforeItemWithIdentifier: @"nope"]; }),
-           "GUESS: an absent item anchor raises");
+           "an absent item anchor raises");
     EXPECT(raises(^{ [s insertSectionsWithIdentifiers: @[ @"N" ] afterSectionWithIdentifier: @"nope"]; }),
-           "GUESS: an absent section anchor raises");
-    EXPECT(raises(^{ [s deleteItemsWithIdentifiers: @[ @"nope" ]]; }), "GUESS: deleting an absent item raises");
+           "an absent section anchor raises");
+    [s deleteItemsWithIdentifiers: @[ @"nope" ]];
+    EXPECT(s.numberOfItems == 1, "deleting an absent item does nothing");
     EXPECT(raises(^{ [s moveItemWithIdentifier: @"y" afterItemWithIdentifier: @"y"]; }),
-           "GUESS: moving an item relative to itself raises");
+           "moving an item relative to itself raises");
     EXPECT(raises(^{ [s moveSectionWithIdentifier: @"A" beforeSectionWithIdentifier: @"nope"]; }),
-           "GUESS: an absent move anchor raises");
+           "an absent move anchor raises");
     NSDiffableDataSourceSnapshot *none = [[cls alloc] init];
-    EXPECT(raises(^{ [none appendItemsWithIdentifiers: @[ @"n" ]]; }), "GUESS: appending items with no section raises");
+    EXPECT(raises(^{ [none appendItemsWithIdentifiers: @[ @"n" ]]; }), "appending items with no section raises");
 
     [s reloadItemsWithIdentifiers: @[ @"y" ]];
     [s reloadSectionsWithIdentifiers: @[ @"A" ]];
@@ -111,14 +115,16 @@ int main(void) {
            "GUESS: reload marks the identifiers");
     EXPECT(raises(^{ [s reloadItemsWithIdentifiers: @[ @"nope" ]]; }), "GUESS: reloading an absent item raises");
 
-    // Atomic: a call with an absent identifier changes nothing.
     NSDiffableDataSourceSnapshot *atomic = [[cls alloc] init];
     [atomic appendSectionsWithIdentifiers: @[ @"S1", @"S2" ]];
     [atomic appendItemsWithIdentifiers: @[ @"i1", @"i2" ] intoSectionWithIdentifier: @"S1"];
-    EXPECT(raises(^{ [atomic deleteItemsWithIdentifiers: @[ @"i1", @"missing" ]]; }) && atomic.numberOfItems == 2,
-           "GUESS: deleteItems with an absent identifier raises and deletes nothing");
-    EXPECT(raises(^{ [atomic deleteSectionsWithIdentifiers: @[ @"S1", @"missing" ]]; }) && atomic.numberOfSections == 2,
-           "GUESS: deleteSections with an absent identifier raises and deletes nothing");
+    [atomic appendItemsWithIdentifiers: @[ @"i3" ]];
+    [atomic deleteItemsWithIdentifiers: @[ @"i3", @"missing" ]];
+    EXPECT(atomic.numberOfItems == 2, "deleteItems passes over an absent identifier");
+    [atomic appendSectionsWithIdentifiers: @[ @"S3" ]];
+    [atomic deleteSectionsWithIdentifiers: @[ @"missing", @"S3" ]];
+    EXPECT(atomic.numberOfSections == 2, "deleteSections passes over an absent identifier");
+    // A call with an absent identifier marks nothing.
     EXPECT(raises(^{ [atomic reloadItemsWithIdentifiers: @[ @"i1", @"missing" ]]; }) && [atomic.reloadedItemIdentifiers count] == 0,
            "GUESS: reloadItems with an absent identifier raises and marks nothing");
     EXPECT(raises(^{ [atomic reloadSectionsWithIdentifiers: @[ @"S1", @"missing" ]]; }) && [atomic.reloadedSectionIdentifiers count] == 0,

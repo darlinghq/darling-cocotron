@@ -414,7 +414,25 @@ static inline id childOfItemAtIndex(NSOutlineView *self, id item,
 }
 
 - (id) child: (NSInteger) index ofItem: (id) item {
+    // Observed on macOS 10.14.4 and 26.7.3: an index without a child is refused before the data source sees it. Without a data
+    // source or a bound tree the answer is nil.
+    if (!usesDataSourceContent(self) && [self _binderForBinding: @"content"] == nil)
+        return nil;
+    NSInteger count = [self numberOfChildrenOfItem: item];
+    if (index < 0 || index >= count)
+        [NSException raise: NSRangeException format: @"child %ld of an item with %ld children", (long) index, (long) count];
     return childOfItemAtIndex(self, item, index);
+}
+
+- (NSInteger) childIndexForItem: (id) item {
+    if (item == nil || [self rowForItem: item] < 0)
+        return -1;
+    id parent = [self parentForItem: item];
+    NSInteger count = [self numberOfChildrenOfItem: parent];
+    for (NSInteger index = 0; index < count; index++)
+        if (childOfItemAtIndex(self, parent, index) == item)
+            return index;
+    return -1;
 }
 
 - (NSInteger) levelForItem: (id) item {
@@ -1260,8 +1278,8 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
                 [self _objectValueForTableColumn: tableColumn
                                           byItem: [self itemAtRow: row]];
 
-        // A cell view is indented whatever its object value.
-        if (objectValue != nil || [self _delegateMakesCellViews])
+        // A cell view is indented whatever its object value, and so is a cell whose value is bound.
+        if (objectValue != nil || [self _delegateMakesCellViews] || [tableColumn _binderForBinding: @"value"] != nil)
             return [self _adjustedFrameOfCellAtColumn: column
                                                   row: row
                                           objectValue: objectValue];
@@ -1279,7 +1297,7 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     NSTableColumn *tableColumn = column >= 0 && column < (NSInteger) [_tableColumns count] ? [_tableColumns objectAtIndex: column] : nil;
 
     if (tableColumn != nil && tableColumn == _outlineTableColumn && !NSIsEmptyRect(frame) &&
-        ([self _delegateMakesCellViews] ||
+        ([self _delegateMakesCellViews] || [tableColumn _binderForBinding: @"value"] != nil ||
          [self _objectValueForTableColumn: tableColumn byItem: [self itemAtRow: row]] != nil)) {
         CGFloat inset = 16 + [self levelForRow: row] * NS_EXTRA(NSOutlineView, self)->_indentationPerLevel;
 
@@ -1404,13 +1422,13 @@ static void keepExpansionStateOfHiddenItems(NSOutlineView *self, NSMapTable *kep
     return [_delegate outlineView: self heightOfRowByItem: item];
 }
 
-- (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+- (void) didAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
     LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(outlineView:didAddRowView:forRow:)])
         [_delegate outlineView: self didAddRowView: rowView forRow: row];
 }
 
-- (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+- (void) didRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
     LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(outlineView:didRemoveRowView:forRow:)])
         [_delegate outlineView: self didRemoveRowView: rowView forRow: row];

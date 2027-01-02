@@ -6,6 +6,9 @@
 #import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSTextField.h>
 #import <Foundation/NSArray.h>
+#import <CoreData/NSEntityDescription.h>
+#import <CoreData/NSAttributeDescription.h>
+#import <CoreData/NSRelationshipDescription.h>
 #import <Foundation/NSCoder.h>
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSData.h>
@@ -185,6 +188,59 @@ static NSPopUpButton *_popUpForRepresentedObjects(NSArray *objects, TemplatePopU
 // modifier, the options and either the right expressions or the attribute type of a free right-hand value; a compound template the compound
 // types. This class keeps that description, decodes nib-archived templates, maintains the template views, and maps between views and predicates.
 @implementation NSPredicateEditorRowTemplate
+
++ (NSArray *) templatesWithAttributeKeyPaths: (NSArray *) keyPaths
+                         inEntityDescription: (NSEntityDescription *) entityDescription {
+    NSMutableArray *templates = [NSMutableArray array];
+    for (NSString *keyPath in keyPaths) {
+        NSArray *components = [keyPath componentsSeparatedByString: @"."];
+        NSEntityDescription *entity = entityDescription;
+        NSComparisonPredicateModifier modifier = NSDirectPredicateModifier;
+        for (NSUInteger index = 0; index + 1 < [components count]; index++) {
+            NSRelationshipDescription *relationship = [[entity relationshipsByName] objectForKey: [components objectAtIndex: index]];
+            if ([relationship isToMany])
+                modifier = NSAnyPredicateModifier;
+            entity = [relationship destinationEntity];
+        }
+        NSAttributeDescription *attribute = [[entity attributesByName] objectForKey: [components lastObject]];
+        if (attribute == nil)
+            continue;
+        NSAttributeType type = [attribute attributeType];
+        NSMutableArray *operators = [NSMutableArray arrayWithObjects:
+            [NSNumber numberWithInteger: NSEqualToPredicateOperatorType],
+            [NSNumber numberWithInteger: NSNotEqualToPredicateOperatorType], nil];
+        switch (type) {
+            case NSStringAttributeType:
+                [operators addObject: [NSNumber numberWithInteger: NSContainsPredicateOperatorType]];
+                [operators addObject: [NSNumber numberWithInteger: NSBeginsWithPredicateOperatorType]];
+                [operators addObject: [NSNumber numberWithInteger: NSEndsWithPredicateOperatorType]];
+                break;
+            case NSInteger16AttributeType:
+            case NSInteger32AttributeType:
+            case NSInteger64AttributeType:
+            case NSDecimalAttributeType:
+            case NSDoubleAttributeType:
+            case NSFloatAttributeType:
+            case NSDateAttributeType:
+                [operators addObject: [NSNumber numberWithInteger: NSLessThanPredicateOperatorType]];
+                [operators addObject: [NSNumber numberWithInteger: NSLessThanOrEqualToPredicateOperatorType]];
+                [operators addObject: [NSNumber numberWithInteger: NSGreaterThanPredicateOperatorType]];
+                [operators addObject: [NSNumber numberWithInteger: NSGreaterThanOrEqualToPredicateOperatorType]];
+                break;
+            case NSBooleanAttributeType:
+                break;
+            default:
+                // The row template has no value editor for this attribute type.
+                continue;
+        }
+        NSArray *left = [NSArray arrayWithObject: [NSExpression expressionForKeyPath: keyPath]];
+        NSPredicateEditorRowTemplate *template = [[self alloc] initWithLeftExpressions: left
+             rightExpressionAttributeType: type modifier: modifier operators: operators options: 0];
+        [templates addObject: template];
+        [template release];
+    }
+    return templates;
+}
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
     if ((self = [super init])) {
