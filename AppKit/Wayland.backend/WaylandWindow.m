@@ -1155,10 +1155,29 @@ static BOOL isRecent(uint64_t since) {
         return nil;
     for (WaylandWindow *candidate in [_display levelParentCandidatesForWindow: self]) {
         if ([(CGSWindowWayland *) _cgsWindow canShowAsSubsurfaceOf: candidate->_cgsWindow
-                                                      surfaceRect: [self surfaceRectForAttachment]])
+                                                      surfaceRect: [self surfaceRectForAttachment]] &&
+            ![self mustBeInFrontOfAWindowOver: candidate])
             return candidate;
     }
     return nil;
+}
+
+// What is attached to a window is behind every toplevel that is in front of that window. That is the order of a child
+// window or a sheet and the window it belongs to, but not of another window: it is shown in front of the windows of its
+// level and below. (A modal alert over a modal panel, which is the key window but too small for the alert, would
+// otherwise be attached to the document window behind the panel.)
+- (BOOL) mustBeInFrontOfAWindowOver: (WaylandWindow *) owner {
+    if (owner == [[_delegate parentWindow] _platformWindow] || owner == [[_delegate sheetParent] _platformWindow])
+        return NO;
+    for (NSNumber *number in [_display orderedWindowNumbers]) {
+        WaylandWindow *window = (WaylandWindow *) [WaylandWindow windowWithWindowNumber: [number integerValue]];
+        if (window == owner)
+            break;
+        if (window != self && [window isKindOfClass: [WaylandWindow class]] && [window isMapped] &&
+            window->_toplevel != NULL && window->_level <= _level)
+            return YES;
+    }
+    return NO;
 }
 
 // A toplevel that is not an application window (see DarlingWindowPresentation.h) is left out of the
