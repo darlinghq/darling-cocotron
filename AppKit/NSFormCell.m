@@ -261,8 +261,13 @@ static char preferredTextWidthKey;
 }
 
 - (void) setTitleWithMnemonic: (NSString *) value {
-    // FIX, wrong
-    [_titleCell setStringValue: value];
+    NSString *stripped = value;
+    if (value != nil) {
+        NSRange marker = [value rangeOfString: @"&"];
+        if (marker.location != NSNotFound)
+            stripped = [value stringByReplacingCharactersInRange: marker withString: @""];
+    }
+    [self setTitle: stripped];
 }
 
 - (void) setEnabled: (BOOL) enabled {
