@@ -329,11 +329,11 @@ public:
             if ([anchor _distanceStart]) {
                 if (!nodes.count([[anchor _distanceStart] item]) || !nodes.count([[anchor _distanceEnd] item]))
                     return false;
-                coordinates.push_back(distance(anchor, query));
+                coordinates.push_back(distance(anchor, node.rightToLeft, query));
             } else {
                 if ([anchor attribute] == NSLayoutAttributeNotAnAttribute)
                     return false;
-                coordinates.push_back(attribute(item, [anchor attribute], query));
+                coordinates.push_back(attribute(item, [anchor attribute], node.rightToLeft, query));
             }
         } else {
             coordinates = placementCoordinates(node);
