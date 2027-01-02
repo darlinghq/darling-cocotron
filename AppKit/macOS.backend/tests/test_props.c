@@ -1,0 +1,74 @@
+/*
+ Copyright (C) 2026 Darling Developers
+
+ Licensed under the MIT license, the same as the rest of this project.
+*/
+
+// Host test of the window properties the host can honour.
+
+// The values come from plans/gui-backend-contract.md section 9 ("CGWindow -setLevel:, -setOpaque:, -setAlphaValue:,
+// -setHasShadow:") and the CGWindow -setStyleMask: row: a borderless, opaque window of alpha 1 without a shadow at the
+// normal level that takes the mouse is accepted; Titled, Closable, Miniaturizable or Resizable are refused.
+
+#include "MacOSProps.h"
+#include "check.h"
+
+int main(void) {
+    mab_props ok = {0, 0, 1, 1.0, 0, 0};
+    CHECK(mab_props_problem(&ok) == MAB_PROP_OK);
+
+    mab_props p = ok;
+    p.level = 3; // NSFloatingWindowLevel
+    CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
+    p = ok;
+    p.level = -1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
+
+    // NSWindowStyleMaskTitled, Closable, Miniaturizable, Resizable.
+    const uint64_t frame_bits[] = {0x01, 0x02, 0x04, 0x08};
+    for (int i = 0; i < 4; i++) {
+        CHECK(!mab_style_ok(frame_bits[i]));
+        p = ok;
+        p.style_mask = frame_bits[i];
+        CHECK(mab_props_problem(&p) == MAB_PROP_STYLE);
+    }
+    CHECK(!mab_style_ok(0x0F) && !mab_style_ok(0x8000001));
+    CHECK(mab_style_ok(0)); // NSWindowStyleMaskBorderless
+    CHECK(mab_style_ok(0x8000000)); // NSAppKitPrivateWindow, which AppKit's own windows carry
+    p = ok;
+    p.style_mask = 0x8000000;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+
+    p = ok;
+    p.opaque = 0;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
+    p = ok;
+    p.alpha = 0.5;
+    CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
+    p.alpha = 0;
+    CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
+    p.alpha = 1.5;
+    CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
+    p = ok;
+    p.has_shadow = 1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_SHADOW);
+    p = ok;
+    p.ignores_mouse = 1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_IGNORES_MOUSE);
+
+    // The first problem in the order of the list is the one reported.
+    p = (mab_props){2, 0x01, 0, 0.5, 1, 1};
+    CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
+    p.level = 0;
+    CHECK(mab_props_problem(&p) == MAB_PROP_STYLE);
+    p.style_mask = 0;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OPAQUE);
+    p.opaque = 1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
+    p.alpha = 1.0;
+    CHECK(mab_props_problem(&p) == MAB_PROP_SHADOW);
+    p.has_shadow = 0;
+    CHECK(mab_props_problem(&p) == MAB_PROP_IGNORES_MOUSE);
+
+    CHECK_DONE();
+}

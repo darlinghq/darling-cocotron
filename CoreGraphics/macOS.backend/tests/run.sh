@@ -1,0 +1,38 @@
+#!/bin/sh
+# Copyright (C) 2026 Darling Developers
+#
+# Licensed under the MIT license, the same as the rest of this project.
+# Host tests of the plain C part of the macOS backend. usage: run.sh [test_name ...]   (default: every test_*.c)
+# DH_INCLUDE: the directory with darlinghost.h (default: the one of the Darling tree this is a submodule of).
+here=$(cd "$(dirname "$0")" && pwd)
+SRC=${SRC:-$here/..} # the sources under test
+DH_INCLUDE=${DH_INCLUDE:-$here/../../../../../../src/desktop-integration/darlinghost/include}
+[ -f "$DH_INCLUDE/darlinghost.h" ] || { echo "run.sh: set DH_INCLUDE to the directory with darlinghost.h" >&2; exit 2; }
+out=$(mktemp -d) || exit 2
+trap 'rm -rf "$out"' EXIT
+CC=${CC:-cc}
+# SAN=-fsanitize=thread (or address,undefined) builds the tests with a sanitizer. TSan does not see the writes of memcpy.
+flags="-std=gnu11 -O1 -g -Wall -Wextra -Werror -Wno-unused-parameter -I$SRC -I$here -I$DH_INCLUDE $SAN"
+sources="$SRC/CGSMacOSGeom.c"
+for f in CGSMacOSEvent CGSMacOSPresent CGSMacOSHost CGSMacOSOrder; do [ -f "$SRC/$f.c" ] && sources="$sources $SRC/$f.c"; done
+tests=${*:-$(cd "$here" && ls test_*.c | sed 's/\.c$//')}
+status=0
+for t in $tests; do
+    [ -f "$here/$t.c" ] || continue
+    if grep -q fake_ "$here/$t.c"; then
+        $CC $flags -shared -fPIC -o "$out/fake_dh.dylib" "$here/fake_dh.c" -lpthread || exit 2
+        extra="-DFAKE_LIBRARY=\"\\\"$out/fake_dh.dylib\\\"\""
+        # Same library without dh_present, for the loader test.
+        $CC $flags -DFAKE_NO_PRESENT -shared -fPIC -o "$out/fake_dh_nopresent.dylib" "$here/fake_dh.c" -lpthread || exit 2
+        extra="$extra -DFAKE_LIBRARY_NO_PRESENT=\"\\\"$out/fake_dh_nopresent.dylib\\\"\""
+    else
+        extra=""
+    fi
+    eval "$CC $flags $extra -o \"$out/$t\" \"$here/$t.c\" $sources -lpthread -lm" || { echo "ERROR (build) $t"; status=1; continue; }
+    # FAIL: the test ran and reported a failed check (exit 1). ERROR: a signal, a timeout or a build error, which proves
+    # nothing and is never counted as a failure the tests found.
+    (ulimit -t 60 2>/dev/null; "$out/$t")
+    rc=$?
+    if [ $rc -eq 0 ]; then echo "ok   $t"; elif [ $rc -eq 1 ]; then echo "FAIL $t"; status=1; else echo "ERROR ($rc) $t"; status=1; fi
+done
+exit $status
