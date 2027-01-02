@@ -251,6 +251,7 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 - (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate;
 - (void) _orderFrontStandardAboutPanelWithOptions: (nullable NSDictionary *) options;
 - (void) _resignIfNoWindowIsActive;
+- (void) _resignActive;
 @end
 
 // Makes the application the handler of a standard Apple event unless the program has a handler for it already
@@ -3043,7 +3044,32 @@ static BOOL activationInProgress;
 }
 
 - (void) deactivate {
-    NSUnimplementedMethod();
+    if (![self isActive])
+        return;
+
+    resignPending = NO;
+    resignForced = NO;
+
+    for (NSWindow *window in [[_windows copy] autorelease]) {
+        if ([window _isActive])
+            [window _clearActiveForDeactivation];
+    }
+
+    if (_keyWindow != nil) {
+        NSWindow *key = [[_keyWindow retain] autorelease];
+        [self _setKeyWindow: nil];
+        [key resignKeyWindow];
+        if ([key _isNonactivatingPanel])
+            [key _updatePlatformPresentation];
+    }
+    if (_mainWindow != nil) {
+        NSWindow *main = [[_mainWindow retain] autorelease];
+        [self _setMainWindow: nil];
+        [main resignMainWindow];
+    }
+
+    [self _resignActive];
+    [self _checkForAppActivation];
 }
 
 // Cooperative activation: an application tells the system that another one
@@ -3390,7 +3416,12 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) hideOtherApplications: sender {
-    NSUnimplementedMethod();
+    pid_t selfPid = getpid();
+    for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        if ([app processIdentifier] != selfPid &&
+            [app activationPolicy] == NSApplicationActivationPolicyRegular)
+            [app hide];
+    }
 }
 
 - (void) unhide: sender {
@@ -3412,7 +3443,14 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) unhideAllApplications: sender {
-    NSUnimplementedMethod();
+    if ([self isHidden])
+        [self unhideWithoutActivation];
+
+    pid_t selfPid = getpid();
+    for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        if ([app processIdentifier] != selfPid && [app isHidden])
+            [app unhide];
+    }
 }
 
 - (void) unhideWithoutActivation {
@@ -3975,6 +4013,10 @@ static NSTimeInterval lastActivationTime;
                 return;
     }
 
+    [self _resignActive];
+}
+
+- (void) _resignActive {
     // The system's front process is no longer this application when the notifications go out, as on
     // macOS: the front process observers (HIToolbox's application events) run before them.
     _CGSResignFrontProcess(getpid());

@@ -6651,6 +6651,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     return NS_EXTRA(NSWindow, self)->_isActive;
 }
 
+- (void) _clearActiveForDeactivation {
+    NS_EXTRA(NSWindow, self)->_isActive = NO;
+}
+
 - (BOOL) _isPopoverWindow {
     return NO;
 }
