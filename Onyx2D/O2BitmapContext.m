@@ -32,10 +32,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             flipped ? O2AffineTransformIdentity
                     : O2AffineTransformMake(1, 0, 0, -1, 0,
                                             O2ImageGetHeight(surface));
-    O2GState *initialState =
-            [[[O2GState alloc] initWithDeviceTransform: flip] autorelease];
+    // Released, not autoreleased: a program that makes bitmap contexts without an autorelease pool would never free it.
+    O2GState *initialState = [[O2GState alloc] initWithDeviceTransform: flip];
 
     [super initWithGraphicsState: initialState];
+    [initialState release];
     _surface = [surface retain];
     return self;
 }
@@ -62,6 +63,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                            bytesPerRow: bytesPerRow
                                             colorSpace: colorSpace
                                             bitmapInfo: bitmapInfo];
+
+    // QUIRK: there is no bitmap without pixels, nor one with rows of 2 GB or more. Not documented. Evidence: black-box
+    // calls on macOS 26.7.3 (tier 2): 0x0, 0x4 and 4x0 return NULL, also with the caller's data, and so do 2^29 x 1 pixels
+    // of 4 bytes and a bytesPerRow of 2^31, while rows of 2^31 - 32 bytes work.
+    // Test: tests/coregraphics-bitmap-context-null.c
+    if (surface != nil && (width == 0 || height == 0 || O2ImageGetBytesPerRow(surface) > INT32_MAX)) {
+        [surface release];
+        surface = nil;
+    }
 
     // The surface rejects sizes whose backing store cannot be represented
     // or a caller buffer whose rows are too short; creating the context
@@ -127,8 +137,13 @@ O2ContextRef O2BitmapContextCreate(void *data, size_t width, size_t height,
                                          NULL, NULL);
 }
 
+// Without a context there is nothing to tell: 0 or NULL, as on macOS 26.7.3.
+// Test: tests/coregraphics-bitmap-context-null.c
 void *O2BitmapContextGetData(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
+
+    if (self == nil)
+        return NULL;
 
     return [self->_surface pixelBytes];
 }
@@ -136,11 +151,17 @@ void *O2BitmapContextGetData(O2ContextRef selfX) {
 size_t O2BitmapContextGetWidth(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
 
+    if (self == nil)
+        return 0;
+
     return O2ImageGetWidth(self->_surface);
 }
 
 size_t O2BitmapContextGetHeight(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
+
+    if (self == nil)
+        return 0;
 
     return O2ImageGetHeight(self->_surface);
 }
@@ -148,11 +169,17 @@ size_t O2BitmapContextGetHeight(O2ContextRef selfX) {
 size_t O2BitmapContextGetBitsPerComponent(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
 
+    if (self == nil)
+        return 0;
+
     return O2ImageGetBitsPerComponent(self->_surface);
 }
 
 size_t O2BitmapContextGetBitsPerPixel(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
+
+    if (self == nil)
+        return 0;
 
     // what the pixels of the surface take, a skipped component included
     return O2ImageGetBitsPerPixel(self->_surface);
@@ -161,11 +188,17 @@ size_t O2BitmapContextGetBitsPerPixel(O2ContextRef selfX) {
 size_t O2BitmapContextGetBytesPerRow(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
 
+    if (self == nil)
+        return 0;
+
     return O2ImageGetBytesPerRow(self->_surface);
 }
 
 O2ColorSpaceRef O2BitmapContextGetColorSpace(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
+
+    if (self == nil)
+        return NULL;
 
     return O2ImageGetColorSpace(self->_surface);
 }
@@ -173,17 +206,26 @@ O2ColorSpaceRef O2BitmapContextGetColorSpace(O2ContextRef selfX) {
 O2ImageAlphaInfo O2BitmapContextGetAlphaInfo(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
 
+    if (self == nil)
+        return kO2ImageAlphaNone;
+
     return O2ImageGetAlphaInfo(self->_surface);
 }
 
 O2BitmapInfo O2BitmapContextGetBitmapInfo(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
 
+    if (self == nil)
+        return 0;
+
     return O2ImageGetBitmapInfo(self->_surface);
 }
 
 O2ImageRef O2BitmapContextCreateImage(O2ContextRef selfX) {
     O2BitmapContextRef self = (O2BitmapContextRef) selfX;
+
+    if (self == nil)
+        return NULL;
 
     return O2SurfaceCreateImage(self->_surface);
 }

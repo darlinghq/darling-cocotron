@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSTextViewSharedData.h"
+#import <AppKit/NSTextView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <Foundation/NSDictionary.h>
@@ -26,6 +27,73 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSString.h>
 
 @implementation NSTextViewSharedData
+
+- (instancetype) initWithTextView: (NSTextView *) view {
+    if ((self = [super init]) != nil) {
+        const struct {
+            BOOL set;
+            unsigned flag;
+        } flags[] = {
+            {[view isSelectable], 0x1},
+            {[view isEditable], 0x2},
+            {[view isRichText], 0x4},
+            {[view importsGraphics], 0x8},
+            {[view isFieldEditor], 0x10},
+            {[view usesFontPanel], 0x20},
+            {[view usesRuler], 0x40},
+            {[view isContinuousSpellCheckingEnabled], 0x80},
+            {[view drawsBackground], 0x100},
+            {[view smartInsertDeleteEnabled], 0x200},
+            {[view allowsUndo], 0x400},
+            {[view usesFindPanel], 0x2000},
+            {[view allowsDocumentBackgroundColorChange], 0x4000},
+            {[view isGrammarCheckingEnabled], 0x8000},
+            {[view allowsImageEditing], 0x10000},
+            {[view isAutomaticQuoteSubstitutionEnabled], 0x20000},
+            {[view isAutomaticLinkDetectionEnabled], 0x40000},
+            {![view displaysLinkToolTips], 0x80000},
+            {[view isRulerVisible], 0x100000},
+            {[view isAutomaticDataDetectionEnabled], 0xC00000},
+            {[view isAutomaticDashSubstitutionEnabled], 0x1000000},
+            {[view isIncrementalSearchingEnabled], 0x40000000},
+            {[view usesInspectorBar], 0x80000000},
+        };
+        for (size_t i = 0; i < sizeof(flags) / sizeof(*flags); i++)
+            if (flags[i].set)
+                _flags |= flags[i].flag;
+        _hasMoreFlags = YES;
+        _moreFlags = ([view usesRolloverButtonForSelection] ? 0x1 : 0) |
+                     ([view allowsCharacterPickerTouchBarItem] ? 0 : 0x2) |
+                     ((unsigned) [view inlinePredictionType] & 0x3) << 3;
+        _writingToolsFlags = ((unsigned) [view allowedWritingToolsResultOptions] & 0xFF) |
+                             ([view writingToolsBehavior] == NSWritingToolsBehaviorNone ? 0 : 0x100);
+        _automaticTextCompletionDisabled = ![view isAutomaticTextCompletionEnabled];
+        _finderStyle = [view usesFindBar] ? 2 : [view usesFindPanel] ? 1 : 0;
+        _textHighlightAttributes = [[view textHighlightAttributes] copy];
+        _backgroundColor = [[view backgroundColor] retain];
+        _insertionColor = [[view insertionPointColor] retain];
+        _defaultParagraphStyle = [[view defaultParagraphStyle] copy];
+        _linkAttributes = [[view linkTextAttributes] copy];
+        _markedAttributes = [[view markedTextAttributes] copy];
+        _selectedAttributes = [[view selectedTextAttributes] copy];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: _defaultParagraphStyle forKey: @"NSDefaultParagraphStyle"];
+    [coder encodeInt: _flags forKey: @"NSFlags"];
+    [coder encodeObject: _insertionColor forKey: @"NSInsertionColor"];
+    [coder encodeObject: _linkAttributes forKey: @"NSLinkAttributes"];
+    [coder encodeObject: _markedAttributes forKey: @"NSMarkedAttributes"];
+    [coder encodeObject: _selectedAttributes forKey: @"NSSelectedAttributes"];
+    [coder encodeInt: _moreFlags forKey: @"NSMoreFlags"];
+    [coder encodeInt: _writingToolsFlags forKey: @"NSWritingToolsFlags"];
+    [coder encodeBool: _automaticTextCompletionDisabled forKey: @"NSAutomaticTextCompletionDisabled"];
+    [coder encodeInt: _finderStyle forKey: @"NSPreferredTextFinderStyle"];
+    [coder encodeObject: _textHighlightAttributes forKey: @"NSTextHighlightAttributes"];
+}
 
 - initWithCoder: (NSCoder *) coder {
     if ([coder allowsKeyedCoding]) {
@@ -50,6 +118,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _automaticTextCompletionDisabled =
                 [keyed decodeBoolForKey: @"NSAutomaticTextCompletionDisabled"];
         _finderStyle = [keyed decodeIntForKey: @"NSPreferredTextFinderStyle"];
+        _writingToolsFlags = [keyed decodeIntForKey: @"NSWritingToolsFlags"];
+        _textHighlightAttributes = [[keyed decodeObjectForKey: @"NSTextHighlightAttributes"] retain];
     } else {
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %s] is not implemented for coder %@",
@@ -66,6 +136,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [_linkAttributes release];
     [_markedAttributes release];
     [_selectedAttributes release];
+    [_textHighlightAttributes release];
     [super dealloc];
 }
 
@@ -119,6 +190,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (int) finderStyle {
     return _finderStyle;
+}
+
+- (unsigned) writingToolsFlags {
+    return _writingToolsFlags;
+}
+
+- (NSDictionary *) textHighlightAttributes {
+    return _textHighlightAttributes;
 }
 
 - (NSDictionary *) linkAttributes {

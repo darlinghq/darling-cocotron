@@ -21,6 +21,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawer.h>
 #import <AppKit/NSTextContainer.h>
 
+@interface NSTextFieldCell (FieldEditorInView)
+- (NSText *) _fieldEditorInView: (NSView *) view;
+@end
+
+@interface NSCell (NSCellMaskedText)
++ (NSString *) _bulletStringForString: (NSString *) string bulletCharacter: (unichar) character;
+@end
+
 @implementation NSSecureTextFieldCell
 
 - initTextCell: (NSString *) string {
@@ -62,25 +70,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) drawInteriorWithFrame: (NSRect) frame inView: (NSView *) control {
+    // As in the superclass: the field editor shows the bullets.
+    if ([self _fieldEditorInView: control] != nil)
+        return;
+
     NSRect titleRect = [self drawingRectForBounds: frame];
     NSMutableAttributedString *astring =
             [[self attributedStringValue] mutableCopy];
-    NSUInteger i, length = [astring length];
-    unichar *buffer = NSZoneMalloc(NULL, length * sizeof(unichar));
-
-    for (i = 0; i < length; i++)
-        buffer[i] = _echosBullets ? 0x2022 : ' '; // unicode bullet
-
-    NSString *string = [[NSString alloc] initWithCharactersNoCopy: buffer
-                                                           length: length
-                                                     freeWhenDone: YES];
-    [astring replaceCharactersInRange: NSMakeRange(0, length)
-                           withString: string];
+    NSString *masked = [[self class] _bulletStringForString: [astring string]
+                                           bulletCharacter: _echosBullets ? 0x2022 : ' '];
+    [astring replaceCharactersInRange: NSMakeRange(0, [astring length]) withString: masked];
 
     [astring _clipAndDrawInRect: titleRect];
 
     [astring release];
-    [string release];
 }
 
 @end

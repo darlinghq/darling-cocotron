@@ -19,8 +19,9 @@
 
 // The Objective-C class behind the Swift NSDiffableDataSourceSnapshotReference (macOS 10.15). The members are the ones
 // Apple's documentation lists. How it treats misuse is not in the public documentation (it documents only that an
-// unknown section in numberOfItemsInSection: throws), so GUESS: a duplicate identifier, or an anchor, section or
-// item that is not in the snapshot, raises NSInvalidArgumentException; a lookup that returns "not found" in the
+// unknown section in numberOfItemsInSection: throws) and was observed on macOS 26.7.3: an identifier given twice, or an
+// anchor, section or item that is not in the snapshot, raises NSInternalInconsistencyException, but deleting one that is
+// not there does nothing and adding an item that is there moves it; a lookup that returns "not found" in the
 // documentation (indexOf..., sectionIdentifierForSectionContainingItemIdentifier:) does not raise.
 
 #import <Foundation/Foundation.h>
@@ -33,6 +34,7 @@ NS_SWIFT_NAME(NSDiffableDataSourceSnapshotReference)
     NSMutableArray *_items;
     NSMutableArray *_reloadedSections;
     NSMutableArray *_reloadedItems;
+    NSMutableSet *_allItemIdentifiers;
 }
 
 @property(readonly) NSInteger numberOfItems;

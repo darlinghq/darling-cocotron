@@ -19,11 +19,12 @@
 
 #import <AppKit/NSTouchBarItem.h>
 
-@class NSFormatter;
+@class NSFormatter, NSStepper, NSStackView, NSTextField;
 
 NS_ASSUME_NONNULL_BEGIN
 
 // Public API: macOS 10.15. Behaviour from the public NSStepperTouchBarItem.h header and documentation.
+#define _NS_SIDE_NSStepperTouchBarItem 0, 1,
 @interface NSStepperTouchBarItem : NSTouchBarItem {
     NSFormatter *_formatter;
 #if __BLOCKS__
@@ -38,6 +39,11 @@ NS_ASSUME_NONNULL_BEGIN
     id _target;
     SEL _action;
     NSString *_customizationLabel;
+    NS_EXTRA_IVARS_BEGIN(NSStepperTouchBarItem)
+        NSStepper *_stepper;
+        NSStackView *_stepperView;
+        NSTextField *_valueLabel;
+    NS_SIDE_IVARS_END(NSStepperTouchBarItem)
 }
 
 + (instancetype) stepperTouchBarItemWithIdentifier: (NSTouchBarItemIdentifier) identifier

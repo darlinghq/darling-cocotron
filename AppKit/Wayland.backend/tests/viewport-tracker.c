@@ -125,6 +125,19 @@ int main(void) {
     assert(WaylandViewportTrackerFixedCeil64(257) == 2);
     assert(WaylandViewportTrackerFixedCeil64((int64_t)INT32_MAX + 256) > 0);
 
+    // 8. The part of a picture that a smaller window leaves: 300x200 points in 450x300 pixels, cropped to 300x100.
+    int32_t start = 0, extent = 0;
+    assert(WaylandScalePart(0, fx(300), 200, 0, 100, &start, &extent) && start == 0 && extent == fx(150));
+    assert(WaylandScalePart(fx(30), fx(300), 200, 50, 100, &start, &extent) && start == fx(105) && extent == fx(150));
+    assert(!WaylandScalePart(0, fx(300), 200, 150, 100, &start, &extent));
+    assert(!WaylandScalePart(0, fx(300), 200, 0, 0, &start, &extent));
+    // It is only used when it lies inside the smaller buffer, too, that another thread may swap.
+    WaylandViewportTrackerInit(&t, 450, 300);
+    assert(!WaylandViewportTrackerFits(&t, 0, 0, fx(451), fx(300)));
+    WaylandViewportTrackerOnResize(&t, 450, 150);
+    assert(WaylandViewportTrackerFits(&t, 0, 0, fx(450), fx(150)));
+    assert(!WaylandViewportTrackerFits(&t, 0, 1, fx(450), fx(150)));
+
     puts("PASS");
     return 0;
 }

@@ -250,6 +250,10 @@ static const char sizeLimitsKey;
 }
 
 - (void) setColor: (NSColor *) color {
+    // macOS announces no change for the color it has (hosted run 53091982784).
+    NSColor *old = [colorWell color];
+    BOOL changed = old != color && ![old isEqual: color];
+
     [colorWell setColor: color];
     [self setColorButtonClicked: nil];
 
@@ -260,6 +264,9 @@ static const char sizeLimitsKey;
     CGFloat alpha = [color alphaComponent];
     [opacitySlider setFloatValue: alpha * 100.f];
     [opacityTextField setFloatValue: alpha * 100.f];
+
+    if (!changed)
+        return;
 
     [[NSNotificationQueue defaultQueue]
             enqueueNotification:
@@ -414,6 +421,20 @@ static const char sizeLimitsKey;
         [opacitySlider setFloatValue: [sender floatValue]];
     }
     [self setColor: color];
+}
+
+// The color pickers stay within the standard range; the value is only kept.
+// QUIRK: 0 until it is set, and a value below 1 is ignored. Not documented.
+// Evidence: black-box observation on macOS 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-panel-and-print-settings.m (test_quirk_maximum_linear_exposure)
+- (CGFloat) maximumLinearExposure {
+    return [objc_getAssociatedObject(self, @selector(maximumLinearExposure)) doubleValue];
+}
+
+- (void) setMaximumLinearExposure: (CGFloat) value {
+    if (value >= 1)
+        objc_setAssociatedObject(self, @selector(maximumLinearExposure),
+                [NSNumber numberWithDouble: value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 @end

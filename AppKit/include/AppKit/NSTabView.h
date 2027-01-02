@@ -77,6 +77,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
     NSControlSize _controlSize;
     NS_LEGACY_IVAR_PAD(_NSTabViewReserved2, 32)
     NS_EXTRA_IVARS_BEGIN(NSTabView)
+        NSControlTint _controlTint;
         NSTabViewBorderType _borderType;
         BOOL _delegateIsController;
     NS_SIDE_IVARS_END(NSTabView)
@@ -88,6 +89,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 - (NSRect) contentRect;
 
 @property(nonatomic, retain) NSFont *font;
+@property(nonatomic) NSControlTint controlTint;
 @property(nonatomic) NSControlSize controlSize;
 @property(nonatomic) NSTabViewType tabViewType;
 @property(nonatomic) NSTabPosition tabPosition;
@@ -99,6 +101,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 
 - (NSInteger) numberOfTabViewItems;
 - (NSArray<__kindof NSTabViewItem *> *) tabViewItems;
+- (void) setTabViewItems: (NSArray<__kindof NSTabViewItem *> *) items;
 - (NSTabViewItem *) tabViewItemAtIndex: (NSInteger) index;
 - (nullable NSTabViewItem *) tabViewItemAtPoint: (NSPoint) point;
 - (NSInteger) indexOfTabViewItem: (NSTabViewItem *) item;
@@ -112,6 +115,8 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 - (void) selectTabViewItem: (nullable NSTabViewItem *) item;
 - (void) selectTabViewItemAtIndex: (NSInteger) index;
 - (void) selectTabViewItemWithIdentifier: (id) identifier;
+- (void) selectNextTabViewItem: (nullable id) sender;
+- (void) selectPreviousTabViewItem: (nullable id) sender;
 - (void) selectFirstTabViewItem: (nullable id) sender;
 - (void) selectLastTabViewItem: (nullable id) sender;
 - (void) takeSelectedTabViewItemFromSender: (nullable id) sender;
@@ -122,6 +127,7 @@ typedef NS_ENUM(NSUInteger, NSTabViewBorderType) {
 @end
 
 @protocol NSTabViewDelegate <NSObject>
+@optional
 - (void) tabViewDidChangeNumberOfTabViewItems: (NSTabView *) tabView;
 
 - (BOOL) tabView: (NSTabView *) tabView

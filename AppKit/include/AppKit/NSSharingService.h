@@ -18,6 +18,7 @@
 */
 
 #import <AppKit/AppKitExport.h>
+#import <Foundation/NSGeometry.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 
@@ -46,7 +47,7 @@ APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameUseAsFacebookProfil
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameUseAsLinkedInProfileImage;
 APPKIT_EXPORT NSSharingServiceName const NSSharingServiceNameUseAsTwitterProfileImage;
 
-@class NSImage, NSArray, NSMenu, NSView;
+@class NSImage, NSArray, NSMenu, NSMenuItem, NSView;
 @protocol NSSharingServiceDelegate, NSSharingServicePickerDelegate;
 
 typedef NS_ENUM(NSInteger, NSSharingContentScope) {
@@ -85,6 +86,12 @@ typedef NS_ENUM(NSInteger, NSSharingContentScope) {
 - (BOOL) canPerformWithItems: (NSArray *) items;
 - (void) performWithItems: (NSArray *) items;
 
+@property(readonly, nullable, copy) NSString *accountName;
+@property(readonly, copy) NSArray<NSURL *> *attachmentFileURLs;
+@property(readonly, nullable, copy) NSString *messageBody;
+@property(readonly, nullable, copy) NSURL *permanentLink;
+@property(nullable, copy) NSArray<NSString *> *recipients;
+@property(nullable, copy) NSString *subject;
 @end
 
 @interface NSSharingServicePicker : NSObject {
@@ -96,12 +103,14 @@ typedef NS_ENUM(NSInteger, NSSharingContentScope) {
     NS_EXTRA_IVARS_END(NSSharingServicePicker)
 }
 
-@property (assign) id <NSSharingServicePickerDelegate> delegate;
+@property (weak) id <NSSharingServicePickerDelegate> delegate;
 
 - (instancetype) initWithItems: (NSArray *) items;
 - (NSMenu *) menu;
 - (void) showRelativeToRect: (NSRect) rect ofView: (NSView *) view preferredEdge: (NSRectEdge) preferredEdge;
 - (void) close;
+
+@property(readonly, strong) NSMenuItem *standardShareMenuItem API_AVAILABLE(macos(13.0));
 
 @end
 

@@ -10,6 +10,7 @@
 // middle of the top edge clear; for "magnifyingglass" the bottom right corner region has ink and the top right
 // corner is clear.
 // Build: clang -framework AppKit appkit-system-symbol-glyphs.m (no ARC)
+// CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <string.h>
@@ -84,6 +85,114 @@ static const char *const kNames[] = {
     "video.circle", "video.circle.fill", "video.fill", "video.slash", "video.slash.fill", "wifi", "wifi.slash",
 };
 
+// The second round of names, checked the same way.
+static const char *const kMoreNames[] = {
+    "accessibility", "accessibility.fill", "airplane", "airplane.arrival", "airplane.circle", "airplane.circle.fill",
+    "airplane.departure", "ant", "ant.fill", "antenna.radiowaves.left.and.right.slash", "app", "app.background.dotted",
+    "app.badge", "app.badge.checkmark", "app.badge.checkmark.fill", "app.badge.fill", "app.fill", "archivebox.fill",
+    "arrow.2.circlepath", "arrow.2.circlepath.circle", "arrow.2.circlepath.circle.fill", "arrow.2.squarepath",
+    "arrow.backward", "arrow.backward.circle", "arrow.backward.circle.fill", "arrow.clockwise.circle",
+    "arrow.clockwise.circle.fill", "arrow.clockwise.icloud", "arrow.counterclockwise.circle",
+    "arrow.counterclockwise.circle.fill", "arrow.down.circle.fill", "arrow.down.right.and.arrow.up.left",
+    "arrow.forward", "arrow.forward.circle", "arrow.forward.circle.fill", "arrow.left.and.right", "arrow.left.circle",
+    "arrow.left.circle.fill", "arrow.right.circle", "arrow.right.circle.fill", "arrow.triangle.2.circlepath",
+    "arrow.triangle.2.circlepath.camera", "arrow.triangle.2.circlepath.camera.fill",
+    "arrow.triangle.2.circlepath.circle", "arrow.triangle.2.circlepath.circle.fill",
+    "arrow.triangle.2.circlepath.icloud", "arrow.triangle.turn.up.right.circle",
+    "arrow.triangle.turn.up.right.circle.fill", "arrow.triangle.turn.up.right.diamond",
+    "arrow.triangle.turn.up.right.diamond.fill", "arrow.trianglehead.2.clockwise",
+    "arrow.trianglehead.2.clockwise.circle", "arrow.trianglehead.2.clockwise.circle.fill",
+    "arrow.trianglehead.2.clockwise.rotate.90.circle", "arrow.trianglehead.2.clockwise.rotate.90.circle.fill",
+    "arrow.turn.up.left", "arrow.turn.up.right", "arrow.up.and.down", "arrow.up.arrow.down.circle",
+    "arrow.up.arrow.down.circle.fill", "arrow.up.backward.and.arrow.down.forward", "arrow.up.forward",
+    "arrow.up.forward.square.fill", "arrow.up.left.and.arrow.down.right", "arrow.up.right.and.arrow.down.left",
+    "arrow.uturn.down", "arrow.uturn.forward", "arrow.uturn.left", "arrow.uturn.right", "backward", "backward.circle",
+    "backward.circle.fill", "bag", "bag.circle", "bag.circle.fill", "bag.fill", "battery.0percent", "battery.100",
+    "battery.100.bolt", "battery.100percent", "battery.100percent.bolt", "battery.25", "battery.25percent",
+    "battery.50", "battery.50percent", "battery.75", "battery.75percent", "bell.slash.fill", "bicycle", "bolt",
+    "bolt.badge.a", "bolt.badge.a.fill", "bolt.circle", "bolt.circle.fill", "bolt.fill", "bolt.slash",
+    "bolt.slash.fill", "book.closed.fill", "bookmark.circle", "bookmark.circle.fill", "bookmark.fill",
+    "bookmark.slash", "bookmark.slash.fill", "brain", "briefcase", "briefcase.circle", "briefcase.circle.fill",
+    "briefcase.fill", "bubble", "bubble.fill", "bubble.left", "bubble.left.and.text.bubble.right",
+    "bubble.left.and.text.bubble.right.fill", "bubble.left.fill", "bubble.right", "bubble.right.fill", "building",
+    "building.columns.fill", "bus", "bus.fill", "calendar.badge.checkmark", "calendar.badge.clock",
+    "calendar.badge.exclamationmark", "calendar.badge.minus", "calendar.badge.plus", "calendar.circle",
+    "calendar.circle.fill", "camera.fill", "character", "character.bubble", "character.bubble.fill",
+    "character.cursor.ibeam", "chart.bar.doc.horizontal", "chart.line.downtrend.xyaxis", "chart.line.uptrend.xyaxis",
+    "chart.xyaxis.line", "checkmark.bubble", "checkmark.bubble.fill", "checkmark.circle",
+    "checkmark.circle.badge.questionmark", "checkmark.circle.badge.xmark", "checkmark.message",
+    "checkmark.message.fill", "checkmark.seal.fill", "checkmark.shield", "checkmark.shield.fill",
+    "chevron.backward.circle", "chevron.backward.circle.fill", "chevron.compact.down", "chevron.compact.left",
+    "chevron.compact.up", "chevron.down.circle", "chevron.down.circle.fill", "chevron.forward.circle",
+    "chevron.forward.circle.fill", "chevron.left.circle", "chevron.left.circle.fill",
+    "chevron.left.forwardslash.chevron.right", "chevron.left.slash.chevron.right", "chevron.right.circle",
+    "chevron.right.circle.fill", "chevron.up.chevron.down", "chevron.up.circle", "chevron.up.circle.fill",
+    "circle.grid.3x3", "circle.grid.3x3.fill", "clock.arrow.circlepath",
+    "clock.arrow.trianglehead.counterclockwise.rotate.90", "clock.badge.checkmark", "cpu", "crop", "cross",
+    "cross.circle", "cross.circle.fill", "cross.fill", "crown", "crown.fill", "doc.badge.ellipsis", "doc.fill",
+    "doc.plaintext.fill", "doc.text.fill", "document.fill", "dollarsign", "dollarsign.arrow.circlepath",
+    "dollarsign.circle", "dollarsign.circle.fill", "dot.radiowaves.left.and.right", "dot.radiowaves.right", "drop",
+    "drop.fill", "ear", "ellipsis.bubble", "ellipsis.bubble.fill", "ellipsis.circle", "ellipsis.circle.fill",
+    "ellipsis.message", "ellipsis.message.fill", "envelope.circle", "envelope.circle.fill", "envelope.open.fill",
+    "exclamationmark.bubble", "exclamationmark.bubble.fill", "exclamationmark.circle.fill", "exclamationmark.message",
+    "exclamationmark.message.fill", "exclamationmark.shield", "exclamationmark.shield.fill", "eye.circle",
+    "eye.circle.fill", "eye.fill", "face.smiling.fill", "face.smiling.inverse", "faceid", "figure.american.football",
+    "figure.child.and.lock", "figure.martial.arts", "figure.outdoor.cycle", "figure.pool.swim",
+    "figure.skiing.downhill", "figure.snowboarding", "figure.strengthtraining.traditional", "figure.table.tennis",
+    "film", "film.fill", "fork.knife", "fork.knife.circle", "fork.knife.circle.fill", "forward", "forward.circle",
+    "forward.circle.fill", "function", "globe.americas", "globe.americas.fill", "globe.europe.africa",
+    "globe.europe.africa.fill", "graduationcap", "graduationcap.fill", "hand.point.up.left", "hand.point.up.left.fill",
+    "hand.raised.fill", "hand.raised.slash", "hand.raised.slash.fill", "hand.wave", "hand.wave.fill", "heart.slash",
+    "heart.slash.fill", "heart.text.square", "hourglass", "hourglass.bottomhalf.filled", "house.fill", "icloud",
+    "icloud.and.arrow.down", "icloud.and.arrow.down.fill", "icloud.and.arrow.up", "icloud.and.arrow.up.fill",
+    "icloud.fill", "icloud.slash", "icloud.slash.fill", "infinity", "inset.filled.rectangle.and.person.filled",
+    "inset.filled.rectangle.and.person.filled.slash", "ipad.and.arrow.forward", "iphone.and.arrow.forward",
+    "iphone.and.arrow.forward.inward", "iphone.and.arrow.forward.outward", "iphone.gen1.and.arrow.left",
+    "iphone.radiowaves.left.and.right", "key", "key.circle", "key.circle.fill", "key.slash", "ladybug", "ladybug.fill",
+    "laptopcomputer.and.iphone", "lasso", "line.3.horizontal.decrease.circle.fill", "line.horizontal.3", "link.circle",
+    "link.circle.fill", "list.bullet.clipboard", "list.bullet.clipboard.fill", "list.number", "location.circle",
+    "location.circle.fill", "location.north", "location.north.circle", "location.north.circle.fill",
+    "location.north.fill", "location.north.line", "location.north.line.fill", "location.viewfinder",
+    "macwindow.on.rectangle", "megaphone", "megaphone.fill", "message", "message.badge", "message.badge.fill",
+    "message.badge.filled.fill", "message.circle", "message.circle.fill", "message.fill", "minus.circle", "mug",
+    "mug.fill", "music.note", "music.note.circle", "music.note.circle.fill", "nosign", "paintpalette",
+    "paintpalette.fill", "pencil.line", "percent", "person.2.badge.plus", "person.2.badge.plus.fill",
+    "person.2.crop.square.stack", "person.and.background.dotted", "person.badge.clock", "person.badge.key",
+    "person.badge.minus", "person.badge.plus.fill", "person.badge.shield.checkmark",
+    "person.crop.circle.badge.checkmark", "person.crop.circle.badge.clock", "person.crop.circle.badge.exclamationmark",
+    "person.crop.circle.badge.minus", "person.crop.circle.badge.plus", "person.crop.circle.badge.xmark",
+    "person.crop.rectangle", "person.crop.rectangle.fill", "person.crop.rectangle.stack", "person.crop.square",
+    "person.crop.square.fill", "person.fill.badge.minus", "person.fill.badge.plus", "person.fill.checkmark",
+    "person.fill.questionmark", "person.fill.viewfinder", "person.fill.xmark", "person.slash", "person.slash.fill",
+    "person.text.rectangle", "person.text.rectangle.fill", "phone.arrow.down.left", "phone.arrow.down.left.fill",
+    "phone.arrow.up.right", "phone.arrow.up.right.fill", "phone.bubble", "phone.bubble.fill", "phone.bubble.left",
+    "phone.bubble.left.fill", "photo.badge.plus", "photo.fill", "photo.on.rectangle.fill", "pills", "pills.fill",
+    "pin.slash.fill", "pip", "play.circle", "play.circle.fill", "play.square.stack", "plus.circle",
+    "plus.forwardslash.minus", "qrcode.viewfinder", "questionmark.bubble", "questionmark.bubble.fill",
+    "questionmark.circle.fill", "questionmark.message", "questionmark.message.fill", "quote.opening",
+    "rectangle.and.text.magnifyingglass", "rectangle.inset.filled.and.person.filled", "rectangle.on.rectangle",
+    "rectangle.on.rectangle.angled", "rectangle.on.rectangle.fill", "rectangle.portrait.and.arrow.forward",
+    "rectangle.portrait.and.arrow.forward.fill", "rectangle.portrait.and.arrow.right",
+    "rectangle.portrait.and.arrow.right.fill", "rectangle.ratio.16.to.9", "rectangle.ratio.9.to.16", "rectangle.stack",
+    "rectangle.stack.fill", "rectangle.stack.person.crop", "rosette", "scanner", "scanner.fill", "seal", "seal.fill",
+    "shield", "shield.checkered", "shield.fill", "shield.lefthalf.filled", "shield.pattern.checkered", "shield.slash",
+    "shield.slash.fill", "signature", "slider.horizontal.3", "sparkle", "sparkle.fill", "sparkle.magnifyingglass",
+    "speaker", "speaker.circle", "speaker.circle.fill", "speaker.fill", "speaker.wave.2", "speaker.wave.2.circle",
+    "speaker.wave.2.circle.fill", "speaker.wave.2.fill", "speaker.wave.3", "speaker.wave.3.fill", "square",
+    "square.2.layers.3d", "square.2.layers.3d.fill", "square.and.arrow.down.on.square",
+    "square.and.arrow.up.on.square", "square.fill", "square.fill.on.square.fill", "square.grid.2x2.fill",
+    "square.on.square", "star", "star.circle", "star.circle.fill", "star.fill", "star.leadinghalf.filled",
+    "star.slash", "star.slash.fill", "stopwatch", "stopwatch.fill", "storefront", "strikethrough", "tag.fill",
+    "text.aligncenter", "text.alignright", "text.bubble", "text.bubble.fill", "text.document.fill",
+    "text.magnifyingglass", "text.page.fill", "theatermasks", "theatermasks.fill", "thermometer", "thermometer.medium",
+    "ticket", "ticket.fill", "timer", "timer.circle", "timer.circle.fill", "touchid", "tram", "tram.fill",
+    "tram.fill.tunnel", "translate", "trash.fill", "tray.and.arrow.up", "tray.and.arrow.up.fill", "trophy",
+    "trophy.fill", "umbrella", "umbrella.fill", "video", "video.badge.plus", "video.circle", "video.circle.fill",
+    "video.fill", "video.fill.badge.plus", "video.slash.fill", "wand.and.rays", "waveform.badge.exclamationmark",
+    "waveform.path.ecg", "wifi.exclamationmark", "xmark.circle", "xmark.square", "xmark.square.fill",
+    "info", "arrow.down.left", "arrow.down.right", "arrow.up.left",
+};
+
 // The number of pixels with alpha above 100.
 static int ink(NSBitmapImageRep *rep) {
     int count = 0;
@@ -92,6 +201,133 @@ static int ink(NSBitmapImageRep *rep) {
             if ([rep bitmapData][y * [rep bytesPerRow] + x * 4 + 3] > 100)
                 count++;
     return count;
+}
+
+// An unsuffixed name is an outline and .fill is filled, so the filled one has more ink.
+static void checkStyles(void) {
+    static const char *const outlines[] = {
+        "star", "bolt", "key", "video", "bookmark", "camera", "house", "photo", "trash", "hand.raised", "bell.slash",
+        "heart", "cross", "crown", "shield", "briefcase", "bubble", "drop", "mug", "square", "app", "accessibility",
+        "school", "bus",
+    };
+    static const char *const filled[] = {
+        "star.fill", "bolt.fill", "key.fill", "video.fill", "bookmark.fill", "camera.fill", "house.fill",
+        "photo.fill", "trash.fill", "hand.raised.fill", "bell.slash.fill", "heart.fill", "cross.fill", "crown.fill",
+        "shield.fill", "briefcase.fill", "bubble.fill", "drop.fill", "mug.fill", "square.fill", "app.fill",
+        "accessibility.fill", "graduationcap.fill", "bus.fill",
+    };
+    for (size_t i = 0; i < sizeof(filled) / sizeof(filled[0]); i++) {
+        const char *name = strcmp(outlines[i], "school") == 0 ? "graduationcap" : outlines[i];
+        NSBitmapImageRep *line = render([NSString stringWithUTF8String: name]);
+        NSBitmapImageRep *solid = render([NSString stringWithUTF8String: filled[i]]);
+        if (line == nil || solid == nil || ink(solid) <= ink(line)) {
+            fprintf(stderr, "FAIL %s is not more solid than %s (%d, %d)\n", filled[i], name,
+                    solid ? ink(solid) : -1, line ? ink(line) : -1);
+            failures++;
+        }
+    }
+    // The middle of the outline star is clear.
+    NSBitmapImageRep *star = render(@"star");
+    CHECK(star != nil && clearAround(star, 16, 17));
+    CHECK(!sameBitmap(render(@"speaker.wave.2"), render(@"speaker.wave.3")));
+    CHECK(!sameBitmap(render(@"speaker"), render(@"speaker.wave.1")));
+    CHECK(sameBitmap(render(@"arrow.2.circlepath"), render(@"arrow.trianglehead.2.clockwise.rotate.90")));
+
+    // Batteries lie flat: nothing near the top and bottom, ink towards the left and right.
+    for (NSString *name in @[ @"battery.0", @"battery.50", @"battery.100" ]) {
+        NSBitmapImageRep *rep = render(name);
+        CHECK(rep != nil);
+        if (rep != nil) {
+            CHECK(clearAround(rep, 16, 2) && clearAround(rep, 16, 29));
+        }
+    }
+    // The camera of video points to the right like that of video.slash: its lens is narrower than the body, so the
+    // top right corner of the icon is clear and the top left one inked.
+    NSBitmapImageRep *video = render(@"video.fill");
+    CHECK(video != nil && !clearAt(video, 8, 10) && clearAround(video, 27, 7));
+}
+
+// Points with ink, then points without, in the 32 x 32 bitmap (x, y from the top left).
+static void checkRedrawnNames(void) {
+    static const struct {
+        const char *name;
+        int ink[4][2];
+        int clear[3][2];
+    } shapes[] = {
+        // Two chevrons that point right.
+        { "chevron.right.2", { {14, 16}, {26, 16}, {10, 12}, {22, 20} }, { {19, 16}, {7, 16}, {16, 5} } },
+        // Two arrows that make a ring.
+        { "arrow.2.circlepath", { {24, 8}, {6, 23}, {16, 5}, {16, 26} }, { {16, 16}, {28, 14}, {3, 17} } },
+        // The letter i in a ring, and cut out of a filled circle.
+        { "info.circle", { {16, 9}, {16, 20}, {3, 16}, {16, 2} }, { {9, 16}, {23, 16}, {10, 10} } },
+        { "info.circle.fill", { {8, 16}, {24, 16}, {16, 25}, {16, 4} }, { {16, 18}, {16, 16}, {2, 2} } },
+        { "info", { {16, 5}, {16, 20}, {12, 27}, {20, 27} }, { {16, 9}, {6, 16}, {26, 16} } },
+        // A check mark without a box.
+        { "checkmark", { {12, 22}, {22, 11}, {6, 18}, {24, 8} }, { {16, 3}, {3, 9}, {16, 29} } },
+        // Diagonal arrows: the head at one corner, the shaft to the opposite one.
+        { "arrow.up.right", { {15, 9}, {23, 18}, {9, 22}, {17, 15} }, { {10, 14}, {16, 25}, {6, 6} } },
+        { "arrow.up.left", { {16, 9}, {8, 18}, {22, 22}, {14, 15} }, { {21, 14}, {15, 25}, {26, 6} } },
+        { "arrow.down.right", { {15, 22}, {23, 13}, {9, 9}, {17, 16} }, { {10, 17}, {16, 6}, {6, 25} } },
+        { "arrow.down.left", { {16, 22}, {8, 13}, {22, 9}, {14, 16} }, { {21, 17}, {15, 6}, {26, 25} } },
+        // A slanted key.
+        { "key", { {20, 5}, {12, 23}, {25, 9}, {18, 19} }, { {8, 8}, {24, 24}, {20, 9} } },
+        // A single note: nothing where the second one of a pair would be.
+        { "music.note", { {16, 4}, {12, 24}, {23, 11}, {16, 16} }, { {8, 8}, {6, 16}, {26, 24} } },
+        // An arrow towards the top left in a ring.
+        { "arrow.up.left.circle", { {12, 17}, {19, 19}, {17, 12}, {2, 16} }, { {22, 11}, {11, 22}, {23, 16} } },
+        // A curve from a point at the top left to one at the bottom right.
+        { "point.topleft.down.curvedto.point.bottomright.up", { {7, 6}, {25, 25}, {16, 16}, {8, 13} },
+          { {25, 6}, {6, 25}, {16, 6} } },
+        // Two speaker cabinets with a gap between them.
+        { "hifispeaker.2", { {2, 16}, {29, 16}, {8, 10}, {23, 18} }, { {16, 16}, {8, 21}, {8, 15} } },
+        // A bell with a wave on each side.
+        { "bell.and.waves.left.and.right", { {16, 7}, {16, 18}, {3, 15}, {28, 15} }, { {16, 13}, {16, 2}, {16, 28} } },
+        // A bin: handle, lid, a rib and the bottom.
+        { "trash", { {16, 2}, {3, 6}, {12, 18}, {16, 28} }, { {16, 5}, {16, 18}, {3, 18} } },
+        // A sheet with the pencil's tip inside it.
+        { "square.and.pencil", { {3, 15}, {25, 24}, {12, 19}, {14, 28} }, { {9, 10}, {16, 24}, {29, 22} } },
+        // A clip with its short loop in the lower part of the long one.
+        { "paperclip", { {8, 15}, {23, 15}, {14, 2}, {16, 24} }, { {16, 15}, {13, 7}, {28, 15} } },
+        // Two eyes over a smile that hangs down in the middle.
+        { "face.smiling", { {16, 2}, {2, 15}, {11, 13}, {16, 22} }, { {16, 17}, {16, 13}, {2, 2} } },
+        // Two eyes over an open mouth, flat on top.
+        { "emoji.face.grinning", { {11, 13}, {2, 15}, {16, 17}, {16, 24} }, { {16, 20}, {16, 13}, {2, 2} } },
+        // A capital A: apex, crossbar and feet.
+        { "textformat", { {16, 6}, {16, 18}, {6, 24}, {26, 24} }, { {16, 12}, {16, 24}, {6, 6} } },
+        // A calculator: its sides, the display and a key, with gaps below the display and between keys.
+        { "calculator", { {5, 16}, {26, 16}, {16, 8}, {16, 25} }, { {16, 12}, {13, 25}, {2, 16} } },
+        // Its outer columns and all three rows of keys.
+        { "calculator", { {10, 16}, {21, 16}, {10, 20}, {16, 25} }, { {13, 20}, {18, 16}, {2, 2} } },
+        // Three rings that overlap.
+        { "camera.filters", { {16, 3}, {3, 20}, {28, 20}, {16, 26} }, { {16, 8}, {8, 20}, {2, 4} } },
+        // An arrow towards the top left in a ring, and cut out of a filled circle.
+        { "arrow.up.backward.circle", { {12, 17}, {19, 19}, {17, 12}, {2, 16} }, { {22, 11}, {11, 22}, {23, 16} } },
+        { "arrow.up.backward.circle.fill", { {22, 11}, {11, 22}, {23, 16}, {16, 3} }, { {13, 12}, {16, 16}, {19, 19} } },
+        // Two pause bars cut out of a filled circle.
+        { "pause.circle.fill", { {16, 16}, {16, 3}, {4, 16}, {27, 16} }, { {13, 16}, {19, 16}, {2, 2} } },
+        // A curve between two points, asked for by its filled name.
+        { "point.fill.topleft.down.curvedto.point.fill.bottomright.up", { {7, 6}, {25, 25}, {16, 16}, {8, 13} },
+          { {25, 6}, {6, 25}, {16, 6} } },
+    };
+    for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
+        if (rep == nil) {
+            fprintf(stderr, "FAIL %s: no image\n", shapes[i].name);
+            failures++;
+            continue;
+        }
+        for (int p = 0; p < 7; p++) {
+            const int *point = p < 4 ? shapes[i].ink[p] : shapes[i].clear[p - 4];
+            if (p < 4 ? clearAt(rep, point[0], point[1]) : !clearAt(rep, point[0], point[1])) {
+                fprintf(stderr, "FAIL %s: expected %s at (%d, %d)\n", shapes[i].name, p < 4 ? "ink" : "no ink",
+                        point[0], point[1]);
+                failures++;
+            }
+        }
+    }
+    CHECK(!sameBitmap(render(@"arrow.up.left.circle"), render(@"arrow.up.left")));
+    CHECK(!sameBitmap(render(@"bell.and.waves.left.and.right"), render(@"bell")));
+    CHECK(!sameBitmap(render(@"arrow.up.backward.circle"), render(@"arrow.up.backward.circle.fill")));
 }
 
 static void checkSymbolNames(void) {
@@ -107,6 +343,20 @@ static void checkSymbolNames(void) {
     }
     CHECK(render(@"no.such.symbol") == nil);
     CHECK(render(@"phone.circle.no.such") == nil);
+
+    for (size_t i = 0; i < sizeof(kMoreNames) / sizeof(kMoreNames[0]); i++) {
+        NSBitmapImageRep *rep = render([NSString stringWithUTF8String: kMoreNames[i]]);
+        int count = rep != nil ? ink(rep) : 0;
+        // A thin chevron or a filled square has little or much ink, but never none or all of it.
+        if (count < 12 || count > 960) {
+            fprintf(stderr, "FAIL symbol %s: %d inked pixels\n", kMoreNames[i], count);
+            failures++;
+        }
+    }
+    checkStyles();
+    checkRedrawnNames();
+    CHECK(render(@"key.no.such") == nil);
+    CHECK(render(@"arrow") == nil);
 
     // Partners that share a picture, and names that must not.
     CHECK(sameBitmap(render(@"mic"), render(@"microphone")));
@@ -143,11 +393,73 @@ static void checkSymbolNames(void) {
     }
 }
 
+// The share of the symbol's image at a point size that it inks, or -1 when there is no picture, it is empty, or it
+// touches the edge.
+static double inkShare(NSString *name, CGFloat pointSize) {
+    NSImage *image = [[NSImage imageWithSystemSymbolName: name accessibilityDescription: nil]
+            imageWithSymbolConfiguration: [NSImageSymbolConfiguration configurationWithPointSize: pointSize
+                                                                                        weight: NSFontWeightRegular]];
+    if (image == nil)
+        return -1;
+    int n = (int) [image size].width;
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL pixelsWide: n pixelsHigh: n
+            bitsPerSample: 8 samplesPerPixel: 4 hasAlpha: YES isPlanar: NO colorSpaceName: NSDeviceRGBColorSpace
+            bytesPerRow: 4 * n bitsPerPixel: 32] autorelease];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithBitmapImageRep: rep]];
+    [[NSColor blackColor] set];
+    [image drawInRect: NSMakeRect(0, 0, n, n) fromRect: NSZeroRect operation: NSCompositingOperationSourceOver fraction: 1];
+    [NSGraphicsContext restoreGraphicsState];
+    double sum = 0;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            int alpha = [rep bitmapData][y * [rep bytesPerRow] + x * 4 + 3];
+            if ((x == 0 || y == 0 || x == n - 1 || y == n - 1) && alpha > 64)
+                return -1;
+            sum += alpha / 255.0;
+        }
+    return sum > 0 ? sum / (n * n) : -1;
+}
+
+// Toolbar symbols are as light as the folder and the archive box beside them: between 0.45 and 1.15 times their
+// mean ink share. pencil.line and text.quote still come from the icon theme and show that the limit rejects it.
+// A host rendering of these drawings and theme files gave 0.52 to 1.05 for ours and 1.23 to 1.40 for the theme's at
+// 13 and 32 points. Around 24 points the neighbours' two-pixel lines weigh so much that the theme's pass too.
+static void checkLineWeight(void) {
+    static const char *const light[] = {
+        "trash", "square.and.pencil", "paperclip", "face.smiling", "textformat", "textformat.alt", "textformat.size",
+        "emoji.face.grinning", "rectangle.and.paperclip", "textformat.characters",
+    };
+    static const char *const themed[] = { "pencil.line", "text.quote" };
+    static const int sizes[] = { 13, 32 }; // one-pixel and two-pixel lines
+    for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+        int n = sizes[s];
+        double folder = inkShare(@"folder", n), box = inkShare(@"archivebox", n);
+        CHECK(folder > 0 && box > 0);
+        double mean = (folder + box) / 2;
+        for (size_t i = 0; i < sizeof(light) / sizeof(light[0]); i++) {
+            double ratio = inkShare([NSString stringWithUTF8String: light[i]], n) / mean;
+            if (ratio < 0.45 || ratio > 1.15) {
+                fprintf(stderr, "FAIL %s at %d points: ink %.2f times that of its neighbours\n", light[i], n, ratio);
+                failures++;
+            }
+        }
+        for (size_t i = 0; i < sizeof(themed) / sizeof(themed[0]); i++) {
+            NSImage *image = [NSImage imageWithSystemSymbolName: [NSString stringWithUTF8String: themed[i]]
+                                       accessibilityDescription: nil];
+            double ratio = inkShare([NSString stringWithUTF8String: themed[i]], n) / mean;
+            // -1 for a picture that reaches the edge is a rejection as well.
+            CHECK(image != nil && (ratio > 1.15 || ratio < 0));
+        }
+    }
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
 
     checkSymbolNames();
+    checkLineWeight();
 
     NSBitmapImageRep *plus = render(@"plus");
     CHECK(plus != nil);
@@ -291,9 +603,10 @@ int main(void) {
         CHECK(!clearAt(heart, 16, 16) && !clearAt(heart, 8, 9) && !clearAt(heart, 24, 9) && inkAround(heart, 16, 26));
         CHECK(clearAt(heart, 16, 4) && clearAround(heart, 4, 26) && clearAround(heart, 27, 26));
     }
+    // "key.fill" is a Tabler icon that lies like the one of "key": head up and to the right.
     if (key != nil) {
-        CHECK(!clearAt(key, 11, 9) && !clearAt(key, 16, 14) && !clearAt(key, 16, 22) && clearAt(key, 16, 8));
-        CHECK(clearAround(key, 8, 22) && clearAround(key, 26, 22));
+        CHECK(!clearAt(key, 20, 7) && !clearAt(key, 10, 23));
+        CHECK(clearAround(key, 8, 8) && clearAround(key, 24, 24));
     }
     if (zipper != nil) {
         CHECK(inkAround(zipper, 6, 16) && inkAround(zipper, 26, 20) && !clearAt(zipper, 16, 7) && !clearAt(zipper, 16, 21));
@@ -394,7 +707,6 @@ int main(void) {
         { "macwindow", 3, 2, { {16, 10}, {3, 20}, {16, 28}, {16, 20}, {8, 6} } },
         { "tray", 4, 3, { {16, 26}, {3, 22}, {16, 20}, {16, 7}, {16, 12}, {8, 22}, {4, 4} } },
         { "archivebox", 5, 3, { {16, 5}, {16, 18}, {16, 26}, {16, 13}, {5, 22}, {16, 9}, {16, 22}, {16, 30} } },
-        { "bolt", 2, 5, { {16, 16}, {14, 25}, {4, 4}, {28, 28}, {5, 24}, {11, 8}, {22, 24} } },
         { "creditcard", 3, 3, { {16, 13}, {4, 16}, {8, 21}, {22, 19}, {16, 3}, {16, 17} } },
         { "chart.bar", 5, 3, { {16, 17}, {8, 21}, {24, 20}, {16, 27}, {16, 10}, {8, 8}, {24, 8}, {8, 14} } },
         { "camera.viewfinder", 6, 3, { {3, 3}, {28, 28}, {28, 3}, {3, 28}, {20, 16}, {16, 11}, {16, 16}, {16, 5}, {8, 16} } },
@@ -491,7 +803,7 @@ int main(void) {
             }
         }
     }
-    CHECK(sameBitmap(render(@"checkmark.square"), render(@"checkmark")));
+    CHECK(!sameBitmap(render(@"checkmark.square"), render(@"checkmark")));
     CHECK(sameBitmap(render(@"doc.on.doc"), render(@"document.on.document")));
     CHECK(sameBitmap(render(@"plus.square.on.square"), render(@"plus.rectangle.on.rectangle")));
     CHECK(!sameBitmap(render(@"arrow.up.circle"), render(@"arrow.up.circle.dotted")));
@@ -525,7 +837,7 @@ int main(void) {
         { "magnifyingglass.circle", "magnifyingglass" },
         { "eye", "eyeglasses" }, { "arrow.up.forward.square", "arrow.up.right.square" },
         { "arrow.up.forward.app.fill", "arrow.up.forward.app" }, { "gearshape.2", "gearshape" },
-        { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.clockwise" },
+        { "chevron.compact.right", "chevron.right" }, { "arrow.trianglehead.2.clockwise.rotate.90", "arrow.2.circlepath" },
         { "square.and.arrow.down", "tray.and.arrow.down" }, { "text.book.closed", "book.closed" },
         { "slider.horizontal.below.square.filled.and.square", "slider.horizontal.below.square.fill.and.square" },
     };
@@ -563,6 +875,15 @@ int main(void) {
     NSImage *circle = [NSImage imageWithSystemSymbolName: @"magnifyingglass.circle" accessibilityDescription: @"search"];
     CHECK(circle != nil);
     CHECK([circle isTemplate]);
+
+    // largecircle.fill.circle (a public SF Symbols name): a disc inside a ring, so neither circle nor circle.fill
+    NSBitmapImageRep *large = render(@"largecircle.fill.circle");
+    CHECK(large != nil);
+    if (large) {
+        CHECK(inkAround(large, 16, 16));
+        CHECK(clearAround(large, 3, 3) && clearAround(large, 28, 28));
+        CHECK(!sameBitmap(large, render(@"circle")) && !sameBitmap(large, render(@"circle.fill")));
+    }
 
     [pool release];
     if (failures == 0)

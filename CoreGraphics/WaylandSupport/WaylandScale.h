@@ -44,6 +44,18 @@ static inline int WaylandScaleCrop(int32_t logical, int32_t pixels,
     return 1;
 }
 
+// The part [start, start + length) of a picture of `logical` points that shows the buffer pixels
+// [source256, source256 + extent256), in the same units of 1/256 pixel.
+static inline int WaylandScalePart(int32_t source256, int32_t extent256, int32_t logical, int32_t start,
+                                   int32_t length, int32_t *partSource256, int32_t *partExtent256) {
+    if (logical <= 0 || start < 0 || length <= 0 || length > logical - start) return 0;
+    int64_t left = (int64_t)extent256 * start / logical, right = (int64_t)extent256 * (start + (int64_t)length) / logical;
+    if (right <= left) return 0;
+    *partSource256 = (int32_t)(source256 + left);
+    *partExtent256 = (int32_t)(right - left);
+    return 1;
+}
+
 // A cursor surface carries its scale only in wl_surface.buffer_scale, which is
 // an integer: round the preferred scale up to a whole one (scale units 1/120).
 static inline uint32_t WaylandCursorBufferScale120(uint32_t scale120) {
@@ -141,6 +153,13 @@ static inline void WaylandViewportTrackerOnFlush(
     t->committedMaxX = WaylandViewportTrackerFixedCeil64((int64_t)srcX + (int64_t)srcW);
     t->committedMaxY = WaylandViewportTrackerFixedCeil64((int64_t)srcY + (int64_t)srcH);
     *needsTrailingUnset = WaylandViewportTrackerNeedsUnset(t);
+}
+
+// Whether a crop (in 1/256 pixel) lies inside every buffer that can still be swapped.
+static inline int WaylandViewportTrackerFits(const WaylandSwapchainViewportTracker *t,
+                                             int32_t srcX, int32_t srcY, int32_t srcW, int32_t srcH) {
+    return WaylandViewportTrackerFixedCeil64((int64_t)srcX + srcW) <= t->minWidth &&
+        WaylandViewportTrackerFixedCeil64((int64_t)srcY + srcH) <= t->minHeight;
 }
 
 static inline void WaylandViewportTrackerMarkUnset(WaylandSwapchainViewportTracker *t) {

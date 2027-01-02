@@ -157,7 +157,7 @@ static NSMutableDictionary *cellClassDictionary = nil;
         if (NS_EXTRA(NSControl, self)->_ignoresMultiClick)
             [coder encodeBool: YES forKey: @"NSIgnoreMultiClick"];
         [coder encodeInteger: _aux.tag forKey: @"NSTag"];
-        [coder encodeObject: _aux.target forKey: @"NSControlTarget"];
+        [coder encodeConditionalObject: _aux.target forKey: @"NSControlTarget"];
         if (_aux.action != NULL) {
             [coder encodeObject: NSStringFromSelector(_aux.action)
                          forKey: @"NSControlAction"];
@@ -548,7 +548,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (void) setLineBreakMode: (NSLineBreakMode) lineBreakMode {
+    BOOL changed = [_cell lineBreakMode] != lineBreakMode;
+
     [_cell setLineBreakMode: lineBreakMode];
+    if (changed)
+        [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setUsesSingleLineMode: (BOOL) flag {
@@ -707,6 +712,30 @@ static NSMutableDictionary *cellClassDictionary = nil;
 - (void) updateCellInside: (NSCell *) cell {
     if (_cell == cell)
         [self setNeedsDisplay: YES];
+}
+
+- (NSRect) expansionFrameWithFrame: (NSRect) frame {
+    return _cell ? [_cell expansionFrameWithFrame: frame inView: self] : NSZeroRect;
+}
+
+- (void) drawWithExpansionFrame: (NSRect) frame inView: (NSView *) view {
+    [_cell drawWithExpansionFrame: frame inView: view];
+}
+
+- (void) editWithFrame: (NSRect) frame editor: (NSText *) editor delegate: (id) delegate event: (NSEvent *) event {
+    editor = [_cell setUpFieldEditorAttributes: editor];
+    [_cell editWithFrame: frame inView: self editor: editor delegate: delegate event: event];
+}
+
+- (void) selectWithFrame: (NSRect) frame editor: (NSText *) editor delegate: (id) delegate
+                   start: (NSInteger) start length: (NSInteger) length {
+    editor = [_cell setUpFieldEditorAttributes: editor];
+    [_cell selectWithFrame: frame inView: self editor: editor delegate: delegate start: start length: length];
+}
+
+- (void) endEditing: (NSText *) editor {
+    if (editor != nil)
+        [_cell endEditing: editor];
 }
 
 // Hmm, shouldn't this just noop?
@@ -897,7 +926,12 @@ static NSMutableDictionary *cellClassDictionary = nil;
 }
 
 - (NSSize) intrinsicContentSize {
-    NSSize size = [[self cell] cellSize];
+    NSCell *cell = [self cell];
+
+    if (cell == nil)
+        return [super intrinsicContentSize];
+
+    NSSize size = [cell cellSize];
     NSEdgeInsets insets = [self alignmentRectInsets];
 
     size.width = MAX(size.width - insets.left - insets.right, 0);
@@ -1044,13 +1078,20 @@ static NSMutableDictionary *cellClassDictionary = nil;
     [self validateEditing];
     [self abortEditing];
 
+    // How the editing ended; delegates read it here as well as in the editor's notification.
+    NSNumber *movement = [[note userInfo] objectForKey: @"NSTextMovement"];
+    if (movement == nil)
+        movement = [NSNumber numberWithInt: 0];
+
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSControlTextDidEndEditingNotification
                           object: self
                         userInfo: [NSDictionary
-                                          dictionaryWithObject: [note object]
-                                                        forKey: @"NSFieldEdito"
-                                                                @"r"]];
+                                          dictionaryWithObjectsAndKeys: [note object],
+                                                                        @"NSFieldEditor",
+                                                                        movement,
+                                                                        @"NSTextMovement",
+                                                                        nil]];
 
     // If this control's value is bound to an object that conforms to
     // NSEditorRegistration, unregister as an editor.

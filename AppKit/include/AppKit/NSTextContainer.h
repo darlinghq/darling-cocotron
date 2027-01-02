@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSLayoutManager.h>
+#import <AppKit/NSParagraphStyle.h>
 #import <Foundation/Foundation.h>
 
 @class NSTextView;
@@ -70,6 +71,7 @@ typedef NS_ENUM(NSUInteger, NSLineMovementDirection) {
 
 @property(nonatomic) CGFloat lineFragmentPadding;
 @property(nonatomic) NSUInteger maximumNumberOfLines;
+@property(nonatomic) NSLineBreakMode lineBreakMode;
 
 
 

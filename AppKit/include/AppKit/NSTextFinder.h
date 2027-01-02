@@ -89,7 +89,7 @@ APPKIT_EXPORT NSString *const NSTextFinderMatchingTypeKey;
 @property(assign) id<NSTextFinderClient> client;
 @property(assign) id<NSTextFinderBarContainer> findBarContainer;
 // While the find bar's search field is edited the first match is selected as the text changes.
-@property BOOL incrementalSearchingEnabled;
+@property(getter=isIncrementalSearchingEnabled) BOOL incrementalSearchingEnabled;
 // Stored only: there is no dimming overlay.
 @property BOOL incrementalSearchingShouldDimContentView;
 

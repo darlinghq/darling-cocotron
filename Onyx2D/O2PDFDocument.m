@@ -175,6 +175,59 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return _ownerUnlocked || (_unlocked && ([_security permissions] & (1 << 2)) != 0);
 }
 
+- (BOOL) isOwnerUnlocked {
+    return _ownerUnlocked;
+}
+
+// Unlike unlockWithPassword:, a wrong password changes nothing here, so a caller need not keep the password that
+// opened the document. The file key is the same for every password.
+- (BOOL) addOwnerPassword: (const char *) password {
+    BOOL isOwner = NO;
+
+    if (_unlocked && password != NULL && [_security authenticatePassword: password isOwner: &isOwner] && isOwner)
+        _ownerUnlocked = YES;
+    return _ownerUnlocked;
+}
+
+// The bits of CGPDFAccessPermissions, from those of /P (numbered as in ISO 32000-1 table 22, from 1). Measured on
+// macOS 26.7.3 with public API (runs 53087713482 and 53088073816), and looser than ISO in two places: high quality
+// printing ignores bit 12, and document changes follow from bits 6, 9 or 11 too. Assembly follows from bit 4 too:
+// looser than qpdf's reading; ISO is ambiguous here. The single bits were measured on revision 4 only, and printing
+// or copying switched off not at all. Revisions 3 and 6 are assumed to follow the same rules (one restricted file
+// of each was measured); revision 2 keeps its four bits.
+- (uint32_t) accessPermissions {
+    if (_ownerUnlocked)
+        return 0xFF;
+    if (!_unlocked)
+        return 0;
+
+    int32_t p = [_security permissions];
+    BOOL later = [_security revision] >= 3;
+    BOOL print = (p & (1 << 2)) != 0;
+    BOOL modify = (p & (1 << 3)) != 0;
+    BOOL copy = (p & (1 << 4)) != 0;
+    BOOL annotate = (p & (1 << 5)) != 0;
+    BOOL fill = later && (p & (1 << 8)) != 0;
+    BOOL assemble = later && (p & (1 << 10)) != 0;
+    uint32_t result = 0;
+
+    if (print)
+        result |= (1 << 0) | (1 << 1);
+    if (modify || (later && (annotate || fill || assemble)))
+        result |= 1 << 2;
+    if (modify || assemble)
+        result |= 1 << 3;
+    if (copy)
+        result |= 1 << 4;
+    if (later ? (p & (1 << 9)) != 0 : copy)
+        result |= 1 << 5;
+    if (annotate)
+        result |= 1 << 6;
+    if (annotate || fill)
+        result |= 1 << 7;
+    return result;
+}
+
 - (O2PDFDictionary *) pagesRoot {
     O2PDFDictionary *result;
 

@@ -150,13 +150,20 @@ int main(void) {
         Class vcClass = NSClassFromString(@"NSSpellingViewController");
         CHECK(vcClass != Nil);
         if (vcClass != Nil) {
-            NSViewController *vc = [[vcClass alloc] initWithNibName: @"NSSpellingViewController"
-                                                             bundle: [NSBundle bundleForClass: vcClass]];
-            NSView *vcView = [[vc view] retain];
-            NSTableView *vcTable = findTableView(vcView);
-            NSButton *vcBtn = findButtonByTitle(vcView, @"Change");
-            CHECK(vcTable != nil && [vcTable dataSource] == (id) vc && [vcTable delegate] == (id) vc);
-            CHECK(vcBtn != nil && [vcBtn target] == vc);
+            NSViewController *vc = nil;
+            NSView *vcView = nil;
+            NSTableView *vcTable = nil;
+            NSButton *vcBtn = nil;
+            // The references are weak: reading one keeps the controller until the pool is drained
+            @autoreleasepool {
+                vc = [[vcClass alloc] initWithNibName: @"NSSpellingViewController"
+                                                                 bundle: [NSBundle bundleForClass: vcClass]];
+                vcView = [[vc view] retain];
+                vcTable = findTableView(vcView);
+                vcBtn = findButtonByTitle(vcView, @"Change");
+                CHECK(vcTable != nil && [vcTable dataSource] == (id) vc && [vcTable delegate] == (id) vc);
+                CHECK(vcBtn != nil && [vcBtn target] == vc);
+            }
             [vc release];
             CHECK([vcTable dataSource] == nil && [vcTable delegate] == nil);
             CHECK([vcBtn target] == nil);

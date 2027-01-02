@@ -29,13 +29,30 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface O2PDFxref : NSObject {
     NSData *_data;
     O2PDFxref *_previous;
+    // The first entry listed for each object number, and for each number and
+    // generation.
     NSMapTable *_numberToEntries;
+    NSMapTable *_entries;
+    // Set once those two list the earlier sections too.
+    BOOL _merged;
     NSMapTable *_entryToObject;
     NSMutableArray *_entriesInOrder;
     O2PDFDictionary *_trailer;
     // Decoded data of the object streams read so far, by object number. The
     // objects parsed from one may point into its bytes, so it stays alive.
     NSMapTable *_objectStreams;
+    // For each of those streams, where each object it holds begins.
+    NSMapTable *_objectStreamOffsets;
+    BOOL _readingObjectStream;
+    // The newest section, which counts for all of them; not retained.
+    O2PDFxref *_limitOwner;
+    O2PDFInteger _stringBytesLeft;
+    O2PDFInteger _scanBytesLeft;
+    int _depth;
+    // The decoded length of each object stream that was counted.
+    NSMapTable *_countedStreams;
+    O2PDFInteger _decodedBytesLeft;
+    BOOL _limitReached;
     O2PDFSecurity *_security;
     O2PDFInteger _encryptObjectNumber;
     NSMutableArray *_replacedObjects;
@@ -45,8 +62,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (NSData *) data;
 
+// Counts for `newest`, which holds this section, from now on.
+- (void) shareLimitsOf: (O2PDFxref *) newest;
+- (BOOL) takeStringBytes: (O2PDFInteger) count;
+- (BOOL) takeScannedBytes: (O2PDFInteger) count;
+- (BOOL) mayDecodeObjectStream: (O2PDFInteger) number;
+- (BOOL) allowScanOf: (O2PDFInteger) length ofObjectStream: (O2PDFInteger) number;
+// Set for good once a limit has left something of the document unread, page
+// contents aside.
+- (void) reachLimit;
+- (BOOL) limitReached;
+
 - (O2PDFxref *) previous;
-- (NSArray *) allEntries;
 
 - (O2PDFObject *) objectAtNumber: (O2PDFInteger) number
                       generation: (O2PDFInteger) generation;
@@ -54,6 +81,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (O2PDFDictionary *) trailer;
 
 - (void) setPreviousTable: (O2PDFxref *) table;
+// Call when all sections are read.
+- (void) mergePreviousTables;
 - (void) addEntry: (O2PDFxrefEntry *) entry;
 - (void) addEntry: (O2PDFxrefEntry *) entry object: (O2PDFObject *) object;
 - (void) setTrailer: (O2PDFDictionary *) trailer;

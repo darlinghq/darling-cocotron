@@ -2,6 +2,7 @@
 #import <Onyx2D/O2Exceptions.h>
 
 NSString *const CGSubWindowBackdropDidChangeNotification = @"CGSubWindowBackdropDidChange";
+NSString *const CGSubWindowContentsWereLostNotification = @"CGSubWindowContentsWereLost";
 
 @implementation CGSubWindow
 
@@ -22,11 +23,19 @@ NSString *const CGSubWindowBackdropDidChangeNotification = @"CGSubWindowBackdrop
 }
 
 - (CGImageRef) createBackdropImage { return NULL; }
+- (CGRect) backdropImageDamage { return CGRectInfinite; }
 - (CGRect) backdropCaptureRect { return CGRectNull; }
 - (void) setBackdropPixels: (const void *) pixels bytesPerRow: (size_t) bytesPerRow inRect: (CGRect) rect {
     (void) pixels;
     (void) bytesPerRow;
     (void) rect;
+}
+- (BOOL) wantsDrawnMask { return NO; }
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows {
+    (void) mask;
+    (void) cell;
+    (void) size;
+    (void) swapFollows;
 }
 - (CGFloat) backingScaleFactor { return 1.0; }
 - (CGSize) drawablePixelSize { return CGSizeZero; }

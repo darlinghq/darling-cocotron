@@ -189,6 +189,9 @@ enum {
                                 startAngle: (CGFloat) startAngle
                                   endAngle: (CGFloat) endAngle
                                  clockwise: (BOOL) clockwise;
+- (void) appendBezierPathWithCGGlyph: (CGGlyph) glyph inFont: (NSFont *) font API_AVAILABLE(macos(10.13));
+- (void) appendBezierPathWithCGGlyphs: (const CGGlyph * _Nullable) glyphs count: (NSInteger) count
+                               inFont: (NSFont *) font API_AVAILABLE(macos(10.13));
 - (void) appendBezierPathWithGlyph: (NSGlyph) glyph inFont: (NSFont *) font;
 - (void) appendBezierPathWithGlyphs: (NSGlyph *) glyphs
                               count: (NSInteger) count

@@ -18,6 +18,8 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSColorSpace.h>
+#import <ColorSync/ColorSync.h>
+#import <objc/runtime.h>
 #import <Foundation/NSRaise.h>
 #import <dispatch/dispatch.h>
 #include <pthread.h>
@@ -146,6 +148,58 @@ NSString *const _NSColorCoreUICatalogNamePrefix =
     return [self _colorSpaceWithCGName: kCGColorSpaceAdobeRGB1998];
 }
 
++ (NSColorSpace *) extendedGenericGamma22GrayColorSpace {
+    return [self _colorSpaceWithCGName: kCGColorSpaceExtendedGray];
+}
+
+static NSComparisonResult compareColorSpaceNames(id left, id right, void *context) {
+    return [[left localizedName] caseInsensitiveCompare: [right localizedName]];
+}
+
+// The spaces of this class that CoreGraphics can create, by name; all of them for an unknown model. The extended ones are
+// not listed, as on macOS 10.14.4 and 26.7.3, where the spaces of the installed profiles are listed too.
++ (NSArray *) availableColorSpacesWithModel: (NSColorSpaceModel) model {
+    SEL factories[] = {@selector(sRGBColorSpace), @selector(genericRGBColorSpace),
+        @selector(deviceRGBColorSpace), @selector(displayP3ColorSpace),
+        @selector(adobeRGB1998ColorSpace), @selector(genericGrayColorSpace), @selector(genericGamma22GrayColorSpace),
+        @selector(deviceGrayColorSpace), @selector(genericCMYKColorSpace), @selector(deviceCMYKColorSpace)};
+    NSMutableArray *spaces = [NSMutableArray array];
+    for (size_t i = 0; i < sizeof factories / sizeof factories[0]; i++) {
+        NSColorSpace *space = [self performSelector: factories[i]];
+        if (space != nil && (model == NSColorSpaceModelUnknown || [space colorSpaceModel] == model) && ![spaces containsObject: space])
+            [spaces addObject: space];
+    }
+    return [spaces sortedArrayUsingFunction: compareColorSpaceNames context: NULL];
+}
+
+static char colorSyncProfileKey;
+
+- (instancetype) initWithColorSyncProfile: (void *) profile {
+    CFDataRef data = profile != NULL ? ColorSyncProfileCopyData((ColorSyncProfileRef)profile, NULL) : NULL;
+    self = [self initWithICCProfileData: (NSData *)data];
+    if (data != NULL)
+        CFRelease(data);
+    if (self != nil)
+        objc_setAssociatedObject(self, &colorSyncProfileKey, (id)profile, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return self;
+}
+
+- (void *) colorSyncProfile {
+    ColorSyncProfileRef profile;
+    @synchronized (self) {
+        profile = (ColorSyncProfileRef)objc_getAssociatedObject(self, &colorSyncProfileKey);
+        if (profile == NULL) {
+            NSData *data = [self ICCProfileData];
+            profile = data != nil ? ColorSyncProfileCreate((CFDataRef)data, NULL) : NULL;
+            if (profile != NULL) {
+                objc_setAssociatedObject(self, &colorSyncProfileKey, (id)profile, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                CFRelease(profile);
+            }
+        }
+    }
+    return profile;
+}
+
 - initWithCGColorSpace: (CGColorSpaceRef) cgColorSpace {
     _cgColorSpace = CGColorSpaceRetain(cgColorSpace);
     return self;
@@ -195,6 +249,25 @@ NSString *const _NSColorCoreUICatalogNamePrefix =
     self = [self initWithCGColorSpace: space];
     CGColorSpaceRelease(space);
     return self;
+}
+
+// Only sRGB is archived so far: NSID 7, as in an archive made on macOS 26.7.3.
+enum { NSColorSpaceArchiveSRGB = 7 };
+
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding] || ![self isEqual: [NSColorSpace sRGBColorSpace]])
+        [NSException raise: NSInvalidArgumentException format: @"%@ cannot be encoded", self];
+    [coder encodeInt: NSColorSpaceArchiveSRGB forKey: @"NSID"];
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    BOOL isSRGB = [coder allowsKeyedCoding] && [coder decodeIntForKey: @"NSID"] == NSColorSpaceArchiveSRGB;
+    [self release];
+    return isSRGB ? [[NSColorSpace sRGBColorSpace] retain] : nil;
 }
 
 - (NSData *) ICCProfileData {

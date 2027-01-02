@@ -17,10 +17,15 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSColor.h>
+#import <AppKit/NSGraphics.h>
+#import <AppKit/NSImage.h>
+
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenu+Private.h>
+#import <AppKit/DarlingMenuPresenter.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
@@ -69,8 +74,23 @@ extern id _NSMenuTrackingBegin(NSMenu *menu);
 extern void _NSMenuTrackingEnd(id session);
 extern BOOL _NSMenuTrackingCancelRequested(id session);
 
+static id<DarlingMenuPresenter> menuPresenter;
+
+void DarlingSetMenuPresenter(id<DarlingMenuPresenter> presenter) {
+    menuPresenter = presenter;
+}
+
+id<DarlingMenuPresenter> DarlingGetMenuPresenter(void) {
+    return menuPresenter;
+}
+
+BOOL DarlingMenuPresentationCancelled(id session) {
+    return _NSMenuTrackingCancelRequested(session);
+}
+
 #import <AppKit/NSFont.h>
 #import <AppKit/NSPrivateConstants.h>
+#import "NSWeakOwner.h"
 
 @interface NSApplication (ModalActionSearch)
 - (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
@@ -126,6 +146,19 @@ static BOOL modalGateTarget(NSMenuItem *item, id *target) {
         *target = nil;
     return YES;
 }
+
+#if __BLOCKS__
+static const char paletteHandlerKey;
+#endif
+
+@interface NSMenu ()
+- (NSMenuPresentationStyle) _presentationStyle;
+- (void) _setPresentationStyle: (NSMenuPresentationStyle) style;
+- (NSMenuSelectionMode) _selectionMode;
+- (void) _setSelectionMode: (NSMenuSelectionMode) mode;
+- (NSArray *) _selectedItems;
+- (void) _setSelectedItems: (NSArray *) selectedItems;
+@end
 
 @implementation NSMenu
 
@@ -204,7 +237,18 @@ NS_EXTRA_SYNTHESIZE_RETAIN(NSMenu, appearance, _appearance, NSAppearance *, appe
 
 // Moves a menu window's frame as little as needed to keep it inside the visible area of the screen that has
 // the point (the main screen when none has it).
-static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
+- (NSRect) _confinementRectOnScreen: (NSScreen *) screen {
+    NSRect visible = [screen visibleFrame];
+    id<NSMenuDelegate> delegate = [self delegate];
+    if ([delegate respondsToSelector: @selector(confinementRectForMenu:onScreen:)]) {
+        NSRect requested = NSIntersectionRect(visible, [delegate confinementRectForMenu: self onScreen: screen]);
+        if (!NSIsEmptyRect(requested))
+            return requested;
+    }
+    return visible;
+}
+
+static NSRect _NSMenuFrameOnScreen(NSMenu *menu, NSRect frame, NSPoint screenPoint) {
     NSScreen *screen = nil;
     for (NSScreen *candidate in [NSScreen screens])
         if (NSPointInRect(screenPoint, [candidate frame])) {
@@ -214,7 +258,7 @@ static NSRect _NSMenuFrameOnScreen(NSRect frame, NSPoint screenPoint) {
     if (screen == nil)
         screen = [NSScreen mainScreen];
     if (screen != nil) {
-        NSRect visible = [screen visibleFrame];
+        NSRect visible = [menu _confinementRectOnScreen: screen];
 
         if (NSMaxX(frame) > NSMaxX(visible))
             frame.origin.x = NSMaxX(visible) - frame.size.width;
@@ -249,43 +293,23 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                 withEvent: (NSEvent *) event
                   forView: (NSView *) view
 {
-    // From before the first validation (-menuNeedsUpdate:, -validateMenuItem:) until the menu window has closed.
-    setPresentingView(menu, view);
-    [menu update];
-    if ([[menu itemArray] count] > 0) {
-        NSPoint point = [event locationInWindow];
-        NSWindow *window = [event window];
-        NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: menu];
-        NSMenuView *menuView = [menuWindow menuView];
-        NSMenuItem *item;
+    NSPoint point = [[event window] convertBaseToScreen: [event locationInWindow]];
+    NSMenuItem *item = [menu _trackPositioningItem: nil
+                                     atScreenPoint: point
+                                        cellHeight: 0
+                                            inView: view
+                                       contextMenu: YES
+                                             event: event];
 
-        // The view whose contextual menu this is gets told when it opens and
-        // when it has closed, before the chosen item's action is sent.
-        [view willOpenMenu: menu withEvent: event];
+    if (item != nil) {
+        NSMenu *owner = [item menu] != nil ? [item menu] : menu;
+        NSInteger index = [owner indexOfItem: item];
 
-        [menuWindow setReleasedWhenClosed: YES];
-        [menuWindow setFrameTopLeftPoint: [window convertBaseToScreen: point]];
-        [menuWindow setFrame: _NSMenuFrameOnScreen([menuWindow frame], [window convertBaseToScreen: point]) display: NO];
-        [menuWindow orderFront: nil];
-
-        item = [menuView trackForEvent: event];
-
-        [menuWindow close];
-        setPresentingView(menu, nil);
-
-        [view didCloseMenu: menu withEvent: event];
-
-        if (item != nil) {
-            NSMenu *owner = [item menu] != nil ? [item menu] : menu;
-            NSInteger index = [owner indexOfItem: item];
-
-            if (index >= 0)
-                [owner performActionForItemAtIndex: index];
-            else
-                [NSApp sendAction: [item action] to: [item target] from: item];
-        }
+        if (index >= 0)
+            [owner performActionForItemAtIndex: index];
+        else
+            [NSApp sendAction: [item action] to: [item target] from: item];
     }
-    setPresentingView(menu, nil);
 }
 
 // Shows the menu as a pop-up menu and tracks it until an item is chosen or
@@ -326,6 +350,26 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                             cellHeight: (CGFloat) cellHeight
                                 inView: (NSView *) view
 {
+    return [self _trackPositioningItem: item
+                         atScreenPoint: screenPoint
+                            cellHeight: cellHeight
+                                inView: view
+                           contextMenu: NO
+                                 event: nil];
+}
+
+// The same. For a context menu the view is told when the menu opens and when it has closed, and tracking starts
+// from `event`.
+- (NSMenuItem *) _trackPositioningItem: (NSMenuItem *) item
+                         atScreenPoint: (NSPoint) screenPoint
+                            cellHeight: (CGFloat) cellHeight
+                                inView: (NSView *) view
+                           contextMenu: (BOOL) contextMenu
+                                 event: (NSEvent *) event
+{
+    // A delegate may replace the view's menu, and with that release this one, while it is being opened.
+    [[self retain] autorelease];
+
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
 
     // As on macOS: the begin notification, then -menuNeedsUpdate:, then
@@ -342,13 +386,62 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [center postNotificationName: NSMenuDidBeginTrackingNotification object: self];
     if (cellHeight <= 0)
         [self _updateWithoutSubmenus];
-    if ([self numberOfItems] == 0) {
+    // A context menu that is empty so far goes on: the view may still add items.
+    if (!contextMenu && [self numberOfItems] == 0) {
         setPresentingView(self, nil);
         _NSMenuTrackingEnd(session);
         [[NSNotificationCenter defaultCenter]
                 postNotificationName: NSMenuDidEndTrackingNotification
                               object: self];
         return nil;
+    }
+
+    // The order of a context menu was observed on macOS 26.7.3: cancelled in -menuNeedsUpdate: or -menuWillOpen:,
+    // what would follow is left out, -menuDidClose: too. Unlike there, the view is then not told that it opens. A
+    // cancel in -willOpenMenu:withEvent: is treated the same way; that is a guess, it was not measured.
+    id<NSMenuDelegate> delegate = [self delegate];
+    BOOL cancelled = contextMenu && _NSMenuTrackingCancelRequested(session);
+
+    if (!cancelled) {
+        if ([delegate respondsToSelector: @selector(menuWillOpen:)])
+            [delegate menuWillOpen: self];
+        cancelled = _NSMenuTrackingCancelRequested(session);
+    }
+    // Before the window is sized: the view may still change the items.
+    if (contextMenu && !cancelled) {
+        [view willOpenMenu: self withEvent: event];
+        [self _validateItems];
+        cancelled = _NSMenuTrackingCancelRequested(session);
+    }
+
+    // Nothing is shown.
+    if (cancelled || (contextMenu && [self numberOfItems] == 0)) {
+        setPresentingView(self, nil);
+        _NSMenuTrackingEnd(session);
+        // Not `delegate`: the calls above may have replaced and released it.
+        if (!cancelled && [[self delegate] respondsToSelector: @selector(menuDidClose:)])
+            [[self delegate] menuDidClose: self];
+        if (contextMenu)
+            [view didCloseMenu: self withEvent: event];
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSMenuDidEndTrackingNotification
+                              object: self];
+        return nil;
+    }
+
+    id<DarlingMenuPresenter> presenter = DarlingGetMenuPresenter();
+    if (presenter != nil) {
+        NSMenuItem *choice = [presenter trackMenu: self positioningItem: item atScreenPoint: screenPoint
+                cellSize: NSMakeSize([self minimumWidth], cellHeight) inView: view
+                event: event skipFirstItem: NO trackingSession: session];
+        _NSMenuTrackingEnd(session);
+        if ([[self delegate] respondsToSelector: @selector(menuDidClose:)])
+            [[self delegate] menuDidClose: self];
+        if (contextMenu)
+            [view didCloseMenu: self withEvent: event];
+        setPresentingView(self, nil);
+        [center postNotificationName: NSMenuDidEndTrackingNotification object: self];
+        return choice;
     }
 
     NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: self];
@@ -372,22 +465,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     }
     NSRect frame = NSMakeRect(screenPoint.x - anchor.x, screenPoint.y + anchor.y - size.height, size.width, size.height);
 
-    frame = _NSMenuFrameOnScreen(frame, screenPoint);
-
-    id<NSMenuDelegate> delegate = [self delegate];
-    if ([delegate respondsToSelector: @selector(menuWillOpen:)])
-        [delegate menuWillOpen: self];
-
-    // Cancelled from the delegate: nothing was shown.
-    if (_NSMenuTrackingCancelRequested(session)) {
-        setPresentingView(self, nil);
-        [menuWindow release];
-        _NSMenuTrackingEnd(session);
-        [[NSNotificationCenter defaultCenter]
-                postNotificationName: NSMenuDidEndTrackingNotification
-                              object: self];
-        return nil;
-    }
+    frame = _NSMenuFrameOnScreen(self, frame, screenPoint);
 
     [menuWindow setReleasedWhenClosed: YES];
     [menuWindow setFrame: frame display: NO];
@@ -421,10 +499,16 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                                       clickCount: 1
                                         pressure: 0];
 
-    NSMenuItem *chosen = [menuView _trackForEvent: start session: session];
-
-    [menuWindow close];
-    setPresentingView(self, nil);
+    NSMenuItem *chosen = nil;
+    @try {
+        chosen = [menuView _trackForEvent: event != nil ? event : start
+                                  session: session
+                              contextView: contextMenu ? view : nil
+                                    event: event];
+    } @finally {
+        [menuWindow close];
+        setPresentingView(self, nil);
+    }
     return chosen;
 }
 
@@ -502,6 +586,11 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [coder encodeObject: _title forKey: @"NSTitle"];
+    // The keys, and that the values are number objects, are an observation on macOS 26.7.3.
+    if ([self _selectionMode] != NSMenuSelectionModeAutomatic)
+        [coder encodeObject: [NSNumber numberWithInteger: [self _selectionMode]] forKey: @"NSMenuSelectionMode"];
+    if ([self _presentationStyle] != NSMenuPresentationStyleRegular)
+        [coder encodeObject: [NSNumber numberWithInteger: [self _presentationStyle]] forKey: @"NSMenuPresentationStyle"];
     [coder encodeObject: NS_EXTRA(NSMenu, self)->_name forKey: @"NSName"];
     [coder encodeObject: NS_EXTRA(NSMenu, self)->_itemArray forKey: @"NSMenuItems"];
     [coder encodeBool: !NS_EXTRA(NSMenu, self)->_autoenablesItems forKey: @"NSNoAutoenable"];
@@ -512,7 +601,8 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 }
 
 - (void) setMenuChangedMessagesEnabled: (BOOL) flag {
-    NSLog(@"-[NSMenu setMenuChangedMessagesEnabled not implemented]");
+    // Deprecated, and without an effect on macOS: the notifications are posted
+    // either way (10.14.4, 26.7.3, 27.3).
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -555,6 +645,10 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     for (NSMenuItem *item in NS_EXTRA(NSMenu, self)->_itemArray) {
         [item performSelector: @selector(_setMenu:) withObject: self];
         [[item submenu] setSupermenu: self];
+    }
+    if ([coder allowsKeyedCoding]) {
+        [self _setSelectionMode: [[coder decodeObjectForKey: @"NSMenuSelectionMode"] integerValue]];
+        [self _setPresentationStyle: [[coder decodeObjectForKey: @"NSMenuPresentationStyle"] integerValue]];
     }
     return self;
 }
@@ -602,6 +696,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [NS_EXTRA(NSMenu, self)->_font release];
     [NS_EXTRA(NSMenu, self)->_menuRepresentation setMenu: nil];
     [NS_EXTRA(NSMenu, self)->_menuRepresentation release];
+    objc_storeWeak((id *) &NS_EXTRA(NSMenu, self)->_delegate, nil);
     NS_EXTRA_FREE(NSMenu, self);
     setPresentingView(self, nil);
     [super dealloc];
@@ -610,6 +705,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 - copyWithZone: (NSZone *) zone {
     NSMenu *copy = NSCopyObject(self, 0, zone);
     NS_EXTRA_COPY(NSMenu, copy, self);
+    // The copy above took only the bits of the weak slot, which registers nothing with the runtime
+    NS_EXTRA(NSMenu, copy)->_delegate = nil;
+    storeWeakOwner((id *) &NS_EXTRA(NSMenu, copy)->_delegate, [self delegate]);
     NS_EXTRA(NSMenu, copy)->_identifier =
         [NS_EXTRA(NSMenu, self)->_identifier copyWithZone: zone];
     // Observed on macOS 26.7.3: a copy keeps the appearance, as it keeps the identifier.
@@ -633,6 +731,14 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
         [copy addItem: [[item copyWithZone: zone] autorelease]];
     }
 
+    [copy _setSelectionMode: [self _selectionMode]];
+    [copy _setPresentationStyle: [self _presentationStyle]];
+    [copy setContextMenuRepresentation: [self contextMenuRepresentation]];
+    [copy setTearOffMenuRepresentation: [self tearOffMenuRepresentation]];
+#if __BLOCKS__
+    objc_setAssociatedObject(copy, &paletteHandlerKey, objc_getAssociatedObject(self, &paletteHandlerKey),
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
+#endif
     return copy;
 }
 
@@ -933,9 +1039,33 @@ BOOL itemIsEnabled(NSMenuItem *item) {
         [[item submenu] update];
 }
 
-// The delegate's -menuNeedsUpdate:, which may add, remove or change items.
+// The delegate's other way to fill a menu: it names the number of items, then fills each one.
+static void askDelegateForItems(NSMenu *menu, id delegate) {
+    // A callback may release the delegate, which the menu does not retain.
+    [[delegate retain] autorelease];
+
+    NSInteger count = [delegate numberOfItemsInMenu: menu];
+
+    // Apple documents a negative count as "leave the items"; taking zero as "no items" is a guess.
+    if (count < 0)
+        return;
+    while ([menu numberOfItems] > count)
+        [menu removeItemAtIndex: [menu numberOfItems] - 1];
+    while ([menu numberOfItems] < count)
+        [menu addItemWithTitle: @"" action: NULL keyEquivalent: @""];
+
+    if (![delegate respondsToSelector: @selector(menu:updateItem:atIndex:shouldCancel:)])
+        return;
+    for (NSInteger i = 0; i < count && i < [menu numberOfItems]; i++) {
+        if (![delegate menu: menu updateItem: [menu itemAtIndex: i] atIndex: i shouldCancel: NO])
+            break;
+    }
+}
+
+// The delegate's -menuNeedsUpdate:, which may add, remove or change items; without that method, the item count and
+// the items one by one. Which one macOS prefers when a delegate has both is a guess.
 static void askDelegateToUpdate(NSMenu *menu) {
-    id delegate = NS_EXTRA(NSMenu, menu)->_delegate;
+    id delegate = objc_loadWeak((id *) &NS_EXTRA(NSMenu, menu)->_delegate);
 
     if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)]) {
         // The properties to update are known only during this callback (see -propertiesToUpdate).
@@ -947,6 +1077,8 @@ static void askDelegateToUpdate(NSMenu *menu) {
         } @finally {
             NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = previous;
         }
+    } else if ([delegate respondsToSelector: @selector(numberOfItemsInMenu:)]) {
+        askDelegateForItems(menu, delegate);
     }
 }
 
@@ -993,10 +1125,23 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 // Sends the action of an enabled item the way a choice made in the menu does,
 // without updating or validating the menu first. A disabled item does nothing.
 - (void) performActionForItemAtIndex: (NSInteger) index {
-    NSMenuItem *item = [self itemAtIndex: index];
+    NSMenuItem *item = [[[self itemAtIndex: index] retain] autorelease];
 
-    if (![item isEnabled])
+    if (![item isEnabled] || [item isSectionHeader])
         return;
+
+    NSMenuSelectionMode mode = [self _selectionMode];
+    if (mode != NSMenuSelectionModeAutomatic) {
+        BOOL on = [item state] != NSControlStateValueOn;
+        // Only one of the items with the same action and target.
+        if (mode == NSMenuSelectionModeSelectOne && on) {
+            for (NSMenuItem *other in [self _selectedItems]) {
+                if ([other action] == [item action] && [other target] == [item target])
+                    [other setState: NSControlStateValueOff];
+            }
+        }
+        [item setState: on ? NSControlStateValueOn : NSControlStateValueOff];
+    }
 
     NSDictionary *userInfo = [NSDictionary dictionaryWithObject: item forKey: @"MenuItem"];
     NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
@@ -1005,6 +1150,11 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
                           object: self
                         userInfo: userInfo];
     [NSApp sendAction: [item action] to: [item target] from: item];
+#if __BLOCKS__
+    void (^handler)(NSMenu *) = objc_getAssociatedObject(self, &paletteHandlerKey);
+    if (handler != nil)
+        handler(self);
+#endif
     [center postNotificationName: NSMenuDidSendActionNotification
                           object: self
                         userInfo: userInfo];
@@ -1014,7 +1164,7 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 // equivalent for the event of its own (-menuHasKeyEquivalent:forEvent:target:action:). The first to answer
 // YES has its action sent to its target, from the menu it belongs to, and ends the search.
 - (BOOL) _delegateHandlesKeyEquivalent: (NSEvent *) event {
-    id delegate = NS_EXTRA(NSMenu, self)->_delegate;
+    id delegate = objc_loadWeak((id *) &NS_EXTRA(NSMenu, self)->_delegate);
 
     if ([delegate respondsToSelector: @selector(menuHasKeyEquivalent:forEvent:target:action:)]) {
         id target = nil;
@@ -1059,8 +1209,10 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
     BOOL fromCGEvent = [event _storedCGEvent] != NULL;
 
     for (NSMenuItem *item in items) {
-        BOOL matches = fromCGEvent ? NSKeyEquivalentMatchesCGEvent([item keyEquivalent], [item keyEquivalentModifierMask], event)
-                                   : NSKeyEquivalentMatchesEvent([item keyEquivalent], [item keyEquivalentModifierMask], event);
+        NSString *key = [item keyEquivalent];
+        NSUInteger modifiers = [item keyEquivalentModifierMask];
+        BOOL matches = fromCGEvent ? NSKeyEquivalentMatchesCGEvent(key, modifiers, event)
+                                   : NSKeyEquivalentMatchesEvent(key, modifiers, event);
 
         if (matches) {
             // With automatic enabling the validation above brought isEnabled in line with it. Without it only
@@ -1087,7 +1239,7 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
             // keys were not probed and keep consuming).
             // Test: appkit-menu-key-equivalents.m (disabled_matching_item_consumes_the_key),
             // appkit-menu-key-equivalent-cgevents.m
-            if (enabled || !(fromCGEvent && NSKeyEquivalentIsLetter([item keyEquivalent])))
+            if (enabled || !(fromCGEvent && NSKeyEquivalentIsLetter(key)))
                 return YES;
         }
 
@@ -1099,11 +1251,12 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 }
 
 - (void) setDelegate: (id<NSMenuDelegate>) object {
-    NS_EXTRA(NSMenu, self)->_delegate = object;
+    storeWeakOwner((id *) &NS_EXTRA(NSMenu, self)->_delegate, object);
 }
 
+// A zeroing weak reference, as the public documentation declares the delegate
 - (id<NSMenuDelegate>) delegate {
-    return NS_EXTRA(NSMenu, self)->_delegate;
+    return objc_loadWeak((id *) &NS_EXTRA(NSMenu, self)->_delegate);
 }
 
 - (NSString *) _name {
@@ -1151,6 +1304,182 @@ static const char menuPluginTypesKey;
     }
 
     return nil;
+}
+
++ (void) setMenuZone: (NSZone *) zone {
+    // Foundation allocates Objective-C objects in the default zone.
+}
+
++ (void) popUpContextMenu: (NSMenu *) menu withEvent: (NSEvent *) event
+                  forView: (NSView *) view withFont: (NSFont *) font {
+    if (menu == nil)
+        return;
+    NSFont *previous = [NS_EXTRA(NSMenu, menu)->_font retain];
+    [menu setFont: font];
+    @try {
+        [self popUpContextMenu: menu withEvent: event forView: view];
+    } @finally {
+        [menu setFont: previous];
+        [previous release];
+    }
+}
+
+#if __BLOCKS__
++ (NSMenu *) paletteMenuWithColors: (NSArray *) colors titles: (NSArray *) titles
+                  selectionHandler: (void (^)(NSMenu *)) handler {
+    return [self paletteMenuWithColors: colors titles: titles templateImage: nil selectionHandler: handler];
+}
+
++ (NSMenu *) paletteMenuWithColors: (NSArray *) colors titles: (NSArray *) titles
+                    templateImage: (NSImage *) templateImage selectionHandler: (void (^)(NSMenu *)) handler {
+    NSMenu *menu = [[[self alloc] initWithTitle: @""] autorelease];
+    [menu _setPresentationStyle: NSMenuPresentationStylePalette];
+    [menu _setSelectionMode: NSMenuSelectionModeSelectAny];
+    [menu setAutoenablesItems: NO];
+    if (handler != nil)
+        objc_setAssociatedObject(menu, &paletteHandlerKey, handler, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    for (NSUInteger index = 0; index < [colors count]; index++) {
+        NSColor *color = [colors objectAtIndex: index];
+        NSString *title = index < [titles count] ? [titles objectAtIndex: index] : @"";
+        NSMenuItem *item = [menu addItemWithTitle: title action: NULL keyEquivalent: @""];
+        // As on macOS 26.7.3 and 27.3 it is not an image of the item.
+        [item _setPaletteColor: color templateImage: templateImage];
+    }
+    return menu;
+}
+#endif
+
+- (NSMenu *) attachedMenu {
+    return objc_getAssociatedObject(self, @selector(attachedMenu));
+}
+
+- (void) _setAttachedMenu: (NSMenu *) menu {
+    objc_setAssociatedObject(self, @selector(attachedMenu), menu, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (BOOL) isAttached {
+    return [[self supermenu] attachedMenu] == self;
+}
+
+- (BOOL) isTornOff {
+    // The menu tracker does not create torn-off windows.
+    return NO;
+}
+
+- (void) helpRequested: (NSEvent *) event {
+    [NSApp showHelp: self];
+}
+
+- (NSMenuItem *) highlightedItem {
+    return objc_getAssociatedObject(self, @selector(highlightedItem));
+}
+
+- (void) _setTrackingHighlight: (NSMenuItem *) item {
+    objc_setAssociatedObject(self, @selector(highlightedItem), item, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSPoint) locationForSubmenu: (NSMenu *) submenu {
+    NSInteger index = [self indexOfItemWithSubmenu: submenu];
+    // This is the submenu's anchor in the pop-up menu view.
+    if (index < 0 || index == NSNotFound || submenu == nil)
+        return NSZeroPoint;
+    NSSubmenuView *view = [[[NSSubmenuView alloc] initWithMenu: self] autorelease];
+    NSUInteger row = [[view itemArray] indexOfObjectIdenticalTo: [self itemAtIndex: index]];
+    if (row == NSNotFound)
+        return NSZeroPoint;
+    NSRect rect = [view rectForItemAtIndex: row];
+    return NSMakePoint(NSMaxX(rect), NSMinY(rect));
+}
+
+- (BOOL) menuChangedMessagesEnabled {
+    return NO;
+}
+
+- (NSMenuPresentationStyle) presentationStyle {
+    return [self _presentationStyle];
+}
+
+- (void) setPresentationStyle: (NSMenuPresentationStyle) style {
+    [self _setPresentationStyle: style];
+}
+
+- (NSMenuSelectionMode) selectionMode {
+    return [self _selectionMode];
+}
+
+- (void) setSelectionMode: (NSMenuSelectionMode) mode {
+    [self _setSelectionMode: mode];
+}
+
+- (NSArray *) selectedItems {
+    return [self _selectedItems];
+}
+
+- (void) setSelectedItems: (NSArray *) items {
+    [self _setSelectedItems: items];
+}
+
+- (NSMenuPresentationStyle) _presentationStyle {
+    return [objc_getAssociatedObject(self, @selector(presentationStyle)) integerValue];
+}
+
+- (void) _setPresentationStyle: (NSMenuPresentationStyle) style {
+    // A palette is shown with ordinary rows, one for each item.
+    objc_setAssociatedObject(self, @selector(presentationStyle), [NSNumber numberWithInteger: style],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSMenuSelectionMode) _selectionMode {
+    return [objc_getAssociatedObject(self, @selector(selectionMode)) integerValue];
+}
+
+// Items that are selected already stay so.
+- (void) _setSelectionMode: (NSMenuSelectionMode) mode {
+    objc_setAssociatedObject(self, @selector(selectionMode), [NSNumber numberWithInteger: mode],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (NSArray *) _selectedItems {
+    NSMutableArray *items = [NSMutableArray array];
+    for (NSMenuItem *item in [self itemArray])
+        if ([item state] == NSControlStateValueOn && ![item isSeparatorItem])
+            [items addObject: item];
+    return [NSArray arrayWithArray: items];
+}
+
+// What is given is selected in any selection mode. An item in the mixed state
+// keeps it unless it is given.
+- (void) _setSelectedItems: (NSArray *) selectedItems {
+    for (NSMenuItem *item in [self itemArray]) {
+        if ([item isSeparatorItem])
+            continue;
+        if (selectedItems != nil && [selectedItems indexOfObjectIdenticalTo: item] != NSNotFound)
+            [item setState: NSControlStateValueOn];
+        else if ([item state] == NSControlStateValueOn)
+            [item setState: NSControlStateValueOff];
+    }
+}
+
+- (void) sizeToFit {
+    // The automatic menu size is computed by its view at presentation time.
+    id representation = NS_EXTRA(NSMenu, self)->_menuRepresentation;
+    if ([representation respondsToSelector: @selector(sizeToFit)])
+        [representation performSelector: @selector(sizeToFit)];
+}
+- (id) contextMenuRepresentation {
+    return objc_getAssociatedObject(self, @selector(contextMenuRepresentation));
+}
+
+- (void) setContextMenuRepresentation: (id) value {
+    objc_setAssociatedObject(self, @selector(contextMenuRepresentation), value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (id) tearOffMenuRepresentation {
+    return objc_getAssociatedObject(self, @selector(tearOffMenuRepresentation));
+}
+
+- (void) setTearOffMenuRepresentation: (id) value {
+    objc_setAssociatedObject(self, @selector(tearOffMenuRepresentation), value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 @end

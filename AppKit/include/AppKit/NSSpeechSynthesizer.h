@@ -112,18 +112,58 @@ typedef NSString *NSSpeechSynthesizerInfoKey NS_STRING_ENUM;
 APPKIT_EXPORT NSSpeechSynthesizerInfoKey const NSSpeechSynthesizerInfoIdentifier;
 APPKIT_EXPORT NSSpeechSynthesizerInfoKey const NSSpeechSynthesizerInfoVersion;
 
-@class NSArray, NSDictionary;
+@class NSArray, NSDictionary, NSError, NSURL;
+@protocol NSSpeechSynthesizerDelegate;
+struct SpeechChannelRecord;
+
+typedef NS_ENUM(NSUInteger, NSSpeechBoundary) {
+    NSSpeechImmediateBoundary = 0,
+    NSSpeechWordBoundary = 1,
+    NSSpeechSentenceBoundary = 2
+};
 
 @interface NSSpeechSynthesizer : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSSpeechSynthesizerReserved, 4)
+    NS_EXTRA_IVARS_BEGIN(NSSpeechSynthesizer)
+        struct SpeechChannelRecord *_channel;
+        id _delegate; // weak
+        NSUInteger _pending; // texts whose end the delegate has not been told yet
+        BOOL _interrupted;
+        BOOL _usesFeedbackWindow;
+    NS_EXTRA_IVARS_END(NSSpeechSynthesizer)
 }
 + (NSArray<NSString *> *) availableVoices;
 + (NSString *) defaultVoice;
 + (NSDictionary<NSVoiceAttributeKey, id> *) attributesForVoice: (NSString *) voice;
++ (BOOL) isAnyApplicationSpeaking;
+- (nullable instancetype) initWithVoice: (nullable NSString *) voice;
+@property (weak, nullable) id<NSSpeechSynthesizerDelegate> delegate;
+@property (readonly, getter=isSpeaking) BOOL speaking;
+@property float rate;
+@property float volume;
+@property BOOL usesFeedbackWindow;
+- (nullable NSString *) voice;
+- (BOOL) setVoice: (nullable NSString *) voice;
+- (BOOL) startSpeakingString: (NSString *) string;
+- (BOOL) startSpeakingString: (NSString *) string toURL: (nullable NSURL *) url;
+- (void) stopSpeaking;
+- (void) stopSpeakingAtBoundary: (NSSpeechBoundary) boundary;
+- (void) pauseSpeakingAtBoundary: (NSSpeechBoundary) boundary;
+- (void) continueSpeaking;
+- (nullable NSString *) phonemesFromText: (NSString *) text;
+- (void) addSpeechDictionary: (NSDictionary *) dictionary;
+- (nullable id) objectForProperty: (NSSpeechPropertyKey) property error: (NSError * _Nullable * _Nullable) error;
+- (BOOL) setObject: (nullable id) object forProperty: (NSSpeechPropertyKey) property
+             error: (NSError * _Nullable * _Nullable) error;
 @end
 
 @protocol NSSpeechSynthesizerDelegate <NSObject>
 
-// TODO
+@optional
+- (void) speechSynthesizer: (NSSpeechSynthesizer *) sender didFinishSpeaking: (BOOL) finishedSpeaking;
+- (void) speechSynthesizer: (NSSpeechSynthesizer *) sender willSpeakWord: (NSRange) characterRange ofString: (NSString *) string;
+- (void) speechSynthesizer: (NSSpeechSynthesizer *) sender willSpeakPhoneme: (short) phonemeOpcode;
+- (void) speechSynthesizer: (NSSpeechSynthesizer *) sender didEncounterErrorAtIndex: (NSUInteger) characterIndex
+                ofString: (NSString *) string message: (NSString *) message;
+- (void) speechSynthesizer: (NSSpeechSynthesizer *) sender didEncounterSyncMessage: (NSString *) message;
 
 @end

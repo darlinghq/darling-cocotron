@@ -21,7 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSColor, NSParagraphStyle, NSDictionary, NSTextView;
 
-@interface NSTextViewSharedData : NSObject {
+@interface NSTextViewSharedData : NSObject <NSCoding> {
     NSColor *_backgroundColor;
     NSParagraphStyle *_defaultParagraphStyle;
     unsigned _flags;
@@ -33,7 +33,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _automaticTextCompletionDisabled;
     BOOL _hasMoreFlags;
     int _finderStyle;
+    unsigned _writingToolsFlags;
+    NSDictionary *_textHighlightAttributes;
 }
+
+// The settings of view, to be archived. macOS 27.3 wrote which bit is which.
+- (instancetype) initWithTextView: (NSTextView *) view;
 
 - (NSColor *) backgroundColor;
 - (NSColor *) insertionColor;
@@ -53,6 +58,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) hasMoreFlags;
 - (BOOL) automaticTextCompletionDisabled;
 - (int) finderStyle;
+- (unsigned) writingToolsFlags;
+- (NSDictionary *) textHighlightAttributes;
 - (NSDictionary *) linkAttributes;
 - (NSDictionary *) markedAttributes;
 - (NSDictionary *) selectedAttributes;

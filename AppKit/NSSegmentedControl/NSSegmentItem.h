@@ -23,7 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @class NSArray, NSImage, NSMenu;
 
-@interface NSSegmentItem : NSObject {
+@interface NSSegmentItem : NSObject <NSCopying> {
     NSInteger _tag;
     NSImage *_image;
     BOOL _isEnabled;
@@ -38,7 +38,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     CGFloat _width;
     NSImageScaling _imageScaling;
     NSTextAlignment _alignment;
+    id _accessibilityElement; // made when first asked for
 }
+
+- (id) accessibilityElement;
+- (void) setAccessibilityElement: (id) element;
 
 - (NSInteger) tag;
 - (NSImage *) image;

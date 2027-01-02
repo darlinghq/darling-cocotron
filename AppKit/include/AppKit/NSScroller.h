@@ -73,6 +73,7 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
         SEL _action;
         struct {
             unsigned isHoriz : 1;
+            unsigned isHorizGiven : 1;
             NSUsableScrollerParts partsUsable : 2;
         } sFlags;
 
@@ -90,6 +91,8 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 }
 
 + (CGFloat) scrollerWidth;
++ (BOOL) isCompatibleWithOverlayScrollers API_AVAILABLE(macos(10.7));
++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize;
 + (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize
                           scrollerStyle: (NSScrollerStyle) scrollerStyle;
 

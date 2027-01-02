@@ -19,10 +19,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSSegmentedCell.h>
 #import <AppKit/NSSegmentedControl.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSColor.h>
+#import <AppKit/NSEvent.h>
 
 @interface NSSegmentedCell (PrivateToControlView)
 - (void) _wasDrawnWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+@end
+
+#import <AppKit/NSUserInterfaceCompressionOptions.h>
+
+@interface NSSegmentedCell (SegmentCompression)
+- (void) _setCompressionOptions: (NSUserInterfaceCompressionOptions *) options;
+- (NSUserInterfaceCompressionOptions *) _compressionOptions;
 @end
 
 @implementation NSSegmentedControl
@@ -90,6 +99,32 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) acceptsFirstMouse: (NSEvent *) event {
     return YES;
 }
+// With full keyboard access on, the left and right arrows select a segment of a focused control that selects one, and
+// send the action; otherwise they go up the responder chain. The NSSegmentedControl reference page says that with Full
+// Keyboard Access the keyboard moves between and selects segments; which keys do it is Darling's choice.
+// Limit: momentary and select-any controls need a key segment apart from the selection, which is not kept yet.
+- (void) keyDown: (NSEvent *) event {
+    NSString *characters = [event charactersIgnoringModifiers];
+    unichar key = [characters length] == 1 ? [characters characterAtIndex: 0] : 0;
+    NSUInteger modifiers = NSShiftKeyMask | NSControlKeyMask | NSAlternateKeyMask | NSCommandKeyMask;
+
+    if ((key != NSLeftArrowFunctionKey && key != NSRightArrowFunctionKey) || ([event modifierFlags] & modifiers) != 0 ||
+        [self trackingMode] != NSSegmentSwitchTrackingSelectOne || ![self isEnabled] ||
+        ![NSApp isFullKeyboardAccessEnabled]) {
+        [super keyDown: event];
+        return;
+    }
+
+    NSInteger before = [self selectedSegment];
+
+    if (key == NSRightArrowFunctionKey)
+        [_cell makeNextSegmentKey];
+    else
+        [_cell makePreviousSegmentKey];
+    if ([self selectedSegment] != before)
+        [self sendAction: [self action] to: [self target]];
+}
+
 + (Class) cellClass {
     return [NSSegmentedCell class];
 }
@@ -226,6 +261,70 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return [_cell imageScalingForSegment: segment];
 }
 
+- (NSInteger) indexOfSelectedItem {
+    return [self selectedSegment];
+}
+
+- (double) doubleValueForSelectedSegment {
+    if ([self trackingMode] != NSSegmentSwitchTrackingMomentaryAccelerator)
+        [NSException raise: NSGenericException
+                    format: @"The tracking mode of %@ is not NSSegmentSwitchTrackingMomentaryAccelerator", self];
+    // No pointing device here reports a pressure.
+    return 0;
+}
+
+- (NSUserInterfaceCompressionOptions *) activeCompressionOptions {
+    return [(NSSegmentedCell *) [self cell] _compressionOptions];
+}
+
+static NSUserInterfaceCompressionOptions *supportedCompressionOptions(void) {
+    return [[NSUserInterfaceCompressionOptions hideImagesOption]
+                optionsByAddingOptions: [NSUserInterfaceCompressionOptions hideTextOption]];
+}
+
+- (void) compressWithPrioritizedCompressionOptions: (NSArray *) options {
+    NSUserInterfaceCompressionOptions *active = [[[NSUserInterfaceCompressionOptions alloc] init] autorelease];
+    NSSegmentedCell *cell = [self cell];
+    NSUserInterfaceCompressionOptions *supported = supportedCompressionOptions();
+    // An empty set after this call, also when everything fits; nil before the first one.
+    [cell _setCompressionOptions: active];
+    CGFloat available = NSWidth([self bounds]);
+
+    for (NSUserInterfaceCompressionOptions *option in options) {
+        if ([cell cellSize].width <= available)
+            break;
+
+        // The strip can hide images and labels. It does not expose a parallel set of reduced bezel metrics.
+        if ([supported containsOptions: option]) {
+            active = [active optionsByAddingOptions: option];
+            [cell _setCompressionOptions: active];
+        }
+    }
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSSize) minimumSizeWithPrioritizedCompressionOptions: (NSArray *) options {
+    NSSegmentedCell *cell = [self cell];
+    NSUserInterfaceCompressionOptions *active = [[[NSUserInterfaceCompressionOptions alloc] init] autorelease];
+    NSUserInterfaceCompressionOptions *supported = supportedCompressionOptions();
+    for (NSUserInterfaceCompressionOptions *option in options) {
+        if ([supported containsOptions: option])
+            active = [active optionsByAddingOptions: option];
+    }
+
+    NSUserInterfaceCompressionOptions *previous = [[cell _compressionOptions] retain];
+    NSSize size;
+    @try {
+        [cell _setCompressionOptions: active];
+        size = [cell cellSize];
+    } @finally {
+        [cell _setCompressionOptions: previous];
+        [previous release];
+    }
+    return size;
+}
+
 - (NSInteger) selectedSegment {
     return [_cell selectedSegment];
 }
@@ -342,7 +441,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (id) _selectedLabel {
-    return [_cell labelForSegment: [_cell selectedSegment]];
+    NSInteger selected = [_cell selectedSegment];
+
+    return selected < 0 ? nil : [_cell labelForSegment: selected];
 }
 
 - (void) _setSelectedLabel: (id) label {

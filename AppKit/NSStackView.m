@@ -109,6 +109,9 @@ static const CGFloat DefaultSpacing = 8;
 - (NSRect) _frameAlignedToPixels: (NSRect) frame;
 @end
 
+// NSViewFullScreen.m
+NSView *NSViewFullScreenPlaceholder(NSView *view);
+
 @implementation NSStackView
 
 + (instancetype) stackViewWithViews: (NSArray *) views {
@@ -275,7 +278,9 @@ static const CGFloat DefaultSpacing = 8;
     for (NSStackViewEntry *entry in _entries)
         if (entry->view == view)
             return entry;
-    return nil;
+    // A view in full screen has left a placeholder that holds its entry.
+    NSView *placeholder = NSViewFullScreenPlaceholder(view);
+    return placeholder != nil ? [self _entryForView: placeholder] : nil;
 }
 
 - (NSStackViewEntry *) _requiredEntryForView: (NSView *) view {
@@ -317,9 +322,16 @@ static const CGFloat DefaultSpacing = 8;
     return _orientation;
 }
 
+// The arranged views or how they are to be arranged changed, and with that the size of a stack view that places them by frames.
+- (void) _settingsChanged {
+    [self _arrangeViews];
+    if (![self _constraintArrangementIsActive])
+        [self invalidateIntrinsicContentSize];
+}
+
 - (void) setOrientation: (NSUserInterfaceLayoutOrientation) orientation {
     _orientation = orientation;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 // NotAnAttribute stands for the orientation's documented default.
@@ -332,7 +344,18 @@ static const CGFloat DefaultSpacing = 8;
 
 - (void) setAlignment: (NSLayoutAttribute) alignment {
     _alignment = alignment;
-    [self _arrangeViews];
+    [self _settingsChanged];
+}
+
+- (BOOL) hasEqualSpacing {
+    return [self distribution] == NSStackViewDistributionEqualSpacing;
+}
+
+// QUIRK: turning equal spacing off goes back to gravity areas. Not documented. Evidence: black-box observation on macOS
+// 10.14.4, 26.7.3 and 27.3 (tier 2). Test: tests/appkit-layout-controls-api.m
+- (void) setHasEqualSpacing: (BOOL) equal {
+    if (equal != [self hasEqualSpacing])
+        [self setDistribution: equal ? NSStackViewDistributionEqualSpacing : NSStackViewDistributionGravityAreas];
 }
 
 - (NSStackViewDistribution) distribution {
@@ -341,7 +364,7 @@ static const CGFloat DefaultSpacing = 8;
 
 - (void) setDistribution: (NSStackViewDistribution) distribution {
     _distribution = distribution;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 static const char huggingKey;
@@ -373,7 +396,19 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
 - (void) setHuggingPriority: (NSLayoutPriority) priority
              forOrientation: (NSLayoutConstraintOrientation) orientation
 {
+    BOOL valid = orientation == NSLayoutConstraintOrientationHorizontal ||
+                 orientation == NSLayoutConstraintOrientationVertical;
+    NSLayoutPriority old = valid ? [self huggingPriorityForOrientation: orientation] : 0;
+    BOOL changed = !valid || (old != priority && !(isnan(old) && isnan(priority)));
+
+    if (!changed)
+        return;
     setPriorityFor(self, &huggingKey, orientation, priority, NSLayoutPriorityDefaultLow);
+    NSLayoutConstraintOrientation crossAxis = [self _isVertical]
+            ? NSLayoutConstraintOrientationHorizontal
+            : NSLayoutConstraintOrientationVertical;
+    if (orientation == crossAxis && [self _constraintArrangementIsActive])
+        [self setNeedsUpdateConstraints: YES];
 }
 
 - (NSLayoutPriority) clippingResistancePriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
@@ -392,7 +427,7 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
 
 - (void) setSpacing: (CGFloat) spacing {
     _spacing = spacing;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (NSEdgeInsets) edgeInsets {
@@ -401,7 +436,7 @@ static void setPriorityFor(id object, const char *key, NSLayoutConstraintOrienta
 
 - (void) setEdgeInsets: (NSEdgeInsets) insets {
     _edgeInsets = insets;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (BOOL) detachesHiddenViews {
@@ -502,7 +537,7 @@ typedef enum {
     else if (entry->detached && [view superview] != nil)
         [view removeFromSuperview];
     _changingViews = NO;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (void) addView: (NSView *) view inGravity: (NSStackViewGravity) gravity {
@@ -527,21 +562,21 @@ typedef enum {
 
     if (entry == nil)
         return;
-    [view removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
+    [entry->view removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
     [_entries removeObjectIdenticalTo: entry];
 }
 
 - (void) removeView: (NSView *) view {
     NSStackViewEntry *entry = [self _requiredEntryForView: view];
 
-    [[view retain] autorelease];
+    view = [[entry->view retain] autorelease];
     if (!entry->detached && [view superview] == self) {
         _changingViews = YES;
         [view removeFromSuperview];
         _changingViews = NO;
     }
     [self _forgetView: view];
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (void) addArrangedSubview: (NSView *) view {
@@ -580,7 +615,27 @@ typedef enum {
     if ([self _entryForView: view] == nil)
         return;
     [self _forgetView: view];
-    [self _arrangeViews];
+    [self _settingsChanged];
+}
+
+// For full screen mode (NSViewFullScreen.m): `view` takes the place of `old`, keeping its settings.
+- (void) _replaceArrangedView: (NSView *) old withView: (NSView *) view {
+    NSStackViewEntry *entry = [self _entryForView: old];
+
+    if (entry != nil) {
+        if (entry->tamicSetByStack)
+            [old setTranslatesAutoresizingMaskIntoConstraints: YES];
+        entry->tamicSetByStack = NO;
+        [old removeObserver: self forKeyPath: @"hidden" context: HiddenContext];
+        [view addObserver: self forKeyPath: @"hidden" options: 0 context: HiddenContext];
+        [view retain];
+        [entry->view release];
+        entry->view = view;
+    }
+    _changingViews = YES;
+    [self replaceSubview: old with: view];
+    _changingViews = NO;
+    [self _settingsChanged];
 }
 
 // Cocotron's removeFromSuperview reports to the superview here, not through
@@ -594,14 +649,14 @@ typedef enum {
     }
     [super _removeViewWithoutDisplay: view];
     if (managed)
-        [self _arrangeViews];
+        [self _settingsChanged];
 }
 
 #pragma mark - Spacing and visibility
 
 - (void) setCustomSpacing: (CGFloat) spacing afterView: (NSView *) view {
     [self _requiredEntryForView: view]->spacingAfter = spacing;
-    [self _arrangeViews];
+    [self _settingsChanged];
 }
 
 - (CGFloat) customSpacingAfterView: (NSView *) view {
@@ -1269,6 +1324,10 @@ typedef struct {
 static const char arrangementConstraintsKey;
 static const char constraintModeKey;
 
+- (NSArray *) _arrangementConstraints {
+    return objc_getAssociatedObject(self, &arrangementConstraintsKey);
+}
+
 // When an arranged view takes part in Auto Layout (it has constraints of its
 // own, or the client turned its autoresizing translation off), the stack view
 // arranges all its views with constraints, as the engine would otherwise pin
@@ -1403,6 +1462,15 @@ static const NSLayoutPriority SizingPriority = 249;
     CGFloat insetCrossEnd = vertical ? _edgeInsets.right : _edgeInsets.bottom;
     NSLayoutConstraintOrientation axis = vertical ? NSLayoutConstraintOrientationVertical
                                                   : NSLayoutConstraintOrientationHorizontal;
+    NSLayoutConstraintOrientation crossAxis = vertical ? NSLayoutConstraintOrientationHorizontal
+                                                       : NSLayoutConstraintOrientationVertical;
+    NSLayoutPriority crossHugging = [self huggingPriorityForOrientation: crossAxis];
+    // Cap at HighPriority (999) so required child widths stay satisfiable; keep default 250 at SizingPriority (249).
+    // Not below 1: without the cross edges a view with no intrinsic size on that axis has no size there, and leading or
+    // trailing alignment would collapse it (macOS 27.3 keeps it as wide as the stack with a hugging priority of 0).
+    NSLayoutPriority crossSizingPriority = crossHugging > NSLayoutPriorityDefaultLow
+            ? MIN(HighPriority, crossHugging)
+            : (crossHugging >= 1 ? MIN(SizingPriority, crossHugging) : 1);
     BOOL gravityAreas = _distribution == NSStackViewDistributionGravityAreas;
     NSLayoutAttribute alignment = [self alignment];
 
@@ -1427,14 +1495,18 @@ static const NSLayoutPriority SizingPriority = 249;
 
         [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationGreaterThanOrEqual, self, crossStart, insetCrossStart, HighPriority)];
         [created addObject: arrangeConstraint(view, crossEnd, NSLayoutRelationLessThanOrEqual, self, crossEnd, -insetCrossEnd, HighPriority)];
-        [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationEqual, self, crossStart, insetCrossStart, SizingPriority)];
-        [created addObject: arrangeConstraint(view, crossEnd, NSLayoutRelationEqual, self, crossEnd, -insetCrossEnd, SizingPriority)];
+        [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationEqual, self, crossStart, insetCrossStart, crossSizingPriority)];
+        [created addObject: arrangeConstraint(view, crossEnd, NSLayoutRelationEqual, self, crossEnd, -insetCrossEnd, crossSizingPriority)];
         if (alignment == crossStart)
             [created addObject: arrangeConstraint(view, crossStart, NSLayoutRelationEqual, self, crossStart, insetCrossStart, HighPriority)];
         if (alignment == crossEnd)
             [created addObject: arrangeConstraint(view, crossEnd, NSLayoutRelationEqual, self, crossEnd, -insetCrossEnd, HighPriority)];
-        if (alignment == crossCenter)
-            [created addObject: arrangeConstraint(view, crossCenter, NSLayoutRelationEqual, self, crossCenter, 0, CrossAlignmentPriority)];
+        if (alignment == crossCenter) {
+            NSLayoutPriority centerPriority = crossSizingPriority > CrossAlignmentPriority
+                    ? crossSizingPriority
+                    : CrossAlignmentPriority;
+            [created addObject: arrangeConstraint(view, crossCenter, NSLayoutRelationEqual, self, crossCenter, 0, centerPriority)];
+        }
     }
 
     // Main axis: the ends, and the gap after each view but the last.

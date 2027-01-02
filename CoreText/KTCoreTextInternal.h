@@ -26,9 +26,13 @@ typedef struct {
 
 __attribute__((visibility("hidden"))) void KTCoreTextClearBidiParagraph(KTBidiParagraph *paragraph);
 
+typedef struct KTParagraphLayout KTParagraphLayout;
+
 // A line of a string that KTCoreTextStringNeedsBidi answered needsBidi for.
 __attribute__((visibility("hidden"))) CTLineRef KTCoreTextCreateLine(CFAttributedStringRef string, CFRange range,
-                                                                   bool needsBidi, KTBidiParagraph *paragraph);
+                                                                   bool needsBidi, KTBidiParagraph *paragraph,
+                                                                   bool hasTabs, double offset,
+                                                                   const KTParagraphLayout *style);
 void KTCoreTextFinalizeObject(CFTypeRef object);
 CFTypeRef KTCoreTextCreateObject(CFTypeID type, CFDictionaryRef storage);
 CFTypeID KTCoreTextRunGetTypeID(void);

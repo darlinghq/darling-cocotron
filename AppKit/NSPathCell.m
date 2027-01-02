@@ -2,11 +2,31 @@
 
 #import <AppKit/AppKit.h>
 #import <AppKit/NSPathComponentCell.h>
+#import <AppKit/NSPathControl.h>
+#import <AppKit/NSStringDrawing.h>
 
 #import "AppKit/NSRaise.h"
 #include <math.h>
 
+@interface NSPathControl (PathControlDragging)
+- (BOOL) _beginPathDragForComponent: (NSPathComponentCell *) component event: (NSEvent *) event;
+@end
+
 @implementation NSPathCell
+
+// Keyed only, like -initWithCoder:.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeObject: _placeholder forKey: @"NSPlaceholderString"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: _pathComponentCells forKey: @"NSPathComponentCells"];
+    [coder encodeInt: (int) _pathStyle forKey: @"NSPathStyle"];
+    [coder encodeConditionalObject: _delegate forKey: @"NSDelegate"];
+    [coder encodeObject: _allowedTypes forKey: @"NSAllowedTypes"];
+    [coder encodeObject: _URL forKey: @"DarlingURL"];
+    if (_doubleAction != NULL)
+        [coder encodeObject: NSStringFromSelector(_doubleAction) forKey: @"DarlingDoubleAction"];
+}
 
 - initWithCoder: (NSCoder *) coder {
     self = [super initWithCoder: coder];
@@ -31,6 +51,9 @@
         [self setPathStyle: [coder decodeIntForKey: @"NSPathStyle"]];
         _delegate = [coder decodeObjectForKey: @"NSDelegate"];
         [self setAllowedTypes: [coder decodeObjectForKey: @"NSAllowedTypes"]];
+        // not -setURL:, which would replace the decoded component cells with ones read from disk
+        _URL = [[coder decodeObjectForKey: @"DarlingURL"] copy];
+        _doubleAction = NSSelectorFromString([coder decodeObjectForKey: @"DarlingDoubleAction"]);
     }
 
     return self;
@@ -39,6 +62,7 @@
 - (void) dealloc {
     [_URL release];
     [_pathComponentCells release];
+    [_clickPathComponentCell release];
     [_backgroundColor release];
     [_allowedTypes release];
     [_placeholder release];
@@ -201,6 +225,9 @@ static CGFloat sanitizedComponentWidth(NSPathComponentCell *cell) {
         untilMouseUp: (BOOL) untilMouseUp
 {
 
+    NSPoint start = [event locationInWindow];
+    BOOL mayDrag = [controlView isKindOfClass: [NSPathControl class]];
+
     do {
         NSPoint point = [controlView convertPoint: [event locationInWindow]
                                          fromView: nil];
@@ -216,10 +243,25 @@ static CGFloat sanitizedComponentWidth(NSPathComponentCell *cell) {
         event = [[controlView window]
                 nextEventMatchingMask: NSLeftMouseUpMask |
                                        NSLeftMouseDraggedMask];
+        if (event == nil)
+            break;
+        // A few points of movement still are a click. One press starts at most one drag.
+        if (mayDrag && [event type] == NSLeftMouseDragged && _clickPathComponentCell != nil &&
+            hypot([event locationInWindow].x - start.x, [event locationInWindow].y - start.y) >= 4) {
+            mayDrag = NO;
+            if ([(NSPathControl *) controlView _beginPathDragForComponent: _clickPathComponentCell event: event])
+                return NO;
+        }
 
     } while ([event type] != NSLeftMouseUp);
 
     return (_clickPathComponentCell != nil);
+}
+
+- (void) _setClickedPathComponentCell: (NSPathComponentCell *) cell {
+    [cell retain];
+    [_clickPathComponentCell release];
+    _clickPathComponentCell = cell;
 }
 
 - (NSPathComponentCell *) clickedPathComponentCell {
@@ -322,6 +364,19 @@ static CGFloat sanitizedComponentWidth(NSPathComponentCell *cell) {
     // Draw them last to first to get the proper overlapping arrows drawing
 
     NSInteger count = [_pathComponentCells count];
+    if (count == 0) {
+        NSRect textRect = NSInsetRect(frame, 3, 0);
+        NSAttributedString *attributed = [self placeholderAttributedString];
+        if (attributed != nil)
+            [attributed drawInRect: textRect];
+        else {
+            NSDictionary *attributes = [NSDictionary dictionaryWithObjectsAndKeys:
+                [self font] ?: [NSFont systemFontOfSize: [NSFont systemFontSize]], NSFontAttributeName,
+                [NSColor placeholderTextColor], NSForegroundColorAttributeName, nil];
+            [[self placeholderString] drawInRect: textRect withAttributes: attributes];
+        }
+        return;
+    }
 
     while (--count >= 0) {
         NSPathComponentCell *cell = [_pathComponentCells objectAtIndex: count];

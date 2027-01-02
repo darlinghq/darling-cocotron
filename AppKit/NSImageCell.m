@@ -34,6 +34,10 @@ static BOOL _isDarkDrawingAppearance(void) {
     return [name isEqualToString: NSAppearanceNameDarkAqua];
 }
 
+@interface NSImageView (SymbolImageDrawing)
+- (BOOL) _isSymbolImageHidden;
+@end
+
 @implementation NSImageCell
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -230,9 +234,25 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
     return frame;
 }
 
+- (NSCellHitResult) hitTestForEvent: (NSEvent *) event inRect: (NSRect) frame ofView: (NSView *) view {
+    if (event == nil || [self image] == nil)
+        return NSCellHitNone;
+    NSPoint point = [view convertPoint: [event locationInWindow] fromView: nil];
+    NSRect image = NSIntersectionRect([self _scaledAndAlignedImageFrame: frame], frame);
+    return NSMouseInRect(point, image, [view isFlipped]) ? NSCellHitContentArea : NSCellHitNone;
+}
+
+- (BOOL) acceptsFirstResponder {
+    return NO;
+}
+
 - (void) drawInteriorWithFrame: (NSRect) controlFrame
                         inView: (NSView *) control
 {
+    // a symbol effect has taken the symbol away
+    if ([control isKindOfClass: [NSImageView class]] && [(NSImageView *) control _isSymbolImageHidden])
+        return;
+
     if ([self image] != nil) {
 
         CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];

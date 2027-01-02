@@ -64,6 +64,7 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
         NSView *_view;
         NSWindow *_subwindowWindow;
         CGSubWindow *_subwindow;
+        NSOpenGLPixelBuffer *_pixelBuffer;
 #ifdef DARLING
         CGLWindowRef _cglWindow;
 #else
@@ -74,6 +75,7 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
         int _surfaceID;
         BOOL _hasPrepared, _drawableAttachmentSucceeded, _presentObserved, _extendedRange;
         int _viewportResetPending;
+        int _updatePending; // an update of another thread waits for the main thread
     NS_SIDE_IVARS_END(NSOpenGLContext)
 }
 
@@ -101,13 +103,15 @@ static const NSOpenGLContextParameter NSOpenGLCPStateValidation = NSOpenGLContex
 - (int) currentVirtualScreen;
 - (void) setCurrentVirtualScreen: (int) screen;
 - (void) setFullScreen;
+@property(nullable, readonly, strong) NSOpenGLPixelFormat *pixelFormat;
+- (void) setOffScreen: (void *) bytes width: (GLsizei) width height: (GLsizei) height rowbytes: (GLint) rowbytes;
 - (void) setOffscreen: (void *) bytes
                 width: (long) width
                height: (long) height
              rowbytes: (long) rowbytes;
 - (void) setPixelBuffer: (NSOpenGLPixelBuffer *) pixelBuffer
                  cubeMapFace: (unsigned long) cubeMapFace
-                  mipMapLeve: (long) mipMapLevel
+                  mipMapLevel: (long) mipMapLevel
         currentVirtualScreen: (int) screen;
 - (void) setTextureImageToPixelBuffer: (NSOpenGLPixelBuffer *) pixelBuffer
                           colorBuffer: (unsigned long) source;

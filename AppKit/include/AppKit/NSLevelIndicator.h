@@ -30,6 +30,11 @@ typedef NS_ENUM(NSInteger, NSLevelIndicatorPlaceholderVisibility) {
 @interface NSLevelIndicator : NSControl
 
 @property NSLevelIndicatorStyle levelIndicatorStyle;
+@property NSLevelIndicatorPlaceholderVisibility placeholderVisibility API_AVAILABLE(macos(10.13));
+@property BOOL drawsTieredCapacityLevels API_AVAILABLE(macos(10.13));
+@property(null_resettable, copy) NSColor *fillColor API_AVAILABLE(macos(10.13));
+@property(null_resettable, copy) NSColor *warningFillColor API_AVAILABLE(macos(10.13));
+@property(null_resettable, copy) NSColor *criticalFillColor API_AVAILABLE(macos(10.13));
 @property(nullable, strong) NSImage *ratingImage;
 @property(nullable, strong) NSImage *ratingPlaceholderImage;
 @property double minValue;

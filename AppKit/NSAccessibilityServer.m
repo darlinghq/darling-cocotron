@@ -21,12 +21,15 @@
 // and calls the functions here (HIServices/AXServer.h); they ask the objects through the methods of NSAccessibility.h.
 
 #import "NSAccessibilityServer.h"
+#import "NSWindow-Private.h"
 #import "NSAccessibilityStorage.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSControl.h>
 #import <AppKit/NSScreen.h>
 #import <AppKit/NSSecureTextFieldCell.h>
 #import <AppKit/NSSecureTextView.h>
+#import <AppKit/NSTextView.h>
+#import <AppKit/NSWindow.h>
 #import <ApplicationServices/ApplicationServices.h>
 #import <HIServices/AXServer.h>
 #include <dlfcn.h>
@@ -42,7 +45,6 @@ extern void objc_destroyWeak(id *location);
 // Methods an element of the program can have
 @interface NSObject (NSAccessibilityServer)
 - (id) accessibilityAttributeValue: (NSString *) attribute forParameter: (id) parameter;
-- (id) accessibilityHitTest: (NSPoint) point;
 @end
 
 BOOL _NSAccessibilitySetIgnored;
@@ -70,6 +72,7 @@ static char tokenKey;
         pthread_mutex_lock(&tokensLock);
         CFDictionaryRemoveValue(tokens, [NSNumber numberWithUnsignedLongLong: _token]);
         pthread_mutex_unlock(&tokensLock);
+        AXServerElementDestroyed(_token);
     }
     objc_destroyWeak(&_object);
     [super dealloc];
@@ -295,7 +298,7 @@ static NSString *const *const frameAttributes[] = {&NSAccessibilityPositionAttri
                                                    &NSAccessibilityFrameAttributeName, NULL};
 
 // The old attributes of an element, or else the frame of the protocol
-static BOOL getFrame(id element, NSRect *frame) {
+BOOL _NSAccessibilityGetFrame(id element, NSRect *frame) {
     if ([element respondsToSelector: @selector(accessibilityAttributeValue:)]) {
         id position = [element accessibilityAttributeValue: NSAccessibilityPositionAttribute];
         id size = [element accessibilityAttributeValue: NSAccessibilitySizeAttribute];
@@ -316,7 +319,7 @@ static NSArray *attributeNames(id element) {
     NSMutableArray *names = [NSMutableArray arrayWithArray: NSAccessibilityEntryPointAttributeNames(element)];
     NSRect frame;
 
-    if (getFrame(element, &frame)) {
+    if (_NSAccessibilityGetFrame(element, &frame)) {
         for (NSString *const *const *name = frameAttributes; *name != NULL; name++) {
             if (![names containsObject: **name])
                 [names addObject: **name];
@@ -342,7 +345,7 @@ static AXError getValue(id element, NSString *attribute, id *value) {
             return kAXErrorSuccess;
         }
     }
-    if (isOneOf(attribute, frameAttributes) && getFrame(element, &frame)) {
+    if (isOneOf(attribute, frameAttributes) && _NSAccessibilityGetFrame(element, &frame)) {
         if ([attribute isEqualToString: NSAccessibilitySizeAttribute])
             *value = [NSValue valueWithSize: frame.size];
         else if ([attribute isEqualToString: NSAccessibilityPositionAttribute]) // the top left corner
@@ -404,7 +407,7 @@ static AXError setValue(id element, NSString *attribute, id value) {
     if ((!hasSetter || _NSAccessibilityIsImplementedByAppKit(element, setter)) && !isSettable(element, attribute))
         return notSet(element, attribute);
     if ([attribute isEqualToString: NSAccessibilityPositionAttribute])
-        getFrame(element, &frame);
+        _NSAccessibilityGetFrame(element, &frame);
     if ((value = fromClient(value, NSHeight(frame))) == nil)
         return kAXErrorIllegalArgument;
     _NSAccessibilitySetIgnored = NO;
@@ -586,7 +589,169 @@ static const AXServerCallbacks callbacks = {
     setAttributeValue, copyParameterizedAttributeNames, copyParameterizedAttributeValue, copyActionNames,
     copyActionDescription, performAction, copyElementAtPosition};
 
+// --- Notifications ---
+
+void NSAccessibilityPostNotificationWithUserInfo(id element, NSAccessibilityNotificationName notification,
+                                                 NSDictionary<NSAccessibilityNotificationUserInfoKey, id> *userInfo)
+{
+    if (notification == nil || !AXServerIsObserved((CFStringRef) notification) || !isElement(element))
+        return;
+    AXServerToken token = tokenOf(element);
+    if (token != 0 || element == NSApp) {
+        AXUIElementRef posted = AXServerCreateElement(token);
+        AXServerPostNotificationWithUserInfo(posted, (CFStringRef) notification, (CFDictionaryRef) toClient(userInfo, 0));
+        if (posted != NULL)
+            CFRelease(posted);
+    }
+}
+
+BOOL _NSAccessibilityValueIsObserved(void) {
+    return AXServerIsObserved((CFStringRef) NSAccessibilityValueChangedNotification);
+}
+
+void _NSAccessibilityCellValueChanged(NSCell *cell) {
+    NSView *view = [cell controlView];
+    if ([view isKindOfClass: [NSControl class]] && [(NSControl *) view cell] == cell)
+        NSAccessibilityPostNotification(cell, NSAccessibilityValueChangedNotification);
+}
+
+// The element for a responder, which can be a view that clients do not see: of a control it is the cell, also while a
+// text field is edited by the editor of its window
+static id elementOfResponder(NSResponder *responder) {
+    if ([responder isKindOfClass: [NSText class]] && [(NSText *) responder isFieldEditor] &&
+        [[(NSText *) responder delegate] isKindOfClass: [NSControl class]])
+        responder = (NSResponder *) [(NSText *) responder delegate];
+    id element = NSAccessibilityUnignoredDescendant(responder);
+    return element != nil ? element : NSAccessibilityUnignoredAncestor(responder);
+}
+
+void _NSAccessibilityFirstResponderChanged(NSWindow *window) {
+    if (AXServerIsObserved((CFStringRef) NSAccessibilityFocusedUIElementChangedNotification))
+        NSAccessibilityPostNotification(elementOfResponder([window firstResponder]),
+                                        NSAccessibilityFocusedUIElementChangedNotification);
+}
+
+// Private: tells the accessibility server that the focused element changed
+void NSAccessibilityHandleFocusChanged(void) {
+    _NSAccessibilityFirstResponderChanged([NSApp keyWindow]);
+}
+
+// Posts what follows from the notifications AppKit has anyway.
+@interface _NSAccessibilityNotifier : NSObject
+@end
+
+@implementation _NSAccessibilityNotifier
+
+// Not for windows that the application does not list, such as those of menus and tool tips. Any thread can order a
+// window, so this does not look into the list, which has no lock.
+// QUIRK: a window that is shown, moved or resized has two notifications, a general one and one for windows.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-accessibility-notifications.m
+static void postForWindow(NSNotification *note, NSString *first, NSString *second) {
+    if ((AXServerIsObserved((CFStringRef) first) || AXServerIsObserved((CFStringRef) second)) &&
+        !([(NSWindow *) [note object] styleMask] & NSAppKitPrivateWindow)) {
+        NSAccessibilityPostNotification([note object], first);
+        NSAccessibilityPostNotification([note object], second);
+    }
+}
+
+- (void) windowOrderedIn: (NSNotification *) note {
+    postForWindow(note, NSAccessibilityCreatedNotification, NSAccessibilityWindowCreatedNotification);
+}
+
+// QUIRK: ordering a window out tells clients that it is destroyed, and ordering it in again that one is created.
+// Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: tests/appkit-accessibility-notifications.m, "out" and "in"
+- (void) windowOrderedOut: (NSNotification *) note {
+    NSAccessibilityUnregisterUniqueIdForUIElement([note object]);
+}
+
+- (void) windowMoved: (NSNotification *) note {
+    postForWindow(note, NSAccessibilityMovedNotification, NSAccessibilityWindowMovedNotification);
+}
+
+- (void) windowResized: (NSNotification *) note {
+    postForWindow(note, NSAccessibilityResizedNotification, NSAccessibilityWindowResizedNotification);
+}
+
+- (void) windowMiniaturized: (NSNotification *) note {
+    NSAccessibilityPostNotification([note object], NSAccessibilityWindowMiniaturizedNotification);
+}
+
+- (void) windowDeminiaturized: (NSNotification *) note {
+    NSAccessibilityPostNotification([note object], NSAccessibilityWindowDeminiaturizedNotification);
+}
+
+- (void) windowBecameKey: (NSNotification *) note {
+    NSAccessibilityPostNotification([note object], NSAccessibilityFocusedWindowChangedNotification);
+    _NSAccessibilityFirstResponderChanged([note object]);
+}
+
+- (void) windowBecameMain: (NSNotification *) note {
+    NSAccessibilityPostNotification([note object], NSAccessibilityMainWindowChangedNotification);
+}
+
+- (void) activated: (NSNotification *) note {
+    NSAccessibilityPostNotification(NSApp, NSAccessibilityApplicationActivatedNotification);
+}
+
+- (void) deactivated: (NSNotification *) note {
+    NSAccessibilityPostNotification(NSApp, NSAccessibilityApplicationDeactivatedNotification);
+}
+
+- (void) hidden: (NSNotification *) note {
+    NSAccessibilityPostNotification(NSApp, NSAccessibilityApplicationHiddenNotification);
+}
+
+- (void) shown: (NSNotification *) note {
+    NSAccessibilityPostNotification(NSApp, NSAccessibilityApplicationShownNotification);
+}
+
+// The editor of a window gets its text before it is put into a control, and loses it after it was taken out: a text
+// that is in no window is not told of.
+- (void) textChanged: (NSNotification *) note {
+    if (_NSAccessibilityValueIsObserved() && [[note object] window] != nil)
+        NSAccessibilityPostNotification(elementOfResponder([note object]), NSAccessibilityValueChangedNotification);
+}
+
+- (void) selectionChanged: (NSNotification *) note {
+    if (AXServerIsObserved((CFStringRef) NSAccessibilitySelectedTextChangedNotification) &&
+        [[note object] window] != nil && !isSecure([note object]))
+        NSAccessibilityPostNotification(elementOfResponder([note object]), NSAccessibilitySelectedTextChangedNotification);
+}
+
+@end
+
+static void startNotifier(void) {
+    const struct {
+        NSString *const *name;
+        SEL selector;
+    } sources[] = {
+        {&NSWindowWillOrderOnScreenNotification, @selector(windowOrderedIn:)},
+        {&NSWindowWillOrderOffScreenNotification, @selector(windowOrderedOut:)},
+        {&NSWindowDidMoveNotification, @selector(windowMoved:)},
+        {&NSWindowDidResizeNotification, @selector(windowResized:)},
+        {&NSWindowDidMiniaturizeNotification, @selector(windowMiniaturized:)},
+        {&NSWindowDidDeminiaturizeNotification, @selector(windowDeminiaturized:)},
+        {&NSWindowDidBecomeKeyNotification, @selector(windowBecameKey:)},
+        {&NSWindowDidBecomeMainNotification, @selector(windowBecameMain:)},
+        {&NSApplicationDidBecomeActiveNotification, @selector(activated:)},
+        {&NSApplicationDidResignActiveNotification, @selector(deactivated:)},
+        {&NSApplicationDidHideNotification, @selector(hidden:)},
+        {&NSApplicationDidUnhideNotification, @selector(shown:)},
+        {&NSTextDidChangeNotification, @selector(textChanged:)},
+        {&NSTextViewDidChangeSelectionNotification, @selector(selectionChanged:)},
+    };
+    _NSAccessibilityNotifier *notifier = [_NSAccessibilityNotifier new]; // lives as long as the application
+
+    for (size_t i = 0; i < sizeof sources / sizeof *sources; i++)
+        [[NSNotificationCenter defaultCenter] addObserver: notifier selector: sources[i].selector
+                                                     name: *sources[i].name object: nil];
+}
+
 void _NSAccessibilityStartServer(void) {
     // If it fails, clients get an error; the application works without.
     started = AXServerStart(&callbacks) == kAXErrorSuccess;
+    if (started)
+        startNotifier();
 }

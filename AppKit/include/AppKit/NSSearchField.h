@@ -53,6 +53,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // The layout of the field's parts, in its bounds, when they are centred or
 // not; subclasses override them to customise the layout.
+@property(readonly) NSRect searchTextBounds API_AVAILABLE(macos(10.11));
+@property(readonly) NSRect searchButtonBounds API_AVAILABLE(macos(10.11));
+@property(readonly) NSRect cancelButtonBounds API_AVAILABLE(macos(10.11));
+
 - (NSRect) rectForSearchTextWhenCentered: (BOOL) isCentered;
 - (NSRect) rectForSearchButtonWhenCentered: (BOOL) isCentered;
 - (NSRect) rectForCancelButtonWhenCentered: (BOOL) isCentered;

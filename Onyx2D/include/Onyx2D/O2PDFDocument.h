@@ -48,6 +48,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) unlockWithPassword: (const char *) password;
 - (BOOL) allowsCopying;
 - (BOOL) allowsPrinting;
+- (uint32_t) accessPermissions;
+// YES when not encrypted, or opened with the owner password. PDFKit asks: CoreGraphics has no function for it.
+- (BOOL) isOwnerUnlocked;
+// For an open document: adds the owner rights if this is the owner password, and otherwise changes nothing.
+- (BOOL) addOwnerPassword: (const char *) password;
 
 - (int) pageCount;
 - (O2PDFPage *) pageAtNumber: (int) pageNumber;

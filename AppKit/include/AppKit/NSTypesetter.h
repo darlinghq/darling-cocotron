@@ -6,10 +6,6 @@
 
 @class NSLayoutManager, NSParagraphStyle, NSTextTab;
 
-typedef NS_ENUM(NSInteger, NSTypesetterBehavior) {
-    NSTypesetterLatestBehavior,
-};
-
 typedef enum {
     NSTypesetterZeroAdvancementAction,
     NSTypesetterWhitespaceAction,
@@ -175,6 +171,10 @@ typedef enum {
                  withProposedLineFragmentRect: (NSRect) rect;
 - (CGFloat) paragraphSpacingBeforeGlyphAtIndex: (NSUInteger) glyphIndex
                   withProposedLineFragmentRect: (NSRect) rect;
+
+- (NSRange) layoutCharactersInRange: (NSRange) characterRange
+                    forLayoutManager: (NSLayoutManager *) layoutManager
+        maximumNumberOfLineFragments: (NSUInteger) maximumNumberOfLineFragments;
 
 - (NSUInteger) layoutParagraphAtPoint: (NSPoint *) point;
 

@@ -17,6 +17,11 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSView.h>
+#import <AppKit/NSOpenPanel.h>
+#import <AppKit/NSTextField.h>
+#import <Foundation/NSScriptCommand.h>
+
 #import "NSKeyValueBinding/NSObject+BindingSupport.h"
 #import "NSDocumentTypeName.h"
 #import <AppKit/NSAlert.h>
@@ -35,12 +40,357 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <dispatch/dispatch.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
+#include <errno.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#if __BLOCKS__
+#include <sys/stdio.h>
+#endif
+#include <unistd.h>
 #include "darling-ustring.h"
+#if __BLOCKS__
+#include "NSDocumentWorkQueue.h"
+#endif
+
+@interface NSPrintOperation (DocumentPDF)
+- (NSData *) _documentPDFData;
+@end
+
+@interface _NSDocumentPDFExport : NSDocument {
+    NSData *_pdfData;
+}
+- (id) initWithPDFData: (NSData *) data;
+@end
+
+@implementation _NSDocumentPDFExport
+
+- (id) initWithPDFData: (NSData *) data {
+    if ((self = [super init]) != nil)
+        _pdfData = [data retain];
+    return self;
+}
+
+- (void) dealloc {
+    [_pdfData release];
+    [super dealloc];
+}
+
+- (NSData *) dataOfType: (NSString *) type error: (NSError **) error {
+    return _pdfData;
+}
+
+@end
 
 // Private: set on the document -duplicateAndReturnError: makes.
 @interface NSDocument (NSDocumentDuplicationPrivate)
 - (void) _setDuplicateBaseName: (NSString *) name contentsURL: (NSURL *) url;
 @end
+
+#if __BLOCKS__
+// A subclass may call a completion handler on any thread; what follows can show
+// an alert, which needs the main one.
+static void onMainThread(void (^work)(void)) {
+    if ([NSThread isMainThread])
+        work();
+    else
+        dispatch_async(dispatch_get_main_queue(), work);
+}
+#endif /* __BLOCKS__ */
+
+// The path with its symbolic links resolved, so that what a link points at is
+// written and the link stays. A path that does not exist stays as it is.
+static NSString *resolvedPath(NSString *path) {
+    char buffer[PATH_MAX];
+
+    if (path == nil ||
+        realpath([path fileSystemRepresentation], buffer) == NULL)
+        return path;
+    return [[NSFileManager defaultManager]
+            stringWithFileSystemRepresentation: buffer
+                                        length: strlen(buffer)];
+}
+
+// Applications that override the old writing methods are given an autosave as
+// Save To. AppKit release notes, OS X 10.8:
+// https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/
+static NSSaveOperationType operationForOldWriter(NSSaveOperationType operation) {
+    if (operation == NSAutosaveInPlaceOperation ||
+        operation == NSAutosaveElsewhereOperation ||
+        operation == NSAutosaveAsOperation)
+        return NSSaveToOperation;
+    return operation;
+}
+
+static NSError *fileError(NSInteger code, NSString *reason, NSString *path) {
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: code
+                   userInfo: [NSDictionary dictionaryWithObjectsAndKeys:
+                                     reason, NSLocalizedDescriptionKey, path,
+                                     NSFilePathErrorKey, nil]];
+}
+
+// A system call's failure as a Cocoa error of writing the file; the text is ours.
+static NSError *writeError(int code, NSString *path) {
+    NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
+    NSInteger cocoaCode = NSFileWriteUnknownError;
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be saved.", nil, bundle, @"");
+
+    if (code == EACCES || code == EPERM) {
+        cocoaCode = NSFileWriteNoPermissionError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because the file does not "
+                @"allow writing.",
+                nil, bundle, @"");
+    } else if (code == EROFS) {
+        cocoaCode = NSFileWriteVolumeReadOnlyError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because its volume is read "
+                @"only.",
+                nil, bundle, @"");
+    } else if (code == ENOSPC || code == EDQUOT) {
+        cocoaCode = NSFileWriteOutOfSpaceError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because there is not enough "
+                @"space.",
+                nil, bundle, @"");
+    } else if (code == EISDIR) {
+        cocoaCode = NSFileWriteFileExistsError;
+        reason = NSLocalizedStringFromTableInBundle(
+                @"The document could not be saved because a folder with that "
+                @"name exists.",
+                nil, bundle, @"");
+    } else if (code == ENOENT) {
+        cocoaCode = NSFileNoSuchFileError;
+    }
+
+    return fileError(cocoaCode, reason, path);
+}
+
+// A folder that is no package: replacing it removes everything in it.
+static BOOL isPlainFolder(NSString *path) {
+    struct stat info;
+    NSNumber *isPackage = nil;
+
+    return stat([path fileSystemRepresentation], &info) == 0 &&
+           S_ISDIR(info.st_mode) &&
+           !([[NSURL fileURLWithPath: path isDirectory: YES]
+                     getResourceValue: &isPackage
+                               forKey: NSURLIsPackageKey
+                                error: NULL] &&
+             [isPackage boolValue]);
+}
+
+// Whether two paths name one file, through links and whatever the file system
+// makes of their case.
+static BOOL isSameFile(NSString *path, NSString *other) {
+    struct stat first, second;
+
+    return path != nil && other != nil &&
+           stat([path fileSystemRepresentation], &first) == 0 &&
+           stat([other fileSystemRepresentation], &second) == 0 &&
+           first.st_dev == second.st_dev && first.st_ino == second.st_ino;
+}
+
+static NSError *documentFeatureUnavailable(void) {
+    return [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil];
+}
+
+static void onDocumentMainThread(NSDocument *document, SEL selector, id argument) {
+    if ([NSThread isMainThread])
+        [document performSelector: selector withObject: argument];
+    else
+        [document performSelectorOnMainThread: selector withObject: argument waitUntilDone: NO];
+}
+
+#if __BLOCKS__
+static bool documentWorkOnMainThread(void) {
+    return [NSThread isMainThread];
+}
+
+@interface _NSDocumentMainTaskRunner : NSObject
++ (void) runNext;
+@end
+
+typedef struct DocumentBlockTask {
+    DocumentMainTask task;
+    void (^block)(void);
+} DocumentBlockTask;
+
+@implementation _NSDocumentMainTaskRunner
+
++ (void) runNext {
+    documentMainTaskRunNext();
+}
+
+@end
+
+// Also while a modal panel or a menu is open.
+static void documentWorkWakeMainThread(void) {
+    [_NSDocumentMainTaskRunner performSelectorOnMainThread: @selector(runNext)
+                                          withObject: nil
+                                       waitUntilDone: NO
+                                               modes: [NSArray arrayWithObjects: NSDefaultRunLoopMode,
+                                                                                 NSModalPanelRunLoopMode,
+                                                                                 NSEventTrackingRunLoopMode, nil]];
+}
+
+static void runDocumentBlockTask(DocumentMainTask *task) {
+    DocumentBlockTask *blockTask = (DocumentBlockTask *) task;
+    void (^block)(void) = blockTask->block;
+
+    free(blockTask);
+    @try {
+        block();
+    } @finally {
+        [block release];
+    }
+}
+
+// Runs the block on the main thread, in order with all other work of documents
+// there, also while the main thread waits for such work.
+static void addDocumentMainTask(void (^block)(void)) {
+    DocumentBlockTask *task = malloc(sizeof(DocumentBlockTask));
+
+    task->task.run = runDocumentBlockTask;
+    task->block = [block copy];
+    documentMainTaskAdd(&task->task);
+}
+
+// The queues of one document.
+@interface _NSDocumentWorkQueues : NSObject {
+@public
+    DocumentWorkQueue activities;
+    DocumentWorkQueue fileAccess;
+    // Only its address is used: the scope of -continueActivityUsingBlock:.
+    char continuation;
+}
+@end
+
+@implementation _NSDocumentWorkQueues
+@end
+
+static const char documentWorkQueuesKey;
+
+static _NSDocumentWorkQueues *documentQueues(NSDocument *document) {
+    @synchronized(document) {
+        _NSDocumentWorkQueues *queues = objc_getAssociatedObject(document, &documentWorkQueuesKey);
+        if (queues == nil) {
+            queues = [[_NSDocumentWorkQueues alloc] init];
+            objc_setAssociatedObject(document, &documentWorkQueuesKey, queues, OBJC_ASSOCIATION_RETAIN);
+            [queues release];
+        }
+        return queues;
+    }
+}
+
+static void insideDocumentScope(const void *owner, void (NS_NOESCAPE ^block)(void)) {
+    DocumentWorkScope scope;
+
+    documentWorkEnter(&scope, owner);
+    @try {
+        block();
+    } @finally {
+        documentWorkLeave(&scope);
+    }
+}
+
+@interface _NSDocumentWork : NSObject {
+@public
+    DocumentWork work;
+    NSDocument *document;
+    void (^body)(void (^finished)(void));
+}
+- (void) run;
+- (void) end;
+@end
+
+static void runDocumentWork(DocumentWork *work);
+static void endDocumentWork(DocumentWork *work);
+
+// Maps the structure back to the object that holds it.
+static _NSDocumentWork *documentWorkObject(DocumentWork *work) {
+    return (_NSDocumentWork *) ((char *) work -
+                                ivar_getOffset(class_getInstanceVariable([_NSDocumentWork class], "work")));
+}
+
+@implementation _NSDocumentWork
+
+- (void) run {
+    // Released by -end, which the body can reach before it returns.
+    [[self retain] autorelease];
+    BOOL returned = NO;
+    @try {
+        insideDocumentScope(work.queue, ^{
+            // The application can keep this block, and call it more than once:
+            // it holds on to the object.
+            body(^{
+                documentWorkFinish(&work, true);
+            });
+        });
+        returned = YES;
+    } @finally {
+        // Nobody is going to call the completion function after an exception.
+        if (!returned)
+            documentWorkFinish(&work, true);
+        documentWorkFinish(&work, false);
+    }
+}
+
+- (void) end {
+    // The last reference to a document must not go on another thread.
+    if (![NSThread isMainThread])
+        [document performSelectorOnMainThread: @selector(self) withObject: nil waitUntilDone: NO];
+    [document release];
+    document = nil;
+    [body release];
+    body = nil;
+    [self release];
+}
+
+@end
+
+static void runDocumentWork(DocumentWork *work) {
+    [documentWorkObject(work) run];
+}
+
+static void endDocumentWork(DocumentWork *work) {
+    [documentWorkObject(work) end];
+}
+
+static void submitDocumentWork(NSDocument *document, DocumentWorkQueue *queue, DocumentWorkMode mode,
+                               void (^body)(void (^finished)(void))) {
+    _NSDocumentWork *request = [[_NSDocumentWork alloc] init];
+
+    request->document = [document retain];
+    request->body = [body copy];
+    request->work.run = runDocumentWork;
+    request->work.dispose = endDocumentWork;
+    documentWorkSubmit(queue, &request->work, mode);
+}
+
+// A save whose writer runs in the background.
+@interface _NSDocumentBackgroundSave : NSObject {
+@public
+    // The main thread may go on: the writer has what it needs, or has ended.
+    bool unblocked;
+    // The document knows the result.
+    bool finished;
+    int changeCount;
+    BOOL changedMeanwhile;
+}
+@end
+
+@implementation _NSDocumentBackgroundSave
+@end
+
+static const char documentBackgroundSaveKey;
+
+// Those of all documents that have not finished.
+static NSMutableArray *documentBackgroundSaves;
+#endif
 
 @implementation NSDocument
 
@@ -122,14 +472,244 @@ static int untitled_document_number = 0;
     return self;
 }
 
-- (void) _updateFileModificationDate {
-    NSFileManager *fileManager = [NSFileManager defaultManager];
+- (NSDate *) _dateOfFile {
     NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
-    if (path != nil) {
-        NSDictionary *attributes = [fileManager fileAttributesAtPath: path
-                                                        traverseLink: YES];
-        [self setFileModificationDate: [attributes objectForKey: NSFileModificationDate]];
+    return [[[NSFileManager defaultManager] fileAttributesAtPath: path
+                                                    traverseLink: YES]
+            objectForKey: NSFileModificationDate];
+}
+
+// Called after each load and save.
+- (void) _updateFileModificationDate {
+    if (NS_EXTRA(NSDocument, self)->_fileURL == nil)
+        return;
+    [self _recordFileModificationDate: [self _dateOfFile]];
+}
+
+- (void) _recordFileModificationDate: (NSDate *) date {
+    [self setFileModificationDate: date];
+    [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
+    NS_EXTRA(NSDocument, self)->_recordedFileDate = [date copy];
+    [NS_EXTRA(NSDocument, self)->_agreedFileDate release];
+    NS_EXTRA(NSDocument, self)->_agreedFileDate = nil;
+}
+
+// Whether another program changed the file since the document last read or
+// wrote it, by its modification date: it has neither the date in
+// -fileModificationDate, which an application may set, nor the one recorded at
+// the last load or save. This is derived from four cases on macOS 26.7.3 (hosted
+// runs 53085100681 to 53086373980), not documented. With no
+// -fileModificationDate there is nothing to compare with.
+// https://developer.apple.com/documentation/appkit/nsdocument/filemodificationdate
+- (BOOL) _isFileChangedByAnotherProcess {
+    NSDate *date = [self _dateOfFile];
+
+    return NS_EXTRA(NSDocument, self)->_fileModificationDate != nil &&
+           date != nil &&
+           ![date isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate] &&
+           ![date isEqualToDate: NS_EXTRA(NSDocument, self)->_recordedFileDate];
+}
+
+// The code macOS fails with when an autosave in place or an explicit save meets a
+// file another program changed (macOS 26.7.3, public API; hosted runs
+// 53085100681 and 53085780783). It has no public name. The text is ours.
+enum { ChangedByAnotherProcessErrorCode = 67000 };
+
+- (NSError *) _changedByAnotherProcessError {
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be saved because another "
+            @"program has changed its file.",
+            nil, [NSBundle bundleForClass: [NSDocument class]], @"");
+
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: ChangedByAnotherProcessErrorCode
+                   userInfo: [NSDictionary
+                                     dictionaryWithObject: reason
+                                                   forKey: NSLocalizedDescriptionKey]];
+}
+
+// A document that autosaves in place does not overwrite another program's
+// changes to its own file, unless the user agreed in
+// -saveDocumentWithDelegate:... to lose the version they were asked about. macOS
+// writes an explicit save for any other document (hosted run 53086373980).
+- (BOOL) _refusesSaveOperation: (NSSaveOperationType) operation
+                        toPath: (NSString *) path
+{
+    if (operation != NSSaveOperation && operation != NSAutosaveInPlaceOperation)
+        return NO;
+
+    NSString *own = [[NS_EXTRA(NSDocument, self)->_fileURL path]
+            stringByResolvingSymlinksInPath];
+    if (![[self class] autosavesInPlace] ||
+        ![[path stringByResolvingSymlinksInPath] isEqualToString: own] ||
+        ![self _isFileChangedByAnotherProcess])
+        return NO;
+
+    return operation != NSSaveOperation ||
+           ![[self _dateOfFile]
+                   isEqualToDate: NS_EXTRA(NSDocument, self)->_agreedFileDate];
+}
+
+// A failed autosave leaves the document edited and keeps failing, so the user is
+// told, once until the file's date is recorded again (a save or a revert): not at
+// every autosave.
+- (void) _reportFailedAutosave: (NSError *) error {
+    if (NS_EXTRA(NSDocument, self)->_autosaveFailureReported ||
+        ([[error domain] isEqualToString: NSCocoaErrorDomain] &&
+         [error code] == NSUserCancelledError))
+        return;
+
+    // Not on top of a sheet, which may be the question asked on closing.
+    NSInteger count = (NSInteger) [NS_EXTRA(NSDocument, self)->_windowControllers count];
+    while (--count >= 0) {
+        NSWindowController *controller =
+                [NS_EXTRA(NSDocument, self)->_windowControllers objectAtIndex: count];
+        if ([controller isWindowLoaded] && [[controller window] attachedSheet] != nil)
+            return;
     }
+
+    // Recorded first: presenting runs the event loop.
+    NS_EXTRA(NSDocument, self)->_autosaveFailureReported = YES;
+
+    NSLog(@"%@: %@", [self displayName], [error localizedDescription]);
+    [self presentError: error];
+}
+
+// Once the document has been read again, an action registered before would change
+// the fresh contents, count as undoing a change and be autosaved into the file.
+// macOS empties the stack, groups still open included (hosted run 53104916576);
+// -removeAllActions keeps those here, so they are closed first, without counting
+// as changes: an old revert method may already have cleared the count.
+//
+// Reverting from inside an undo or redo action leaves the groups to the manager,
+// which closes its own when the action returns. What the action registers until
+// then is removed once the manager has finished.
+- (void) _discardUndoActions {
+    NSUndoManager *undoManager = [self undoManager];
+    if ([undoManager isUndoing] || [undoManager isRedoing]) {
+        [self _setRevertedInUndoManager: undoManager];
+    } else {
+        [self _setRevertedInUndoManager: nil];
+        // No more rounds than there are groups now: an observer can open a new
+        // one each time one closes.
+        NSInteger rounds = [undoManager groupingLevel];
+        NS_EXTRA(NSDocument, self)->_discardingUndoActions = YES;
+        @try {
+            while (rounds-- > 0 && [undoManager groupingLevel] > 0)
+                [undoManager endUndoGrouping];
+        } @finally {
+            NS_EXTRA(NSDocument, self)->_discardingUndoActions = NO;
+        }
+    }
+    [undoManager removeAllActions];
+    // Where -removeAllActions ends an undo that an exception left unfinished, that undo never
+    // reports that it is done, and the next one is to count.
+    if (![undoManager isUndoing] && ![undoManager isRedoing])
+        [self _setRevertedInUndoManager: nil];
+}
+
+// The manager that was undoing or redoing at a revert, and the observers that
+// tell when it is done. The document's own manager is observed already.
+- (void) _setRevertedInUndoManager: (NSUndoManager *) undoManager {
+    NSUndoManager *previous = NS_EXTRA(NSDocument, self)->_revertedInUndo;
+    NSUndoManager *own = NS_EXTRA(NSDocument, self)->_undoManager;
+    NSNotificationCenter *center = [NSNotificationCenter defaultCenter];
+    if (undoManager == previous)
+        return;
+
+    if (previous != nil && previous != own) {
+        [center removeObserver: self
+                          name: NSUndoManagerDidUndoChangeNotification
+                        object: previous];
+        [center removeObserver: self
+                          name: NSUndoManagerDidRedoChangeNotification
+                        object: previous];
+    }
+    if (undoManager != nil && undoManager != own) {
+        [center addObserver: self
+                   selector: @selector(_undoManagerDidUndoChange:)
+                       name: NSUndoManagerDidUndoChangeNotification
+                     object: undoManager];
+        [center addObserver: self
+                   selector: @selector(_undoManagerDidRedoChange:)
+                       name: NSUndoManagerDidRedoChangeNotification
+                     object: undoManager];
+    }
+    NS_EXTRA(NSDocument, self)->_revertedInUndo = undoManager;
+}
+
+// The end of an undo or redo during which the document was reverted: nothing of
+// it is kept, and it does not count as a change.
+- (BOOL) _finishRevertInUndoManager: (NSUndoManager *) undoManager {
+    if (undoManager != NS_EXTRA(NSDocument, self)->_revertedInUndo)
+        return NO;
+
+    [self _setRevertedInUndoManager: nil];
+    [undoManager removeAllActions];
+    return YES;
+}
+
+// For a revert that failed without saying why.
+- (NSError *) _revertFailedError {
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be reverted.", nil,
+            [NSBundle bundleForClass: [NSDocument class]], @"");
+
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: NSFileReadUnknownError
+                   userInfo: [NSDictionary
+                                     dictionaryWithObject: reason
+                                                   forKey: NSLocalizedDescriptionKey]];
+}
+
+// A cancelled save says nothing.
+- (void) _presentSaveError: (NSError *) error {
+    if ([[error domain] isEqualToString: NSCocoaErrorDomain] && [error code] == NSUserCancelledError)
+        [self willNotPresentError: error];
+    else
+        [self presentError: error];
+}
+
+// The old writing methods answer only yes or no: what the default ones know
+// about a failure is kept for whoever called them.
+- (void) _setOldWriterError: (NSError *) error {
+    [error retain];
+    [NS_EXTRA(NSDocument, self)->_oldWriterError release];
+    NS_EXTRA(NSDocument, self)->_oldWriterError = error;
+}
+
+- (BOOL) _runOldWriterOnFile: (NSString *) path
+                      ofType: (NSString *) type
+               saveOperation: (NSSaveOperationType) operation
+                       error: (NSError **) error
+{
+    [self _setOldWriterError: nil];
+    if ([self writeWithBackupToFile: path
+                             ofType: type
+                      saveOperation: operation])
+        return YES;
+    if (error != NULL) {
+        NSError *known = [[NS_EXTRA(NSDocument, self)->_oldWriterError retain]
+                autorelease];
+        *error = known != nil ? known : [self _saveFailedError];
+    }
+    return NO;
+}
+
+// For a save that failed without saying why.
+- (NSError *) _saveFailedError {
+    NSString *reason = NSLocalizedStringFromTableInBundle(
+            @"The document could not be saved.", nil,
+            [NSBundle bundleForClass: [NSDocument class]], @"");
+
+    return [NSError
+            errorWithDomain: NSCocoaErrorDomain
+                       code: NSFileWriteUnknownError
+                   userInfo: [NSDictionary
+                                     dictionaryWithObject: reason
+                                                   forKey: NSLocalizedDescriptionKey]];
 }
 
 - (instancetype) initWithContentsOfURL: (NSURL *) url
@@ -178,10 +758,14 @@ static int untitled_document_number = 0;
     [NS_EXTRA(NSDocument, self)->_fileURL release];
     [NS_EXTRA(NSDocument, self)->_fileType release];
     [NS_EXTRA(NSDocument, self)->_fileModificationDate release];
+    [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
+    [NS_EXTRA(NSDocument, self)->_agreedFileDate release];
+    [NS_EXTRA(NSDocument, self)->_oldWriterError release];
     [NS_EXTRA(NSDocument, self)->_lastComponentOfFileName release];
     [NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL release];
     [NS_EXTRA(NSDocument, self)->_printInfo release];
-    [NS_EXTRA(NSDocument, self)->_undoManager release];
+    // An undo action of its own can free the document, as above.
+    [NS_EXTRA(NSDocument, self)->_undoManager autorelease];
     [NS_EXTRA(NSDocument, self)->_activeEditors release];
     [NS_EXTRA(NSDocument, self)->_displayName release];
     [NS_EXTRA(NSDocument, self)->_duplicateBaseName release];
@@ -247,8 +831,7 @@ static int untitled_document_number = 0;
 
 - (NSUndoManager *) undoManager {
     if (NS_EXTRA(NSDocument, self)->_undoManager == nil && NS_EXTRA(NSDocument, self)->_hasUndoManager == YES) {
-        [self setUndoManager: [NSUndoManager new]];
-        [NS_EXTRA(NSDocument, self)->_undoManager beginUndoGrouping];
+        [self setUndoManager: [[NSUndoManager new] autorelease]];
     }
 
     return NS_EXTRA(NSDocument, self)->_undoManager;
@@ -264,6 +847,7 @@ static int untitled_document_number = 0;
     value = [value copy];
     [NS_EXTRA(NSDocument, self)->_fileModificationDate release];
     NS_EXTRA(NSDocument, self)->_fileModificationDate = value;
+    NS_EXTRA(NSDocument, self)->_autosaveFailureReported = NO;
 }
 
 - (void) setFileURL: (NSURL *) url {
@@ -303,9 +887,19 @@ static int untitled_document_number = 0;
         [self undoManager];
     else if (flag == NO && NS_EXTRA(NSDocument, self)->_undoManager != nil)
         [self setUndoManager: nil];
+    // Also where -undoManager is overridden and there is none of our own.
+    if (flag == NO)
+        [self _setRevertedInUndoManager: nil];
 }
 
 - (void) setUndoManager: (NSUndoManager *) undoManager {
+    // A manager that is replaced may never report that it is done.
+    if (undoManager != NS_EXTRA(NSDocument, self)->_undoManager)
+        [self _setRevertedInUndoManager: nil];
+
+    // Before the old one is released: they may be the same object.
+    [undoManager retain];
+
     if (NS_EXTRA(NSDocument, self)->_undoManager != nil) {
         [[NSNotificationCenter defaultCenter]
                 removeObserver: self
@@ -319,10 +913,12 @@ static int untitled_document_number = 0;
                 removeObserver: self
                           name: NSUndoManagerWillCloseUndoGroupNotification
                         object: NS_EXTRA(NSDocument, self)->_undoManager];
-        [NS_EXTRA(NSDocument, self)->_undoManager release];
+        // Not released at once: an action of that manager may be what replaces it, and the
+        // manager is still in its -undo then.
+        [NS_EXTRA(NSDocument, self)->_undoManager autorelease];
     }
 
-    NS_EXTRA(NSDocument, self)->_undoManager = [undoManager retain];
+    NS_EXTRA(NSDocument, self)->_undoManager = undoManager;
 
     if (undoManager) {
         // Only add observers if we have an undoManager we're concerned about
@@ -383,6 +979,7 @@ static int untitled_document_number = 0;
 }
 
 - (void) showWindows {
+    NS_EXTRA(NSDocument, self)->_closedDocument = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers makeObjectsPerformSelector: @selector(showWindow:)
                                         withObject: self];
 }
@@ -413,6 +1010,7 @@ static int untitled_document_number = 0;
 }
 
 - (void) addWindowController: (NSWindowController *) controller {
+    NS_EXTRA(NSDocument, self)->_closedDocument = NO;
     [NS_EXTRA(NSDocument, self)->_windowControllers addObject: controller];
     if ([controller document] == nil)
         [controller setDocument: self];
@@ -487,6 +1085,12 @@ static int untitled_document_number = 0;
 - (void) updateChangeCount: (NSDocumentChangeType) changeType {
     int count = [NS_EXTRA(NSDocument, self)->_windowControllers count];
 
+#if __BLOCKS__
+    _NSDocumentBackgroundSave *save = objc_getAssociatedObject(self, &documentBackgroundSaveKey);
+    if (save != nil)
+        save->changedMeanwhile = YES;
+#endif
+
     // GUESS: NSChangeDiscardable is a flag that combines with the other types ("Done | Discardable"); it is taken as the type
     // alone here, the documentation of what makes a change discardable is not applied.
     switch ((NSDocumentChangeType) (changeType & ~NSChangeDiscardable)) {
@@ -500,8 +1104,6 @@ static int untitled_document_number = 0;
 
     case NSChangeCleared:
         NS_EXTRA(NSDocument, self)->_changeCount = 0;
-        [self _updateFileModificationDate]; // Since file was just saved or
-                                            // reverted
         break;
 
     // Autosaving does not change what the document holds, and there is no separate autosaved state here (see
@@ -539,7 +1141,11 @@ static int untitled_document_number = 0;
     NSTimeInterval delay = [[NSDocumentController sharedDocumentController] autosavingDelay];
     // The change count must also be non-zero: an active editor keeps -hasUnautosavedChanges true after a save, which would
     // reschedule an autosave after every save.
-    BOOL wanted = delay > 0 && [self hasUnautosavedChanges] && NS_EXTRA(NSDocument, self)->_changeCount != 0;
+    // A closed document is not autosaved: an application that ends text editing
+    // while the windows close would otherwise write what was just discarded.
+    BOOL wanted = !NS_EXTRA(NSDocument, self)->_closedDocument && delay > 0 &&
+                  [self hasUnautosavedChanges] &&
+                  NS_EXTRA(NSDocument, self)->_changeCount != 0;
 
     if (wanted && !NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = YES;
@@ -550,6 +1156,50 @@ static int untitled_document_number = 0;
     }
 }
 
+// Save To exports a copy and autosaving elsewhere writes a side file: neither
+// saves the document, so its file, its modification date and its unsaved
+// changes stay as they are.
+// https://developer.apple.com/documentation/appkit/nsdocument/saveoperationtype
+static BOOL writesACopy(NSSaveOperationType operation) {
+    return operation == NSSaveToOperation ||
+           operation == NSAutosaveElsewhereOperation;
+}
+
+// A copy can be written onto the document's own file, which then holds what the
+// document wrote: its new date is not another program's. Whether macOS also
+// clears the edits then is not measured, so they stay.
+- (void) _recordDateIfOwnFile: (NSString *) path {
+    if (isSameFile(path, [NS_EXTRA(NSDocument, self)->_fileURL path]))
+        [self _updateFileModificationDate];
+}
+
+// Whether a save to the path writes the document's own file while nobody else
+// has changed it, and which item that file is before the write.
+- (BOOL) _isWriteOfUnchangedFile: (NSString *) path info: (struct stat *) info {
+    NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
+
+    NS_EXTRA(NSDocument, self)->_wroteAside = NO;
+    return isSameFile(path, own) && ![self _isFileChangedByAnotherProcess] &&
+           stat([own fileSystemRepresentation], info) == 0;
+}
+
+// A writer that fails half way can have written into that file. The date it then
+// has is the document's doing and must not stop the next save. Another program
+// that replaced the file meanwhile is still noticed, by the new item; one that
+// wrote into the same item during the failed write cannot be told apart.
+- (void) _recordDateOfFailedWrite: (const struct stat *) before {
+    struct stat after;
+    NSString *own = [NS_EXTRA(NSDocument, self)->_fileURL path];
+
+    // A save that wrote beside the file left it alone: the date is not ours.
+    if (NS_EXTRA(NSDocument, self)->_wroteAside ||
+        stat([own fileSystemRepresentation], &after) != 0 ||
+        after.st_dev != before->st_dev || after.st_ino != before->st_ino)
+        return;
+    [NS_EXTRA(NSDocument, self)->_recordedFileDate release];
+    NS_EXTRA(NSDocument, self)->_recordedFileDate = [[self _dateOfFile] copy];
+}
+
 - (id) changeCountTokenForSaveOperation: (NSSaveOperationType) saveOperation {
     (void) saveOperation;
     return [NSNumber numberWithInt: NS_EXTRA(NSDocument, self)->_changeCount];
@@ -558,13 +1208,11 @@ static int untitled_document_number = 0;
 - (void) updateChangeCountWithToken: (id) changeCountToken
                    forSaveOperation: (NSSaveOperationType) saveOperation
 {
-    if (saveOperation == NSSaveToOperation)
+    if (writesACopy(saveOperation))
         return;
 
     if (saveOperation == NSAutosaveInPlaceOperation ||
-        saveOperation == NSAutosaveElsewhereOperation ||
-        saveOperation == NSAutosaveAsOperation ||
-        saveOperation == NSAutosaveOperation) {
+        saveOperation == NSAutosaveAsOperation) {
         [self _updateFileModificationDate];
         return;
     }
@@ -586,9 +1234,18 @@ static int untitled_document_number = 0;
 
 - (void) _autosaveAfterDelay {
     NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
-    // Autosave is implicit: a failure leaves the document edited, so the user is told
-    // when they save or close it, and nothing is presented here.
-    [self autosaveWithImplicitCancellability: YES completionHandler: nil];
+    // Autosave is implicit: it leaves the document edited when it fails, and the
+    // failure is reported once. The method takes a block, so a slice without
+    // Blocks has none to call.
+#if __BLOCKS__
+    [self autosaveWithImplicitCancellability: YES
+                           completionHandler: ^(NSError *error) {
+                               if (error != nil)
+                                   onMainThread(^{
+                                       [self _reportFailedAutosave: error];
+                                   });
+                           }];
+#endif /* __BLOCKS__ */
 }
 
 - (BOOL) readFromData: (NSData *) data
@@ -611,10 +1268,28 @@ static int untitled_document_number = 0;
     if ([self _isSelectorOverridden: @selector(loadFileWrapperRepresentation:
                                                                       ofType:)])
         return [self loadFileWrapperRepresentation: fileWrapper ofType: type];
-    else
-        return [self readFromData: [fileWrapper regularFileContents]
-                           ofType: type
-                            error: error];
+    else {
+        // nil for a file that cannot be read. A reader given nil may take it
+        // for an empty file and drop what the document holds.
+        NSData *data = [fileWrapper isSymbolicLink]
+                ? nil
+                : [fileWrapper regularFileContents];
+        if (data == nil) {
+            if (error != NULL) {
+                NSString *reason = NSLocalizedStringFromTableInBundle(
+                        @"The file could not be read.", nil,
+                        [NSBundle bundleForClass: [NSDocument class]], @"");
+                *error = [NSError
+                        errorWithDomain: NSCocoaErrorDomain
+                                   code: NSFileReadUnknownError
+                               userInfo: [NSDictionary
+                                                 dictionaryWithObject: reason
+                                                               forKey: NSLocalizedDescriptionKey]];
+            }
+            return NO;
+        }
+        return [self readFromData: data ofType: type error: error];
+    }
 }
 
 // https://developer.apple.com/documentation/appkit/nsdocument/read(from:oftype:)-22v3a
@@ -637,8 +1312,17 @@ static int untitled_document_number = 0;
     if ([self _isSelectorOverridden: @selector(readFromFile:ofType:)])
         return [self readFromFile: [url path] ofType: type];
 
+    // A reader that takes data follows a symbolic link, as on macOS (hosted run
+    // 53105258827): the wrapper of the link itself has no contents.
+    NSURL *source = url;
+    if (![self _isSelectorOverridden: @selector(readFromFileWrapper:
+                                                            ofType:error:)] &&
+        ![self _isSelectorOverridden: @selector(loadFileWrapperRepresentation:
+                                                                      ofType:)])
+        source = [NSURL fileURLWithPath: resolvedPath([url path])];
+
     NSFileWrapper *fileWrapper = [[[NSFileWrapper alloc]
-            initWithURL: url
+            initWithURL: source
                 options: 0
                   error: error] autorelease];
     if (fileWrapper == nil)
@@ -653,9 +1337,18 @@ static int untitled_document_number = 0;
                         ofType: (NSString *) type
                          error: (NSError **) error
 {
+    // The file is about to be replaced by what the document holds now.
+    if (![self _waitForBackgroundSave]) {
+        if (error != NULL)
+            *error = [self _revertFailedError];
+        return NO;
+    }
+
     if (![self readFromURL: url ofType: type error: error])
         return NO;
 
+    [self _discardUndoActions];
+    [self _updateFileModificationDate];
     [self updateChangeCount: NSChangeCleared];
     return YES;
 }
@@ -698,12 +1391,19 @@ static int untitled_document_number = 0;
         if (wrapper == nil)
             return NO;
 
-        if (![wrapper writeToFile: [url path]
-                         atomically: YES
-                    updateFilenames: YES])
-            return NO;
+        // A subclass of the old kind, and any package on a slice without
+        // Blocks, has only the old method.
+        if (![wrapper respondsToSelector: @selector(writeToURL:options:
+                                                    originalContentsURL:error:)])
+            return [wrapper writeToFile: [url path]
+                             atomically: YES
+                        updateFilenames: YES];
 
-        return YES;
+        return [wrapper writeToURL: url
+                           options: NSFileWrapperWritingAtomic |
+                                    NSFileWrapperWritingWithNameUpdating
+               originalContentsURL: nil
+                             error: error];
     }
 }
 
@@ -716,14 +1416,185 @@ static int untitled_document_number = 0;
     BOOL status = NO;
     if ([self _isSelectorOverridden: @selector
                 (writeToFile:ofType:originalFile:saveOperation:)]) {
+        [self _setOldWriterError: nil];
         status = [self writeToFile: [url path]
                             ofType: type
                       originalFile: [contentsURL path]
-                     saveOperation: operation];
+                     saveOperation: operationForOldWriter(operation)];
+        if (!status && error != NULL)
+            *error = [[NS_EXTRA(NSDocument, self)->_oldWriterError retain]
+                    autorelease];
     } else {
         status = [self writeToURL: url ofType: type error: error];
     }
     return status;
+}
+
+// The document's file, or what it was last autosaved to.
+- (BOOL) _isOwnItem: (NSString *) target {
+    return [target isEqualToString:
+                   resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path])] ||
+           [target isEqualToString:
+                   resolvedPath([NS_EXTRA(NSDocument, self)->_autosavedContentsFileURL path])];
+}
+
+// What may not be written is refused before any writer runs. Saving over the
+// document's own file needs write permission on it, as on macOS; another file
+// that is overwritten does not (hosted run 53089321108). A locked file
+// (chflags) is never replaced; Darling stores the flag without enforcing it,
+// and access() does not look at it. A folder that is not a
+// package or the document's own is never replaced: everything in it would be
+// removed. macOS replaces it (same run); we differ.
+- (BOOL) _mayWriteFile: (NSString *) path
+      forSaveOperation: (NSSaveOperationType) operation
+                 error: (NSError **) error
+{
+    NSString *target = resolvedPath(path);
+    BOOL own = [target isEqualToString:
+            resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path])];
+    int failure = 0;
+
+    struct stat info;
+
+    if (![self _isOwnItem: target] && isPlainFolder(target))
+        failure = EISDIR;
+    else if (stat([target fileSystemRepresentation], &info) == 0 &&
+             (info.st_flags & (UF_IMMUTABLE | SF_IMMUTABLE)) != 0)
+        failure = EPERM;
+    else if (own &&
+             (operation == NSSaveOperation ||
+              operation == NSAutosaveInPlaceOperation) &&
+             access([target fileSystemRepresentation], W_OK) != 0 &&
+             (errno == EACCES || errno == EPERM || errno == EROFS))
+        failure = errno;
+
+    if (failure == 0)
+        return YES;
+    if (error != NULL)
+        *error = writeError(failure, path);
+    return NO;
+}
+
+// The document is written to a new item beside the file, which then takes its
+// place in one step: a writer that fails or stops half way leaves the file as it
+// was.
+- (BOOL) _writeSafelyToURL: (NSURL *) url
+                    ofType: (NSString *) type
+          forSaveOperation: (NSSaveOperationType) operation
+                     error: (NSError **) error
+{
+    if (![url isFileURL])
+        return [self writeToURL: url
+                             ofType: type
+                   forSaveOperation: operation
+                originalContentsURL: url
+                              error: error];
+
+    NS_EXTRA(NSDocument, self)->_wroteAside = YES;
+    NSFileManager *fileManager = [NSFileManager defaultManager];
+    NSString *target = resolvedPath([url path]);
+    NSString *original = resolvedPath([NS_EXTRA(NSDocument, self)->_fileURL path]);
+    if (original != nil && ![fileManager fileExistsAtPath: original])
+        original = nil;
+    if (![self _mayWriteFile: target forSaveOperation: operation error: error])
+        return NO;
+
+    // Beside the target, so that it is on the same volume.
+    NSString *pattern = [[target stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent: @".darling-save.XXXXXX"];
+    char directory[PATH_MAX];
+    strlcpy(directory, [pattern fileSystemRepresentation], sizeof(directory));
+    if (mkdtemp(directory) == NULL) {
+        if (error == NULL)
+            return NO;
+        // macOS: 513 for a folder that cannot be written into (same run).
+        if (errno == EACCES || errno == EPERM)
+            *error = fileError(
+                    NSFileWriteNoPermissionError,
+                    NSLocalizedStringFromTableInBundle(
+                            @"The document could not be saved because its "
+                            @"folder does not allow writing.",
+                            nil, [NSBundle bundleForClass: [NSDocument class]],
+                            @""),
+                    [target stringByDeletingLastPathComponent]);
+        else
+            *error = writeError(errno, target);
+        return NO;
+    }
+    NSString *folder = [fileManager
+            stringWithFileSystemRepresentation: directory
+                                        length: strlen(directory)];
+    NSString *item = [folder
+            stringByAppendingPathComponent: [target lastPathComponent]];
+    NSURL *itemURL = [NSURL fileURLWithPath: item];
+    // The document's URL as it is, a link not resolved, as macOS gives it.
+    NSURL *originalURL = original != nil
+            ? [[NS_EXTRA(NSDocument, self)->_fileURL retain] autorelease]
+            : nil;
+    NSError *failure = nil;
+    BOOL written = NO;
+
+    @try {
+        struct stat info;
+        NSDictionary *attributes = nil;
+
+        written = [self writeToURL: itemURL
+                               ofType: type
+                     forSaveOperation: operation
+                  originalContentsURL: originalURL
+                                error: &failure];
+        if (written && lstat([item fileSystemRepresentation], &info) != 0) {
+            failure = writeError(errno, target);
+            written = NO;
+        }
+        if (written) {
+            attributes = [self fileAttributesToWriteToURL: url
+                                                   ofType: type
+                                         forSaveOperation: operation
+                                      originalContentsURL: originalURL
+                                                    error: &failure];
+            written = attributes != nil;
+        }
+        if (written) {
+            // The document's own file keeps its metadata; anything else that
+            // is overwritten keeps nothing.
+            BOOL own = [target isEqualToString: original];
+            if (!own && [attributes count] != 0 &&
+                ![fileManager changeFileAttributes: attributes atPath: item]) {
+                failure = writeError(errno, target);
+                written = NO;
+            } else if (isPlainFolder(target) &&
+                       !([self _isOwnItem: target] &&
+                         lstat([item fileSystemRepresentation], &info) == 0 &&
+                         S_ISDIR(info.st_mode))) {
+                // Looked at again: the writer or another program can have put a
+                // folder there, also where the document's own file was. Only
+                // the document's own folder gives way, to a folder. What appears
+                // between this and the replacement is not noticed.
+                failure = writeError(EISDIR, target);
+                written = NO;
+            } else {
+                written = [fileManager
+                        replaceItemAtURL: [NSURL fileURLWithPath: target]
+                           withItemAtURL: itemURL
+                          backupItemName: nil
+                                 options: own ? 0 : NSFileManagerItemReplacementUsingNewMetadataOnly
+                        resultingItemURL: NULL
+                                   error: &failure];
+                // After the replacement, which copies the old permissions.
+                if (written && own && [attributes count] != 0 &&
+                    ![fileManager changeFileAttributes: attributes atPath: target])
+                    NSLog(@"%@: saved, but the file's attributes were not set",
+                          [self displayName]);
+            }
+        }
+    } @finally {
+        [fileManager removeItemAtPath: folder error: NULL];
+    }
+
+    if (!written && error != NULL)
+        *error = failure != nil ? failure : [self _saveFailedError];
+    return written;
 }
 
 - (BOOL) writeSafelyToURL: (NSURL *) url
@@ -731,24 +1602,24 @@ static int untitled_document_number = 0;
          forSaveOperation: (NSSaveOperationType) operation
                     error: (NSError **) error
 {
-    if (![self writeToURL: url
-                             ofType: type
-                   forSaveOperation: operation
-                originalContentsURL: url
-                              error: error])
-        return NO;
+    // Documented for subclasses that override the old method.
+    if ([url isFileURL] &&
+        [self _isSelectorOverridden: @selector(writeWithBackupToFile:
+                                                             ofType:saveOperation:)]) {
+        if (![self _mayWriteFile: [url path]
+                forSaveOperation: operation
+                           error: error])
+            return NO;
+        return [self _runOldWriterOnFile: [url path]
+                                  ofType: type
+                           saveOperation: operationForOldWriter(operation)
+                                   error: error];
+    }
 
-    NSDictionary *attributes = [self fileAttributesToWriteToURL: url
-                                                         ofType: type
-                                               forSaveOperation: operation
-                                            originalContentsURL: url
-                                                          error: error];
-
-    if ([attributes count])
-        [[NSFileManager defaultManager] changeFileAttributes: attributes
-                                                      atPath: [url path]];
-
-    return YES;
+    return [self _writeSafelyToURL: url
+                            ofType: type
+                  forSaveOperation: operation
+                             error: error];
 }
 
 - (NSDictionary *) fileAttributesToWriteToURL: (NSURL *) url
@@ -869,13 +1740,10 @@ static int untitled_document_number = 0;
     [savePanel setAllowedFileTypes: writableTypes];
 #endif
 
-    if ([self prepareSavePanel: savePanel] == NO) {
-        // subclass was unable to prepare the save panel successfully
-        // so bail
-        return;
-    }
-
-    NSInteger saveResult = [savePanel runModal];
+    // A panel the subclass could not prepare is answered like a cancelled one:
+    // whoever asked, a quitting application too, waits for an answer.
+    NSInteger saveResult =
+            [self prepareSavePanel: savePanel] ? [savePanel runModal] : 0;
     if (saveResult) {
         NSString *savePath = [savePanel filename];
         NSString *extension = [savePath pathExtension];
@@ -922,27 +1790,45 @@ static int untitled_document_number = 0;
     }
 }
 
+// Applies what an editor, such as a bound text field, still holds. NO if one
+// refuses, for a value it cannot accept.
+- (BOOL) _commitActiveEditors {
+    for (id editor in [[NS_EXTRA(NSDocument, self)->_activeEditors copy] autorelease]) {
+        if (![editor commitEditing])
+            return NO;
+    }
+    return YES;
+}
+
 - (void) saveDocumentWithDelegate: delegate
                   didSaveSelector: (SEL) selector
                       contextInfo: (void *) info
 {
-    // First make sure there are no uncommitted changes
-    for (id editor in [[NS_EXTRA(NSDocument, self)->_activeEditors copy] autorelease]) {
-        [editor commitEditing];
+    // The date of the file is not recorded before its save has ended.
+    [self _waitForBackgroundSave];
+
+    // First make sure there are no uncommitted changes. A value that cannot be
+    // accepted is not left out: nothing is saved.
+    if (![self _commitActiveEditors]) {
+        if ([delegate respondsToSelector: selector]) {
+            void (*delegateMethod)(id, SEL, id, BOOL, void *);
+            delegateMethod = (void (*)(id, SEL, id, BOOL, void *))
+                    [delegate methodForSelector: selector];
+            delegateMethod(delegate, selector, self, NO, info);
+        }
+        return;
     }
 
     // Do we already have a file on disk for this document?
     if (NS_EXTRA(NSDocument, self)->_fileURL != nil) {
 
-        // Check if file has been changed by another process
-        NSFileManager *fileManager = [NSFileManager defaultManager];
-        NSString *path = [NS_EXTRA(NSDocument, self)->_fileURL path];
-        NSDictionary *attributes = [fileManager fileAttributesAtPath: path
-                                                        traverseLink: YES];
-        NSDate *dateModified =
-                [attributes objectForKey: NSFileModificationDate];
-        if (attributes != nil &&
-            ![dateModified isEqualToDate: NS_EXTRA(NSDocument, self)->_fileModificationDate]) {
+        // An earlier consent does not outlive the next question.
+        [NS_EXTRA(NSDocument, self)->_agreedFileDate release];
+        NS_EXTRA(NSDocument, self)->_agreedFileDate = nil;
+
+        if ([self _isFileChangedByAnotherProcess]) {
+            // Read before the alert: nobody has seen a later change.
+            NSDate *seen = [self _dateOfFile];
             int result = NSRunAlertPanel(
                     [self displayName],
                     NSLocalizedStringFromTableInBundle(
@@ -970,6 +1856,9 @@ static int untitled_document_number = 0;
                 }
                 return;
             }
+            // Not recorded as the file's date: if the save fails, the change
+            // must still be noticed.
+            NS_EXTRA(NSDocument, self)->_agreedFileDate = [seen copy];
         }
 
         if ([self _isSelectorOverridden: @selector
@@ -998,52 +1887,143 @@ static int untitled_document_number = 0;
     }
 }
 
+// Autosave As clears the change count like Save, though the AppKit release notes
+// for OS X 10.8 say it stays edited: macOS 26.7.3 clears it (public API, hosted
+// run 53086373980).
+- (void) _updateChangesAfterSaving {
+    [self _updateFileModificationDate];
+#if __BLOCKS__
+    _NSDocumentBackgroundSave *save = objc_getAssociatedObject(self, &documentBackgroundSaveKey);
+    if (save != nil && save->changedMeanwhile) {
+        // What changed since the writer started is not in the file. macOS
+        // clears these changes too, which loses them when the document closes;
+        // we differ.
+        int left = NS_EXTRA(NSDocument, self)->_changeCount - save->changeCount;
+        // An undo and another change: as many, but not the same.
+        NS_EXTRA(NSDocument, self)->_changeCount = left - 1;
+        [self updateChangeCount: left != 0 ? NSChangeDone : NSChangeUndone];
+        return;
+    }
+#endif
+    [self updateChangeCount: NSChangeCleared];
+}
+
+// Waits until a writer in the background has ended and the document knows the
+// result. NO for what is called by that save itself, which cannot wait for it.
+- (BOOL) _waitForBackgroundSave {
+#if __BLOCKS__
+    _NSDocumentBackgroundSave *save =
+            [[objc_getAssociatedObject(self, &documentBackgroundSaveKey) retain] autorelease];
+    if (save == nil)
+        return YES;
+    if (documentWorkIsInside(&documentQueues(self)->fileAccess))
+        return NO;
+    documentWorkWaitFor(&save->finished);
+#endif
+    return YES;
+}
+
+// Before the process ends: a document can have been closed while its file was
+// still being written.
++ (void) _waitForBackgroundSaves {
+#if __BLOCKS__
+    for (;;) {
+        _NSDocumentBackgroundSave *save;
+
+        @synchronized([_NSDocumentBackgroundSave class]) {
+            save = [[documentBackgroundSaves lastObject] retain];
+        }
+        if (save == nil)
+            return;
+        documentWorkWaitFor(&save->finished);
+        @synchronized([_NSDocumentBackgroundSave class]) {
+            [documentBackgroundSaves removeObjectIdenticalTo: save];
+        }
+        [save release];
+    }
+#endif
+}
+
+- (void) _finishSaveToURL: (NSURL *) url
+                   ofType: (NSString *) type
+         forSaveOperation: (NSSaveOperationType) operation
+{
+    // AppKit release notes: a successful autosave elsewhere is reported
+    // as NSChangeAutosaved.
+    // https://developer.apple.com/library/archive/releasenotes/AppKit/RN-AppKitOlderNotes/
+    if (operation == NSAutosaveElsewhereOperation)
+        [self updateChangeCount: NSChangeAutosaved];
+    if (writesACopy(operation)) {
+        [self _recordDateIfOwnFile: [url path]];
+        return;
+    }
+
+    [self setFileURL: url];
+    [self setFileType: type];
+    [self _updateChangesAfterSaving];
+    // A document saved under a new name is a recent document, however
+    // a subclass writes its contents.
+    if (operation == NSSaveAsOperation)
+        [[NSDocumentController sharedDocumentController]
+                noteNewRecentDocument: self];
+}
+
 - (BOOL) saveToURL: (NSURL *) url
                   ofType: (NSString *) type
         forSaveOperation: (NSSaveOperationType) operation
                    error: (NSError **) error
 {
+    return [self _saveOnThisThreadToURL: url
+                                 ofType: type
+                       forSaveOperation: operation
+                                  error: error];
+}
+
+- (BOOL) _saveOnThisThreadToURL: (NSURL *) url
+                         ofType: (NSString *) type
+               forSaveOperation: (NSSaveOperationType) operation
+                          error: (NSError **) error
+{
+    // The older contents must not replace what is written here.
+    if (![self _waitForBackgroundSave]) {
+        if (error != NULL)
+            *error = [self _saveFailedError];
+        return NO;
+    }
+
     if (url == nil) {
         return NO;
+    } else if ([self _refusesSaveOperation: operation toPath: [url path]]) {
+        // As macOS does: fail and keep the other program's file. The document
+        // stays edited; Save in the menu or on closing asks (our design).
+        if (error != NULL)
+            *error = [self _changedByAnotherProcessError];
+        return NO;
     } else {
+        struct stat before;
+        BOOL unchanged = [self _isWriteOfUnchangedFile: [url path]
+                                                  info: &before];
         BOOL success = [self writeSafelyToURL: url
                                        ofType: type
                              forSaveOperation: operation
                                         error: error];
 
-        if (success) {
-            if (operation != NSSaveToOperation) {
-                [self setFileURL: url];
-                [self setFileType: type];
-                [self setFileModificationDate: [NSDate date]];
-            }
-            [self updateChangeCount: NSChangeCleared];
-            // A document saved under a new name is a recent document, however
-            // a subclass writes its contents.
-            if (operation == NSSaveAsOperation)
-                [[NSDocumentController sharedDocumentController]
-                        noteNewRecentDocument: self];
-        }
+        if (!success && unchanged)
+            [self _recordDateOfFailedWrite: &before];
+        if (success)
+            [self _finishSaveToURL: url ofType: type forSaveOperation: operation];
         return success;
     }
 }
 
-- (void) saveToURL: (NSURL *) url
-                  ofType: (NSString *) type
-        forSaveOperation: (NSSaveOperationType) operation
-                delegate: delegate
-         didSaveSelector: (SEL) selector
-             contextInfo: (void *) info
+- (void) _saveDidEnd: (BOOL) success
+               error: (NSError *) error
+            delegate: delegate
+     didSaveSelector: (SEL) selector
+         contextInfo: (void *) info
 {
-    NSError *error = nil;
-    BOOL success = [self saveToURL: url
-                            ofType: type
-                  forSaveOperation: operation
-                             error: &error];
-
-    if (!success) {
-        [self presentError: error];
-    }
+    if (!success)
+        [self _presentSaveError: error != nil ? error : [self _saveFailedError]];
 
     if ([delegate respondsToSelector: selector]) {
         void (*delegateMethod)(id, SEL, id, BOOL, void *);
@@ -1052,6 +2032,41 @@ static int untitled_document_number = 0;
                           void *)) [delegate methodForSelector: selector];
         delegateMethod(delegate, selector, self, success, info);
     }
+}
+
+// Goes through the method with the completion handler, as on macOS (10.14.4,
+// 26.7.3, 27.3): a subclass can override it, and the writer can run in the
+// background.
+- (void) saveToURL: (NSURL *) url
+                  ofType: (NSString *) type
+        forSaveOperation: (NSSaveOperationType) operation
+                delegate: delegate
+         didSaveSelector: (SEL) selector
+             contextInfo: (void *) info
+{
+#if __BLOCKS__
+    [self saveToURL: url
+                       ofType: type
+             forSaveOperation: operation
+            completionHandler: ^(NSError *error) {
+                [self _saveDidEnd: error == nil
+                             error: error
+                          delegate: delegate
+                   didSaveSelector: selector
+                       contextInfo: info];
+            }];
+#else
+    NSError *error = nil;
+    BOOL success = [self saveToURL: url
+                            ofType: type
+                  forSaveOperation: operation
+                             error: &error];
+    [self _saveDidEnd: success
+                 error: error
+              delegate: delegate
+       didSaveSelector: selector
+           contextInfo: info];
+#endif
 }
 
 - (BOOL) preparePageLayout: (NSPageLayout *) pageLayout {
@@ -1135,6 +2150,8 @@ static int untitled_document_number = 0;
 }
 
 - (void) close {
+    // Before the windows close: nothing is scheduled from here on.
+    NS_EXTRA(NSDocument, self)->_closedDocument = YES;
     if (NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
         NS_EXTRA(NSDocument, self)->_autosaveScheduled = NO;
         [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];
@@ -1172,15 +2189,37 @@ static void NSDocumentCanCloseDecided(NSDocument *document, id delegate, SEL sel
 }
 
 // The question whether to save a document that is to close: who is told the answer.
+enum CloseQuestionKind {
+    AsksToSave,       // Save, Cancel, Don't Save
+    AsksAfterFailure, // Save As, Cancel, Don't Save
+    AsksAfterRefusal, // Cancel, Don't Save
+};
+
 struct CloseQuestion {
     id delegate;
     SEL selector;
     void *info;
+    enum CloseQuestionKind kind;
 };
 
-// The answer: save, then tell the delegate whether it was saved, or tell it at once whether the document may close.
+// The answer: save (elsewhere, after a failed save), then tell the delegate whether it was saved, or tell it at once whether the document may close.
 - (void) _closeQuestion: (struct CloseQuestion *) question decided: (NSModalResponse) response {
-    if (response == NSAlertFirstButtonReturn)
+    if (question->kind == AsksAfterRefusal) {
+        NSDocumentCanCloseDecided(self, question->delegate, question->selector,
+                                  response == NSAlertSecondButtonReturn,
+                                  question->info);
+    } else if (response == NSAlertFirstButtonReturn &&
+               question->kind == AsksAfterFailure) {
+        if ([self _commitActiveEditors])
+            [self runModalSavePanelForSaveOperation: NSSaveAsOperation
+                                           delegate: question->delegate
+                                    didSaveSelector: question->selector
+                                        contextInfo: question->info];
+        else
+            [self _askAfterRefusedEditor: question->delegate
+                     shouldCloseSelector: question->selector
+                             contextInfo: question->info];
+    } else if (response == NSAlertFirstButtonReturn)
         [self saveDocumentWithDelegate: question->delegate didSaveSelector: question->selector contextInfo: question->info];
     else
         NSDocumentCanCloseDecided(self, question->delegate, question->selector, response == NSAlertThirdButtonReturn,
@@ -1196,16 +2235,110 @@ struct CloseQuestion {
     [self release];
 }
 
+// The question is a sheet of the document window, or a panel when there is no window to show it on.
+- (void) _askCloseQuestion: (NSAlert *) alert
+                      kind: (enum CloseQuestionKind) kind
+                  delegate: delegate
+       shouldCloseSelector: (SEL) selector
+               contextInfo: (void *) info
+{
+    NSWindow *window = [self windowForSheet];
+    // A second sheet would take the first one's place, whose callback would then
+    // never run.
+    if (window != nil && [window isVisible] && [window attachedSheet] == nil) {
+        // The document and the delegate are kept until the sheet ends.
+        struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
+        question->delegate = [delegate retain];
+        question->selector = selector;
+        question->info = info;
+        question->kind = kind;
+        [self retain];
+        [alert beginSheetModalForWindow: window
+                          modalDelegate: self
+                         didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
+                            contextInfo: question];
+    } else {
+        struct CloseQuestion question = { delegate, selector, info, kind };
+        [self _closeQuestion: &question decided: [alert runModal]];
+    }
+}
+
+// An editor that keeps refusing would otherwise leave no way to close: Cancel,
+// to correct the value, or close without saving.
+- (void) _askAfterRefusedEditor: delegate
+            shouldCloseSelector: (SEL) selector
+                    contextInfo: (void *) info
+{
+    NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText: [NSString stringWithFormat:
+                                             NSLocalizedStringFromTableInBundle(
+                                                     DARLING_USTR("The changes to “%@” cannot be saved."), nil,
+                                                     bundle, @""),
+                                             [self displayName]]];
+    [alert setInformativeText: NSLocalizedStringFromTableInBundle(
+                                       DARLING_USTR("A field holds a value that cannot be accepted. Cancel to correct it, "
+                                       "or close without saving."),
+                                       nil, bundle, @"")];
+    [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(DARLING_USTR("Don’t Save"), nil, bundle, @"")];
+    [self _askCloseQuestion: alert
+                       kind: AsksAfterRefusal
+                   delegate: delegate
+        shouldCloseSelector: selector
+                contextInfo: info];
+}
+
+// Without this a document whose save fails could be neither closed nor, with its
+// application, quit: Save As, Cancel, or close without saving.
+- (void) _askAfterFailedSave: (NSError *) error
+                    delegate: delegate
+         shouldCloseSelector: (SEL) selector
+                 contextInfo: (void *) info
+{
+    if ([[error domain] isEqualToString: NSCocoaErrorDomain] &&
+        [error code] == NSUserCancelledError) {
+        NSDocumentCanCloseDecided(self, delegate, selector, NO, info);
+        return;
+    }
+
+    NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText: [NSString stringWithFormat:
+                                             NSLocalizedStringFromTableInBundle(
+                                                     DARLING_USTR("Saving “%@” did not succeed."), nil,
+                                                     bundle, @""),
+                                             [self displayName]]];
+    [alert setInformativeText: [error localizedDescription]];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(DARLING_USTR("Save As…"), nil, bundle, @"")];
+    [[alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(@"Cancel", nil, bundle, @"")] setKeyEquivalent: @"\e"];
+    [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(DARLING_USTR("Don’t Save"), nil, bundle, @"")];
+    [self _askCloseQuestion: alert
+                       kind: AsksAfterFailure
+                   delegate: delegate
+        shouldCloseSelector: selector
+                contextInfo: info];
+}
+
 - (void) canCloseDocumentWithDelegate: delegate
                   shouldCloseSelector: (SEL) selector
                           contextInfo: (void *) info
 {
+    // Nothing to ask about if a save that is still writing holds the changes.
+    if ([self isDocumentEdited])
+        [self _waitForBackgroundSave];
+
     if (![self isDocumentEdited]) {
         NSDocumentCanCloseDecided(self, delegate, selector, YES, info);
         return;
     }
 
     BOOL autosavesInPlace = [[self class] autosavesInPlace];
+    // When another program changed the file, closing asks as for a document that
+    // does not autosave in place (our choice). Save then asks before it
+    // overwrites, and the document can be closed without saving.
+    BOOL changedElsewhere =
+            autosavesInPlace && [self _isFileChangedByAnotherProcess];
     NSString *name = [self displayName];
     if (name == nil)
         name = [self fileName];
@@ -1213,10 +2346,25 @@ struct CloseQuestion {
 #if __BLOCKS__
     // A document that autosaves in place and has its file is saved there when it closes, without asking.
     // (+autosavesInPlace is not in the API of a slice without Blocks.)
-    if (autosavesInPlace && [self fileURL] != nil) {
+    if (autosavesInPlace && [self fileURL] != nil && !changedElsewhere) {
+        // What is still being typed belongs in the file.
+        if (![self _commitActiveEditors]) {
+            [self _askAfterRefusedEditor: delegate
+                     shouldCloseSelector: selector
+                             contextInfo: info];
+            return;
+        }
         [self autosaveWithImplicitCancellability: NO
                                completionHandler: ^(NSError *error) {
-                                   NSDocumentCanCloseDecided(self, delegate, selector, error == nil, info);
+                                   onMainThread(^{
+                                       if (error == nil)
+                                           NSDocumentCanCloseDecided(self, delegate, selector, YES, info);
+                                       else
+                                           [self _askAfterFailedSave: error
+                                                            delegate: delegate
+                                                 shouldCloseSelector: selector
+                                                         contextInfo: info];
+                                   });
                                }];
         return;
     }
@@ -1225,7 +2373,7 @@ struct CloseQuestion {
     NSBundle *bundle = [NSBundle bundleForClass: [NSDocument class]];
     NSAlert *alert = [[[NSAlert alloc] init] autorelease];
     // A new document of an application that autosaves in place is kept or deleted; any other is saved or not.
-    BOOL keepOrDelete = autosavesInPlace;
+    BOOL keepOrDelete = autosavesInPlace && !changedElsewhere;
     if (keepOrDelete) {
         [alert setMessageText: [NSString stringWithFormat:
                                                  NSLocalizedStringFromTableInBundle(
@@ -1253,23 +2401,11 @@ struct CloseQuestion {
     [alert addButtonWithTitle: NSLocalizedStringFromTableInBundle(keepOrDelete ? @"Delete" : DARLING_USTR("Don’t Save"),
                                                                   nil, bundle, @"")];
 
-    // The question is a sheet of the document window, or a panel when there is no window to show it on.
-    NSWindow *window = [self windowForSheet];
-    if (window != nil && [window isVisible]) {
-        // The document and the delegate are kept until the sheet ends.
-        struct CloseQuestion *question = malloc(sizeof(struct CloseQuestion));
-        question->delegate = [delegate retain];
-        question->selector = selector;
-        question->info = info;
-        [self retain];
-        [alert beginSheetModalForWindow: window
-                          modalDelegate: self
-                         didEndSelector: @selector(_closeAlertDidEnd:returnCode:contextInfo:)
-                            contextInfo: question];
-    } else {
-        struct CloseQuestion question = { delegate, selector, info };
-        [self _closeQuestion: &question decided: [alert runModal]];
-    }
+    [self _askCloseQuestion: alert
+                 kind: AsksToSave
+                   delegate: delegate
+        shouldCloseSelector: selector
+                contextInfo: info];
 }
 
 - (void) shouldCloseWindowController: (NSWindowController *) controller
@@ -1291,6 +2427,10 @@ struct CloseQuestion {
 }
 
 - (void) revertDocumentToSaved: sender {
+    // Nothing to read.
+    if ([self fileURL] == nil)
+        return;
+
     int result = NSRunAlertPanel(
             nil,
             NSLocalizedStringFromTableInBundle(
@@ -1308,7 +2448,34 @@ struct CloseQuestion {
     if (result == NSAlertDefaultReturn) {
         for (id editor in [[NS_EXTRA(NSDocument, self)->_activeEditors copy] autorelease])
             [editor discardEditing];
-        [self revertToSavedFromFile: [self fileName] ofType: [self fileType]];
+        // The documented method, which reads with the reader the document has.
+        // An override of the old one is used where this one is not overridden.
+        NSError *error = nil;
+        BOOL reverted;
+        if ([self _isSelectorOverridden: @selector(revertToSavedFromFile:
+                                                                      ofType:)] &&
+            ![self _isSelectorOverridden: @selector(revertToContentsOfURL:
+                                                                      ofType:
+                                                                       error:)]) {
+            // It need not call super; an unrecorded date would look like
+            // another program's change at the next save. Taken before it
+            // runs, so that a change made meanwhile is still noticed.
+            NSDate *date = [self _dateOfFile];
+            reverted = [self revertToSavedFromFile: [self fileName]
+                                            ofType: [self fileType]];
+            if (reverted) {
+                [self _discardUndoActions];
+                [self _recordFileModificationDate: date];
+            }
+        } else {
+            reverted = [self revertToContentsOfURL: [self fileURL]
+                                            ofType: [self fileType]
+                                             error: &error];
+        }
+        if (!reverted &&
+            !([[error domain] isEqualToString: NSCocoaErrorDomain] &&
+              [error code] == NSUserCancelledError))
+            [self presentError: error != nil ? error : [self _revertFailedError]];
     }
 }
 
@@ -1484,9 +2651,11 @@ struct CloseQuestion {
                                 ofType: (NSString *) type
 {
 
-    if ([fileWrapper isRegularFile])
-        return [self loadDataRepresentation: [fileWrapper regularFileContents]
-                                     ofType: type];
+    NSData *data = [fileWrapper isRegularFile]
+            ? [fileWrapper regularFileContents]
+            : nil;
+    if (data != nil)
+        return [self loadDataRepresentation: data ofType: type];
 
     return NO;
 }
@@ -1515,7 +2684,14 @@ struct CloseQuestion {
 }
 
 - (BOOL) revertToSavedFromFile: (NSString *) path ofType: (NSString *) type {
-    if ([self readFromFile: path ofType: type]) {
+    // Reads with -readFromFile:ofType: where that is overridden, and with the
+    // reader the document has otherwise.
+    if (path != nil &&
+        [self readFromURL: [NSURL fileURLWithPath: path]
+                   ofType: type
+                    error: NULL]) {
+        [self _discardUndoActions];
+        [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
     }
@@ -1524,7 +2700,14 @@ struct CloseQuestion {
 }
 
 - (BOOL) revertToSavedFromURL: (NSURL *) url ofType: (NSString *) type {
-    if ([self readFromURL: url ofType: type]) {
+    if (url == nil)
+        return NO;
+
+    if ([self _isSelectorOverridden: @selector(readFromURL:ofType:)]
+                ? [self readFromURL: url ofType: type]
+                : [self readFromURL: url ofType: type error: NULL]) {
+        [self _discardUndoActions];
+        [self _updateFileModificationDate];
         [self updateChangeCount: NSChangeCleared];
         return YES;
     }
@@ -1557,14 +2740,35 @@ struct CloseQuestion {
             contextInfo: (void *) context
 {
     if (path != nil) {
-        BOOL success = [self writeWithBackupToFile: path
-                                            ofType: NS_EXTRA(NSDocument, self)->_fileType
-                                     saveOperation: operation];
+        BOOL success = NO;
+        NSError *failure = nil;
+        if ([self _refusesSaveOperation: operation toPath: path])
+            failure = [self _changedByAnotherProcessError];
+        else if ([self _mayWriteFile: path
+                    forSaveOperation: operation
+                               error: &failure]) {
+            struct stat before;
+            BOOL unchanged = [self _isWriteOfUnchangedFile: path info: &before];
 
-        if (success) {
-            if (operation != NSSaveToOperation)
-                [self setFileName: path];
-            [self updateChangeCount: NSChangeCleared];
+            success = [self _runOldWriterOnFile: path
+                                         ofType: NS_EXTRA(NSDocument, self)->_fileType
+                                  saveOperation: operationForOldWriter(operation)
+                                          error: &failure];
+            if (!success && unchanged)
+                [self _recordDateOfFailedWrite: &before];
+        }
+        // This method has no error to return.
+        if (!success)
+            [self _presentSaveError: failure];
+
+        if (success && operation == NSAutosaveElsewhereOperation)
+            [self updateChangeCount: NSChangeAutosaved];
+        if (success && writesACopy(operation))
+            [self _recordDateIfOwnFile: path];
+
+        if (success && !writesACopy(operation)) {
+            [self setFileName: path];
+            [self _updateChangesAfterSaving];
         }
 
         if ([delegate respondsToSelector: selector]) {
@@ -1598,13 +2802,18 @@ struct CloseQuestion {
     return [data writeToFile: path atomically: YES];
 }
 
+// For an override that calls super.
 - (BOOL) writeToFile: (NSString *) path
                ofType: (NSString *) type
          originalFile: (NSString *) original
         saveOperation: (NSSaveOperationType) operation
 {
-    NSUnimplementedMethod();
-    return 0;
+    NSError *error = nil;
+    BOOL written = [self writeToURL: [NSURL fileURLWithPath: path]
+                             ofType: type
+                              error: &error];
+    [self _setOldWriterError: error];
+    return written;
 }
 
 - (BOOL) writeToURL: (NSURL *) url ofType: (NSString *) type {
@@ -1612,19 +2821,19 @@ struct CloseQuestion {
     return 0;
 }
 
+// Not -writeSafelyToURL:, which calls this when it is overridden: an override
+// that calls super would come back here without end.
 - (BOOL) writeWithBackupToFile: (NSString *) path
                         ofType: (NSString *) type
                  saveOperation: (NSSaveOperationType) operation
 {
-    // move original to backup
-
-    if (![self writeToFile: path ofType: type])
-        return NO;
-
-    if (![self keepBackupFile]) {
-        // delete backup
-    }
-    return YES;
+    NSError *error = nil;
+    BOOL written = [self _writeSafelyToURL: [NSURL fileURLWithPath: path]
+                                    ofType: type
+                          forSaveOperation: operation
+                                     error: &error];
+    [self _setOldWriterError: error];
+    return written;
 }
 
 - (void) _setUntitledNumber: (int) number {
@@ -1632,11 +2841,13 @@ struct CloseQuestion {
 }
 
 - (void) _undoManagerDidUndoChange: (NSNotification *) note {
-    [self updateChangeCount: NSChangeUndone];
+    if (![self _finishRevertInUndoManager: [note object]])
+        [self updateChangeCount: NSChangeUndone];
 }
 
 - (void) _undoManagerDidRedoChange: (NSNotification *) note {
-    [self updateChangeCount: NSChangeDone];
+    if (![self _finishRevertInUndoManager: [note object]])
+        [self updateChangeCount: NSChangeDone];
 }
 
 - (void) _undoManagerDidCloseGroup: (NSNotification *) note {
@@ -1647,10 +2858,36 @@ struct CloseQuestion {
     // notifications. Applications keep what they register while reading a
     // document out of the count by disabling undo registration then.
     NSUndoManager *undoManager = [note object];
-    if ([undoManager isUndoing] || [undoManager isRedoing])
+    if (NS_EXTRA(NSDocument, self)->_discardingUndoActions ||
+        [undoManager isUndoing] || [undoManager isRedoing])
         return;
 
     [self updateChangeCount: NSChangeDone];
+}
+
+- (void) _document: (NSDocument *) document
+        didSaveBeforeClosing: (BOOL) saved
+                 contextInfo: (void *) info
+{
+    NS_EXTRA(NSDocument, self)->_savedForClosing = saved;
+}
+
+// -saveDocument: tells nothing back, and a window closed after a save that
+// failed takes the changes with it. A save that has not answered counts as
+// failed.
+- (BOOL) _saveBeforeClosing {
+    NS_EXTRA(NSDocument, self)->_savedForClosing = NO;
+    [self saveDocumentWithDelegate: self
+                   didSaveSelector: @selector(_document:
+                                           didSaveBeforeClosing:contextInfo:)
+                       contextInfo: NULL];
+#if __BLOCKS__
+    // The save can be queued, or still be writing.
+    if (!documentWorkIsInside(&documentQueues(self)->fileAccess))
+        [self performSynchronousFileAccessUsingBlock: ^{
+        }];
+#endif
+    return NS_EXTRA(NSDocument, self)->_savedForClosing;
 }
 
 - (BOOL) windowShouldClose: sender {
@@ -1697,8 +2934,7 @@ struct CloseQuestion {
 
             switch (result) {
             case NSAlertDefaultReturn:
-                [self saveDocument: nil];
-                return YES;
+                return [self _saveBeforeClosing];
 
             case NSAlertAlternateReturn:
                 // Let's prep the document to close cleanly.
@@ -1724,8 +2960,8 @@ struct CloseQuestion {
 
     switch (returnCode) {
     case NSAlertDefaultReturn:
-        [self saveDocument: nil];
-        [window close];
+        if ([self _saveBeforeClosing])
+            [window close];
         break;
 
     case NSAlertAlternateReturn:
@@ -1763,9 +2999,14 @@ struct CloseQuestion {
 
 #if __BLOCKS__
 - (void) performSynchronousFileAccessUsingBlock: (void (NS_NOESCAPE ^)(void)) block {
-    // File access is never asynchronous here (saves finish before they return),
-    // so there is no earlier access to wait for.
-    block();
+    if (block == nil)
+        return;
+    DocumentWorkQueue *queue = &documentQueues(self)->fileAccess;
+    submitDocumentWork(self, queue, documentWorkIsInside(queue) ? DocumentWorkJoins : DocumentWorkWaits,
+                       ^(void (^finished)(void)) {
+                           block();
+                           finished();
+                       });
 }
 #endif /* __BLOCKS__ */
 
@@ -1858,38 +3099,155 @@ struct CloseQuestion {
 }
 
 #if __BLOCKS__
+// Only inside an access to the file.
+- (void) _saveInBackgroundToURL: (NSURL *) url
+                         ofType: (NSString *) type
+               forSaveOperation: (NSSaveOperationType) operation
+              completionHandler: (void (^)(NSError *)) completionHandler
+{
+    if ([self _refusesSaveOperation: operation toPath: [url path]]) {
+        completionHandler([self _changedByAnotherProcessError]);
+        return;
+    }
+
+    struct stat before = {0};
+    BOOL unchanged = [self _isWriteOfUnchangedFile: [url path] info: &before];
+    const void *access = &documentQueues(self)->fileAccess;
+    __block _NSDocumentBackgroundSave *save = [[_NSDocumentBackgroundSave alloc] init];
+    save->changeCount = NS_EXTRA(NSDocument, self)->_changeCount;
+    objc_setAssociatedObject(self, &documentBackgroundSaveKey, save, OBJC_ASSOCIATION_RETAIN);
+    @synchronized([_NSDocumentBackgroundSave class]) {
+        if (documentBackgroundSaves == nil)
+            documentBackgroundSaves = [NSMutableArray new];
+        [documentBackgroundSaves addObject: save];
+    }
+
+    __block BOOL saved = NO;
+    __block NSError *failure = nil;
+    // Made here and released on the main thread: it keeps the document, which
+    // must not go away on another one. The writer's block keeps nothing.
+    __block NSDocument *document = self;
+    __block void (^finish)(void) = [^{
+        insideDocumentScope(access, ^{
+            NSError *error = [failure autorelease];
+            @try {
+                if (saved)
+                    [self _finishSaveToURL: url ofType: type forSaveOperation: operation];
+                else if (unchanged)
+                    [self _recordDateOfFailedWrite: &before];
+            } @finally {
+                objc_setAssociatedObject(self, &documentBackgroundSaveKey, nil, OBJC_ASSOCIATION_RETAIN);
+                @try {
+                    completionHandler(saved ? nil : error != nil ? error : [self _saveFailedError]);
+                } @finally {
+                    documentWorkSetFlag(&save->finished);
+                    @synchronized([_NSDocumentBackgroundSave class]) {
+                        [documentBackgroundSaves removeObjectIdenticalTo: save];
+                    }
+                    [save release];
+                }
+            }
+        });
+    } copy];
+
+    [save retain];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        insideDocumentScope(access, ^{
+            NSError *error = nil;
+            @try {
+                saved = [document writeSafelyToURL: url ofType: type forSaveOperation: operation error: &error];
+            } @catch (NSException *exception) {
+                // It ends the process on macOS, with the document unsaved.
+                NSLog(@"%@ was not saved: %@", [url path], exception);
+                saved = NO;
+                error = nil;
+            }
+            failure = [error retain];
+        });
+        [pool drain];
+        documentWorkSetFlag(&save->unblocked);
+        addDocumentMainTask(finish);
+    });
+    documentWorkWaitFor(&save->unblocked);
+    [save release];
+}
+
 - (void) saveToURL: (NSURL *) url
             ofType: (NSString *) typeName
   forSaveOperation: (NSSaveOperationType) saveOperation
  completionHandler: (void (^)(NSError *errorOrNil)) completionHandler
- {
-    // Saves synchronously, then calls the handler.
-    NSError *error = nil;
-    BOOL saved = [self saveToURL: url
-                          ofType: typeName
-                forSaveOperation: saveOperation
-                           error: &error];
-    if (!saved && error == nil)
-        error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileWriteUnknownError userInfo: nil];
-    if (completionHandler)
-        completionHandler(saved ? nil : error);
+{
+    [self performAsynchronousFileAccessUsingBlock: ^(void (^finished)(void)) {
+        void (^complete)(NSError *) = ^(NSError *error) {
+            finished();
+            if (completionHandler != nil)
+                onMainThread(^{
+                    completionHandler(error);
+                });
+        };
+        // A subclass from before this method, which overrides only the one that
+        // returns an error, is asked through it, on this thread. One that
+        // overrides both is not (macOS 10.14.4, 26.7.3, 27.3).
+        BOOL old = [self _isSelectorOverridden: @selector(saveToURL:ofType:forSaveOperation:error:)] &&
+                   ![self _isSelectorOverridden: @selector(saveToURL:ofType:forSaveOperation:completionHandler:)];
+        if (!old && [url isFileURL] &&
+            objc_getAssociatedObject(self, &documentBackgroundSaveKey) == nil &&
+            [self canAsynchronouslyWriteToURL: url ofType: typeName forSaveOperation: saveOperation]) {
+            [self _saveInBackgroundToURL: url
+                                  ofType: typeName
+                        forSaveOperation: saveOperation
+                       completionHandler: complete];
+        } else {
+            NSError *error = nil;
+            BOOL saved = old
+                    ? [self saveToURL: url ofType: typeName forSaveOperation: saveOperation error: &error]
+                    : [self _saveOnThisThreadToURL: url
+                                            ofType: typeName
+                                  forSaveOperation: saveOperation
+                                             error: &error];
+            complete(saved ? nil : error != nil ? error : [self _saveFailedError]);
+        }
+    }];
 }
 
 - (void) autosaveWithImplicitCancellability: (BOOL) autosavingIsImplicitlyCancellable
                           completionHandler: (void (^)(NSError *errorOrNil)) completionHandler
 {
-    // Documents that autosave in place are saved to their file; otherwise, and
+    // Autosaves in place only. For classes that do not autosave in place, or
     // with nothing to save, there is no autosave location and nothing is written.
-    if ([self hasUnautosavedChanges] && [self fileURL] != nil &&
-        [[self class] autosavesInPlace]) {
-        [self saveToURL: [self fileURL]
-                          ofType: [self autosavingFileType]
-                forSaveOperation: NSAutosaveInPlaceOperation
-               completionHandler: completionHandler];
+    BOOL (^wanted)(void) = ^BOOL {
+        return [self hasUnautosavedChanges] && [self fileURL] != nil &&
+               [[self class] autosavesInPlace];
+    };
+    if (!wanted()) {
+        if (completionHandler != nil)
+            completionHandler(nil);
         return;
     }
-    if (completionHandler)
-        completionHandler(nil);
+
+    [self performAsynchronousFileAccessUsingBlock: ^(void (^finished)(void)) {
+        void (^complete)(NSError *) = ^(NSError *error) {
+            finished();
+            if (completionHandler != nil)
+                completionHandler(error);
+        };
+        // An earlier save can have written everything.
+        if (!wanted()) {
+            complete(nil);
+            return;
+        }
+        const void *key = @selector(autosavingIsImplicitlyCancellable);
+        objc_setAssociatedObject(self, key, [NSNumber numberWithBool: autosavingIsImplicitlyCancellable],
+                                 OBJC_ASSOCIATION_RETAIN);
+        [self saveToURL: [self fileURL]
+                           ofType: [self autosavingFileType]
+                 forSaveOperation: NSAutosaveInPlaceOperation
+                completionHandler: ^(NSError *error) {
+                    objc_setAssociatedObject(self, key, nil, OBJC_ASSOCIATION_RETAIN);
+                    complete(error);
+                }];
+    }];
 }
 #endif /* __BLOCKS__ */
 
@@ -1942,34 +3300,80 @@ static BOOL blockTakesOneBOOL(const char *signature) {
 }
 
 - (void) continueActivityUsingBlock: (void (^)(void)) block {
-    if (block)
-        block();
+    if (block == nil)
+        return;
+    // Activities that the block starts do not wait for the current one.
+    insideDocumentScope(&documentQueues(self)->continuation, block);
 }
 #endif /* __BLOCKS__ */
 
 - (void) unblockUserInteraction {
-    // Saving is synchronous here: no asynchronous writer is holding the main
-    // thread while a subclass creates its document snapshot.
+#if __BLOCKS__
+    _NSDocumentBackgroundSave *save =
+            [[objc_getAssociatedObject(self, &documentBackgroundSaveKey) retain] autorelease];
+    if (save != nil)
+        documentWorkSetFlag(&save->unblocked);
+#endif
 }
 
 #if __BLOCKS__
 - (void) continueAsynchronousWorkOnMainThreadUsingBlock: (void (^)(void)) block {
-    if (block)
-        dispatch_async(dispatch_get_main_queue(), block);
+    if (block == nil)
+        return;
+
+    const void *access = &documentQueues(self)->fileAccess;
+    if (documentWorkIsInside(access)) {
+        // Still part of that access: what the block does to the file does not
+        // wait for it.
+        void (^work)(void) = block;
+        block = ^{
+            insideDocumentScope(access, work);
+        };
+    }
+    addDocumentMainTask(block);
 }
 
+// QUIRK: waiting synchronously only makes a difference for a document that
+// autosaves in place. Any other one runs the block at once even if an earlier
+// activity has not completed. Without synchronous waiting the block never runs
+// before the method returns, but later on the main thread. Not documented. Evidence: black-box
+// observation on macOS 10.14.4, 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-document-save-order.m (test_quirk_activity_waiting)
 - (void) performActivityWithSynchronousWaiting: (BOOL) waitSynchronously
                                     usingBlock: (void (^)(void (^activityCompletionHandler)(void))) block
 {
-    if (block)
-        block(^{
-        });
+    if (block == nil)
+        return;
+
+    _NSDocumentWorkQueues *queues = documentQueues(self);
+    DocumentWorkMode mode = DocumentWorkFollows;
+    // Waiting inside the block of an activity would wait for itself. macOS
+    // hangs there without -continueActivityUsingBlock:; here the block runs.
+    if (documentWorkIsInside(&queues->continuation) ||
+        (waitSynchronously && (![[self class] autosavesInPlace] || documentWorkIsInside(&queues->activities))))
+        mode = DocumentWorkJoins;
+    else if (waitSynchronously)
+        mode = DocumentWorkWaits;
+    submitDocumentWork(self, &queues->activities, mode, block);
 }
 
+// QUIRK: on the main thread, the block of a document that autosaves in place
+// always runs later. Any other document runs it at once, and waits first while
+// another access to the file has not completed. Inside the block of an access it
+// runs at once in both cases. Not documented.
+// Evidence: black-box observation on macOS 10.14.4, 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-document-save-order.m (test_quirk_file_access_waiting)
 - (void) performAsynchronousFileAccessUsingBlock: (void (^)(void (^fileAccessCompletionHandler)(void))) block {
-    if (block)
-        block(^{
-        });
+    if (block == nil)
+        return;
+
+    DocumentWorkQueue *queue = &documentQueues(self)->fileAccess;
+    DocumentWorkMode mode = DocumentWorkWaits;
+    if (documentWorkIsInside(queue))
+        mode = DocumentWorkJoins;
+    else if ([NSThread isMainThread] && [[self class] autosavesInPlace])
+        mode = DocumentWorkFollows;
+    submitDocumentWork(self, queue, mode, block);
 }
 #endif /* __BLOCKS__ */
 
@@ -2012,11 +3416,459 @@ static BOOL blockTakesOneBOOL(const char *signature) {
 }
 #endif /* __BLOCKS__ */
 
++ (NSArray *) allowedClassesForRestorableStateKeyPath: (NSString *) keyPath {
+    // The base class declares no restorable key paths.
+    return [NSArray array];
+}
+
+// Both default to what +autosavesInPlace answers.
+// https://developer.apple.com/documentation/appkit/nsdocument/autosavesdrafts
+// https://developer.apple.com/documentation/appkit/nsdocument/preservesversions
+// Darling keeps neither: untitled documents are not autosaved, and there is no
+// store for versions.
++ (BOOL) autosavesDrafts {
+    return [self autosavesInPlace];
+}
+
++ (BOOL) canConcurrentlyReadDocumentsOfType: (NSString *) typeName {
+    return NO;
+}
+
++ (BOOL) preservesVersions {
+    return [self autosavesInPlace];
+}
+
++ (BOOL) usesUbiquitousStorage {
+    return NO;
+}
+
+- (NSPrintOperation *) PDFPrintOperation {
+    NSPrintOperation *printing = [self printOperationWithSettings: nil error: NULL];
+    NSView *view = [printing view];
+    if (view == nil)
+        return nil;
+    return [NSPrintOperation PDFOperationWithView: view insideRect: [view bounds]
+                                           toData: [NSMutableData data] printInfo: [printing printInfo]];
+}
+
+- (BOOL) allowsDocumentSharing {
+    return NO;
+}
+
+- (BOOL) autosavingIsImplicitlyCancellable {
+    return [objc_getAssociatedObject(self, @selector(autosavingIsImplicitlyCancellable)) boolValue];
+}
+
+// Where a writer may keep the previous contents: beside the file, with a tilde
+// before the extension.
+// The name is an observation on macOS 10.14.4, 26.7.3 and 27.3.
+- (NSURL *) backupFileURL {
+    NSURL *url = [self fileURL];
+    if (![url isFileURL])
+        return nil;
+
+    NSString *name = [[url lastPathComponent] stringByDeletingPathExtension];
+    NSString *extension = [url pathExtension];
+    name = [name stringByAppendingString: @"~"];
+    if ([extension length] != 0)
+        name = [name stringByAppendingPathExtension: extension];
+    return [[url URLByDeletingLastPathComponent] URLByAppendingPathComponent: name];
+}
+
+- (BOOL) canAsynchronouslyWriteToURL: (NSURL *) url ofType: (NSString *) typeName
+                  forSaveOperation: (NSSaveOperationType) saveOperation {
+    return NO;
+}
+
+- (NSString *) defaultDraftName {
+    return NSLocalizedStringFromTableInBundle(@"Untitled", nil, [NSBundle bundleForClass: [NSDocument class]], @"");
+}
+
+- (void) _rejectScriptCommand: (NSScriptCommand *) command {
+    // The scripting bridge does not supply the save options or suspension
+    // needed to safely complete these commands.
+    [command setScriptErrorNumber: errAEEventNotHandled];
+}
+
+- (id) handleCloseScriptCommand: (NSCloseCommand *) command {
+    [self _rejectScriptCommand: command];
+    return nil;
+}
+
+- (id) handlePrintScriptCommand: (NSScriptCommand *) command {
+    [self _rejectScriptCommand: command];
+    return nil;
+}
+
+- (id) handleSaveScriptCommand: (NSScriptCommand *) command {
+    [self _rejectScriptCommand: command];
+    return nil;
+}
+
+- (BOOL) isBrowsingVersions {
+    return NO;
+}
+
+- (BOOL) isEntireFileLoaded {
+    // The base readers load the complete contents before returning.
+    return YES;
+}
+
+- (BOOL) isLocked {
+    struct stat info;
+
+    return stat([[[self fileURL] path] fileSystemRepresentation], &info) == 0 && (info.st_flags & UF_IMMUTABLE) != 0;
+}
+
+- (NSString *) lastComponentOfFileName {
+    NSString *name = [[self fileURL] lastPathComponent];
+    return name != nil ? name : [self displayName];
+}
+
+- (void) lockDocument: (id) sender {
+#if __BLOCKS__
+    [self lockDocumentWithCompletionHandler: nil];
+#else
+    [self presentError: documentFeatureUnavailable()];
+#endif
+}
+
+- (void) unlockDocument: (id) sender {
+#if __BLOCKS__
+    [self unlockDocumentWithCompletionHandler: nil];
+#else
+    [self presentError: documentFeatureUnavailable()];
+#endif
+}
+
+- (void) moveDocument: (id) sender {
+#if __BLOCKS__
+    [self moveDocumentWithCompletionHandler: nil];
+#else
+    [self presentError: documentFeatureUnavailable()];
+#endif
+}
+
+- (void) renameDocument: (id) sender {
+#if __BLOCKS__
+    NSURL *source = [[[self fileURL] retain] autorelease];
+    if (![source isFileURL]) {
+        [self presentError: documentFeatureUnavailable()];
+        return;
+    }
+    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+    [alert setMessageText: NSLocalizedString(@"Rename Document", nil)];
+    [alert addButtonWithTitle: NSLocalizedString(@"Rename", nil)];
+    [alert addButtonWithTitle: NSLocalizedString(@"Cancel", nil)];
+    NSTextField *field = [[[NSTextField alloc] initWithFrame: NSMakeRect(0, 0, 260, 24)] autorelease];
+    [field setStringValue: [source lastPathComponent]];
+    [alert setAccessoryView: field];
+    if ([alert runModal] != NSAlertFirstButtonReturn)
+        return;
+    NSString *name = [field stringValue];
+    if ([name length] == 0 || ![name isEqualToString: [name lastPathComponent]] ||
+        [name isEqualToString: @"."] || [name isEqualToString: @".."]) {
+        [self presentError: fileError(NSFileWriteInvalidFileNameError, @"The name is not a file name.", [source path])];
+        return;
+    }
+    NSURL *url = [[source URLByDeletingLastPathComponent] URLByAppendingPathComponent: name];
+    [self _moveToURL: url replacing: NO completionHandler: ^(NSError *error) {
+        if (error != nil)
+            [self presentError: error];
+    }];
+#else
+    [self presentError: documentFeatureUnavailable()];
+#endif
+}
+
+- (void) moveDocumentToUbiquityContainer: (id) sender {
+    [self presentError: documentFeatureUnavailable()];
+}
+
+- (NSSet *) observedPresentedItemUbiquityAttributes {
+    return [NSSet set];
+}
+
+- (void) prepareSharingServicePicker: (NSSharingServicePicker *) picker {
+    // No system sharing services are available for documents.
+}
+
+- (void) presentedItemDidChange {
+    // The safe-save path checks for external changes before replacing the
+    // file. The base class cannot roll back a subclass's partial read.
+}
+
+- (void) presentedItemDidMoveToURL: (NSURL *) url {
+    onDocumentMainThread(self, @selector(setFileURL:), url);
+}
+
+- (void) presentedItemDidChangeUbiquityAttributes: (NSSet *) attributes {
+    // There is no ubiquitous storage.
+}
+
+- (void) presentedItemDidGainVersion: (NSFileVersion *) version {
+    // There is no version store.
+}
+
+- (void) presentedItemDidLoseVersion: (NSFileVersion *) version {
+    // There is no version store.
+}
+
+- (void) presentedItemDidResolveConflictVersion: (NSFileVersion *) version {
+    // There is no version store.
+}
+
+- (void) saveDocumentToPDF: (id) sender {
+    NSPrintOperation *operation = [self PDFPrintOperation];
+    NSData *data = [operation _documentPDFData];
+    if (data == nil) {
+        [self presentError: documentFeatureUnavailable()];
+        return;
+    }
+
+    NSSavePanel *panel = [NSSavePanel savePanel];
+    [panel setAllowedFileTypes: [NSArray arrayWithObject: @"pdf"]];
+    NSString *name = [[self displayName] stringByDeletingPathExtension];
+    [panel setNameFieldStringValue: [name stringByReplacingOccurrencesOfString: @"/" withString: @"-"]];
+    if ([panel runModal] != NSModalResponseOK)
+        return;
+
+    NSURL *url = [panel URL];
+    if (url == nil || isSameFile([url path], [[self fileURL] path]) ||
+        [[url path] isEqualToString: [[self fileURL] path]]) {
+        [self presentError: fileError(NSFileWriteFileExistsError,
+                @"The PDF destination is the document's own file.", [url path])];
+        return;
+    }
+    [operation setShowsPrintPanel: NO];
+    if (![operation runOperation] || [data length] == 0) {
+        [self presentError: [self _saveFailedError]];
+        return;
+    }
+    _NSDocumentPDFExport *export = [[_NSDocumentPDFExport alloc] initWithPDFData: data];
+    NSError *error = nil;
+    BOOL saved = [export writeSafelyToURL: url ofType: @"com.adobe.pdf"
+                        forSaveOperation: NSSaveToOperation error: &error];
+    [export release];
+    if (!saved)
+        [self presentError: error != nil ? error : [self _saveFailedError]];
+}
+
+- (BOOL) savePanelShowsFileFormatsControl {
+    return YES;
+}
+
+- (void) updateUserActivityState: (NSUserActivity *) activity {
+    // Subclasses add document-specific activity data.
+}
+
+- (void) willNotPresentError: (NSError *) error {
+    // Subclasses can observe a discarded presentation.
+}
+- (NSArray *) previewRepresentableActivityItems {
+    return objc_getAssociatedObject(self, @selector(previewRepresentableActivityItems));
+}
+
+- (void) setPreviewRepresentableActivityItems: (NSArray *) value {
+    objc_setAssociatedObject(self, @selector(previewRepresentableActivityItems), value, OBJC_ASSOCIATION_COPY_NONATOMIC);
+}
+
+- (NSUserActivity *) userActivity {
+    return objc_getAssociatedObject(self, @selector(userActivity));
+}
+
+- (void) setUserActivity: (NSUserActivity *) value {
+    objc_setAssociatedObject(self, @selector(userActivity), value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+#if __BLOCKS__
+- (void) _setLock: (BOOL) locked completionHandler: (void (^)(NSError *)) handler {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self performAsynchronousFileAccessUsingBlock: ^(void (^finished)(void)) {
+            NSURL *url = [self fileURL];
+            NSError *error = nil;
+            const char *path = [[url path] fileSystemRepresentation];
+            struct stat info;
+            if ([url isFileURL]) {
+                if (stat(path, &info) != 0 ||
+                    chflags(path, locked ? info.st_flags | UF_IMMUTABLE : info.st_flags & ~UF_IMMUTABLE) != 0)
+                    error = writeError(errno, [url path]);
+                // A file system without these flags.
+                else if ([self isLocked] != locked)
+                    error = documentFeatureUnavailable();
+            }
+            finished();
+            if (handler != nil)
+                handler(error);
+        }];
+    });
+}
+
+- (void) lockWithCompletionHandler: (void (^)(NSError *)) handler {
+    [self _setLock: YES completionHandler: handler];
+}
+
+- (void) unlockWithCompletionHandler: (void (^)(NSError *)) handler {
+    [self _setLock: NO completionHandler: handler];
+}
+
+- (void) lockDocumentWithCompletionHandler: (void (^)(BOOL)) handler {
+    [self lockWithCompletionHandler: ^(NSError *error) {
+        if (error != nil)
+            [self presentError: error];
+        if (handler != nil)
+            handler(error == nil);
+    }];
+}
+
+- (void) unlockDocumentWithCompletionHandler: (void (^)(BOOL)) handler {
+    [self unlockWithCompletionHandler: ^(NSError *error) {
+        if (error != nil)
+            [self presentError: error];
+        if (handler != nil)
+            handler(error == nil);
+    }];
+}
+
+// An item at the new place is replaced, as on macOS (10.14.4, 26.7.3, 27.3).
+- (void) moveToURL: (NSURL *) url completionHandler: (void (^)(NSError *)) handler {
+    [self _moveToURL: url replacing: YES completionHandler: handler];
+}
+
+static BOOL moveFile(NSString *source, NSString *target, BOOL replacing, NSError **error) {
+    const char *from = [source fileSystemRepresentation];
+    const char *to = [target fileSystemRepresentation];
+    if (renamex_np(from, to, replacing ? 0 : RENAME_EXCL) == 0)
+        return YES;
+    if (errno != EXDEV) {
+        *error = errno == EEXIST ? fileError(NSFileWriteFileExistsError, @"The destination already exists.", target)
+                                 : writeError(errno, target);
+        return NO;
+    }
+
+    // Another volume: copied beside the target first, so that a copy that
+    // stops half way changes nothing.
+    NSFileManager *manager = [NSFileManager defaultManager];
+    NSString *name = [NSString stringWithFormat: @".darling-move.%@", [[NSUUID UUID] UUIDString]];
+    NSString *copy = [[target stringByDeletingLastPathComponent] stringByAppendingPathComponent: name];
+    if ([manager copyItemAtPath: source toPath: copy error: error]) {
+        if (renamex_np([copy fileSystemRepresentation], to, replacing ? 0 : RENAME_EXCL) == 0) {
+            [manager removeItemAtPath: source error: NULL];
+            return YES;
+        }
+        *error = writeError(errno, target);
+    }
+    [manager removeItemAtPath: copy error: NULL];
+    return NO;
+}
+
+- (void) _moveToURL: (NSURL *) url
+            replacing: (BOOL) replacing
+    completionHandler: (void (^)(NSError *)) handler
+{
+    onMainThread(^{
+        [self performAsynchronousFileAccessUsingBlock: ^(void (^finished)(void)) {
+            NSURL *source = [self fileURL];
+            NSError *error = nil;
+            if (![url isFileURL] || (source != nil && ![source isFileURL]))
+                error = documentFeatureUnavailable();
+            else if (source == nil) {
+                // A document without a file is saved there.
+                finished();
+                [self saveToURL: url ofType: [self fileType] forSaveOperation: NSSaveAsOperation
+                        completionHandler: handler];
+                return;
+            } else if ([source isEqual: url] ||
+                     moveFile([source path], [url path], replacing, &error))
+                [self setFileURL: url];
+            finished();
+            if (handler != nil)
+                handler(error);
+        }];
+    });
+}
+
+- (void) moveDocumentWithCompletionHandler: (void (^)(BOOL)) handler {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSURL *source = [[[self fileURL] retain] autorelease];
+        if (![source isFileURL]) {
+            [self presentError: documentFeatureUnavailable()];
+            if (handler != nil)
+                handler(NO);
+            return;
+        }
+        NSOpenPanel *panel = [NSOpenPanel openPanel];
+        [panel setCanChooseDirectories: YES];
+        [panel setCanChooseFiles: NO];
+        [panel setAllowsMultipleSelection: NO];
+        [panel setDirectoryURL: [source URLByDeletingLastPathComponent]];
+        [panel beginSheetModalForWindow: [self windowForSheet] completionHandler: ^(NSModalResponse result) {
+            if (result != NSModalResponseOK || [panel URL] == nil) {
+                if (handler != nil)
+                    handler(NO);
+                return;
+            }
+            NSURL *target = [[panel URL] URLByAppendingPathComponent: [source lastPathComponent]];
+            [self _moveToURL: target replacing: NO completionHandler: ^(NSError *error) {
+                if (error != nil)
+                    [self presentError: error];
+                if (handler != nil)
+                    handler(error == nil);
+            }];
+        }];
+    });
+}
+
+- (void) accommodatePresentedItemDeletionWithCompletionHandler: (void (^)(NSError *)) handler {
+    // The document stays open with what it holds.
+    if (handler != nil)
+        dispatch_async(dispatch_get_main_queue(), ^{ handler(nil); });
+}
+
+// A document that does not autosave in place keeps its changes to itself; the
+// answer is no error all the same (macOS 10.14.4, 26.7.3, 27.3).
+- (void) savePresentedItemChangesWithCompletionHandler: (void (^)(NSError *)) handler {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self autosaveWithImplicitCancellability: NO completionHandler: ^(NSError *error) {
+            if (handler != nil)
+                handler(error);
+        }];
+    });
+}
+
+// The reader does not say when it is done, so nothing waits for it.
+- (void) relinquishPresentedItemToReader: (void (^)(void (^)(void))) reader {
+    if (reader != nil)
+        addDocumentMainTask(^{ reader(nil); });
+}
+
+- (void) relinquishPresentedItemToWriter: (void (^)(void (^)(void))) writer {
+    if (writer != nil)
+        addDocumentMainTask(^{ [self performAsynchronousFileAccessUsingBlock: writer]; });
+}
+
+- (void) shareDocumentWithSharingService: (NSSharingService *) service
+                      completionHandler: (void (^)(NSError *)) handler {
+    if (handler != nil)
+        dispatch_async(dispatch_get_main_queue(), ^{ handler(documentFeatureUnavailable()); });
+}
+
+- (void) stopBrowsingVersionsWithCompletionHandler: (void (^)(void)) handler {
+    if (handler != nil)
+        dispatch_async(dispatch_get_main_queue(), handler);
+}
+#endif
+
 @end
 
 @implementation NSDocument (NSDocumentViewingAndSaveType)
 
 - (BOOL) isInViewingMode {
+    return NO;
+}
+
+// NSDocument here never turns an edit into a duplicate.
+- (BOOL) editingShouldAutomaticallyDuplicate {
     return NO;
 }
 

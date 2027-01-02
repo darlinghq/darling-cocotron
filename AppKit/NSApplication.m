@@ -17,6 +17,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import "private-include/AppKit/NSMenuBarController.h"
 #import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSDelegateNotifications.h"
@@ -30,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSGlobalMenu+Private.h>
 #import <AppKit/NSDockTile.h>
+#import <AppKit/NSDocument.h>
 #import <AppKit/NSDocumentController.h>
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSImage.h>
@@ -83,6 +85,7 @@ extern void _CGLEndUnpacedFlushes(void);
 @interface NSApplication (AppearancePrivate)
 - (void) _systemAppearanceDidChange;
 - (NSAppearance *) _deriveSystemAppearance;
+- (NSAppearance *) _interfaceStyleAppearance;
 - (void) _userDefaultsDidChangeForAppearance: (NSNotification *) note;
 - (void) _captureSystemAppearanceState;
 @end
@@ -166,8 +169,30 @@ const NSAppKitVersion NSAppKitVersionNumber = 1504; // macOS 10.12
 
 NSApplication *NSApp = nil;
 
+// Preview imports this variable. Measured on macOS 26.7.3: nil before +sharedApplication, an NSRecursiveLock
+// afterwards (cristim/darling Actions run 53083045395). AppKit itself does not use the lock.
+NSRecursiveLock *_NSAppKitGlobalLock = nil;
+
 @interface NSDocumentController (forward)
 - (void) _updateRecentDocumentsMenu;
+- (void) _forgetAnswers;
+- (void) _abandonReviews;
+- (BOOL) _hasUnansweredChanges;
+- (void) _reviewChangesWithDelegate: delegate didReviewAllSelector: (SEL) selector contextInfo: (void *) info;
+@end
+
+@interface NSDocument (Termination)
++ (void) _waitForBackgroundSaves;
+@end
+
+@interface NSApplication (Termination)
+- (BOOL) _hasSheetOrModalSession;
+- (BOOL) _waitForTerminateReply;
+- (void) _finishTermination;
+- (void) _cancelTermination;
+- (void) _documentController: (NSDocumentController *) docController
+            didReviewChanges: (BOOL) didReviewAll
+                 contextInfo: (void *) info;
 @end
 
 @interface NSMenu (private)
@@ -617,6 +642,8 @@ static void registerApplicationBundle(void) {
     if (NSApp)
         NSAssert(!NSApp, @"NSApplication is a singleton");
     NSApp = self;
+    if (_NSAppKitGlobalLock == nil)
+        _NSAppKitGlobalLock = [[NSRecursiveLock alloc] init];
     // Before the connection to the window system: other processes send commands as soon as it is there, and one that is
     // sent before this process listens is lost.
     observeProcessCommands(self);
@@ -633,6 +660,7 @@ static void registerApplicationBundle(void) {
     NS_EXTRA(NSApplication, self)->_servicesMenu = nil;
     NS_EXTRA(NSApplication, self)->_appleMenu = nil;
     NS_EXTRA(NSApplication, self)->_helpMenu = nil;
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = nil;
 
     NS_EXTRA(NSApplication, self)->_dockTile = [[NSDockTile alloc] initWithOwner: self];
     NS_EXTRA(NSApplication, self)->_modalStack = [NSMutableArray new];
@@ -877,6 +905,8 @@ static NSMutableArray *pendingOpenURLs = nil;
                     printFiles: paths
                   withSettings: [NSDictionary dictionary]
                showPrintPanels: YES];
+    } else if ([_delegate respondsToSelector: @selector(application:printFiles:)]) {
+        [_delegate application: self printFiles: paths];
     } else if ([_delegate respondsToSelector: @selector(application:printFile:)]) {
         for (NSString *path in paths)
             [_delegate application: self printFile: path];
@@ -1368,21 +1398,6 @@ static NSImage *iconOfApplicationBundle(NSBundle *bundle) {
     return [NSSet setWithObject: @"appearance"];
 }
 
-// Observers of a window's effectiveAppearance are told when the application's
-// appearance changes, because a window without an appearance of its own
-// follows the application's.
-static void _propagateAppearanceChangeToView(NSView *view) {
-    if (view == nil)
-        return;
-    if ([view appearance] != nil)
-        return; // View has an explicit appearance; its effectiveAppearance did not change.
-    [view viewDidChangeEffectiveAppearance];
-    [view setNeedsDisplay: YES];
-    for (NSView *subview in [view subviews]) {
-        _propagateAppearanceChangeToView(subview);
-    }
-}
-
 // Deriving the system appearance reads defaults and the Info.plist and runs for every dynamic colour, so it is
 // kept until an input may have changed; the generation keeps a derivation racing an invalidation from being stored.
 // A change that posts nothing (a write by another process, which NSUserDefaults only picks up on its 30 s
@@ -1418,7 +1433,7 @@ static void invalidateSystemAppearance(void) {
     for (NSWindow *window in windows) {
         [window didChangeValueForKey: @"effectiveAppearance"];
         if ([window appearance] == nil)
-            _propagateAppearanceChangeToView([window contentView]);
+            [window _effectiveAppearanceDidChange];
     }
     [windows release];
 }
@@ -1441,6 +1456,8 @@ static void invalidateSystemAppearance(void) {
     CFPreferencesAppSynchronize(CFSTR("com.apple.universalaccess"));
     [[NSUserDefaults standardUserDefaults] synchronize];
     invalidateSystemAppearance();
+
+    [NSMenuBarController systemAppearanceDidChange];
 
     BOOL contrast = NSAccessibilityDisplayShouldIncreaseContrast();
     BOOL contrastChanged = (contrast != s_lastIncreaseContrast);
@@ -1489,14 +1506,10 @@ static void invalidateSystemAppearance(void) {
                 [window willChangeValueForKey: @"effectiveAppearance"];
                 [window didChangeValueForKey: @"effectiveAppearance"];
             }
-            NSView *contentView = [window contentView];
-            if (contentView != nil) {
-                if (appAppearanceChanged && !windowHasExplicitAppearance) {
-                    _propagateAppearanceChangeToView(contentView);
-                } else {
-                    [contentView setNeedsDisplay: YES];
-                }
-            }
+            if (appAppearanceChanged && !windowHasExplicitAppearance)
+                [window _effectiveAppearanceDidChange];
+            else
+                [[window contentView] setNeedsDisplay: YES];
         }
         [windows release];
     }
@@ -1565,6 +1578,11 @@ static void invalidateSystemAppearance(void) {
         return [NSAppearance appearanceNamed: NSAppearanceNameAqua];
     }
 
+    return [self _interfaceStyleAppearance];
+}
+
+// The appearance the user chose for the system, whatever the application supports.
+- (NSAppearance *) _interfaceStyleAppearance {
     // QUIRK: AppleInterfaceStyle in the global domain is "Dark" in dark mode and absent in light mode.
     // Evidence: widely reported (tier 4), for example `defaults read -g AppleInterfaceStyle` in
     // https://gist.github.com/jerblack/869a303d1a604171bf8f00bbbefa59c2 and
@@ -3063,11 +3081,15 @@ static BOOL activationInProgress;
 
     [NS_EXTRA(NSApplication, self)->_modalStack addObject: session];
 
+    // Copies of the list of windows end up in the pool. In that of the caller, which may stay for the whole session, they
+    // would keep each window that was released until the session ends (see -_checkForReleasedWindows).
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
     [window _hideMenuViewIfNeeded];
     if (![window isVisible]) {
         [window center];
     }
     [window makeKeyAndOrderFront: self];
+    [pool drain];
 
     return session;
 }
@@ -3419,49 +3441,171 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     _running = NO;
 }
 
+// -applicationShouldTerminate: or a NSTerminateLater reply is outstanding, and what the reply said.
+static BOOL terminateReplyPending, terminateReply;
+// How many calls of a termination are on the stack, and which termination is the current one.
+static NSUInteger terminateDepth, terminateAttempt;
+
 - (void) terminate: sender {
+    NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+
+    if (NS_EXTRA(NSApplication, self)->_terminateInProgress) {
+        // The first request is still being answered. With nothing of it running or on screen its answer may
+        // never come (an exception, a callback that is not made), so it is given up and asked anew.
+        if (terminateDepth > 0 || [self _hasSheetOrModalSession])
+            return;
+        [controller _abandonReviews];
+    }
     NS_EXTRA(NSApplication, self)->_terminateInProgress = YES;
+    terminateReplyPending = NO;
+    terminateAttempt++;
+    [controller _forgetAnswers];
     // The windows are saved before the documents close them.
     NS_DURING [self _saveRestorableStateForTermination];
     NS_HANDLER [self reportException: localException];
     NS_ENDHANDLER
 
-    [[NSDocumentController sharedDocumentController]
-            closeAllDocumentsWithDelegate: self
-                      didCloseAllSelector: @selector
-                      (_documentController:didCloseAll:contextInfo:)
-                              contextInfo: NULL];
+    terminateDepth++;
+    NS_DURING
+    [controller reviewUnsavedDocumentsWithAlertTitle: nil
+                                         cancellable: YES
+                                            delegate: self
+                                didReviewAllSelector: @selector(_documentController:didReviewAll:contextInfo:)
+                                         contextInfo: (void *) terminateAttempt];
+    NS_HANDLER
+    terminateDepth--;
+    [self _cancelTermination];
+    [localException raise];
+    NS_ENDHANDLER
+    terminateDepth--;
+}
+
+- (BOOL) _hasSheetOrModalSession {
+    if ([self modalWindow] != nil)
+        return YES;
+    for (NSWindow *window in _windows) {
+        // A window closed by code can keep a sheet that nobody will ever answer.
+        if (([window isVisible] || [window isMiniaturized]) && [window attachedSheet] != nil)
+            return YES;
+    }
+    return NO;
+}
+
+- (void) _cancelTermination {
+    terminateReplyPending = NO;
+    NS_EXTRA(NSApplication, self)->_terminateInProgress = NO;
+    // They hold the documents, closed ones too.
+    [[NSDocumentController sharedDocumentController] _forgetAnswers];
+}
+
+// NSTerminateLater: the application runs in the modal panel mode until it replies.
+- (BOOL) _waitForTerminateReply {
+    while (terminateReplyPending) {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+
+        NS_DURING
+        NSEvent *event = [self nextEventMatchingMask: NSAnyEventMask
+                                           untilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]
+                                              inMode: NSModalPanelRunLoopMode
+                                             dequeue: YES];
+
+        if (event != nil)
+            [self sendEvent: event];
+        NS_HANDLER [self reportException: localException];
+        NS_ENDHANDLER
+        [pool release];
+    }
+    return terminateReply;
 }
 
 - (void) _documentController: (NSDocumentController *) docController
-                 didCloseAll: (BOOL) didCloseAll
+                didReviewAll: (BOOL) didReviewAll
                  contextInfo: (void *) info
 {
     // callback method for terminate:
-    if (!didCloseAll)
-        NS_EXTRA(NSApplication, self)->_terminateInProgress = NO;
-    if (didCloseAll) {
-        if ([_delegate
-                    respondsToSelector: @selector(applicationShouldTerminate:)])
-            [self replyToApplicationShouldTerminate:
-                            [_delegate applicationShouldTerminate: self] ==
-                            NSTerminateNow];
+    if (info != (void *) terminateAttempt || !NS_EXTRA(NSApplication, self)->_terminateInProgress)
+        return;
+
+    BOOL quit = didReviewAll;
+
+    terminateDepth++;
+    NS_DURING
+    if (quit && [_delegate respondsToSelector: @selector(applicationShouldTerminate:)]) {
+        terminateReplyPending = YES;
+        NSApplicationTerminateReply answer = [_delegate applicationShouldTerminate: self];
+
+        if (answer == NSTerminateLater)
+            quit = [self _waitForTerminateReply];
         else
-            [self replyToApplicationShouldTerminate: YES];
+            quit = answer == NSTerminateNow;
+        terminateReplyPending = NO;
     }
+
+    if (quit)
+        [self _finishTermination];
+    else
+        [self _cancelTermination];
+    NS_HANDLER
+    terminateDepth--;
+    [self _cancelTermination];
+    [localException raise];
+    NS_ENDHANDLER
+    terminateDepth--;
+}
+
+- (void) _finishTermination {
+    NSDocumentController *controller = [NSDocumentController sharedDocumentController];
+
+    // Opened or changed since its answer, by the user, the delegate or anything else: asked again.
+    if ([controller _hasUnansweredChanges])
+        [controller _reviewChangesWithDelegate: self
+                          didReviewAllSelector: @selector(_documentController:didReviewChanges:contextInfo:)
+                                   contextInfo: (void *) terminateAttempt];
+    else
+        [self _documentController: controller didReviewChanges: YES contextInfo: (void *) terminateAttempt];
+}
+
+- (void) _documentController: (NSDocumentController *) docController
+            didReviewChanges: (BOOL) didReviewAll
+                 contextInfo: (void *) info
+{
+    if (info != (void *) terminateAttempt || !NS_EXTRA(NSApplication, self)->_terminateInProgress)
+        return;
+    if (!didReviewAll) {
+        [self _cancelTermination];
+        return;
+    }
+
+    terminateDepth++;
+    NS_DURING
+    // Quitting is certain, so the documents close.
+    for (NSDocument *document in [[[docController documents] copy] autorelease])
+        [document close];
+    // The process is really exiting now, so the next launch must not treat it as a crash.
+    [self _removeWindowSessionMarker];
+    [[NSNotificationCenter defaultCenter]
+            postNotificationName: NSApplicationWillTerminateNotification
+                          object: self];
+    [NSDocument _waitForBackgroundSaves];
+    exit(0);
+    NS_HANDLER
+    terminateDepth--;
+    [self _cancelTermination];
+    [localException raise];
+    NS_ENDHANDLER
 }
 
 - (void) replyToApplicationShouldTerminate: (BOOL) terminate {
-    // A cancelled termination ends here, and the application runs on.
-    NS_EXTRA(NSApplication, self)->_terminateInProgress = NO;
-    if (terminate == YES) {
-        // The process is really exiting now, so the next launch must not treat it as a crash.
-        [self _removeWindowSessionMarker];
-        [[NSNotificationCenter defaultCenter]
-                postNotificationName: NSApplicationWillTerminateNotification
-                              object: self];
-
-        exit(0);
+    if (terminateReplyPending) {
+        // The reply is in place before the wait, maybe on another thread, sees that it is.
+        terminateReply = terminate;
+        terminateReplyPending = NO;
+    } else if (terminate && !NS_EXTRA(NSApplication, self)->_terminateInProgress) {
+        // Not asked for: still not a way past unsaved changes.
+        NS_EXTRA(NSApplication, self)->_terminateInProgress = YES;
+        terminateAttempt++;
+        [[NSDocumentController sharedDocumentController] _forgetAnswers];
+        [self _finishTermination];
     }
 }
 
@@ -3470,6 +3614,8 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) arrangeInFront: sender {
+    if ([[NSScreen screens] count] == 0)
+        return;
 #define CASCADE_DELTA 20 // ? isn't there a call for this?
     NSMutableArray *visibleWindows = [NSMutableArray new];
     NSRect rect = [[[NSScreen screens] objectAtIndex: 0] frame], winRect;
@@ -3542,6 +3688,20 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
     [menu _setMenuName: @"_NSHelpMenu"];
 
     NS_EXTRA(NSApplication, self)->_helpMenu = [menu retain];
+}
+
+// Interface Builder connects NSApplication's dockMenu outlet via KVC.
+- (NSMenu *) _dockMenu {
+    return NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+}
+
+- (void) _setDockMenu: (NSMenu *) menu {
+    NSMenu *old = NS_EXTRA(NSApplication, self)->_dockMenuOutlet;
+    if (old == menu) {
+        return;
+    }
+    NS_EXTRA(NSApplication, self)->_dockMenuOutlet = [menu retain];
+    [old release];
 }
 
 - servicesProvider {
@@ -3984,6 +4144,23 @@ static NSTimeInterval lastActivationTime;
     [NSWindow _updateMenuStripsForMenuBarVisibility];
 }
 
+- (NSModalSession) beginModalSessionForWindow: (NSWindow *) window
+                             relativeToWindow: (NSWindow *) parent {
+    // GUESS: the existing modal engine has application scope.
+    return [self beginModalSessionForWindow: window];
+}
+
+- (NSInteger) runModalForWindow: (NSWindow *) window
+                 relativeToWindow: (NSWindow *) parent {
+    // The legacy entry point uses the application-modal engine.
+    return [self runModalForWindow: window];
+}
+
+- (BOOL) isProtectedDataAvailable {
+    // Darling has no device-lock data protection state.
+    return YES;
+}
+
 @end
 
 // argc and argv are not read: the documents to open come from the process
@@ -4038,6 +4215,61 @@ BOOL NSApplicationLoad(void) {
 }
 
 @implementation NSApplication (NSUserInterfaceItemSearching)
+
+static BOOL isSearchWordCharacter(unichar character) {
+    return character == '_' || [[NSCharacterSet alphanumericCharacterSet] characterIsMember: character];
+}
+
+// QUIRK: each word of the search string has to be the beginning of a word of the
+// item, in any order, ignoring case but not diacritics; the found range is the
+// whole first word that matches, and {NSNotFound, 0} without a match. The
+// documentation only speaks of a search string. Evidence: black-box observation
+// on macOS 10.14.4, 26.7.3 and 27.3 (tier 2).
+// Test: tests/appkit-panel-and-print-settings.m (test_quirk_search_matches_word_beginnings)
+- (BOOL) searchString: (NSString *) searchString
+    inUserInterfaceItemString: (NSString *) itemString
+                  searchRange: (NSRange) range
+                   foundRange: (NSRange *) foundRange {
+    NSUInteger length = [itemString length];
+    NSRange first = NSMakeRange(NSNotFound, 0);
+    if (foundRange != NULL)
+        *foundRange = first;
+    if (range.location > length || range.length > length - range.location)
+        return NO;
+
+    NSMutableArray *words = [NSMutableArray array];
+    for (NSString *word in [searchString componentsSeparatedByCharactersInSet:
+                                                 [NSCharacterSet whitespaceAndNewlineCharacterSet]])
+        if ([word length] != 0)
+            [words addObject: word];
+    if ([words count] == 0)
+        return NO;
+
+    NSMutableSet *missing = [NSMutableSet setWithArray: words];
+    NSUInteger end = NSMaxRange(range);
+    for (NSUInteger i = range.location; i < end; i++) {
+        if (!isSearchWordCharacter([itemString characterAtIndex: i]) ||
+            (i != 0 && isSearchWordCharacter([itemString characterAtIndex: i - 1])))
+            continue;
+        NSUInteger wordEnd = i;
+        while (wordEnd < end && isSearchWordCharacter([itemString characterAtIndex: wordEnd]))
+            wordEnd++;
+        for (NSString *word in words) {
+            if ([word length] > end - i ||
+                [itemString compare: word options: NSCaseInsensitiveSearch range: NSMakeRange(i, [word length])] !=
+                        NSOrderedSame)
+                continue;
+            [missing removeObject: word];
+            if (first.location == NSNotFound)
+                first = NSMakeRange(i, wordEnd - i);
+        }
+    }
+    if ([missing count] != 0)
+        return NO;
+    if (foundRange != NULL)
+        *foundRange = first;
+    return YES;
+}
 
 // There is no system search service to forward the handler's results to, so
 // registration is accepted and has no effect.

@@ -16,6 +16,8 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+
+#import <objc/runtime.h>
 #import <AppKit/NSLinkedOnOrAfter.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSAttributedString.h>
@@ -64,6 +66,8 @@ const NSNotificationName NSToolbarChangeAppearanceNotification =
 + (CGFloat) toolbarLabelFontSizeForToolbarSize: (NSUInteger) sizeMode;
 + (NSFont *) toolbarLabelFontOfSize: (CGFloat) size;
 @end
+
+// Full-screen accessory settings are stored until the toolbar has a full-screen accessory host.
 
 @implementation NSToolbar
 
@@ -319,8 +323,6 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
         newItem = [NSTrackingSeparatorToolbarItem trackingSeparatorToolbarItemWithIdentifier: identifier
                                                                                   splitView: nil
                                                                                dividerIndex: 0];
-        [newItem setMinSize: NSMakeSize(1, 1)];
-        [newItem setMaxSize: NSMakeSize(1, 1)];
         [newItem setEnabled: NO];
     } else if (item != nil) {
         newItem = [item view] == nil ? [[item copy] autorelease] : item;
@@ -344,18 +346,25 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     return newItem;
 }
 
-- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers {
+// The delegate is told whether the items are for the toolbar, or only to show what could go there.
+- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers
+          willBeInsertedIntoToolbar: (BOOL) intoToolbar
+{
     NSMutableArray *result = [NSMutableArray array];
 
     for (NSToolbarItemIdentifier identifier in identifiers) {
         NSToolbarItem *item = [self _itemForItemIdentifier: identifier
-                                 willBeInsertedIntoToolbar: NO];
+                                 willBeInsertedIntoToolbar: intoToolbar];
 
         if (item != nil)
             [result addObject: item];
     }
 
     return result;
+}
+
+- (NSArray *) _itemsWithIdentifiers: (NSArray *) identifiers {
+    return [self _itemsWithIdentifiers: identifiers willBeInsertedIntoToolbar: NO];
 }
 
 // The height of an expanded toolbar over a full-size content view depends on whether there are items and on their views.
@@ -512,12 +521,17 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
 }
 
 - (NSArray *) _defaultToolbarItems {
+    return [self _defaultToolbarItemsToBeInserted: NO];
+}
+
+- (NSArray *) _defaultToolbarItemsToBeInserted: (BOOL) intoToolbar {
     NSArray *result = nil;
 
     if ([_delegate
                 respondsToSelector: @selector(toolbarDefaultItemIdentifiers:)])
         result = [self _itemsWithIdentifiers:
-                               [_delegate toolbarDefaultItemIdentifiers: self]];
+                               [_delegate toolbarDefaultItemIdentifiers: self]
+                   willBeInsertedIntoToolbar: intoToolbar];
 
     if (result == nil)
         result = _defaultItems;
@@ -529,7 +543,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     if (_loadDefaultItems) {
         _loadDefaultItems = NO;
 
-        NSArray *items = [self _defaultToolbarItems];
+        NSArray *items = [self _defaultToolbarItemsToBeInserted: YES];
 
         while ([_items count])
             [self _removeItemAtIndex: 0];
@@ -674,7 +688,7 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
     [self setDisplayMode: displayMode];
     [self setSizeMode: sizeMode];
 
-    _items = [[self _itemsWithIdentifiers: identifiers] mutableCopy];
+    _items = [[self _itemsWithIdentifiers: identifiers willBeInsertedIntoToolbar: YES] mutableCopy];
 
     [self setVisible: visible];
     [self setAutosavesConfiguration: autosavesConfiguration];
@@ -960,6 +974,32 @@ static BOOL isDuplicateStandardItemIdentifier(NSString *identifier) {
 + (BOOL) _shouldIgnoreItemIdentifier: (NSString *) identifier {
     NSLog(@"STUB: %s", __PRETTY_FUNCTION__);
     return NO;
+}
+
+- (NSView *) fullScreenAccessoryView {
+    return objc_getAssociatedObject(self, @selector(fullScreenAccessoryView));
+}
+
+- (void) setFullScreenAccessoryView: (NSView *) value {
+    objc_setAssociatedObject(self, @selector(fullScreenAccessoryView), value, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (CGFloat) fullScreenAccessoryViewMinHeight {
+    return [objc_getAssociatedObject(self, @selector(fullScreenAccessoryViewMinHeight)) doubleValue];
+}
+
+- (void) setFullScreenAccessoryViewMinHeight: (CGFloat) value {
+    objc_setAssociatedObject(self, @selector(fullScreenAccessoryViewMinHeight),
+            [NSNumber numberWithDouble: value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (CGFloat) fullScreenAccessoryViewMaxHeight {
+    return [objc_getAssociatedObject(self, @selector(fullScreenAccessoryViewMaxHeight)) doubleValue];
+}
+
+- (void) setFullScreenAccessoryViewMaxHeight: (CGFloat) value {
+    objc_setAssociatedObject(self, @selector(fullScreenAccessoryViewMaxHeight),
+            [NSNumber numberWithDouble: value], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 @end

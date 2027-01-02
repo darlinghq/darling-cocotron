@@ -97,7 +97,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                   cancellable: (BOOL) cancellable
                                      delegate: delegate
                          didReviewAllSelector: (SEL) selector
-                                         info: (void *) info;
+                                  contextInfo: (void *) info;
 
 - (NSError *) willPresentError: (NSError *) error;
 - (BOOL) presentError: (NSError *) error;
@@ -145,6 +145,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) reviewUnsavedDocumentsWithAlertTitle: (NSString *) title
                                   cancellable: (BOOL) cancellable;
 
+- (nullable NSDocument *) makeDocumentWithContentsOfURL: (NSURL *) url ofType: (NSString *) type;
+- (nullable NSDocument *) openDocumentWithContentsOfURL: (NSURL *) url display: (BOOL) display;
+- (void) setShouldCreateUI: (BOOL) flag;
+@property(readonly) BOOL allowsAutomaticShareMenu API_AVAILABLE(macos(10.13));
+@property(readonly, strong) NSMenuItem *standardShareMenuItem API_AVAILABLE(macos(10.13));
+#if __BLOCKS__
+- (void) reopenDocumentForURL: (nullable NSURL *) url withContentsOfURL: (NSURL *) contentsURL
+                      display: (BOOL) display
+            completionHandler: (void (^)(NSDocument *_Nullable, BOOL, NSError *_Nullable)) completionHandler;
+#endif
 @end
 
 @interface NSDocumentController (NSDocumentDuplication)

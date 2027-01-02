@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2026 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -25,10 +26,13 @@
 #import <CoreGraphics/CGWindow.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
+#import <Foundation/NSPathUtilities.h>
+#import <Foundation/NSString.h>
 #import <Foundation/NSValue.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
@@ -287,11 +291,48 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelTakesMouseWhereDrawn: (BOOL) whereDrawn {
+    return kCGErrorNotImplemented;
+}
+
+- (void) setToplevelDrawnRects: (const CGSDrawnRect *) rects count: (size_t) count {
+}
+
 - (CGError) setToplevelDecorated: (BOOL) decorated {
     return kCGErrorNotImplemented;
 }
 
 - (CGError) setToplevelTitlebarKind: (CGSToplevelTitlebarKind) kind {
+    return kCGErrorNotImplemented;
+}
+
++ (NSString *) hostDarkColorScheme {
+    static NSString *scheme;
+    static BOOL searched;
+
+    @synchronized (self) {
+        if (searched)
+            return scheme;
+        searched = YES;
+
+        const char *home = getenv("XDG_DATA_HOME"), *system = getenv("XDG_DATA_DIRS");
+        NSString *directories = [NSString stringWithUTF8String: system != NULL && *system != 0 ? system : "/usr/local/share:/usr/share"];
+        if (home != NULL && *home != 0)
+            directories = [[NSString stringWithUTF8String: home] stringByAppendingFormat: @":%@", directories];
+        for (NSString *directory in [directories componentsSeparatedByString: @":"]) {
+            NSString *path = [directory stringByAppendingPathComponent: @"color-schemes/BreezeDark.colors"];
+            if ([directory isAbsolutePath] &&
+                access([[@"/Volumes/SystemRoot" stringByAppendingString: path] fileSystemRepresentation], R_OK) == 0)
+            {
+                scheme = [path copy];
+                break;
+            }
+        }
+    }
+    return scheme;
+}
+
+- (CGError) setToplevelDarkFrame: (BOOL) dark {
     return kCGErrorNotImplemented;
 }
 
@@ -410,6 +451,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return kCGErrorNotImplemented;
 }
 
+- (CGError) setToplevelModal: (BOOL) modal {
+    return kCGErrorNotImplemented;
+}
+
 - (CGError) setToplevelParentToWindowManagerWindow {
     return kCGErrorNotImplemented;
 }
@@ -440,6 +485,10 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
 
 - (BOOL) ignoresMouse {
     return (_styleFlags & kCGSWindowStyleIgnoresMouse) != 0;
+}
+
+- (BOOL) takesMouseAtPoint: (CGPoint) point {
+    return ![self ignoresMouse];
 }
 
 - (CGError) setStyle: (uint32_t) styleFlags {
@@ -485,11 +534,18 @@ const CFStringRef kCGSWindowTitle = CFSTR("WindowTitle");
     return CGSizeZero;
 }
 
+- (BOOL) presentedBackingSizeReachedWindowSystem {
+    return YES;
+}
+
 - (uint32_t) toplevelPreferredScale120 {
     return 0;
 }
 
 - (void) toplevelConfigureApplied {
+}
+
+- (void) toplevelConfigureApplying {
 }
 
 - (void) commitToplevelStateChanges {
@@ -1090,10 +1146,12 @@ CGError _CGSWindowBeginMove(CGSConnectionID cid, CGSWindowID wid)
     return [window beginToplevelMoveByWindowSystem];
 }
 
-bool _CGSWindowIgnoresMouse(CGSConnectionID cid, CGSWindowID wid)
+bool _CGSWindowTakesMouse(CGSConnectionID cid, CGSWindowID wid, CGPoint point)
 {
     CGS_SCOPED_POOL;
-    return [_CGSConnectionForID(cid) windowIgnoresMouse: wid];
+    CGSConnection *connection = _CGSConnectionForID(cid);
+    CGS_SCOPED_WINDOW window = [connection copyWindowForId: wid];
+    return window != nil ? [window takesMouseAtPoint: point] : ![connection windowIgnoresMouse: wid];
 }
 
 CGError _CGSWindowSetOwner(CGSConnectionID cid, CGSWindowID wid, CGSWindowID owner)

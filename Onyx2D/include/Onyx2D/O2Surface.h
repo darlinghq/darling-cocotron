@@ -118,6 +118,8 @@ void O2SurfaceColorMatrix(O2Surface *self, O2Surface *src,
                           VGbitfield channelMask);
 void O2SurfaceGaussianBlur(O2Surface *self, O2Image *src,
                            O2GaussianKernelRef kernel, O2ColorRef color);
+void O2SurfaceFocusRing(O2Surface *self, O2Image *src, O2Float radius,
+                        O2ColorRef color);
 void O2SurfaceLookup(O2Surface *self, O2Surface *src, const uint8_t *redLUT,
                      const uint8_t *greenLUT, const uint8_t *blueLUT,
                      const uint8_t *alphaLUT, BOOL outputLinear,

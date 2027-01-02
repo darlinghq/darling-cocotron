@@ -12,6 +12,10 @@
  * stores the text through the cell's setters, does not start another flush through the observer's read of
  * the old value.
  *
+ * The selection after a setter: a caret at the end stays at the end, any other caret keeps its place as
+ * far as the new value reaches, and a selection of the whole text, which a caret in an empty field is,
+ * selects the whole new value (public API on macOS 26.7.3).
+ *
  * Checked against macOS 26.7.3 and 10.14.4 (the setters of the string and the attributed string do not
  * notify an observer of objectValue there, so the test does not expect it).
  *
@@ -26,6 +30,67 @@ static int failures;
 static void expect(BOOL pass, const char *name) {
     fprintf(stderr, "%s %s\n", pass ? "PASS" : "FAIL", name);
     if (!pass) failures++;
+}
+
+enum { kString, kAttributed, kObject };
+
+/*
+ * A field with `initial`, set before editing or typed into the editor, and the selection `before`. After
+ * the values are set one after the other, the editor's selection is `after`.
+ */
+static void expectSelection(NSWindow *win, const char *name, NSString *initial, BOOL typed, NSRange before,
+                            NSArray *values, int setter, NSRange after) {
+    NSTextField *field = [[[NSTextField alloc] initWithFrame:NSMakeRect(10, 40, 120, 24)] autorelease];
+    [[win contentView] addSubview:field];
+    [field setStringValue:typed ? @"" : initial];
+    [win makeFirstResponder:field];
+    NSTextView *editor = (NSTextView *)[field currentEditor];
+    if (typed && [initial length] > 0)
+        [editor insertText:initial replacementRange:NSMakeRange(NSNotFound, 0)];
+    [editor setSelectedRange:before];
+    for (NSString *value in values) {
+        if (setter == kString)
+            [field setStringValue:value];
+        else if (setter == kAttributed)
+            [field setAttributedStringValue:[[[NSAttributedString alloc] initWithString:value] autorelease]];
+        else
+            [field setObjectValue:value];
+    }
+    expect(editor != nil && [field currentEditor] == editor &&
+           [[editor string] isEqualToString:[values lastObject]] && NSEqualRanges([editor selectedRange], after),
+           [[NSString stringWithFormat:@"selection after a setter: %s, %s", name, typed ? "typed" : "set"] UTF8String]);
+    [win makeFirstResponder:nil];
+    [field removeFromSuperview];
+}
+
+static void expectSelections(NSWindow *win, BOOL typed) {
+    NSArray *toL = [NSArray arrayWithObject:@"L"];
+    NSArray *toEmptyToL = [NSArray arrayWithObjects:@"", @"L", nil];
+    NSArray *longer = [NSArray arrayWithObject:@"abcd"];
+    NSArray *shorter = [NSArray arrayWithObject:@"ab"];
+    NSArray *same = [NSArray arrayWithObject:@"abc"];
+    NSRange start = NSMakeRange(0, 0), middle = NSMakeRange(1, 0), end = NSMakeRange(3, 0);
+    NSRange whole = NSMakeRange(0, 1);
+
+    expectSelection(win, "empty to L", @"", typed, start, toL, kString, whole);
+    expectSelection(win, "caret at end, longer", @"abc", typed, end, longer, kString, NSMakeRange(4, 0));
+    expectSelection(win, "caret at end, shorter", @"abc", typed, end, shorter, kString, NSMakeRange(2, 0));
+    expectSelection(win, "caret at end, same", @"abc", typed, end, same, kString, end);
+    expectSelection(win, "caret in middle, longer", @"abc", typed, middle, longer, kString, middle);
+    expectSelection(win, "caret in middle, shorter", @"abc", typed, middle, shorter, kString, middle);
+    expectSelection(win, "caret in middle, same", @"abc", typed, middle, same, kString, middle);
+    expectSelection(win, "caret at start, longer", @"abc", typed, start, longer, kString, start);
+    expectSelection(win, "caret at start, shorter", @"abc", typed, start, shorter, kString, start);
+    expectSelection(win, "caret at start, same", @"abc", typed, start, same, kString, start);
+    expectSelection(win, "all selected, other text", @"abc", typed, NSMakeRange(0, 3),
+                    [NSArray arrayWithObject:@"wxyz"], kString, NSMakeRange(0, 4));
+    expectSelection(win, "empty to empty to L", @"", typed, start, toEmptyToL, kString, whole);
+    expectSelection(win, "L to empty to L", @"L", typed, middle, toEmptyToL, kString, whole);
+    expectSelection(win, "empty to L, attributed", @"", typed, start, toL, kAttributed, whole);
+    expectSelection(win, "empty to L, object", @"", typed, start, toL, kObject, whole);
+    expectSelection(win, "caret at end, longer, attributed", @"abc", typed, end, longer, kAttributed,
+                    NSMakeRange(4, 0));
+    expectSelection(win, "caret at end, longer, object", @"abc", typed, end, longer, kObject, NSMakeRange(4, 0));
 }
 
 @interface KVOTextFieldObserver : NSObject {
@@ -127,6 +192,9 @@ int main(void) {
            [[readBack attribute:NSFontAttributeName atIndex:0 effectiveRange:NULL] isEqual:bold] &&
            [[tf objectValue] isKindOfClass:[NSAttributedString class]],
            "a field with a rich text editor reads back the text storage with its attributes mid-edit");
+
+    expectSelections(win, NO);
+    expectSelections(win, YES);
 
     fprintf(stderr, "RESULT failures=%d\n", failures);
     if (failures == 0)

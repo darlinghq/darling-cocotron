@@ -22,7 +22,65 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImage.h>
 #import <AppKit/NSWindow.h>
 
+@interface NSLevelIndicatorCell (LevelDrawing)
+- (NSLevelIndicatorPlaceholderVisibility) _placeholderVisibility;
+- (void) _setPlaceholderVisibility: (NSLevelIndicatorPlaceholderVisibility) value;
+- (BOOL) _drawsTieredCapacityLevels;
+- (void) _setDrawsTieredCapacityLevels: (BOOL) value;
+- (NSColor *) _fillColor;
+- (void) _setFillColor: (NSColor *) value;
+- (NSColor *) _warningFillColor;
+- (void) _setWarningFillColor: (NSColor *) value;
+- (NSColor *) _criticalFillColor;
+- (void) _setCriticalFillColor: (NSColor *) value;
+@end
+
 @implementation NSLevelIndicator
+
+- (NSLevelIndicatorPlaceholderVisibility) placeholderVisibility {
+    return [[self _indicatorCell] _placeholderVisibility];
+}
+
+- (void) setPlaceholderVisibility: (NSLevelIndicatorPlaceholderVisibility) value {
+    [[self _indicatorCell] _setPlaceholderVisibility: value];
+    [self setNeedsDisplay: YES];
+}
+
+- (BOOL) drawsTieredCapacityLevels {
+    return [[self _indicatorCell] _drawsTieredCapacityLevels];
+}
+
+- (void) setDrawsTieredCapacityLevels: (BOOL) value {
+    [[self _indicatorCell] _setDrawsTieredCapacityLevels: value];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSColor *) fillColor {
+    return [[self _indicatorCell] _fillColor];
+}
+
+- (void) setFillColor: (NSColor *) value {
+    [[self _indicatorCell] _setFillColor: value];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSColor *) warningFillColor {
+    return [[self _indicatorCell] _warningFillColor];
+}
+
+- (void) setWarningFillColor: (NSColor *) value {
+    [[self _indicatorCell] _setWarningFillColor: value];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSColor *) criticalFillColor {
+    return [[self _indicatorCell] _criticalFillColor];
+}
+
+- (void) setCriticalFillColor: (NSColor *) value {
+    [[self _indicatorCell] _setCriticalFillColor: value];
+    [self setNeedsDisplay: YES];
+}
 
 + (Class) cellClass {
     return [NSLevelIndicatorCell class];

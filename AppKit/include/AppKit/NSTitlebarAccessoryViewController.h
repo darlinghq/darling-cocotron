@@ -15,7 +15,7 @@
 }
 
 @property (retain) NSScrollEdgeEffectStyle *preferredScrollEdgeEffectStyle;
-// Stored only: accessories aren't placed in the title bar.
+// The view is put into the title bar view; hidden and layoutAttribute place it there. The other two are stored only.
 @property BOOL automaticallyAdjustsSize;
 @property (getter=isHidden) BOOL hidden;
 @property CGFloat fullScreenMinHeight;

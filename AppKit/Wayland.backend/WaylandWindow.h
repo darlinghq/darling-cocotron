@@ -49,6 +49,7 @@ typedef enum {
     WaylandDisplay *_display;
     BOOL _invalidated;
     NSMutableArray *_subwindows; // nonretained pointers; children retain their parent
+    NSMutableArray *_requestedOrder; // those of them that the last -orderSubWindows: gave, in its order
     int _level;
     NSUInteger _styleMask;
     CGSBackingStoreType _backingType; // stored, but ignored
@@ -130,6 +131,8 @@ typedef enum {
     BOOL _popupWaitingForParent;
     BOOL _popupDismissed;
     BOOL _ignoresMouse; // what the window system window was told last
+    BOOL _mouseWhereDrawn; // it takes the mouse only where it draws something (see CGSDrawnMask.h)
+    int _mouseCallPending, _drawnRectsPending, _parentCommitPending; // another thread asked the main thread for this already (atomic)
     BOOL _genericPopup; // an xdg_popup for a pop-up window that is not a menu or tool tip (see DarlingWindowPresentation.h)
     // -makeKey was called and the activation it asks for has not arrived yet.
     BOOL _keyRequested;
@@ -156,6 +159,7 @@ typedef enum {
     BOOL _scaleUpdatePending, _subwindowRedrawPending, _subwindowRedrawNeeded;
     BOOL _clientDecorated, _pendingClientDecorated, _decorationForcedClient;
     int _titlebarKind; // the CGSToplevelTitlebarKind NSWindow asked for
+    BOOL _darkFrame; // the frame is dark, as the window's content is (see -setDarkFrame:)
     BOOL _maximized, _pendingMaximized, _reportForced;
     NSSize _unmaximizedSize;
     // What the configure being applied said of fullscreen, what the last one applied said (told to the delegate), and the
@@ -164,6 +168,8 @@ typedef enum {
     BOOL _pendingFullscreen, _fullscreenRecheckPending;
     BOOL _fullscreenReported;
     WaylandFullscreenTracker _fullscreenTracker;
+    // Fullscreen was asked for before the compositor ever configured the window (see -applyConfigure).
+    BOOL _fullscreenBeforeShown;
     BOOL _configureUpdatePending;
     NSUInteger _surfaceGeneration;
     CGRect _pendingDamage;           // backing-pixel region modified since last present; CGRectNull if none
@@ -187,6 +193,9 @@ typedef enum {
 - (void) removeSubwindow: (WaylandSubWindow *) child;
 - (void) updateSubwindows;
 - (void) scheduleSubwindowRedraw;
+- (BOOL) takesMouseWhereDrawn;
+// What the subwindows draw has changed, and no commit of the parent follows.
+- (void) commitDrawnRects;
 - (void) stackSubwindows;
 - (void) commitParentSurface: (struct wl_proxy *) parentSurface;
 - (BOOL) isInvalidated;

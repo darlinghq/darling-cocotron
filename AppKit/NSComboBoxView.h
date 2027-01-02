@@ -34,6 +34,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setSelectedIndex: (NSInteger) index;
 
 - (NSSize) sizeForContents;
+- (CGFloat) rowHeight;
+- (void) setRowWidth: (CGFloat) width;
+- (void) scrollItemAtIndex: (NSInteger) index toTop: (BOOL) toTop;
+- (BOOL) autoscrollTowardPoint: (NSPoint) point;
 
 - (NSInteger) runTrackingWithEvent: (NSEvent *) event;
 

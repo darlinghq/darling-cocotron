@@ -110,7 +110,11 @@ static O2PathRef createStrokeOutline(O2ContextRef self) {
 }
 
 - init {
-    return [self initWithGraphicsState: [[[O2GState alloc] init] autorelease]];
+    O2GState *state = [[O2GState alloc] init];
+
+    self = [self initWithGraphicsState: state];
+    [state release];
+    return self;
 }
 
 - (void) dealloc {
@@ -1865,12 +1869,15 @@ bool O2ContextIsBitmapContext(O2ContextRef self) {
 void O2ContextSetAllowsFontSmoothing(O2ContextRef self,
                                      BOOL allowsFontSmoothing)
 {
+    if (self == nil)
+        return;
+
     self->_allowsFontSmoothing = allowsFontSmoothing;
 }
 
 BOOL O2ContextGetAllowsFontSmoothing(O2ContextRef self) {
     if (self == nil)
-        return NO;
+        return YES; // observed on macOS 26.7.3
 
     return self->_allowsFontSmoothing;
 }
@@ -1878,24 +1885,36 @@ BOOL O2ContextGetAllowsFontSmoothing(O2ContextRef self) {
 void O2ContextSetAllowsFontSubpixelQuantization(
         O2ContextRef self, BOOL allowsFontSubpixelQuantization)
 {
+    if (self == nil)
+        return;
+
     self->_allowsFontSubpixelQuantization = allowsFontSubpixelQuantization;
 }
 
 void O2ContextSetShouldSubpixelQuantizeFonts(O2ContextRef self,
                                              BOOL shouldSubpixelQuantizeFonts)
 {
+    if (self == nil)
+        return;
+
     self->_shouldSubpixelQuantizeFonts = shouldSubpixelQuantizeFonts;
 }
 
 void O2ContextSetAllowsFontSubpixelPositioning(
         O2ContextRef self, BOOL allowsFontSubpixelPositioning)
 {
+    if (self == nil)
+        return;
+
     self->_allowsFontSubpixelPositioning = allowsFontSubpixelPositioning;
 }
 
 void O2ContextSetShouldSubpixelPositionFonts(O2ContextRef self,
                                              BOOL shouldSubpixelPositionFonts)
 {
+    if (self == nil)
+        return;
+
     self->_shouldSubpixelPositionFonts = shouldSubpixelPositionFonts;
 }
 

@@ -126,20 +126,37 @@ static void checkInheritedSignature(NSString *className)
     object_dispose(object);
 }
 
+static void checkImplemented(NSString *className)
+{
+    Class cls = NSClassFromString(className);
+    expect(cls != Nil, [className stringByAppendingString:@" exists"]);
+    id object = class_createInstance(cls, 0);
+    expect([object methodSignatureForSelector:@selector(isEqual:)] != nil,
+           [className stringByAppendingString:@" has the signature of an inherited method"]);
+    expect([object methodSignatureForSelector:NSSelectorFromString(@"darlingOne:")] == nil,
+           [className stringByAppendingString:@" has no signature for an unknown method"]);
+    object_dispose(object);
+}
+
 static NSString *const inheritingClasses[] = {
     @"_NSRuleEditorViewSliceHolder", @"NSAccessibilityCustomChooser", @"NSAccessibilityCustomChooserItemResult",
-    @"NSAccessibilityRemoteUIElement", @"NSAlignmentFeedbackFilter", @"NSButtonGroupTouchBarItem",
-    @"NSCandidateListTouchBarItem", @"NSCarbonMenuImpl", @"NSCatalogColor", @"NSClickGestureRecognizer",
-    @"NSCollectionViewGridLayout", @"NSColorPickerTouchBarItem", @"NSColorScaleSliderCell", @"NSCustomTouchBarItem",
-    @"NSGroupTouchBarItem", @"NSIBHelpConnector", @"NSMagnificationGestureRecognizer", @"NSMovieView",
-    @"NSOpenGLLayer", @"NSPageController", @"NSPopoverTouchBarItem", @"NSPredicateEditor",
-    @"NSPressGestureRecognizer", @"NSPulseGestureRecognizer", @"NSRotationGestureRecognizer",
-    @"NSRuleEditorViewSliceRow", @"NSScrubber", @"NSScrubberArrangedView", @"NSScrubberFlowLayout",
-    @"NSScrubberItemView", @"NSScrubberLayout", @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle",
-    @"NSScrubberTextItemView", @"NSSharingServicePickerTouchBarItem", @"NSSliderAccessory",
-    @"NSSliderAccessoryBehavior", @"NSSliderTouchBarItem", @"NSSpaceTouchBarItem", @"NSSpeechSynthesizer",
-    @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder", @"NSTokenAttachment",
-    @"NSTouchBar", @"NSTouchBarItem", @"NSTouchBarItemContainerView", @"NSTouchBarView", @"NSTouchDevice",
+    @"NSAccessibilityRemoteUIElement", @"NSButtonGroupTouchBarItem", @"NSCandidateListTouchBarItem",
+    @"NSCarbonMenuImpl", @"NSCatalogColor", @"NSClickGestureRecognizer", @"NSColorPickerTouchBarItem",
+    @"NSColorScaleSliderCell", @"NSCustomTouchBarItem", @"NSGroupTouchBarItem", @"NSIBHelpConnector",
+    @"NSMovieView", @"NSPopoverTouchBarItem", @"NSPredicateEditor", @"NSPulseGestureRecognizer",
+    @"NSRuleEditorViewSliceRow", @"NSSharingServicePickerTouchBarItem", @"NSSliderTouchBarItem",
+    @"NSSpaceTouchBarItem", @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder",
+    @"NSTokenAttachment", @"NSTouchBar", @"NSTouchBarItem", @"NSTouchBarItemContainerView", @"NSTouchBarView",
+    @"NSTouchDevice",
+};
+
+// These were stubs as well and are implemented now: a message they do not know is an error again.
+static NSString *const implementedClasses[] = {
+    @"NSAlignmentFeedbackFilter", @"NSCollectionViewGridLayout", @"NSMagnificationGestureRecognizer",
+    @"NSOpenGLLayer", @"NSPressGestureRecognizer", @"NSRotationGestureRecognizer", @"NSScrubber",
+    @"NSScrubberArrangedView", @"NSScrubberFlowLayout", @"NSScrubberItemView", @"NSScrubberLayout",
+    @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle", @"NSScrubberTextItemView", @"NSSliderAccessory",
+    @"NSSliderAccessoryBehavior", @"NSSpeechSynthesizer",
 };
 
 int main(void)
@@ -174,6 +191,8 @@ int main(void)
                @"NSTokenAttachmentCell cellSize returns a size");
         for (size_t i = 0; i < sizeof(inheritingClasses) / sizeof(inheritingClasses[0]); i++)
             checkInheritedSignature(inheritingClasses[i]);
+        for (size_t i = 0; i < sizeof(implementedClasses) / sizeof(implementedClasses[0]); i++)
+            checkImplemented(implementedClasses[i]);
         checkIvar(@"NSPreferences", "_currentModule");
         checkIvar(@"NSPreferences", "_preferencesPanel");
         checkIvar(@"NSPreferencesModule", "_preferencesView");

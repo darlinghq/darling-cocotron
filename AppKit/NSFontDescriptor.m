@@ -21,6 +21,10 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSRaise.h>
+#import <Foundation/NSAffineTransform.h>
+#import <Foundation/NSCharacterSet.h>
+#import <Foundation/NSCoder.h>
+#import <Foundation/NSURL.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSSet.h>
@@ -91,6 +95,30 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
     return self;
 }
 
++ (BOOL) supportsSecureCoding {
+    return YES;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    NSDictionary *attributes;
+    if ([coder allowsKeyedCoding]) {
+        NSSet *classes = [NSSet setWithObjects: [NSDictionary class], [NSArray class], [NSNumber class],
+                          [NSString class], [NSData class], [NSURL class], [NSCharacterSet class],
+                          [NSAffineTransform class], [NSFontDescriptor class], nil];
+        attributes = [coder decodeObjectOfClasses: classes forKey: @"NSFontDescriptorAttributes"];
+    } else {
+        attributes = [coder decodeObject];
+    }
+    return [self initWithFontAttributes: attributes];
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding])
+        [coder encodeObject: _attributes forKey: @"NSFontDescriptorAttributes"];
+    else
+        [coder encodeObject: _attributes];
+}
+
 - (void) dealloc {
     [_attributes release];
     [super dealloc];
@@ -143,6 +171,15 @@ static NSString *const NSFontUIFontDesignTrait = @"NSCTFontUIFontDesignTrait";
 
 - objectForKey: (NSString *) attributeKey {
     return [_attributes objectForKey: attributeKey];
+}
+
+- (NSString *) postscriptName {
+    return [self objectForKey: NSFontNameAttribute];
+}
+
+- (BOOL) requiresFontAssetRequest {
+    return [[self objectForKey: (NSString *) kCTFontDownloadableAttribute] boolValue] &&
+           ![[self objectForKey: (NSString *) kCTFontDownloadedAttribute] boolValue];
 }
 
 - (CGFloat) pointSize {

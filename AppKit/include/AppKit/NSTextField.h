@@ -39,9 +39,19 @@ NS_ASSUME_NONNULL_BEGIN
         BOOL _suppressesEditorFlush; // -validateEditing does nothing: the cell is being set while the editor is kept
         BOOL _allowsDefaultTighteningForTruncation;
         NSString *_contentType;
+        NSLineBreakStrategy _lineBreakStrategy;
+        NSArray *_placeholderStrings;
+        NSArray *_placeholderAttributedStrings;
+        BOOL _resolvesNaturalAlignment;
         BOOL _allowsCharacterPickerTouchBarItem;
     NS_EXTRA_IVARS_END(NSTextField)
 }
+
+@property BOOL importsGraphics;
+@property NSLineBreakStrategy lineBreakStrategy API_AVAILABLE(macos(10.15));
+@property(nullable, copy) NSArray<NSString *> *placeholderStrings;
+@property(nullable, copy) NSArray<NSAttributedString *> *placeholderAttributedStrings;
+@property BOOL resolvesNaturalAlignmentWithBaseWritingDirection;
 
 @property CGFloat preferredMaxLayoutWidth;
 @property NSTextFieldBezelStyle bezelStyle;

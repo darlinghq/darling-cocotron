@@ -15,6 +15,9 @@
 
 - (void) _syncToNewColor {
     NSColor *color = [[self colorPanel] color];
+    // No color has no components to read.
+    if (color == nil)
+        return;
 
     CGFloat hue, saturation, brightness, alpha;
 

@@ -27,6 +27,7 @@
 
 @interface _NSTextFieldBinder : _NSCachingBinder {
     id _originalValue;
+    BOOL _editing; // announced to the document; _originalValue can be nil
 }
 
 - (void) textDidBeginEditing: (NSNotification *) note;

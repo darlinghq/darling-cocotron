@@ -35,8 +35,21 @@
     NS_LEGACY_IVAR_PAD(_NSPathControlReserved, 20)
     NS_EXTRA_IVARS_BEGIN(NSPathControl)
         id _delegate;
+        NSArray *_pathItems;
+        NSArray *_itemCells;
+        NSDragOperation _localDragOperation;
+        NSDragOperation _remoteDragOperation;
+        BOOL _localDragOperationSet;
+        BOOL _remoteDragOperationSet;
+        BOOL _notEditable;
     NS_SIDE_IVARS_END(NSPathControl)
 }
+
+@property(nullable, copy) NSArray<NSString *> *allowedTypes;
+@property(copy) NSArray<NSPathControlItem *> *pathItems API_AVAILABLE(macos(10.10));
+@property(nullable, readonly, strong) NSPathControlItem *clickedPathItem API_AVAILABLE(macos(10.10));
+@property(nullable, copy) NSString *placeholderString;
+@property(nullable, copy) NSAttributedString *placeholderAttributedString;
 
 - (NSPathStyle) pathStyle;
 - (void) setPathStyle: (NSPathStyle) style;
@@ -59,8 +72,5 @@
 
 - (void) setDraggingSourceOperationMask: (NSDragOperation) mask
                                forLocal: (BOOL) isLocal;
-
-- (NSMenu *) menu;
-- (void) setMenu: (NSMenu *) menu;
 
 @end

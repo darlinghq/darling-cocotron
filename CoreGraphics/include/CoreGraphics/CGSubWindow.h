@@ -8,6 +8,10 @@
 // have been redrawn.
 extern NSString *const CGSubWindowBackdropDidChangeNotification;
 
+// Posted, with the subwindow as the object, when the window system lost pixels that had been presented in it (it was
+// uncovered or shown again): the owner presents the whole frame again. Window systems that keep them do not post it.
+extern NSString *const CGSubWindowContentsWereLostNotification;
+
 @interface CGSubWindow : NSObject
 
 - (void *) nativeWindow;
@@ -33,7 +37,11 @@ extern NSString *const CGSubWindowBackdropDidChangeNotification;
 // shows its transparent areas through to what the parent window has drawn beneath
 // the subwindow, which the owner draws first. Returns a copy of those pixels as a
 // new image to release, or NULL when the backend blends on its own (or has none).
+// It is the same object as the last time while the pixels are the same.
 - (CGImageRef) createBackdropImage;
+// Where the last image differs from the one returned before it: pixels, origin at the top left; CGRectInfinite when
+// that is not known.
+- (CGRect) backdropImageDamage;
 
 // Nor can it blend with the child windows of the same parent beneath it, so a subwindow's backdrop also holds what
 // the subwindows below it show there. The owner reads back what it drew in this rectangle of its drawable (pixels,
@@ -42,6 +50,13 @@ extern NSString *const CGSubWindowBackdropDidChangeNotification;
 - (CGRect) backdropCaptureRect;
 // The pixels the owner drew in the -backdropCaptureRect it was given: RGBA, 8 bits each, the top row first.
 - (void) setBackdropPixels: (const void *) pixels bytesPerRow: (size_t) bytesPerRow inRect: (CGRect) rect;
+
+// Whether the backend wants to know where the owner draws something, because the window takes the mouse only there (see
+// CGSDrawnMask.h). An owner that does not tell it covers the whole subwindow. The default is NO.
+- (BOOL) wantsDrawnMask;
+// The mask of a frame that was drawn, with a byte for a square of `cell` pixels of a drawable of this size; NULL when the
+// owner cannot tell. On the main thread. swapFollows: the owner swaps the drawable right after this.
+- (void) setDrawnMask: (const uint8_t *) mask cell: (size_t) cell drawableSize: (CGSize) size swapFollows: (BOOL) swapFollows;
 
 // For the surface of an application's OpenGL context, which shows nothing until a frame was swapped to it:
 // -showAtFirstPresent keeps the subwindow out of sight, and -willPresent, called on the swapping thread before its

@@ -22,6 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSControl.h>
 #import <AppKit/NSImageCell.h>
 
+@class NSSymbolEffect, NSSymbolEffectOptions, NSSymbolContentTransition;
 @class NSColor, NSFont, NSImageSymbolConfiguration;
 
 // Legacy ObjC ABI (i386): instance size must stay 0x68, Apple's; these ivars
@@ -43,6 +44,20 @@ typedef NS_ENUM(NSInteger, NSImageDynamicRange) {
 }
 
 @property(nonatomic) BOOL allowsCutCopyPaste;
+- (void) addSymbolEffect: (NSSymbolEffect *) effect API_AVAILABLE(macos(14.0));
+- (void) addSymbolEffect: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options API_AVAILABLE(macos(14.0));
+- (void) addSymbolEffect: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options
+                 animated: (BOOL) animated API_AVAILABLE(macos(14.0));
+- (void) removeAllSymbolEffects API_AVAILABLE(macos(14.0));
+- (void) removeAllSymbolEffectsWithOptions: (NSSymbolEffectOptions *) options API_AVAILABLE(macos(14.0));
+- (void) removeAllSymbolEffectsWithOptions: (NSSymbolEffectOptions *) options animated: (BOOL) animated API_AVAILABLE(macos(14.0));
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect API_AVAILABLE(macos(14.0));
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options API_AVAILABLE(macos(14.0));
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options
+                         animated: (BOOL) animated API_AVAILABLE(macos(14.0));
+- (void) setSymbolImage: (NSImage *) image withContentTransition: (NSSymbolContentTransition *) transition API_AVAILABLE(macos(14.0));
+- (void) setSymbolImage: (NSImage *) image withContentTransition: (NSSymbolContentTransition *) transition
+                 options: (NSSymbolEffectOptions *) options API_AVAILABLE(macos(14.0));
 @property(nonatomic) BOOL animates;
 + (null_unspecified NSImageView *) imageViewWithImage: (NSImage *) image;
 - (null_unspecified instancetype) initWithImage: (null_unspecified NSImage *) image;

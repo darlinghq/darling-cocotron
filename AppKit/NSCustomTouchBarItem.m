@@ -18,11 +18,26 @@
 */
 
 #import <AppKit/NSCustomTouchBarItem.h>
+#import <AppKit/NSViewController.h>
+#import <AppKit/NSView.h>
 #import "NSStubForwarding-Private.h"
 
 @implementation NSCustomTouchBarItem
 
-@synthesize view = _view;
+NS_EXTRA_SYNTHESIZE_RETAIN(NSCustomTouchBarItem, viewController, _viewController,
+                        NSViewController *, viewController, setViewController:)
+
+- (NSView *) view {
+    NSViewController *controller = [self viewController];
+    return controller != nil ? [controller view] : _view;
+}
+
+- (void) setView: (NSView *) view {
+    [view retain];
+    [_view release];
+    _view = view;
+    [self setViewController: nil];
+}
 @synthesize customizationLabel = _customizationLabel;
 
 NS_STUB_FORWARDING
@@ -33,6 +48,8 @@ NS_STUB_FORWARDING
             // The keys are those of an archive made by macOS 26.7.3 and 27.3.
             if ([coder containsValueForKey: @"NSCustomTouchBarItemView"])
                 _view = [[coder decodeObjectForKey: @"NSCustomTouchBarItemView"] retain];
+            if ([coder containsValueForKey: @"NSCustomTouchBarItemViewController"])
+                [self setViewController: [coder decodeObjectForKey: @"NSCustomTouchBarItemViewController"]];
             if ([coder containsValueForKey: @"NSTouchBarItemCustomizationLabel"])
                 _customizationLabel = [[coder decodeObjectForKey: @"NSTouchBarItemCustomizationLabel"] copy];
         }
@@ -45,6 +62,8 @@ NS_STUB_FORWARDING
     if ([coder allowsKeyedCoding]) {
         if (_view != nil)
             [coder encodeObject: _view forKey: @"NSCustomTouchBarItemView"];
+        if ([self viewController] != nil)
+            [coder encodeObject: [self viewController] forKey: @"NSCustomTouchBarItemViewController"];
         if (_customizationLabel != nil)
             [coder encodeObject: _customizationLabel forKey: @"NSTouchBarItemCustomizationLabel"];
     }
@@ -53,6 +72,9 @@ NS_STUB_FORWARDING
 - (void) dealloc {
     [_view release];
     [_customizationLabel release];
+    if (NS_EXTRA_ALLOCATED(NSCustomTouchBarItem, self))
+        [NS_EXTRA(NSCustomTouchBarItem, self)->_viewController release];
+    NS_EXTRA_FREE(NSCustomTouchBarItem, self);
     [super dealloc];
 }
 

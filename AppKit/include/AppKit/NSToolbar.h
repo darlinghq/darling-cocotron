@@ -132,6 +132,9 @@ typedef NSString *NSToolbarIdentifier NS_SWIFT_BRIDGED_TYPEDEF;
 - (BOOL) customizationPaletteIsRunning;
 - (void) runCustomizationPalette: (nullable id) sender;
 
+@property(nullable, strong) NSView *fullScreenAccessoryView;
+@property CGFloat fullScreenAccessoryViewMinHeight;
+@property CGFloat fullScreenAccessoryViewMaxHeight;
 @end
 
 @interface NSToolbar (NSToolbarCustomization)

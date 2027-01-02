@@ -37,6 +37,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 // The archive carries the flag under the key "presentsCalendarOverlay" (observed on macOS 26.7.3, probe p768.m of
 // batch 12a in mac-probes/cristim); a picker archived by a program that does not know it has no such key.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if (NS_EXTRA(NSDatePicker, self)->_presentsCalendarOverlay)
+        [coder encodeBool: YES forKey: @"presentsCalendarOverlay"];
+}
+
 - (instancetype) initWithCoder: (NSCoder *) coder {
     if ((self = [super initWithCoder: coder]) != nil && [coder allowsKeyedCoding] &&
         [coder containsValueForKey: @"presentsCalendarOverlay"])

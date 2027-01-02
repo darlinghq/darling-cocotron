@@ -49,4 +49,11 @@
 // The first step of -drawWithFrame:inView:, ahead of the interior: empty here, a pop-up button cell draws its bezel.
 - (void) drawBorderAndBackgroundWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
 
+- (NSRect) stateImageRectForBounds: (NSRect) bounds;
+- (NSRect) keyEquivalentRectForBounds: (NSRect) bounds;
+- (void) drawImageWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) drawKeyEquivalentWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) drawSeparatorItemWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) drawStateImageWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
+- (void) drawTitleWithFrame: (NSRect) cellFrame inView: (NSView *) controlView;
 @end

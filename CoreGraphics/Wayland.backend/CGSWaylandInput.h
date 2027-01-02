@@ -41,8 +41,10 @@ extern BOOL CGSWaylandInputPost(CGEventRef event, NSArray<CGSScreen *> *screens,
 
 // Whether the user has given the pointer to this process. Never opens the dialog, and does not wait for the portal.
 extern BOOL CGSWaylandInputHasPointer(void);
-// Moves the pointer without an event of the program. NO: it was not taken. Never opens the dialog.
-extern BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens);
+// Moves the pointer without an event of the program. NO: it was not taken. Never opens the dialog. Waits for the portal, and
+// for other threads that do. When *newest is no longer number by then, the caller wants the pointer elsewhere: nothing is
+// sent, and the result is YES.
+extern BOOL CGSWaylandInputMovePointer(CGPoint location, NSArray<CGSScreen *> *screens, const uint32_t *newest, uint32_t number);
 // Where the desktop took the last movement to and when that was, of the clock below.
 extern BOOL CGSWaylandInputGetLastMotion(CGPoint *location, uint64_t *time);
 // When something happened that wl_pointer or wl_keyboard gives this time, in nanoseconds of CLOCK_UPTIME_RAW.

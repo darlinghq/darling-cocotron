@@ -59,12 +59,30 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     }
 
     DGifSlurp(_gif);
+    // Like macOS, a picture has alpha from the first frame with a transparent
+    // color on.
+    for (; _firstAlpha < _gif->ImageCount; _firstAlpha++) {
+        GraphicsControlBlock gcb = {.TransparentColor = NO_TRANSPARENT_COLOR};
+        DGifSavedExtensionToGCB(_gif, _firstAlpha, &gcb);
+        if (gcb.TransparentColor != NO_TRANSPARENT_COLOR)
+            break;
+    }
+    // An empty screen takes the size of the only picture, as on macOS.
+    if (_gif->SWidth == 0 && _gif->SHeight == 0 && _gif->ImageCount == 1) {
+        GifImageDesc *desc = &_gif->SavedImages[0].ImageDesc;
+        if (desc->Left == 0 && desc->Top == 0) {
+            _gif->SWidth = desc->Width;
+            _gif->SHeight = desc->Height;
+        }
+    }
     return self;
 }
 
 - (void) dealloc {
     if (_gif != NULL)
         DGifCloseFile(_gif, NULL);
+    if (_canvas != NULL)
+        NSZoneFree(NULL, _canvas);
 
     [super dealloc];
 }
@@ -83,123 +101,140 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     if (index >= _gif->ImageCount)
         return NULL;
 
-    // The pixel size is that of the image createImageAtIndex: makes for this
-    // frame.
-    GifImageDesc *desc = &_gif->SavedImages[index].ImageDesc;
-    GraphicsControlBlock gcb = {.TransparentColor = NO_TRANSPARENT_COLOR};
-    DGifSavedExtensionToGCB(_gif, index, &gcb);
-
-    // The delay is in hundredths of a second. DelayTime is what a player waits: a tenth of a second for the delays
-    // below 0.02 s (observed on macOS 26.7.3 for 0 and 0.01 s; 0.02 s and longer are kept).
-    double unclamped = gcb.DelayTime / 100.0;
-    NSDictionary *gif = [NSDictionary dictionaryWithObjectsAndKeys:
-        [NSNumber numberWithDouble: gcb.DelayTime < 2 ? 0.1 : unclamped], @"DelayTime",
-        [NSNumber numberWithDouble: unclamped], @"UnclampedDelayTime",
-        nil];
+    // The pixel size is that of the image createImageAtIndex: makes: every frame
+    // is shown on the whole screen of the file. GIF files have no resolution.
     NSMutableDictionary *properties = [[NSMutableDictionary alloc] initWithObjectsAndKeys:
-        [NSNumber numberWithInt: desc->Width], kO2ImagePropertyPixelWidth,
-        [NSNumber numberWithInt: desc->Height], kO2ImagePropertyPixelHeight,
-        [NSNumber numberWithInt: 72], kO2ImagePropertyDPIWidth,
-        [NSNumber numberWithInt: 72], kO2ImagePropertyDPIHeight,
+        [NSNumber numberWithInt: _gif->SWidth], kO2ImagePropertyPixelWidth,
+        [NSNumber numberWithInt: _gif->SHeight], kO2ImagePropertyPixelHeight,
         @"RGB", @"ColorModel",
         [NSNumber numberWithInt: 8], @"Depth",
-        gif, @"{GIF}",
         nil];
-    if (gcb.TransparentColor != NO_TRANSPARENT_COLOR)
+
+    // The delay is in hundredths of a second. DelayTime is what a player waits: a tenth of a second for the delays
+    // below 0.02 s (observed on macOS 26.7.3 for 0 and 0.01 s; 0.02 s and longer are kept). A frame without a graphics
+    // control extension says nothing about its delay.
+    GraphicsControlBlock gcb;
+    if (DGifSavedExtensionToGCB(_gif, index, &gcb) == GIF_OK) {
+        double unclamped = gcb.DelayTime / 100.0;
+        [properties setObject: [NSDictionary dictionaryWithObjectsAndKeys:
+                                       [NSNumber numberWithDouble: gcb.DelayTime < 2 ? 0.1 : unclamped], @"DelayTime",
+                                       [NSNumber numberWithDouble: unclamped], @"UnclampedDelayTime",
+                                       nil]
+                       forKey: @"{GIF}"];
+    }
+    if (index >= _firstAlpha)
         [properties setObject: [NSNumber numberWithBool: YES] forKey: @"HasAlpha"];
     return (CFDictionaryRef) properties;
+}
+
+// Draws a frame on a canvas of the size of the screen. What lies outside is cut.
+static void drawFrame(GifFileType *gif, NSUInteger index, O2rgba8u_BE *canvas) {
+    SavedImage *frame = gif->SavedImages + index;
+    GifImageDesc *desc = &frame->ImageDesc;
+    // The frame's own table comes before the one of the file.
+    ColorMapObject *colorMap = desc->ColorMap != NULL ? desc->ColorMap : gif->SColorMap;
+    if (colorMap == NULL || frame->RasterBits == NULL)
+        return;
+
+    GraphicsControlBlock gcb = {.TransparentColor = NO_TRANSPARENT_COLOR};
+    DGifSavedExtensionToGCB(gif, index, &gcb);
+
+    // DGifSlurp() has already put the rows of an interlaced frame in order.
+    for (int r = 0; r < desc->Height && desc->Top + r < gif->SHeight; r++) {
+        unsigned char *source = frame->RasterBits + (size_t) r * desc->Width;
+        O2rgba8u_BE *row = canvas + (size_t) (desc->Top + r) * gif->SWidth + desc->Left;
+
+        for (int c = 0; c < desc->Width && desc->Left + c < gif->SWidth; c++) {
+            // The logical screen's background color index is only a hint for
+            // compositing; pixels of that index keep their color and are
+            // transparent only through the transparency index.
+            if (source[c] >= colorMap->ColorCount || source[c] == gcb.TransparentColor)
+                continue;
+            GifColorType *color = colorMap->Colors + source[c];
+            row[c].r = color->Red;
+            row[c].g = color->Green;
+            row[c].b = color->Blue;
+            row[c].a = 255;
+        }
+    }
+}
+
+// Goes on from the canvas before this frame to the one before the next frame.
+static void finishFrame(GifFileType *gif, NSUInteger index, O2rgba8u_BE *canvas) {
+    GifImageDesc *desc = &gif->SavedImages[index].ImageDesc;
+    GraphicsControlBlock gcb = {.DisposalMode = DISPOSAL_UNSPECIFIED};
+    DGifSavedExtensionToGCB(gif, index, &gcb);
+
+    if (gcb.DisposalMode == DISPOSAL_UNSPECIFIED || gcb.DisposalMode == DISPOSE_DO_NOT) {
+        drawFrame(gif, index, canvas);
+    } else if (gcb.DisposalMode == DISPOSE_BACKGROUND && desc->Left < gif->SWidth) {
+        size_t width = MIN(desc->Width, gif->SWidth - desc->Left);
+        for (int r = 0; r < desc->Height && desc->Top + r < gif->SHeight; r++)
+            memset(canvas + (size_t) (desc->Top + r) * gif->SWidth + desc->Left, 0, width * sizeof(*canvas));
+    }
+    // DISPOSE_PREVIOUS, and the values without a meaning as on macOS: the
+    // canvas stays as it was before the frame.
 }
 
 - (O2Image *) createImageAtIndex: (NSUInteger) index
                          options: (NSDictionary *) options
 {
-
     if (index >= _gif->ImageCount)
         return nil;
 
-    SavedImage *gifImage = _gif->SavedImages + index;
-    ColorMapObject *colorMap = _gif->SColorMap;
-    if (colorMap == NULL)
-        colorMap = gifImage->ImageDesc.ColorMap;
-    int colorCount = colorMap->ColorCount;
-    GifColorType *colorLUT = colorMap->Colors;
-    unsigned char *gifRaster = gifImage->RasterBits;
-    O2ColorSpaceRef colorSpace = O2ColorSpaceCreateDeviceRGB();
-    size_t width = gifImage->ImageDesc.Width;
-    size_t height = gifImage->ImageDesc.Height;
+    SavedImage *frame = _gif->SavedImages + index;
+    if ((frame->ImageDesc.ColorMap == NULL && _gif->SColorMap == NULL) || frame->RasterBits == NULL)
+        return nil;
+
+    // A file of a few bytes can ask for a screen of 65535 x 65535.
+    size_t width = _gif->SWidth;
+    size_t height = _gif->SHeight;
+    if (width == 0 || height == 0 || width * height > 100000000)
+        return nil;
+
     size_t bytesPerRow = width * sizeof(O2rgba8u_BE);
     size_t bitsPerComponent = 8;
     size_t bitsPerPixel = 32;
     O2rgba8u_BE *pixels = NSZoneMalloc(NULL, bytesPerRow * height);
-    O2rgba8u_BE *scanline = pixels;
-    BOOL interlace = gifImage->ImageDesc.Interlace;
-    int interlacePass = 1;
-    int interlaceDelta = 8;
-    NSData *bitmap = [[NSData alloc] initWithBytesNoCopy: pixels
-                                                  length: bytesPerRow * height];
+    if (pixels == NULL)
+        return nil;
 
-    GraphicsControlBlock gcb;
-    gcb.TransparentColor = NO_TRANSPARENT_COLOR;
-    DGifSavedExtensionToGCB(_gif, index, &gcb);
-
-    size_t r, c;
-
-    for (r = 0; r < height; r++) {
-
-        for (c = 0; c < width; c++) {
-            unsigned char colorIndex = *gifRaster;
-
-            // The logical screen's background color index is only a hint for
-            // compositing; pixels of that index keep their color and are
-            // transparent only through the transparency index.
-            if (colorIndex < colorCount) {
-                GifColorType *gifColor = colorLUT + colorIndex;
-
-                scanline->a = 255;
-                if (gcb.TransparentColor != NO_TRANSPARENT_COLOR &&
-                    gcb.TransparentColor == colorIndex)
-                    scanline->a = 0;
-
-                scanline->r = gifColor->Red;
-                scanline->g = gifColor->Green;
-                scanline->b = gifColor->Blue;
-            } else {
-                scanline->a = 0;
-                scanline->r = 0;
-                scanline->g = 0;
-                scanline->b = 0;
+    // The canvas before this frame is kept, as the next call mostly asks for the
+    // next frame. The first frame needs none: a file with one picture keeps
+    // nothing.
+    if (index == 0) {
+        memset(pixels, 0, bytesPerRow * height);
+    } else {
+        @synchronized(self) {
+            if (_canvas == NULL || _canvasIndex > index) {
+                if (_canvas == NULL)
+                    _canvas = NSZoneMalloc(NULL, bytesPerRow * height);
+                if (_canvas != NULL)
+                    memset(_canvas, 0, bytesPerRow * height);
+                _canvasIndex = 0;
             }
-            scanline++;
-            gifRaster++;
+            if (_canvas != NULL) {
+                for (; _canvasIndex < index; _canvasIndex++)
+                    finishFrame(_gif, _canvasIndex, _canvas);
+                memcpy(pixels, _canvas, bytesPerRow * height);
+            }
         }
-
-        if (interlace) {
-            scanline += (interlaceDelta - 1) * width;
-            if (scanline >= pixels + width * height) {
-                interlacePass++;
-
-                switch (interlacePass) {
-                case 2:
-                    scanline = pixels + width * 4;
-                    interlaceDelta = 8;
-                    break;
-                case 3:
-                    scanline = pixels + width * 2;
-                    interlaceDelta = 4;
-                    break;
-                case 4:
-                    scanline = pixels + width * 1;
-                    interlaceDelta = 2;
-                    break;
-                }
-            }
+        if (_canvas == NULL) {
+            NSZoneFree(NULL, pixels);
+            return nil;
         }
     }
+    drawFrame(_gif, index, pixels);
+
+    NSData *bitmap = [[NSData alloc] initWithBytesNoCopy: pixels
+                                                  length: bytesPerRow * height];
+    O2ColorSpaceRef colorSpace = O2ColorSpaceCreateDeviceRGB();
 
     O2DataProvider *provider =
             O2DataProviderCreateWithCFData((CFDataRef) bitmap);
     O2BitmapInfo info =
-            kO2BitmapByteOrder32Big | kO2ImageAlphaPremultipliedLast;
+            kO2BitmapByteOrder32Big | (index >= _firstAlpha ? kO2ImageAlphaPremultipliedLast
+                                                          : kO2ImageAlphaNoneSkipLast);
 
     O2Image *result =
             [[O2Image alloc] initWithWidth: width

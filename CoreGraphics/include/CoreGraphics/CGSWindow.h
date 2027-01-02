@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2026 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -22,6 +23,7 @@
 #import <Foundation/NSDictionary.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
 #include <CoreGraphics/CGWindow.h>
+#include <CoreGraphics/CGSDrawnMask.h>
 #if defined(__clang__) /* the ppc slice has the atomic operations from its compat header */
 #include <stdatomic.h>
 #endif
@@ -99,6 +101,9 @@ typedef enum {
 	// The frame of a kCGSToplevelKindPlaced window went to another display, which the window system's surface cannot follow
 	// it to: the window may not be seen there until the UI layer hides and shows it.
 	kCGSToplevelEventDisplayLeft,
+	// The user clicked another window of the program and the window system put it in front of this modal one (see
+	// -setToplevelModal:): the UI layer shows the window again, above the others.
+	kCGSToplevelEventModalCovered,
 } CGSToplevelEventKind;
 
 // What kCGSToplevelEventConfigured carries.
@@ -318,6 +323,11 @@ typedef struct {
 -(BOOL) toplevelWindowSystemComposites;
 // Pointer input goes to the windows below.
 -(CGError) setToplevelIgnoresMouseEvents:(BOOL) ignores;
+// Pointer input goes to the windows below where the window draws nothing (see CGSDrawnMask.h): neither its backing, as it
+// was presented last, nor its child surfaces, for which the UI layer gives the rectangles, from the upper left corner of the
+// window's surface. They take effect with the surface's next commit. Kept across -recreateToplevelWithAttributes:.
+-(CGError) setToplevelTakesMouseWhereDrawn:(BOOL) whereDrawn;
+-(void) setToplevelDrawnRects:(const CGSDrawnRect *) rects count:(size_t) count;
 // Whether the window system draws a title bar and frame around the window.
 -(CGError) setToplevelDecorated:(BOOL) decorated;
 
@@ -337,6 +347,13 @@ typedef enum {
 #define kCGSToplevelHiddenTitlebarCornerRadius 5.0
 -(CGError) setToplevelTitlebarKind:(CGSToplevelTitlebarKind) kind;
 -(CGSToplevelTitlebarKind) toplevelTitlebarKind;
+// Asks the window system to draw the title bar and frame dark (the window's content is), or as it does by default. A window
+// system that has no such request draws them as it always does.
+-(CGError) setToplevelDarkFrame:(BOOL) dark;
+// For the window systems where the frame's colours are a colour scheme of KDE: the path, on the host, of the dark scheme
+// that KDE installs with its default style (looked for in the host's XDG data directories), nil when it is not installed.
+// KWin takes a path, or the name of a file in the user's configuration directory, and not the name of an installed scheme.
++(NSString*) hostDarkColorScheme;
 // Whether a window that has a standard title bar should have it drawn by the UI layer inside its surface (a window
 // system where a client can ask for that: Wayland) even when the window system offers to draw it. See
 // -setToplevelClientDecorationLayout:. Does nothing on a window system whose manager always draws the frame.
@@ -481,6 +498,9 @@ typedef struct {
 // does not know: the one the user works in, else the newest one shown. For a window of a raised level or a panel that no
 // window of the UI layer can be the parent of. Fails when there is none.
 -(CGError) setToplevelParentToWindowManagerWindow;
+// Whether the window is the one an application modal session runs for. A window system whose manager knows no modal
+// windows can then keep it in front (see kCGSToplevelEventModalCovered).
+-(CGError) setToplevelModal: (BOOL) modal;
 // The parent the window system holds the window to, nil for none.
 -(CGSWindow*) toplevelParent;
 // The UI layer ordered the window in, but keeps it from the window system (a fully transparent window, a window of an
@@ -536,12 +556,18 @@ typedef struct {
 // The size in points of the window's backing as the window system last committed it, zero before the first frame and after the
 // window was hidden: what the window system's manager has seen of the window's size.
 -(CGSize) presentedBackingLogicalSize;
+// NO while the window system has not answered since that size was committed: what it says of the window's size until then was
+// said before it saw the size.
+-(BOOL) presentedBackingSizeReachedWindowSystem;
 // The scale the window system prefers for the window (times 120), 0 until it said, or when it does not say; changes are
 // posted as kCGSToplevelEventPreferredScaleChanged.
 -(uint32_t) toplevelPreferredScale120;
 // The UI layer has applied what the window system said in the last kCGSToplevelEventConfigured (rebuilt the backing for the
 // size it chose): the window may show the backing again. Until then, and after each showing, it holds the backing back.
 -(void) toplevelConfigureApplied;
+// The UI layer is about to rebuild the backing for a configure: the window holds it back again, also when a
+// -toplevelConfigureApplied for an earlier one came after this one arrived.
+-(void) toplevelConfigureApplying;
 // Sends the state the UI layer changed while the window shows content (its decorations, its icon) to the window system,
 // which applies it with the next frame (Wayland: a commit without a new buffer). Does nothing before the window is
 // configured.
@@ -551,6 +577,8 @@ typedef struct {
 -(CGError) setStyle:(uint32_t) styleFlags;
 // Whether pointer input goes to what is below the window, by its style or -setToplevelIgnoresMouseEvents:.
 -(BOOL) ignoresMouse;
+// The same for one point, from the upper left corner of the window's frame.
+-(BOOL) takesMouseAtPoint:(CGPoint) point;
 // The window that owns this one in the sense of the application's own window manager (0: none): a floating or utility
 // window of a document window, or any other window of a classic program that keeps its windows together. A window system
 // that gives a client no way to place windows may show the window attached to its owner (see CGSToplevelHints.owned).

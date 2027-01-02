@@ -113,6 +113,16 @@ static void setBacking(CGSX11Backing* backing, CGSX11Backing value)
 	[old release]; // without the lock: this can free the pixels
 }
 
+// The owner of the copy is retained.
+static CGSX11Backing copyBacking(const CGSX11Backing* backing)
+{
+	pthread_mutex_lock(&backingsLock);
+	CGSX11Backing copy = *backing;
+	[copy.owner retain];
+	pthread_mutex_unlock(&backingsLock);
+	return copy;
+}
+
 BOOL CGSX11DrawWindowFromBacking(Display* display, Window window)
 {
 	CGSX11Backing backing = { 0 };
@@ -246,6 +256,10 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	return visualInfo.visual != NULL ? &visualInfo : NULL;
 }
 
+// Guards where a window takes the mouse (see "Mouse where the window draws"). Nothing waits or takes another lock of ours
+// under it.
+static pthread_mutex_t drawnLock = PTHREAD_MUTEX_INITIALIZER;
+
 @implementation CGSWindowX11
 
 -(instancetype) initWithRegion:(CGSRegionRef) region
@@ -325,6 +339,10 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	[_title release];
 	[_contentsOutline release];
 	[_contentsShape release];
+	free(_drawnMask);
+	free(_drawnRects);
+	[_drawnChildRects release];
+	[_inputRegion release];
 	[_menuService release];
 	[_menuPath release];
 
@@ -461,6 +479,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		case kCGSOrderIn:
 			[self _applyToplevelLevelState];
 			[self _keepFocusFromBackgroundProgram];
+			[self _surfacesWillShow];
 			XMapWindow(_display, _window);
 			if (_toplevel && !_toplevelUnmanaged)
 				[_x11Connection _noteFrontToplevel: _window level: _toplevelLevel];
@@ -474,6 +493,7 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 		case kCGSOrderAbove:
 			// The window system asks for the contents with an expose event once it is shown
 			[self _keepFocusFromBackgroundProgram];
+			[self _surfacesWillShow];
 			XMapRaised(_display, _window);
 			[self _keepDesktopWindowBelow];
 			// A window manager answers a raise late, and several in a row in no order to rely on: while the focus is the
@@ -628,6 +648,16 @@ static XVisualInfo* translucentToplevelVisualInfo(Display* display)
 	}
 	XSetErrorHandler(g_previousErrorHandler);
 	g_previousErrorHandler = NULL;
+}
+
+-(void) _surfacesWillShow
+{
+	@synchronized(_surfaces)
+	{
+		for (CGSSurface* surface in [_surfaces objectEnumerator])
+			if ([surface isKindOfClass: [CGSSurfaceX11 class]])
+				[(CGSSurfaceX11*) surface _windowWillShow];
+	}
 }
 
 -(CGError) moveTo:(const CGPoint*) point
@@ -835,6 +865,7 @@ static void presentContents(const void* bytes, size_t rowBytes, CGSize size, voi
 	image->bitmap_bit_order = LSBFirst;
 	putImage(_display, _window, _gc, image, part);
 	[self _shapeToplevelToContents: (const uint8_t*) bytes rowBytes: rowBytes size: CGSizeMake(width, height)];
+	[self _updateDrawnMaskFrom: (const uint8_t*) bytes rowBytes: rowBytes width: width height: height part: part];
 	setBacking(&_backing, (CGSX11Backing) { .window = _window, .owner = owner, .bytes = bytes, .width = width, .height = height,
 		.rowBytes = rowBytes });
 	// The pixels are the caller's
@@ -1463,7 +1494,10 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	[_contentsOutline release];
 	_contentsOutline = nil;
 	_ignoresMouse = NO;
+	[self _forgetDrawnMask];
 	[self _applyApplicationMenu];
+	if (_darkFrame)
+		[self _applyDarkFrame];
 	_skipsTaskList = NO;
 	_wantsInputFocus = NO;
 	_fullscreenRequested = NO;
@@ -1998,6 +2032,11 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// One that was set before would leave a frame that takes the clicks, so it is set again.
 	if (_ignoresMouse)
 		X11WindowSetIgnoresMouseEvents(_display, _window, YES);
+	pthread_mutex_lock(&drawnLock);
+	[_inputRegion release];
+	_inputRegion = nil;
+	[self _applyInputRegion];
+	pthread_mutex_unlock(&drawnLock);
 	// The window manager has stacked the frame by now.
 	[self restackToplevelForLevels];
 	if (_wantsInputFocus)
@@ -2287,11 +2326,159 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 		return kCGErrorIllegalArgument;
 	if (ignores == _ignoresMouse)
 		return kCGSErrorSuccess;
-	if (!X11WindowSetIgnoresMouseEvents(_display, _window, ignores))
-		return kCGErrorFailure;
-	_ignoresMouse = ignores;
+	// The lock: what the server was told last is what is noted here, also when another thread tells it something.
+	pthread_mutex_lock(&drawnLock);
+	const BOOL done = X11WindowSetIgnoresMouseEvents(_display, _window, ignores);
+	if (done)
+	{
+		_ignoresMouse = ignores;
+		[_inputRegion release];
+		_inputRegion = nil;
+		[self _applyInputRegion];
+	}
+	pthread_mutex_unlock(&drawnLock);
+	XFlush(_display);
+	return done ? kCGSErrorSuccess : kCGErrorFailure;
+}
+
+#pragma mark Mouse where the window draws
+
+// A window that takes the mouse only where it draws something (see CGSDrawnMask.h) has that as its input region: what the
+// backing that was presented last draws, and the rectangles of its child windows from the UI layer. A parent's input region
+// counts for the pointer over its child windows too. Until there is a mask all of the window takes the mouse.
+
+// Under the lock. The server hears only of a change.
+-(void) _applyInputRegion
+{
+	if (!_mouseWhereDrawn || _ignoresMouse || _drawnMask == NULL || _window == None)
+		return;
+	const size_t childCount = [_drawnChildRects length] / sizeof(CGSDrawnRect), count = _drawnRectCount + childCount;
+	const CGSDrawnRect* children = (const CGSDrawnRect*) [_drawnChildRects bytes];
+	NSMutableData* region = [[NSMutableData alloc] initWithLength: count * sizeof(XRectangle)];
+	XRectangle* rects = (XRectangle*) [region mutableBytes];
+	for (size_t i = 0; i < _drawnRectCount; i++)
+		rects[i] = (XRectangle) {
+			(short) _drawnRects[i].x, (short) _drawnRects[i].y,
+			(unsigned short) _drawnRects[i].width, (unsigned short) _drawnRects[i].height
+		};
+	for (size_t i = 0; i < childCount; i++)
+	{
+		const CGFloat scale = _toplevelScale;
+		const CGFloat left = floor(children[i].x * scale), top = floor(children[i].y * scale);
+		rects[_drawnRectCount + i] = (XRectangle) {
+			(short) left, (short) top,
+			(unsigned short) (ceil((children[i].x + children[i].width) * scale) - left),
+			(unsigned short) (ceil((children[i].y + children[i].height) * scale) - top)
+		};
+	}
+	int eventBase, errorBase, major, minor;
+	if (![region isEqualToData: _inputRegion] && XShapeQueryExtension(_display, &eventBase, &errorBase) &&
+		XShapeQueryVersion(_display, &major, &minor) && X11ShapeVersionHasInput(major, minor))
+	{
+		XShapeCombineRectangles(_display, _window, ShapeInput, 0, 0, rects, (int) count, ShapeSet, Unsorted);
+		[_inputRegion release];
+		_inputRegion = [region copy];
+	}
+	[region release];
+}
+
+// The window takes the mouse as a whole until a backing is presented again. Says nothing to the server.
+-(void) _forgetDrawnMask
+{
+	pthread_mutex_lock(&drawnLock);
+	free(_drawnMask);
+	free(_drawnRects);
+	_drawnMask = NULL;
+	_drawnRects = NULL;
+	_drawnRectCount = 0;
+	[_inputRegion release];
+	_inputRegion = nil;
+	pthread_mutex_unlock(&drawnLock);
+}
+
+// A part of the backing, in device pixels, was presented.
+-(void) _updateDrawnMaskFrom:(const uint8_t*) bytes rowBytes:(size_t) rowBytes width:(size_t) width height:(size_t) height
+	part:(CGRect) part
+{
+	pthread_mutex_lock(&drawnLock);
+	if (_mouseWhereDrawn)
+	{
+		const size_t cell = (size_t) fmax(1, lround(kCGSDrawnCellPoints * _toplevelScale));
+		if (_drawnMask == NULL || _drawnPixelsWide != width || _drawnPixelsHigh != height || _drawnCell != cell)
+		{
+			free(_drawnMask);
+			_drawnMask = (uint8_t*) malloc(((width + cell - 1) / cell) * ((height + cell - 1) / cell));
+			_drawnPixelsWide = width;
+			_drawnPixelsHigh = height;
+			_drawnCell = cell;
+			part = CGRectMake(0, 0, width, height);
+		}
+		if (_drawnMask != NULL)
+		{
+			CGSDrawnMaskReduce(bytes, rowBytes, width, height, cell, (size_t) part.origin.x, (size_t) part.origin.y,
+				(size_t) CGRectGetMaxX(part), (size_t) CGRectGetMaxY(part), _drawnMask);
+			free(_drawnRects);
+			_drawnRects = CGSDrawnMaskCopyRects(_drawnMask, (width + cell - 1) / cell, (height + cell - 1) / cell, cell,
+				&_drawnRectCount);
+			[self _applyInputRegion];
+		}
+	}
+	pthread_mutex_unlock(&drawnLock);
+}
+
+-(CGError) setToplevelTakesMouseWhereDrawn:(BOOL) whereDrawn
+{
+	if (!_toplevel)
+		return kCGErrorIllegalArgument;
+	pthread_mutex_lock(&drawnLock);
+	const BOOL changed = whereDrawn != _mouseWhereDrawn;
+	_mouseWhereDrawn = whereDrawn;
+	pthread_mutex_unlock(&drawnLock);
+	if (!changed)
+		return kCGSErrorSuccess;
+	[self _forgetDrawnMask];
+	if (whereDrawn)
+	{
+		// What is shown already
+		CGSX11Backing backing = copyBacking(&_backing);
+		if (backing.bytes != NULL)
+			[self _updateDrawnMaskFrom: (const uint8_t*) backing.bytes rowBytes: backing.rowBytes width: backing.width
+				height: backing.height part: CGRectMake(0, 0, backing.width, backing.height)];
+		[backing.owner release];
+	}
+	else if (_window != None)
+	{
+		pthread_mutex_lock(&drawnLock);
+		X11WindowSetIgnoresMouseEvents(_display, _window, _ignoresMouse);
+		pthread_mutex_unlock(&drawnLock);
+	}
 	XFlush(_display);
 	return kCGSErrorSuccess;
+}
+
+-(void) setToplevelDrawnRects:(const CGSDrawnRect*) rects count:(size_t) count
+{
+	pthread_mutex_lock(&drawnLock);
+	[_drawnChildRects release];
+	_drawnChildRects = [[NSData alloc] initWithBytes: rects length: count * sizeof(*rects)];
+	[self _applyInputRegion];
+	pthread_mutex_unlock(&drawnLock);
+	XFlush(_display);
+}
+
+-(BOOL) takesMouseAtPoint:(CGPoint) point
+{
+	if ([self ignoresMouse])
+		return NO;
+	pthread_mutex_lock(&drawnLock);
+	const XRectangle* rects = (const XRectangle*) [_inputRegion bytes];
+	const size_t count = [_inputRegion length] / sizeof(*rects);
+	const CGFloat x = point.x * _toplevelScale, y = point.y * _toplevelScale;
+	BOOL found = _inputRegion == nil;
+	for (size_t i = 0; i < count && !found; i++)
+		found = x >= rects[i].x && y >= rects[i].y && x < rects[i].x + rects[i].width && y < rects[i].y + rects[i].height;
+	pthread_mutex_unlock(&drawnLock);
+	return found;
 }
 
 // The frame of the window manager (the Motif hints' decorations; no hint leaves the choice to the manager).
@@ -2308,6 +2495,47 @@ static CGFloat toplevelDeviceExtent(CGFloat points, CGFloat scale)
 	// flags 2: the decorations are given, and there are none
 	long hints[5] = {2, 0, 0, 0, 0};
 	XChangeProperty(_display, _window, motif, motif, 32, PropModeReplace, (const unsigned char*) hints, 5);
+	return kCGSErrorSuccess;
+}
+
+// What a window tells its manager about a dark title bar. _GTK_THEME_VARIANT names the variant of the manager's theme (GTK sets
+// it from gtk-application-prefer-dark-theme); _KDE_NET_WM_COLOR_SCHEME has the path of a colour scheme for the decoration
+// (KWin reads it, KDE's own programs set it). A manager that knows neither ignores them.
+#define GTK_THEME_VARIANT_PROPERTY "_GTK_THEME_VARIANT"
+#define KDE_COLOR_SCHEME_PROPERTY "_KDE_NET_WM_COLOR_SCHEME"
+
+-(void) _applyDarkFrame
+{
+	if (!_toplevel || _window == None)
+		return;
+	static const char variant[] = "dark";
+	const char* scheme = [[CGSWindow hostDarkColorScheme] UTF8String];
+	Atom variantAtom = XInternAtom(_display, GTK_THEME_VARIANT_PROPERTY, False);
+	Atom schemeAtom = XInternAtom(_display, KDE_COLOR_SCHEME_PROPERTY, False);
+	if (_darkFrame)
+	{
+		XChangeProperty(_display, _window, variantAtom, XInternAtom(_display, "UTF8_STRING", False), 8, PropModeReplace,
+			(const unsigned char*) variant, sizeof(variant) - 1);
+		if (scheme != NULL)
+			XChangeProperty(_display, _window, schemeAtom, XA_STRING, 8, PropModeReplace, (const unsigned char*) scheme,
+				(int) strlen(scheme));
+	}
+	else
+	{
+		XDeleteProperty(_display, _window, variantAtom);
+		XDeleteProperty(_display, _window, schemeAtom);
+	}
+	XFlush(_display);
+}
+
+-(CGError) setToplevelDarkFrame:(BOOL) dark
+{
+	if (!_toplevel)
+		return kCGErrorIllegalArgument;
+	if (dark == _darkFrame)
+		return kCGSErrorSuccess;
+	_darkFrame = dark;
+	[self _applyDarkFrame];
 	return kCGSErrorSuccess;
 }
 

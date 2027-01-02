@@ -43,6 +43,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return self;
 }
 
+// Keyed only, like -initWithCoder:. The date is the cell's contents.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeInteger: _elements forKey: @"NSDatePickerElements"];
+    [coder encodeObject: _minDate forKey: @"NSMinDate"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeBool: _drawsBackground forKey: @"NSDrawsBackground"];
+    [coder encodeObject: _textColor forKey: @"NSTextColor"];
+    [coder encodeDouble: _timeInterval forKey: @"NSTimeInterval"];
+    [coder encodeObject: _maxDate forKey: @"DarlingMaxDate"];
+    [coder encodeInteger: _mode forKey: @"DarlingDatePickerMode"];
+    [coder encodeInteger: _style forKey: @"DarlingDatePickerStyle"];
+    [coder encodeObject: _calendar forKey: @"DarlingCalendar"];
+    [coder encodeObject: _locale forKey: @"DarlingLocale"];
+    [coder encodeObject: _timeZone forKey: @"DarlingTimeZone"];
+    [coder encodeBool: ![self isEnabled] forKey: @"DarlingDisabled"];
+}
+
 - (id) initTextCell: (NSString *) string {
     if ((self = [super initTextCell: string]) != nil) {
         _elements = NSDatePickerElementFlagYearMonthDay | NSDatePickerElementFlagHourMinuteSecond;
@@ -69,9 +87,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                : YES;
     _textColor = [[coder decodeObjectForKey: @"NSTextColor"] copy];
     _timeInterval = [coder decodeDoubleForKey: @"NSTimeInterval"];
-    _calendar = [[NSCalendar currentCalendar] copy];
+    _maxDate = [[coder decodeObjectForKey: @"DarlingMaxDate"] copy];
+    _mode = [coder decodeIntegerForKey: @"DarlingDatePickerMode"];
+    _style = [coder decodeIntegerForKey: @"DarlingDatePickerStyle"];
+    _calendar = [[coder decodeObjectForKey: @"DarlingCalendar"] retain];
+    if (_calendar == nil)
+        _calendar = [[NSCalendar currentCalendar] copy];
+    _locale = [[coder decodeObjectForKey: @"DarlingLocale"] copy];
+    _timeZone = [[coder decodeObjectForKey: @"DarlingTimeZone"] copy];
     // NSDatePicker has an NSEnabled field,
-    [self setEnabled: YES];
+    [self setEnabled: ![coder decodeBoolForKey: @"DarlingDisabled"]];
 
     return self;
 }
@@ -501,10 +526,7 @@ static void getRectsInFrameForAttributesStrings(NSRect *rects, NSRect frame,
         // Not documented. Evidence: black-box observation of the rendered picker on both versions (tier 2).
         // Test: tests/appkit-recessed-pulldown-aqua-controls.m (date picker bezel fill, section 3)
         NSColor *bg = (_drawsBackground && _backgroundColor != nil) ? _backgroundColor : [NSColor textBackgroundColor];
-        [bg setFill];
-        NSRectFill(bezel);
-        [[view graphicsStyle] drawTextFieldOutlineInRect: bezel
-                                                 enabled: [self isEnabled]];
+        [[view graphicsStyle] drawDatePickerBezelInRect: bezel background: bg enabled: [self isEnabled]];
 
         NSRect clipRect = NSInsetRect(bezel, 1, 1);
         if (NSWidth(clipRect) > 0 && NSHeight(clipRect) > 0) {

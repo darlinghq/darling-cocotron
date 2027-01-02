@@ -11,6 +11,9 @@
  *   Darling's CAMetalLayer): on its plane while uncovered, composited while
  *   covered, unless CAMetalLayerForceOpenGL makes it composite throughout;
  * - the pixels on screen, which must be the same either way.
+ * It then does the same with the layer itself half opaque, holding a sublayer,
+ * clipped to rounded corners and scaled: composited each time, on its plane
+ * again once that is undone.
  *
  * Pixels are read from the screen by a host program: set PLANE_GRAB to a guest
  * path of a command that takes the window title and "label x y" triples
@@ -20,7 +23,11 @@
  *
  * Needs a display (X11 or Wayland) and a Metal device (any Vulkan driver, e.g.
  * lavapipe). Prints SKIP and exits 0 without a device.
+ *
+ * All of it is done with a CAMetalLayer and again with a subclass of it, which
+ * is shown the same way.
  */
+#include <objc/runtime.h>
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <unistd.h>
@@ -35,13 +42,21 @@ static int failures;
 static id<MTLDevice> device;
 static id<MTLCommandQueue> queue;
 
+@interface SubclassedMetalLayer : CAMetalLayer
+@end
+
+@implementation SubclassedMetalLayer
+@end
+
+static Class layerClass;
+
 @interface MetalView : NSView
 @end
 
 @implementation MetalView
 - (CALayer *)makeBackingLayer
 {
-	CAMetalLayer *layer = [CAMetalLayer layer];
+	CAMetalLayer *layer = [layerClass layer];
 	layer.device = device;
 	return layer;
 }
@@ -132,46 +147,14 @@ static BOOL onPlane(CAMetalLayer *layer)
 	return ((BOOL (*)(id, SEL)) [layer methodForSelector: sel])(layer, sel);
 }
 
-// Window is 300x200 points. Metal view at (20,20) 120x100; the sibling is 100x100 at y 60,
-// x 100 (covering the Metal view's upper right corner) or x 180 (beside it).
-static void step(const char *name, CAMetalLayer *layer, BOOL covered, BOOL forcedGL, BOOL siblingShown)
+struct point { const char *label; int x, y; unsigned expected; };
+
+static void checkPixels(const char *name, const struct point *points, unsigned count)
 {
-	// a frame presented after the change, then time for it to be shown
-	spin(0.3);
-	if (!presentRed(layer)) {
-		printf("FAIL %s: no drawable\n", name);
-		failures++;
-		return;
-	}
-	spin(0.3);
-	presentRed(layer);
-	spin(0.5);
-
-	BOOL plane = onPlane(layer);
-	BOOL expected = !covered && !forcedGL;
-	// The first step shows whether this driver presents to this compositor at all.
-	if (expected && !plane && strcmp(name, "uncovered") == 0 && compositorLacksDMABuf()) {
-		printf("SKIP: the Vulkan driver does not present to a compositor without linux-dmabuf\n");
-		exit(0);
-	}
-	printf("%s %s: path %s (expected %s)\n", plane == expected ? "PASS" : "FAIL", name,
-	       plane ? "plane" : "composited", expected ? "plane" : "composited");
-	if (plane != expected)
-		failures++;
-
 	const char *grab = getenv("PLANE_GRAB");
 	if (grab == NULL)
 		return;
 
-	// window points, top-left origin: Metal view only, where the sibling can overlap it,
-	// sibling only, background
-	struct { const char *label; int x, y; unsigned expected; } points[] = {
-		{"metal", 40, 150, 0xFF0000},
-		{"overlap", 120, 110, covered ? 0x0000FF : 0xFF0000},
-		{"sibling", 190, 50, siblingShown ? 0x0000FF : 0xFFFFFF},
-		{"background", 280, 190, 0xFFFFFF},
-	};
-	const unsigned count = sizeof points / sizeof points[0];
 	char command[1024];
 	int length = snprintf(command, sizeof command, "%s plane-test", grab);
 	for (unsigned i = 0; i < count; i++)
@@ -213,6 +196,63 @@ static void step(const char *name, CAMetalLayer *layer, BOOL covered, BOOL force
 	}
 }
 
+// Window is 300x200 points. Metal view at (20,20) 120x100; the sibling is 100x100 at y 60,
+// x 100 (covering the Metal view's upper right corner) or x 180 (beside it).
+static void step(const char *name, CAMetalLayer *layer, BOOL covered, BOOL forcedGL, BOOL siblingShown)
+{
+	// a frame presented after the change, then time for it to be shown
+	spin(0.3);
+	if (!presentRed(layer)) {
+		printf("FAIL %s: no drawable\n", name);
+		failures++;
+		return;
+	}
+	spin(0.3);
+	presentRed(layer);
+	spin(0.5);
+
+	BOOL plane = onPlane(layer);
+	BOOL expected = !covered && !forcedGL;
+	// The first step shows whether this driver presents to this compositor at all.
+	if (expected && !plane && strcmp(name, "uncovered") == 0 && compositorLacksDMABuf()) {
+		printf("SKIP: the Vulkan driver does not present to a compositor without linux-dmabuf\n");
+		exit(0);
+	}
+	printf("%s %s: path %s (expected %s)\n", plane == expected ? "PASS" : "FAIL", name,
+	       plane ? "plane" : "composited", expected ? "plane" : "composited");
+	if (plane != expected)
+		failures++;
+
+	// window points, top-left origin: Metal view only, where the sibling can overlap it,
+	// sibling only, background
+	struct point points[] = {
+		{"metal", 40, 150, 0xFF0000},
+		{"overlap", 120, 110, covered ? 0x0000FF : 0xFF0000},
+		{"sibling", 190, 50, siblingShown ? 0x0000FF : 0xFFFFFF},
+		{"background", 280, 190, 0xFFFFFF},
+	};
+	checkPixels(name, points, sizeof points / sizeof points[0]);
+}
+
+// What the layer itself or its place in its tree is like, with the sibling out of the way.
+// `x`, `y` and `pixel` are one point of the screen that tells the difference.
+static void own(const char *name, CAMetalLayer *layer, BOOL composited, BOOL forcedGL, int x, int y, unsigned pixel)
+{
+	spin(0.3);
+	presentRed(layer);
+	spin(0.3);
+	presentRed(layer);
+	spin(0.5);
+	BOOL plane = onPlane(layer);
+	BOOL expected = !composited && !forcedGL;
+	printf("%s %s: path %s (expected %s)\n", plane == expected ? "PASS" : "FAIL", name,
+	       plane ? "plane" : "composited", expected ? "plane" : "composited");
+	if (plane != expected)
+		failures++;
+	struct point points[] = {{"point", x, y, pixel}};
+	checkPixels(name, points, 1);
+}
+
 int main(void)
 {
 	@autoreleasepool {
@@ -225,48 +265,80 @@ int main(void)
 		BOOL forcedGL = [[NSUserDefaults standardUserDefaults] boolForKey: @"CAMetalLayerForceOpenGL"];
 
 		[NSApplication sharedApplication];
-		NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
-		                                               styleMask: NSWindowStyleMaskBorderless
-		                                                 backing: NSBackingStoreBuffered
-		                                                   defer: NO];
-		[window setTitle: @"plane-test"];
-		NSView *root = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
-		root.wantsLayer = YES;
-		root.layer.backgroundColor = CGColorCreateGenericRGB(1, 1, 1, 1);
-		window.contentView = root;
+		Class classes[] = { [CAMetalLayer class], [SubclassedMetalLayer class] };
+		for (int i = 0; i < 2; i++) {
+			layerClass = classes[i];
+			printf("info: %s\n", class_getName(layerClass));
+			NSWindow *window = [[NSWindow alloc] initWithContentRect: NSMakeRect(100, 100, 300, 200)
+			                                               styleMask: NSWindowStyleMaskBorderless
+			                                                 backing: NSBackingStoreBuffered
+			                                                   defer: NO];
+			[window setTitle: @"plane-test"];
+			NSView *root = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 300, 200)];
+			root.wantsLayer = YES;
+			root.layer.backgroundColor = CGColorCreateGenericRGB(1, 1, 1, 1);
+			window.contentView = root;
 
-		MetalView *metal = [[MetalView alloc] initWithFrame: NSMakeRect(20, 20, 120, 100)];
-		[root addSubview: metal];
-		CAMetalLayer *layer = (CAMetalLayer *) metal.layer;
-		if (![layer isKindOfClass: [CAMetalLayer class]]) {
-			printf("FAIL: the view's layer is not a CAMetalLayer\n");
-			return 1;
+			MetalView *metal = [[MetalView alloc] initWithFrame: NSMakeRect(20, 20, 120, 100)];
+			[root addSubview: metal];
+			CAMetalLayer *layer = (CAMetalLayer *) metal.layer;
+			if (![layer isKindOfClass: [CAMetalLayer class]]) {
+				printf("FAIL: the view's layer is not a CAMetalLayer\n");
+				return 1;
+			}
+
+			NSView *sibling = [[NSView alloc] initWithFrame: NSMakeRect(180, 60, 100, 100)];
+			sibling.wantsLayer = YES;
+			sibling.layer.backgroundColor = CGColorCreateGenericRGB(0, 0, 1, 1);
+			[root addSubview: sibling];
+
+			[window orderFront: nil];
+			spin(0.5);
+
+			step("uncovered", layer, NO, forcedGL, YES);
+			// this takes the layer out of its window for a moment
+			[root.layer insertSublayer: layer below: sibling.layer];
+			step("reordered", layer, NO, forcedGL, YES);
+			[sibling setFrameOrigin: NSMakePoint(100, 60)];
+			step("covered", layer, YES, forcedGL, YES);
+			[sibling setFrameOrigin: NSMakePoint(180, 60)];
+			step("uncovered-again", layer, NO, forcedGL, YES);
+			// a hidden view covers nothing
+			[sibling setHidden: YES];
+			[sibling setFrameOrigin: NSMakePoint(100, 60)];
+			step("hidden", layer, NO, forcedGL, NO);
+			[sibling setHidden: NO];
+			step("shown", layer, YES, forcedGL, YES);
+			[sibling setFrameOrigin: NSMakePoint(180, 60)];
+
+			[CATransaction setDisableActions: YES];
+			layer.opacity = 0.5;
+			own("half-opaque", layer, YES, forcedGL, 40, 150, 0xFF8080);
+			layer.opacity = 1;
+			own("opaque-again", layer, NO, forcedGL, 40, 150, 0xFF0000);
+
+			CALayer *sublayer = [CALayer layer];
+			sublayer.frame = CGRectMake(10, 10, 40, 40);
+			sublayer.backgroundColor = CGColorCreateGenericRGB(0, 1, 0, 1);
+			[layer addSublayer: sublayer];
+			own("sublayer", layer, YES, forcedGL, 50, 150, 0x00FF00);
+			[sublayer removeFromSuperlayer];
+			own("no-sublayer", layer, NO, forcedGL, 50, 150, 0xFF0000);
+
+			layer.cornerRadius = 20;
+			layer.masksToBounds = YES;
+			own("rounded", layer, YES, forcedGL, 22, 178, 0xFFFFFF);
+			layer.cornerRadius = 0;
+			layer.masksToBounds = NO;
+			own("square-again", layer, NO, forcedGL, 22, 178, 0xFF0000);
+
+			layer.transform = CATransform3DMakeScale(0.5, 0.5, 1);
+			own("scaled", layer, YES, forcedGL, 130, 90, 0xFFFFFF);
+			layer.transform = CATransform3DIdentity;
+			own("unscaled", layer, NO, forcedGL, 130, 90, 0xFF0000);
+
+			[window orderOut: nil];
 		}
-
-		NSView *sibling = [[NSView alloc] initWithFrame: NSMakeRect(180, 60, 100, 100)];
-		sibling.wantsLayer = YES;
-		sibling.layer.backgroundColor = CGColorCreateGenericRGB(0, 0, 1, 1);
-		[root addSubview: sibling];
-
-		[window orderFront: nil];
-		spin(0.5);
-
-		step("uncovered", layer, NO, forcedGL, YES);
-		// this takes the layer out of its window for a moment
-		[root.layer insertSublayer: layer below: sibling.layer];
-		step("reordered", layer, NO, forcedGL, YES);
-		[sibling setFrameOrigin: NSMakePoint(100, 60)];
-		step("covered", layer, YES, forcedGL, YES);
-		[sibling setFrameOrigin: NSMakePoint(180, 60)];
-		step("uncovered-again", layer, NO, forcedGL, YES);
-		// a hidden view covers nothing
-		[sibling setHidden: YES];
-		[sibling setFrameOrigin: NSMakePoint(100, 60)];
-		step("hidden", layer, NO, forcedGL, NO);
-		[sibling setHidden: NO];
-		step("shown", layer, YES, forcedGL, YES);
-
-		[window orderOut: nil];
 		printf(failures ? "FAILED\n" : "OK\n");
 		return failures ? 1 : 0;
 	}

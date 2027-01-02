@@ -24,6 +24,7 @@
 #import "../NSCGSDraggingManager.h"
 #import "X11Crossing.h"
 #import "../private-include/AppKit/NSEventTime.h"
+#import "X11SubWindow.h"
 #import "X11Window.h"
 #import "X11AppMenu.h"
 #import "../private-include/AppKit/NSGlobalMenu+Private.h"
@@ -593,7 +594,13 @@ static int errorHandler(Display *display, XErrorEvent *errorEvent) {
         break;
 
     case Expose:
-        // Painting the window again is the window system's window's to report (see CGSToplevelEvent).
+        // Painting the window again is the window system's window's to report (see CGSToplevelEvent), except for the
+        // child windows, which it does not know. A series of events for one of them ends with the count 0.
+        if (window == nil && ev->xexpose.count == 0)
+            for (X11Window *parent in [_windowsByID allValues])
+                for (id child in [parent orderedSubWindows])
+                    if ([child isKindOfClass: [X11SubWindow class]] && (Window) [child nativeWindow] == ev->xexpose.window)
+                        [child windowSystemDidExpose];
         break;
 
     case GraphicsExpose:

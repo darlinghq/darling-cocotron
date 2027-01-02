@@ -34,13 +34,14 @@ int main(void) {
         [button setImagePosition:NSImageLeft];
         [button sizeToFit];
         assert(NSEqualSizes(closed, [button frame].size));
-        // Ordinary image-only buttons still measure their explicit image.
+        // Ordinary image-only buttons still measure their explicit image, a square one with 10 points around it
+        // (black-box observation on macOS 10.14.4, see appkit-square-button-sizes.m).
         NSButton *ordinary = [[NSButton alloc] initWithFrame:NSZeroRect];
         [ordinary setBezelStyle:NSRegularSquareBezelStyle];
         [ordinary setImagePosition:NSImageOnly];
         [ordinary setImage:glyph];
         [ordinary sizeToFit];
-        assert(NSEqualSizes(closed, [ordinary frame].size));
+        assert(NSEqualSizes(NSMakeSize(glyphSize.width + 10, glyphSize.height + 10), [ordinary frame].size));
         [ordinary setImage:nil];
         [ordinary sizeToFit];
         assert([ordinary frame].size.width < closed.width);

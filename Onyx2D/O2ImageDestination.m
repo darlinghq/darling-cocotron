@@ -229,6 +229,7 @@ bool O2ImageDestinationFinalize(O2ImageDestinationRef self) {
         break;
 
     case O2ImageFileTIFF:
+        written = written && !((O2TIFFEncoderRef) self->_encoder)->_failed;
         O2TIFFEncoderEnd(self->_encoder);
         O2TIFFEncoderDealloc(self->_encoder);
         self->_encoder = NULL;

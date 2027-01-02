@@ -1,7 +1,7 @@
 #!/bin/bash
 # SPDX-License-Identifier: MIT
 # Copyright (C) 2026 Lubos Dolezel
-# Runs tests/appkit-wayland-ping.m ($1, with the mode $4: stall or fork) against a small test compositor
+# Runs tests/appkit-wayland-ping.m ($1, with the mode $4: stall, fork or order) against a small test compositor
 # (wayland-ping-server.c) that pings the client every 400 ms from its first acknowledged configure on. xdg_wm_base.ping
 # is answered from the main run loop only, so a client whose main thread is blocked must look hung. The test passes
 # when every ping is answered promptly while the main thread is idle in the run loop, no pong is sent during the 2.5 s

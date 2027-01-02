@@ -62,6 +62,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTableCornerView.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSTextInspectorBarView.h"
 #include <pthread.h>
 
 NSString *const NSScrollViewDidEndLiveScrollNotification =
@@ -182,6 +183,10 @@ static const char NSScrollViewMotionKey;
 + (NSSize) _frameSizeForContentSize: (NSSize) contentSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
 + (CGFloat) _legacyThicknessOfScrollerClass: (Class) scrollerClass controlSize: (NSControlSize) controlSize scrollerStyle: (NSScrollerStyle) scrollerStyle;
 + (NSSize) _contentSizeForFrameSize: (NSSize) frameSize horizontalScrollerLength: (CGFloat) horizontalScrollerLength verticalScrollerLength: (CGFloat) verticalScrollerLength borderType: (NSBorderType) borderType;
+@end
+
+@interface NSScroller (NSScrollViewDirection)
+- (void) _setHorizontalInScrollView: (BOOL) horizontal;
 @end
 
 @interface NSView (NSScrollViewDisplayPass)
@@ -368,8 +373,50 @@ static Class _rulerViewClass = nil;
     return _rulerViewClass;
 }
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    // Rulers are left out of the subviews: -initWithCoder: does not adopt them, so a decoded one would stay as a stray view
+    NSMutableArray *subviews = _subviews;
+    NSMutableArray *archived = [subviews mutableCopy];
+    NSRulerView *horizontalRuler = NS_EXTRA(NSScrollView, self)->_horizontalRuler;
+    NSRulerView *verticalRuler = NS_EXTRA(NSScrollView, self)->_verticalRuler;
+    if (horizontalRuler != nil)
+        [archived removeObjectIdenticalTo: horizontalRuler];
+    if (verticalRuler != nil)
+        [archived removeObjectIdenticalTo: verticalRuler];
+    _subviews = archived;
+    @try {
+        [super encodeWithCoder: coder];
+    } @finally {
+        _subviews = subviews;
+        [archived release];
+    }
+
+    unsigned flags = NS_EXTRA(NSScrollView, self)->_borderType & 0x03;
+    flags |= NS_EXTRA(NSScrollView, self)->_hasVerticalScroller ? 0x10 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller ? 0x20 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_autohidesScrollers ? 0x200 : 0;
+    flags |= NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling ? 0x10000 : 0;
+    [coder encodeInt: flags forKey: @"NSsFlags"];
+    [coder encodeObject: _clipView forKey: @"NSContentView"];
+    [coder encodeObject: _verticalScroller forKey: @"NSVScroller"];
+    [coder encodeObject: _horizontalScroller forKey: @"NSHScroller"];
+    [coder encodeObject: _headerClipView forKey: @"NSHeaderClipView"];
+    [coder encodeObject: _cornerView forKey: @"NSCornerView"];
+    NSSwappedFloat amounts[4] = {
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_horizontalPageScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_verticalPageScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_horizontalLineScroll),
+        NSSwapHostFloatToBig(NS_EXTRA(NSScrollView, self)->_verticalLineScroll),
+    };
+    [coder encodeBytes: (const uint8_t *) amounts length: sizeof(amounts) forKey: @"NSScrollAmts"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_magnification forKey: @"NSMagnification"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_minMagnification forKey: @"NSMinMagnification"];
+    [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_maxMagnification forKey: @"NSMaxMagnification"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -388,6 +435,8 @@ static Class _rulerViewClass = nil;
         _verticalScroller = [[keyed decodeObjectForKey: @"NSVScroller"] retain];
         _horizontalScroller =
                 [[keyed decodeObjectForKey: @"NSHScroller"] retain];
+        [_verticalScroller _setHorizontalInScrollView: NO];
+        [_horizontalScroller _setHorizontalInScrollView: YES];
         [_verticalScroller setTarget: self];
         [_verticalScroller setAction: @selector(_verticalScroll:)];
         [_horizontalScroller setTarget: self];
@@ -530,6 +579,8 @@ static Class _rulerViewClass = nil;
         if (_cornerView == nil)
             [corner release];
 
+        [_verticalScroller _setHorizontalInScrollView: NO];
+        [_horizontalScroller _setHorizontalInScrollView: YES];
         [_verticalScroller setTarget: self];
         [_verticalScroller setAction: @selector(_verticalScroll:)];
         [_horizontalScroller setTarget: self];
@@ -561,6 +612,24 @@ static Class _rulerViewClass = nil;
         [_horizontalScroller removeFromSuperview];
 }
 
+- (_NSTextInspectorBarView *) _inspectorBarView {
+    return (_NSTextInspectorBarView *) NS_EXTRA(NSScrollView, self)->_inspectorBarView;
+}
+
+// A text view's formatting bar lies above everything else in the scroll view.
+- (void) _setInspectorBarView: (_NSTextInspectorBarView *) bar {
+    NSView *old = NS_EXTRA(NSScrollView, self)->_inspectorBarView;
+
+    if (bar == old)
+        return;
+    NS_EXTRA(NSScrollView, self)->_inspectorBarView = [bar retain];
+    [old removeFromSuperview];
+    [old release];
+    if (bar != nil)
+        [self addSubview: bar];
+    [self tile];
+}
+
 // How much room the find bar takes while it is shown: its frame's height.
 - (CGFloat) _findBarHeight {
     NSView *bar = NS_EXTRA(NSScrollView, self)->_findBarView;
@@ -582,6 +651,7 @@ static Class _rulerViewClass = nil;
 // Not followed: on macOS 26.7.3 the content reaches under them also with a header view.
 - (BOOL) _hasViewAboveContent {
     return [self _headerView] != nil || ([self rulersVisible] && [self hasHorizontalRuler]) ||
+           NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil ||
            ([self _findBarHeight] > 0 &&
             NS_EXTRA(NSScrollView, self)->_findBarPosition != NSScrollViewFindBarPositionBelowContent);
 }
@@ -594,6 +664,11 @@ static Class _rulerViewClass = nil;
         covered = MIN(covered, bounds.size.height);
         bounds.origin.y += covered;
         bounds.size.height -= covered;
+    }
+    if (NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil) {
+        CGFloat height = MIN([_NSTextInspectorBarView barHeight], bounds.size.height);
+        bounds.origin.y += height;
+        bounds.size.height -= height;
     }
     return bounds;
 }
@@ -909,6 +984,9 @@ static Class _rulerViewClass = nil;
     if (_verticalScroller == nil) {
         _verticalScroller = [[NSScroller alloc]
                 initWithFrame: [self verticalScrollerFrame]];
+        [_verticalScroller _setHorizontalInScrollView: NO];
+        [_verticalScroller setScrollerStyle: [self scrollerStyle]];
+        [_verticalScroller setKnobStyle: [self scrollerKnobStyle]];
         [_verticalScroller
                 setAutoresizingMask: NSViewMinXMargin | NSViewHeightSizable];
         [_verticalScroller setTarget: self];
@@ -920,6 +998,9 @@ static Class _rulerViewClass = nil;
     if (_horizontalScroller == nil) {
         _horizontalScroller = [[NSScroller alloc]
                 initWithFrame: [self horizontalScrollerFrame]];
+        [_horizontalScroller _setHorizontalInScrollView: YES];
+        [_horizontalScroller setScrollerStyle: [self scrollerStyle]];
+        [_horizontalScroller setKnobStyle: [self scrollerKnobStyle]];
         [_horizontalScroller
                 setAutoresizingMask: NSViewMaxYMargin | NSViewWidthSizable];
         [_horizontalScroller setTarget: self];
@@ -992,6 +1073,7 @@ static Class _rulerViewClass = nil;
     [NS_EXTRA(NSScrollView, self)->_verticalRuler release];
     [NS_EXTRA(NSScrollView, self)->_backgroundColor release];
     [NS_EXTRA(NSScrollView, self)->_findBarView release];
+    [NS_EXTRA(NSScrollView, self)->_inspectorBarView release];
     NS_EXTRA_FREE(NSScrollView, self);
     [super dealloc];
 }
@@ -1304,10 +1386,12 @@ static Class _rulerViewClass = nil;
     [_clipView setDrawsBackground: value];
     if (!NS_EXTRA(NSScrollView, self)->_drawsBackground)
         [_clipView setCopiesOnScroll: NO];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBackgroundColor: (NSColor *) color {
     [_clipView setBackgroundColor: color];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setBorderType: (NSBorderType) borderType {
@@ -1322,6 +1406,7 @@ static Class _rulerViewClass = nil;
     [_verticalScroller removeFromSuperview];
     [_verticalScroller release];
     _verticalScroller = scroller;
+    [_verticalScroller _setHorizontalInScrollView: NO];
     [_verticalScroller setTarget: self];
     [_verticalScroller setAction: @selector(_verticalScroll:)];
 
@@ -1415,6 +1500,7 @@ static Class _rulerViewClass = nil;
     [_horizontalScroller removeFromSuperview];
     [_horizontalScroller release];
     _horizontalScroller = scroller;
+    [_horizontalScroller _setHorizontalInScrollView: YES];
     [_horizontalScroller setTarget: self];
     [_horizontalScroller setAction: @selector(_horizontalScroll:)];
 
@@ -1717,6 +1803,16 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
     if (NS_EXTRA(NSScrollView, self)->_findBarVisible)
         [NS_EXTRA(NSScrollView, self)->_findBarView setFrame: [self findBarFrame]];
 
+    if (NS_EXTRA(NSScrollView, self)->_inspectorBarView != nil) {
+        NSRect barFrame = [self _boundsBelowTitlebar];
+        // A scroll view lower than the bar gives it what there is below the title bar.
+        NSRect inner = [self _borderInsetBounds];
+        CGFloat top = NSMinY(inner) + MIN(NS_EXTRA(NSScrollView, self)->_automaticTopInset, NSHeight(inner));
+        barFrame.size.height = MIN([_NSTextInspectorBarView barHeight], NSMinY(barFrame) - top);
+        barFrame.origin.y -= barFrame.size.height;
+        [NS_EXTRA(NSScrollView, self)->_inspectorBarView setFrame: barFrame];
+    }
+
     frame = [self headerClipViewFrame];
     [_headerClipView setFrame: frame];
 
@@ -1872,8 +1968,7 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
         break;
 
     case NSLineBorder:
-        [[NSColor blackColor] set];
-        NSFrameRect(_bounds);
+        [[self graphicsStyle] drawTextFieldBorderInRect: _bounds bezeledNotLine: NO];
         break;
 
     case NSBezelBorder:

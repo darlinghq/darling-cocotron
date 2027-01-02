@@ -783,6 +783,34 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
     return nil;
 }
 
+- (NSDictionary *) desktopImageOptionsForScreen: (NSScreen *) screen {
+    // The host window system owns the desktop.
+    return nil;
+}
+
+- (BOOL) setDesktopImageURL: (NSURL *) url forScreen: (NSScreen *) screen
+                    options: (NSDictionary *) options error: (NSError **) error {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil];
+    return NO;
+}
+
+- (BOOL) showSearchResultsForQueryString: (NSString *) queryString {
+    // No desktop search application is provided by the workspace.
+    return NO;
+}
+
+#if __BLOCKS__
+- (void) requestAuthorizationOfType: (NSWorkspaceAuthorizationType) type
+                 completionHandler: (void (^)(NSWorkspaceAuthorization *, NSError *)) handler {
+    if (handler != nil)
+        dispatch_async(dispatch_get_main_queue(), ^{
+            handler(nil, [NSError errorWithDomain: NSCocoaErrorDomain
+                                             code: NSFeatureUnsupportedError userInfo: nil]);
+        });
+}
+#endif
+
 @end
 
 @implementation NSWorkspace (CocotronAdditions)
@@ -897,6 +925,18 @@ static char const *AdditionalLSOpenOptionsKey = "NSWorkspaceOpenConfiguration._a
     if (error)
         *error = nil;
     return [[[NSRunningApplication alloc] init] autorelease];
+}
+
+@end
+
+@implementation NSWorkspaceAuthorization
+@end
+
+// Does what the process itself may do; its errors are those of an ordinary file manager.
+@implementation NSFileManager (NSWorkspaceAuthorization)
+
++ (instancetype) fileManagerWithAuthorization: (NSWorkspaceAuthorization *) authorization {
+    return [[[self alloc] init] autorelease];
 }
 
 @end

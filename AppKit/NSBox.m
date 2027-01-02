@@ -31,6 +31,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSTextFieldCell.h>
 #import <Foundation/NSKeyedArchiver.h>
+#import "NSInterfacePart/NSGraphicsStyleInternal.h"
 
 @interface NSView (NSArchivedSubviews)
 - (void) _adoptArchivedSubviews: (NSArray *) views;
@@ -58,10 +59,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     [super encodeWithCoder: coder];
-    [coder encodeInt: NS_EXTRA(NSBox, self)->_borderType forKey: @"NSBox borderType"];
-    [coder encodeInt: NS_EXTRA(NSBox, self)->_titlePosition forKey: @"NSBox titlePosition"];
-    [coder encodeSize: _contentViewMargins forKey: @"NSBox contentViewMargins"];
-    [coder encodeObject: _titleCell forKey: @"NSBox titleCell"];
+    // the keys -initWithCoder: reads
+    [coder encodeInt: NS_EXTRA(NSBox, self)->_boxType forKey: @"NSBoxType"];
+    [coder encodeInt: NS_EXTRA(NSBox, self)->_borderType forKey: @"NSBorderType"];
+    [coder encodeInt: NS_EXTRA(NSBox, self)->_titlePosition forKey: @"NSTitlePosition"];
+    [coder encodeSize: _contentViewMargins forKey: @"NSOffsets"];
+    [coder encodeObject: _titleCell forKey: @"NSTitleCell"];
+    [coder encodeBool: NS_EXTRA(NSBox, self)->_isTransparent forKey: @"NSFullyTransparent"];
+    for (NSString *key in [NSArray arrayWithObjects: @"NSBorderWidth2", @"NSCornerRadius2", @"NSBorderColor2", @"NSFillColor2", nil])
+        [coder encodeObject: [[self _customBoxProperties] objectForKey: key] forKey: key];
     [coder encodeObject: [self contentView] forKey: @"NSContentView"];
 }
 
@@ -155,6 +161,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // Evidence: black-box observation on macOS 10.14.4 (tier 2) of -[NSBox titleFont] and -titleRect.
     // Test: appkit-box-aqua.m
     [_titleCell setFont: [NSFont systemFontOfSize: 11]];
+    NSColor *titleColor = [[self graphicsStyle] boxTitleColor];
+    if (titleColor != nil)
+        [_titleCell setTextColor: titleColor];
     NS_EXTRA(NSBox, self)->_borderType = NSGrooveBorder;
     NS_EXTRA(NSBox, self)->_titlePosition = NSAtTop;
     _contentViewMargins = NSMakeSize(5, 5);
@@ -330,6 +339,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setTitleFont: (NSFont *) font {
     [_titleCell setFont: font];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setContentView: (NSView *) view {
@@ -680,7 +690,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         // Ask the cell to draw itself now
         // TODO: Should we be doing some sort of clipping setup here?
         [_titleCell setControlView: self];
+        // QUIRK: the title of a new box follows the appearance: white at 85% under DarkAqua. Not documented. Evidence:
+        // black-box renders on macOS 10.14.4 (tier 2), where the text colour of the cell reads as labelColor.
+        // Test: tests/appkit-dark-control-parts.m
+        BOOL followsAppearance = NSAquaDrawsDark() && [_titleCell textColor] == nil;
+        if (followsAppearance)
+            [_titleCell setTextColor: [NSColor labelColor]];
         [_titleCell drawWithFrame: titleRect inView: self];
+        if (followsAppearance)
+            [_titleCell setTextColor: nil];
     }
 }
 
