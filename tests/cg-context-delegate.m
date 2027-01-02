@@ -448,19 +448,13 @@ static void testResetState(void) {
     CGColorSpaceRelease(rgb);
 }
 
-// An entry the way RenderBox lays it out: the kind in the low 32 bits of the
-// first word, the callback in the second.
+// A pointer-aligned {kind, callback} entry matching CGContextDelegateSetCallbacks.
 typedef struct {
-    uint64_t kind;
+    CGContextDelegateCallbackName kind;
     CGContextDelegateCallback callback;
 } CallbackEntry;
 
 static void testSetCallbacks(void) {
-#if !__LP64__
-    // The callback table of this SPI is made of two 64-bit words per entry (kind, function pointer); the SPI exists in
-    // 64-bit processes only, so the i386 slice has nothing to check here.
-    return;
-#endif
     TestState st;
     memset(&st, 0, sizeof(st));
     CGContextDelegateRef delegate = CGContextDelegateCreate(&st);

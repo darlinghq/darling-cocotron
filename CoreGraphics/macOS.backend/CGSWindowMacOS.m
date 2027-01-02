@@ -363,10 +363,10 @@ typedef struct {
 
 static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize size, void *context) {
     cgs_contents_copy *out = context;
-    if (bytes == NULL || size.width < 1 || size.height < 1)
+    if (bytes == NULL || !(size.width >= 1) || !(size.height >= 1))
         return;
     size_t w = (size_t) size.width, h = (size_t) size.height;
-    if (rowBytes < w * 4 || h > SIZE_MAX / rowBytes)
+    if (w > UINT32_MAX / 4 || rowBytes < w * 4 || h > UINT32_MAX / rowBytes)
         return;
     out->data = [[NSData alloc] initWithBytes: bytes length: h * rowBytes];
     if (out->data != nil) {
@@ -377,18 +377,19 @@ static void copyContentsForPresent(const void *bytes, size_t rowBytes, CGSize si
 }
 
 - (void) presentRect: (CGRect) rect {
-    if (_invalidated || _hwin == NULL)
+    if (_invalidated || __atomic_load_n(&_hwin, __ATOMIC_ACQUIRE) == NULL || CGRectIsEmpty(rect) || CGRectIsNull(rect))
         return;
     cgs_contents_copy copy = {nil, 0, 0, 0};
     [self withContentsFunction: copyContentsForPresent context: &copy];
     if (copy.data == nil)
         return;
+    [self setPresentedBackingScale: 120 integerScale: 1 logicalSize: CGSizeMake(copy.width, copy.height)];
     [self presentBackingBytes: [copy.data bytes]
                         width: copy.width
                        height: copy.height
                   bytesPerRow: copy.rowBytes
                        damage: rect
-                       opaque: YES
+                       opaque: !(_styleFlags & kCGSWindowStyleTransparent)
                         owner: copy.data];
     [copy.data release];
 }
