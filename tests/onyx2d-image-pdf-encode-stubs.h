@@ -185,7 +185,16 @@ typedef O2ColorSpace *O2ColorSpaceRef;
 typedef enum { kO2ColorSpaceModelMonochrome, kO2ColorSpaceModelRGB, kO2ColorSpaceModelCMYK,
                kO2ColorSpaceModelIndexed } O2ColorSpaceModel;
 static O2ColorSpaceModel O2ColorSpaceGetModel(O2ColorSpace *space) {
-    return space->components == 1 ? kO2ColorSpaceModelMonochrome : kO2ColorSpaceModelRGB;
+    switch (space->components) {
+    case -1:
+        return kO2ColorSpaceModelIndexed;
+    case 1:
+        return kO2ColorSpaceModelMonochrome;
+    case 4:
+        return kO2ColorSpaceModelCMYK;
+    default:
+        return kO2ColorSpaceModelRGB;
+    }
 }
 static int O2ColorSpaceGetNumberOfComponents(O2ColorSpace *space) {
     return space->components;
@@ -258,10 +267,16 @@ static unsigned O2Image_8u_mul_8u_div_255(unsigned a, unsigned b) { return O2Pre
 static void *NSZoneMalloc(void *zone, size_t size) { return malloc(size); }
 static void NSZoneFree(void *zone, void *memory) { free(memory); }
 
-// Direct gray/RGB layouts go through the real encoder's packed path. The layouts below
-// byte precision exercise the PDF stream size and padding through this stand-in reader.
+// Direct gray/RGB layouts go through the real encoder's packed path. The other
+// layouts come here: one color for the rows the data holds, a blank span for
+// the others.
+#define ONYX2D_STATIC_INLINE static inline
+static const void *directBytes(O2ImageRef image) { return image->_directBytes; }
+#include "rows.inc"
 static O2argb8u *O2Image_read_argb8u(O2ImageRef image, int x, int y, O2argb8u *span, int count) {
-    memset(span, 0, count * sizeof(*span));
+    bool there = O2ImageGetRow(image, y) != NULL;
+    for (int i = 0; i < count; i++)
+        span[i] = there ? (O2argb8u) {200, 200, 200, 255} : (O2argb8u) {0, 0, 0, 0};
     return NULL;
 }
 static void O2ImageBilinear_largb8u_PRE(O2ImageRef image, int x, int y, O2argb8u *span, int count, O2AffineTransform map) {

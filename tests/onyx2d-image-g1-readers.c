@@ -1,6 +1,6 @@
 // Checks the spans O2Image's 1-bit gray readers write: no more than the length
-// asked for, nothing past the end of the row or of its bytes, and nothing for
-// a row the data does not hold. Run tests/onyx2d-image-g1-readers.sh, which extracts the
+// asked for, nothing past the end of the row or of its bytes, and zeros for a
+// row the data does not hold. Run tests/onyx2d-image-g1-readers.sh, which extracts the
 // functions from Onyx2D/O2Image.m. Spans and pixels are allocated at their
 // exact size, so that AddressSanitizer sees any access outside them.
 
@@ -24,6 +24,8 @@ typedef struct {
     const void *_directBytes;
     size_t _bytesPerRow;
     size_t _directLength;
+    size_t _bitsPerPixel;
+    int _isMask;
 } O2Image;
 
 static const void *directBytes(O2Image *self) {
@@ -56,8 +58,9 @@ static int check(O2Image *image, int x, int y, int length, int hasRow) {
     for (int i = 0; i < (int) entries; i++) {
         int written = hasRow && i < length && x + i < (int) image->_width &&
                       (size_t) (x + i) / 8 < image->_bytesPerRow;
-        int gray = written ? (bit(x + i, y) ? 255 : 0) : UNTOUCHED;
-        int opaque = written ? 255 : UNTOUCHED;
+        int zeroed = !hasRow && i < length;
+        int gray = written ? (bit(x + i, y) ? 255 : 0) : zeroed ? 0 : UNTOUCHED;
+        int opaque = written ? 255 : zeroed ? 0 : UNTOUCHED;
         ok &= span[i].r == gray && span[i].g == gray && span[i].b == gray &&
               span[i].a == opaque && alpha[i] == gray;
     }
@@ -78,7 +81,7 @@ int main(void) {
 
     // Every start in the row and every length, up to past the row end. A
     // negative length writes nothing either.
-    O2Image image = {WIDTH, pixels, ROW_BYTES, HEIGHT * ROW_BYTES};
+    O2Image image = {WIDTH, pixels, ROW_BYTES, HEIGHT * ROW_BYTES, 1};
     for (int y = 0; y < HEIGHT; y++)
         for (int x = 0; x < WIDTH; x++)
             for (int length = -1; length <= WIDTH - x + 9; length++)
@@ -95,9 +98,10 @@ int main(void) {
 
     // Rows of fewer bytes than the width needs, down to none.
     for (size_t rowBytes = 0; rowBytes <= 2; rowBytes++) {
-        uint8_t *bytes = malloc(rowBytes);
-        memcpy(bytes, pixels, rowBytes);
-        O2Image narrow = {64, bytes, rowBytes, rowBytes};
+        // The data holds all 64 pixels; only bytesPerRow is short.
+        uint8_t *bytes = malloc(8);
+        memcpy(bytes, pixels, 8);
+        O2Image narrow = {64, bytes, rowBytes, 8, 1};
         for (int x = 0; x < 64; x++)
             for (int length = 0; length <= 20; length++)
                 if (!check(&narrow, x, 0, length, 1))
@@ -108,7 +112,7 @@ int main(void) {
     // Data that ends one byte short of the last row, and a row below the image.
     uint8_t *cut = malloc(HEIGHT * ROW_BYTES - 1);
     memcpy(cut, pixels, HEIGHT * ROW_BYTES - 1);
-    O2Image truncated = {WIDTH, cut, ROW_BYTES, HEIGHT * ROW_BYTES - 1};
+    O2Image truncated = {WIDTH, cut, ROW_BYTES, HEIGHT * ROW_BYTES - 1, 1};
     if (!check(&truncated, 0, HEIGHT - 2, 4, 1) || !check(&truncated, 0, HEIGHT - 1, 4, 0) ||
         !check(&truncated, 13, HEIGHT - 1, 4, 0) || !check(&truncated, 13, HEIGHT, 4, 0))
         return 1;

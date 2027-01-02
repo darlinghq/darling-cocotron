@@ -331,10 +331,12 @@ int main(void) {
 
         checkPattern32(renderer, 13, 13, 64, 13 * 64, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, 255, "dirty unpack/PBO padded");
         checkPattern32(renderer, 13, 13, 52, 13 * 52, kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Big, 255, "dirty unpack/PBO tight");
-        uint8_t tiny[16] = {0};
-        CGImageRef truncImg = makeImageWithBytes(13, 13, 8, 32, 64, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, tiny, sizeof(tiny));
-        verifyRejectedAsTransparent(renderer, truncImg, 13, 13, "dirty unpack/PBO fallback");
-        CGImageRelease(truncImg);
+        // A 16 bit byte order on 32 bit pixels is not uploaded.
+        uint8_t refused[13 * 64];
+        memset(refused, 0xFF, sizeof(refused));
+        CGImageRef refusedImg = makeImageWithBytes(13, 13, 8, 32, 64, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder16Little, refused, sizeof(refused));
+        verifyRejectedAsTransparent(renderer, refusedImg, 13, 13, "dirty unpack/PBO fallback");
+        CGImageRelease(refusedImg);
 
         GLint rl = -1, al = -1, sp = -1, sr = -1, sb = -1, pb = -1;
         glGetIntegerv(GL_UNPACK_ROW_LENGTH, &rl);
@@ -378,13 +380,21 @@ int main(void) {
         uint8_t badFmtPx[16];
         memset(badFmtPx, 0xFF, sizeof(badFmtPx));
         CGColorSpaceRef rgb = CGColorSpaceCreateDeviceRGB();
-        // A row too short for its pixels never becomes an image (black-box observation, macOS 26.7.3).
-        CGImageRef shortRows = makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf));
-        CHECK(shortRows == NULL, "an image was made of rows shorter than its pixels");
-        CGImageRelease(shortRows);
+        // macOS makes no image of data that lacks rows (26.7.3 and 15.8.3,
+        // https://github.com/cristim/darling/actions/runs/51236326322), of rows shorter than their pixels, of no columns (26.7.3,
+        // https://github.com/cristim/darling/actions/runs/51220479477) or of empty data (26.7.3 and 15.8.3,
+        // https://github.com/cristim/darling/actions/runs/53116976316).
+        struct { CGImageRef img; const char *name; } never[] = {
+            {makeImageWithSpace(13, 2, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, sizeof(smallBuf)), "undersized bpr"},
+            {makeImageWithSpace(0, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, sizeof(onePx)), "zero width"},
+            {makeImageWithSpace(4, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, 0), "empty CFData"},
+            {makeImageWithSpace(13, 13, 8, 32, 64, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, smallBuf, 16), "data lacking rows"},
+        };
+        for (size_t i = 0; i < sizeof(never) / sizeof(never[0]); i++) {
+            CHECK(never[i].img == NULL, "%s: CGImageCreate made an image", never[i].name);
+            CGImageRelease(never[i].img);
+        }
         struct { CGImageRef img; CGFloat w, h; const char *name; } rejects[] = {
-            {makeImageWithSpace(0, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, sizeof(onePx)), 4, 4, "zero width"},
-            {makeImageWithSpace(4, 4, 8, 32, 16, rgb, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Little, onePx, 0), 4, 4, "empty CFData"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGBitmapByteOrder16Little | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "16Little byteOrder on 32bpp"},
             {makeImageWithSpace(2, 2, 8, 32, 8, rgb, kCGImagePixelFormatRGB101010 | kCGImageAlphaPremultipliedLast, badFmtPx, sizeof(badFmtPx)), 2, 2, "non-packed pixel format"},
         };

@@ -77,6 +77,7 @@ struct O2Image {
     O2BitmapInfo _bitmapInfo;
     const uint8_t *_directBytes;
     size_t _directLength;
+    BOOL _isMask;
     O2ReadArgb8uFn _read_argb8u;
     int readCalls;
     int readPixels;

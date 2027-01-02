@@ -11,7 +11,7 @@ trap 'rm -rf "$out"' EXIT
 {
     sed -n '/^static inline [A-Za-z0-9_]* RI_\(MIN\|MAX\|INT_CLAMP\)(.*{$/,/^}$/p' \
         "$tests/../Onyx2D/include/Onyx2D/VGmath.h"
-    for start in 'const void \*scanlineAtY(' 'O2argb8u \*O2ImageRead_G1_to_argb8u('; do
+    for start in 'const void \*scanlineAtY(' 'uint8_t blankSample(' 'const uint8_t \*scanlineOrBlank(' 'O2argb8u \*O2ImageRead_G1_to_argb8u('; do
         sed -n "/^ONYX2D_STATIC[A-Z_]* $start.*{\$/,/^}\$/p" "$source"
     done
     sed -n '/^static inline uint32_t grayWord(/,/^}$/p' "$source"

@@ -32,6 +32,8 @@ extract_blend
 
 # Working tree (optimized).
 {
+    extract_fn "$root/Onyx2D/O2Image.m" 'ONYX2D_STATIC_INLINE uint8_t blankSample('
+    extract_fn "$root/Onyx2D/O2Image.m" 'ONYX2D_STATIC const uint8_t *scanlineOrBlank('
     extract_fn "$root/Onyx2D/O2Image.m" 'O2ImageReadTileSpanExtendEdge_largb8u_PRE('
     extract_fn "$root/Onyx2D/O2Image.m" 'O2ImageReadRowSlice_largb8u_PRE('
     extract_fn "$root/Onyx2D/O2Image.m" 'O2ImageIsDirectBGRA8888('

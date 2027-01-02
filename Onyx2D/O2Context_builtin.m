@@ -1541,7 +1541,8 @@ ONYX2D_STATIC BOOL drawImagePixelForPixel(O2Context_builtin *self,
     int height = (int) O2ImageGetHeight(image);
     size_t bytesPerRow = O2ImageGetBytesPerRow(image);
     const uint8_t *bytes = convert ? NULL : [image directBytes];
-    if (!convert && (bytes == NULL || [[image directData] length] < bytesPerRow * height))
+    // Check the last row before the direct path.
+    if (!convert && (bytes == NULL || O2ImageGetRow(image, height - 1) == NULL))
         return NO;
 
     /* The image's pixels in the surface, within the clip. */
@@ -1850,6 +1851,10 @@ ONYX2D_STATIC O2ImageRef createImageInSurfaceSpace(O2Context_builtin *self,
 }
 
 - (void) drawImage: (O2Image *) image inRect: (O2Rect) rect {
+    // An empty surface (a zero-size layer) has no pixel for the edge readers to repeat.
+    if (O2ImageGetWidth(image) == 0 || O2ImageGetHeight(image) == 0)
+        return;
+
     if ([self beginShadowGroup]) {
         [self drawImage: image inRect: rect];
         [self endTransparencyLayer];

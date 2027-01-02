@@ -282,6 +282,9 @@ O2argb8u *O2ImageRead_I8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
 O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self, int x, int y,
                                                 O2argb32f *span, int length);
 
+// Row y of the pixels, or NULL when the data does not hold it
+const void *O2ImageGetRow(O2Image *self, int y);
+
 O2argb8u *O2Image_read_argb8u(O2Image *self, int x, int y, O2argb8u *span,
                               int length);
 O2argb32f *O2Image_read_argb32f(O2Image *self, int x, int y, O2argb32f *span,

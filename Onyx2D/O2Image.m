@@ -45,9 +45,24 @@
 
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y);
 
+// What a reader gives for a pixel that the data does not hold: zero, but for an image mask the sample that paints
+// nothing, as masks do on macOS 26.7.3.
+ONYX2D_STATIC_INLINE uint8_t blankSample(O2Image *self) {
+    return self->_isMask ? 0xFF : 0;
+}
+
+// The row, or NULL with the span blanked when the data does not hold it: what a reader leaves there is painted and
+// written into encoded files.
+ONYX2D_STATIC const uint8_t *scanlineOrBlank(O2Image *self, int y, void *span, NSInteger spanBytes) {
+    const uint8_t *scanline = scanlineAtY(self, y);
+    if (scanline == NULL && spanBytes > 0)
+        memset(span, blankSample(self), spanBytes);
+    return scanline;
+}
+
 ONYX2D_STATIC O2argb8u *O2ImageRead_G1_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
     // scanlineAtY loads the pixel bytes on first use
-    const uint8_t *src = (const uint8_t *)scanlineAtY(self, y);
+    const uint8_t *src = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     if (src == NULL)
         return NULL;
     // The data may hold fewer pixels a row than the width says
@@ -66,7 +81,7 @@ ONYX2D_STATIC O2argb8u *O2ImageRead_G1_to_argb8u(O2Image *self, int x, int y, O2
 
 ONYX2D_STATIC uint8_t *O2ImageRead_G1_to_A8(O2Image *self, int x, int y, uint8_t *alpha, int length) {
     // scanlineAtY loads the pixel bytes on first use
-    const uint8_t *src = (const uint8_t *)scanlineAtY(self, y);
+    const uint8_t *src = scanlineOrBlank(self, y, alpha, length * (NSInteger) sizeof(*alpha));
     if (src == NULL)
         return NULL;
     // The data may hold fewer pixels a row than the width says
@@ -89,7 +104,7 @@ ONYX2D_STATIC_INLINE int smallGrayAtColumn(O2Image *self, const uint8_t *row, NS
 }
 
 ONYX2D_STATIC O2argb8u *readSmallGray_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length) {
-    const uint8_t *row = scanlineAtY(self, y);
+    const uint8_t *row = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int gray;
     for (NSInteger i = 0; row != NULL && i < length && (gray = smallGrayAtColumn(self, row, x + i)) >= 0; i++)
         span[i] = (O2argb8u) {.r = gray, .g = gray, .b = gray, .a = 255};
@@ -97,7 +112,7 @@ ONYX2D_STATIC O2argb8u *readSmallGray_argb8u(O2Image *self, int x, int y, O2argb
 }
 
 ONYX2D_STATIC uint8_t *readSmallGray_A8(O2Image *self, int x, int y, uint8_t *alpha, int length) {
-    const uint8_t *row = scanlineAtY(self, y);
+    const uint8_t *row = scanlineOrBlank(self, y, alpha, length * (NSInteger) sizeof(*alpha));
     int gray;
     for (NSInteger i = 0; row != NULL && i < length && (gray = smallGrayAtColumn(self, row, x + i)) >= 0; i++)
         alpha[i] = gray;
@@ -194,7 +209,9 @@ static O2argb32f *readWide_argb32f(O2Image *self, int x, int y, O2argb32f *span,
     if (scanline == NULL || !wideLayout(&layout, self->_bitsPerComponent, self->_bitsPerPixel, self->_colorSpace,
                                         self->_bitmapInfo))
     {
-        memset(span, 0, length * sizeof(O2argb32f));
+        float blank = blankSample(self) / 255.0f;
+        for (int i = 0; i < length; i++)
+            span[i] = (O2argb32f) {.r = blank, .g = blank, .b = blank, .a = blank};
         return NULL;
     }
 
@@ -262,9 +279,11 @@ static O2argb8u *readWide_argb8u(O2Image *self, int x, int y, O2argb8u *span, in
     if (self->_bitsPerComponent == 16 &&
         wideLayout(&layout, 16, self->_bitsPerPixel, self->_colorSpace, self->_bitmapInfo) &&
         !layout.isFloat && layout.components <= 3) {
-        const uint8_t *row = scanlineAtY(self, y);
+        const uint8_t *row = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
+        if (row == NULL)
+            return NULL;
         int count = length;
-        if (row == NULL || x < 0 || (size_t) x >= self->_width)
+        if (x < 0 || (size_t) x >= self->_width)
             count = 0;
         else if ((size_t) length > self->_width - x)
             count = (int) (self->_width - x);
@@ -322,11 +341,13 @@ static O2argb8u *readWide_argb8u(O2Image *self, int x, int y, O2argb8u *span, in
 static uint8_t *readGray16_A8(O2Image *self, int x, int y, uint8_t *span, int length) {
     if (length <= 0)
         return NULL;
-    const uint8_t *row = scanlineAtY(self, y);
+    const uint8_t *row = scanlineOrBlank(self, y, span, length);
+    if (row == NULL)
+        return NULL;
     O2BitmapInfo order = self->_bitmapInfo & kO2BitmapByteOrderMask;
     BOOL little = order == kO2BitmapByteOrder16Little || order == kO2BitmapByteOrder32Little;
     int count = length;
-    if (row == NULL || x < 0 || (size_t) x >= self->_width)
+    if (x < 0 || (size_t) x >= self->_width)
         count = 0;
     else if ((size_t) length > self->_width - x)
         count = (int) (self->_width - x);
@@ -552,6 +573,11 @@ ONYX2D_STATIC BOOL initFunctionsForIndexedColorSpace(O2Image *self,
                                                      O2BitmapInfo bitmapInfo)
 {
 
+    // The reader takes one index a pixel, of up to 8 bits.
+    if (bitsPerPixel != bitsPerComponent ||
+        !(bitsPerPixel == 1 || bitsPerPixel == 2 || bitsPerPixel == 4 || bitsPerPixel == 8))
+        return NO;
+
     switch ([[(O2ColorSpace_indexed *) colorSpace baseColorSpace] type]) {
 
     case kO2ColorSpaceModelRGB:
@@ -606,9 +632,6 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
 
     O2WideLayout wide;
     if (wideLayout(&wide, bitsPerComponent, bitsPerPixel, colorSpace, self->_bitmapInfo)) {
-        // Rows must hold the pixels the readers walk, or the last row would be read past the data.
-        if (self->_width > self->_bytesPerRow / (bitsPerPixel / 8))
-            return NO;
         self->_read_argb8u = readWide_argb8u;
         self->_read_argb32f = readWide_argb32f;
         if (bitsPerComponent == 16 && !wide.isFloat && wide.components == 1 && !wide.hasAlphaComponent)
@@ -623,10 +646,6 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
         return YES;
     }
 
-    if (bitsPerComponent == 8 && bitsPerPixel >= 8 && bitsPerPixel % 8 == 0 &&
-        self->_width > self->_bytesPerRow / (bitsPerPixel / 8))
-        return NO;
-
     switch ([colorSpace type]) {
     case kO2ColorSpaceModelMonochrome:
         return initFunctionsForMonochrome(self, bitsPerComponent, bitsPerPixel,
@@ -640,6 +659,11 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     default:
         return NO;
     }
+}
+
+// An image has pixels: the edge readers would ask one without for column or row -1.
+- (BOOL) mayBeEmpty {
+    return NO;
 }
 
 - initWithWidth: (size_t) width
@@ -675,6 +699,21 @@ ONYX2D_STATIC BOOL initFunctionsForParameters(O2Image *self,
     _directLength = 0;
 
     _clampExternalPixels = NO; // only do this if premultiplied format
+
+    if ((width == 0 || height == 0) && ![self mayBeEmpty]) {
+        NSLog(@"O2Image: no image of size %zu x %zu", width, height);
+        [self release];
+        return nil;
+    }
+
+    // The readers walk `width` pixels along each row, so a row must hold them.
+    if (bitsPerPixel == 0 || width > (SIZE_MAX - 7) / bitsPerPixel ||
+        bytesPerRow < (width * bitsPerPixel + 7) / 8) {
+        NSLog(@"O2Image: %zu bytes per row do not hold %zu pixels of %zu bits", bytesPerRow, width, bitsPerPixel);
+        [self release];
+        return nil;
+    }
+
     if (!initFunctionsForParameters(self, bitsPerComponent, bitsPerPixel,
                                     colorSpace, bitmapInfo)) {
         NSLog(@"O2Image failed to init with bpc=%zu, "
@@ -943,12 +982,19 @@ ONYX2D_STATIC_INLINE const void *directBytes(O2Image *self) {
 ONYX2D_STATIC_INLINE const void *scanlineAtY(O2Image *self, int y) {
     const void *bytes = directBytes(self);
 
-    // Counted in whole rows, so that no product can wrap.
-    if (y < 0 || self->_bytesPerRow == 0 ||
-        (size_t) y >= self->_directLength / self->_bytesPerRow)
+    size_t rowBytes = (self->_width * self->_bitsPerPixel + 7) / 8;
+
+    // A row is there when its pixels are: the last one need not be padded to bytesPerRow. Divided, not multiplied,
+    // so that nothing can wrap.
+    if (y < 0 || rowBytes == 0 || rowBytes > self->_directLength ||
+        (y > 0 && self->_bytesPerRow > (self->_directLength - rowBytes) / (size_t) y))
         return NULL;
 
     return bytes + self->_bytesPerRow * (size_t) y;
+}
+
+const void *O2ImageGetRow(O2Image *self, int y) {
+    return scanlineAtY(self, y);
 }
 
 - (NSData *) directData {
@@ -976,18 +1022,27 @@ O2ImageRef O2ImageCreate(size_t width, size_t height, size_t bitsPerComponent,
                          BOOL shouldInterpolate,
                          O2ColorRenderingIntent renderingIntent)
 {
-    return [[O2Image alloc] initWithWidth: width
-                                   height: height
-                         bitsPerComponent: bitsPerComponent
-                             bitsPerPixel: bitsPerPixel
-                              bytesPerRow: bytesPerRow
-                               colorSpace: colorSpace
-                               bitmapInfo: bitmapInfo
-                                  decoder: NULL
-                                 provider: dataProvider
-                                   decode: decode
-                              interpolate: shouldInterpolate
-                          renderingIntent: renderingIntent];
+    O2ImageRef image = [[O2Image alloc] initWithWidth: width
+                                               height: height
+                                     bitsPerComponent: bitsPerComponent
+                                         bitsPerPixel: bitsPerPixel
+                                          bytesPerRow: bytesPerRow
+                                           colorSpace: colorSpace
+                                           bitmapInfo: bitmapInfo
+                                              decoder: NULL
+                                             provider: dataProvider
+                                               decode: decode
+                                          interpolate: shouldInterpolate
+                                      renderingIntent: renderingIntent];
+
+    // On macOS 26.7.3 data without all the pixels of its last row gives no image, but a mask
+    // is still made from data that holds some of the rows (O2ImageMaskCreate).
+    // A guess: data of unknown length is not read to find out.
+    if (image != NULL && O2DataProviderKnowsLength(dataProvider) && scanlineAtY(image, height - 1) == NULL) {
+        [image release];
+        return NULL;
+    }
+    return image;
 }
 
 O2ImageRef O2ImageMaskCreate(size_t width, size_t height,
@@ -1310,13 +1365,11 @@ O2argb32f *O2ImageRead_ANY_to_argb8u_to_argb32f(O2Image *self, int x, int y,
 uint8_t *O2ImageRead_G8_to_A8(O2Image *self, int x, int y, uint8_t *alpha,
                               int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, alpha, length * (NSInteger) sizeof(*alpha));
     int i;
 
-    if (scanline == NULL) {
-        memset(alpha, 0, length * sizeof(*alpha));
+    if (scanline == NULL)
         return NULL;
-    }
 
     scanline += x;
     for (i = 0; i < length; i++) {
@@ -1357,13 +1410,11 @@ O2Float *O2ImageRead_ANY_to_A8_to_Af(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_G8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
                                    int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
-    if (scanline == NULL) {
-        memset(span, 0, length * sizeof(*span));
+    if (scanline == NULL)
         return NULL;
-    }
 
     scanline += x;
     for (i = 0; i < length; i++) {
@@ -1375,7 +1426,7 @@ O2argb8u *O2ImageRead_G8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
 
 static O2argb8u *O2ImageRead_A8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
 
     if (scanline == NULL)
         return NULL;
@@ -1398,14 +1449,16 @@ O2argb8u *O2ImageRead_GA88_to_argb8u(O2Image *self, int x, int y, O2argb8u *span
 {
     if (length <= 0)
         return NULL;
-    const uint8_t *row = scanlineAtY(self, y);
+    const uint8_t *row = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
+    if (row == NULL)
+        return NULL;
     O2BitmapInfo alpha = self->_bitmapInfo & kO2BitmapAlphaInfoMask;
     BOOL first = alpha == kO2ImageAlphaFirst || alpha == kO2ImageAlphaPremultipliedFirst ||
                  alpha == kO2ImageAlphaNoneSkipFirst;
     BOOL skip = alpha == kO2ImageAlphaNoneSkipFirst || alpha == kO2ImageAlphaNoneSkipLast;
     BOOL straight = alpha == kO2ImageAlphaFirst || alpha == kO2ImageAlphaLast;
     int count = length;
-    if (row == NULL || x < 0 || (size_t) x >= self->_width)
+    if (x < 0 || (size_t) x >= self->_width)
         count = 0;
     else if ((size_t) length > self->_width - x)
         count = (int) (self->_width - x);
@@ -1431,7 +1484,7 @@ static inline BOOL imageSkipsAlpha(O2Image *self) {
 O2argb8u *O2ImageRead_RGBA8888_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1459,7 +1512,7 @@ O2argb8u *O2ImageRead_RGBA8888_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_ABGR8888_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1488,7 +1541,7 @@ O2argb8u *O2ImageRead_ABGR8888_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_BGRA8888_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1513,7 +1566,7 @@ O2argb8u *O2ImageRead_BGRA8888_to_argb8u(O2Image *self, int x, int y,
 
 // Pixels with the alpha channel first and not premultiplied (kO2ImageAlphaFirst), in little endian words.
 static O2argb8u *readBGRA8888Unpremultiplied(O2Image *self, int x, int y, O2argb8u *span, int length) {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1538,13 +1591,11 @@ static O2argb8u *readBGRA8888Unpremultiplied(O2Image *self, int x, int y, O2argb
 O2argb8u *O2ImageRead_RGB888_to_argb8u(O2Image *self, int x, int y,
                                        O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
-    if (scanline == NULL) {
-        memset(span, 0, length * sizeof(*span));
+    if (scanline == NULL)
         return NULL;
-    }
 
     scanline += x * 3;
 
@@ -1563,7 +1614,7 @@ O2argb8u *O2ImageRead_RGB888_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_BGRX8888_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1587,7 +1638,7 @@ O2argb8u *O2ImageRead_BGRX8888_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_XRGB8888_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1619,7 +1670,7 @@ O2argb8u *O2ImageRead_XRGB8888_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_G3B5X1R5G2_to_argb8u(O2Image *self, int x, int y,
                                            O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     O2BitmapInfo order = self->_bitmapInfo & kO2BitmapByteOrderMask;
     BOOL little = order == kO2BitmapByteOrder16Little || order == kO2BitmapByteOrder32Little;
     int i;
@@ -1646,7 +1697,7 @@ O2argb8u *O2ImageRead_G3B5X1R5G2_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_RGBA4444_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1670,7 +1721,7 @@ O2argb8u *O2ImageRead_RGBA4444_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_BARG4444_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1694,7 +1745,7 @@ O2argb8u *O2ImageRead_BARG4444_to_argb8u(O2Image *self, int x, int y,
 O2argb8u *O2ImageRead_RGBA2222_to_argb8u(O2Image *self, int x, int y,
                                          O2argb8u *span, int length)
 {
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
     int i;
 
     if (scanline == NULL)
@@ -1721,19 +1772,20 @@ O2argb8u *O2ImageRead_I8_to_argb8u(O2Image *self, int x, int y, O2argb8u *span,
     size_t hival = [indexed hival];
     const unsigned char *palette = [indexed paletteBytes];
 
-    const uint8_t *scanline = scanlineAtY(self, y);
+    const uint8_t *scanline = scanlineOrBlank(self, y, span, length * (NSInteger) sizeof(*span));
+    size_t bits = self->_bitsPerPixel;
     int i;
 
     if (scanline == NULL)
         return NULL;
 
-    scanline += x;
-
     for (i = 0; i < length; i++) {
-        unsigned index = *scanline++;
+        // Indexes under 8 bits are packed from the high bit down.
+        size_t bit = (size_t) (x + i) * bits;
+        unsigned index = (scanline[bit / 8] >> (8 - bits - bit % 8)) & ((1u << bits) - 1);
         O2argb8u argb;
 
-        RI_INT_CLAMP(index, 0, hival); // it is external data after all
+        index = RI_INT_CLAMP(index, 0, hival); // it is external data after all
 
         argb.r = palette[index * 3 + 0];
         argb.g = palette[index * 3 + 1];
@@ -1793,10 +1845,8 @@ O2ImageReadTileSpanExtendEdge_largb8u_PRE(O2Image *self, int u, int v,
     int maxU = (self->_width < (size_t) INT_MAX ? (int) self->_width : INT_MAX) - 1;
     v = RI_INT_CLAMP(v, 0, maxV);
 
-    if (scanlineAtY(self, v) == NULL) {
-        memset(span, 0, (size_t) length * sizeof(O2argb8u));
+    if (scanlineOrBlank(self, v, span, length * (NSInteger) sizeof(*span)) == NULL)
         return;
-    }
 
     int64_t u64 = u;
     int64_t w64 = (int64_t) maxU + 1;
@@ -1839,13 +1889,9 @@ ONYX2D_STATIC_INLINE const O2argb8u *
 O2ImageReadRowSlice_largb8u_PRE(O2Image *self, int v, int uLo, int sliceLen,
                                 O2argb8u *buf)
 {
-    if (scanlineAtY(self, v) == NULL) {
-        if (buf != NULL) {
-            memset(buf, 0, (size_t) sliceLen * sizeof(O2argb8u));
-            return buf;
-        }
-        return NULL;
-    }
+    // Without a buffer the caller wants the reader's own pointer, and there is nothing to blank.
+    if (scanlineOrBlank(self, v, buf, buf != NULL ? sliceLen * (NSInteger) sizeof(*buf) : 0) == NULL)
+        return buf;
     O2argb8u *direct = self->_read_argb8u(self, uLo, v, buf, sliceLen);
     return (direct != NULL) ? direct : buf;
 }
