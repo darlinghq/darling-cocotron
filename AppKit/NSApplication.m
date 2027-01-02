@@ -175,6 +175,7 @@ NSRecursiveLock *_NSAppKitGlobalLock = nil;
 
 @interface NSDocumentController (forward)
 - (void) _updateRecentDocumentsMenu;
++ (void) _listRecentDocumentsAtLaunch;
 - (void) _forgetAnswers;
 - (void) _abandonReviews;
 - (BOOL) _hasUnansweredChanges;
@@ -747,7 +748,9 @@ static NSArray *pathsOfDocumentsEvent(NSAppleEventDescriptor *event) {
 // Every launch receives one initial Apple Event: kAEOpenDocuments or kAEPrintDocuments when the
 // application was started to open documents, kAEGetURL when it was started to open a URL, otherwise
 // kAEOpenApplication, or kAEReopenApplication if that is what it was started with.
-// -finishLaunching waits for it, handles it, and only then posts NSApplicationDidFinishLaunchingNotification.
+// -finishLaunching returns without it. The first events fetched afterwards wait for it, handle
+// it, and only then post NSApplicationDidFinishLaunchingNotification, so a program that sets up its own event loop
+// after calling -finishLaunching has done so when its delegate is told (black-box, macOS 10.14.4).
 enum {
     InitialEventNone,
     InitialEventOpenApplication,
@@ -757,7 +760,7 @@ enum {
     InitialEventReopenApplication
 };
 
-// How long -finishLaunching waits for the initial event. The event is expected to arrive; this
+// How long the first event fetch waits for the initial event. The event is expected to arrive; this
 // only keeps an application running when nothing can send it.
 #define INITIAL_EVENT_TIMEOUT 5.0
 
@@ -767,6 +770,7 @@ static BOOL waitingForInitialEvent = NO;
 static BOOL initialEventHandled = NO;
 static BOOL launchComplete = NO;
 static BOOL finishLaunchingDeferred = NO;
+static BOOL initialEventDue = NO;
 static BOOL argumentDocumentsOpened = NO;
 static BOOL reopeningDelayed = NO;
 static BOOL untitledFilePending = NO;
@@ -2097,18 +2101,14 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
 
     NSAutoreleasePool *pool = [NSAutoreleasePool new];
 
-    if (launchRunObserver != NULL) {
-        CFRunLoopObserverInvalidate(launchRunObserver);
-        CFRelease(launchRunObserver);
-        launchRunObserver = NULL;
-        stopNotingInitialEvent();
+    // -run after a launch that NSApplicationLoad already completed posts no will-finish; an explicit call still does.
+    if (!(_running && initialEventHandled)) {
+        NS_DURING [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSApplicationWillFinishLaunchingNotification
+                              object: self];
+        NS_HANDLER [self reportException: localException];
+        NS_ENDHANDLER
     }
-
-    NS_DURING [[NSNotificationCenter defaultCenter]
-            postNotificationName: NSApplicationWillFinishLaunchingNotification
-                          object: self];
-    NS_HANDLER [self reportException: localException];
-    NS_ENDHANDLER
 
     // Saved windows are recreated here: after the delegate's applicationWillFinishLaunching:
     // and before applicationDidFinishLaunching:.
@@ -2130,6 +2130,43 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
     argumentDocumentsOpened = [self _openArgumentDocuments:
             NSApplicationDocumentsInArguments(
                     [[NSProcessInfo processInfo] arguments])];
+
+    initialEventDue = YES;
+
+    // Only the initial event and what hangs on it wait for the first event fetch.
+    NS_DURING [NSDocumentController _listRecentDocumentsAtLaunch];
+    NS_HANDLER [self reportException: localException];
+    NS_ENDHANDLER
+    // A program that calls -finishLaunching itself is active when the call returns. Under -run activation follows
+    // did-finish-launching (both black-box, macOS 10.14.4).
+    if (!_running) {
+        NS_DURING [self _becomeActive];
+        NS_HANDLER [self reportException: localException];
+        NS_ENDHANDLER
+    }
+
+    _NSAccessibilityStartServer();
+
+    [pool release];
+}
+
+// Waits for the launch's initial event and completes launching with it.
+- (void) _deliverInitialEvent {
+    initialEventDue = NO;
+
+    // After NSApplicationLoad alone, activation comes before did-finish-launching (black-box, macOS 10.14.4).
+    if (!_running && !initialEventHandled) {
+        NS_DURING [self _becomeActive];
+        NS_HANDLER [self reportException: localException];
+        NS_ENDHANDLER
+    }
+
+    if (launchRunObserver != NULL) {
+        CFRunLoopObserverInvalidate(launchRunObserver);
+        CFRelease(launchRunObserver);
+        launchRunObserver = NULL;
+        stopNotingInitialEvent();
+    }
 
     if (!initialEventHandled) {
         if (initialEventKind != InitialEventNone) {
@@ -2166,9 +2203,6 @@ static void applicationDelegateNotifications(NSDelegateNotification notes[16]) {
         finishLaunchingDeferred = NO;
         [self _finishLaunchingIsDefault: NO];
     }
-    _NSAccessibilityStartServer();
-
-    [pool release];
 }
 
 // Opens a new untitled document the way a launch without documents does, if the delegate or the
@@ -2598,6 +2632,10 @@ static BOOL terminateAfterLastWindowClosedSetting(void) {
                             dequeue: (BOOL) dequeue
 {
     NSEvent *nextEvent = nil;
+
+    // Events fetched in any mode deliver it (black-box, macOS 10.14.4).
+    if (initialEventDue && [NSThread isMainThread])
+        [self _deliverInitialEvent];
 
     do {
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
@@ -4209,8 +4247,12 @@ BOOL NSPerformService(NSString *itemName, NSPasteboard *pasteboard) {
     return NO;
 }
 
+// A program that only calls this and fetches events itself is told it finished launching by its first fetch, without
+// a will-finish notification (black-box, macOS 10.14.4).
 BOOL NSApplicationLoad(void) {
     [NSApplication sharedApplication];
+    if (!initialEventHandled)
+        initialEventDue = YES;
     return YES;
 }
 
