@@ -16,6 +16,8 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#include <mach-o/dyld.h>
+#include <mach-o/dyld_priv.h>
 #import "NSEntityDescription-Private.h"
 #import "NSSQLitePersistentStore.h"
 #import <CoreData/NSMergePolicy.h>
@@ -281,6 +283,22 @@ static NSMutableSet *relatedObjects(id value) {
     if (value == nil || value == [NSNull null])
         return [NSMutableSet set];
     return [value isKindOfClass: [NSSet class]] ? [NSMutableSet setWithSet: value] : [NSMutableSet setWithObject: value];
+}
+
+// Adds to what a relationship gained and lost the gains and losses of a later change.
+static void mergeRelationshipChange(NSMutableSet *added, NSMutableSet *removed, NSSet *laterAdded, NSSet *laterRemoved) {
+    for (id object in laterRemoved) {
+        if ([added containsObject: object])
+            [added removeObject: object];
+        else
+            [removed addObject: object];
+    }
+    for (id object in laterAdded) {
+        if ([removed containsObject: object])
+            [removed removeObject: object];
+        else
+            [added addObject: object];
+    }
 }
 
 @implementation DarlingContextUndoTarget
@@ -891,7 +909,7 @@ struct _NSManagedObjectContextState {
     NSMutableArray *snapshotObjects;   // to be sent -awakeFromSnapshotEvents:
     NSMutableSet *preparedForDeletion; // during -deleteObject:
     BOOL bypassesSaveHooks, validatingSave; // a batch request's context; inside a save's validation
-    NSMapTable *undoRecordedKeys;      // the attributes of each object whose change is recorded for undo already
+    NSMapTable *undoRecordedKeys;      // what of each object is recorded for undo already, by key
 };
 
 extern id objc_storeWeak(id *location, id value);
@@ -1045,10 +1063,14 @@ static BOOL batchInsertIsTaken(NSManagedObject *object, NSManagedObjectContext *
     _pendingRefreshed = [NSMutableSet new];
     _lock = [[NSLock alloc] init];
     _storeCoordinator = nil;
-    // QUIRK: a new context has an undo manager. Evidence: black-box observation on macOS 10.14.4
-    // (tier 2): undoManager is not nil and groups by event; macOS 26.7.3 answers nil. The older
-    // behaviour is kept (widest). Test: tests/coredata-context-undo.m, "default undo manager".
-    _undoManager = [[NSUndoManager alloc] init];
+    // QUIRK: a program linked against the macOS SDK 10.11 or older gets contexts with an undo manager, which groups by
+    // event except in a private queue context; one linked against a later SDK gets none. Evidence: black-box observation
+    // on macOS 10.14.4, 26.7.3 and 27.3 (tier 2) of programs linked against the SDKs 10.9, 10.11, 10.12 and current ones,
+    // all systems alike. Test: tests/coredata-context-undo.m, "default undo manager".
+    if (dyld_get_program_sdk_version() < DYLD_MACOSX_VERSION_10_12) {
+        _undoManager = [[NSUndoManager alloc] init];
+        [_undoManager setGroupsByEvent: type != NSPrivateQueueConcurrencyType];
+    }
     _undoTarget = [[DarlingContextUndoTarget alloc] init];
     _registeredObjects = [[NSMutableSet alloc] init];
     _insertedObjects = [[NSMutableSet alloc] init];
@@ -1681,32 +1703,32 @@ static void takeRelated(void *argument) {
 
 // macOS records changes with the undo manager as it processes the pending changes, so a value that is changed many times
 // before that takes one record. The records here are made at once: only the first change of a value is recorded until
-// then, and undoing it takes back the later ones too.
-// Test: tests/coredata-change-memory.m
-- (BOOL) _hasUndoRecordFor: (NSString *) key of: (NSManagedObject *) object {
+// then, and the later ones are undone with it. The record of a relationship, what it gained and lost, takes them in.
+// Tests: tests/coredata-change-memory.m, tests/coredata-undo-relationship-changes.m
+- (id) _undoRecordFor: (NSString *) key of: (NSManagedObject *) object {
     if (_state->undoRecordedKeys == nil || [_undoManager isUndoing] || [_undoManager isRedoing])
-        return NO;
+        return nil;
     if (![_undoManager canUndo]) {
         // the actions were removed
         [self _forgetUndoRecords];
-        return NO;
+        return nil;
     }
-    return [(NSMutableSet *) NSMapGet(_state->undoRecordedKeys, object) containsObject: key];
+    return [(NSMutableDictionary *) NSMapGet(_state->undoRecordedKeys, object) objectForKey: key];
 }
 
-- (void) _noteUndoRecordFor: (NSString *) key of: (NSManagedObject *) object {
+- (void) _noteUndoRecord: (id) record for: (NSString *) key of: (NSManagedObject *) object {
     // a manager that groups nothing gets a step of its own for each change
     if (![_undoManager isUndoRegistrationEnabled] || [_undoManager isUndoing] || [_undoManager isRedoing]
             || ([_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent]))
         return;
     if (_state->undoRecordedKeys == nil)
         _state->undoRecordedKeys = NSCreateMapTable(NSObjectMapKeyCallBacks, NSObjectMapValueCallBacks, 0);
-    NSMutableSet *keys = NSMapGet(_state->undoRecordedKeys, object);
+    NSMutableDictionary *keys = NSMapGet(_state->undoRecordedKeys, object);
     if (keys == nil) {
-        keys = [NSMutableSet set];
+        keys = [NSMutableDictionary dictionary];
         NSMapInsert(_state->undoRecordedKeys, object, keys);
     }
-    [keys addObject: key];
+    [keys setObject: record forKey: key];
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
@@ -3366,13 +3388,13 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         if (!deleted && ![_pendingInserted containsObject:object])
             [_pendingUpdated addObject:object];
         if (_undoManager != nil && !relationship) {
-            if (old != nil && ![self _hasUndoRecordFor: keyPath of: object]) {
+            if (old != nil && [self _undoRecordFor: keyPath of: object] == nil) {
                 [self _registerUndoWithSelector: @selector(undoChange:)
                                      object: [NSDictionary dictionaryWithObjectsAndKeys:
                                                                    object, @"object", keyPath, @"key",
                                                                    old, @"value", nil]];
                 // after the registration, which may open a group
-                [self _noteUndoRecordFor: keyPath of: object];
+                [self _noteUndoRecord: [NSNull null] for: keyPath of: object];
             }
         } else if (_undoManager != nil && relationship
                 && [(NSRelationshipDescription *) property isOrdered]) {
@@ -3394,10 +3416,20 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
             [removed minusSet: added];
             [added minusSet: before];
-            [self _registerUndoWithSelector: @selector(undoRelationship:)
-                                     object: [NSDictionary dictionaryWithObjectsAndKeys:
-                                                                   object, @"object", keyPath, @"key",
-                                                                   added, @"added", removed, @"removed", nil]];
+            // the record of a deleted object's relationship stands before what takes the deletion back
+            NSDictionary *record = deleted ? nil : [self _undoRecordFor: keyPath of: object];
+
+            if (record != nil) {
+                mergeRelationshipChange([record objectForKey: @"added"], [record objectForKey: @"removed"],
+                                        added, removed);
+            } else {
+                record = [NSDictionary dictionaryWithObjectsAndKeys:
+                                               object, @"object", keyPath, @"key",
+                                               added, @"added", removed, @"removed", nil];
+                [self _registerUndoWithSelector: @selector(undoRelationship:) object: record];
+                if (!deleted)
+                    [self _noteUndoRecord: record for: keyPath of: object];
+            }
             // Undoing this change also takes the deletion back (macOS 26.7.3, deny and no action rules).
             if (deleted && ![_undoManager isUndoing] && ![_undoManager isRedoing])
                 [self _registerUndoWithSelector: @selector(undoDelete:) object: object];

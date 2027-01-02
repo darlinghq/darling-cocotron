@@ -32,9 +32,13 @@
 //   hosts get a dead-name notification and stop showing it, and the
 //   bootstrap name goes away. A host that dies is dropped at the next send to
 //   it.
+// - The tree is drawn on the main run loop's frame timer. In a process whose
+//   main thread runs no run loop, the commit of a transaction on that thread
+//   draws it: see CARemoteContextsDidCommit().
+//   Animations stand still there between the commits.
 //
-// The protocol is in CARemoteContextProtocol.h. Contexts are used from the
-// main thread, like the layer trees they draw.
+// The protocol is in CARemoteContextProtocol.h. Subscriptions arrive on a
+// queue of the context's own, so no thread has to serve the main queue.
 
 #define GL_GLEXT_PROTOTYPES 1
 #import <QuartzCore/CAContext.h>
@@ -50,6 +54,7 @@
 
 #include <dispatch/dispatch.h>
 #include <math.h>
+#include <pthread.h>
 #include <servers/bootstrap.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -68,6 +73,13 @@ NSString *const kCAContextPortNumber = @"port_number";
 - (instancetype) _initRemoteWithServerPort: (mach_port_t) serverPort;
 @end
 
+// CALayerContext.m
+@interface CALayerContext (Passes)
+- (BOOL) _beginPassThatDraws: (BOOL) draws;
+- (void) _endPass;
+- (void) timer: (NSTimer *) timer;
+@end
+
 // Draws a remote context's tree into a framebuffer whose texture is bound to
 // one of two IOSurfaces, which the hosts then show. It runs on CALayerContext's frame timer:
 // the layers of the tree request frames from it as they change.
@@ -83,13 +95,17 @@ NSString *const kCAContextPortNumber = @"port_number";
     CARemoteFrameGeometry _geometries[2];
     // The surface holding the last frame, or -1 when there is nothing to show.
     int _current;
+    // Guards the surfaces' ports, the geometries and _current: they change on the thread that draws, and a new
+    // subscriber asks for them on the context's queue.
+    pthread_mutex_t _frameLock;
+    // A frame was asked for and not drawn yet.
+    BOOL _frameDue;
 }
 - (instancetype) initWithOwner: (CAContext *) owner;
 - (void) detach;
-// A send right the caller does not own, or MACH_PORT_NULL.
-- (mach_port_t) currentSurfacePort;
-// Where the frame in the current surface lies.
-- (CARemoteFrameGeometry) currentGeometry;
+// A send right to the current surface, which the caller has to release, or MACH_PORT_NULL; and where its frame lies, which is
+// left as it was without a surface.
+- (mach_port_t) copyCurrentSurfacePort: (CARemoteFrameGeometry *) geometry;
 @end
 
 #ifndef __ppc__ // remote contexts draw into IOSurfaces (Mac OS X 10.6) and serve hosts from a dispatch source
@@ -101,12 +117,14 @@ NSString *const kCAContextPortNumber = @"port_number";
         return nil;
     _owner = owner;
     _current = -1;
+    pthread_mutex_init(&_frameLock, NULL);
     // Hosts composite the frames over their own layers.
     [_renderer _setClearsToTransparent: YES];
     return self;
 }
 
 - (void) releaseSurfaceAtIndex: (int) index {
+    pthread_mutex_lock(&_frameLock);
     if (_surfaces[index] != NULL)
         CFRelease(_surfaces[index]);
     _surfaces[index] = NULL;
@@ -116,6 +134,15 @@ NSString *const kCAContextPortNumber = @"port_number";
     _surfacePorts[index] = MACH_PORT_NULL;
     if (_current == index)
         _current = -1;
+    pthread_mutex_unlock(&_frameLock);
+}
+
+- (void) setCurrentSurface: (int) index geometry: (CARemoteFrameGeometry) geometry {
+    pthread_mutex_lock(&_frameLock);
+    if (index >= 0)
+        _geometries[index] = geometry;
+    _current = index;
+    pthread_mutex_unlock(&_frameLock);
 }
 
 - (void) dealloc {
@@ -127,6 +154,7 @@ NSString *const kCAContextPortNumber = @"port_number";
     }
     [self releaseSurfaceAtIndex: 0];
     [self releaseSurfaceAtIndex: 1];
+    pthread_mutex_destroy(&_frameLock);
     [super dealloc];
 }
 
@@ -136,13 +164,47 @@ NSString *const kCAContextPortNumber = @"port_number";
     [self setLayer: nil];
 }
 
-- (mach_port_t) currentSurfacePort {
-    return _current >= 0 ? _surfacePorts[_current] : MACH_PORT_NULL;
+- (mach_port_t) copyCurrentSurfacePort: (CARemoteFrameGeometry *) geometry {
+    mach_port_t port = MACH_PORT_NULL;
+    pthread_mutex_lock(&_frameLock);
+    if (_current >= 0 &&
+        mach_port_mod_refs(mach_task_self(), _surfacePorts[_current], MACH_PORT_RIGHT_SEND, 1) == KERN_SUCCESS) {
+        port = _surfacePorts[_current];
+        *geometry = _geometries[_current];
+    }
+    pthread_mutex_unlock(&_frameLock);
+    return port;
 }
 
-- (CARemoteFrameGeometry) currentGeometry {
-    CARemoteFrameGeometry none = {0};
-    return _current >= 0 ? _geometries[_current] : none;
+// The contexts that the next commit on the main thread draws. Used on that thread only.
+static NSMutableArray *contextsToCommit;
+
+static BOOL mainRunLoopIsRunning(void) {
+    CFStringRef mode = CFRunLoopCopyCurrentMode(CFRunLoopGetMain());
+    if (mode == NULL)
+        return NO;
+    CFRelease(mode);
+    return YES;
+}
+
+- (void) startTimerIfNeeded {
+    // The timer may have no run loop to fire on.
+    if ([NSThread isMainThread]) {
+        _frameDue = YES;
+        if (!mainRunLoopIsRunning()) {
+            if (contextsToCommit == nil)
+                contextsToCommit = [NSMutableArray new];
+            if ([contextsToCommit indexOfObjectIdenticalTo: self] == NSNotFound)
+                [contextsToCommit addObject: self];
+        }
+    }
+    [super startTimerIfNeeded];
+}
+
+- (void) _transactionDidCommit {
+    // The timer may have been faster. This also stops it, unless an animation goes on.
+    if (_frameDue)
+        [self timer: nil];
 }
 
 // There is no window to show the tree in.
@@ -240,7 +302,20 @@ static BOOL frameRectForExtent(CGRect extent, CGRect *frame) {
 }
 
 - (void) render {
+    // Layers can lay out and display in a way that ends in a commit.
+    if (![self _beginPassThatDraws: YES])
+        return;
+    _frameDue = NO;
+    @try {
+        [self _renderRemoteFrame];
+    } @finally {
+        [self _endPass];
+    }
+}
+
+- (void) _renderRemoteFrame {
     CALayer *layer = _layer;
+    const CARemoteFrameGeometry none = {0};
     CGRect extent = CGRectNull, rootFrame = CGRectNull, frame;
 
     // The tree is not clipped to the root layer's bounds: Core Animation
@@ -254,7 +329,7 @@ static BOOL frameRectForExtent(CGRect extent, CGRect *frame) {
     }
 
     if (!frameRectForExtent(extent, &frame)) {
-        _current = -1;
+        [self setCurrentSurface: -1 geometry: none];
         return;
     }
     GLint width = (GLint) frame.size.width;
@@ -279,18 +354,18 @@ static BOOL frameRectForExtent(CGRect extent, CGRect *frame) {
         // the unlock moves the seed on, so hosts bind the new pixels.
         if (IOSurfaceLock(surface, 0, NULL) == kIOReturnSuccess) {
             IOSurfaceUnlock(surface, 0, NULL);
-            _geometries[next] = (CARemoteFrameGeometry) {
+            const CARemoteFrameGeometry geometry = {
                 .originX = (int32_t) frame.origin.x,
                 .originY = (int32_t) frame.origin.y,
                 .rootMinY = (float) CGRectGetMinY(rootFrame),
                 .rootMaxY = (float) CGRectGetMaxY(rootFrame),
             };
-            _current = next;
+            [self setCurrentSurface: next geometry: geometry];
         } else {
-            _current = -1;
+            [self setCurrentSurface: -1 geometry: none];
         }
     } else {
-        _current = -1;
+        [self setCurrentSurface: -1 geometry: none];
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -302,6 +377,16 @@ static BOOL frameRectForExtent(CGRect extent, CGRect *frame) {
 }
 
 @end
+
+void CARemoteContextsDidCommit(void) {
+    if (![NSThread isMainThread] || contextsToCommit == nil)
+        return;
+    // Drawing can ask for the next frame.
+    NSArray *contexts = contextsToCommit;
+    contextsToCommit = nil;
+    [contexts makeObjectsPerformSelector: @selector(_transactionDidCommit)];
+    [contexts release];
+}
 #endif /* __ppc__ */
 
 @implementation CAContext
@@ -398,9 +483,9 @@ static BOOL allowsCGSConnections = YES;
         return nil;
     }
 
-    // Subscriptions are handled on the main queue, where the tree is drawn.
+    NS_EXTRA(CAContext, self)->_queue = dispatch_queue_create("org.darlinghq.QuartzCore.remote-context", NULL);
     dispatch_source_t source = dispatch_source_create(
-            DISPATCH_SOURCE_TYPE_MACH_RECV, NS_EXTRA(CAContext, self)->_port, 0, dispatch_get_main_queue());
+            DISPATCH_SOURCE_TYPE_MACH_RECV, NS_EXTRA(CAContext, self)->_port, 0, NS_EXTRA(CAContext, self)->_queue);
     if (source == NULL) {
         [self release];
         return nil;
@@ -420,10 +505,17 @@ static BOOL allowsCGSConnections = YES;
 }
 
 - (void) _dropSubscribers {
-    for (unsigned int i = 0; i < NS_EXTRA(CAContext, self)->_subscriberCount; i++)
-        mach_port_deallocate(mach_task_self(), NS_EXTRA(CAContext, self)->_subscribers[i]);
-    NS_EXTRA(CAContext, self)->_subscriberCount = 0;
+    @synchronized(self) {
+        for (unsigned int i = 0; i < NS_EXTRA(CAContext, self)->_subscriberCount; i++)
+            mach_port_deallocate(mach_task_self(), NS_EXTRA(CAContext, self)->_subscribers[i]);
+        NS_EXTRA(CAContext, self)->_subscriberCount = 0;
+    }
 }
+
+#ifndef DARLING_NO_LIBDISPATCH
+static void nothing(void *context) {
+}
+#endif
 
 - (void) invalidate {
     // Destroying the port tells every host that the context is gone, and
@@ -434,12 +526,19 @@ static BOOL allowsCGSConnections = YES;
         NS_EXTRA(CAContext, self)->_source = NULL;
         dispatch_set_context(source, NULL);
         dispatch_source_cancel(source);
+        // A handler that runs now still uses the context.
+        dispatch_sync_f(NS_EXTRA(CAContext, self)->_queue, NULL, nothing);
         dispatch_release(source);
     } else
 #endif /* DARLING_NO_LIBDISPATCH */
     if (NS_EXTRA(CAContext, self)->_port != MACH_PORT_NULL) {
         mach_port_mod_refs(mach_task_self(), NS_EXTRA(CAContext, self)->_port, MACH_PORT_RIGHT_RECEIVE, -1);
     }
+#ifndef DARLING_NO_LIBDISPATCH
+    if (NS_EXTRA(CAContext, self)->_queue != NULL)
+        dispatch_release((dispatch_queue_t) NS_EXTRA(CAContext, self)->_queue);
+    NS_EXTRA(CAContext, self)->_queue = NULL;
+#endif /* DARLING_NO_LIBDISPATCH */
     NS_EXTRA(CAContext, self)->_port = MACH_PORT_NULL;
     NS_EXTRA(CAContext, self)->_registered = NO;
 
@@ -509,44 +608,50 @@ static BOOL sendFrame(mach_port_t destination, mach_port_t surfacePort,
 }
 
 - (void) _publishFrame {
-    mach_port_t surfacePort = [NS_EXTRA(CAContext, self)->_renderContext currentSurfacePort];
-    CARemoteFrameGeometry geometry = [NS_EXTRA(CAContext, self)->_renderContext currentGeometry];
-    unsigned int kept = 0;
-    for (unsigned int i = 0; i < NS_EXTRA(CAContext, self)->_subscriberCount; i++) {
-        if (sendFrame(NS_EXTRA(CAContext, self)->_subscribers[i], surfacePort, geometry))
-            NS_EXTRA(CAContext, self)->_subscribers[kept++] = NS_EXTRA(CAContext, self)->_subscribers[i];
-        else
-            mach_port_deallocate(mach_task_self(), NS_EXTRA(CAContext, self)->_subscribers[i]);
+    // One frame after the other, so that no host ends up with an older one.
+    @synchronized(self) {
+        CARemoteFrameGeometry geometry = {0};
+        mach_port_t surfacePort = [NS_EXTRA(CAContext, self)->_renderContext copyCurrentSurfacePort: &geometry];
+        unsigned int kept = 0;
+        for (unsigned int i = 0; i < NS_EXTRA(CAContext, self)->_subscriberCount; i++) {
+            if (sendFrame(NS_EXTRA(CAContext, self)->_subscribers[i], surfacePort, geometry))
+                NS_EXTRA(CAContext, self)->_subscribers[kept++] = NS_EXTRA(CAContext, self)->_subscribers[i];
+            else
+                mach_port_deallocate(mach_task_self(), NS_EXTRA(CAContext, self)->_subscribers[i]);
+        }
+        NS_EXTRA(CAContext, self)->_subscriberCount = kept;
+        if (surfacePort != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), surfacePort);
     }
-    NS_EXTRA(CAContext, self)->_subscriberCount = kept;
 }
 
 - (void) _addSubscriber: (mach_port_t) port {
-    // Send rights to one port share a name in this task, so a repeated
-    // subscription finds the earlier one.
-    for (unsigned int i = 0; i < NS_EXTRA(CAContext, self)->_subscriberCount; i++) {
-        if (NS_EXTRA(CAContext, self)->_subscribers[i] == port) {
-            mach_port_deallocate(mach_task_self(), port);
-            return;
-        }
-    }
-    if (NS_EXTRA(CAContext, self)->_subscriberCount == MAX_SUBSCRIBERS) {
-        mach_port_deallocate(mach_task_self(), port);
-        return;
-    }
+    BOOL needsFrame = NO;
+    @synchronized(self) {
+        unsigned int count = NS_EXTRA(CAContext, self)->_subscriberCount;
+        BOOL refused = count == MAX_SUBSCRIBERS;
+        // Send rights to one port share a name in this task, so a repeated
+        // subscription finds the earlier one.
+        for (unsigned int i = 0; i < count; i++)
+            refused = refused || NS_EXTRA(CAContext, self)->_subscribers[i] == port;
 
-    mach_port_t surfacePort = [NS_EXTRA(CAContext, self)->_renderContext currentSurfacePort];
-    if (surfacePort == MACH_PORT_NULL) {
-        // The first frame goes to every subscriber.
-        NS_EXTRA(CAContext, self)->_subscribers[NS_EXTRA(CAContext, self)->_subscriberCount++] = port;
-        if (NS_EXTRA(CAContext, self)->_layer != nil)
-            [NS_EXTRA(CAContext, self)->_renderContext startTimerIfNeeded];
-    } else if (sendFrame(port, surfacePort,
-                         [NS_EXTRA(CAContext, self)->_renderContext currentGeometry])) {
-        NS_EXTRA(CAContext, self)->_subscribers[NS_EXTRA(CAContext, self)->_subscriberCount++] = port;
-    } else {
-        mach_port_deallocate(mach_task_self(), port);
+        CARemoteFrameGeometry geometry = {0};
+        mach_port_t surfacePort =
+                refused ? MACH_PORT_NULL : [NS_EXTRA(CAContext, self)->_renderContext copyCurrentSurfacePort: &geometry];
+        if (refused || (surfacePort != MACH_PORT_NULL && !sendFrame(port, surfacePort, geometry))) {
+            mach_port_deallocate(mach_task_self(), port);
+        } else {
+            NS_EXTRA(CAContext, self)->_subscribers[NS_EXTRA(CAContext, self)->_subscriberCount++] = port;
+            // The first frame goes to every subscriber.
+            needsFrame = surfacePort == MACH_PORT_NULL && NS_EXTRA(CAContext, self)->_layer != nil;
+        }
+        if (surfacePort != MACH_PORT_NULL)
+            mach_port_deallocate(mach_task_self(), surfacePort);
     }
+    if (needsFrame)
+        [NS_EXTRA(CAContext, self)->_renderContext performSelectorOnMainThread: @selector(startTimerIfNeeded)
+                                                                    withObject: nil
+                                                                 waitUntilDone: NO];
 }
 
 // Hosts of this user, and root, may subscribe. The second field of the

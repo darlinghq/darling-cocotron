@@ -597,6 +597,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         _focus = (struct wl_proxy *) args[1].o;
         _unmappedFocus = NULL;
         _resignedOnLeave = NO;
+        [_connection keyboardEnteredSurface: _focus];
         struct wl_array *keys = args[2].a;
         for (size_t i = 0; i < keys->size / sizeof(uint32_t); i++) {
             uint32_t raw = WaylandArrayWord(keys, i);
@@ -621,6 +622,7 @@ static double repeatPreferenceMilliseconds(CFStringRef key) {
         CGSWaylandInputForgetKeyEchoes();
         [self releaseHeldHotKeys];
         _focus = NULL;
+        [_connection keyboardLeftSurface: (struct wl_proxy *) args[1].o];
         [self stopKeyRepeat];
         // The compositor sends the releases to the surface with the keyboard focus only: the keys down now stay
         // down in the key state tables for ever if the focus is not given back before they are let go. A key held

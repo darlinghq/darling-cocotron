@@ -103,6 +103,7 @@ typedef enum {
     CGSWaylandObjectPresentBuffer,   // one of the two buffers a UI layer window presents with
     CGSWaylandObjectLayerPlaceSync,  // the sync after a commit that placed a kCGSToplevelKindPlaced window
     CGSWaylandObjectFreeArea,        // the layer surfaces and the pop-ups of a CGSWaylandFreeArea
+    CGSWaylandObjectFocusHolder,     // the layer surface of a CGSWaylandFocusHolder
 } CGSWaylandObjectKind;
 
 // Displays: the connection describes them from wl_output, xdg-output (the compositor's logical
@@ -121,6 +122,7 @@ typedef enum {
     // wlr-layer-shell (a surface along an edge of the output: the menu bar), the KDE plasma shell
     // (a position for a toplevel), xdg-decoration (the frame is the compositor's).
     struct wl_proxy *_layerShell, *_plasmaShell, *_decorationManager;
+    id _focusHolder; // a CGSWaylandFocusHolder, while it has the keyboard
     uint32_t _plasmaShellVersion;
     unsigned _placedLayerCount; // the kCGSToplevelKindPlaced windows that are layer surfaces now
     // The window attached to its owner whose title bar the pointer holds (not retained), nil for none.
@@ -399,6 +401,13 @@ typedef enum {
 // The surface that a key event is for when the keyboard focus is on `focus`: a window attached to the focused window
 // may have the keys.
 - (struct wl_proxy *) keyboardTargetSurfaceForFocus: (struct wl_proxy *) focus;
+// For a window that is about to be unmapped: YES when the keyboard is held for the application, and -letHeldKeyboardFocusGo
+// is then to be sent once the window is gone.
+- (BOOL) holdKeyboardFocusOfWindow: (CGSWindowWayland *) window;
+- (void) letHeldKeyboardFocusGo;
+- (void) keyboardEnteredSurface: (struct wl_proxy *) surface;
+- (void) keyboardLeftSurface: (struct wl_proxy *) surface;
+- (void) endFocusHolder;
 // Where a point of the surface is in global coordinates, when it is a surface of this connection's windows.
 - (BOOL) globalLocation: (CGPoint *) location ofSurface: (struct wl_proxy *) surface point: (CGPoint) point;
 // The uids of the active hot keys that a press of the virtual key keyCode, with the given modifier flags

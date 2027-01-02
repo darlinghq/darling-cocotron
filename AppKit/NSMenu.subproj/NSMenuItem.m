@@ -625,8 +625,13 @@ static void setMenuItemDefaults(NSMenuItem *self, NSString *title, SEL action, N
 }
 
 - (void) setSubmenu: (NSMenu *) submenu {
+    NSMenu *previous = NS_EXTRA(NSMenuItem, self)->_submenu;
+
     submenu = [submenu retain];
-    [NS_EXTRA(NSMenuItem, self)->_submenu release];
+    // The supermenu is not retained, so a menu that leaves its item must not keep it
+    if (previous != submenu && [previous supermenu] == _menu)
+        [previous setSupermenu: nil];
+    [previous release];
     NS_EXTRA(NSMenuItem, self)->_submenu = submenu;
     [submenu setSupermenu: _menu];
     [_menu itemChanged: self];

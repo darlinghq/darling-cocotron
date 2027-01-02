@@ -20,6 +20,7 @@
 
 #import "WaylandLibrary.h"
 #import "WaylandProtocol.h"
+#import <CoreGraphics/CGSHostSession.h>
 #import <Foundation/NSString.h>
 #include <elfcalls.h>
 #include <errno.h>
@@ -82,7 +83,7 @@ bool WaylandBackendSelected(void) {
     // Precedence, strongest first: the environment, the DisplayBackend preference, then
     // detection. An unrecognised value is a configuration error worth surfacing, but
     // guessing beats refusing to start.
-    const char *requested = getenv("DARLING_APPKIT_BACKEND");
+    const char *requested = _CGSHostSessionVariable("DARLING_APPKIT_BACKEND");
     if (requested != NULL && *requested != '\0') {
         int choice = backendFromName(requested);
         if (choice >= 0)
@@ -101,7 +102,7 @@ bool WaylandBackendSelected(void) {
     // Nothing asked for either backend, so use Wayland when a compositor is advertised.
     // Whether the connection then succeeds is WaylandDisplay's problem to report, and it
     // falls back to X11.
-    return getenv("WAYLAND_DISPLAY") != NULL;
+    return _CGSHostSessionVariable("WAYLAND_DISPLAY") != NULL;
 }
 
 bool WaylandLibraryLoad(void) {

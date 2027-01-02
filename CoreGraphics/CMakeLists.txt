@@ -153,6 +153,7 @@ set(CoreGraphics_sources
 	CGSDisplaySPI.c
 	CGSSessionSPI.c
 	CGSession.c
+	CGSHostSession.c
 	CGUnimplemented.c
 	CGSRegion.m
 	CGSScreen.m
@@ -289,6 +290,7 @@ set(CG_WAYLAND_BACKEND_SOURCES
 	CGSWaylandKeyboard.m
 	CGSWaylandForeignToplevels.m
 	CGSWaylandFreeArea.m
+	CGSWaylandFocusHolder.m
 	CGSWaylandPointer.m
 	CGSWaylandCursor.m
 	CGSWaylandClipboard.m

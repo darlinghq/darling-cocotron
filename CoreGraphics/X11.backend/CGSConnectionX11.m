@@ -38,6 +38,7 @@
 #import <CoreGraphics/CGSScreen.h>
 #import <CoreGraphics/CGSServerSPI.h>
 #import <CoreGraphics/CGSNativeConnection.h>
+#import <CoreGraphics/CGSHostSession.h>
 #include "CarbonKeys.h"
 #import "CGSX11EventInjector.h"
 #import "../DarlingUnicodeKeyLayout.h"
@@ -1618,6 +1619,33 @@ static NSArray<NSNumber*>* rootWindowList(Display* display, const char* name);
 		if ([observer respondsToSelector: @selector(nativeConnectionFocusMovedToAnotherClient)])
 			[observer nativeConnectionFocusMovedToAnotherClient];
 	}
+}
+
+// A window manager gives the focus of a window that goes away to a window it manages, which may be one of another
+// program: that would end this application being the active one, which closing or hiding a window does not do on macOS.
+// So the focus moves to a window of the process that is on no screen and that the manager does not know, in the same
+// step as the window is unmapped.
+//
+// A manager may pass the focus on all the same, with the time of the last event it has seen. The server ignores that
+// only if the focus has changed at a later time, so the change gets a later millisecond than the events so far. The grab
+// delivers the focus change and the unmapping together, before the manager can act on the first alone.
+-(void) unmapWindowKeepingKeyboardFocus: (Window) window
+{
+	if (_focusHolder == None)
+	{
+		XSetWindowAttributes attributes = {.override_redirect = True};
+		_focusHolder = XCreateWindow(_display, DefaultRootWindow(_display), -1, -1, 1, 1, 0, 0, InputOnly,
+			CopyFromParent, CWOverrideRedirect, &attributes);
+		XMapWindow(_display, _focusHolder);
+	}
+	XSync(_display, False);
+	usleep(2000);
+	XGrabServer(_display);
+	XSetInputFocus(_display, _focusHolder, RevertToPointerRoot, CurrentTime);
+	XUnmapWindow(_display, window);
+	XUngrabServer(_display);
+	XFlush(_display);
+	[self noteFocusMoved];
 }
 
 -(void) noteFocusMoved
@@ -3753,7 +3781,7 @@ static Time currentServerTime(Display* display)
 
 +(BOOL) isAvailable
 {
-	if (getenv("DISPLAY") != NULL)
+	if (_CGSHostSessionVariable("DISPLAY") != NULL)
 		return YES;
 	// TODO: we could be a little smarter here
 	return NO;

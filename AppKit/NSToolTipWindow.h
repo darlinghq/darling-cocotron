@@ -51,5 +51,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSWindow *) _trackingWindow;
 // Cancels a tool tip that is waiting to show, orders the window out and forgets the area.
 - (void) _dismiss;
+- (void) _hideUntilPointerLeaves;
 
 @end

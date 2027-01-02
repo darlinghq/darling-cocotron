@@ -22,10 +22,11 @@
 #include <stdbool.h>
 #include <stddef.h>
 
-// kCGNormalWindowLevel and kCGMainMenuWindowLevel as CGWindowLevelForKey returns them.
+// kCGNormalWindowLevel, kCGMainMenuWindowLevel and kCGPopUpMenuWindowLevel as CGWindowLevelForKey returns them.
 enum {
     DarlingWindowLevelNormal = 0,
     DarlingWindowLevelMainMenu = 24,
+    DarlingWindowLevelPopUpMenu = 101,
 };
 
 typedef enum {

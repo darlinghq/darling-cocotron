@@ -71,6 +71,8 @@ void propagateAppearanceChangeToView(NSView *view);
 - (CGContextRef) cgContext;
 - (BOOL) _isActive;
 - (void) _clearActiveForDeactivation;
+// The window becomes the key window of the application, whatever has the window system's focus
+- (void) _takeKeyStatus;
 // Whether this is a panel that becomes the key window without making its application the active one
 // (NSWindowStyleMaskNonactivatingPanel, which only panels can have). NO on a display that does not give a window of an
 // inactive application the keyboard when it asks, or does not say whose window has it (Wayland): there such a panel

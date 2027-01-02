@@ -1150,6 +1150,11 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
         return;
     [_cgsWindow orderWindow: kCGSOrderOut relativeTo: nil];
     _mapped = NO;
+    // Another thread can have ordered the window in while it was being unmapped here, and seen it still mapped.
+    if (!_menuWindow && !_dock && [_delegate isVisible]) {
+        [self ensureMapped];
+        return;
+    }
     // A key request still waiting for the focus is void once the window is ordered out; otherwise a later
     // non-key orderFront would take focus. (The window system's window forgets what it was waiting for, and the
     // fullscreen state, which the window manager drops for a withdrawn window.)
@@ -1199,6 +1204,21 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // them, then bounce focus between two windows forever.
     if (_receivingFocus)
         return;
+    // A window manager gives the focus only to windows it manages, and a sheet is none (see -createXWindow). The focus
+    // stays with the window the sheet is attached to, and the keys go to the key window whichever window has the focus.
+    if ([_delegate isSheet] && _overrideRedirect) {
+        NSWindow *owner = [_delegate sheetParent];
+        while ([owner isSheet] && [owner sheetParent] != nil)
+            owner = [owner sheetParent];
+        X11Window *focusable = (X11Window *) [owner _platformWindow];
+        if ([focusable isKindOfClass: [X11Window class]] && focusable->_mapped) {
+            if (![_delegate isKeyWindow])
+                [_delegate _takeKeyStatus];
+            if (![focusable->_cgsWindow toplevelHoldsKeyboardFocus])
+                [focusable->_cgsWindow requestToplevelKeyboardFocus];
+            return;
+        }
+    }
     _keyRequested = YES;
     // Making a window key does not put it on the screen: one that has not been
     // ordered in has no mapped X window, and cannot take the input focus

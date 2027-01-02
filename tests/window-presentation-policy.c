@@ -70,6 +70,16 @@ int main(void) {
     CHECK(of((DarlingWindowTraits){.isPanel = true}) == DarlingWindowPresentationAuxiliary);
     CHECK(of((DarlingWindowTraits){.isPanel = true, .hasParent = true, .isModal = true})
           == DarlingWindowPresentationAuxiliary);
+    // A borderless panel at the level of pop-up menus is a menu that the application draws itself, if it can become
+    // neither key nor main and is not modal; at another level it is a panel.
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .level = 101}) == DarlingWindowPresentationPopup);
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .isNonactivatingPanel = true, .level = 101})
+          == DarlingWindowPresentationPopup);
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .canBecomeKey = true, .level = 101})
+          == DarlingWindowPresentationAuxiliary);
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .isModal = true, .level = 101}) == DarlingWindowPresentationAuxiliary);
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .level = 102}) == DarlingWindowPresentationAuxiliary);
+    CHECK(of((DarlingWindowTraits){.isPanel = true, .level = 25}) == DarlingWindowPresentationAuxiliary);
     // A panel at a high level is not a pop-up: it has a title bar of its own.
     CHECK(of((DarlingWindowTraits){.isPanel = true, .hasTitlebar = true, .level = 101}) == DarlingWindowPresentationAuxiliary);
 

@@ -73,6 +73,14 @@ typedef struct {
 __attribute__((visibility("hidden")))
 uint32_t CARemoteRequestLayerContextID(mach_port_t port);
 
+// The calling thread's outermost transaction was committed. A commit hands the
+// layer trees to the window server, and a thread without a run loop is
+// documented to commit, and to flush, for itself. So the frames that the main
+// thread asked for while it runs no run loop are drawn and sent now.
+// Test: tests/quartzcore-remote-context-without-run-loop.m
+__attribute__((visibility("hidden")))
+void CARemoteContextsDidCommit(void);
+
 // Where a frame lies. The context's coordinate space is that of its root
 // layer's superlayer, where the root's position is, with y up; one pixel of
 // the surface is one point.

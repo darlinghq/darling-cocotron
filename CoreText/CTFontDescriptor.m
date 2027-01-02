@@ -515,12 +515,14 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
     if (postScriptName == nil)
         postScriptName = stringAttribute(query, kCTFontPostScriptNameAttribute);
     NSArray *faces = copyInstalledFacesForQuery(query, family, postScriptName);
+    BOOL familyStandsIn = NO;
     if (family != nil && [faces count] == 0) {
         NSString *installedFamily = O2FontCopyInstalledFamilyForStandardFamily(family);
         if (installedFamily != nil) {
             [faces release];
             faces = copyInstalledFacesForQuery(query, installedFamily, postScriptName);
             [installedFamily release];
+            familyStandsIn = YES;
         }
     }
 
@@ -573,6 +575,8 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef des
         for (id key in (NSSet *) mandatoryAttributes) {
             if (CFEqual((CFStringRef) key, kCTFontLanguagesAttribute))
                 continue; // already applied to the faces, and not reported on them
+            if (familyStandsIn && CFEqual((CFStringRef) key, kCTFontFamilyNameAttribute))
+                continue; // these are the faces of the family that was asked for, as far as this system has it
             id expected = attributeOrAlias(query, (CFStringRef) key);
             if (expected == nil || ![expected isEqual: attributeOrAlias(attributes, (CFStringRef) key)]) {
                 accepted = NO;
@@ -618,6 +622,33 @@ CFArrayRef CTFontDescriptorCreateMatchingFontDescriptorsWithOptions(CTFontDescri
     return CTFontDescriptorCreateMatchingFontDescriptors(descriptor, mandatoryAttributes);
 }
 
+static double numberInTraits(NSDictionary *traits, CFStringRef trait, double otherwise) {
+    id value = [traits objectForKey: (NSString *) trait];
+    return [value isKindOfClass: [NSNumber class]] ? [value doubleValue] : otherwise;
+}
+
+static NSDictionary *traitsInAttributes(NSDictionary *attributes) {
+    id traits = [attributes objectForKey: (NSString *) kCTFontTraitsAttribute];
+    return [traits isKindOfClass: [NSDictionary class]] ? traits : nil;
+}
+
+// The documentation promises the preferred match for the attributes and does not say how it is chosen.
+// QUIRK: among the faces of a family it is the one with the smallest sum of the differences in weight and in width,
+// upright or slanted as asked for. What is not asked for is the regular value, unless the symbolic traits ask for bold or
+// italic; the numbers count more than those. Of two faces as far away the lighter one is taken.
+// Evidence: black-box observation on macOS 27.3, tier 2 (weights from -1 to 1, widths and slants for the families
+// Helvetica Neue and Times).
+// GUESS: an upright face is never taken for a slanted one, or the other way around, for a closer weight or width.
+// Test: tests/coretext-font-descriptor-closest-face.c
+static double distanceOfFace(CTFontDescriptorRef face, double weight, double width, BOOL slanted) {
+    NSDictionary *traits = traitsInAttributes([descriptorObject(face) attributes]);
+    double distance = fabs(numberInTraits(traits, kCTFontWeightTrait, 0) - weight) +
+                      fabs(numberInTraits(traits, kCTFontWidthTrait, 0) - width);
+    if ((fabs(numberInTraits(traits, kCTFontSlantTrait, 0)) > 0.01) != slanted)
+        distance += 10; // more than weight and width can add up to
+    return distance;
+}
+
 CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescriptorRef descriptor,
                                                                 CFSetRef mandatoryAttributes)
 {
@@ -625,8 +656,30 @@ CTFontDescriptorRef CTFontDescriptorCreateMatchingFontDescriptor(CTFontDescripto
             CTFontDescriptorCreateMatchingFontDescriptors(descriptor, mandatoryAttributes);
     if (matches == NULL)
         return NULL;
-    CTFontDescriptorRef result =
-            (CTFontDescriptorRef) CFRetain(CFArrayGetValueAtIndex(matches, 0));
+
+    CTFontDescriptorRef result = (CTFontDescriptorRef) CFArrayGetValueAtIndex(matches, 0);
+    NSDictionary *query = [descriptorObject(descriptor) attributes];
+    if (stringAttribute(query, kCTFontFamilyNameAttribute) != nil) {
+        NSDictionary *wanted = traitsInAttributes(query);
+        const uint32_t symbolic = (uint32_t) numberInTraits(wanted, kCTFontSymbolicTrait, 0);
+        const double weight = numberInTraits(wanted, kCTFontWeightTrait, symbolic & kCTFontTraitBold ? 0.4 : 0);
+        const double width = numberInTraits(wanted, kCTFontWidthTrait, 0);
+        const BOOL slanted = fabs(numberInTraits(wanted, kCTFontSlantTrait, symbolic & kCTFontTraitItalic ? 1 : 0)) > 0.01;
+        double best = INFINITY, bestWeight = INFINITY;
+        for (id match in (NSArray *) matches) {
+            const double distance = distanceOfFace((CTFontDescriptorRef) match, weight, width, slanted);
+            const double faceWeight =
+                    numberInTraits(traitsInAttributes([descriptorObject((CTFontDescriptorRef) match) attributes]),
+                                   kCTFontWeightTrait, 0);
+            // The values have rounding errors.
+            if (distance < best - 1e-4 || (distance < best + 1e-4 && faceWeight < bestWeight - 1e-4)) {
+                best = distance;
+                bestWeight = faceWeight;
+                result = (CTFontDescriptorRef) match;
+            }
+        }
+    }
+    CFRetain(result);
     CFRelease(matches);
     return result;
 }

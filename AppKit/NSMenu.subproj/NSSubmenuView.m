@@ -269,7 +269,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSView, self)->_menu = [menu retain];
     _selectedItemIndex = NSNotFound;
 
-    frame.size = [self sizeForMenuItems: [self visibleItemArray]];
+    NSArray *items = [self visibleItemArray];
+    frame.size = [self sizeForMenuItems: items];
+    // The open menu keeps its width when a modifier key puts an alternate in the place of its item, so it has room for
+    // both (measured: -[NSMenu size] is as wide with an item as an alternate as with the same item in a row of its own;
+    // black-box on macOS 27.3, tier 2). Test: appkit-menu-alternate-width.m.
+    NSArray *alternates = [menu _itemsWithAlternates];
+    if ([alternates count] > 0) {
+        NSSize size = [self sizeForMenuItems: [items arrayByAddingObjectsFromArray: alternates]];
+        frame.size.width = MAX(frame.size.width, size.width);
+    }
     if ([menu minimumWidth] > frame.size.width)
         frame.size.width = [menu minimumWidth];
     [self setFrame: frame];
