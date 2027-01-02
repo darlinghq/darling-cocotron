@@ -397,17 +397,85 @@ static void addPrefixCacheDirectory(FcConfig *config) {
 }
 #endif
 
-// The fonts of the prefix itself, found by fontconfig as the system fonts of macOS are in
-// /System/Library/Fonts; fontconfig only knows the host's directories. The directory is absent
-// when the prefix has no fonts.
-static void addSystemFontDirectory(FcConfig *config) {
-    // stat() takes a guest path, fontconfig a host path.
-    const char *guestPath = "/System/Library/Fonts";
-    struct stat info;
-    if (stat(guestPath, &info) != 0 || !S_ISDIR(info.st_mode))
-        return;
-    NSString *hostPath = hostPathFromGuestPath([NSString stringWithUTF8String: guestPath]);
-    FcConfigAppFontAddDir(config, (const FcChar8 *) [hostPath UTF8String]);
+// The font folders of the prefix in the order of their precedence, which is that of macOS: the user's, the computer's and
+// the system's own. fontconfig only knows the directories of the host, whose fonts come after all of these.
+enum { kFontFolderCount = 3 };
+// Their host paths with a slash at the end, as fontconfig reports the files in them; NULL for one that does not exist.
+static char *fontFolders[kFontFolderCount];
+
+static NSString *fontFolderPath(int rank) {
+    if (rank == 1)
+        return @"/Library/Fonts";
+    if (rank == 2)
+        return @"/System/Library/Fonts";
+    NSArray *libraries = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
+    return [libraries count] == 0 ? nil : [[libraries objectAtIndex: 0] stringByAppendingPathComponent: @"Fonts"];
+}
+
+// The caller is the only user of the config or holds the class lock.
+static void addFontFolders(FcConfig *config) {
+    for (int rank = 0; rank < kFontFolderCount; rank++) {
+        free(fontFolders[rank]);
+        fontFolders[rank] = NULL;
+        // stat() takes a guest path, fontconfig a host path.
+        NSString *folder = fontFolderPath(rank);
+        struct stat info;
+        if (folder == nil || stat([folder fileSystemRepresentation], &info) != 0 || !S_ISDIR(info.st_mode))
+            continue;
+        const char *hostPath = [hostPathFromGuestPath(folder) UTF8String];
+        if (hostPath != NULL && FcConfigAppFontAddDir(config, (const FcChar8 *) hostPath))
+            asprintf(&fontFolders[rank], "%s/", hostPath);
+        // fontconfig keeps the result with the time of the folder in seconds: after another change within this second it
+        // would take the result for current for ever. Leave none of a folder that has only just changed.
+        if (hostPath != NULL && time(NULL) - info.st_mtime < 2)
+            FcDirCacheUnlink((const FcChar8 *) hostPath, config);
+    }
+}
+
+// The folder a font file is in, or kFontFolderCount for a font of the host.
+static int fontFolderRank(const char *hostFile) {
+    int rank = 0;
+    while (rank < kFontFolderCount &&
+           (fontFolders[rank] == NULL || strncmp(hostFile, fontFolders[rank], strlen(fontFolders[rank])) != 0))
+        rank++;
+    return rank;
+}
+
+static BOOL isRegisteredFontFile(const char *hostFile);
+
+// A font installed in two of the folders, or in one and on the host, is one font: that of the folder that comes first.
+// Removes the others, told by their PostScript names, from a list that has the files and these names. The caller holds the
+// class lock.
+static void removeSupersededFonts(FcFontSet *fonts) {
+    NSMutableDictionary *ranks = nil;
+    for (int pass = 0; fonts != NULL && pass < 2; pass++) {
+        int kept = 0;
+        for (int i = 0; i < fonts->nfont; i++) {
+            FcPattern *font = fonts->fonts[i];
+            FcChar8 *file = NULL, *name = NULL;
+            NSString *key = nil;
+            if (FcPatternGetString(font, FC_FILE, 0, &file) == FcResultMatch &&
+                FcPatternGetString(font, FC_POSTSCRIPT_NAME, 0, &name) == FcResultMatch && !isRegisteredFontFile((const char *) file))
+                key = [NSString stringWithUTF8String: (const char *) name];
+            int rank = key == nil ? 0 : fontFolderRank((const char *) file);
+            NSNumber *best = key == nil ? nil : [ranks objectForKey: key];
+            if (pass == 0) {
+                if (key != nil && rank < kFontFolderCount && (best == nil || rank < [best intValue])) {
+                    if (ranks == nil)
+                        ranks = [NSMutableDictionary dictionary];
+                    [ranks setObject: [NSNumber numberWithInt: rank] forKey: key];
+                }
+            } else if (best != nil && rank > [best intValue]) {
+                FcPatternDestroy(font);
+            } else {
+                fonts->fonts[kept++] = font;
+            }
+        }
+        if (ranks == nil)
+            return; // none of the fonts is in a folder
+        if (pass == 1)
+            fonts->nfont = kept;
+    }
 }
 
 // The fonts the application's Info.plist names.
@@ -425,7 +493,7 @@ static FcConfig *createFontConfig(void) {
     if (fontConfig != NULL) {
         addPrefixCacheDirectory(fontConfig);
         FcConfigBuildFonts(fontConfig);
-        addSystemFontDirectory(fontConfig);
+        addFontFolders(fontConfig);
     }
 #else
     fontConfig = FcInitLoadConfigAndFonts();
@@ -455,8 +523,11 @@ FcConfig *O2FontSharedFontConfig() {
 // Registration can change the application fonts of the shared config, so it is read only under the class lock.
 // The results hold their own references to the patterns and stay usable after the lock is dropped.
 FcFontSet *O2FontListFonts(FcPattern *pattern, FcObjectSet *objects) {
+    O2_SCOPED_POOL;
     @synchronized([O2Font_freetype class]) {
-        return FcFontList(O2FontSharedFontConfig(), pattern, objects);
+        FcFontSet *fonts = FcFontList(O2FontSharedFontConfig(), pattern, objects);
+        removeSupersededFonts(fonts);
+        return fonts;
     }
 }
 
@@ -492,6 +563,11 @@ static NSSet *fixedPitchStandIns = nil;
 // path, an NSNumber of the scope, an NSNumber that says whether the file is disabled and the set of lower case
 // PostScript names it had when disabled, as a disabled file is not among the fonts.
 static NSMutableDictionary *registeredFontFiles = nil;
+
+static BOOL isRegisteredFontFile(const char *hostFile) {
+    return [registeredFontFiles count] > 0 &&
+           [registeredFontFiles objectForKey: [NSString stringWithUTF8String: hostFile] ?: @""] != nil;
+}
 
 // The caller holds the class lock.
 // The answers of O2FontCopyInstalledFaces() by its arguments. Making or describing one font asks for the same face
@@ -537,7 +613,7 @@ static void rebuildAppFonts(void) {
     FcConfig *config = O2FontSharedFontConfig();
     FcConfigAppFontClear(config);
 #ifdef DARLING
-    addSystemFontDirectory(config);
+    addFontFolders(config);
 #endif
     addBundleFonts(config);
     for (NSArray *record in [registeredFontFiles objectEnumerator]) {
@@ -1759,7 +1835,8 @@ static void addEmojiFaces(NSMutableArray *result, NSString *family, NSString *po
 
     if (pattern != NULL && objects != NULL && [name length] > 0 &&
         FcPatternAddString(pattern, property, (const FcChar8 *) [name UTF8String]) &&
-        FcObjectSetAdd(objects, FC_FILE) && FcObjectSetAdd(objects, FC_INDEX)) {
+        FcObjectSetAdd(objects, FC_FILE) && FcObjectSetAdd(objects, FC_INDEX) &&
+        FcObjectSetAdd(objects, FC_POSTSCRIPT_NAME)) {
         FcFontSet *set = O2FontListFonts(pattern, objects);
         for (int i = 0; set != NULL && i < set->nfont && result == nil; i++) {
             FcChar8 *filename = NULL;
