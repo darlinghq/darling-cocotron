@@ -25,7 +25,7 @@ static const char delegateCacheOwnerKey;
 static const CGFloat contentWidth = 660, contentHeight = 460;
 static const CGFloat sidebarWidth = 150, margin = 16, gap = 12;
 // Our own choice: the Kind column's starting width, and its widest, beyond which names get the room.
-static const CGFloat kindColumnWidth = 180, kindColumnMaxWidth = 260;
+static const CGFloat kindColumnWidth = 190, kindColumnMaxWidth = 260;
 
 // The sidebar's table: a source list, whose selected row is a soft gray band
 // with the text staying dark, on a light gray background, as in macOS's panels.
