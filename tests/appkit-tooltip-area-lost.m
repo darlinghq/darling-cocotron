@@ -7,7 +7,8 @@
 // removing the tool tips) while the tool tip waits to show or is shown; the area the pointer left is then not the
 // window's any more and no exit is seen, so the tool tip window must be taken away anyway, and a delayed tool tip of
 // a lost area must not show at all, and a replacement area under the pointer starts its own delay. A window that is
-// ordered out or closed takes its tool tip with it.
+// ordered out or closed takes its tool tip with it. A press of a mouse button in the window takes the tool tip away
+// too, and it stays away until the pointer has left the area.
 // Build without ARC. Prints PASS and exits 0 on success.
 #import <AppKit/AppKit.h>
 #include <stdio.h>
@@ -187,6 +188,59 @@ static void testOrderedOutWindowTakesToolTip(void) {
     [win release];
 }
 
+static void press(ProbeWindow *win, NSEventType down, NSEventType up) {
+    for (int i = 0; i < 2; i++)
+        [win sendEvent: [NSEvent mouseEventWithType: i == 0 ? down : up
+                                           location: inside
+                                      modifierFlags: 0
+                                          timestamp: [[NSProcessInfo processInfo] systemUptime]
+                                       windowNumber: [win windowNumber]
+                                            context: nil
+                                        eventNumber: 1
+                                         clickCount: 1
+                                           pressure: i == 0]];
+}
+
+static void testPressTakesToolTipAway(void) {
+    const NSEventType buttons[][2] = {{NSEventTypeLeftMouseDown, NSEventTypeLeftMouseUp},
+                                      {NSEventTypeRightMouseDown, NSEventTypeRightMouseUp}};
+    NSWindow *tip = sharedTip();
+
+    for (int i = 0; i < 2; i++) {
+        NSView *view;
+        ProbeWindow *win = makeWindow(&view);
+
+        // shown, or still waiting to show
+        for (int shown = 0; shown < 2; shown++) {
+            enter(win);
+            if (shown) {
+                spin();
+                CHECK([tip isVisible]);
+            }
+            press(win, buttons[i][0], buttons[i][1]);
+            CHECK(![tip isVisible]);
+            spin();
+            CHECK(![tip isVisible]);
+
+            // moving inside the area does not bring it back, entering it again does
+            win->probeMousePoint = NSMakePoint(60, 60);
+            [win platformWindowSetCursorEvent: nil];
+            spin();
+            CHECK(![tip isVisible]);
+            win->probeMousePoint = outside;
+            [win platformWindowSetCursorEvent: nil];
+            enter(win);
+            spin();
+            CHECK([tip isVisible]);
+            win->probeMousePoint = outside;
+            [win platformWindowSetCursorEvent: nil];
+        }
+
+        [win close];
+        [win release];
+    }
+}
+
 int main(void) {
     @autoreleasepool {
         [NSApplication sharedApplication];
@@ -197,11 +251,12 @@ int main(void) {
         testReplacedAreaUnderPointerIsRearmed();
         testKeptAreaShowsAndExits();
         testOrderedOutWindowTakesToolTip();
+        testPressTakesToolTipAway();
     }
     if (failures) {
         fprintf(stderr, "FAILED %d\n", failures);
         return 1;
     }
-    printf("PASS: a tool tip of an area the window lost does not stay\n");
+    printf("PASS: a tool tip does not stay when its area is lost or a button is pressed\n");
     return 0;
 }

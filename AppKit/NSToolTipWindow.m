@@ -118,6 +118,14 @@ static NSToolTipWindow *singleton = nil;
     return objc_loadWeak((id *) &_trackingWindow);
 }
 
+// The tracking area is kept, so the tool tip does not come back before the pointer has been outside of it.
+- (void) _hideUntilPointerLeaves {
+    [NSObject cancelPreviousPerformRequestsWithTarget: self
+                                             selector: @selector(orderFront:)
+                                               object: nil];
+    [self orderOut: nil];
+}
+
 - (void) _dismiss {
     [NSObject cancelPreviousPerformRequestsWithTarget: self
                                              selector: @selector(orderFront:)
