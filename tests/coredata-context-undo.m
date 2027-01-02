@@ -9,15 +9,16 @@
 // batch11b): changes of attribute values, insertions and deletions of objects are recorded; a save does
 // not end the history, a rollback does; undoing every change of an object leaves it not updated and
 // the context without changes; redo applies what undo recorded; replacing the undo manager takes the
-// context's actions out of the old one. Whether a new context has an undo manager differs: macOS
-// 10.14.4 has one (groups by event), macOS 26.7.3 has none; Darling follows 10.14.4 (QUIRK) and the test
-// checks it when started with the argument "default-manager".
+// context's actions out of the old one. A new context has an undo manager only in a program linked against the SDK
+// 10.11 or older (QUIRK; macOS 10.14.4, 26.7.3 and 27.3), the context of an NSPersistentDocument always; the test looks at the
+// SDK it is linked against, so it is built twice.
 // Prints PASS when everything holds; the exit code is the number of failed checks.
 
-#import <Foundation/Foundation.h>
+#import <Cocoa/Cocoa.h>
 #import <CoreData/CoreData.h>
+#include <mach-o/dyld.h>
+#include <mach-o/loader.h>
 #include <stdio.h>
-#include <string.h>
 
 static int failures;
 #define CHECK(...) do { if (!(__VA_ARGS__)) { printf("FAIL line %d: %s\n", __LINE__, #__VA_ARGS__); failures++; } } while (0)
@@ -41,7 +42,34 @@ static NSManagedObjectModel *makeModel(void) {
     return model;
 }
 
-int main(int argc, char **argv) {
+// The SDK version of the load commands of this program, as 0x000A0B00 for 10.11.
+static uint32_t linkedSDK(void) {
+    const struct mach_header *header = _dyld_get_image_header(0);
+    const char *p = (const char *)header +
+        (header->magic == MH_MAGIC_64 ? sizeof(struct mach_header_64) : sizeof(struct mach_header));
+    for (uint32_t i = 0; i < header->ncmds; i++) {
+        const struct load_command *command = (const void *)p;
+        if (command->cmd == LC_VERSION_MIN_MACOSX)
+            return ((const struct version_min_command *)command)->sdk;
+        if (command->cmd == 0x32 /* LC_BUILD_VERSION: command, size, platform, minimum, SDK */)
+            return ((const uint32_t *)command)[4];
+        p += command->cmdsize;
+    }
+    return 0;
+}
+
+// "default undo manager"
+static void checkDefault(const char *what, NSManagedObjectContext *context, BOOL groupsByEvent) {
+    NSUndoManager *undo = [context undoManager];
+    BOOL expected = linkedSDK() < 0x000A0C00;
+    if ((undo != nil) != expected || (undo != nil && [undo groupsByEvent] != groupsByEvent)) {
+        printf("FAIL default undo manager of %s: %s, linked against SDK %u.%u\n", what,
+               undo == nil ? "none" : "one", linkedSDK() >> 16, (linkedSDK() >> 8) & 255);
+        failures++;
+    }
+}
+
+int main(void) {
     @autoreleasepool {
         NSPersistentStoreCoordinator *psc =
             [[NSPersistentStoreCoordinator alloc] initWithManagedObjectModel:makeModel()];
@@ -49,10 +77,23 @@ int main(int argc, char **argv) {
         NSManagedObjectContext *context = [[NSManagedObjectContext alloc] init];
         context.persistentStoreCoordinator = psc;
 
-        if (argc > 1 && strcmp(argv[1], "default-manager") == 0) {
-            CHECK([context undoManager] != nil);
-            CHECK([[context undoManager] groupsByEvent]);
-        }
+        checkDefault("-init", context, YES);
+        checkDefault("a confinement context",
+                     [[NSManagedObjectContext alloc] initWithConcurrencyType:NSConfinementConcurrencyType], YES);
+        checkDefault("a main queue context",
+                     [[NSManagedObjectContext alloc] initWithConcurrencyType:NSMainQueueConcurrencyType], YES);
+        NSManagedObjectContext *queued =
+            [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
+        checkDefault("a private queue context", queued, NO);
+        NSManagedObjectContext *child =
+            [[NSManagedObjectContext alloc] initWithConcurrencyType:NSPrivateQueueConcurrencyType];
+        child.parentContext = queued;
+        checkDefault("a child context", child, NO);
+        /* looked up by name: Darling's AppKit headers leave the class out */
+        id document = [[NSClassFromString(@"NSPersistentDocument") alloc] init];
+        CHECK(document != nil);
+        CHECK([[document managedObjectContext] undoManager] != nil);
+        CHECK([document undoManager] == [[document managedObjectContext] undoManager]);
 
         /* undo and redo without an undo manager do nothing */
         context.undoManager = nil;
