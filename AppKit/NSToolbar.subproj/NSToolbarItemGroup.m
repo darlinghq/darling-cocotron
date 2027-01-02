@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <AppKit/NSToolbar.h>
 #import <AppKit/NSToolbarItemGroup.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSImage.h>
@@ -26,7 +27,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @interface NSToolbarItem (NSToolbarItemGroupSupport)
 - (void) _contentViewDidChange;
+- (void) _setToolbar: (NSToolbar *) toolbar;
+- (NSView *) _enclosingView;
+- (NSSize) _labelSize;
+- (NSSize) constrainedSize;
+- (NSSize) sizeForSizeMode: (NSToolbarSizeMode) sizeMode
+               displayMode: (NSToolbarDisplayMode) displayMode
+                   minSize: (NSSize) minSize
+                   maxSize: (NSSize) maxSize;
+- (void) _setItemViewFrame: (NSRect) rect;
+- (BOOL) _sizeFollowsView;
+- (NSSize) _viewSizeAllowingWidthExpansion: (BOOL) allowExpansion;
 @end
+
+static const CGFloat subitemSpacing = 4.0;
+
+static BOOL toolbarItemIsHidden(NSToolbarItem *item) {
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wunguarded-availability-new"
+    return [item isHidden];
+#pragma clang diagnostic pop
+}
 
 @implementation NSToolbarItemGroup
 
@@ -128,14 +149,210 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self _showSelectedIndex];
 }
 
-// What the toolbar shows for the group: the view the application set, else the control the group made.
+// What the toolbar shows for the group: the view the application set, else the control (for a factory group)
+// or the subitem container (for a plain group with subitems).
 // Black-box observation on macOS 26.1 and 26.7.3 (tier 2, a factory group of two images): the -view is nil, also after
 // -setSubitems: and -copy, and it does not respond to image, tag or isEnabled; so the control is the toolbar's own,
 // never the group's -view. Test: appkit-toolbaritemgroup-segments.
 - (NSView *) _contentView {
     NSView *view = [self view];
 
-    return view != nil ? view : (NSView *) NS_EXTRA(NSToolbarItemGroup, self)->_segments;
+    if (view != nil)
+        return view;
+    if (NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl)
+        return (NSView *) NS_EXTRA(NSToolbarItemGroup, self)->_segments;
+    return NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView;
+}
+
+- (void) _layoutSubitemsView {
+    NSView *container = NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView;
+    if (container == nil || NS_EXTRA(NSToolbarItemGroup, self)->_layingOutSubitems)
+        return;
+
+    NS_EXTRA(NSToolbarItemGroup, self)->_layingOutSubitems = YES;
+    @try {
+        NSArray *snapshot = [[_subitems copy] autorelease];
+        NSToolbar *toolbar = [self toolbar];
+        NSUInteger count = [snapshot count];
+        CGFloat widths[count > 0 ? count : 1];
+        CGFloat heights[count > 0 ? count : 1];
+        BOOL visible[count > 0 ? count : 1];
+        CGFloat maxHeight = 0;
+        NSUInteger visibleCount = 0;
+
+        for (NSUInteger i = 0; i < count; i++) {
+            NSToolbarItem *subitem = [snapshot objectAtIndex: i];
+            visible[i] = NO;
+            widths[i] = 0;
+            heights[i] = 0;
+            if (subitem == self)
+                continue;
+            BOOL duplicate = NO;
+            for (NSUInteger j = 0; j < i; j++) {
+                if ([snapshot objectAtIndex: j] == subitem) {
+                    duplicate = YES;
+                    break;
+                }
+            }
+            if (duplicate)
+                continue;
+            [subitem _setToolbar: toolbar];
+            if (toolbarItemIsHidden(subitem)) {
+                [[subitem _enclosingView] removeFromSuperview];
+                continue;
+            }
+            NSSize sz = [subitem constrainedSize];
+            if (!isfinite(sz.width) || !(sz.width > 0) || !isfinite(sz.height) || !(sz.height > 0)) {
+                [[subitem _enclosingView] removeFromSuperview];
+                continue;
+            }
+            widths[i] = sz.width;
+            heights[i] = sz.height;
+            if (heights[i] > maxHeight)
+                maxHeight = heights[i];
+            visible[i] = YES;
+            visibleCount++;
+        }
+
+        if (visibleCount == 0) {
+            [container setFrame: NSZeroRect];
+            return;
+        }
+
+        CGFloat x = 0;
+        NSUInteger placed = 0;
+        BOOL iconOnly = [toolbar displayMode] == NSToolbarDisplayModeIconOnly;
+        for (NSUInteger i = 0; i < count; i++) {
+            if (!visible[i])
+                continue;
+            NSToolbarItem *subitem = [snapshot objectAtIndex: i];
+            NSView *enclosing = [subitem _enclosingView];
+            if (placed > 0)
+                x += subitemSpacing;
+            // With labels every subitem is as high as the group: labels share a baseline, and a view is centred
+            // above its label where the toolbar puts it for an item outside a group.
+            CGFloat y = iconOnly ? floor((maxHeight - heights[i]) / 2) : 0;
+            CGFloat height = iconOnly ? heights[i] : maxHeight;
+            [subitem _setItemViewFrame: NSMakeRect(x, y, widths[i], height)];
+            if ([enclosing superview] != container) {
+                [enclosing removeFromSuperview];
+                [container addSubview: enclosing];
+            }
+            [enclosing setToolTip: [subitem toolTip]];
+            x += widths[i];
+            placed++;
+        }
+        [container setFrame: NSMakeRect(0, 0, x, maxHeight)];
+    } @finally {
+        NS_EXTRA(NSToolbarItemGroup, self)->_layingOutSubitems = NO;
+    }
+}
+
+- (void) _rebuildSubitemsView {
+    if (NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl)
+        return;
+
+    NSView *old = NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView;
+    if (old != nil) {
+        for (NSView *child in [[[old subviews] copy] autorelease])
+            [child removeFromSuperview];
+        [old release];
+        NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView = nil;
+    }
+
+    if ([self view] == nil && [_subitems count] > 0) {
+        NSView *container = [[NSView alloc] initWithFrame: NSZeroRect];
+        [container setAutoresizesSubviews: NO];
+        NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView = container;
+        [self _layoutSubitemsView];
+    }
+    [self _contentViewDidChange];
+}
+
+- (NSSize) _viewSizeAllowingWidthExpansion: (BOOL) allowExpansion {
+    if ([self view] == nil && !NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl) {
+        NSView *container = NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView;
+        if (container != nil) {
+            [self _layoutSubitemsView];
+            return [container frame].size;
+        }
+    }
+    return [super _viewSizeAllowingWidthExpansion: allowExpansion];
+}
+
+- (NSSize) _labelSize {
+    if ([self view] == nil && !NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl &&
+        NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView != nil && [[self label] length] == 0)
+        return NSZeroSize;
+    return [super _labelSize];
+}
+
+- (NSSize) constrainedSize {
+    if ([self view] == nil && !NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl) {
+        NSView *container = NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView;
+        if (container != nil) {
+            [self _layoutSubitemsView];
+            if ([self _sizeFollowsView]) {
+                NSSize frameSize = [container frame].size;
+                if ([[self label] length] == 0)
+                    return frameSize;
+                NSToolbar *toolbar = [self toolbar];
+                return [self sizeForSizeMode: [toolbar sizeMode]
+                                 displayMode: [toolbar displayMode]
+                                     minSize: frameSize
+                                     maxSize: frameSize];
+            }
+        }
+    }
+    return [super constrainedSize];
+}
+
+- (void) _setToolbar: (NSToolbar *) toolbar {
+    if (toolbar == [self toolbar] || NS_EXTRA(NSToolbarItemGroup, self)->_updatingSubitemsToolbar)
+        return;
+    [super _setToolbar: toolbar];
+    NS_EXTRA(NSToolbarItemGroup, self)->_updatingSubitemsToolbar = YES;
+    @try {
+        NSArray *snapshot = [[_subitems copy] autorelease];
+        for (NSToolbarItem *subitem in snapshot) {
+            if (subitem != self)
+                [subitem _setToolbar: toolbar];
+        }
+    } @finally {
+        NS_EXTRA(NSToolbarItemGroup, self)->_updatingSubitemsToolbar = NO;
+    }
+    if (toolbar != nil && !NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl && [self view] == nil) {
+        if (NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView != nil)
+            [self _layoutSubitemsView];
+        else if ([_subitems count] > 0)
+            [self _rebuildSubitemsView];
+    }
+}
+
+- (void) setView: (NSView *) view {
+    BOOL hadView = [self view] != nil;
+    [super setView: view];
+    if (!NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl && hadView != (view != nil))
+        [self _rebuildSubitemsView];
+}
+
+- (void) validate {
+    if ([self view] == nil && !NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl && [_subitems count] > 0) {
+        if (NS_EXTRA(NSToolbarItemGroup, self)->_validatingSubitems)
+            return;
+        NS_EXTRA(NSToolbarItemGroup, self)->_validatingSubitems = YES;
+        @try {
+            NSArray *snapshot = [[_subitems copy] autorelease];
+            for (NSToolbarItem *subitem in snapshot) {
+                if (subitem != self)
+                    [subitem validate];
+            }
+        } @finally {
+            NS_EXTRA(NSToolbarItemGroup, self)->_validatingSubitems = NO;
+        }
+        return;
+    }
+    [super validate];
 }
 
 // QUIRK: a factory group answers tag -1 whatever -setTag: was sent; its image and enabled state are its own, and
@@ -265,9 +482,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSToolbarItemGroup, copy)->_selectedIndexPlusOne = 0;
     // the copy has a control of its own, not the original's
     NS_EXTRA(NSToolbarItemGroup, copy)->_segments = nil;
-    if (NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl)
+    NS_EXTRA(NSToolbarItemGroup, copy)->_subitemsView = nil;
+    NS_EXTRA(NSToolbarItemGroup, copy)->_layingOutSubitems = NO;
+    NS_EXTRA(NSToolbarItemGroup, copy)->_updatingSubitemsToolbar = NO;
+    NS_EXTRA(NSToolbarItemGroup, copy)->_validatingSubitems = NO;
+    if (NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl) {
         NS_EXTRA(NSToolbarItem, copy)->_isEnabled = YES;
-    [copy _rebuildSegments];
+        [copy _rebuildSegments];
+    } else {
+        [copy _rebuildSubitemsView];
+    }
     return copy;
 }
 
@@ -275,6 +499,18 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [NS_EXTRA(NSToolbarItemGroup, self)->_segments setTarget: nil];
     [NS_EXTRA(NSToolbarItemGroup, self)->_segments release];
     NS_EXTRA(NSToolbarItemGroup, self)->_segments = nil;
+    NSView *subitemsView = NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView;
+    if (subitemsView != nil) {
+        for (NSView *child in [[[subitemsView subviews] copy] autorelease])
+            [child removeFromSuperview];
+        [subitemsView release];
+        NS_EXTRA(NSToolbarItemGroup, self)->_subitemsView = nil;
+    }
+    NSToolbar *toolbar = [self toolbar];
+    for (NSToolbarItem *subitem in _subitems) {
+        if (subitem != self && [subitem toolbar] == toolbar)
+            [subitem _setToolbar: nil];
+    }
     [_subitems release];
     [super dealloc];
 }
@@ -284,10 +520,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setSubitems: (NSArray *) subitems {
-    subitems = [subitems retain];
-    [_subitems release];
-    _subitems = subitems;
-    [self _rebuildSegments];
+    NSArray *oldSubitems = _subitems;
+    NSArray *newSubitems = subitems != nil ? [subitems copy] : [[NSArray alloc] init];
+    NSToolbar *toolbar = [self toolbar];
+    _subitems = newSubitems;
+    for (NSToolbarItem *oldSub in oldSubitems) {
+        if (oldSub != self && [newSubitems indexOfObjectIdenticalTo: oldSub] == NSNotFound &&
+            [oldSub toolbar] == toolbar)
+            [oldSub _setToolbar: nil];
+    }
+    [oldSubitems release];
+    if (NS_EXTRA(NSToolbarItemGroup, self)->_hasSegmentedControl)
+        [self _rebuildSegments];
+    else
+        [self _rebuildSubitemsView];
 }
 
 // An index that is not one of the subitems raises NSRangeException.

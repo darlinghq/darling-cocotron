@@ -48,6 +48,10 @@ NS_ASSUME_NONNULL_BEGIN
         NSInteger _selectedIndexPlusOne; // zeroed side storage reads as no selection (-1)
         BOOL _hasSegmentedControl;       // made by a factory, as the groups that keep a selection are
         NSSegmentedControl *_segments;   // the control the toolbar shows for the group (retained), never its -view
+        NSView *_subitemsView;           // container for subitems of a non-factory group without a custom -view
+        BOOL _layingOutSubitems;
+        BOOL _updatingSubitemsToolbar;
+        BOOL _validatingSubitems;
     NS_SIDE_IVARS_END(NSToolbarItemGroup)
 }
 
