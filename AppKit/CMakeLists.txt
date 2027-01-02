@@ -473,6 +473,7 @@ set(AppKit_sources
 
 	NSStepper.m
 	NSDiffableDataSourceSnapshot.m
+	NSDiffableDataSource.m
 	NSAccessibility.m
 	NSAccessibilityProtocols.m
 	NSAccessibilityServer.m

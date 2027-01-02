@@ -38,4 +38,8 @@ APPKIT_EXPORT BOOL NSIsControllerMarker(id object);
 - (void) objectDidBeginEditing: editor;
 - (void) objectDidEndEditing: editor;
 
+- (void) commitEditingWithDelegate: (nullable id) delegate
+                 didCommitSelector: (nullable SEL) selector
+                       contextInfo: (nullable void *) contextInfo;
+
 @end
