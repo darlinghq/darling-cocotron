@@ -147,7 +147,7 @@ static NSString *const inheritingClasses[] = {
     @"NSPopoverTouchBarItem", @"NSPredicateEditor", @"NSPressGestureRecognizer", @"NSPulseGestureRecognizer",
     @"NSRotationGestureRecognizer", @"NSRuleEditorViewSliceRow", @"NSSharingServicePickerTouchBarItem",
     @"NSSliderAccessory", @"NSSliderAccessoryBehavior", @"NSSliderTouchBarItem", @"NSSpaceTouchBarItem",
-    @"NSSpeechSynthesizer", @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder",
+    @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder",
     @"NSTokenAttachment", @"NSTouchBar", @"NSTouchBarItem", @"NSTouchBarItemContainerView", @"NSTouchBarView",
     @"NSTouchDevice",
 };
@@ -156,7 +156,7 @@ static NSString *const inheritingClasses[] = {
 static NSString *const implementedClasses[] = {
     @"NSCollectionViewGridLayout", @"NSScrubber", @"NSScrubberArrangedView", @"NSScrubberFlowLayout",
     @"NSScrubberItemView", @"NSScrubberLayout", @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle",
-    @"NSScrubberTextItemView",
+    @"NSScrubberTextItemView", @"NSSpeechSynthesizer",
 };
 
 int main(void)

@@ -27,6 +27,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <QuartzCore/CIContext.h>
 #import "NSGraphics-Private.h"
 
+NSGraphicsContextAttributeKey const NSGraphicsContextDestinationAttributeName = @"NSGraphicsContextDestinationAttributeName";
+NSGraphicsContextAttributeKey const NSGraphicsContextRepresentationFormatAttributeName = @"NSGraphicsContextRepresentationFormatAttributeName";
+NSString *const NSGraphicsContextPDFFormat = @"NSGraphicsContextPDFFormat";
+NSString *const NSGraphicsContextPSFormat = @"NSGraphicsContextPSFormat";
+
 @class NSColor;
 
 @interface NSBitmapGraphicsContext : NSGraphicsContext
@@ -120,6 +125,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) dealloc {
+    if (NS_EXTRA(NSGraphicsContext, self)->_ownsPDFContext)
+        CGPDFContextClose(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+    [NS_EXTRA(NSGraphicsContext, self)->_attributes release];
     if (NS_EXTRA(NSGraphicsContext, self)->_graphicsPort != NULL)
         CGContextRelease(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
     [NS_EXTRA(NSGraphicsContext, self)->_ciContext release];
@@ -160,6 +168,46 @@ static Class classForContext(Class class) {
     return [[[classForContext(self) alloc]
             initWithGraphicsPort: context
                          flipped: flipped] autorelease];
+}
+
++ (NSGraphicsContext *) graphicsContextWithAttributes: (NSDictionary *) attributes {
+    id destination = [attributes objectForKey: NSGraphicsContextDestinationAttributeName];
+    NSString *format = [attributes objectForKey: NSGraphicsContextRepresentationFormatAttributeName];
+    NSGraphicsContext *context = nil;
+    if (format == nil && [destination isKindOfClass: [NSWindow class]]) {
+        context = [self graphicsContextWithWindow: destination];
+    } else if (format == nil && [destination isKindOfClass: [NSBitmapImageRep class]]) {
+        context = [self graphicsContextWithBitmapImageRep: destination];
+    } else if ([format isEqualToString: NSGraphicsContextPDFFormat]) {
+        CGContextRef port = NULL;
+        if ([destination isKindOfClass: [NSMutableData class]]) {
+            CGDataConsumerRef consumer = CGDataConsumerCreateWithCFData((CFMutableDataRef)destination);
+            if (consumer != NULL) {
+                port = CGPDFContextCreate(consumer, NULL, NULL);
+                CGDataConsumerRelease(consumer);
+            }
+        } else if ([destination isKindOfClass: [NSURL class]] && [destination isFileURL]) {
+            port = CGPDFContextCreateWithURL((CFURLRef)destination, NULL, NULL);
+        }
+        if (port != NULL) {
+            context = [self graphicsContextWithCGContext: port flipped: NO];
+            if (context != nil)
+                NS_EXTRA(NSGraphicsContext, context)->_ownsPDFContext = YES;
+            CGContextRelease(port);
+        }
+    }
+    // There is no PostScript drawing backend. A context for a window or a bitmap does not report its attributes.
+    if (context != nil && format != nil)
+        NS_EXTRA(NSGraphicsContext, context)->_attributes = [attributes copy];
+    return context;
+}
+
+- (NSDictionary *) attributes {
+    return NS_EXTRA(NSGraphicsContext, self)->_attributes;
+}
+
++ (void) setGraphicsState: (NSInteger) gState {
+    // No context publishes a window-server graphics state identifier.
 }
 
 static NSMutableArray *_contextStack() {
@@ -252,6 +300,12 @@ NSMutableArray *NSCurrentFocusStack() {
 
 - (NSMutableArray *) focusStack {
     return NS_EXTRA(NSGraphicsContext, self)->_focusStack;
+}
+
+- (void) setFocusStack: (NSMutableArray *) stack {
+    NSMutableArray *replacement = [stack retain];
+    [NS_EXTRA(NSGraphicsContext, self)->_focusStack release];
+    NS_EXTRA(NSGraphicsContext, self)->_focusStack = replacement;
 }
 
 - (BOOL) isDrawingToScreen {
