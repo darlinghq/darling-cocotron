@@ -28,6 +28,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <CoreGraphics/CGFont.h>
 #import <Onyx2D/O2Font.h>
 #import <Onyx2D/O2Font_freetype.h>
+#import <Onyx2D/O2ScopedPool.h>
 #ifdef DARLING
 #define __linux__
 #endif
@@ -932,6 +933,7 @@ static CTFontRef createWithDescriptor(CTFontDescriptorRef descriptor, CGFloat si
 CTFontRef CTFontCreateWithFontDescriptor(CTFontDescriptorRef descriptor, CGFloat size,
                                          const CGAffineTransform *matrix)
 {
+    O2_SCOPED_POOL;
     CTFontRef result = createWithDescriptor(descriptor, size, matrix);
     return fontWithFeatureSettings(result, featureSettingsOfAttributes(descriptor));
 }
@@ -946,6 +948,7 @@ CTFontRef CTFontCreateWithFontDescriptorAndOptions(CTFontDescriptorRef descripto
 CTFontRef CTFontCreateUIFontForLanguage(CTFontUIFontType uiFontType,
                                         CGFloat size, CFStringRef language)
 {
+    O2_SCOPED_POOL;
     KTFont *font = [[KTFont alloc] initWithUIFontType: uiFontType
                                          size: size
                                      language: (NSString*)language];
@@ -999,6 +1002,7 @@ CTFontRef CTFontCreateCopyWithAttributes(CTFontRef font, CGFloat size,
                                          const CGAffineTransform *matrix,
                                          CTFontDescriptorRef attributes)
 {
+    O2_SCOPED_POOL;
     CTFontRef result = copyWithAttributes(font, size, matrix, attributes);
     // QUIRK: the copy keeps the vertical trait of the original; see CTFontCreateCopyWithSymbolicTraits.
     if (result != NULL && ktFont(font) != nil)
@@ -1114,6 +1118,7 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
                                              CTFontSymbolicTraits symTraitValue, 
                                              CTFontSymbolicTraits symTraitMask)
 {
+    O2_SCOPED_POOL;
     if (ktFont(font) == nil)
         return NULL;
     // QUIRK: a negative size keeps the original's size, like the documented 0.0. Evidence:
@@ -1177,6 +1182,7 @@ CTFontRef CTFontCreateCopyWithSymbolicTraits(CTFontRef font, CGFloat size,
 CTFontRef CTFontCreateCopyWithFamily(CTFontRef font, CGFloat size,
                                      const CGAffineTransform *matrix, CFStringRef family)
 {
+    O2_SCOPED_POOL;
     if (ktFont(font) == nil)
         return NULL;
     // QUIRK: a NULL matrix gives the identity matrix here, not the original's (unlike
@@ -1745,6 +1751,7 @@ CTFontSymbolicTraits CTFontGetSymbolicTraits(CTFontRef font)
 
 CFDictionaryRef CTFontCopyTraits(CTFontRef font)
 {
+    O2_SCOPED_POOL;
     if (ktFont(font) == nil)
         return NULL;
     CGFloat weight, width, slant;
