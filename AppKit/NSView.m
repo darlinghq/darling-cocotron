@@ -4661,12 +4661,14 @@ static NSView *displayRootView(NSView *view) {
         if (NSContainsRect(rect, visibleRect)) {
             clearInvalidRects(self); // Everything is dirty
         } else {
-            // All of our clipping done by the context is rounded - so we need
-            // to do the same here else we might get some artifact on clipping
-            // borders
-            rect = [self convertRect: rect toView: nil];
-            rect = NSIntegralRect(rect);
-            rect = [self convertRect: rect fromView: nil];
+            if (!rotatedInChain(self)) {
+                // All of our clipping done by the context is rounded - so we need
+                // to do the same here else we might get some artifact on clipping
+                // borders
+                rect = [self convertRect: rect toView: nil];
+                rect = NSIntegralRect(rect);
+                rect = [self convertRect: rect fromView: nil];
+            }
             NS_EXTRA(NSView, self)->_invalidRectCount++;
             NS_EXTRA(NSView, self)->_invalidRects = NSZoneRealloc(NULL, NS_EXTRA(NSView, self)->_invalidRects,
                                           sizeof(NSRect) * NS_EXTRA(NSView, self)->_invalidRectCount);
