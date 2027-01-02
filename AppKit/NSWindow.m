@@ -3914,6 +3914,21 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     return YES;
 }
 
+// The first responder is the view or inside of it, and the view has left the
+// window: the window takes over, and no one is asked.
+- (void) _forgetFirstResponderInView: (NSView *) view {
+    NSResponder *first = [self _currentFirstResponder];
+
+    if (![first isKindOfClass: [NSView class]] || ![(NSView *) first isDescendantOf: view])
+        return;
+
+    [self willChangeValueForKey: @"firstResponder"];
+    [self _setCurrentFirstResponder: self];
+    [self didChangeValueForKey: @"firstResponder"];
+    _NSAccessibilityFirstResponderChanged(self);
+    [self textInputFirstResponderChanged];
+}
+
 - (BOOL) makeFirstResponder: (NSResponder *) responder {
     NSResponder *previous = [self _currentFirstResponder];
     NSResponder *target = responder != nil ? responder : self;
