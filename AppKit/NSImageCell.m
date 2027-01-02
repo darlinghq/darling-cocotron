@@ -85,8 +85,11 @@ static BOOL _isDarkDrawingAppearance(void) {
     return self;
 }
 
+// Like every cell, it does not go through -initImageCell:. Test: tests/appkit-slider-cell-replacement.m
 - init {
-    return [self initImageCell: nil];
+    if ((self = [super init]) != nil)
+        _animates = YES;
+    return self;
 }
 
 // An image cell's image is its object value: setting either sets both, the
