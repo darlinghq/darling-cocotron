@@ -70,10 +70,10 @@ static NSString *names(id value) {
 static NSString *state(NSArray *teams, NSArray *people) {
     NSMutableString *text = [NSMutableString string];
     for (NSManagedObject *team in teams)
-        [text appendFormat:@"%@%@[%@|%@|%@] ", [team valueForKey:@"name"], team.deleted ? @"(deleted)" : @"",
+        [text appendFormat:@"%@%@[%@|%@|%@] ", [team valueForKey:@"name"], [team isDeleted] ? @"(deleted)" : @"",
             names([team valueForKey:@"members"]), names([team valueForKey:@"guests"]), names([team valueForKey:@"lead"])];
     for (NSManagedObject *person in people)
-        [text appendFormat:@"%@%@[%@|%@|%@] ", [person valueForKey:@"name"], person.deleted ? @"(deleted)" : @"",
+        [text appendFormat:@"%@%@[%@|%@|%@] ", [person valueForKey:@"name"], [person isDeleted] ? @"(deleted)" : @"",
             names([person valueForKey:@"team"]), names([person valueForKey:@"visits"]), names([person valueForKey:@"leads"])];
     return text;
 }
@@ -95,7 +95,7 @@ static unsigned pick(unsigned count) {
 // A change of one of the relationships, from either side.
 static void change(NSArray *teams, NSArray *people) {
     NSManagedObject *team = teams[pick((unsigned)teams.count)], *person = people[pick((unsigned)people.count)];
-    if (team.deleted || person.deleted)
+    if ([team isDeleted] || [person isDeleted])
         return;
     switch (pick(9)) {
     case 0: [[team mutableSetValueForKey:@"members"] addObject:person]; break;
