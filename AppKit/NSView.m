@@ -1101,16 +1101,49 @@ static void invalidateTransform(NSView *self) {
         invalidateTransform(check);
 }
 
+static CGAffineTransform rotationTransformForDegrees(CGFloat degrees) {
+    CGFloat s, c;
+    if (degrees == 0)
+        return CGAffineTransformIdentity;
+    if (degrees == 90 || degrees == -270) {
+        c = 0; s = 1;
+    } else if (degrees == 180 || degrees == -180) {
+        c = -1; s = 0;
+    } else if (degrees == 270 || degrees == -90) {
+        c = 0; s = -1;
+    } else {
+        double rad = degrees * (M_PI / 180.0);
+        c = (CGFloat) cos(rad);
+        s = (CGFloat) sin(rad);
+    }
+    return CGAffineTransformMake(c, s, -s, c, 0, 0);
+}
+
 static CGAffineTransform concatViewTransform(CGAffineTransform result,
                                              NSView *view, NSView *superview,
-                                             BOOL doFrame, BOOL flip)
+                                             BOOL doFrame, BOOL flip,
+                                             CGFloat frameRotation)
 {
     NSRect bounds = [view bounds];
     NSRect frame = [view frame];
 
-    if (doFrame)
+    if (doFrame) {
         result = CGAffineTransformTranslate(result, frame.origin.x,
                                             frame.origin.y);
+        if (frameRotation != 0)
+            result = CGAffineTransformConcat(
+                    rotationTransformForDegrees(frameRotation), result);
+    }
+
+    if (NS_EXTRA(NSView, view)->_hasBoundsTransform) {
+        if (flip) {
+            CGAffineTransform flipTransform =
+                    CGAffineTransformMake(1, 0, 0, -1, 0, frame.size.height);
+            result = CGAffineTransformConcat(flipTransform, result);
+        }
+        return CGAffineTransformConcat(
+                NS_EXTRA(NSView, view)->_boundsToFrameTransform, result);
+    }
 
     // Apply bounds scaling to fit in the frame
     // Empty bounds have no defined scale on that axis. Preserve translation
@@ -1147,7 +1180,8 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
         flip = ([self isFlipped] != [superview isFlipped]);
     }
 
-    result = concatViewTransform(result, self, superview, doFrame, flip);
+    result = concatViewTransform(result, self, superview, doFrame, flip,
+                                 NS_EXTRA(NSView, self)->_frameRotation);
 
     return result;
 }
@@ -1155,6 +1189,16 @@ static CGAffineTransform concatViewTransform(CGAffineTransform result,
 - (CGAffineTransform) createTransformToLayer {
     CGAffineTransform result = CGAffineTransformIdentity;
     NSRect bounds = [self bounds];
+
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        if ([self isFlipped]) {
+            CGAffineTransform flip =
+                    CGAffineTransformMake(1, 0, 0, -1, 0, _frame.size.height);
+            result = CGAffineTransformConcat(flip, result);
+        }
+        return CGAffineTransformConcat(
+                NS_EXTRA(NSView, self)->_boundsToFrameTransform, result);
+    }
 
     if ([self isFlipped]) {
         CGAffineTransform flip =
@@ -1268,11 +1312,15 @@ static void configureLayerPosition(NSView *self) {
 // Test: appkit-view-frame-transform, appkit-layer-flipped-geometry-sdk.
 static void configureLayerFrameTransform(NSView *self) {
     CALayer *layer = self->_layer;
+    CGFloat angle = NS_EXTRA(NSView, self)->_frameRotation;
+    BOOL hasTransform = NS_EXTRA(NSView, self)->_hasFrameTransform;
 
-    if (layer == nil || !NS_EXTRA(NSView, self)->_hasFrameTransform)
+    if (layer == nil || (angle == 0 && !hasTransform))
         return;
 
-    CGAffineTransform m = NS_EXTRA(NSView, self)->_frameTransform;
+    CGAffineTransform m = angle != 0 ? rotationTransformForDegrees(angle) : CGAffineTransformIdentity;
+    if (hasTransform)
+        m = CGAffineTransformConcat(m, NS_EXTRA(NSView, self)->_frameTransform);
     if (!layersUseGeometryFlipped() && [layer superlayer] != nil && [self->_superview isFlipped]) {
         CGAffineTransform flip = CGAffineTransformMakeScale(1, -1);
         m = CGAffineTransformConcat(CGAffineTransformConcat(flip, m), flip);
@@ -1335,11 +1383,31 @@ static inline void buildTransformsIfNeeded(NSView *self) {
         NS_EXTRA(NSView, self)->_transformFromWindow =
                 CGAffineTransformInvert(NS_EXTRA(NSView, self)->_transformToWindow);
         NS_EXTRA(NSView, self)->_transformToLayer = [self createTransformToLayer];
+        NSView *superview = self->_superview;
+        if (superview != nil)
+            buildTransformsIfNeeded(superview);
+        NS_EXTRA(NSView, self)->_rotatedInChain =
+                NS_EXTRA(NSView, self)->_frameRotation != 0 ||
+                NS_EXTRA(NSView, self)->_boundsRotation != 0 ||
+                (superview != nil && NS_EXTRA(NSView, superview)->_rotatedInChain);
         NS_EXTRA(NSView, self)->_validTransforms = YES;
 
         NS_EXTRA(NSView, self)->_visibleRect = [self calculateVisibleRect];
         configureLayerGeometry(self);
     }
+}
+
+static inline BOOL rotatedInChain(NSView *self) {
+    if (self == nil)
+        return NO;
+    buildTransformsIfNeeded(self);
+    return NS_EXTRA(NSView, self)->_rotatedInChain;
+}
+
+static NSRect viewRectInSuperview(NSView *view, NSView *superview) {
+    if (superview != nil && rotatedInChain(view))
+        return [view convertRect: [view bounds] toView: superview];
+    return [view frame];
 }
 
 - (CGAffineTransform) transformFromWindow {
@@ -1369,8 +1437,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (CGFloat) frameCenterRotation {
-    NSUnimplementedMethod();
-    return 0.;
+    return NS_EXTRA(NSView, self)->_frameRotation;
 }
 
 - (NSRect) bounds {
@@ -1382,21 +1449,26 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (BOOL) isRotatedFromBase {
-    NSUnimplementedMethod();
+    for (NSView *view = self; view != nil; view = view->_superview) {
+        if (NS_EXTRA(NSView, view)->_frameRotation != 0 ||
+            NS_EXTRA(NSView, view)->_boundsRotation != 0)
+            return YES;
+    }
     return NO;
 }
 
 - (BOOL) isRotatedOrScaledFromBase {
-    NSUnimplementedMethod();
+    for (NSView *view = self; view != nil; view = view->_superview) {
+        if (NS_EXTRA(NSView, view)->_frameRotation != 0 ||
+            NS_EXTRA(NSView, view)->_boundsRotation != 0 ||
+            !NSEqualSizes(view->_frame.size, view->_bounds.size))
+            return YES;
+    }
     return NO;
 }
 
 - (void) translateOriginToPoint: (NSPoint) point {
     NSUnimplementedMethod();
-}
-
-- (void) rotateByAngle: (CGFloat) angle {
-    [self setBoundsRotation: [self boundsRotation] + angle];
 }
 
 - (BOOL) postsFrameChangedNotifications {
@@ -1732,11 +1804,18 @@ static BOOL anySubviewShowsFocusRing(NSView *view) {
 // flip, the scale of bounds whose size differs from the frame's, bounds origin.
 static void concatChildTransform(CGContextRef port, NSView *child, NSView *view) {
     NSRect frame = [child frame], bounds = [child bounds];
+    CGFloat angle = NS_EXTRA(NSView, child)->_frameRotation;
 
     CGContextTranslateCTM(port, frame.origin.x, frame.origin.y);
+    if (angle != 0)
+        CGContextConcatCTM(port, rotationTransformForDegrees(angle));
     if ([child isFlipped] != [view isFlipped]) {
         CGContextTranslateCTM(port, 0, frame.size.height);
         CGContextScaleCTM(port, 1, -1);
+    }
+    if (NS_EXTRA(NSView, child)->_hasBoundsTransform) {
+        CGContextConcatCTM(port, NS_EXTRA(NSView, child)->_boundsToFrameTransform);
+        return;
     }
     CGContextScaleCTM(port, NSWidth(bounds) == 0 ? 1 : NSWidth(frame) / NSWidth(bounds),
                       NSHeight(bounds) == 0 ? 1 : NSHeight(frame) / NSHeight(bounds));
@@ -1858,6 +1937,8 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
             continue;
 
         CGContextSaveGState(port);
+        if (rotatedInChain(child))
+            CGContextClipToRect(port, rect);
         concatChildTransform(port, child, view);
         drawViewTreeInContext(child, port, childRect);
         CGContextRestoreGState(port);
@@ -1960,7 +2041,7 @@ static void sendHiddenStateChange(NSView *view, BOOL hidden) {
 
         [self _updateLayerVisibility];
         // Only where the view is shows or hides something.
-        [[self superview] setNeedsDisplayInRect: [self frame]];
+        [[self superview] setNeedsDisplayInRect: viewRectInSuperview(self, _superview)];
 
         // The view and the subviews that inherit its state are told when
         // it changes: not when a hidden ancestor keeps them hidden anyway
@@ -2161,6 +2242,15 @@ static NSView *validKeyView(NSView *start, BOOL forward) {
 }
 
 static NSSize convertSizeAcrossViews(NSView *source, NSView *target, NSSize size) {
+    if (rotatedInChain(source) || rotatedInChain(target)) {
+        CGAffineTransform toWindow =
+                (source != nil) ? [source transformToWindow] : CGAffineTransformIdentity;
+        CGAffineTransform fromWindow =
+                (target != nil) ? [target transformFromWindow] : CGAffineTransformIdentity;
+        CGAffineTransform m = CGAffineTransformConcat(toWindow, fromWindow);
+        NSSize result = CGSizeApplyAffineTransform(size, m);
+        return NSMakeSize(fabs(result.width), fabs(result.height));
+    }
     // AppKit treats NSSize as a magnitude across flipped/unflipped coordinate systems;
     // cancel source's isFlipped before rotating/scaling to window and target's after.
     if (source != nil && [source isFlipped])
@@ -2195,6 +2285,10 @@ static NSSize convertSizeAcrossViews(NSView *source, NSView *target, NSSize size
     CGAffineTransform toWindow =
             (fromView != nil) ? [fromView transformToWindow] : CGAffineTransformIdentity;
     CGAffineTransform fromWindow = [self transformFromWindow];
+    if (rotatedInChain(fromView) || rotatedInChain(self))
+        return NSRectFromCGRect(CGRectApplyAffineTransform(
+                NSRectToCGRect(rect),
+                CGAffineTransformConcat(toWindow, fromWindow)));
     NSPoint point1 = rect.origin;
     NSPoint point2 = NSMakePoint(NSMaxX(rect), NSMaxY(rect));
 
@@ -2218,6 +2312,10 @@ static NSSize convertSizeAcrossViews(NSView *source, NSView *target, NSSize size
     CGAffineTransform toWindow = [self transformToWindow];
     CGAffineTransform fromWindow =
             (toView != nil) ? [toView transformFromWindow] : CGAffineTransformIdentity;
+    if (rotatedInChain(self) || rotatedInChain(toView))
+        return NSRectFromCGRect(CGRectApplyAffineTransform(
+                NSRectToCGRect(rect),
+                CGAffineTransformConcat(toWindow, fromWindow)));
     NSPoint point1 = rect.origin;
     NSPoint point2 = NSMakePoint(NSMaxX(rect), NSMaxY(rect));
 
@@ -2302,6 +2400,8 @@ NSRect _NSAlignRectToPixelGrid(NSRect rect, NSAlignmentOptions options) {
 
 // The frame of the native window that hosts a root layer, in window coordinates. A view's own frame is in
 // its superview's coordinates, which are the same only for the window's content view.
+// Limit: a rotated view owning a root native subwindow keeps its unrotated frame here (native subwindows
+// cannot rotate and offsetting their position is left out).
 static NSRect layerContextFrame(NSView *self) {
     NSRect frame = self->_frame;
 
@@ -2438,6 +2538,46 @@ static void frameInputChanged(NSView *self) {
         layoutInputsChanged(self);
 }
 
+static void ensureBoundsTransform(NSView *self) {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform)
+        return;
+
+    CGFloat sx = (self->_bounds.size.width != 0)
+            ? self->_frame.size.width / self->_bounds.size.width
+            : 1;
+    CGFloat sy = (self->_bounds.size.height != 0)
+            ? self->_frame.size.height / self->_bounds.size.height
+            : 1;
+    NS_EXTRA(NSView, self)->_boundsToFrameTransform = CGAffineTransformMake(
+            sx, 0, 0, sy,
+            -self->_bounds.origin.x * sx, -self->_bounds.origin.y * sy);
+    NS_EXTRA(NSView, self)->_hasBoundsTransform = YES;
+}
+
+static void recomputeBoundsFromTransform(NSView *self) {
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+    CGFloat det = m.a * m.d - m.b * m.c;
+    if (det != 0) {
+        CGAffineTransform inv = CGAffineTransformInvert(m);
+        self->_bounds = CGRectApplyAffineTransform(
+                CGRectMake(0, 0, self->_frame.size.width, self->_frame.size.height),
+                inv);
+    }
+
+    double deg = 0.0;
+    if (m.a != 0 || m.b != 0) {
+        deg = atan2((double) m.b, (double) m.a) * (180.0 / M_PI);
+        double snapped = round(deg / 90.0) * 90.0;
+        if (fabs(deg - snapped) < 1e-12)
+            deg = snapped;
+        if (deg == -180.0)
+            deg = 180.0;
+        if (deg == 0.0)
+            deg = 0.0;
+    }
+    NS_EXTRA(NSView, self)->_boundsRotation = (CGFloat) deg;
+}
+
 // Stores a new frame and lays out the subviews, without posting
 // NSViewFrameDidChangeNotification. Returns whether the frame changed.
 static BOOL applyFrame(NSView *self, NSRect frame) {
@@ -2451,21 +2591,25 @@ static BOOL applyFrame(NSView *self, NSRect frame) {
     if (geometryIsLayoutInput(self) && !givenBySizedLayout)
         frameInputChanged(self);
 
-    if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        self->_frame = frame;
+        recomputeBoundsFromTransform(self);
+    } else if (self->_bounds.size.width == 0 || self->_bounds.size.height == 0) {
         // No valid current bounds value - just update it to use the frame size
         self->_bounds.size = frame.size;
+        self->_frame = frame;
     } else {
         // Get the bounds->frame transform
         CGAffineTransform transform = concatViewTransform(
-                CGAffineTransformIdentity, self, nil, YES, NO);
+                CGAffineTransformIdentity, self, nil, YES, NO, 0);
         // ... and invert it so we can get the new bounds size from the new
         // frame size
         transform = CGAffineTransformInvert(transform);
 
         self->_bounds.size =
                 CGSizeApplyAffineTransform(frame.size, transform);
+        self->_frame = frame;
     }
-    self->_frame = frame;
 
     // Subviews resized below may convert their frames to window coordinates,
     // so they must see this view's new transform, and its layer the new
@@ -2589,15 +2733,97 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setFrameRotation: (CGFloat) angle {
-    NSUnimplementedMethod();
+    angle = fmod(angle, 360.0);
+    if (angle == 0)
+        angle = 0;
+
+    CGFloat oldAngle = NS_EXTRA(NSView, self)->_frameRotation;
+    if (angle == 0 && oldAngle == 0)
+        return;
+
+    NS_EXTRA(NSView, self)->_frameRotation = angle;
+    NS_EXTRA(NSView, self)->_textOverhang = NSZeroRect;
+    NS_EXTRA(NSView, self)->_textOverhangKnown = NO;
+
+    invalidateTransform(self);
+    configureLayerGeometry(self);
+    if (angle == 0 && oldAngle != 0 && !NS_EXTRA(NSView, self)->_hasFrameTransform && _layer != nil) {
+        [CATransaction begin];
+        [CATransaction setDisableActions: YES];
+        [_layer setAffineTransform: CGAffineTransformIdentity];
+        [CATransaction commit];
+    }
+
+    [_window invalidateCursorRectsForView: self];
+    updateLayerContextFrames(self);
+    postFrameChange(self);
 }
 
 - (void) setFrameCenterRotation: (CGFloat) angle {
-    NSUnimplementedMethod();
+    angle = fmod(angle, 360.0);
+    if (angle == 0)
+        angle = 0;
+
+    CGFloat oldAngle = NS_EXTRA(NSView, self)->_frameRotation;
+    if (angle == 0 && oldAngle == 0)
+        return;
+
+    if (angle != oldAngle) {
+        CGFloat halfW = _frame.size.width * 0.5;
+        CGFloat halfH = _frame.size.height * 0.5;
+        CGAffineTransform oldRot = rotationTransformForDegrees(oldAngle);
+        CGAffineTransform newRot = rotationTransformForDegrees(angle);
+        CGPoint oldOffset = CGPointApplyAffineTransform(CGPointMake(halfW, halfH), oldRot);
+        CGPoint newOffset = CGPointApplyAffineTransform(CGPointMake(halfW, halfH), newRot);
+        NSPoint newOrigin = NSMakePoint(_frame.origin.x + oldOffset.x - newOffset.x,
+                                        _frame.origin.y + oldOffset.y - newOffset.y);
+        if (!NSEqualPoints(newOrigin, _frame.origin))
+            [self setFrameOrigin: newOrigin];
+    }
+    [self setFrameRotation: angle];
+}
+
+static void finishBoundsTransformChange(NSView *self) {
+    NSRect oldBounds = self->_bounds;
+    recomputeBoundsFromTransform(self);
+    NS_EXTRA(NSView, self)->_textOverhang = NSZeroRect;
+    NS_EXTRA(NSView, self)->_textOverhangKnown = NO;
+    if (!NSEqualSizes(oldBounds.size, self->_bounds.size) && geometryIsLayoutInput(self))
+        layoutInputsChanged(self);
+    invalidateTransform(self);
+    configureLayerGeometry(self);
+    if (NS_EXTRA(NSView, self)->_hasSafeAreaGuideInSubtree)
+        [self _updateSafeAreaConstantsBelow];
+    [self->_window invalidateCursorRectsForView: self];
+    updateLayerContextFrames(self);
+    if (NS_EXTRA(NSView, self)->_postsNotificationOnBoundsChange)
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSViewBoundsDidChangeNotification
+                              object: self];
 }
 
 - (void) setBounds: (NSRect) bounds {
-    if (!NSEqualRects(bounds, _bounds)) {
+    // The size and the origin are set along the rotated axes: the rotation stays, and -bounds is the rectangle around the
+    // result. Observed on macOS 26.7.3 and Mac OS X 10.14.4. Test: tests/appkit-view-bounds-rotation.m
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform && NS_EXTRA(NSView, self)->_boundsRotation != 0) {
+        CGFloat sx = (bounds.size.width != 0) ? _frame.size.width / bounds.size.width : 1;
+        CGFloat sy = (bounds.size.height != 0) ? _frame.size.height / bounds.size.height : 1;
+        CGAffineTransform next = CGAffineTransformConcat(
+                CGAffineTransformMakeScale(sx, sy),
+                rotationTransformForDegrees(NS_EXTRA(NSView, self)->_boundsRotation));
+        next.tx = -bounds.origin.x * sx;
+        next.ty = -bounds.origin.y * sy;
+        if (!CGAffineTransformEqualToTransform(next, NS_EXTRA(NSView, self)->_boundsToFrameTransform)) {
+            NS_EXTRA(NSView, self)->_boundsToFrameTransform = next;
+            finishBoundsTransformChange(self);
+        }
+        return;
+    }
+
+    BOOL hadBoundsTransform = NS_EXTRA(NSView, self)->_hasBoundsTransform;
+    if (hadBoundsTransform || !NSEqualRects(bounds, _bounds)) {
+        NS_EXTRA(NSView, self)->_hasBoundsTransform = NO;
+        NS_EXTRA(NSView, self)->_boundsRotation = 0;
         // The subviews' autoresizing follows the bounds size; scrolling (a new origin) changes
         // no layout result.
         if (!NSEqualSizes(bounds.size, _bounds.size) && geometryIsLayoutInput(self))
@@ -2625,6 +2851,20 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setBoundsSize: (NSSize) size {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        CGFloat sx = (size.width != 0) ? _frame.size.width / size.width : 1;
+        CGFloat sy = (size.height != 0) ? _frame.size.height / size.height : 1;
+        CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+        CGAffineTransform next = CGAffineTransformConcat(
+                CGAffineTransformMakeScale(sx, sy),
+                rotationTransformForDegrees(NS_EXTRA(NSView, self)->_boundsRotation));
+        next.tx = m.tx;
+        next.ty = m.ty;
+        NS_EXTRA(NSView, self)->_boundsToFrameTransform = next;
+        finishBoundsTransformChange(self);
+        return;
+    }
+
     NSRect bounds = [self bounds];
 
     bounds.size = size;
@@ -2633,6 +2873,20 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setBoundsOrigin: (NSPoint) origin {
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform) {
+        CGAffineTransform *m = &NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+        CGFloat sx = hypot(m->a, m->b);
+        CGFloat sy = hypot(m->c, m->d);
+        CGFloat newTx = -origin.x * sx;
+        CGFloat newTy = -origin.y * sy;
+        if (m->tx == newTx && m->ty == newTy)
+            return;
+        m->tx = newTx;
+        m->ty = newTy;
+        finishBoundsTransformChange(self);
+        return;
+    }
+
     NSRect bounds = [self bounds];
 
     bounds.origin = origin;
@@ -2641,7 +2895,38 @@ static void postFrameChange(NSView *self) {
 }
 
 - (void) setBoundsRotation: (CGFloat) angle {
-    NSUnimplementedMethod();
+    angle = fmod(angle, 360.0);
+    if (angle == 0)
+        angle = 0;
+
+    ensureBoundsTransform(self);
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+    CGFloat sx = hypot(m.a, m.b);
+    CGFloat sy = hypot(m.c, m.d);
+    CGAffineTransform next = CGAffineTransformConcat(
+            CGAffineTransformMakeScale(sx, sy),
+            rotationTransformForDegrees(angle));
+    next.tx = m.tx;
+    next.ty = m.ty;
+    NS_EXTRA(NSView, self)->_boundsToFrameTransform = next;
+
+    finishBoundsTransformChange(self);
+}
+
+- (void) rotateByAngle: (CGFloat) angle {
+    if (angle == 0)
+        return;
+
+    CGFloat normalized = fmod(angle, 360.0);
+    if (normalized == 0)
+        normalized = 0;
+
+    ensureBoundsTransform(self);
+    CGAffineTransform m = NS_EXTRA(NSView, self)->_boundsToFrameTransform;
+    NS_EXTRA(NSView, self)->_boundsToFrameTransform =
+            CGAffineTransformConcat(rotationTransformForDegrees(normalized), m);
+
+    finishBoundsTransformChange(self);
 }
 
 - (void) setPostsFrameChangedNotifications: (BOOL) flag {
@@ -2800,7 +3085,7 @@ static BOOL hasNativeSubwindow(NSView *view) {
             index--;
     } else {
         if (oldSuperview != nil) {
-            [oldSuperview setNeedsDisplayInRect: [view frame]];
+            [oldSuperview setNeedsDisplayInRect: viewRectInSuperview(view, oldSuperview)];
             [view _removeFromSuperviewSendingMoveHooks: NO];
         }
 
@@ -2829,7 +3114,7 @@ static BOOL hasNativeSubwindow(NSView *view) {
 
     invalidateTransform(view);
 
-    [self setNeedsDisplayInRect: [view frame]];
+    [self setNeedsDisplayInRect: viewRectInSuperview(view, self)];
 
     [self didAddSubview: view];
 
@@ -3296,7 +3581,7 @@ static char inputContextKey;
 
 - (void) removeFromSuperview {
     [[self retain] autorelease];
-    [_superview setNeedsDisplayInRect: [self frame]];
+    [_superview setNeedsDisplayInRect: viewRectInSuperview(self, _superview)];
     [self removeFromSuperviewWithoutNeedingDisplay];
 }
 
@@ -3902,7 +4187,7 @@ static void repaintBackingStoreBehind(NSView *view) {
     if (view->_window == nil || superview == nil || superview->_layer != nil)
         return;
     if (displayPass.root == nil || viewBeingPrinted != nil) {
-        [superview setNeedsDisplayInRect: [view frame]];
+        [superview setNeedsDisplayInRect: viewRectInSuperview(view, superview)];
         return;
     }
     RepaintRequest *request = malloc(sizeof(*request));
@@ -3921,7 +4206,7 @@ static void performRepaintRequests(void) {
         repaintRequests = request->next;
         free(request);
         if (view->_window != nil && superview != nil && superview->_layer == nil)
-            [superview displayRect: [view frame]];
+            [superview displayRect: viewRectInSuperview(view, superview)];
         [view release];
     }
 }
@@ -4296,13 +4581,27 @@ static void clearNeedsDisplay(NSView *self) {
 // store, so it escalates to the nearest opaque ancestor, or the top of the hierarchy, to have what is
 // behind it repainted.
 // Test: tests/appkit-layer-draw-cost.m
+static BOOL canBeOpaqueDisplayRoot(NSView *view) {
+    return !rotatedInChain(view) && [view isOpaque];
+}
+
 static NSView *displayRootView(NSView *view) {
     // A view without a superview has nothing behind it: it is its own root, and it is not asked whether it is
     // opaque. Subclasses mark themselves for display (-setFocusRingType: and the like) in -initWithFrame:
     // before the state their -isOpaque reads exists.
     if (view->_layer != nil || view->_superview == nil)
         return view;
-    NSView *opaque = [view opaqueAncestor];
+    NSView *opaque = nil;
+    if (!rotatedInChain(view)) {
+        opaque = [view opaqueAncestor];
+    } else {
+        for (NSView *v = view->_superview; v != nil; v = v->_superview) {
+            if (canBeOpaqueDisplayRoot(v)) {
+                opaque = v;
+                break;
+            }
+        }
+    }
     if (opaque != nil)
         return opaque;
     NSView *root = view;
@@ -4506,6 +4805,19 @@ static BOOL isBeingPrinted(NSView *view) {
     NS_EXTRA(NSView, self)->_canDrawConcurrently = canDraw;
 }
 
+static void clipWindowContextForRotatedView(NSView *self, CGContextRef port) {
+    for (NSView *anc = self->_superview; anc != nil; anc = anc->_superview) {
+        CGContextSetCTM(port, [anc transformToWindow]);
+        CGContextClipToRect(port, [anc visibleRect]);
+        if (!rotatedInChain(anc))
+            break;
+    }
+    if (displayPass.root != nil && displayPass.count > 0) {
+        CGContextSetCTM(port, [displayPass.root transformToWindow]);
+        CGContextClipToRects(port, displayPass.rects, displayPass.count);
+    }
+}
+
 - (void) _lockFocusInContext: (NSGraphicsContext *) context {
     NSGraphicsContext *windowContext = [_window graphicsContext];
     BOOL ownsLayerBitmap = NO;
@@ -4574,6 +4886,8 @@ static BOOL isBeingPrinted(NSView *view) {
     CGContextResetClip(graphicsPort);
 
     if (context == windowContext) {
+        if (rotatedInChain(self))
+            clipWindowContextForRotatedView(self, graphicsPort);
         CGContextSetCTM(graphicsPort, [self transformToWindow]);
         CGContextClipToRect(graphicsPort, [self visibleRect]);
         if (!lockFocusDamageTracked) {
@@ -4694,7 +5008,7 @@ static NSView *drawnRectsRoot(NSView *view) {
     for (NSView *v = view; v != nil && displayPass.root != nil; v = v->_superview)
         if (v == displayPass.root)
             return v;
-        else if (v->_layer != nil || [v isOpaque])
+        else if (v->_layer != nil || canBeOpaqueDisplayRoot(v))
             break;
     return displayRootView(view);
 }
@@ -5164,6 +5478,8 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
             CGContextRef winPort = [winCtx graphicsPort];
             if (winPort != NULL) {
                 CGContextSaveGState(winPort);
+                if (rotatedInChain(self))
+                    clipWindowContextForRotatedView(self, winPort);
                 CGContextSetCTM(winPort, [self transformToWindow]);
                 CGContextClipToRect(winPort, rect);
                 CGContextDrawImage(winPort, [self bounds], directLayerContents);
@@ -5412,6 +5728,11 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
 }
 
 - (void) scrollRect: (NSRect) rect by: (NSSize) delta {
+    if (rotatedInChain(self)) {
+        [self setNeedsDisplay: YES];
+        return;
+    }
+
     NSPoint point = rect.origin;
 
     point.x += delta.width;
@@ -7034,7 +7355,7 @@ static id anchorForView(NSView *view, Class anchorClass, NSLayoutAttribute attri
 
     NS_EXTRA(NSView, self)->_hasFrameTransform = !CGAffineTransformIsIdentity(transform);
     NS_EXTRA(NSView, self)->_frameTransform = transform;
-    if (NS_EXTRA(NSView, self)->_hasFrameTransform)
+    if (NS_EXTRA(NSView, self)->_hasFrameTransform || NS_EXTRA(NSView, self)->_frameRotation != 0)
         configureLayerFrameTransform(self);
     else if (had)
         [_layer setAffineTransform: CGAffineTransformIdentity];
