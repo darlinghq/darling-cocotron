@@ -1,7 +1,6 @@
 // NSTextFieldCell system text colours on an emphasized background (selected row).
-// Matches macOS 26.1 (P5): nil, controlTextColor, labelColor, secondaryLabelColor,
-// tertiaryLabelColor, quaternaryLabelColor, and disabledControlTextColor lighten;
-// textColor, placeholderTextColor, systemGrayColor, blackColor, and custom colours stay unchanged.
+// The colours are the ones that macOS 26.7.3 and Mac OS X 10.14.4 draw with. There -attributedStringValue still has the
+// secondary, tertiary and quaternary colours as they were set.
 // CFLAGS: -framework Foundation -framework AppKit
 #import <AppKit/AppKit.h>
 #include <math.h>
@@ -52,13 +51,16 @@ int main(void) {
                "controlTextColor turns opaque white");
         expect(isLightColor(fgColorOf(makeLabelCell([NSColor labelColor], NSBackgroundStyleEmphasized)), 0.95, 1.0),
                "labelColor turns opaque white");
-        expect(isLightColor(fgColorOf(makeLabelCell([NSColor secondaryLabelColor], NSBackgroundStyleEmphasized)), 0.80, 0.98),
+        expect(isLightColor(fgColorOf(makeLabelCell([NSColor secondaryLabelColor], NSBackgroundStyleEmphasized)), 0.70, 0.85),
                "secondaryLabelColor turns translucent white");
-        expect(isLightColor(fgColorOf(makeLabelCell([NSColor disabledControlTextColor], NSBackgroundStyleEmphasized)), 0.55, 0.75),
-               "disabledControlTextColor turns translucent white");
-        expect(isLightColor(fgColorOf(makeLabelCell([NSColor tertiaryLabelColor], NSBackgroundStyleEmphasized)), 0.50, 0.70),
+        NSColor *disabled = [fgColorOf(makeLabelCell([NSColor disabledControlTextColor], NSBackgroundStyleEmphasized))
+                colorUsingColorSpace: [NSColorSpace sRGBColorSpace]];
+        expect(fabs([disabled redComponent] - 0.82) < 0.01 && fabs([disabled blueComponent] - 0.82) < 0.01 &&
+                       [disabled alphaComponent] == 1,
+               "disabledControlTextColor turns light grey");
+        expect(isLightColor(fgColorOf(makeLabelCell([NSColor tertiaryLabelColor], NSBackgroundStyleEmphasized)), 0.35, 0.50),
                "tertiaryLabelColor turns translucent white");
-        expect(isLightColor(fgColorOf(makeLabelCell([NSColor quaternaryLabelColor], NSBackgroundStyleEmphasized)), 0.25, 0.50),
+        expect(isLightColor(fgColorOf(makeLabelCell([NSColor quaternaryLabelColor], NSBackgroundStyleEmphasized)), 0.20, 0.32),
                "quaternaryLabelColor turns translucent white");
 
         // Colours that stay unchanged on emphasized background
@@ -89,7 +91,7 @@ int main(void) {
         NSTextFieldCell *acell = makeLabelCell([NSColor labelColor], NSBackgroundStyleEmphasized);
         [acell setAttributedStringValue: attr];
         NSAttributedString *out = [acell attributedStringValue];
-        expect(isLightColor([out attribute: NSForegroundColorAttributeName atIndex: 0 effectiveRange: NULL], 0.50, 0.70),
+        expect(isLightColor([out attribute: NSForegroundColorAttributeName atIndex: 0 effectiveRange: NULL], 0.35, 0.50),
                "attributed tertiaryLabelColor lightens");
         expect([[out attribute: NSForegroundColorAttributeName atIndex: 1 effectiveRange: NULL] isEqual: custom],
                "attributed custom colour stays unchanged");

@@ -350,22 +350,23 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
 }
 
 // The system text colours that lighten on an emphasized (selected row) background,
-// and the light colour each maps to. Measured on macOS 26.1 (P5): primary colours turn
-// full white, secondary/tertiary/quaternary/disabled turn translucent white, and
-// textColor / placeholderTextColor / custom colours stay unchanged.
+// and the light colour each is drawn with. Measured on macOS 26.7.3 and Mac OS X 10.14.4, which agree, by drawing
+// over several greys: primary colours turn full white, secondary/tertiary/quaternary translucent white, disabled an
+// opaque light grey, and textColor and custom colours stay unchanged. macOS changes the three translucent ones
+// only as it draws; here -attributedStringValue has them already.
 static NSColor *emphasizedColorForSystemTextColor(NSColor *color) {
     NSColor *selected = [NSColor alternateSelectedControlTextColor];
     if (color == nil || [color isEqual: [NSColor controlTextColor]] ||
         [color isEqual: [NSColor labelColor]])
         return selected;
     if ([color isEqual: [NSColor secondaryLabelColor]])
-        return [selected colorWithAlphaComponent: 0.90];
+        return [selected colorWithAlphaComponent: 0.765];
     if ([color isEqual: [NSColor disabledControlTextColor]])
-        return [selected colorWithAlphaComponent: 0.65];
+        return [NSColor colorWithSRGBRed: 0.82 green: 0.82 blue: 0.82 alpha: 1];
     if ([color isEqual: [NSColor tertiaryLabelColor]])
-        return [selected colorWithAlphaComponent: 0.60];
+        return [selected colorWithAlphaComponent: 0.415];
     if ([color isEqual: [NSColor quaternaryLabelColor]])
-        return [selected colorWithAlphaComponent: 0.38];
+        return [selected colorWithAlphaComponent: 0.25];
     return nil;
 }
 
