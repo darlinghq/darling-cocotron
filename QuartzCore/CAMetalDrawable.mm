@@ -414,8 +414,8 @@ void CAMetalDrawableTexture::build() {
 	imgInfo.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
 
 	if (DynamicVK::vkCreateImage(_device->device(), &imgInfo, nullptr, &_image) != VK_SUCCESS) {
-		// TODO
-		abort();
+		destroyVulkanObjects();
+		throw std::runtime_error("vkCreateImage failed for a drawable");
 	}
 
 	// now create the internal image (with exportable memory, or in device memory for the CPU readback's copy)
@@ -466,8 +466,8 @@ void CAMetalDrawableTexture::build() {
 		_internalImage = _dmabuf->image();
 		_internalMemory = _dmabuf->memory();
 	} else if (DynamicVK::vkCreateImage(_device->device(), &imgInfo, nullptr, &_internalImage) != VK_SUCCESS) {
-		// TODO
-		abort();
+		destroyVulkanObjects();
+		throw std::runtime_error("vkCreateImage failed for a drawable");
 	}
 
 	//
@@ -566,10 +566,13 @@ void CAMetalDrawableTexture::build() {
 	cmdBufAllocInfo.commandPool = _device->oneshotCommandPool();
 	cmdBufAllocInfo.commandBufferCount = 1;
 
+	// The device's one-shot pool and its queue are shared with other threads, which Vulkan leaves to us to serialize.
+	std::unique_lock poolLock(_device->oneshotCommandPoolMutex());
+
 	VkCommandBuffer cmdBuf;
 	if (DynamicVK::vkAllocateCommandBuffers(_device->device(), &cmdBufAllocInfo, &cmdBuf) != VK_SUCCESS) {
-		// TODO
-		abort();
+		destroyVulkanObjects();
+		throw std::runtime_error("vkAllocateCommandBuffers failed for a drawable");
 	}
 
 	VkCommandBufferBeginInfo cmdBufBeginInfo {};
@@ -613,8 +616,9 @@ void CAMetalDrawableTexture::build() {
 	VkFence theFence = VK_NULL_HANDLE;
 
 	if (DynamicVK::vkCreateFence(_device->device(), &fenceCreateInfo, nullptr, &theFence) != VK_SUCCESS) {
-		// TODO
-		abort();
+		DynamicVK::vkFreeCommandBuffers(_device->device(), _device->oneshotCommandPool(), 1, &cmdBuf);
+		destroyVulkanObjects();
+		throw std::runtime_error("vkCreateFence failed for a drawable");
 	}
 
 	VkSubmitInfo submitInfo {};
@@ -622,15 +626,25 @@ void CAMetalDrawableTexture::build() {
 	submitInfo.commandBufferCount = 1;
 	submitInfo.pCommandBuffers = &cmdBuf;
 
-	DynamicVK::vkQueueSubmit(_device->graphicsQueue(), 1, &submitInfo, theFence);
-	if (DynamicVK::vkWaitForFences(_device->device(), 1, &theFence, VK_TRUE, /* 1s */ 1ull * 1000 * 1000 * 1000) != VK_SUCCESS) {
-		// TODO
-		abort();
+	VkResult result;
+	{
+		std::lock_guard queueLock(_device->graphicsQueueMutex());
+		result = DynamicVK::vkQueueSubmit(_device->graphicsQueue(), 1, &submitInfo, theFence);
+	}
+	// No time limit: a busy GPU is not a failure, and a lost one ends the wait with an error.
+	if (result == VK_SUCCESS) {
+		result = DynamicVK::vkWaitForFences(_device->device(), 1, &theFence, VK_TRUE, UINT64_MAX);
 	}
 
 	DynamicVK::vkDestroyFence(_device->device(), theFence, nullptr);
 
 	DynamicVK::vkFreeCommandBuffers(_device->device(), _device->oneshotCommandPool(), 1, &cmdBuf);
+	poolLock.unlock();
+
+	if (result != VK_SUCCESS) {
+		destroyVulkanObjects();
+		throw std::runtime_error("cannot prepare a drawable's images: VkResult " + std::to_string(result));
+	}
 
 	//
 	// create an image view for the public image
@@ -648,8 +662,8 @@ void CAMetalDrawableTexture::build() {
 	imgViewInfo.subresourceRange = barriers[0].subresourceRange;
 
 	if (DynamicVK::vkCreateImageView(_device->device(), &imgViewInfo, nullptr, &_imageView) != VK_SUCCESS) {
-		// TODO
-		abort();
+		destroyVulkanObjects();
+		throw std::runtime_error("vkCreateImageView failed for a drawable");
 	}
 
 	if (_usesCPUUpload) {
