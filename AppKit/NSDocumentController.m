@@ -174,6 +174,50 @@ static id changeState(NSDocument *document) {
                                       [document fileModificationDate], nil];
 }
 
+@interface _NSDocumentControllerSyncCallback : NSObject {
+    BOOL _done;
+    BOOL _result;
+    BOOL _checksGeneration;
+    NSUInteger _expectedGeneration;
+}
+- (void) setExpectedGeneration: (NSUInteger) generation;
+- (void) documentController: (NSDocumentController *) controller
+        didFinishWithResult: (BOOL) result
+                contextInfo: (void *) info;
+- (BOOL) waitForResult;
+@end
+
+@implementation _NSDocumentControllerSyncCallback
+
+- (void) setExpectedGeneration: (NSUInteger) generation {
+    _checksGeneration = YES;
+    _expectedGeneration = generation;
+}
+
+- (void) documentController: (NSDocumentController *) controller
+        didFinishWithResult: (BOOL) result
+                contextInfo: (void *) info
+{
+    _result = result;
+    _done = YES;
+}
+
+- (BOOL) waitForResult {
+    while (!_done) {
+        if (_checksGeneration && reviewGeneration != _expectedGeneration)
+            return NO;
+        NSAutoreleasePool *iterPool = [[NSAutoreleasePool alloc] init];
+        BOOL ran = [[NSRunLoop currentRunLoop] runMode: NSDefaultRunLoopMode
+                                            beforeDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
+        [iterPool drain];
+        if (!ran)
+            break;
+    }
+    return _result;
+}
+
+@end
+
 @implementation NSDocumentController
 
 static NSDocumentController *shared = nil;
@@ -965,12 +1009,59 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
 }
 #endif /* __BLOCKS__ */
 
+- (NSDocument *) _reopenDocumentForURL: (NSURL *) url
+                     withContentsOfURL: (NSURL *) contentsURL
+                               display: (BOOL) display
+                        wasAlreadyOpen: (BOOL *) outAlreadyOpen
+                                 error: (NSError **) outError
+{
+    NSDocument *document = url != nil ? [self documentForURL: url] : nil;
+    BOOL alreadyOpen = document != nil;
+    NSError *error = nil;
+
+    if (document == nil && contentsURL != nil && ![contentsURL isFileURL]) {
+        error = [NSError errorWithDomain: NSCocoaErrorDomain
+                                    code: NSFileReadUnsupportedSchemeError
+                                userInfo: [NSDictionary dictionaryWithObject: contentsURL
+                                                                      forKey: NSURLErrorKey]];
+    } else if (document == nil && contentsURL != nil) {
+        NSString *type = [self typeForContentsOfURL: contentsURL error: &error];
+        if (type != nil) {
+            error = nil;
+            document = [self makeDocumentForURL: url
+                              withContentsOfURL: contentsURL
+                                         ofType: type
+                                          error: &error];
+        }
+        if (document != nil) {
+            // Its contents are in no file of its own.
+            if (url == nil && ![document isDocumentEdited])
+                [document updateChangeCount: NSChangeDone];
+            [self addDocument: document];
+            if ([self shouldCreateUI])
+                [document makeWindowControllers];
+        }
+    }
+    if (display && [self shouldCreateUI])
+        [document showWindows];
+    if (outAlreadyOpen != NULL)
+        *outAlreadyOpen = alreadyOpen;
+    if (outError != NULL)
+        *outError = document != nil ? nil : (error != nil ? error : DocumentOpenFailureError(contentsURL));
+    return document;
+}
+
 - (BOOL) reopenDocumentForURL: (NSURL *) url
-            withContentsOfURL: (NSURL *) contentsUL
+            withContentsOfURL: (NSURL *) contentsURL
                         error: (NSError **) error
 {
-    NSUnimplementedMethod();
-    return 0;
+    BOOL alreadyOpen = NO;
+    NSDocument *document = [self _reopenDocumentForURL: url
+                                     withContentsOfURL: contentsURL
+                                               display: YES
+                                        wasAlreadyOpen: &alreadyOpen
+                                                 error: error];
+    return document != nil;
 }
 
 - (void) _closeDocumentsStartingWith: (NSDocument *) document
@@ -982,7 +1073,16 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
     void (*delegateMethod)(id, SEL, id, BOOL, void *);
 
     if (shouldClose) {
-        [document close];
+        if (document != nil) {
+            [document retain];
+            [document close];
+            BOOL stillOpen = [_documents indexOfObjectIdenticalTo: document] != NSNotFound;
+            [document release];
+            if (stillOpen) {
+                [self _reportToDelegateOfContext: context result: NO];
+                return;
+            }
+        }
         if ([_documents count] > 0) {
             [[_documents lastObject]
                     canCloseDocumentWithDelegate: self
@@ -1134,8 +1234,10 @@ static BOOL DocumentControllerOverrides(NSDocumentController *controller, SEL se
 - (void) _reviewedDocument: (NSDocument *) document shouldClose: (BOOL) shouldClose context: (void *) info {
     NSDictionary *context = info;
 
-    if ([[context objectForKey: @"generation"] unsignedIntegerValue] != reviewGeneration)
+    if ([[context objectForKey: @"generation"] unsignedIntegerValue] != reviewGeneration) {
+        [context autorelease];
         return;
+    }
     if (!shouldClose) {
         [self _reportToDelegateOfContext: context result: NO];
         return;
@@ -1657,15 +1759,30 @@ static BOOL actionIsDocumentController(SEL selector) {
 }
 
 - (BOOL) closeAllDocuments {
-    NSUnimplementedMethod();
-    return NO;
+    _NSDocumentControllerSyncCallback *callback =
+            [[_NSDocumentControllerSyncCallback alloc] init];
+    [self closeAllDocumentsWithDelegate: callback
+                    didCloseAllSelector: @selector(documentController:didFinishWithResult:contextInfo:)
+                            contextInfo: NULL];
+    BOOL result = [callback waitForResult];
+    [callback release];
+    return result;
 }
 
 - (BOOL) reviewUnsavedDocumentsWithAlertTitle: (NSString *) title
                                   cancellable: (BOOL) cancellable
 {
-    NSUnimplementedMethod();
-    return 0;
+    _NSDocumentControllerSyncCallback *callback =
+            [[_NSDocumentControllerSyncCallback alloc] init];
+    [callback setExpectedGeneration: reviewGeneration];
+    [self reviewUnsavedDocumentsWithAlertTitle: title
+                                   cancellable: cancellable
+                                      delegate: callback
+                          didReviewAllSelector: @selector(documentController:didFinishWithResult:contextInfo:)
+                                   contextInfo: NULL];
+    BOOL result = [callback waitForResult];
+    [callback release];
+    return result;
 }
 
 // Private AppKit class method that Print Center calls. Apple documents nothing
@@ -1738,30 +1855,15 @@ static BOOL actionIsDocumentController(SEL selector) {
                       display: (BOOL) display
             completionHandler: (void (^)(NSDocument *, BOOL, NSError *)) handler {
     dispatch_async(dispatch_get_main_queue(), ^{
-        NSDocument *document = url != nil ? [self documentForURL: url] : nil;
-        BOOL alreadyOpen = document != nil;
+        BOOL alreadyOpen = NO;
         NSError *error = nil;
-        if (document == nil && contentsURL != nil && ![contentsURL isFileURL]) {
-            error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileReadUnsupportedSchemeError
-                                      userInfo: [NSDictionary dictionaryWithObject: contentsURL forKey: NSURLErrorKey]];
-        } else if (document == nil && contentsURL != nil) {
-            NSString *type = [self typeForContentsOfURL: contentsURL error: &error];
-            if (type != nil)
-                document = [self makeDocumentForURL: url withContentsOfURL: contentsURL ofType: type error: &error];
-            if (document != nil) {
-                // Its contents are in no file of its own.
-                if (url == nil && ![document isDocumentEdited])
-                    [document updateChangeCount: NSChangeDone];
-                [self addDocument: document];
-                if ([self shouldCreateUI])
-                    [document makeWindowControllers];
-            }
-        }
-        if (display && [self shouldCreateUI])
-            [document showWindows];
+        NSDocument *document = [self _reopenDocumentForURL: url
+                                         withContentsOfURL: contentsURL
+                                                   display: display
+                                            wasAlreadyOpen: &alreadyOpen
+                                                     error: &error];
         if (handler != nil)
-            handler(document, alreadyOpen, document != nil ? nil :
-                    (error != nil ? error : DocumentOpenFailureError(contentsURL)));
+            handler(document, alreadyOpen, error);
     });
 }
 #endif
