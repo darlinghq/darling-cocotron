@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSArchiver.h>
 #import <AppKit/NSColor.h>
+#import <objc/runtime.h>
 #include <string.h>
 
 NSString *const NSColorListDidChangeNotification =
@@ -77,6 +78,7 @@ static void NSColorListLoadKeyedArchive(NSData *data, NSMutableArray *keys, NSMu
 @implementation NSColorList
 
 static NSMutableDictionary *_namedColorLists = nil;
+static const char kNSColorListReadOnlyKey = 0;
 
 + (void) _createDefaultColorLists {
     if (_namedColorLists != nil)
@@ -330,6 +332,16 @@ static NSMutableDictionary *_namedColorLists = nil;
     [systemColorList
             setColor: [NSColor unemphasizedSelectedContentBackgroundColor]
               forKey: @"unemphasizedSelectedContentBackgroundColor"];
+
+    objc_setAssociatedObject(basicColorList, &kNSColorListReadOnlyKey,
+                             [NSNumber numberWithBool: YES],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(systemColorList, &kNSColorListReadOnlyKey,
+                             [NSNumber numberWithBool: YES],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(webColorList, &kNSColorListReadOnlyKey,
+                             [NSNumber numberWithBool: YES],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
 + (NSArray *) availableColorLists {
@@ -384,8 +396,13 @@ static NSMutableDictionary *_namedColorLists = nil;
 }
 
 - (BOOL) isEditable {
-    NSUnimplementedMethod();
-    return NO;
+    if (objc_getAssociatedObject(self, &kNSColorListReadOnlyKey) != nil)
+        return NO;
+
+    if (_path == nil)
+        return YES;
+
+    return [[NSFileManager defaultManager] isWritableFileAtPath: _path];
 }
 
 - (NSString *) name {
