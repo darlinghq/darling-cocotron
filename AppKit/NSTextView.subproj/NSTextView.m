@@ -5185,7 +5185,8 @@ typedef NS_ENUM(NSInteger, NSTextViewKillKind) {
                 }
             }
         }
-        [menu addItem: [NSMenuItem separatorItem]];
+        if ([menu numberOfItems] > 0)
+            [menu addItem: [NSMenuItem separatorItem]];
     } @catch (NSException *e) {
         // Ignore - doubleClickAtIndex: can throw a range exception - which
         // means there's nothing to spellcheck
