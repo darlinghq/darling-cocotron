@@ -1118,5 +1118,18 @@ static NSRange rangeContainingTextBlock(NSAttributedString *text, NSTextBlock *b
 
 @end
 
+@implementation NSAttributedString (NSAttributedString_ParagraphSeparator)
+
+// Returns YES if empty or ending with a paragraph terminator (\n, \r, or U+2029).
+- (BOOL) isEmptyOrTerminatedByParagraphSeparator {
+    NSString *string = [self string];
+    NSUInteger length = [string length];
+    if (length == 0)
+        return YES;
+    return isParagraphSeparator([string characterAtIndex: length - 1]);
+}
+
+@end
+
 // Measured on macOS 26.7.3.
 NSString *const NSReaderDelegateDocumentOption = @"ReaderDelegate";
