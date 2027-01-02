@@ -20,6 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSViewLayoutInternal.h"
 #import <AppKit/NSBezierPath.h>
+#import <AppKit/NSBitmapImageRep-Private.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDragging.h>
 #import <AppKit/NSFont.h>
@@ -31,6 +32,9 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSUserInterfaceValidation.h>
 #import <AppKit/NSWindow.h>
+#import <Foundation/NSNotification.h>
+#import <Foundation/NSRunLoop.h>
+#import <Foundation/NSTimer.h>
 #import <objc/runtime.h>
 
 @interface NSImage (SymbolImage)
@@ -46,6 +50,88 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) _deleteImage;
 - (BOOL) _validateAction: (SEL) action pasteboard: (NSPasteboard *) pasteboard;
 @end
+
+@interface NSImageCell (AnimationPrivate)
+- (BOOL) _animates;
+- (void) _setAnimates: (BOOL) flag;
+- (NSRect) _scaledAndAlignedImageFrame: (NSRect) frame;
+@end
+
+@class _NSImageViewAnimationState;
+
+@interface NSImageView (AnimationPrivate)
+- (void) _advanceAnimationFrame: (NSTimer *) timer;
+- (void) _updateAnimationTimer;
+- (void) _resetAnimationState;
+- (void) _syncOcclusionObserver: (_NSImageViewAnimationState *) state window: (NSWindow *) window;
+@end
+
+@interface _NSImageViewAnimationProxy : NSObject {
+    NSImageView *_view;
+}
+- (instancetype) initWithView: (NSImageView *) view;
+- (void) invalidate;
+- (void) fire: (NSTimer *) timer;
+@end
+
+@implementation _NSImageViewAnimationProxy
+- (instancetype) initWithView: (NSImageView *) view {
+    if ((self = [super init]) != nil)
+        _view = view;
+    return self;
+}
+- (void) invalidate {
+    _view = nil;
+}
+- (void) fire: (NSTimer *) timer {
+    [_view _advanceAnimationFrame: timer];
+}
+@end
+
+@interface _NSImageViewAnimationState : NSObject {
+@public
+    BOOL animatesFallback;
+    NSUInteger currentFrame;
+    NSUInteger completedLoops;
+    BOOL finished;
+    CGImageRef frameImage;
+    NSImage *trackedImage;
+    NSTimer *timer;
+    _NSImageViewAnimationProxy *proxy;
+    NSWindow *observedWindow;
+}
+- (void) stopTimer;
+- (void) clearFrameImage;
+@end
+
+@implementation _NSImageViewAnimationState
+- (instancetype) init {
+    if ((self = [super init]) != nil)
+        animatesFallback = YES;
+    return self;
+}
+- (void) stopTimer {
+    [proxy invalidate];
+    [proxy release];
+    proxy = nil;
+    [timer invalidate];
+    [timer release];
+    timer = nil;
+}
+- (void) clearFrameImage {
+    if (frameImage != NULL) {
+        CGImageRelease(frameImage);
+        frameImage = NULL;
+    }
+}
+- (void) dealloc {
+    [self stopTimer];
+    [self clearFrameImage];
+    [super dealloc];
+}
+@end
+
+static char imageViewAnimationStateKey;
 
 @implementation NSImageView
 
@@ -135,6 +221,8 @@ static char symbolImageHiddenKey;
             [self setEditable: [coder decodeBoolForKey: @"NSEditable"]];
         if ([coder containsValueForKey: @"NSAllowsCutCopyPaste"])
             [self setAllowsCutCopyPaste: [coder decodeBoolForKey: @"NSAllowsCutCopyPaste"]];
+        if ([coder containsValueForKey: @"NSAnimates"])
+            [self setAnimates: [coder decodeBoolForKey: @"NSAnimates"]];
     } else {
         // A single byte follows the control; its meaning is unknown (no accessor of the
         // view changes with it).
@@ -148,6 +236,15 @@ static char symbolImageHiddenKey;
     [super encodeWithCoder: coder];
     if ([coder allowsKeyedCoding])
         [coder encodeBool: [self allowsCutCopyPaste] forKey: @"NSAllowsCutCopyPaste"];
+}
+
+- (void) dealloc {
+    _NSImageViewAnimationState *state = objc_getAssociatedObject(self, &imageViewAnimationStateKey);
+    if (state != nil) {
+        [self _syncOcclusionObserver: state window: nil];
+        [state stopTimer];
+    }
+    [super dealloc];
 }
 
 - (instancetype) initWithImage: (NSImage *) image {
@@ -182,9 +279,213 @@ static char imageViewAllowsCutCopyPasteKey;
     return objc_getAssociatedObject(self, &imageViewAllowsCutCopyPasteKey) != nil;
 }
 
+- (_NSImageViewAnimationState *) _animationStateCreateIfNeeded: (BOOL) create {
+    _NSImageViewAnimationState *state = objc_getAssociatedObject(self, &imageViewAnimationStateKey);
+    if (state == nil && create) {
+        state = [[[_NSImageViewAnimationState alloc] init] autorelease];
+        objc_setAssociatedObject(self, &imageViewAnimationStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return state;
+}
+
+- (NSBitmapImageRep *) _animatedBitmapImageRep {
+    NSImage *image = [self image];
+    if (image == nil)
+        return nil;
+    for (NSImageRep *rep in [image representations]) {
+        if ([rep isKindOfClass: [NSBitmapImageRep class]]) {
+            NSNumber *count = [(NSBitmapImageRep *) rep valueForProperty: NSImageFrameCount];
+            if ([count unsignedIntegerValue] > 1)
+                return (NSBitmapImageRep *) rep;
+        }
+    }
+    return nil;
+}
+
+- (BOOL) _canAnimateWithRep: (NSBitmapImageRep *) rep state: (_NSImageViewAnimationState *) state {
+    if (![self animates] || rep == nil || state == nil || state->finished)
+        return NO;
+    NSWindow *window = [self window];
+    if (window == nil || [self isHiddenOrHasHiddenAncestor])
+        return NO;
+    if (([window occlusionState] & NSWindowOcclusionStateVisible) == 0)
+        return NO;
+    return YES;
+}
+
+- (void) _scheduleAnimationTimerForRep: (NSBitmapImageRep *) rep state: (_NSImageViewAnimationState *) state {
+    [state stopTimer];
+    NSTimeInterval delay = [rep _durationForFrame: state->currentFrame];
+    if (delay < 0.01)
+        delay = 0.01;
+    state->proxy = [[_NSImageViewAnimationProxy alloc] initWithView: self];
+    state->timer = [[NSTimer timerWithTimeInterval: delay
+                                            target: state->proxy
+                                          selector: @selector(fire:)
+                                          userInfo: nil
+                                           repeats: NO] retain];
+    [[NSRunLoop currentRunLoop] addTimer: state->timer forMode: NSRunLoopCommonModes];
+}
+
+- (void) _resetAnimationState {
+    _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: NO];
+    if (state == nil)
+        return;
+    [state stopTimer];
+    [state clearFrameImage];
+    state->currentFrame = 0;
+    state->completedLoops = 0;
+    state->finished = NO;
+    state->trackedImage = [self image];
+}
+
+- (void) _updateAnimationTimer {
+    NSBitmapImageRep *rep = [self _animatedBitmapImageRep];
+    _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: rep != nil];
+    if (state == nil)
+        return;
+    [self _syncOcclusionObserver: state window: [self window]];
+    if (state->trackedImage != [self image]) {
+        [state stopTimer];
+        [state clearFrameImage];
+        state->currentFrame = 0;
+        state->completedLoops = 0;
+        state->finished = NO;
+        state->trackedImage = [self image];
+    }
+    if ([self _canAnimateWithRep: rep state: state]) {
+        if (state->timer == nil)
+            [self _scheduleAnimationTimerForRep: rep state: state];
+    } else {
+        [state stopTimer];
+    }
+}
+
+- (NSRect) _animationRedrawRect {
+    NSRect bounds = [self bounds];
+    if ([_cell isKindOfClass: [NSImageCell class]]) {
+        NSSize imageSize = [[self image] size];
+        if (imageSize.width > 0 && imageSize.height > 0) {
+            NSRect frame = [self imageFrameStyle] != NSImageFrameNone ? NSInsetRect(bounds, 2, 2) : bounds;
+            return [(NSImageCell *) _cell _scaledAndAlignedImageFrame: frame];
+        }
+    }
+    return bounds;
+}
+
+- (void) _advanceAnimationFrame: (NSTimer *) timer {
+    _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: NO];
+    if (state == nil || state->timer != timer)
+        return;
+    [state stopTimer];
+
+    NSBitmapImageRep *rep = [self _animatedBitmapImageRep];
+    if (![self _canAnimateWithRep: rep state: state])
+        return;
+
+    NSUInteger frameCount = [[rep valueForProperty: NSImageFrameCount] unsignedIntegerValue];
+    if (frameCount <= 1)
+        return;
+
+    NSInteger loopCount = [[rep valueForProperty: NSImageLoopCount] integerValue];
+    if (state->currentFrame + 1 < frameCount) {
+        state->currentFrame++;
+    } else {
+        state->completedLoops++;
+        if (loopCount > 0 && state->completedLoops >= (NSUInteger) loopCount) {
+            state->finished = YES;
+            return;
+        }
+        state->currentFrame = 0;
+    }
+
+    CGImageRef nextImage = [rep _copyCGImageForFrame: state->currentFrame];
+    if (nextImage != NULL) {
+        [state clearFrameImage];
+        state->frameImage = nextImage;
+    }
+
+    if (!NSIsEmptyRect([self visibleRect]))
+        [self setNeedsDisplayInRect: [self _animationRedrawRect]];
+
+    [self _scheduleAnimationTimerForRep: rep state: state];
+}
+
+- (void) _windowOcclusionDidChange: (NSNotification *) note {
+    [self _updateAnimationTimer];
+}
+
+- (void) _syncOcclusionObserver: (_NSImageViewAnimationState *) state window: (NSWindow *) window {
+    if (state == nil || state->observedWindow == window)
+        return;
+    if (state->observedWindow != nil) {
+        [[NSNotificationCenter defaultCenter]
+                removeObserver: self
+                          name: NSWindowDidChangeOcclusionStateNotification
+                        object: state->observedWindow];
+        state->observedWindow = nil;
+    }
+    if (window != nil) {
+        state->observedWindow = window;
+        [[NSNotificationCenter defaultCenter]
+                addObserver: self
+                   selector: @selector(_windowOcclusionDidChange:)
+                       name: NSWindowDidChangeOcclusionStateNotification
+                     object: window];
+    }
+}
+
+- (void) viewDidMoveToWindow {
+    [super viewDidMoveToWindow];
+    _NSImageViewAnimationState *state =
+            [self _animationStateCreateIfNeeded: [self window] != nil && [self _animatedBitmapImageRep] != nil];
+    [self _syncOcclusionObserver: state window: [self window]];
+    [self _updateAnimationTimer];
+}
+
+- (void) viewDidHide {
+    [super viewDidHide];
+    [self _updateAnimationTimer];
+}
+
+- (void) viewDidUnhide {
+    [super viewDidUnhide];
+    [self _updateAnimationTimer];
+}
+
+- (void) updateCell: (NSCell *) cell {
+    [super updateCell: cell];
+    _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: NO];
+    if (state != nil ? (state->trackedImage != [self image]) : ([self _animatedBitmapImageRep] != nil))
+        [self _updateAnimationTimer];
+}
+
+- (void) drawRect: (NSRect) dirtyRect {
+    NSBitmapImageRep *rep = [self _animatedBitmapImageRep];
+    if (rep != nil) {
+        _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: YES];
+        [self _syncOcclusionObserver: state window: [self window]];
+        [self _updateAnimationTimer];
+        if (state->frameImage != NULL && [self animates]) {
+            CGImageRef previous = [rep _swapCGImage: state->frameImage];
+            @try {
+                [super drawRect: dirtyRect];
+            } @finally {
+                CGImageRef swapped = [rep _swapCGImage: previous];
+                CGImageRelease(swapped);
+                CGImageRelease(previous);
+            }
+            return;
+        }
+    }
+    [super drawRect: dirtyRect];
+}
+
 - (BOOL) animates {
-    // Because animation isn't implemented yet ...
-    return NO;
+    if ([_cell isKindOfClass: [NSImageCell class]])
+        return [(NSImageCell *) _cell _animates];
+    _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: NO];
+    return state != nil ? state->animatesFallback : YES;
 }
 
 - (NSImage *) image {
@@ -251,8 +552,23 @@ static char imageViewAllowsCutCopyPasteKey;
 }
 
 - (void) setAnimates: (BOOL) flag {
-    if (flag != NO)
-        ; // NSUnimplementedMethod(); ignore until implemented
+    if ([_cell isKindOfClass: [NSImageCell class]])
+        [(NSImageCell *) _cell _setAnimates: flag];
+    else
+        [self _animationStateCreateIfNeeded: YES]->animatesFallback = flag;
+
+    if (!flag) {
+        _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: NO];
+        if (state != nil) {
+            [state stopTimer];
+            [state clearFrameImage];
+            state->currentFrame = 0;
+            state->completedLoops = 0;
+            state->finished = NO;
+        }
+    }
+    [self _updateAnimationTimer];
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setEditable: (BOOL) flag {
@@ -263,6 +579,8 @@ static char imageViewAllowsCutCopyPasteKey;
 
 - (void) setImage: (NSImage *) image {
     [_cell setImage: image];
+    [self _resetAnimationState];
+    [self _updateAnimationTimer];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
@@ -271,6 +589,8 @@ static char imageViewAllowsCutCopyPasteKey;
     NSImage *image =
             [[[NSImage alloc] initWithContentsOfFile: path] autorelease];
     [_cell setImage: image];
+    [self _resetAnimationState];
+    [self _updateAnimationTimer];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }
@@ -278,6 +598,8 @@ static char imageViewAllowsCutCopyPasteKey;
 - (void) setValueURL: (NSURL *) url {
     NSImage *image = [[[NSImage alloc] initWithContentsOfURL: url] autorelease];
     [_cell setImage: image];
+    [self _resetAnimationState];
+    [self _updateAnimationTimer];
     [self invalidateIntrinsicContentSize];
     [self setNeedsDisplay: YES];
 }

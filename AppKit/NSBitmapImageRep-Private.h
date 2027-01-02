@@ -22,4 +22,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSBitmapImageRep (private)
 - (CGColorSpaceRef) CGColorSpace;
 - (CGBitmapInfo) CGBitmapInfo;
+- (CGImageRef) _copyCGImageForFrame: (NSUInteger) frameIndex;
+- (NSTimeInterval) _durationForFrame: (NSUInteger) frameIndex;
+- (CGImageRef) _swapCGImage: (CGImageRef) newImage;
 @end
