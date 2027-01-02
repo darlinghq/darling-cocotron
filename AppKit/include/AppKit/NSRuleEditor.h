@@ -29,7 +29,7 @@ typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
 };
 
 @protocol NSRuleEditorDelegate;
-@class NSArray, NSDictionary, NSIndexSet, NSMutableArray, NSPredicate, NSRuleEditor;
+@class NSArray, NSDictionary, NSIndexSet, NSMutableArray, NSNotification, NSPredicate, NSRuleEditor;
 
 @interface NSRuleEditor : NSControl <NSCoding> {
     NS_LEGACY_IVAR_PAD(_NSRuleEditorReserved, 108)
@@ -41,6 +41,13 @@ typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
     BOOL _cannotRemoveAllRows;
     id _ruleEditorDelegate;
     NSIndexSet *_selectedRowIndexes;
+    NSDictionary *_formattingDictionary;
+    NSString *_formattingStringsFilename;
+    NSString *_criteriaKeyPath;
+    NSString *_displayValuesKeyPath;
+    NSString *_rowTypeKeyPath;
+    NSString *_subrowsKeyPath;
+    Class _rowClass;
     NS_EXTRA_IVARS_END(NSRuleEditor)
 }
 
@@ -71,6 +78,16 @@ typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
 - (void) reloadPredicate;
 - (void) reloadCriteria;
 - (NSPredicate *) predicate;
+
+@property(copy, nullable) NSDictionary *formattingDictionary;
+@property(copy, nullable) NSString *formattingStringsFilename;
+@property Class rowClass;
+@property(copy) NSString *criteriaKeyPath;
+@property(copy) NSString *displayValuesKeyPath;
+@property(copy) NSString *rowTypeKeyPath;
+@property(copy) NSString *subrowsKeyPath;
+
+- (NSInteger) rowForDisplayValue: (id) displayValue;
 - (NSPredicate *) predicateForRow: (NSInteger) rowIndex;
 - (NSArray *) criteriaForRow: (NSInteger) rowIndex;
 - (NSArray *) displayValuesForRow: (NSInteger) rowIndex;
@@ -99,5 +116,7 @@ typedef NS_ENUM(NSUInteger, NSRuleEditorRowType) {
     predicatePartsForCriterion: (id) criterion
               withDisplayValue: (id) value
                          inRow: (NSInteger) row;
+
+- (void) ruleEditorRowsDidChange: (NSNotification *) notification;
 
 @end

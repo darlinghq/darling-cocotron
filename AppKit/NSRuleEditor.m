@@ -10,6 +10,7 @@
 #import <AppKit/NSStringDrawing.h>
 #import <AppKit/NSMenuItem.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSBundle.h>
 #import <Foundation/NSComparisonPredicate.h>
 #import <Foundation/NSCompoundPredicate.h>
 #import <Foundation/NSDictionary.h>
@@ -71,6 +72,7 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
 - (void) _postRowsDidChange;
 - (BOOL) _delegateDescribesRows;
 - (void) _chooseCriteriaOfRow: (_NSRuleEditorModelRow *) row from: (NSUInteger) level;
+- (void) _discardViewsOfRow: (_NSRuleEditorModelRow *) row;
 - (NSArray *) _criterionViewsOfRow: (_NSRuleEditorModelRow *) row atIndex: (NSInteger) rowIndex;
 - (BOOL) _row: (_NSRuleEditorModelRow *) row isUnder: (_NSRuleEditorModelRow *) ancestor;
 @end
@@ -96,6 +98,21 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
                 [self setEditable: [coder decodeBoolForKey: @"NSRuleEditorEditable"]];
             if ([coder containsValueForKey: @"NSRuleEditorDisallowEmpty"])
                 [self setCanRemoveAllRows: ![coder decodeBoolForKey: @"NSRuleEditorDisallowEmpty"]];
+            if ([coder containsValueForKey: @"NSRuleEditorFormattingDictionary"])
+                [self setFormattingDictionary: [coder decodeObjectForKey: @"NSRuleEditorFormattingDictionary"]];
+            if ([coder containsValueForKey: @"NSRuleEditorFormattingStringsFilename"])
+                [self setFormattingStringsFilename: [coder decodeObjectForKey: @"NSRuleEditorFormattingStringsFilename"]];
+            if ([coder containsValueForKey: @"NSRuleEditorItemsKeyPath"])
+                [self setCriteriaKeyPath: [coder decodeObjectForKey: @"NSRuleEditorItemsKeyPath"]];
+            if ([coder containsValueForKey: @"NSRuleEditorValuesKeyPath"])
+                [self setDisplayValuesKeyPath: [coder decodeObjectForKey: @"NSRuleEditorValuesKeyPath"]];
+            if ([coder containsValueForKey: @"NSRuleEditorRowTypeKeyPath"])
+                [self setRowTypeKeyPath: [coder decodeObjectForKey: @"NSRuleEditorRowTypeKeyPath"]];
+            if ([coder containsValueForKey: @"NSRuleEditorSubrowsArrayKeyPath"])
+                [self setSubrowsKeyPath: [coder decodeObjectForKey: @"NSRuleEditorSubrowsArrayKeyPath"]];
+            NSString *rowClass = [coder decodeObjectForKey: @"NSRuleEditorRowClass"];
+            if (rowClass != nil)
+                [self setRowClass: NSClassFromString(rowClass)];
             if ([coder containsValueForKey: @"NSRuleEditorDelegate"])
                 [self setDelegate: [coder decodeObjectForKey: @"NSRuleEditorDelegate"]];
         }
@@ -109,12 +126,25 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
         [coder encodeInteger: (NSInteger) [self nestingMode] forKey: @"NSRuleEditorNestingMode"];
         [coder encodeDouble: (double) [self rowHeight] forKey: @"NSRuleEditorSliceHeight"];
         [coder encodeBool: [self isEditable] forKey: @"NSRuleEditorEditable"];
+        [coder encodeObject: NS_EXTRA(NSRuleEditor, self)->_formattingDictionary forKey: @"NSRuleEditorFormattingDictionary"];
+        [coder encodeObject: NS_EXTRA(NSRuleEditor, self)->_formattingStringsFilename forKey: @"NSRuleEditorFormattingStringsFilename"];
+        [coder encodeObject: [self criteriaKeyPath] forKey: @"NSRuleEditorItemsKeyPath"];
+        [coder encodeObject: [self displayValuesKeyPath] forKey: @"NSRuleEditorValuesKeyPath"];
+        [coder encodeObject: [self rowTypeKeyPath] forKey: @"NSRuleEditorRowTypeKeyPath"];
+        [coder encodeObject: [self subrowsKeyPath] forKey: @"NSRuleEditorSubrowsArrayKeyPath"];
+        [coder encodeObject: NSStringFromClass([self rowClass]) forKey: @"NSRuleEditorRowClass"];
         [coder encodeBool: ![self canRemoveAllRows] forKey: @"NSRuleEditorDisallowEmpty"];
     }
 }
 
 - (void) dealloc {
     if (NS_EXTRA_ALLOCATED(NSRuleEditor, self)) {
+        [NS_EXTRA(NSRuleEditor, self)->_formattingDictionary release];
+        [NS_EXTRA(NSRuleEditor, self)->_formattingStringsFilename release];
+        [NS_EXTRA(NSRuleEditor, self)->_criteriaKeyPath release];
+        [NS_EXTRA(NSRuleEditor, self)->_displayValuesKeyPath release];
+        [NS_EXTRA(NSRuleEditor, self)->_rowTypeKeyPath release];
+        [NS_EXTRA(NSRuleEditor, self)->_subrowsKeyPath release];
         [NS_EXTRA(NSRuleEditor, self)->_rows release];
         [NS_EXTRA(NSRuleEditor, self)->_selectedRowIndexes release];
     }
@@ -247,6 +277,18 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
     }
 }
 
+// The formatting dictionary, or the strings file of it, replaces the titles that the delegate gives.
+// GUESS: a key is one display value. The documentation has format strings for whole rows as well, which are not read.
+- (NSString *) _titleForDisplayValue: (id) value {
+    if (![value isKindOfClass: [NSString class]])
+        return [value description];
+    NSString *title = [NS_EXTRA(NSRuleEditor, self)->_formattingDictionary objectForKey: value];
+    NSString *table = NS_EXTRA(NSRuleEditor, self)->_formattingStringsFilename;
+    if (title == nil && table != nil)
+        title = [[NSBundle mainBundle] localizedStringForKey: value value: value table: table];
+    return [title isKindOfClass: [NSString class]] ? title : value;
+}
+
 // A view given by the delegate is shown as it is; a title or menu item becomes a pop-up button of the sibling criteria.
 - (NSArray *) _criterionViewsOfRow: (_NSRuleEditorModelRow *) row atIndex: (NSInteger) rowIndex {
     id delegate = [self delegate];
@@ -269,7 +311,7 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
             if ([title isKindOfClass: [NSMenuItem class]])
                 item = [[title copy] autorelease];
             else
-                item = [[[NSMenuItem alloc] initWithTitle: [title isKindOfClass: [NSString class]] ? title : [title description]
+                item = [[[NSMenuItem alloc] initWithTitle: [self _titleForDisplayValue: title]
                                                    action: NULL
                                             keyEquivalent: @""] autorelease];
             [item setRepresentedObject: child];
@@ -516,7 +558,10 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
 
 - (void) _postRowsDidChange {
     [self _layoutRowViewsAdjustingHeight: YES];
-    [[NSNotificationCenter defaultCenter] postNotificationName: NSRuleEditorRowsDidChangeNotification object: self];
+    NSNotification *notification = [NSNotification notificationWithName: NSRuleEditorRowsDidChangeNotification object: self];
+    [[NSNotificationCenter defaultCenter] postNotification: notification];
+    if ([[self delegate] respondsToSelector: @selector(ruleEditorRowsDidChange:)])
+        [[self delegate] ruleEditorRowsDidChange: notification];
 }
 
 // The template a new row of this type is made from: for a predicate editor the first matching one of its templates; a plain rule editor has none.
@@ -744,9 +789,26 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
 }
 
 - (void) setCriteria: (NSArray *) criteria andDisplayValues: (NSArray *) values forRowAtIndex: (NSInteger) rowIndex {
-    if ([criteria count] != [values count])
-        [NSException raise: NSInvalidArgumentException format: @"%lu criteria with %lu display values", (unsigned long) [criteria count], (unsigned long) [values count]];
     _NSRuleEditorModelRow *row = [[self _rows] objectAtIndex: rowIndex];
+    if ([criteria count] != [values count]) {
+        // QUIRK: values that don't match the criteria are fetched from the delegate instead of being refused, and the row is completed.
+        // Not documented. Evidence: black-box observation on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-rule-editor-choices.m
+        if (![self _delegateDescribesRows])
+            return;
+        [self _discardViewsOfRow: row];
+        [row->criteria release];
+        [row->displayValues release];
+        row->criteria = [NSMutableArray new];
+        row->displayValues = [NSMutableArray new];
+        for (id criterion in criteria) {
+            id value = [[self delegate] ruleEditor: self displayValueForCriterion: criterion inRow: rowIndex];
+            [row->criteria addObject: criterion];
+            [row->displayValues addObject: value != nil ? value : @""];
+        }
+        [self _chooseCriteriaOfRow: row from: [criteria count]];
+        [self _postRowsDidChange];
+        return;
+    }
     NSMutableArray *newCriteria = [criteria mutableCopy];
     NSMutableArray *newValues = [values mutableCopy];
     [self _discardViewsOfRow: row];
@@ -841,6 +903,69 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
     }
     return [predicates count] == 1 ? [predicates objectAtIndex: 0]
                                    : [NSCompoundPredicate orPredicateWithSubpredicates: predicates];
+}
+
+- (NSInteger) rowForDisplayValue: (id) value {
+    NSInteger index = 0;
+    for (_NSRuleEditorModelRow *row in [self _rows]) {
+        if ([row->displayValues indexOfObjectIdenticalTo: value] != NSNotFound && row->displayValues != nil)
+            return index;
+        index++;
+    }
+    return NSNotFound;
+}
+
+// The defaults are those of macOS 10.14.4 and 26.7.3. The existing row model owns the view state; these settings are stored for bindings.
+#define RULE_KEY_PATH(getter, setter, defaultValue) \
+    - (NSString *) getter { return NS_EXTRA(NSRuleEditor, self)->_##getter ?: defaultValue; } \
+    - (void) setter: (NSString *) path { \
+        NSString *copy = [path copy]; \
+        [NS_EXTRA(NSRuleEditor, self)->_##getter release]; \
+        NS_EXTRA(NSRuleEditor, self)->_##getter = copy; \
+    }
+
+RULE_KEY_PATH(criteriaKeyPath, setCriteriaKeyPath, @"criteria")
+RULE_KEY_PATH(displayValuesKeyPath, setDisplayValuesKeyPath, @"displayValues")
+RULE_KEY_PATH(rowTypeKeyPath, setRowTypeKeyPath, @"rowType")
+RULE_KEY_PATH(subrowsKeyPath, setSubrowsKeyPath, @"subrows")
+#undef RULE_KEY_PATH
+
+- (Class) rowClass {
+    return NS_EXTRA(NSRuleEditor, self)->_rowClass ?: [NSMutableDictionary class];
+}
+
+- (void) setRowClass: (Class) rowClass {
+    NS_EXTRA(NSRuleEditor, self)->_rowClass = rowClass;
+}
+
+- (NSDictionary *) formattingDictionary {
+    return NS_EXTRA(NSRuleEditor, self)->_formattingDictionary;
+}
+
+- (NSString *) formattingStringsFilename {
+    return NS_EXTRA(NSRuleEditor, self)->_formattingStringsFilename;
+}
+
+- (void) setFormattingDictionary: (NSDictionary *) dictionary {
+    NSDictionary *copy = [dictionary copy];
+    [NS_EXTRA(NSRuleEditor, self)->_formattingDictionary release];
+    NS_EXTRA(NSRuleEditor, self)->_formattingDictionary = copy;
+    for (_NSRuleEditorModelRow *row in [self _rows]) {
+        if (row->rowTemplate == nil)
+            [self _discardViewsOfRow: row];
+    }
+    [self _layoutRowViewsAdjustingHeight: NO];
+}
+
+- (void) setFormattingStringsFilename: (NSString *) filename {
+    NSString *copy = [filename copy];
+    [NS_EXTRA(NSRuleEditor, self)->_formattingStringsFilename release];
+    NS_EXTRA(NSRuleEditor, self)->_formattingStringsFilename = copy;
+    for (_NSRuleEditorModelRow *row in [self _rows]) {
+        if (row->rowTemplate == nil)
+            [self _discardViewsOfRow: row];
+    }
+    [self _layoutRowViewsAdjustingHeight: NO];
 }
 
 // What a subclass that builds rows from something other than the user's clicks (a predicate editor) needs of the model.

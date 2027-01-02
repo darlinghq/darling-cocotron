@@ -41,7 +41,8 @@ NSString *const NSUserActivityDocumentURLKey = @"NSUserActivityDocumentURL";
 
 - (void) encodeWithCoder: (NSCoder *) coder {
     if (coder.allowsKeyedCoding) {
-        [coder encodeObject: _nextResponder forKey: @"NSNextResponder"];
+        // The next responder is not a part of this object: an archive of a view alone has neither its superview nor its window.
+        [coder encodeConditionalObject: _nextResponder forKey: @"NSNextResponder"];
     } else {
         [NSException raise: NSInvalidArchiveOperationException
                     format: @"TODO: support unkeyed encoding in NSResponder"];

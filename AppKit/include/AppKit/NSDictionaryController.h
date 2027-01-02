@@ -29,7 +29,9 @@
     id _excludedKeys;
     NSString *_initialKey;
     id _initialValue;
-    NS_LEGACY_IVAR_PAD(_NSDictionaryControllerReserved, 32)
+    NSDictionary *_localizedKeyDictionary;
+    NSString *_localizedKeyTable;
+    NS_LEGACY_IVAR_PAD(_NSDictionaryControllerReserved, 24)
 }
 
 - (NSString *) initialKey;
@@ -41,4 +43,22 @@
 - (void) setInitialKey: (NSString *) key;
 - (void) setInitialValue: value;
 
+@property(copy, nullable) NSDictionary *localizedKeyDictionary;
+@property(copy, nullable) NSString *localizedKeyTable;
+
+@end
+
+@interface NSDictionaryControllerKeyValuePair : NSObject {
+    @private
+    NSString *_key;
+    NSString *_localizedKey;
+    id _value;
+    NSDictionary *_dictionary;
+    NSDictionaryController *_controller; // not retained
+    BOOL _explicitlyIncluded;
+}
+@property(nonatomic, copy) NSString *key;
+@property(copy, nullable) NSString *localizedKey;
+@property(retain, nullable) id value;
+@property(readonly, getter=isExplicitlyIncluded) BOOL explicitlyIncluded;
 @end

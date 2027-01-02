@@ -308,6 +308,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
+- (void) addObject: (id) object {
+    [self setContent: object];
+}
+
+- (void) removeObject: (id) object {
+    if (object == [self content])
+        [self setContent: nil];
+}
+
 - (BOOL) canAdd; {
     // The content is a single object: it can be added only while there is none (macOS 10.14.4 and 26.7.3).
     return [self isEditable] && _content == nil;

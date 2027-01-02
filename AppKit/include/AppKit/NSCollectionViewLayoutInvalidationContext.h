@@ -20,6 +20,7 @@
 #import <AppKit/AppKitExport.h>
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/Foundation.h>
+#import <AppKit/NSCollectionViewLayout.h>
 
 // The instance variables fill 22 of the 60 bytes Apple's legacy (i386) layout has
 @interface NSCollectionViewLayoutInvalidationContext : NSObject {
@@ -28,13 +29,21 @@
     NSSize _contentSizeAdjustment;
     BOOL _invalidateEverything;
     BOOL _invalidateDataSourceCounts;
-    NS_LEGACY_IVAR_PAD(_NSCollectionViewLayoutInvalidationContextReserved, 38)
+    NSMutableDictionary *_invalidatedSupplementaryIndexPaths;
+    NSMutableDictionary *_invalidatedDecorationIndexPaths;
+    NS_LEGACY_IVAR_PAD(_NSCollectionViewLayoutInvalidationContextReserved, 28)
 }
 
 @property(readonly) BOOL invalidateEverything;
 @property(readonly) BOOL invalidateDataSourceCounts;
 - (void) invalidateItemsAtIndexPaths: (NSSet<NSIndexPath *> *) indexPaths;
 @property(readonly) NSSet<NSIndexPath *> *invalidatedItemIndexPaths;
+- (void) invalidateSupplementaryElementsOfKind: (NSCollectionViewSupplementaryElementKind) kind
+                                    atIndexPaths: (NSSet<NSIndexPath *> *) indexPaths;
+- (void) invalidateDecorationElementsOfKind: (NSCollectionViewDecorationElementKind) kind
+                                 atIndexPaths: (NSSet<NSIndexPath *> *) indexPaths;
+@property(readonly, nullable) NSDictionary<NSCollectionViewSupplementaryElementKind, NSSet<NSIndexPath *> *> *invalidatedSupplementaryIndexPaths;
+@property(readonly, nullable) NSDictionary<NSCollectionViewDecorationElementKind, NSSet<NSIndexPath *> *> *invalidatedDecorationIndexPaths;
 @property NSPoint contentOffsetAdjustment;
 @property NSSize contentSizeAdjustment;
 
