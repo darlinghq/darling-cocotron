@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSTextFieldCell.h>
 #import <AppKit/AppKitIvarLayout.h>
 
-@class NSButtonCell;
+@class NSButtonCell, NSComboBoxWindow;
 
 @interface NSComboBoxCell : NSTextFieldCell <NSCoding> {
     id _dataSource;
@@ -34,9 +34,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     BOOL _isButtonBordered;
     BOOL _buttonEnabled;
     BOOL _buttonPressed;
+    BOOL _listDeselected; // in the padding before _objectValues
 
     NSMutableArray *_objectValues;
-    NS_LEGACY_IVAR_PAD(_NSComboBoxCellReserved, 8)
+    NS_LEGACY_IVAR_PAD(_NSComboBoxCellReserved, 4)
+    NS_EXTRA_IVARS_BEGIN(NSComboBoxCell)
+        NSComboBoxWindow *_list; // while the pop-up list tracks the mouse
+        NSInteger _scrollIndex;  // asked for while it was closed
+        int _scrollRequest;      // 0 none, 1 to the top, 2 to visible
+    NS_EXTRA_IVARS_END(NSComboBoxCell)
 }
 
 - dataSource;

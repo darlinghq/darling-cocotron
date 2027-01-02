@@ -30,7 +30,6 @@ typedef NSInteger NSWritingToolsCoordinatorState API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextAnimation API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextReplacementReason API_AVAILABLE(macos(15.2));
 typedef NSInteger NSWritingToolsCoordinatorTextUpdateReason API_AVAILABLE(macos(15.2));
-typedef NSUInteger NSWritingToolsResultOptions API_AVAILABLE(macos(15.0));
 
 // Never called: there are no Writing Tools.
 API_AVAILABLE(macos(15.2))
@@ -130,6 +129,26 @@ API_AVAILABLE(macos(15.2))
     forContextWithIdentifier: (NSUUID *) contextID;
 - (void) updateForReflowedTextInContextWithIdentifier: (NSUUID *) contextID;
 
+@end
+
+API_AVAILABLE(macos(15.2))
+@interface NSWritingToolsCoordinatorAnimationParameters : NSObject {
+    NS_LEGACY_IVAR_PAD(_NSWritingToolsCoordinatorAnimationParametersReserved, 4)
+    NS_EXTRA_IVARS_BEGIN(NSWritingToolsCoordinatorAnimationParameters)
+#if __BLOCKS__
+        id _progressHandler;
+        id _completionHandler;
+#endif
+        BOOL _unused;
+    NS_EXTRA_IVARS_END(NSWritingToolsCoordinatorAnimationParameters)
+}
+
+@property(readonly) CGFloat duration;
+@property(readonly) CGFloat delay;
+#if __BLOCKS__
+@property(nullable, copy) void (^progressHandler)(float progress);
+@property(nullable, copy) void (^completionHandler)(void);
+#endif
 @end
 
 NS_ASSUME_NONNULL_END

@@ -18,6 +18,7 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSClassSwapper.h"
+#import <AppKit/NSStoryboard-Private.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import <Foundation/NSString.h>
@@ -87,6 +88,11 @@ static BOOL usableCustomClass(Class custom, Class original) {
                             _className];
     }
 
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, Nil, coder);
+    if (made != nil)
+        return made;
+#endif
     _object = [class alloc];
     if ([coder respondsToSelector: @selector(replaceObject:withObject:)]) {
         [coder replaceObject: self withObject: _object];

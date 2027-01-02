@@ -70,14 +70,21 @@ enum {
 
 typedef uint32_t NSOpenGLPixelFormatAttribute;
 
-@interface NSOpenGLPixelFormat : NSObject {
+@interface NSOpenGLPixelFormat : NSObject <NSCoding> {
     void *_cglPixelFormat;
     GLint _numberOfVirtualScreens;
-    NS_LEGACY_IVAR_PAD(_NSOpenGLPixelFormatReserved, 12)
+    NS_LEGACY_IVAR_PAD(_NSOpenGLPixelFormatReserved, 8)
+    NS_EXTRA_IVARS_BEGIN(NSOpenGLPixelFormat)
+        NSData *_attributes;
+    NS_EXTRA_IVARS_END(NSOpenGLPixelFormat)
 }
 
 - (instancetype) initWithAttributes:
         (const NSOpenGLPixelFormatAttribute *) attributes;
+
+- (nullable instancetype) initWithCGLPixelFormatObj: (CGLPixelFormatObj) pixelFormat;
+- (nullable instancetype) initWithData: (NSData *) attributes;
+@property(nullable, copy) NSData *attributes;
 
 - (void *) CGLPixelFormatObj;
 - (GLint) numberOfVirtualScreens;

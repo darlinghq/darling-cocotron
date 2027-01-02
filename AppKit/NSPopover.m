@@ -23,8 +23,20 @@
 #import <AppKit/NSPopover.h>
 #import <AppKit/NSView.h>
 #import <AppKit/NSViewController.h>
+#import <AppKit/NSToolbar.h>
+#import <AppKit/NSToolbarItem.h>
 #import "NSPopover-Private.h"
 #import <objc/runtime.h>
+
+#pragma clang diagnostic ignored "-Wunguarded-availability-new" // AppKit itself is never older
+
+@interface NSToolbarItem (NSPopoverAnchor)
+- (NSView *) _enclosingView;
+@end
+
+@interface NSToolbar (NSPopoverAnchor)
+- (NSWindow *) _window;
+@end
 
 NSNotificationName const NSPopoverDidCloseNotification = @"NSPopoverDidCloseNotification";
 NSNotificationName const NSPopoverWillCloseNotification = @"NSPopoverWillCloseNotification";
@@ -109,6 +121,43 @@ __attribute__((visibility("hidden")))
 
 @implementation NSPopover
 
+static char fullSizeContentKey;
+
+// A popover has no chevron here, so the content already fills the whole window and the property changes nothing.
+- (BOOL) hasFullSizeContent {
+    return objc_getAssociatedObject(self, &fullSizeContentKey) != nil;
+}
+
+- (void) setHasFullSizeContent: (BOOL) fullSize {
+    objc_setAssociatedObject(self, &fullSizeContentKey,
+                             fullSize ? [NSNumber numberWithBool: YES] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+- (BOOL) isDetached {
+    // The popover has no separate detached-window presentation.
+    return NO;
+}
+
+- (void) showRelativeToToolbarItem: (NSToolbarItem *) item {
+    NSView *anchor = [item _enclosingView];
+    NSWindow *window = [[item toolbar] _window];
+
+    if (window == nil)
+        [NSException raise: NSInvalidArgumentException
+                    format: @"The toolbar item %@ is in no toolbar or its toolbar in no window", [item itemIdentifier]];
+
+    NSRect rect = [anchor bounds];
+    if ([anchor window] != window || [anchor isHiddenOrHasHiddenAncestor]) {
+        // The item is in the overflow menu, whose button is at the right end of the toolbar.
+        anchor = [window contentView];
+        rect = [anchor bounds];
+        rect = NSMakeRect(MAX(NSMinX(rect), NSMaxX(rect) - 24), [anchor isFlipped] ? NSMinY(rect) : NSMaxY(rect) - 1,
+                          MIN(24, NSWidth(rect)), 1);
+    }
+    // below the item
+    [self showRelativeToRect: rect ofView: anchor preferredEdge: [anchor isFlipped] ? NSMaxYEdge : NSMinYEdge];
+}
+
 @synthesize behavior = _behavior;
 @synthesize animates = _animates;
 @synthesize contentViewController = _contentViewController;
@@ -126,6 +175,7 @@ __attribute__((visibility("hidden")))
         [NSException raise: NSInvalidArgumentException
                     format: @"%@ only decodes keyed archives", [self class]];
     if ((self = [super initWithCoder: coder])) {
+        [self setHasFullSizeContent: [coder decodeBoolForKey: @"NSHasFullSizeContent"]];
         _behavior = [coder decodeIntegerForKey: @"NSBehavior"];
         _animates = [coder decodeBoolForKey: @"NSAnimates"];
         _contentSize = NSMakeSize([coder decodeDoubleForKey: @"NSContentWidth"],

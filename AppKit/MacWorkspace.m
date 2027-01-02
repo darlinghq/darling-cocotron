@@ -1634,6 +1634,28 @@ static NSRunningApplication *openWithLaunchConfiguration(NSURL *applicationURL, 
                              [configuration objectForKey: NSWorkspaceLaunchConfigurationAppleEvent], error);
 }
 
+- (BOOL) launchAppWithBundleIdentifier: (NSString *) bundleIdentifier
+                               options: (NSWorkspaceLaunchOptions) options
+        additionalEventParamDescriptor: (NSAppleEventDescriptor *) descriptor
+                       launchIdentifier: (NSNumber **) identifier {
+    if (identifier != NULL)
+        *identifier = nil;
+    NSURL *url = [self URLForApplicationWithBundleIdentifier: bundleIdentifier];
+    if (url == nil)
+        return NO;
+    NSDictionary *configuration = descriptor != nil
+            ? [NSDictionary dictionaryWithObject: descriptor forKey: NSWorkspaceLaunchConfigurationAppleEvent] : nil;
+    if (!applicationExists(url))
+        return NO;
+    NSError *error = nil;
+    NSRunningApplication *application = openWithLaunchConfiguration(url, nil, options, configuration, &error);
+    if (error != nil)
+        return NO;
+    if (identifier != NULL && [application processIdentifier] > 0)
+        *identifier = [NSNumber numberWithInt: [application processIdentifier]];
+    return YES;
+}
+
 - (NSRunningApplication *) openURL: (NSURL *) url
                             options: (NSWorkspaceLaunchOptions) options
                       configuration: (NSDictionary<NSString *, id> *) configuration
@@ -1852,6 +1874,92 @@ static NSError *errorForDefaultApplication(NSURL *applicationURL, NSString **bun
     }
     return nil;
 }
+
+- (NSArray *) URLsForApplicationsToOpenContentType: (UTType *) contentType {
+#ifdef __ppc__
+    // UniformTypeIdentifiers is unavailable in this slice.
+    return [NSArray array];
+#else
+    // Resolve the registered role handlers through the same Launch Services
+    // bundle lookup used by the rest of the workspace.
+    NSString *identifier = [contentType identifier];
+    if ([identifier length] == 0)
+        return [NSArray array];
+    CFArrayRef handlers = LSCopyAllRoleHandlersForContentType((CFStringRef) identifier, kLSRolesAll);
+    NSMutableOrderedSet *urls = [NSMutableOrderedSet orderedSet];
+    for (NSString *bundle in (NSArray *) handlers)
+        [urls addObjectsFromArray: [self URLsForApplicationsWithBundleIdentifier: bundle]];
+    if (handlers != NULL)
+        CFRelease(handlers);
+    return [urls array];
+#endif
+}
+
+#if __BLOCKS__
+- (void) setDefaultApplicationAtURL: (NSURL *) applicationURL
+        toOpenContentTypeOfFileAtURL: (NSURL *) fileURL
+                  completionHandler: (void (^)(NSError *)) handler {
+    [self setDefaultApplicationAtURL: applicationURL toOpenFileAtURL: fileURL completionHandler: handler];
+}
+
+// The names are an observation on macOS 10.14.4, 26.7.3 and 27.3: "a copy.txt",
+// "a copy 2.txt". An item that cannot be copied does not stop the others.
+- (void) duplicateURLs: (NSArray *) urls
+      completionHandler: (void (^)(NSDictionary<NSURL *, NSURL *> *, NSError *)) handler {
+    NSArray *items = [[urls copy] autorelease];
+    dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_DEFAULT, 0), ^{
+        @autoreleasepool {
+            NSFileManager *manager = [[[NSFileManager alloc] init] autorelease];
+            NSMutableDictionary *results = [NSMutableDictionary dictionary];
+            NSError *firstError = nil;
+            for (NSURL *item in items) {
+                NSError *error = nil;
+                NSURL *directory = [item URLByDeletingLastPathComponent];
+                NSString *name = [item lastPathComponent];
+                if (![item isFileURL] || [name length] == 0 || ![[directory path] isAbsolutePath]) {
+                    error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileWriteUnsupportedSchemeError
+                                             userInfo: nil];
+                } else {
+                    NSString *extension = [name pathExtension];
+                    BOOL folder = NO;
+                    // A dot in the name of a plain folder starts no extension.
+                    if ([manager fileExistsAtPath: [item path] isDirectory: &folder] && folder &&
+                        ![[NSWorkspace sharedWorkspace] isFilePackageAtPath: [item path]])
+                        extension = @"";
+                    NSString *base = [extension length] != 0 ? [name stringByDeletingPathExtension] : name;
+                    // A copy of a copy is numbered on.
+                    NSRange suffix = [base rangeOfString: @" copy( [0-9]+)?$" options: NSRegularExpressionSearch];
+                    if (suffix.location != NSNotFound && suffix.location != 0)
+                        base = [base substringToIndex: suffix.location];
+                    for (NSUInteger number = 1; number <= 10000; number++) {
+                        NSString *candidate = number == 1 ? [base stringByAppendingString: @" copy"] :
+                                [NSString stringWithFormat: @"%@ copy %lu", base, (unsigned long) number];
+                        if ([extension length] != 0)
+                            candidate = [candidate stringByAppendingPathExtension: extension];
+                        NSURL *target = [directory URLByAppendingPathComponent: candidate];
+                        if ([manager copyItemAtURL: item toURL: target error: &error]) {
+                            [results setObject: target forKey: item];
+                            error = nil;
+                            break;
+                        }
+                        if (![[error domain] isEqualToString: NSCocoaErrorDomain] ||
+                            [error code] != NSFileWriteFileExistsError)
+                            break;
+                    }
+                    if ([results objectForKey: item] == nil && error == nil)
+                        error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFileWriteUnknownError userInfo: nil];
+                }
+                if (firstError == nil)
+                    firstError = error;
+            }
+            if (handler != nil) {
+                NSDictionary *completed = [[results copy] autorelease];
+                dispatch_async(dispatch_get_main_queue(), ^{ handler(completed, firstError); });
+            }
+        }
+    });
+}
+#endif
 
 @end
 

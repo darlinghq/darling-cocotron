@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "../private-include/AppKit/DarlingDisplay.h"
 #import <AppKit/NSBezierPath.h>
+#import <CoreImage/CIColor.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSDisplay.h>
 #import <AppKit/NSColor_CGColor.h>
@@ -36,6 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <objc/runtime.h>
 #include <pthread.h>
+#include <math.h>
 
 static int NSColor_ignoresAlpha = -1;
 
@@ -135,6 +137,31 @@ static NSColor *constantWhite(CGFloat white, CGFloat alpha) {
 
 void NSColorInitializeDynamicSystemColors(void);
 
+// Of a color made with an exposure: the exposure (a number above or equal to 1) and the color without it.
+static char exposureKey, exposureBaseKey;
+static NSString *const exposureArchiveKey = @"DarlingLinearExposure";
+
+static CGFloat exposedSRGBComponent(CGFloat component, CGFloat exposure) {
+    double linear = component <= 0.04045 ? component / 12.92 : pow((component + 0.055) / 1.055, 2.4);
+    linear *= exposure;
+    return linear <= 0.0031308 ? 12.92 * linear : 1.055 * pow(linear, 1.0 / 2.4) - 0.055;
+}
+
+// The color with these extended sRGB components, which are those of the base color multiplied by the exposure.
+static NSColor *colorWithExposure(const CGFloat components[4], CGFloat exposure, NSColor *base) {
+    CGColorSpaceRef space = CGColorSpaceCreateWithName(kCGColorSpaceExtendedSRGB);
+    CGColorRef color = CGColorCreateWithContentHeadroom(exposure, space, components[0], components[1], components[2],
+                                                        components[3]);
+    CGColorSpaceRelease(space);
+    NSColor *result = color != NULL ? [NSColor colorWithCGColor: color] : nil;
+    CGColorRelease(color);
+    if (result != nil) {
+        objc_setAssociatedObject(result, &exposureKey, [NSNumber numberWithDouble: exposure], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(result, &exposureBaseKey, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    return result;
+}
+
 @implementation NSColor
 
 - (NSColorType) type {
@@ -165,6 +192,36 @@ void NSColorInitializeDynamicSystemColors(void);
             break;
     }
     return [NSColor_CGColor colorWithColorRef: color spaceName: spaceName];
+}
+
++ (NSColor *) colorWithCIColor: (CIColor *) color {
+    if (color == nil)
+        [NSException raise: NSInvalidArgumentException format: @"+[NSColor colorWithCIColor:] needs a color"];
+    CGColorSpaceRef space = [color colorSpace];
+    const CGFloat *components = [color components];
+    if (space == NULL || components == NULL)
+        return nil;
+    CGColorRef cgColor = CGColorCreate(space, components);
+    NSColor *result = [self colorWithCGColor: cgColor];
+    CGColorRelease(cgColor);
+    return result;
+}
+
++ (NSColor *) colorWithRed: (CGFloat) red green: (CGFloat) green blue: (CGFloat) blue
+                     alpha: (CGFloat) alpha exposure: (CGFloat) exposure {
+    return [self colorWithRed: red green: green blue: blue alpha: alpha linearExposure: exp2(exposure)];
+}
+
++ (NSColor *) colorWithRed: (CGFloat) red green: (CGFloat) green blue: (CGFloat) blue
+                     alpha: (CGFloat) alpha linearExposure: (CGFloat) exposure {
+    // An exposure that would make the color darker leaves it as it is (macOS 26.7.3).
+    if (!(exposure > 1) || !isfinite(exposure))
+        exposure = 1;
+    NSColor *base = [self colorWithSRGBRed: red green: green blue: blue alpha: alpha];
+    CGFloat components[] = {red, green, blue, alpha};
+    for (int i = 0; exposure != 1 && i < 3; i++)
+        components[i] = exposedSRGBComponent(components[i], exposure);
+    return colorWithExposure(components, exposure, base);
 }
 
 + (NSColor *) colorWithColorSpace: (NSColorSpace *) space
@@ -215,6 +272,9 @@ static NSString *const kDeviceSpaceKey = @"DarlingDeviceColorSpace";
 - (void) encodeWithCoder: (NSCoder *) coder {
 
     if ([coder allowsKeyedCoding]) {
+        NSNumber *exposure = objc_getAssociatedObject(self, &exposureKey);
+        if (exposure != nil)
+            [coder encodeDouble: [exposure doubleValue] forKey: exposureArchiveKey];
         NSColorSpaceName spaceName = [self colorSpaceName];
         // An sRGB color is tagged with the named color space but has no catalog entry: it is
         // archived by its RGB components
@@ -392,7 +452,14 @@ static NSString *const kDeviceSpaceKey = @"DarlingDeviceColorSpace";
                 values[i] = fvalues[i];
         }
 
-        if (isSRGB)
+        double exposure = [keyed decodeDoubleForKey: exposureArchiveKey];
+        if (exposure >= 1 && isfinite(exposure)) {
+            CGFloat base[3];
+            for (int i = 0; i < 3; i++)
+                base[i] = exposure == 1 ? values[i] : exposedSRGBComponent(values[i], 1 / exposure);
+            result = colorWithExposure(values, exposure, [NSColor colorWithSRGBRed: base[0] green: base[1] blue: base[2]
+                                                                            alpha: values[3]]);
+        } else if (isSRGB)
             result = [NSColor colorWithSRGBRed: values[0]
                                          green: values[1]
                                           blue: values[2]
@@ -940,12 +1007,17 @@ static NSColor *focusIndicatorColor(NSAppearance *appearance, id unused) {
     return selectionColor(accentSelectionColors()->focus[isDarkAppearance(appearance) ? 1 : 0]);
 }
 
-void NSColorInitializeDynamicSystemColors(void) {
-    static BOOL initialized = NO;
-    if (initialized)
-        return;
-    initialized = YES;
+// A System color the display backends may not know: the value a backend gives it,
+// else the default.
+static void registerDefaultSystemColor(NSColorName name, NSColor *fallback) {
+    if (NSColorGetCatalogColor(@"System", name) == nil) {
+        NSDisplay *display = [NSDisplay currentDisplay];
+        NSColor *color = display != nil ? [display colorWithName: name] : [DarlingDisplay systemColorWithName: name];
+        NSColorSetCatalogColor(@"System", name, color ? color : fallback);
+    }
+}
 
+static void registerSystemColors(void) {
     registerDynamicSystemColor(@"textColor", constantWhite(0.0, 1.0), constantWhite(1.0, 1.0));
     registerDynamicSystemColor(@"textBackgroundColor", constantWhite(1.0, 1.0), constantRGB(0.118, 0.118, 0.118, 1.0));
     registerDynamicSystemColor(@"controlColor", [NSColor colorWithCalibratedWhite: 0.93 alpha: 1.0], constantWhite(1.0, 0.247));
@@ -1009,19 +1081,49 @@ void NSColorInitializeDynamicSystemColors(void) {
     // Test: appkit-focus-ring.m (test_quirk_keyboard_focus_indicator_color) pins the Blue light value.
     NSColorSetCatalogColor(@"System", @"keyboardFocusIndicatorColor",
                            dynamicColor(@"keyboardFocusIndicatorColor", focusIndicatorColor));
+
+    // The Aqua values (the appearance of this implementation) of colors that macOS's System catalog
+    // has. Registered here, so that a name is known before its class method has run. The fills are
+    // black at decreasing alpha (macOS 11 and later; the values of 26.7.3).
+    registerDefaultSystemColor(@"quinaryLabelColor", constantWhite(0.0, 0.047));
+    registerDefaultSystemColor(@"underPageBackgroundColor", constantWhite(0.588, 0.898));
+    registerDefaultSystemColor(@"findHighlightColor", constantRGB(1.0, 1.0, 0.0, 1.0));
+    registerDefaultSystemColor(@"systemFillColor", constantWhite(0.0, 0.098));
+    registerDefaultSystemColor(@"secondarySystemFillColor", constantWhite(0.0, 0.078));
+    registerDefaultSystemColor(@"tertiarySystemFillColor", constantWhite(0.0, 0.047));
+    registerDefaultSystemColor(@"quaternarySystemFillColor", constantWhite(0.0, 0.027));
+    registerDefaultSystemColor(@"quinarySystemFillColor", constantWhite(0.0, 0.008));
+    registerDefaultSystemColor(@"systemRedColor", constantRGB(1.0, 0.23, 0.19, 1.0));
+    registerDefaultSystemColor(@"systemGreenColor", constantRGB(0.20, 0.78, 0.35, 1.0));
+    registerDefaultSystemColor(@"systemBlueColor", constantRGB(0.0, 0.48, 1.0, 1.0));
+    registerDefaultSystemColor(@"systemOrangeColor", constantRGB(1.0, 0.58, 0.0, 1.0));
+    registerDefaultSystemColor(@"systemYellowColor", constantRGB(1.0, 0.80, 0.0, 1.0));
+    registerDefaultSystemColor(@"systemBrownColor", constantRGB(0.64, 0.52, 0.37, 1.0));
+    registerDefaultSystemColor(@"systemPinkColor", constantRGB(1.0, 0.18, 0.57, 1.0));
+    registerDefaultSystemColor(@"systemPurpleColor", constantRGB(0.69, 0.32, 0.87, 1.0));
+    registerDefaultSystemColor(@"systemGrayColor", constantRGB(0.56, 0.56, 0.58, 1.0));
+    registerDefaultSystemColor(@"systemTealColor", constantRGB(0.35, 0.78, 0.98, 1.0));
+    registerDefaultSystemColor(@"systemIndigoColor", constantRGB(0.35, 0.34, 0.84, 1.0));
+    registerDefaultSystemColor(@"systemMintColor", constantRGB(0.0, 0.78, 0.75, 1.0));
+    registerDefaultSystemColor(@"systemCyanColor", constantRGB(0.33, 0.75, 0.95, 1.0));
 }
 
-// A System catalog color that display backends may not know: the value a
-// backend registered in the catalog, else the given default, returned as
-// the shared System catalog instance.
-static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
-    NSColorInitializeDynamicSystemColors();
-    if (NSColorGetCatalogColor(@"System", name) == nil) {
-        NSDisplay *display = [NSDisplay currentDisplay];
-        NSColor *color = display != nil ? [display colorWithName: name] : [DarlingDisplay systemColorWithName: name];
-        NSColorSetCatalogColor(@"System", name, color ? color : fallback);
+// A thread that asks while another one registers waits for all the names. The
+// registering thread itself comes back here: NSColorList's
+// +_createDefaultColorLists calls class methods of NSColor.
+void NSColorInitializeDynamicSystemColors(void) {
+    static BOOL started = NO;
+    @synchronized([NSColor_catalog class]) {
+        if (started)
+            return;
+        started = YES;
+        @try {
+            registerSystemColors();
+        } @catch (id exception) {
+            started = NO;
+            @throw;
+        }
     }
-    return [NSColor colorWithCatalogName: @"System" colorName: name];
 }
 
 // Label text at decreasing emphasis: black with less alpha than labelColor.
@@ -1037,10 +1139,8 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
     return [NSColor colorWithCatalogName: @"System" colorName: @"quaternaryLabelColor"];
 }
 
-// The Aqua values (the appearance of this implementation) of colors that macOS's System catalog
-// has; a display backend may register another value.
 + (NSColor *) quinaryLabelColor {
-    return systemCatalogColor(@"quinaryLabelColor", constantWhite(0.0, 0.047));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"quinaryLabelColor"];
 }
 
 + (NSColor *) placeholderTextColor {
@@ -1048,97 +1148,83 @@ static NSColor *systemCatalogColor(NSColorName name, NSColor *fallback) {
 }
 
 + (NSColor *) underPageBackgroundColor {
-    return systemCatalogColor(@"underPageBackgroundColor", constantWhite(0.588, 0.898));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"underPageBackgroundColor"];
 }
 
 + (NSColor *) findHighlightColor {
-    return systemCatalogColor(@"findHighlightColor", constantRGB(1.0, 1.0, 0.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"findHighlightColor"];
 }
 
-// Fills for controls: black at decreasing alpha (macOS 11 and later; the Aqua values of 26.7.3).
 + (NSColor *) systemFillColor {
-    return systemCatalogColor(@"systemFillColor", constantWhite(0.0, 0.098));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemFillColor"];
 }
 
 + (NSColor *) secondarySystemFillColor {
-    return systemCatalogColor(@"secondarySystemFillColor", constantWhite(0.0, 0.078));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"secondarySystemFillColor"];
 }
 
 + (NSColor *) tertiarySystemFillColor {
-    return systemCatalogColor(@"tertiarySystemFillColor", constantWhite(0.0, 0.047));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"tertiarySystemFillColor"];
 }
 
 + (NSColor *) quaternarySystemFillColor {
-    return systemCatalogColor(@"quaternarySystemFillColor", constantWhite(0.0, 0.027));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"quaternarySystemFillColor"];
 }
 
 + (NSColor *) quinarySystemFillColor {
-    return systemCatalogColor(@"quinarySystemFillColor", constantWhite(0.0, 0.008));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"quinarySystemFillColor"];
 }
 
 + (NSColor *) systemRedColor {
-    return systemCatalogColor(@"systemRedColor",
-                              constantRGB(1.0, 0.23, 0.19, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemRedColor"];
 }
 
 + (NSColor *) systemGreenColor {
-    return systemCatalogColor(@"systemGreenColor",
-                              constantRGB(0.20, 0.78, 0.35, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemGreenColor"];
 }
 
 + (NSColor *) systemBlueColor {
-    return systemCatalogColor(@"systemBlueColor",
-                              constantRGB(0.0, 0.48, 1.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemBlueColor"];
 }
 
 + (NSColor *) systemOrangeColor {
-    return systemCatalogColor(@"systemOrangeColor",
-                              constantRGB(1.0, 0.58, 0.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemOrangeColor"];
 }
 
 + (NSColor *) systemYellowColor {
-    return systemCatalogColor(@"systemYellowColor",
-                              constantRGB(1.0, 0.80, 0.0, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemYellowColor"];
 }
 
 + (NSColor *) systemBrownColor {
-    return systemCatalogColor(@"systemBrownColor",
-                              constantRGB(0.64, 0.52, 0.37, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemBrownColor"];
 }
 
 + (NSColor *) systemPinkColor {
-    return systemCatalogColor(@"systemPinkColor",
-                              constantRGB(1.0, 0.18, 0.57, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemPinkColor"];
 }
 
 + (NSColor *) systemPurpleColor {
-    return systemCatalogColor(@"systemPurpleColor",
-                              constantRGB(0.69, 0.32, 0.87, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemPurpleColor"];
 }
 
 + (NSColor *) systemGrayColor {
-    return systemCatalogColor(@"systemGrayColor",
-                              constantRGB(0.56, 0.56, 0.58, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemGrayColor"];
 }
 
 + (NSColor *) systemTealColor {
-    return systemCatalogColor(@"systemTealColor",
-                              constantRGB(0.35, 0.78, 0.98, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemTealColor"];
 }
 
 + (NSColor *) systemIndigoColor {
-    return systemCatalogColor(@"systemIndigoColor",
-                              constantRGB(0.35, 0.34, 0.84, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemIndigoColor"];
 }
 
 + (NSColor *) systemMintColor {
-    return systemCatalogColor(@"systemMintColor",
-                              constantRGB(0.0, 0.78, 0.75, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemMintColor"];
 }
 
 + (NSColor *) systemCyanColor {
-    return systemCatalogColor(@"systemCyanColor",
-                              constantRGB(0.33, 0.75, 0.95, 1.0));
+    return [NSColor colorWithCatalogName: @"System" colorName: @"systemCyanColor"];
 }
 
 + (NSColor *) unemphasizedSelectedTextColor {
@@ -1833,12 +1919,15 @@ static NSColor *withSystemEffect(NSAppearance *appearance, id argument) {
     return [self colorNameComponent];
 }
 
-// There is no extended dynamic range here: every color is standard dynamic range, which is exposure 1.
 - (CGFloat) linearExposure {
-    return 1.0;
+    NSNumber *exposure = objc_getAssociatedObject(self, &exposureKey);
+    return exposure != nil ? [exposure doubleValue] : 1;
 }
 
 - (NSColor *) standardDynamicRangeColor {
+    NSColor *base = objc_getAssociatedObject(self, &exposureBaseKey);
+    if (base != nil)
+        return [[base retain] autorelease];
     return [[self copy] autorelease];
 }
 

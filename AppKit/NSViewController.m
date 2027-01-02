@@ -58,6 +58,11 @@ NS_EXTRA_SYNTHESIZE_COPY(NSViewController, identifier, _identifier, NSUserInterf
 }
 
 - initWithCoder: (NSCoder *) coder {
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, [NSViewController class], coder);
+    if (made != nil)
+        return made;
+#endif
     if ([coder allowsKeyedCoding]) {
         NS_EXTRA(NSViewController, self)->_sourceItemView = [[coder decodeObjectForKey: @"NSSourceItemView"] retain];
         _nibName = [[coder decodeObjectForKey: @"NSNibName"] copy];

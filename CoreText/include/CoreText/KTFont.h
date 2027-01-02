@@ -67,8 +67,9 @@ enum { CGNullGlyph = 0x0 };
         forCharacters: (const unichar *) characters
                length: (NSUInteger) length;
 
-- (void) getAdvancements: (CGSize *) advancements
-               forGlyphs: (const CGGlyph *) glyphs
+// -getAdvancements:forGlyphs:count: is NSFont's, with its wider glyphs.
+- (void) _getHorizontalAdvances: (CGSize *) advancements
+                       forGlyphs: (const CGGlyph *) glyphs
                    count: (NSUInteger) count;
 
 - (void) getVerticalAdvancements: (CGSize *) advancements
@@ -82,3 +83,6 @@ enum { CGNullGlyph = 0x0 };
                        transform: (CGAffineTransform *) xform;
 
 @end
+
+// Whether the font was made with the vertical trait. Cheap, unlike CTFontGetSymbolicTraits(), which reads font tables.
+extern BOOL KTFontIsVertical(KTFont *font);

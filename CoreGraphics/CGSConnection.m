@@ -775,6 +775,12 @@ static void* g_nativeObserver;
 {
 }
 
+-(void) getKeyRepeatDelay: (CFTimeInterval *) delay interval: (CFTimeInterval *) interval
+{
+    *delay = 0;
+    *interval = 0;
+}
+
 -(void) flushPendingKeyboardEvents
 {
 }

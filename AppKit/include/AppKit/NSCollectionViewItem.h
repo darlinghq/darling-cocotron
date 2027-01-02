@@ -19,6 +19,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSViewController.h>
 #import <AppKit/AppKitIvarLayout.h>
 
+@class NSDraggingImageComponent;
 @class NSCollectionView;
 @class NSImageView;
 @class NSTextField;
@@ -67,4 +68,8 @@ typedef NS_ENUM(NSInteger, NSCollectionViewItemHighlightState) {
 // Called before the collection view hands out the item again for another index path
 - (void) prepareForReuse;
 
+@end
+
+@interface NSCollectionViewItem (DraggingImage)
+@property(readonly, copy) NSArray<NSDraggingImageComponent *> *draggingImageComponents;
 @end

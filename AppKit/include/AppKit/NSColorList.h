@@ -50,6 +50,7 @@ APPKIT_EXPORT NSString *const NSColorListDidChangeNotification;
                  key: (NSString *) key
              atIndex: (NSUInteger) index;
 
+- (BOOL) writeToURL: (nullable NSURL *) url error: (NSError * _Nullable * _Nullable) error API_AVAILABLE(macos(10.11));
 - (BOOL) writeToFile: (NSString *) path;
 - (void) removeFile;
 

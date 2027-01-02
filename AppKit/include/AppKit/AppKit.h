@@ -58,6 +58,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSColor.h>
 #import <AppKit/NSColorList.h>
 #import <AppKit/NSColorPanel.h>
+#import <AppKit/NSColorPickerTouchBarItem.h>
 #import <AppKit/NSColorSampler.h>
 #import <AppKit/NSColorPicker.h>
 #import <AppKit/NSColorSpace.h>
@@ -92,6 +93,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFileWrapperExtensions.h>
 #import <AppKit/NSFont.h>
 #import <AppKit/NSFontCollection.h>
+#import <AppKit/NSFontAssetRequest.h>
 #import <AppKit/NSFontDescriptor.h>
 #import <AppKit/NSFontManager.h>
 #import <AppKit/NSFontPanel.h>
@@ -115,6 +117,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSImageView.h>
 #import <AppKit/NSInputManager.h>
 #import <AppKit/NSInputServer.h>
+#import <AppKit/NSInputServer.h>
 #import <AppKit/NSInterfaceStyle.h>
 #import <AppKit/NSKeyBindingManager.h>
 #import <AppKit/NSKeyValueBinding.h>
@@ -129,6 +132,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSLevelIndicator.h>
 #import <AppKit/NSLevelIndicatorCell.h>
 #import <AppKit/NSMatrix.h>
+#import <AppKit/NSMagnificationGestureRecognizer.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenuItemBadge.h>
@@ -167,6 +171,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSPopUpButtonCell.h>
 #import <AppKit/NSPopover.h>
 #import <AppKit/NSPopoverTouchBarItem.h>
+#import <AppKit/NSPickerTouchBarItem.h>
 #import <AppKit/NSPressureConfiguration.h>
 #import <AppKit/NSPrintInfo.h>
 #import <AppKit/NSPrintOperation.h>
@@ -175,6 +180,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSProgressIndicator.h>
 #import <AppKit/NSQuickDrawView.h>
 #import <AppKit/NSResponder.h>
+#import <AppKit/NSPredicateEditorRowTemplate.h>
+#import <AppKit/NSRotationGestureRecognizer.h>
 #import <AppKit/NSRuleEditor.h>
 #import <AppKit/NSRulerMarker.h>
 #import <AppKit/NSRulerView.h>
@@ -196,10 +203,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSShadow.h>
 #import <AppKit/NSSharingCollaborationModeRestriction.h>
 #import <AppKit/NSSharingService.h>
+#import <AppKit/NSSharingServicePickerTouchBarItem.h>
 #import <AppKit/NSPreviewRepresentingActivityItem.h>
 #import <AppKit/NSSharingServicePickerToolbarItem.h>
 #import <AppKit/NSSlider.h>
+#import <AppKit/NSSliderAccessory.h>
 #import <AppKit/NSSliderCell.h>
+#import <AppKit/NSSliderTouchBarItem.h>
 #import <AppKit/NSSound.h>
 #import <AppKit/NSSpaceTouchBarItem.h>
 #import <AppKit/NSSpeechRecognizer.h>
@@ -280,6 +290,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowController.h>
 #import <AppKit/NSWindowRestoration.h>
+#import <AppKit/NSWindowTab.h>
 #import <AppKit/NSWindowTabGroup.h>
 #import <AppKit/NSWorkspace.h>
 #import <AppKit/NSWritingToolsCoordinator.h>

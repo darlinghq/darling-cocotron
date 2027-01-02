@@ -32,25 +32,74 @@ typedef NS_ENUM(NSInteger, NSScrubberAlignment) {
     NSScrubberAlignmentCenter,
 };
 
+#import <AppKit/NSScrubberLayout.h>
+
+@class NSColor, NSScrubber, NSScrubberItemView, NSScrubberSelectionStyle, NSScrubberArrangedView, NSNib;
+@class NSScrubberState;
+
+NS_ASSUME_NONNULL_BEGIN
+
+API_AVAILABLE(macos(10.12.2))
+@protocol NSScrubberDataSource <NSObject>
+- (NSInteger) numberOfItemsForScrubber: (NSScrubber *) scrubber;
+- (__kindof NSScrubberItemView *) scrubber: (NSScrubber *) scrubber viewForItemAtIndex: (NSInteger) index;
+@end
+
+API_AVAILABLE(macos(10.12.2))
+@protocol NSScrubberDelegate <NSObject>
+@optional
+- (void) scrubber: (NSScrubber *) scrubber didSelectItemAtIndex: (NSInteger) selectedIndex;
+- (void) scrubber: (NSScrubber *) scrubber didHighlightItemAtIndex: (NSInteger) highlightedIndex;
+- (void) scrubber: (NSScrubber *) scrubber didChangeVisibleRange: (NSRange) visibleRange;
+- (void) didBeginInteractingWithScrubber: (NSScrubber *) scrubber;
+- (void) didFinishInteractingWithScrubber: (NSScrubber *) scrubber;
+- (void) didCancelInteractingWithScrubber: (NSScrubber *) scrubber;
+@end
+
+API_AVAILABLE(macos(10.12.2))
 @interface NSScrubber : NSView {
-    NS_LEGACY_IVAR_PAD(_NSScrubberReserved, 92)
+    @private
+    NSScrubberState *_scrubberState;
+    NS_LEGACY_IVAR_PAD(_NSScrubberReserved, 88)
 }
+
+@property(weak, nullable) id<NSScrubberDataSource> dataSource;
+@property(weak, nullable) id<NSScrubberDelegate> delegate;
+@property(retain) NSScrubberLayout *scrubberLayout;
+@property(readonly) NSInteger numberOfItems;
+@property(nullable, copy) NSColor *backgroundColor;
+@property(nullable, retain) NSView *backgroundView;
+@property(nullable, retain) NSScrubberSelectionStyle *selectionBackgroundStyle;
+@property(nullable, retain) NSScrubberSelectionStyle *selectionOverlayStyle;
+@property BOOL floatsSelectionViews;
+@property BOOL showsArrowButtons;
+@property BOOL showsAdditionalContentIndicators;
+@property NSScrubberMode mode;
+@property(getter=isContinuous) BOOL continuous;
+@property NSScrubberAlignment itemAlignment;
+@property NSInteger selectedIndex;
+@property(readonly) NSInteger highlightedIndex;
+
+- (void) registerClass: (nullable Class) itemViewClass forItemIdentifier: (NSUserInterfaceItemIdentifier) identifier;
+- (void) registerNib: (nullable NSNib *) nib forItemIdentifier: (NSUserInterfaceItemIdentifier) identifier;
+- (nullable __kindof NSScrubberItemView *) makeItemWithIdentifier: (NSUserInterfaceItemIdentifier) identifier owner: (nullable id) owner;
+- (nullable __kindof NSScrubberItemView *) itemViewForItemAtIndex: (NSInteger) index;
+- (void) reloadData;
+- (void) insertItemsAtIndexes: (NSIndexSet *) indexes;
+- (void) removeItemsAtIndexes: (NSIndexSet *) indexes;
+- (void) reloadItemsAtIndexes: (NSIndexSet *) indexes;
+- (void) moveItemAtIndex: (NSInteger) oldIndex toIndex: (NSInteger) newIndex;
+#if __BLOCKS__
+- (void) performSequentialBatchUpdates: (void (^)(void)) updateBlock;
+#endif
+- (void) scrollItemAtIndex: (NSInteger) index toAlignment: (NSScrubberAlignment) alignment;
 @end
 
-@interface NSScrubberLayout : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSScrubberLayoutReserved, 8)
-}
-@end
-
-@interface NSScrubberFlowLayout : NSScrubberLayout {
-    NS_LEGACY_IVAR_PAD(_NSScrubberFlowLayoutReserved, 16)
-}
-@end
-
-@interface NSScrubberProportionalLayout : NSScrubberLayout {
-    NS_LEGACY_IVAR_PAD(_NSScrubberProportionalLayoutReserved, 4)
-}
-@end
-
+API_AVAILABLE(macos(10.12.2))
 @interface NSScrubberSelectionStyle : NSObject <NSCoding>
++ (NSScrubberSelectionStyle *) outlineOverlayStyle;
++ (NSScrubberSelectionStyle *) roundedBackgroundStyle;
+- (NSScrubberArrangedView *) makeSelectionView;
 @end
+
+NS_ASSUME_NONNULL_END

@@ -22,13 +22,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NS_ASSUME_NONNULL_BEGIN
 
+@class NSSliderAccessory;
+
 @interface NSSlider : NSControl
 
++ (instancetype) sliderWithTarget: (nullable id) target action: (nullable SEL) action API_AVAILABLE(macos(10.12));
 + (instancetype) sliderWithValue: (double) value minValue: (double) minValue maxValue: (double) maxValue target: (nullable id) target action: (nullable SEL) action API_AVAILABLE(macos(10.12));
 
 @property(nonatomic) double minValue;
 @property(nonatomic) double maxValue;
 @property(nonatomic) double altIncrementValue;
+@property(nonatomic) double neutralValue API_AVAILABLE(macos(26.0));
+@property(nonatomic) NSSliderType sliderType API_AVAILABLE(macos(10.10));
+@property(nullable, nonatomic, copy) NSColor *trackFillColor API_AVAILABLE(macos(10.12.2));
 
 @property(nonatomic) NSInteger numberOfTickMarks;
 @property(nonatomic) NSTickMarkPosition tickMarkPosition;
@@ -50,6 +56,20 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (BOOL) acceptsFirstMouse: (nullable NSEvent *) event;
 
+@end
+
+// Without effect or result since 10.0
+@interface NSSlider (NSSliderDeprecated)
+- (null_unspecified NSCell *) titleCell API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setTitleCell: (null_unspecified NSCell *) cell API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
+- (null_unspecified NSColor *) titleColor API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setTitleColor: (null_unspecified NSColor *) color API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
+- (null_unspecified NSFont *) titleFont API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setTitleFont: (null_unspecified NSFont *) font API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
+- (null_unspecified NSString *) title API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setTitle: (null_unspecified NSString *) title API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
+- (null_unspecified NSImage *) image API_DEPRECATED("has returned nil since 10.0", macos(10.0, 10.9));
+- (void) setImage: (null_unspecified NSImage *) image API_DEPRECATED("had no effect since 10.0", macos(10.0, 10.9));
 @end
 
 NS_ASSUME_NONNULL_END

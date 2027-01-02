@@ -41,6 +41,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @class NSTextFinder, NSTextStorage, NSLayoutManager, NSTextContainer, NSUndoManager;
 @class NSRulerView, NSRulerMarker, NSOrthography, NSSharingServicePicker, NSTextAttachment, NSMenu, NSEvent;
+@class NSCandidateListTouchBarItem, NSTextRange;
+@protocol QLPreviewItem;
 @protocol NSTextAttachmentCell;
 
 typedef NS_ENUM(NSUInteger, NSTextViewSelectionGranularity) {
@@ -96,6 +98,14 @@ typedef NS_ENUM(NSInteger, NSWritingToolsBehavior) {
     NSWritingToolsBehaviorComplete = 1,
     NSWritingToolsBehaviorLimited = 2,
 } API_AVAILABLE(macos(15.0));
+
+typedef NSUInteger NSWritingToolsResultOptions API_AVAILABLE(macos(15.0));
+
+typedef NS_ENUM(NSInteger, NSTextInputTraitType) {
+    NSTextInputTraitTypeDefault = 0,
+    NSTextInputTraitTypeNo = 1,
+    NSTextInputTraitTypeYes = 2,
+};
 
 typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
     NSFindPanelSubstringMatchTypeContains = 0,
@@ -214,6 +224,9 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
         BOOL _applyAllTextCheckingResults;
         NSInteger _writingToolsBehavior;
         NSUInteger _writingToolsAllowedInputOptions;
+        NSUInteger _allowedWritingToolsResultOptions;
+        NSInteger _inlinePredictionType;
+        NSDictionary *_textHighlightAttributes;
         NSInteger _mathExpressionCompletionType;
         NSTextFinder *_textFinder;
         NSAttributedString *_placeholderForEmptyText;
@@ -437,6 +450,23 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 @property(nonatomic) BOOL allowsImageEditing;
 @property(nonatomic) BOOL usesRolloverButtonForSelection;
 @property(nonatomic, getter=isAutomaticTextCompletionEnabled) BOOL automaticTextCompletionEnabled;
+@property(nonatomic) NSWritingToolsResultOptions allowedWritingToolsResultOptions API_AVAILABLE(macos(15.2));
+@property(nonatomic, readonly, getter=isWritingToolsActive) BOOL writingToolsActive API_AVAILABLE(macos(15.0));
+@property(nonatomic) NSTextInputTraitType inlinePredictionType API_AVAILABLE(macos(14.0));
+- (nullable NSImage *) dragImageForSelectionWithEvent: (NSEvent *) event origin: (NSPoint *) origin;
+- (BOOL) dragSelectionWithEvent: (NSEvent *) event offset: (NSSize) offset slideBack: (BOOL) slideBack;
+- (void) orderFrontSharingServicePicker: (nullable id) sender API_AVAILABLE(macos(10.13));
+- (NSArray<id<QLPreviewItem>> *) quickLookPreviewableItemsInRanges: (NSArray<NSValue *> *) ranges;
+- (void) toggleQuickLookPreviewPanel: (nullable id) sender;
+- (void) updateQuickLookPreviewPanel;
+- (void) startSpeaking: (nullable id) sender;
+- (void) stopSpeaking: (nullable id) sender;
+
+@property(nullable, nonatomic, readonly) NSCandidateListTouchBarItem *candidateListTouchBarItem API_AVAILABLE(macos(10.12.2));
+- (void) updateCandidates API_AVAILABLE(macos(10.12.2));
+- (void) updateTextTouchBarItems API_AVAILABLE(macos(10.12.2));
+- (void) updateTouchBarItemIdentifiers API_AVAILABLE(macos(10.12.2));
+
 @property(nonatomic) BOOL allowsCharacterPickerTouchBarItem;
 @property(nonatomic, copy, nullable) NSArray<NSString *> *allowedInputSourceLocales;
 @property(nonatomic, readonly, getter=isCoalescingUndo) BOOL coalescingUndo;
@@ -556,7 +586,7 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
                   willShowSharingServicePicker: (NSSharingServicePicker *) servicePicker
                                       forItems: (NSArray *) items;
 - (nullable NSUndoManager *) undoManagerForTextView: (NSTextView *) view;
-// Not sent: there is no Touch Bar, candidate list or Writing Tools here.
+// Candidate callbacks apply when the system has a candidate list.
 - (NSArray *) textView: (NSTextView *) textView
         shouldUpdateTouchBarItemIdentifiers: (NSArray *) identifiers;
 - (nullable NSArray *) textView: (NSTextView *) textView
@@ -575,6 +605,12 @@ typedef NS_ENUM(NSUInteger, NSFindPanelSubstringMatchType) {
 NS_ASSUME_NONNULL_END
 
 @interface NSTextView (NSTextViewLayoutOrientationAndHighlights)
+@property(nullable, nonatomic, copy) NSDictionary<NSAttributedStringKey, id> *textHighlightAttributes API_AVAILABLE(macos(15.0));
+- (void) highlight: (nullable id) sender API_AVAILABLE(macos(15.0));
+- (void) drawTextHighlightBackgroundForTextRange: (NSTextRange *) range
+                                           origin: (NSPoint) origin API_AVAILABLE(macos(15.0));
+
+- (void) toggleBaseWritingDirection: (nullable id) sender;
 // Private AppKit: the Highlight menu items AppKit adds to text menus. None here.
 + (NSArray *) _textHighlightMenuItems;
 // Stored only: there's no dark appearance.

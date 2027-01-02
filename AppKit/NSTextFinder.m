@@ -235,7 +235,12 @@ static NSRange NSTextFinderFind(NSString *string, NSString *find, NSRange range,
 
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, client, _client, id<NSTextFinderClient>, client, setClient:)
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, findBarContainer, _findBarContainer, id<NSTextFinderBarContainer>, findBarContainer, setFindBarContainer:)
-NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingEnabled, _incrementalSearchingEnabled, BOOL, incrementalSearchingEnabled, setIncrementalSearchingEnabled:)
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingEnabled, _incrementalSearchingEnabled, BOOL, isIncrementalSearchingEnabled, setIncrementalSearchingEnabled:)
+
+- (BOOL) incrementalSearchingEnabled {
+    return [self isIncrementalSearchingEnabled];
+}
+
 NS_EXTRA_SYNTHESIZE_ASSIGN(NSTextFinder, incrementalSearchingShouldDimContentView, _incrementalSearchingShouldDimContentView, BOOL, incrementalSearchingShouldDimContentView, setIncrementalSearchingShouldDimContentView:)
 
 - (void) dealloc {

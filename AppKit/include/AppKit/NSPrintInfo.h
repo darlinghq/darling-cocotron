@@ -91,7 +91,7 @@ typedef NS_ENUM(NSInteger, NSPaperOrientation) {
 // Legacy ObjC ABI (i386): instance size must stay 0xc, Apple's; an
 // application's subclass is laid out right after it. New state goes to a
 // side structure, never to a larger ivar block.
-@interface NSPrintInfo : NSObject <NSCopying> {
+@interface NSPrintInfo : NSObject <NSCopying, NSCoding> {
     NSMutableDictionary *_attributes;
     NS_LEGACY_IVAR_PAD(_NSPrintInfoReserved1, 4)
 }
@@ -160,6 +160,10 @@ typedef NS_ENUM(NSInteger, NSPaperOrientation) {
 
 - (void) takeSettingsFromPDFInfo: (NSPDFInfo *) pdfInfo;
 
++ (void) setDefaultPrinter: (nullable NSPrinter *) printer;
++ (NSSize) sizeForPaperName: (NSString *) name;
+- (instancetype) initWithCoder: (NSCoder *) coder;
+@property(getter=isSelectionOnly) BOOL selectionOnly;
 @end
 
 APPKIT_EXPORT NSPrintInfoAttributeKey const NSPrintReversePageOrder;

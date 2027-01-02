@@ -27,7 +27,8 @@ NS_ASSUME_NONNULL_BEGIN
 typedef NS_ENUM(NSUInteger, NSSegmentSwitchTracking) {
     NSSegmentSwitchTrackingSelectOne,
     NSSegmentSwitchTrackingSelectAny,
-    NSSegmentSwitchTrackingMomentary
+    NSSegmentSwitchTrackingMomentary,
+    NSSegmentSwitchTrackingMomentaryAccelerator // macOS 10.10.3
 };
 
 typedef NS_ENUM(NSInteger, NSSegmentStyle) {
@@ -47,6 +48,8 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
     NSSegmentDistributionFillProportionally,
 };
 
+@class NSUserInterfaceCompressionOptions;
+
 // Legacy ObjC ABI (i386): instance size must stay 0x6c, Apple's; an
 // application's subclass is laid out right after it. New state goes to a
 // side structure, never to a larger ivar block.
@@ -57,6 +60,13 @@ typedef NS_ENUM(NSInteger, NSSegmentDistribution) {
 @property(nonatomic) NSInteger segmentCount;
 @property(nonatomic) NSSegmentStyle segmentStyle;
 @property(nonatomic) NSSegmentSwitchTracking trackingMode;
+@property(readonly) NSInteger indexOfSelectedItem;
+@property(readonly) double doubleValueForSelectedSegment;
+@property(nullable, readonly, copy) NSUserInterfaceCompressionOptions *activeCompressionOptions API_AVAILABLE(macos(10.13));
+- (void) compressWithPrioritizedCompressionOptions: (NSArray<NSUserInterfaceCompressionOptions *> *) options
+    API_AVAILABLE(macos(10.13));
+- (NSSize) minimumSizeWithPrioritizedCompressionOptions: (NSArray<NSUserInterfaceCompressionOptions *> *) options
+    API_AVAILABLE(macos(10.13));
 @property(nonatomic) NSSegmentDistribution segmentDistribution API_AVAILABLE(macos(10.13));
 @property(nonatomic) NSControlBorderShape borderShape API_AVAILABLE(macos(26.0));
 @property(getter=isSpringLoaded) BOOL springLoaded API_AVAILABLE(macos(10.10.3));

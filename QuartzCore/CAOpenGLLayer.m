@@ -29,8 +29,63 @@
 #include <stdlib.h>
 #include <string.h>
 #import "CALayerInternal.h"
+#import "CAKeyedCoding.h"
 
 @implementation CAOpenGLLayer
+
+- (CGColorSpaceRef) colorspace {
+    return NS_EXTRA(CAOpenGLLayer, self)->_colorspace;
+}
+
+- (void) setColorspace: (CGColorSpaceRef) colorspace {
+    if (colorspace != NULL)
+        CGColorSpaceRetain(colorspace);
+    CGColorSpaceRef previous = NS_EXTRA(CAOpenGLLayer, self)->_colorspace;
+    // The OpenGL compositor has no per-layer color conversion.
+    NS_EXTRA(CAOpenGLLayer, self)->_colorspace = colorspace;
+    if (previous != NULL)
+        CGColorSpaceRelease(previous);
+}
+
+- (instancetype) initWithLayer: (id) layer {
+    if ((self = [super initWithLayer: layer]) != nil &&
+        [layer isKindOfClass: [CAOpenGLLayer class]])
+        [self setColorspace: [layer colorspace]];
+    return self;
+}
+
+- (void) _encodeAttributes: (CAArchiveWriter *) writer {
+    [super _encodeAttributes: writer];
+    CGColorSpaceRef colorspace = NS_EXTRA(CAOpenGLLayer, self)->_colorspace;
+    if (colorspace != NULL) {
+        CFDataRef profile = CGColorSpaceCopyICCData(colorspace);
+        if (profile != NULL) {
+            [writer encodeObject: (id) profile forKey: @"colorspaceICCData"];
+            CFRelease(profile);
+        } else {
+            CFStringRef name = CGColorSpaceCopyName(colorspace);
+            if (name != NULL) {
+                [writer encodeObject: (id) name forKey: @"colorspaceName"];
+                CFRelease(name);
+            }
+        }
+    }
+}
+
+- (void) _decodeAttributes: (CAArchiveReader *) reader {
+    [super _decodeAttributes: reader];
+    NSData *profile = [reader decodeObjectOfClasses: [NSSet setWithObject: [NSData class]] forKey: @"colorspaceICCData"];
+    NSString *name = [reader decodeStringForKey: @"colorspaceName"];
+    CGColorSpaceRef colorspace = NULL;
+    if (profile != nil)
+        colorspace = CGColorSpaceCreateWithICCData((CFDataRef) profile);
+    else if (name != nil)
+        colorspace = CGColorSpaceCreateWithName((CFStringRef) name);
+    if (colorspace != NULL) {
+        [self setColorspace: colorspace];
+        CGColorSpaceRelease(colorspace);
+    }
+}
 
 - (BOOL) isAsynchronous {
     return NS_EXTRA(CAOpenGLLayer, self)->_asynchronous;
@@ -636,6 +691,8 @@ static CGImageRef copyCurrentFBOImage(int width, int height, BOOL opaque) {
     }
     if (GLX(self)->_pixelFormat) [self releaseCGLPixelFormat: GLX(self)->_pixelFormat];
     if (GLX(self)->_cglContext) [self releaseCGLContext: GLX(self)->_cglContext];
+    if (GLX(self)->_colorspace != NULL)
+        CGColorSpaceRelease(GLX(self)->_colorspace);
     NS_EXTRA_FREE(CAOpenGLLayer, self);
     [super dealloc];
 }

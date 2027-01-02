@@ -96,6 +96,11 @@ static BOOL windowLoaded(NSWindowController *self) {
 }
 
 - initWithCoder: (NSCoder *) coder {
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, [NSWindowController class], coder);
+    if (made != nil)
+        return made;
+#endif
     self = [super initWithCoder: coder];
     NS_EXTRA(NSWindowController, self)->_storyboard = [[NSStoryboard _instantiatingStoryboard] retain];
     if ([coder allowsKeyedCoding]) {

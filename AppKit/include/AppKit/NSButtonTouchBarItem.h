@@ -21,10 +21,10 @@
 #import <AppKit/NSTouchBarItem.h>
 #import <Foundation/Foundation.h>
 
-@class NSColor, NSImage;
+@class NSColor, NSImage, NSButton;
 
-// A touch bar item with a button (macOS 10.15). Only the properties and constructors of the public interface
-// exist; the item is not shown, since there is no touch bar.
+// A button that can be used in a Touch Bar item or an ordinary view hierarchy.
+#define _NS_SIDE_NSButtonTouchBarItem 0, 1,
 @interface NSButtonTouchBarItem : NSTouchBarItem {
     NSString *_title;
     NSImage *_image;
@@ -33,6 +33,9 @@
     SEL _action;
     BOOL _enabled;
     NSString *_customizationLabel;
+    NS_EXTRA_IVARS_BEGIN(NSButtonTouchBarItem)
+        NSButton *_button;
+    NS_SIDE_IVARS_END(NSButtonTouchBarItem)
 }
 
 + (instancetype) buttonTouchBarItemWithIdentifier: (NSTouchBarItemIdentifier) identifier

@@ -51,6 +51,8 @@ static NSUInteger bitOfButton(NSInteger button) {
             EXTRA->_buttonMask = [coder decodeIntegerForKey: @"NSClickGestureRecognizer.buttonMask"];
         if ([coder containsValueForKey: @"NSClickGestureRecognizer.numberOfClicksRequired"])
             [self setNumberOfClicksRequired: [coder decodeIntegerForKey: @"NSClickGestureRecognizer.numberOfClicksRequired"]];
+        if ([coder containsValueForKey: @"NSClickGestureRecognizer.numberOfTouchesRequired"])
+            [self setNumberOfTouchesRequired: [coder decodeIntegerForKey: @"NSClickGestureRecognizer.numberOfTouchesRequired"]];
     }
     return self;
 }
@@ -62,6 +64,8 @@ static NSUInteger bitOfButton(NSInteger button) {
     [super encodeWithCoder: coder];
     if (EXTRA->_buttonMask != 1)
         [coder encodeInteger: EXTRA->_buttonMask forKey: @"NSClickGestureRecognizer.buttonMask"];
+    if ([self numberOfTouchesRequired] != 1)
+        [coder encodeInteger: [self numberOfTouchesRequired] forKey: @"NSClickGestureRecognizer.numberOfTouchesRequired"];
     if ([self numberOfClicksRequired] != 1)
         [coder encodeInteger: [self numberOfClicksRequired] forKey: @"NSClickGestureRecognizer.numberOfClicksRequired"];
 }
@@ -69,6 +73,16 @@ static NSUInteger bitOfButton(NSInteger button) {
 - (void) dealloc {
     NS_EXTRA_FREE(NSClickGestureRecognizer, self);
     [super dealloc];
+}
+
+// One touch until set, as macOS 10.14.4 to 27.3 have it. The mouse counts as one.
+- (NSInteger) numberOfTouchesRequired {
+    return EXTRA->_numberOfTouchesRequiredSet ? EXTRA->_numberOfTouchesRequired : 1;
+}
+
+- (void) setNumberOfTouchesRequired: (NSInteger) number {
+    EXTRA->_numberOfTouchesRequired = number;
+    EXTRA->_numberOfTouchesRequiredSet = YES;
 }
 
 - (NSUInteger) buttonMask {
@@ -117,7 +131,8 @@ static NSUInteger bitOfButton(NSInteger button) {
 // the distance is a straight line (5 points are a click, 7 are none).
 - (void) _buttonDown: (NSEvent *) event button: (NSInteger) button {
     NSUInteger bit = bitOfButton(button) & EXTRA->_buttonMask;
-    if (bit == 0)
+    // The mouse is a single touch.
+    if (bit == 0 || [self numberOfTouchesRequired] > 1)
         return;
     if (EXTRA->_pressedButtons == 0 || (EXTRA->_pressedButtons & bit) != 0) {
         EXTRA->_pressedButtons = 0;

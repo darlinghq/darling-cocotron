@@ -95,10 +95,14 @@ void _NSMenuCancelTracking(NSMenu *menu) {
 
     _NSMenuTrackingInit();
     [trackingSessionsLock lock];
+    // Cancelling a submenu ends the whole tracking, as from a view in one of its items.
     for (_NSMenuTrackingSession *session in trackingSessions) {
-        if (session->menu == menu) {
-            session->cancelRequested = YES;
-            found = YES;
+        for (NSMenu *above = menu; above != nil; above = [above supermenu]) {
+            if (session->menu == above) {
+                session->cancelRequested = YES;
+                found = YES;
+                break;
+            }
         }
     }
     [trackingSessionsLock unlock];
@@ -138,19 +142,35 @@ void _NSMenuCancelTracking(NSMenu *menu) {
     return _selectedItemIndex;
 }
 
+- (void) _layoutItemViews {
+}
+
+- (void) _removeItemViews {
+}
+
+- (BOOL) _showsViewOfItem: (NSMenuItem *) item {
+    return [item view] != nil && [self isKindOfClass: [NSSubmenuView class]];
+}
+
+- (NSView *) _itemViewAtPoint: (NSPoint) point {
+    return nil;
+}
+
 // Tells the menu's delegate which item is about to be highlighted, nil for none. The index counts the items
 // shown. The method is optional.
 // https://developer.apple.com/documentation/appkit/nsmenudelegate/menu(_:willhighlight:)
 // Shape of the call (delegate lookup, item or nil by index) taken after the SiliconForest cocoa patches, MIT,
 // see THIRD-PARTY-NOTICES.md.
 - (void) _delegateWillHighlightItemAtIndex: (NSUInteger) itemIndex {
-    id delegate = [[self menu] delegate];
-
-    if ([delegate respondsToSelector: @selector(menu:willHighlightItem:)]) {
-        NSArray *items = [self visibleItemArray];
-        [delegate menu: [self menu]
-                willHighlightItem: itemIndex < [items count] ? [items objectAtIndex: itemIndex] : nil];
-    }
+    NSMenu *menu = [self menu];
+    id delegate = [menu delegate];
+    NSArray *items = [self visibleItemArray];
+    NSMenuItem *item = itemIndex < [items count] ? [items objectAtIndex: itemIndex] : nil;
+    if ([item isSectionHeader])
+        item = nil;
+    if ([delegate respondsToSelector: @selector(menu:willHighlightItem:)])
+        [delegate menu: menu willHighlightItem: item];
+    [menu _setTrackingHighlight: item];
 }
 
 - (void) setSelectedItemIndex: (NSUInteger) itemIndex {
@@ -158,8 +178,22 @@ void _NSMenuCancelTracking(NSMenu *menu) {
         // The delegate hears of the change before it happens, for the menu bar as for any menu.
         [self _delegateWillHighlightItemAtIndex: itemIndex];
         _selectedItemIndex = itemIndex;
+        [self _highlightItem: [self itemAtSelectedIndex]];
         [self setNeedsDisplay: YES];
         [self displayIfNeeded];
+    }
+}
+
+// A view draws its item's highlight itself, so it is drawn again when that changes. Assumption: as for other
+// items, a disabled one is not highlighted.
+- (void) _highlightItem: (NSMenuItem *) highlighted {
+    for (NSMenuItem *item in [[self menu] itemArray]) {
+        BOOL on = item == highlighted && ([item isEnabled] || [item hasSubmenu]);
+
+        if (on != [item isHighlighted]) {
+            [item _setHighlighted: on];
+            [[item view] setNeedsDisplay: YES];
+        }
     }
 }
 
@@ -284,6 +318,9 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 - (void) _pushBranch: (NSMenuView *) branch onto: (NSMutableArray *) stack {
     NSMenu *menu = [branch menu];
 
+    NSMenu *parent = [[stack lastObject] menu];
+    if (parent != menu)
+        [parent _setAttachedMenu: menu];
     [stack addObject: branch];
     if ([[menu delegate] respondsToSelector: @selector(menuWillOpen:)])
         [[menu delegate] menuWillOpen: menu];
@@ -308,8 +345,11 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     NSMenuView *branch = [stack lastObject];
     NSMenu *menu = [branch menu];
 
+    [branch _highlightItem: nil];
     [[branch window] close];
     [stack removeLastObject];
+    [[[stack lastObject] menu] _setAttachedMenu: nil];
+    [menu _setTrackingHighlight: nil];
     if ([[menu delegate] respondsToSelector: @selector(menuDidClose:)])
         [[menu delegate] menuDidClose: menu];
 }
@@ -341,6 +381,114 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         return NO;
     [self _pushBranch: branch onto: stack];
     return YES;
+}
+
+// The view of an item, or the view inside it, under a point of the screen in the deepest menu that holds the point.
+- (NSView *) _itemViewAtScreenPoint: (NSPoint) point inMenus: (NSArray *) stack {
+    for (NSMenuView *view in [stack reverseObjectEnumerator]) {
+        NSPoint local = [view convertPoint: [[view window] convertScreenToBase: point] fromView: nil];
+
+        if (NSMouseInRect(local, [view bounds], [view isFlipped]))
+            return [view _itemViewAtPoint: local];
+    }
+    return nil;
+}
+
+// Takes the focus from a view of an item other than `item`, so that the keys are the menu's again.
+- (void) _endViewFocusInMenus: (NSArray *) stack exceptItem: (NSMenuItem *) item {
+    for (NSMenuView *view in stack) {
+        id responder = [[view window] firstResponder];
+
+        if ([responder isKindOfClass: [NSView class]] && [responder isDescendantOf: view] &&
+            [responder enclosingMenuItem] != nil && [responder enclosingMenuItem] != item)
+            [[view window] makeFirstResponder: nil];
+    }
+}
+
+// Hands the items' views their events. `pressed` is the view that got the button press, which also gets the drags and
+// the release; a button held since the menu opened gives them to the view under the pointer. YES when the event
+// is the view's alone.
+- (BOOL) _giveEvent: (NSEvent *) event
+       toItemViewsIn: (NSArray *) stack
+             pressed: (NSView **) pressed
+                held: (BOOL) held
+{
+    NSEventType type = [event type];
+
+    // Assumption: only editable text in a view takes keys (the archived guide says views get none). Escape stays the
+    // menu's, and so do Up and Down from a field, which also takes the focus away.
+    if (type == NSKeyDown) {
+        NSString *characters = [event charactersIgnoringModifiers];
+        unichar key = [characters length] > 0 ? [characters characterAtIndex: 0] : 0;
+
+        for (NSMenuView *view in [stack reverseObjectEnumerator]) {
+            NSText *text = (NSText *) [[view window] firstResponder];
+
+            if (![text isKindOfClass: [NSText class]] || ![text isEditable] || ![text isDescendantOf: view])
+                continue;
+            if (key == 27)
+                return NO;
+            if ([text isFieldEditor] && (key == NSUpArrowFunctionKey || key == NSDownArrowFunctionKey)) {
+                [self _endViewFocusInMenus: stack exceptItem: nil];
+                return NO;
+            }
+            [[view window] sendEvent: event];
+            return YES;
+        }
+        return NO;
+    }
+    if (type != NSLeftMouseDown && type != NSLeftMouseDragged && type != NSLeftMouseUp && type != NSMouseMoved &&
+        type != NSScrollWheel)
+        return NO;
+
+    BOOL follows = type == NSLeftMouseDragged || type == NSLeftMouseUp;
+    NSView *target = follows ? *pressed : nil;
+    BOOL wasPressed = target != nil;
+    // Assumption: the quick release of the click that opened the menu is not the view's.
+    if (!wasPressed && type == NSLeftMouseUp && !held)
+        return NO;
+
+    NSPoint point = type == NSScrollWheel ? [NSEvent mouseLocation]
+                                          : [[event window] convertBaseToScreen: [event locationInWindow]];
+    if (!wasPressed)
+        target = [self _itemViewAtScreenPoint: point inMenus: stack];
+    [[target retain] autorelease];
+    if (type == NSLeftMouseDown)
+        [self _endViewFocusInMenus: stack exceptItem: [target enclosingMenuItem]];
+    if (type == NSLeftMouseDown || type == NSLeftMouseUp) {
+        [*pressed release];
+        *pressed = type == NSLeftMouseDown ? [target retain] : nil;
+    }
+    if (target == nil)
+        return NO;
+
+    NSWindow *window = [target window];
+    // The view or its item may have gone while the button was down.
+    if (window == nil)
+        return YES;
+    if (type != NSScrollWheel && [event window] != window)
+        event = [NSEvent mouseEventWithType: type
+                                   location: [window convertScreenToBase: point]
+                              modifierFlags: [event modifierFlags]
+                                  timestamp: [event timestamp]
+                               windowNumber: [window windowNumber]
+                                    context: nil
+                                eventNumber: [event eventNumber]
+                                 clickCount: type == NSMouseMoved ? 0 : [event clickCount]
+                                   pressure: 0];
+
+    if (type == NSScrollWheel)
+        [target scrollWheel: event];
+    else if (type == NSMouseMoved)
+        [target mouseMoved: event];
+    else if (type == NSLeftMouseDown || wasPressed)
+        [window sendEvent: event];
+    else if (type == NSLeftMouseDragged)
+        [target mouseDragged: event];
+    else
+        [target mouseUp: event];
+    // The menu follows a moved pointer too.
+    return type != NSMouseMoved;
 }
 
 - (NSMenuItem *) trackForEvent: (NSEvent *) event {
@@ -408,6 +556,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     // menu.
     NSUInteger titlePressedIndex = NSNotFound;
     NSTimer* delaySubmenu = nil;
+    NSView *pressedView = nil; // retained, see -_giveEvent:toItemViewsIn:pressed:held:
+    id failure = nil;          // an exception of a view's handler, raised again once the tracking has ended
     NSRect lastRect = NSMakeRect(0,0,0,0);
     // The view whose coordinate space lastRect is expressed in.
     NSMenuView *lastRectView = nil;
@@ -419,6 +569,11 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         // Lots of objects are going to come and go as we track the mouse
         // so a tactical autorelease pool keeps a lid on things
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        // The items may have changed, for example by what one of their views did with the last event.
+        for (NSMenuView *view in viewStack) {
+            [view _layoutItemViews];
+            [view _highlightItem: [view itemAtSelectedIndex]];
+        }
         int count = [viewStack count];
         NSScreen *screen = [self
                 _screenForPoint: [[event window] convertBaseToScreen: point]];
@@ -495,6 +650,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
 
                         // And now select the new item
                         [checkView setSelectedItemIndex: itemIndex];
+                        if (pointerMoved && itemIndex != NSNotFound)
+                            [self _endViewFocusInMenus: viewStack exceptItem: [checkView itemAtSelectedIndex]];
 
                         if (delaySubmenu) {
                             [delaySubmenu invalidate];
@@ -582,6 +739,42 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         }
         // Reset the keyboard navigation state
         keyboardNavigationAction = kNSMenuKeyboardNavigationNone;
+
+        BOOL held = state != STATE_FIRSTMOUSEDOWN || [event timestamp] - firstTimestamp > kMenuInitialClickThreshold;
+        BOOL given = NO;
+        @try {
+            given = cancelled == NO &&
+                    [self _giveEvent: event toItemViewsIn: viewStack pressed: &pressedView held: held];
+        } @catch (id exception) {
+            failure = [exception retain];
+            cancelled = YES;
+            [pool release];
+            break;
+        }
+        if (given) {
+            NSEventType type = [event type];
+
+            // `point` is on the screen here; the top of the loop converts it from the event's window again. Keys
+            // and the drags of a pressed view leave the pointer's place in the menu as it was.
+            if (type == NSKeyDown || (type == NSLeftMouseDragged && pressedView != nil))
+                point = [[event window] convertScreenToBase: point];
+            else
+                point = [event locationInWindow];
+            // Assumption: a click in a view, also its release, chooses nothing and leaves the menu open.
+            if (type == NSLeftMouseDown || type == NSLeftMouseUp) {
+                state = STATE_MOUSEUP;
+                titlePressedIndex = NSNotFound;
+            } else if (type == NSLeftMouseDragged && state == STATE_FIRSTMOUSEDOWN) {
+                state = STATE_MOUSEDOWN;
+            } else if (type == NSScrollWheel) {
+                lastRect = NSZeroRect;
+                lastRectView = nil;
+            }
+            // -cancelTracking from the view. Its wake-up event may be gone: a control's own loop discards it.
+            cancelled = session->cancelRequested;
+            [pool release];
+            continue;
+        }
 
         // Sometimes we can get key events with no characters (if the user
         // has invoked an accelerator while the menu is open for example)
@@ -685,7 +878,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     }
                     // Try and find a new item to select
                     NSMenuItem *item = [items objectAtIndex: newIndex];
-                    if ([item isSeparatorItem] == NO &&
+                    if (![item isSeparatorItem] && ![item isSectionHeader] &&
                         ((ignoreEnabledState || [item isEnabled]) ||
                          [item hasSubmenu])) {
                         MENUDEBUG(@"selecting item = %@", item);
@@ -727,7 +920,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     }
                     // Try and find a new item to select
                     NSMenuItem *item = [items objectAtIndex: newIndex];
-                    if ([item isSeparatorItem] == NO &&
+                    if (![item isSeparatorItem] && ![item isSectionHeader] &&
                         ((ignoreEnabledState || [item isEnabled]) ||
                          [item hasSubmenu])) {
                         MENUDEBUG(@"selecting item: %u", item);
@@ -805,8 +998,8 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     }
                     // Try and find a new item to select
                     NSMenuItem *item = [items objectAtIndex: newIndex];
-                    if ((ignoreEnabledState || [item isEnabled] == YES) ||
-                        [item hasSubmenu] == YES) {
+                    if (![item isSectionHeader] &&
+                        (ignoreEnabledState || [item isEnabled] || [item hasSubmenu])) {
                         NSRange range =
                                 [[item title] rangeOfString: letterString];
                         if (range.location != NSNotFound) {
@@ -890,7 +1083,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                     // false clicks - make sure there's a delay so the user can
                     if ([event timestamp] - firstTimestamp >
                                 kMenuInitialClickThreshold &&
-                        [viewStack count] == 1 && [item isEnabled]) {
+                        [viewStack count] == 1 && [item isEnabled] && ![activeView _showsViewOfItem: item]) {
                         MENUDEBUG(@"Handling selected item - exiting");
                         state = STATE_EXIT;
                     } else {
@@ -947,7 +1140,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
                         } else {
                             state = STATE_MOUSEUP;
                         }
-                    } else if ([item hasSubmenu]) {
+                    } else if ([item hasSubmenu] || [activeView _showsViewOfItem: item]) {
                         state = STATE_MOUSEUP;
                     } else if ([item isEnabled] && ![item isSeparatorItem]) {
                         state = STATE_EXIT;
@@ -962,6 +1155,7 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
         [pool release];
     } while (cancelled == NO && state != STATE_EXIT);
     [event release];
+    [pressedView release];
 
     if (delaySubmenu) {
         [delaySubmenu invalidate];
@@ -991,12 +1185,15 @@ const NSTimeInterval kMouseMovementThreshold = .001f;
     // Test: appkit-menu-will-highlight-item (test_quirk_highlight_cleared_before_did_close)
     if (_selectedItemIndex != NSNotFound)
         [self _delegateWillHighlightItemAtIndex: NSNotFound];
+    [self _highlightItem: nil];
     [self _didEndTrackingInContextView: contextView event: contextEvent];
 
     _selectedItemIndex = NSNotFound;
     [[self window] setAcceptsMouseMovedEvents: oldAcceptsMouseMovedEvents];
     [self setNeedsDisplay: YES];
 
+    if (failure != nil)
+        @throw [failure autorelease];
     return (!cancelled && [item isEnabled]) ? item : (NSMenuItem *) nil;
 }
 

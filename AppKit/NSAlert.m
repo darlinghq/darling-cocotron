@@ -421,7 +421,18 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
     CGFloat suppressionAccessoryGap = 0.;
     NSSize mainSize = NSZeroSize;
     NSSize panelSize = NSZeroSize;
-    NSUInteger i, count = [_buttons count];
+    // A button with an empty title and no picture is in -buttons but is not shown and takes no room (black-box
+    // observation on macOS 10.14.4). Test: tests/appkit-alert-empty-button-title.m
+    NSMutableArray *shownButtons = [NSMutableArray array];
+    for (NSButton *button in _buttons) {
+        if ([[button title] length] == 0 && [button image] == nil) {
+            [button setHidden: YES];
+            [[_window contentView] addSubview: button];
+        } else {
+            [shownButtons addObject: button];
+        }
+    }
+    NSUInteger i, count = [shownButtons count];
     NSSize okCancelButtonSize = NSMakeSize(MIN_BUTTON_WIDTH, 24);
     NSSize otherButtonSize = okCancelButtonSize;
     NSSize allButtonsSize = NSZeroSize;
@@ -429,14 +440,14 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
     // Size the buttons, reserving room for rounded bezel alignment insets. Both groups start from the minimum size.
     NSSize minimumButtonSize = okCancelButtonSize;
     if (count > 0)
-        okCancelButtonSize = sizeButtonRange(_buttons, NSMakeRange(0, MIN(count, (NSUInteger) 2)), drawer,
+        okCancelButtonSize = sizeButtonRange(shownButtons, NSMakeRange(0, MIN(count, (NSUInteger) 2)), drawer,
                                              BUTTON_MARGIN, minimumButtonSize);
     if (count > 2)
-        otherButtonSize = sizeButtonRange(_buttons, NSMakeRange(2, count - 2), drawer, BUTTON_MARGIN,
+        otherButtonSize = sizeButtonRange(shownButtons, NSMakeRange(2, count - 2), drawer, BUTTON_MARGIN,
                                           minimumButtonSize);
 
     for (i = 0; i < count; i++) {
-        NSButton *button = [_buttons objectAtIndex: i];
+        NSButton *button = [shownButtons objectAtIndex: i];
 
         allButtonsSize.width += [button frame].size.width;
         allButtonsSize.height =
@@ -586,7 +597,7 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
     NSPoint origin = {panelSize.width - BUTTON_RIGHT_MARGIN, BOTTOM_MARGIN};
 
     for (i = 0; i < count; i++) {
-        NSButton *button = [_buttons objectAtIndex: i];
+        NSButton *button = [shownButtons objectAtIndex: i];
         NSSize bSize = [button frame].size;
 
         origin.x -= bSize.width;
@@ -607,6 +618,10 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
     [_window setMaxSize: frame.size];
 
     [_window setFrame: frame display: NO];
+    // Return answers a laid out alert, also one whose window the program runs itself (black-box observation on macOS
+    // 10.14.4). Test: tests/appkit-alert-empty-button-title.m
+    if ([_buttons count] > 0)
+        [_window setDefaultButtonCell: [[self _defaultButton] cell]];
     _needsLayout = NO;
 }
 

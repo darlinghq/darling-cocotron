@@ -18,6 +18,10 @@
 */
 
 #import <AppKit/NSButtonTouchBarItem.h>
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSButton.h>
+#import <AppKit/NSColor.h>
+#import <AppKit/NSImage.h>
 #import <objc/objc.h>
 #import <objc/runtime.h>
 
@@ -27,10 +31,93 @@
 // observation on macOS 26.7.3 (tier 2); the class does not exist on 10.14.4. Test: tests/appkit-button-touchbar-item.m
 @implementation NSButtonTouchBarItem
 
-@synthesize image = _image;
-@synthesize bezelColor = _bezelColor;
 @synthesize action = _action;
-@synthesize enabled = _enabled;
+- (BOOL) isEnabled {
+    return _enabled;
+}
+
+- (void) setEnabled: (BOOL) enabled {
+    _enabled = enabled;
+    if (NS_EXTRA_ALLOCATED(NSButtonTouchBarItem, self))
+        [NS_EXTRA(NSButtonTouchBarItem, self)->_button setEnabled: enabled];
+}
+
+- (NSImage *) image {
+    return _image;
+}
+
+- (void) setImage: (NSImage *) image {
+    [image retain];
+    [_image release];
+    _image = image;
+    if (NS_EXTRA_ALLOCATED(NSButtonTouchBarItem, self))
+        [self _updateButton];
+}
+
+- (NSColor *) bezelColor {
+    return _bezelColor;
+}
+
+- (void) setBezelColor: (NSColor *) color {
+    NSColor *copy = [color copy];
+    [_bezelColor release];
+    _bezelColor = copy;
+    if (NS_EXTRA_ALLOCATED(NSButtonTouchBarItem, self))
+        [NS_EXTRA(NSButtonTouchBarItem, self)->_button setBezelColor: color];
+}
+
+- (void) _updateButton {
+    NSButton *button = NS_EXTRA(NSButtonTouchBarItem, self)->_button;
+    [button setTitle: _title];
+    [button setImage: _image];
+    [button setImagePosition: _image == nil ? NSNoImage : ([_title length] == 0 ? NSImageOnly : NSImageLeft)];
+}
+
+- (void) _sendButtonAction: (NSButton *) button {
+    if (_enabled && _action != NULL)
+        [NSApp sendAction: _action to: [self target] from: self];
+}
+
+- (NSView *) view {
+    if (NS_EXTRA(NSButtonTouchBarItem, self)->_button == nil) {
+        NSButton *button = [NSButton buttonWithTitle: _title target: self action: @selector(_sendButtonAction:)];
+        NS_EXTRA(NSButtonTouchBarItem, self)->_button = [button retain];
+        [button setEnabled: _enabled];
+        [button setBezelColor: _bezelColor];
+        [self _updateButton];
+    }
+    return NS_EXTRA(NSButtonTouchBarItem, self)->_button;
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super initWithCoder: coder]) != nil && [coder allowsKeyedCoding]) {
+        // The archived button carries the state that the item and its view share.
+        NSButton *button = [coder decodeObjectForKey: @"NSButtonTouchBarItemView"];
+        NSString *action = [coder decodeObjectForKey: @"NSButtonTouchBarItemAction"];
+
+        [self setTitle: [button title]];
+        [self setImage: [button image]];
+        [self setBezelColor: [coder decodeObjectForKey: @"DarlingBezelColor"]];
+        [self setEnabled: button == nil || [button isEnabled]];
+        [self setTarget: [coder decodeObjectForKey: @"NSButtonTouchBarItemTarget"]];
+        if (action != nil)
+            [self setAction: NSSelectorFromString(action)];
+        [self setCustomizationLabel: [coder decodeObjectForKey: @"NSButtonTouchBarItemCustomizationLabel"]];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject: [self view] forKey: @"NSButtonTouchBarItemView"];
+        [coder encodeObject: _bezelColor forKey: @"DarlingBezelColor"];
+        [coder encodeConditionalObject: [self target] forKey: @"NSButtonTouchBarItemTarget"];
+        if (_action != NULL)
+            [coder encodeObject: NSStringFromSelector(_action) forKey: @"NSButtonTouchBarItemAction"];
+        [coder encodeObject: _customizationLabel forKey: @"NSButtonTouchBarItemCustomizationLabel"];
+    }
+}
 
 + (instancetype) buttonTouchBarItemWithIdentifier: (NSTouchBarItemIdentifier) identifier
                                             title: (NSString *) title
@@ -87,6 +174,11 @@
     [_image release];
     [_bezelColor release];
     [_customizationLabel release];
+    if (NS_EXTRA_ALLOCATED(NSButtonTouchBarItem, self)) {
+        [NS_EXTRA(NSButtonTouchBarItem, self)->_button setTarget: nil];
+        [NS_EXTRA(NSButtonTouchBarItem, self)->_button release];
+    }
+    NS_EXTRA_FREE(NSButtonTouchBarItem, self);
     [super dealloc];
 }
 
@@ -98,6 +190,8 @@
     NSString *copy = title != nil ? [title copy] : [@"" copy];
     [_title release];
     _title = copy;
+    if (NS_EXTRA_ALLOCATED(NSButtonTouchBarItem, self))
+        [self _updateButton];
 }
 
 - (NSString *) customizationLabel {

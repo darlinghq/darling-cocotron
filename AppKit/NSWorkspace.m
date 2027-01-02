@@ -783,6 +783,34 @@ BOOL NSAccessibilityDisplayShouldIncreaseContrast(void) {
     return nil;
 }
 
+- (NSDictionary *) desktopImageOptionsForScreen: (NSScreen *) screen {
+    // The host window system owns the desktop.
+    return nil;
+}
+
+- (BOOL) setDesktopImageURL: (NSURL *) url forScreen: (NSScreen *) screen
+                    options: (NSDictionary *) options error: (NSError **) error {
+    if (error != NULL)
+        *error = [NSError errorWithDomain: NSCocoaErrorDomain code: NSFeatureUnsupportedError userInfo: nil];
+    return NO;
+}
+
+- (BOOL) showSearchResultsForQueryString: (NSString *) queryString {
+    // No desktop search application is provided by the workspace.
+    return NO;
+}
+
+#if __BLOCKS__
+- (void) requestAuthorizationOfType: (NSWorkspaceAuthorizationType) type
+                 completionHandler: (void (^)(NSWorkspaceAuthorization *, NSError *)) handler {
+    if (handler != nil)
+        dispatch_async(dispatch_get_main_queue(), ^{
+            handler(nil, [NSError errorWithDomain: NSCocoaErrorDomain
+                                             code: NSFeatureUnsupportedError userInfo: nil]);
+        });
+}
+#endif
+
 @end
 
 @implementation NSWorkspace (CocotronAdditions)

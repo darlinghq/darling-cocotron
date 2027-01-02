@@ -34,12 +34,17 @@
 }
 @end
 
+@class CALayer;
+
 // Writes one layer's keys and records their names.
 @interface CAArchiveWriter : NSObject {
     NSCoder *_coder;
     NSMutableArray *_keys;
+    CALayer *_layer;
 }
 + (instancetype) writerWithCoder: (NSCoder *) coder;
+// The layer that is asked which values to write; not retained.
+- (void) setLayer: (CALayer *) layer;
 - (void) encodeBool: (BOOL) value forKey: (NSString *) key;
 - (void) encodeInt: (int) value forKey: (NSString *) key;
 - (void) encodeUnsignedInt: (unsigned int) value forKey: (NSString *) key;

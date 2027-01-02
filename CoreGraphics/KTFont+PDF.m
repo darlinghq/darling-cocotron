@@ -36,7 +36,7 @@
     // FIXME: needs to do encoding properly
 
     [self getGlyphs: glyphs forCharacters: characters length: 256];
-    [self getAdvancements: advancements forGlyphs: glyphs count: 256];
+    [self _getHorizontalAdvances: advancements forGlyphs: glyphs count: 256];
 
     // FIX, probably not entirely accurate, you can get precise widths out of
     // the TrueType data

@@ -17,6 +17,7 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSStoryboard-Private.h>
 #import "NSSplitViewItemInternal.h"
 #import <AppKit/NSScrollEdgeEffectStyle.h>
 #import <objc/runtime.h>
@@ -132,6 +133,11 @@ static const char preferredEdgeStyleKey;
 
 // An accessory loaded from a nib takes this path, not the one above.
 - (instancetype) initWithCoder: (NSCoder *) coder {
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, [NSSplitViewItemAccessoryViewController class], coder);
+    if (made != nil)
+        return made;
+#endif
     if ((self = [super initWithCoder: coder]) != nil)
         _automaticallyAppliesContentInsets = YES;
     return self;

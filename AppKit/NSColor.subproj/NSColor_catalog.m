@@ -58,6 +58,13 @@ static NSMutableDictionary *systemCatalogSources;
 static NSMutableArray *retiredSystemCatalogColors;
 static NSLock *systemCatalogLock;
 static pthread_once_t systemCatalogOnce = PTHREAD_ONCE_INIT;
+static pthread_once_t unknownSystemColorOnce = PTHREAD_ONCE_INIT;
+
+// A system color of an archive that is missing here is a gap in Darling's
+// catalog. Its name comes from the app's files, so it stays out of the log.
+static void logUnknownSystemColor(void) {
+    NSLog(@"AppKit: a system color of an archive is not in the catalog, its archived value is used");
+}
 
 static void systemCatalogSetUp(void) {
     systemCatalogColors = [[NSMutableDictionary alloc] init];
@@ -174,7 +181,19 @@ static NSColor *sharedSystemCatalogColor(NSColorName colorName, NSColor *color, 
                              fallbackColor: (NSColor *) fallback
 {
     NSColorInitializeDynamicSystemColors();
-    NSColor *named = NSColorGetCatalogColor(catalogName, colorName);
+
+    NSColor *named;
+    if ([catalogName isEqualToString: @"System"]) {
+        // Known as +colorWithCatalogName:colorName: knows it, the display's own
+        // names included: the shared color of the name.
+        NSColor *shared = [self colorWithCatalogName: catalogName colorName: colorName];
+        if (shared != nil)
+            return shared;
+        pthread_once(&unknownSystemColorOnce, logUnknownSystemColor);
+        named = nil;
+    } else {
+        named = NSColorGetCatalogColor(catalogName, colorName);
+    }
 
     return [[[self alloc] initWithCatalogName: catalogName
                                     colorName: colorName

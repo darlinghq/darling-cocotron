@@ -17,11 +17,14 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <AppKit/NSWindowTab.h>
 #import <AppKit/NSWindowTabGroup.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import <Foundation/NSArray.h>
 #import <Foundation/NSString.h>
 #import <Foundation/NSLegacyIvarAccess.h>
+#import <objc/runtime.h>
+#import "NSWeakOwner.h"
 
 @implementation NSWindowTabGroup
 
@@ -79,6 +82,51 @@
 }
 
 - (void) removeWindow: (NSWindow *) window {
+}
+
+@end
+
+@implementation NSWindowTab
+
+@synthesize attributedTitle = _attributedTitle;
+@synthesize accessoryView = _accessoryView;
+
+- (instancetype) _initWithWindow: (NSWindow *) window {
+    if ((self = [super init]) != nil)
+        storeWeakOwner((id *) &NS_EXTRA(NSWindowTab, self)->_window, window);
+    return self;
+}
+
+- (NSString *) title {
+    NSWindow *window = objc_loadWeak((id *) &NS_EXTRA(NSWindowTab, self)->_window);
+    return _title ?: ([window title] ?: @"");
+}
+
+- (void) setTitle: (NSString *) title {
+    NSString *copy = [title copy];
+    [_title release];
+    _title = copy;
+}
+
+- (NSString *) toolTip {
+    return _toolTip ?: [self title];
+}
+
+- (void) setToolTip: (NSString *) toolTip {
+    NSString *copy = [toolTip copy];
+    [_toolTip release];
+    _toolTip = copy;
+}
+
+- (void) dealloc {
+    [_title release];
+    [_attributedTitle release];
+    [_toolTip release];
+    [_accessoryView release];
+    if (NS_EXTRA_ALLOCATED(NSWindowTab, self))
+        storeWeakOwner((id *) &NS_EXTRA(NSWindowTab, self)->_window, nil);
+    NS_EXTRA_FREE(NSWindowTab, self);
+    [super dealloc];
 }
 
 @end

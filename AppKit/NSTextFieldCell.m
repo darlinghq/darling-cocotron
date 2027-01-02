@@ -40,6 +40,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) _validateEditing;
 @end
 
+// Used before its definition: GCC, which builds the PowerPC slice, has to know the return type.
+@interface NSTextFieldCell (RoundedBezelRect)
+- (NSRect) _aquaRoundedBezelRectForFrame: (NSRect) frame inView: (NSView *) control;
+- (NSRect) _textFrameForFrame: (NSRect) frame;
+- (NSSize) _textSize: (NSAttributedString *) value inSize: (NSSize) room;
+@end
+
 @implementation NSTextFieldCell
 
 NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInputSourceLocales, NSArray *, allowedInputSourceLocales, setAllowedInputSourceLocales:)
@@ -306,7 +313,7 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
 
         case NSTextFieldRoundedBezel:;
             CGFloat radius = rect.size.height / 2;
-            rect = NSInsetRect(rect, radius, 3);
+            rect = NSInsetRect([self _textFrameForFrame: rect], radius, 3);
             break;
         }
     } else if ([self isBordered])
@@ -315,6 +322,23 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
         rect = NSInsetRect(rect, 2, 0);
 
     return rect;
+}
+
+// The frame a bezeled value is laid out in. A rounded or search bezel keeps its height in a taller frame: the text goes
+// inside it, so that the field editor does not cover it. Not so when the text wraps and two lines fit in the frame, or
+// when a line does not fit in the bezel (1 point over is allowed: a small rounded bezel leaves 13 for a line of 14).
+// GUESS: these two fallbacks; macOS has not been measured. Limit: only the cell's font is measured, not fonts of an
+// attributed value or placeholder.
+- (NSRect) _textFrameForFrame: (NSRect) frame {
+    NSRect bezel = [self _aquaRoundedBezelRectForFrame: frame inView: [self controlView]];
+    // what -_valueRectForBounds: takes off the height
+    CGFloat inset = [self bezelStyle] == NSTextFieldRoundedBezel ? 6 : ([[self font] pointSize] == 9 ? 4 : 5);
+
+    CGFloat line = [self _textSize: nil inSize: NSZeroSize].height;
+
+    if (([self wraps] && 2 * line <= NSHeight(frame) - inset) || line > NSHeight(bezel) - inset + 1)
+        return frame;
+    return bezel;
 }
 
 - (NSRect) titleRectForBounds: (NSRect) rect {

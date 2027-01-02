@@ -51,4 +51,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) setPlaceholderAttributedString: (NSAttributedString *) value;
 - (void) setTitleWithMnemonic: (NSString *) value;
 
+@property CGFloat preferredTextFieldWidth;
+
 @end

@@ -29,6 +29,7 @@ static NSString *const NSStoryboardSceneExternalObjectKey = @"NSStoryboardSceneE
 + (NSStoryboard *) _instantiatingStoryboard;
 - (NSString *) _pathForNibNamed: (NSString *) name;
 - (void) _instantiateAsMainStoryboard;
+- (id) _instantiateControllerWithIdentifier: (NSStoryboardSceneIdentifier) identifier creatorBlock: (id) creator;
 @end
 
 @interface NSWindowController (NSStoryboard_private)
@@ -39,6 +40,17 @@ static NSString *const NSStoryboardSceneExternalObjectKey = @"NSStoryboardSceneE
 @interface NSStoryboardSceneOwner : NSObject {
 @public
     id _sceneController;
+    // A creator block's state for one load; the caller holds the block, and none of these are retained but the exception.
+    id _creator;
+    NSCoder *_creatorCoder;
+    id _standIn; // what the decoder currently hands out for the controller while the block runs
+    BOOL _creatorCalled;
+    id _creatorException;
 }
 - (void) setSceneController: (id) controller;
 @end
+
+#if __BLOCKS__
+// First thing in -initWithCoder: of a class swapper (base Nil) or controller. Non-nil replaces self, which is released.
+id _NSStoryboardControllerFromCreator(id self, Class base, NSCoder *coder);
+#endif

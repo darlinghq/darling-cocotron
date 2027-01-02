@@ -30,6 +30,10 @@ NSAppearance *_NSMenuDrawingAppearance(NSMenu *menu);
 // Posted by a menu when -setTitle: changes its title, for the menu bar, which shows the title of an item's submenu.
 extern NSString *const _NSMenuDidChangeTitleNotification;
 
+// The item a view was last set as the view of, or shown as the view of; nil for any other view.
+NSMenuItem *_NSMenuItemOfView(NSView *view);
+void _NSMenuItemSetViewOwner(NSView *view, NSMenuItem *item);
+
 @interface NSMenu (Private)
 
 // Asks for padding at one edge of the menu. Menus have no edge padding
@@ -68,10 +72,29 @@ extern NSString *const _NSMenuDidChangeTitleNotification;
 
 @interface NSMenuItem (Private)
 
+// Set by the menu view that tracks the item.
+- (void) _setHighlighted: (BOOL) highlighted;
+
 // Sent by SwiftUI to its NSMenuItem subclass while it sizes a Picker pop-up. GUESS (not confirmed on a Mac): marks the
 // item as an alternate even when its key equivalent modifiers differ from those of the item it alternates with.
 // The flag is stored (NO until set); menus here do not swap alternates by modifiers, so nothing reads it.
 - (BOOL) _isAlternateDespiteNonmatchingModifiers;
 - (void) _setIsAlternateDespiteNonmatchingModifiers: (BOOL) flag;
 
+@end
+
+@interface NSMenu (MenuTrackingState)
+- (NSRect) _confinementRectOnScreen: (NSScreen *) screen;
+- (void) _setTrackingHighlight: (NSMenuItem *) item;
+- (void) _setAttachedMenu: (NSMenu *) menu;
+@end
+
+@interface NSMenuItem (MenuDrawingState)
+- (NSString *) _menuSubtitle;
+// The shortcut the user has chosen, or nil.
+- (NSString *) _userKeyEquivalentWithModifierMask: (NSUInteger *) mask;
+// The image, or what stands for the color of an item in a palette.
+- (NSImage *) _menuImage;
+- (void) _setPaletteColor: (NSColor *) color templateImage: (NSImage *) image;
+- (void) _copyPaletteColorFrom: (NSMenuItem *) item;
 @end

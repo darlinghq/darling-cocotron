@@ -23,6 +23,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSGlyphGenerator.h>
 #import <Foundation/Foundation.h>
 
+@class NSTextBlock;
 @class NSRulerMarker;
 
 NS_ASSUME_NONNULL_BEGIN
@@ -37,6 +38,23 @@ typedef NS_ENUM(NSUInteger, NSGlyphInscription) {
     NSGlyphInscribeAbove,
     NSGlyphInscribeOverstrike,
     NSGlyphInscribeOverBelow,
+};
+
+typedef NS_ENUM(NSInteger, NSTypesetterBehavior) {
+    NSTypesetterLatestBehavior = -1,
+    NSTypesetterOriginalBehavior = 0,
+    NSTypesetterBehavior_10_2_WithCompatibility = 1,
+    NSTypesetterBehavior_10_2 = 2,
+    NSTypesetterBehavior_10_3 = 3,
+    NSTypesetterBehavior_10_4 = 4,
+};
+
+// The attributes of -intAttribute:forGlyphAtIndex:.
+enum {
+    NSGlyphAttributeSoft = 0,
+    NSGlyphAttributeInscribe = 1,
+    NSGlyphAttributeBidiLevel = 2,
+    NSGlyphAttributeElastic = 5,
 };
 
 typedef NS_ENUM(NSInteger, NSTextLayoutOrientation) {
@@ -107,6 +125,8 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 @property(nullable, nonatomic, retain) NSTextStorage *textStorage;
 @property(nonatomic, retain) NSGlyphGenerator *glyphGenerator;
 @property(null_unspecified, nonatomic, retain) NSTypesetter *typesetter;
+@property(nonatomic) NSTypesetterBehavior typesetterBehavior;
+@property float hyphenationFactor;
 - (null_unspecified id) delegate;
 - (nullable NSArray<NSTextContainer *> *) textContainers;
 
@@ -257,6 +277,41 @@ typedef NS_OPTIONS(NSInteger, NSControlCharacterAction) {
 - (NSUInteger) firstUnlaidCharacterIndex;
 - (void) getFirstUnlaidCharacterIndex: (null_unspecified NSUInteger *) charIndex
                            glyphIndex: (null_unspecified NSUInteger *) glyphIndex;
+
+- (NSInteger) intAttribute: (NSInteger) attribute forGlyphAtIndex: (NSUInteger) glyphIndex;
+- (void) invalidateGlyphsOnLayoutInvalidationForGlyphRange: (NSRange) glyphRange;
+- (void) setLocations: (const NSPoint *) locations
+  startingGlyphIndexes: (const NSUInteger *) glyphIndexes
+                 count: (NSUInteger) count
+         forGlyphRange: (NSRange) glyphRange;
+- (NSFont *) substituteFontForFont: (NSFont *) originalFont;
+- (void) textContainerChangedTextView: (NSTextContainer *) container;
+
+- (NSRect) boundsRectForTextBlock: (NSTextBlock *) block
+                         atIndex: (NSUInteger) glyphIndex
+                  effectiveRange: (nullable NSRangePointer) effectiveRange;
+- (NSRect) boundsRectForTextBlock: (NSTextBlock *) block glyphRange: (NSRange) glyphRange;
+- (NSRect) layoutRectForTextBlock: (NSTextBlock *) block
+                         atIndex: (NSUInteger) glyphIndex
+                  effectiveRange: (nullable NSRangePointer) effectiveRange;
+- (NSRect) layoutRectForTextBlock: (NSTextBlock *) block glyphRange: (NSRange) glyphRange;
+- (void) setBoundsRect: (NSRect) rect forTextBlock: (NSTextBlock *) block glyphRange: (NSRange) glyphRange;
+- (void) setLayoutRect: (NSRect) rect forTextBlock: (NSTextBlock *) block glyphRange: (NSRange) glyphRange;
+
+- (void) showCGGlyphs: (const CGGlyph *) glyphs
+            positions: (const CGPoint *) positions
+                count: (NSInteger) glyphCount
+                 font: (NSFont *) font
+           textMatrix: (CGAffineTransform) textMatrix
+           attributes: (NSDictionary<NSAttributedStringKey, id> *) attributes
+            inContext: (CGContextRef) context API_AVAILABLE(macos(10.15));
+- (void) showCGGlyphs: (const CGGlyph *) glyphs
+            positions: (const NSPoint *) positions
+                count: (NSUInteger) glyphCount
+                 font: (NSFont *) font
+               matrix: (NSAffineTransform *) textMatrix
+           attributes: (NSDictionary<NSAttributedStringKey, id> *) attributes
+            inContext: (NSGraphicsContext *) graphicsContext;
 
 - (void) showPackedGlyphs: (char *) glyphs
                     length: (NSUInteger) length

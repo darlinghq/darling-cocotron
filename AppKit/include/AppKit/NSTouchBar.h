@@ -23,10 +23,11 @@
 
 @protocol NSTouchBarDelegate;
 
-@class NSMutableDictionary;
+@class NSMutableDictionary, NSSet;
 
 typedef NSString *NSTouchBarCustomizationIdentifier;
 
+#define _NS_SIDE_NSTouchBar 0, 1,
 @interface NSTouchBar : NSObject <NSCoding> {
     id<NSTouchBarDelegate> _delegate;
     NSArray *_defaultItemIdentifiers;
@@ -35,9 +36,21 @@ typedef NSString *NSTouchBarCustomizationIdentifier;
     NSArray *_customizationAllowedItemIdentifiers;
     NSArray *_customizationRequiredItemIdentifiers;
     NS_LEGACY_IVAR_PAD(_NSTouchBarReserved, 24)
+    NS_EXTRA_IVARS_BEGIN(NSTouchBar)
+        NSSet *_templateItems;
+        NSTouchBarItemIdentifier _principalItemIdentifier;
+        NSTouchBarItemIdentifier _escapeKeyReplacementItemIdentifier;
+    NS_SIDE_IVARS_END(NSTouchBar)
 }
 
-@property(assign) id<NSTouchBarDelegate> delegate;
+@property(class, getter=isAutomaticCustomizeTouchBarMenuItemEnabled)
+    BOOL automaticCustomizeTouchBarMenuItemEnabled;
+@property(readonly, getter=isVisible) BOOL visible;
+@property(copy) NSSet<NSTouchBarItem *> *templateItems;
+@property(nullable, copy) NSTouchBarItemIdentifier principalItemIdentifier;
+@property(nullable, copy) NSTouchBarItemIdentifier escapeKeyReplacementItemIdentifier;
+
+@property(nullable, weak) id<NSTouchBarDelegate> delegate;
 @property(copy) NSArray *defaultItemIdentifiers;
 @property(copy) NSTouchBarCustomizationIdentifier customizationIdentifier;
 @property(nonatomic, copy) NSArray *customizationAllowedItemIdentifiers;

@@ -45,6 +45,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (BOOL) _takeFieldEditor;
 - (BOOL) _canSelectTextOfCell: (NSCell *) cell;
 - (void) _selectTextCell: (NSCell *) cell;
+- (void) _editTextCell: (NSCell *) cell row: (NSInteger) row column: (NSInteger) column event: (NSEvent *) event;
 @end
 
 // The selected and the key cell, kept over a change of the cells
@@ -52,6 +53,11 @@ struct NSMatrixKeptCells {
     NSCell *selected;
     NSCell *key;
 };
+
+@interface NSObject (NSMatrixBrowserInteractions)
+- (BOOL) _trackBrowserDragWithEvent: (NSEvent *) event inMatrix: (NSMatrix *) matrix;
+- (BOOL) _typeSelectBrowserWithEvent: (NSEvent *) event;
+@end
 
 @implementation NSMatrix
 
@@ -61,8 +67,52 @@ struct NSMatrixKeptCells {
     return YES;
 }
 
+// Keyed only; the keys -initWithCoder: reads, and Darling ones for the rest.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    NSMatrixMode mode = NS_EXTRA(NSMatrix, self)->_mode;
+    // 0x00100000 says that the tab key bit is meant
+    unsigned flags = 0x00100000;
+    flags |= NS_EXTRA(NSMatrix, self)->_tabKeyTraversesCells ? 0x00200000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_autosizesCells ? 0x00800000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_drawsBackground ? 0x01000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_drawsCellBackground ? 0x02000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_selectionByRect ? 0x04000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_isAutoscroll ? 0x08000000 : 0;
+    flags |= NS_EXTRA(NSMatrix, self)->_allowsEmptySelection ? 0x10000000 : 0;
+    flags |= mode == NSListModeMatrix ? 0x20000000 : 0;
+    flags |= mode == NSRadioModeMatrix ? 0x40000000 : 0;
+    flags |= mode == NSHighlightModeMatrix ? 0x80000000 : 0;
+    [coder encodeInt: (int) flags forKey: @"NSMatrixFlags"];
+    [coder encodeInt: (int) _numberOfRows forKey: @"NSNumRows"];
+    [coder encodeInt: (int) _numberOfColumns forKey: @"NSNumCols"];
+    [coder encodeSize: _cellSize forKey: @"NSCellSize"];
+    [coder encodeSize: _intercellSpacing forKey: @"NSIntercellSpacing"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: NS_EXTRA(NSMatrix, self)->_cellBackgroundColor forKey: @"NSCellBackgroundColor"];
+    [coder encodeObject: NSStringFromClass(_cellClass) forKey: @"NSCellClass"];
+    [coder encodeObject: _protoCell forKey: @"NSProtoCell"];
+    [coder encodeObject: _cells forKey: @"NSCells"];
+    [coder encodeObject: [self selectedCell] forKey: @"NSSelectedCell"];
+    // Observed on macOS 10.14.4 and 26.7.3: the row and column of the selected cell are archived unless they are 0,
+    // and no row and column is -1.
+    NSInteger row = [self selectedRow], column = [self selectedColumn];
+    if (row != 0)
+        [coder encodeInt: (int) row forKey: @"NSSelectedRow"];
+    if (column != 0)
+        [coder encodeInt: (int) column forKey: @"NSSelectedCol"];
+    if ([self autorecalculatesCellSize])
+        [coder encodeBool: YES forKey: @"NSAutorecalculatesCellSize"];
+    [coder encodeObject: _font forKey: @"DarlingMatrixFont"];
+    [coder encodeConditionalObject: NS_EXTRA(NSMatrix, self)->_target forKey: @"DarlingMatrixTarget"];
+    if (NS_EXTRA(NSMatrix, self)->_action != NULL)
+        [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSMatrix, self)->_action) forKey: @"DarlingMatrixAction"];
+    if (_doubleAction != NULL)
+        [coder encodeObject: NSStringFromSelector(_doubleAction) forKey: @"DarlingMatrixDoubleAction"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -74,6 +124,7 @@ struct NSMatrixKeptCells {
     if ([coder allowsKeyedCoding]) {
         NSKeyedUnarchiver *keyed = (NSKeyedUnarchiver *) coder;
         flags = [keyed decodeIntForKey: @"NSMatrixFlags"];
+        NS_EXTRA(NSMatrix, self)->_autorecalculatesCellSize = [keyed decodeBoolForKey: @"NSAutorecalculatesCellSize"];
         NSString *name;
 
         _numberOfRows = [keyed decodeIntForKey: @"NSNumRows"];
@@ -96,6 +147,11 @@ struct NSMatrixKeptCells {
         _cells = [[NSMutableArray alloc]
                 initWithArray: [keyed decodeObjectForKey: @"NSCells"]];
         selectedCell = [keyed decodeObjectForKey: @"NSSelectedCell"];
+        _font = [[keyed decodeObjectForKey: @"DarlingMatrixFont"] retain];
+        NS_EXTRA(NSMatrix, self)->_target = [keyed decodeObjectForKey: @"DarlingMatrixTarget"];
+        NS_EXTRA(NSMatrix, self)->_action =
+                NSSelectorFromString([keyed decodeObjectForKey: @"DarlingMatrixAction"]);
+        _doubleAction = NSSelectorFromString([keyed decodeObjectForKey: @"DarlingMatrixDoubleAction"]);
     } else {
         NSInteger version = [coder versionForClassName: @"NSMatrix"];
 
@@ -1188,6 +1244,38 @@ struct NSMatrixKeptCells {
     [self scrollRectToVisible: frame];
 }
 
+// Kept and archived. The cell size changes when -sizeToCells or the program asks for it, in both states, as on macOS 10.14.4 and 26.7.3.
+- (BOOL) autorecalculatesCellSize {
+    return NS_EXTRA(NSMatrix, self)->_autorecalculatesCellSize;
+}
+
+- (void) setAutorecalculatesCellSize: (BOOL) flag {
+    NS_EXTRA(NSMatrix, self)->_autorecalculatesCellSize = flag;
+}
+
+- (NSUInteger) mouseDownFlags {
+    return NS_EXTRA(NSMatrix, self)->_lastMouseDownFlags;
+}
+
+// The documentation says that the size is then checked in resizing operations, without an effect to see on macOS 10.14.4 and 26.7.3.
+- (void) setValidateSize: (BOOL) flag {
+}
+
+// Sends the action for each cell, or the selected ones, until it returns NO.
+- (void) sendAction: (SEL) action to: (id) target forAllCells: (BOOL) allCells {
+    if (action == NULL)
+        return;
+    NSArray *cells = allCells ? [[[self cells] copy] autorelease] : [self selectedCells];
+    for (NSCell *cell in cells) {
+        id receiver = target ?: [NSApp targetForAction: action to: nil from: cell];
+        if (receiver == nil)
+            return;
+        IMP callback = [receiver methodForSelector: action];
+        if (!((BOOL (*)(id, SEL, id)) callback)(receiver, action, cell))
+            return;
+    }
+}
+
 - (BOOL) sendAction {
     NSCell *cell = [self selectedCell];
     SEL action = [cell action];
@@ -1462,6 +1550,16 @@ struct NSMatrixKeptCells {
         return nil;
     [self _selectTextCell: cell];
     return cell;
+}
+
+- (void) _editBrowserCellAtRow: (NSInteger) row withEvent: (NSEvent *) event select: (BOOL) select {
+    NSCell *cell = [[[self cellAtRow: row column: 0] retain] autorelease];
+    if (select) {
+        [self selectTextAtRow: row column: 0];
+    } else if ([cell isEditable] && [self _canSelectTextOfCell: cell] &&
+               [self _takeFieldEditor] && [self _canSelectTextOfCell: cell]) {
+        [self _editTextCell: cell row: row column: 0 event: event];
+    }
 }
 
 - (BOOL) textShouldBeginEditing: (NSText *) text {
@@ -1748,6 +1846,7 @@ struct NSMatrixKeptCells {
 }
 
 - (void) mouseDown: (NSEvent *) event {
+    NS_EXTRA(NSMatrix, self)->_lastMouseDownFlags = [event modifierFlags];
     NSPoint point = [self convertPoint: [event locationInWindow] fromView: nil];
     NSInteger row, column;
     BOOL sendAction = NO;
@@ -1768,6 +1867,11 @@ struct NSMatrixKeptCells {
             return;
         }
     }
+
+    id target = [self target];
+    if ([target respondsToSelector: @selector(_trackBrowserDragWithEvent:inMatrix:)] &&
+        [target _trackBrowserDragWithEvent: event inMatrix: self])
+        return;
 
     [NSEvent startPeriodicEventsAfterDelay: 0.1 withPeriod: 0.2];
 
@@ -1850,6 +1954,10 @@ struct NSMatrixKeptCells {
 }
 
 - (void) keyDown: (NSEvent *) event {
+    id target = [self target];
+    if ([target respondsToSelector: @selector(_typeSelectBrowserWithEvent:)] && [target _typeSelectBrowserWithEvent: event])
+        return;
+
     [self interpretKeyEvents: [NSArray arrayWithObject: event]];
 }
 

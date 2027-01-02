@@ -24,7 +24,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Foundation/NSMapTable.h>
 #import <Foundation/NSObject.h>
 
-@class NSString, NSAttributedString;
+@class NSString, NSAttributedString, NSBundle;
 
 APPKIT_EXPORT NSString *const NSContextHelpModeDidActivateNotification;
 APPKIT_EXPORT NSString *const NSContextHelpModeDidDeactivateNotification;
@@ -50,6 +50,7 @@ APPKIT_EXPORT NSString *const NSHelpManagerSystemBook;
 - (void) findString: (NSString *) string inBook: (NSString *) bookName;
 - (void) openHelpAnchor: (NSString *) anchor inBook: (NSString *) bookName;
 
+- (BOOL) registerBooksInBundle: (NSBundle *) bundle;
 @end
 
 @interface NSBundle (NSBundleHelpExtension)

@@ -125,3 +125,30 @@ NSInteger NSPrintDialogRun(_NSPrintDialogWindow *window) {
     [window orderOut: nil];
     return result == NSOKButton ? NSOKButton : NSCancelButton;
 }
+
+void NSPrintDialogAddAccessory(NSWindow *window, NSView *accessory) {
+    if (accessory == nil || [accessory superview] != nil)
+        return;
+
+    NSView *content = [window contentView];
+    NSRect frame = [accessory frame];
+    NSSize size = [content bounds].size;
+    CGFloat extra = NSHeight(frame) + 10;
+    NSArray *controls = [content subviews];
+    [window setContentSize: NSMakeSize(MAX(size.width, NSWidth(frame) + 40), size.height + extra)];
+    for (NSView *control in controls) {
+        NSPoint point = [control frame].origin;
+        point.y += extra;
+        [control setFrameOrigin: point];
+    }
+    [accessory setFrameOrigin: NSMakePoint(20, 48)];
+    [content addSubview: accessory];
+}
+
+void NSPrintDialogEnd(NSWindow *window, NSInteger code) {
+    NSWindow *parent = [window sheetParent];
+    if (parent != nil)
+        [parent endSheet: window returnCode: code];
+    else
+        [NSApp stopModalWithCode: code];
+}

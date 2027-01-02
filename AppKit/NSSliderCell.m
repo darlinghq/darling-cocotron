@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSliderCell.h>
+#import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSWindow.h>
 #import <Foundation/NSKeyedArchiver.h>
 #import "NSStubForwarding-Private.h"
@@ -41,8 +42,81 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSSliderCell
 
+NS_EXTRA_SYNTHESIZE_COPY(NSSliderCell, trackFillColor, _trackFillColor,
+                         NSColor *, trackFillColor, setTrackFillColor:)
+
+// The minimum, also when it changes later, until a value has been set
+- (double) _neutralValue {
+    return [self _hasNeutralValue] ? NS_EXTRA(NSSliderCell, self)->_neutralValue : [self minValue];
+}
+
+- (BOOL) _hasNeutralValue {
+    return NS_EXTRA_ALLOCATED(NSSliderCell, self) && NS_EXTRA(NSSliderCell, self)->_hasNeutralValue;
+}
+
+- (void) _setNeutralValue: (double) value {
+    NS_EXTRA(NSSliderCell, self)->_neutralValue = value;
+    NS_EXTRA(NSSliderCell, self)->_hasNeutralValue = YES;
+}
+
+// Documented as returning nil and as having no effect
+- (NSCell *) titleCell {
+    return nil;
+}
+
+- (void) setTitleCell: (NSCell *) cell {
+}
+
+- (NSColor *) titleColor {
+    return nil;
+}
+
+- (void) setTitleColor: (NSColor *) color {
+}
+
+- (NSFont *) titleFont {
+    return nil;
+}
+
+- (void) setTitleFont: (NSFont *) font {
+}
+
+- (id) copyWithZone: (NSZone *) zone {
+    NSSliderCell *copy = [super copyWithZone: zone];
+    NS_EXTRA_COPY(NSSliderCell, copy, self);
+    if (NS_EXTRA_ALLOCATED(NSSliderCell, self))
+        NS_EXTRA(NSSliderCell, copy)->_trackFillColor = [NS_EXTRA(NSSliderCell, self)->_trackFillColor retain];
+    return copy;
+}
+
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSSliderCell, self))
+        [NS_EXTRA(NSSliderCell, self)->_trackFillColor release];
+    NS_EXTRA_FREE(NSSliderCell, self);
+    [super dealloc];
+}
+
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeInt: _type forKey: @"NSSliderType"];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    [coder encodeObject: NS_EXTRA(NSCell, self)->_objectValue forKey: @"NSValue"];
+    [coder encodeInt: _numberOfTickMarks forKey: @"NSNumberOfTickMarks"];
+    [coder encodeInt: _tickMarkPosition forKey: @"NSTickMarkPosition"];
+    [coder encodeBool: _allowsTickMarkValuesOnly forKey: @"NSAllowsTickMarkValuesOnly"];
+    [coder encodeDouble: _altIncrementValue forKey: @"NSAltIncValue"];
+    [coder encodeInteger: _isVertical forKey: @"DarlingVerticalState"];
+    if (NS_EXTRA_ALLOCATED(NSSliderCell, self)) {
+        [coder encodeObject: NS_EXTRA(NSSliderCell, self)->_trackFillColor forKey: @"NSSliderTrackFillColor"];
+        if ([self _hasNeutralValue])
+            [coder encodeDouble: [self _neutralValue] forKey: @"NSNeutralValue"];
+    }
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -66,6 +140,13 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         _tickMarkPosition = [keyed decodeIntForKey: @"NSTickMarkPosition"];
         _allowsTickMarkValuesOnly =
                 [keyed decodeBoolForKey: @"NSAllowsTickMarkValuesOnly"];
+        _altIncrementValue = [keyed decodeDoubleForKey: @"NSAltIncValue"];
+        if ([keyed containsValueForKey: @"DarlingVerticalState"])
+            _isVertical = [keyed decodeIntegerForKey: @"DarlingVerticalState"];
+        if ([keyed containsValueForKey: @"NSSliderTrackFillColor"])
+            [self setTrackFillColor: [keyed decodeObjectForKey: @"NSSliderTrackFillColor"]];
+        if ([keyed containsValueForKey: @"NSNeutralValue"])
+            [self _setNeutralValue: [keyed decodeDoubleForKey: @"NSNeutralValue"]];
     } else {
         double value = 0;
         int numberOfTickMarks = 0, tickMarkPositionWord = 0, flags = 0;
@@ -405,11 +486,15 @@ typedef struct {
     return [self isVertical] == 1 ? length - 1 - p : p;
 }
 
-- (double) _valueFraction {
+- (double) _fractionForValue: (double) value {
     double range = _maxValue - _minValue;
-    double fraction = (range > 0) ? ([self doubleValue] - _minValue) / range : 0;
+    double fraction = (range > 0) ? (value - _minValue) / range : 0;
 
     return MAX(0, MIN(1, fraction));
+}
+
+- (double) _valueFraction {
+    return [self _fractionForValue: [self doubleValue]];
 }
 
 - (double) _tickMarkFractionAtIndex: (NSInteger) index {
@@ -465,6 +550,32 @@ typedef struct {
             }
         } else
             fill.size.width = MAX(0, NSMidX(body) - NSMinX(track));
+        if ([self _hasNeutralValue] && [self _neutralValue] > _minValue) {
+            // from the neutral value to the middle of the knob, on either side
+            CGFloat from = [self _aquaPositionForFraction: [self _fractionForValue: [self _neutralValue]]];
+            CGFloat to = [self _aquaPositionForFraction: [self _valueFraction]];
+
+            fill = [self _aquaRectAcross: [self _aquaGeometry].look.trackTop
+                                   along: MIN(from, to)
+                               thickness: [self _aquaGeometry].look.trackThickness
+                                  length: fabs(to - from)];
+        }
+    }
+    NSColor *trackFillColor = NS_EXTRA_ALLOCATED(NSSliderCell, self)
+            ? NS_EXTRA(NSSliderCell, self)->_trackFillColor : nil;
+    if (trackFillColor != nil && [self isEnabled] && !NSIsEmptyRect(fill)) {
+        [[_controlView graphicsStyle] drawAquaSliderTrackInRect: track
+                                                       fillRect: NSZeroRect
+                                                        enabled: YES
+                                                         active: [[_controlView window] isKeyWindow]];
+        CGFloat radius = MIN(NSWidth(track), NSHeight(track)) / 2;
+        NSBezierPath *path = [NSBezierPath bezierPathWithRoundedRect: track xRadius: radius yRadius: radius];
+        [NSGraphicsContext saveGraphicsState];
+        [path addClip];
+        [trackFillColor setFill];
+        NSRectFillUsingOperation(fill, NSCompositeSourceOver);
+        [NSGraphicsContext restoreGraphicsState];
+        return;
     }
     [[_controlView graphicsStyle] drawAquaSliderTrackInRect: track
                                                    fillRect: fill
