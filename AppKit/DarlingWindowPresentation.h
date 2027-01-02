@@ -26,7 +26,8 @@
 //    tool tips: it belongs to a window, is not listed, and does not take the focus unless the
 //    application makes it the key window. A borderless panel attached to a parent as a child
 //    window that cannot become the key window is a pop-up too (a transient container of controls
-//    the key window keeps the keyboard for), unless it is modal. A panel with a title bar keeps its
+//    the key window keeps the keyboard for), unless it is modal. The window of a popover, which is
+//    attached to the window it points into, is one too, and it can have the keyboard. A panel with a title bar keeps its
 //    title bar, whatever it answers to canBecomeKeyWindow;
 //  - every other window (a panel, a modal panel or sheet, a window that cannot become main, a
 //    child window with a title bar) is auxiliary: not listed, and related to its parent window or
@@ -49,6 +50,7 @@ typedef struct {
     bool isPanel;
     bool isMenu;         // a menu or pop-up button's window
     bool isTooltip;
+    bool isPopover;      // the window of an NSPopover
     bool isModal;        // a modal panel or a sheet
     bool ignoresMouse;
     bool isNonactivatingPanel; // a panel with the style NSWindowStyleMaskNonactivatingPanel
@@ -64,7 +66,7 @@ typedef enum {
 } DarlingWindowPresentation;
 
 static inline DarlingWindowPresentation DarlingWindowPresentationFor(const DarlingWindowTraits *window) {
-    if (window->isMenu || window->isTooltip)
+    if (window->isMenu || window->isTooltip || window->isPopover)
         return DarlingWindowPresentationPopup;
     if (window->isPanel && window->hasParent && !window->hasTitlebar && !window->canBecomeKey &&
         !window->isModal)
