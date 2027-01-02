@@ -775,12 +775,16 @@ static CGFloat CursorRenderScale(void) {
 
 @end
 
+@interface NSColorList (NSDisplayCatalogWrite)
+- (void) _setColor: (NSColor *) color forKey: (NSString *) key;
+@end
+
 void NSColorSetCatalogColor(NSString *catalogName, NSString *colorName,
                             NSColor *color)
 {
     NSColorList *colors = [NSColorList colorListNamed: catalogName];
 
-    [colors setColor: color forKey: colorName];
+    [colors _setColor: color forKey: colorName];
 }
 
 NSColor *NSColorGetCatalogColor(NSString *catalogName, NSString *colorName) {
