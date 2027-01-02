@@ -354,6 +354,25 @@ static O2PDFObject *identifierObject(const char *name, unsigned length) {
                                                     length: length];
 }
 
+// The integer whose digits end before `end`.
+static O2PDFObject *integerObject(const char *bytes, O2PDFInteger end,
+                                  O2PDFInteger sign, O2PDFInteger value)
+{
+    if (value != NSIntegerMax)
+        return [O2PDFObject_Integer pdfObjectWithInteger: sign * value];
+
+    // clamped, perhaps: read the digits again, as an unsigned /P where NSInteger has 32 bits
+    O2PDFInteger start = end;
+    long long exact = 0;
+
+    while (start > 0 && bytes[start - 1] >= '0' && bytes[start - 1] <= '9')
+        start--;
+    for (; start < end; start++)
+        exact = exact > (LLONG_MAX - 9) / 10 ? LLONG_MAX : exact * 10 + (bytes[start] - '0');
+    return [O2PDFObject_Integer pdfObjectWithInteger: sign * value
+                                          exactValue: sign * exact];
+}
+
 // Limits the work per document: the strings, names and other words it holds, and
 // the bytes scanned. With no document there is nothing to count.
 static BOOL O2PDFTakeBytes(O2PDFxref *xref, O2PDFInteger count) {
@@ -528,21 +547,7 @@ static BOOL O2PDFScanToken(const char *bytes, unsigned length,
                 else
                     currentInt = currentInt * 10 + (code - '0');
             } else {
-                if (currentInt == NSIntegerMax) {
-                    // clamped, perhaps: read the digits again, as an unsigned /P where NSInteger has 32 bits
-                    unsigned start = position;
-                    long long exact = 0;
-
-                    while (start > 0 && bytes[start - 1] >= '0' && bytes[start - 1] <= '9')
-                        start--;
-                    for (; start < position; start++)
-                        exact = exact > (LLONG_MAX - 9) / 10 ? LLONG_MAX : exact * 10 + bytes[start] - '0';
-                    *objectp = [O2PDFObject_Integer pdfObjectWithInteger: currentSign * currentInt
-                                                              exactValue: currentSign * exact];
-                } else {
-                    *objectp = [O2PDFObject_Integer
-                            pdfObjectWithInteger: currentSign * currentInt];
-                }
+                *objectp = integerObject(bytes, position, currentSign, currentInt);
                 *lastPosition = position;
                 return YES;
             }
@@ -775,7 +780,7 @@ static BOOL O2PDFScanToken(const char *bytes, unsigned length,
     // its last operator (`... re f`) and nothing after it.
     switch (state) {
     case STATE_INTEGER:
-        *objectp = [O2PDFObject_Integer pdfObjectWithInteger: currentSign * currentInt];
+        *objectp = integerObject(bytes, position, currentSign, currentInt);
         return YES;
     case STATE_REAL:
         *objectp = [O2PDFObject_Real pdfObjectWithReal: currentSign * currentReal];
