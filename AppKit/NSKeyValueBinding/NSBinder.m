@@ -210,6 +210,17 @@ static BOOL isReadOnlyBinding(NSString *binding, id source) {
     return [[transformer class] allowsReverseTransformation];
 }
 
+// Whether the user can't change the value because its transformer only works one way. A title, a colour and the like
+// only go to the view anyway, and their transformer disables nothing (observed on macOS 26.7.3 and Mac OS X 10.14.4).
+- (BOOL) hasOneWayTransformer {
+    if (isReadOnlyBinding(_binding, _source))
+        return NO;
+
+    NSValueTransformer *transformer = [self valueTransformer];
+
+    return transformer != nil && ![[transformer class] allowsReverseTransformation];
+}
+
 @end
 
 @implementation _NSBinder

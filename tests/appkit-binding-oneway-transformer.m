@@ -168,6 +168,19 @@ static void testBuiltInIsNotNilTransformerName(void) {
     [cell unbind: @"value"];
 }
 
+// A title only goes to the button anyway: its one-way transformer does not disable the button.
+static void testOneWayTitleLeavesEnabled(void) {
+    OneWayModel *model = makeModel();
+    NSButton *button = [[[NSButton alloc] initWithFrame: NSMakeRect(0, 0, 80, 20)] autorelease];
+    NSDictionary *options = [NSDictionary dictionaryWithObjectsAndKeys:
+            [[[TestOneWayTransformer alloc] init] autorelease], NSValueTransformerBindingOption,
+            [NSNumber numberWithBool: YES], NSConditionallySetsEnabledBindingOption, nil];
+    [button bind: @"title" toObject: model withKeyPath: @"value" options: options];
+    CHECK([[button title] isEqualToString: @"<hello>"]);
+    CHECK([button isEnabled]);
+    [button unbind: @"title"];
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
@@ -176,6 +189,7 @@ int main(void) {
     testExplicitOptionNoLeavesEditableAndEnabled();
     testTwoWayLeavesEditableAndEnabled();
     testBuiltInIsNotNilTransformerName();
+    testOneWayTitleLeavesEnabled();
     [pool drain];
     if (failures != 0)
         return 1;
