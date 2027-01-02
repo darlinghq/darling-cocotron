@@ -1822,6 +1822,8 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     [NSGraphicsContext setCurrentContext: context];
     CGContextSaveGState(port);
     CGContextClipToRect(port, rect);
+    // The layer of a view also holds what the view drew over its subviews, which is then not drawn again.
+    BOOL drawnFromLayer = NO;
     NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
     NSView *outerView = viewDrawnIntoContext;
     NSRect outerRect = rectDrawnIntoContext;
@@ -1832,6 +1834,7 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
         CGImageRef layerImg = (view->_layer != nil && ![view->_layer isHidden] && viewUsesDefaultNoOpDrawRect(view))
                 ? copyLayerImage(view->_layer) : NULL;
         if (layerImg != NULL) {
+            drawnFromLayer = YES;
             CGContextDrawImage(port, [view bounds], layerImg);
             CGImageRelease(layerImg);
         } else {
@@ -1860,14 +1863,14 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
         CGContextRestoreGState(port);
     }
 
-    if (anySubviewHasTextOverhang(view)) {
+    if (!(drawnFromLayer && NS_EXTRA(NSView, view)->_layerHasSubviewTextOverhangs) && anySubviewHasTextOverhang(view)) {
         CGContextSaveGState(port);
         CGContextClipToRect(port, rect);
         drawSubviewTextOverhangs(view, port, rect);
         CGContextRestoreGState(port);
     }
 
-    if (anySubviewShowsFocusRing(view)) {
+    if (!(drawnFromLayer && NS_EXTRA(NSView, view)->_layerHasSubviewFocusRings) && anySubviewShowsFocusRing(view)) {
         CGContextSaveGState(port);
         CGContextClipToRect(port, rect);
         drawSubviewFocusRings(view, port);
@@ -5315,6 +5318,9 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
             }
         }
         releaseSubviewSnapshot(&snapshot);
+
+        NS_EXTRA(NSView, self)->_layerHasSubviewTextOverhangs = _layer != nil && anySubviewHasTextOverhang(self);
+        NS_EXTRA(NSView, self)->_layerHasSubviewFocusRings = _layer != nil && anySubviewShowsFocusRing(self);
 
         if (anySubviewHasTextOverhang(self)) {
             BOOL previousDamageTracked = lockFocusDamageTracked;
