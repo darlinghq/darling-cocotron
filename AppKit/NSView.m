@@ -1392,7 +1392,10 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (void) translateOriginToPoint: (NSPoint) point {
-    NSUnimplementedMethod();
+    if (point.x == 0 && point.y == 0)
+        return;
+    NSRect bounds = [self bounds];
+    [self setBoundsOrigin: NSMakePoint(bounds.origin.x - point.x, bounds.origin.y - point.y)];
 }
 
 - (void) rotateByAngle: (CGFloat) angle {
