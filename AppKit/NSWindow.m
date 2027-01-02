@@ -6957,6 +6957,11 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NS_EXTRA(NSWindow, self)->_sheetContext release];
     NS_EXTRA(NSWindow, self)->_sheetContext = nil;
 
+    // The window the sheet was attached to has the keyboard again. Where it held the window system's focus for the sheet,
+    // no focus change tells it.
+    if ([sheet isKeyWindow])
+        [self makeKeyWindow];
+
     [self postNotificationName: NSWindowDidEndSheetNotification];
     [NSPopover _windowWasOrderedOut: sheet];
 }
