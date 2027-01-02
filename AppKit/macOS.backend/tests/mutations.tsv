@@ -1,0 +1,220 @@
+# name	file	search	replace (one line each; \n is a line break)
+props-level	MacOSProps.c	props->level != 0 && !popup	props->level > 0 && !popup
+props-style-resizable	MacOSProps.h	0x0Fu	0x07u
+props-style-titled	MacOSProps.c	(style_mask & MAB_STYLE_TITLED) != 0	0
+props-style-any	MacOSProps.c	(style_mask & MAB_STYLE_TITLED) != 0	1
+props-style-closable	MacOSProps.h	0x0Fu	0x0Du
+props-style-mini	MacOSProps.h	0x0Fu	0x0Bu
+props-alpha	MacOSProps.c	props->alpha != 1.0	props->alpha < 1.0
+props-shadow	MacOSProps.c	if (props->has_shadow &&	if (props->has_shadow > 1 &&
+props-shadow-titled	MacOSProps.c	 && (props->style_mask & MAB_STYLE_TITLED) == 0	
+props-ignores-mouse	MacOSProps.c	if (props->ignores_mouse)	if (props->ignores_mouse > 1)
+props-order-level	MacOSProps.c	return MAB_PROP_LEVEL;	return MAB_PROP_STYLE;
+props-order-alpha	MacOSProps.c	return MAB_PROP_ALPHA;	return MAB_PROP_SHADOW;
+props-order-shadow	MacOSProps.c	return MAB_PROP_SHADOW;	return MAB_PROP_ALPHA;
+props-style-private	MacOSProps.h	0x0Fu	0x800000Fu
+extent-floor	MacOSGeometry.c	double pw = ceil(w * scale_pct / 100.0 - EPSILON)	double pw = floor(w * scale_pct / 100.0 - EPSILON)
+extent-h-from-w	MacOSGeometry.c	ph = ceil(h * scale_pct	ph = ceil(w * scale_pct
+extent-scale-min	MacOSGeometry.c	scale_pct < MAB_SCALE_PCT_MIN	scale_pct < 1
+extent-scale-max	MacOSGeometry.c	scale_pct > MAB_SCALE_PCT_MAX	scale_pct > 1000
+extent-at-least-one	MacOSGeometry.c	if (!(pw >= 1))\n        pw = 1;	if (!(pw >= 1))\n        pw = 0;
+extent-nan	MacOSGeometry.c	!isfinite(w) || !isfinite(h) ||	!isfinite(h) ||
+scale120-round	MacOSGeometry.c	* 120 + 50) / 100	* 120) / 100
+scale-pct-truncate	MacOSGeometry.c	return (uint32_t) lround(factor * 100.0);	return (uint32_t) (factor * 100.0);
+base-y-flip	MacOSGeometry.c	*by = (main_max_y - gy) - frame.y;	*by = gy - frame.y;
+base-y-origin	MacOSGeometry.c	*by = (main_max_y - gy) - frame.y;	*by = (main_max_y - gy);
+base-x-origin	MacOSGeometry.c	*bx = gx - frame.x;	*bx = gx;
+damage-reset-not-full	MacOSGeometry.c	*damage = (mab_damage){.full = 1};	*damage = (mab_damage){.full = 0};
+damage-clip-x0	MacOSGeometry.c	if (x0 < 0)\n        x0 = 0;	if (x0 < -100)\n        x0 = 0;
+damage-clip-y0	MacOSGeometry.c	if (y0 < 0)\n        y0 = 0;	if (y0 < -100)\n        y0 = 0;
+damage-clip-x1	MacOSGeometry.c	if (x1 > backing_w)\n        x1 = backing_w;	if (x1 > backing_w + 100)\n        x1 = backing_w;
+damage-clip-y1	MacOSGeometry.c	if (y1 > backing_h)\n        y1 = backing_h;	if (y1 > backing_h + 100)\n        y1 = backing_h;
+damage-outside	MacOSGeometry.c	if (!(x1 > x0) || !(y1 > y0))\n        return;	if (!(x1 >= x0) || !(y1 >= y0))\n        return;
+damage-empty-w	MacOSGeometry.c	if (dirty.w <= 0 || dirty.h <= 0)	if (dirty.w < 0 || dirty.h <= 0)
+damage-empty-h	MacOSGeometry.c	if (dirty.w <= 0 || dirty.h <= 0)	if (dirty.w <= 0 || dirty.h < 0)
+damage-finite-x	MacOSGeometry.c	!isfinite(dirty.x) ||	0 ||
+damage-finite-y	MacOSGeometry.c	!isfinite(dirty.y) ||	0 ||
+damage-finite-w	MacOSGeometry.c	!isfinite(dirty.w) ||	0 ||
+damage-finite-h	MacOSGeometry.c	!isfinite(dirty.h) ||	0 ||
+damage-first-rect	MacOSGeometry.c	if (!damage->has_rect) {	if (0) {
+damage-union-x0	MacOSGeometry.c	if (x0 < damage->x0)	if (x0 > damage->x0)
+damage-union-y0	MacOSGeometry.c	if (y0 < damage->y0)	if (y0 > damage->y0)
+damage-union-x1	MacOSGeometry.c	if (x1 > damage->x1)	if (x1 < damage->x1)
+damage-union-y1	MacOSGeometry.c	if (y1 > damage->y1)	if (y1 < damage->y1)
+damage-pending-full	MacOSGeometry.c	return damage->full || damage->has_rect;	return damage->has_rect;
+damage-pending-rect	MacOSGeometry.c	return damage->full || damage->has_rect;	return damage->full;
+damage-take-full	MacOSGeometry.c	if (!damage->full && damage->has_rect) {	if (damage->has_rect) {
+damage-take-none	MacOSGeometry.c	if (!damage->full && damage->has_rect) {	if (!damage->full) {
+damage-take-clears-full	MacOSGeometry.c	damage->full = 0;\n    damage->has_rect = 0;\n    return rect;	damage->has_rect = 0;\n    return rect;
+damage-take-clears-rect	MacOSGeometry.c	damage->full = 0;\n    damage->has_rect = 0;\n    return rect;	damage->full = 0;\n    return rect;
+transform-no-flip	MacOSGeometry.c	{px_w / w, 0, 0, -(px_h / h), 0, px_h}	{px_w / w, 0, 0, (px_h / h), 0, px_h}
+transform-origin	MacOSGeometry.c	{px_w / w, 0, 0, -(px_h / h), 0, px_h}	{px_w / w, 0, 0, -(px_h / h), 0, 0}
+transform-odd-origin	MacOSGeometry.c	{px_w / w, 0, 0, -(px_h / h), 0, px_h}	{px_w / w, 0, 0, -(px_h / h), 0, px_h / 2 * 2}
+transform-x-offset	MacOSGeometry.c	{px_w / w, 0, 0, -(px_h / h), 0, px_h}	{px_w / w, 0, 0, -(px_h / h), 1, px_h}
+transform-x-scale	MacOSGeometry.c	{px_w / w, 0, 0,	{px_h / h, 0, 0,
+transform-y-scale	MacOSGeometry.c	-(px_h / h), 0, px_h}	-(px_w / w), 0, px_h}
+transform-whole-scale	MacOSGeometry.c	{px_w / w, 0, 0, -(px_h / h), 0, px_h}	{ceil(px_w / w), 0, 0, -ceil(px_h / h), 0, px_h}
+damage-scale	MacOSGeometry.c	double sx = backing_w / w, sy = backing_h / h;	double sx = 1.0, sy = 1.0;
+damage-scale-x	MacOSGeometry.c	double sx = backing_w / w, sy = backing_h / h;	double sx = backing_h / h, sy = backing_h / h;
+damage-scale-y	MacOSGeometry.c	double sx = backing_w / w, sy = backing_h / h;	double sx = backing_w / w, sy = backing_w / w;
+damage-margin-x0	MacOSGeometry.c	x0 = floor(dirty.x * sx) - 1	x0 = floor(dirty.x * sx)
+damage-margin-x1	MacOSGeometry.c	x1 = ceil((dirty.x + dirty.w) * sx) + 1	x1 = ceil((dirty.x + dirty.w) * sx)
+damage-margin-y0	MacOSGeometry.c	y0 = floor(backing_h - (dirty.y + dirty.h) * sy) - 1	y0 = floor(backing_h - (dirty.y + dirty.h) * sy)
+damage-margin-y1	MacOSGeometry.c	y1 = ceil(backing_h - dirty.y * sy) + 1	y1 = ceil(backing_h - dirty.y * sy)
+damage-ceil-x0	MacOSGeometry.c	x0 = floor(dirty.x * sx) - 1	x0 = ceil(dirty.x * sx) - 1
+damage-floor-x1	MacOSGeometry.c	x1 = ceil((dirty.x + dirty.w) * sx) + 1	x1 = floor((dirty.x + dirty.w) * sx) + 1
+damage-ceil-y0	MacOSGeometry.c	y0 = floor(backing_h - (dirty.y + dirty.h) * sy) - 1	y0 = ceil(backing_h - (dirty.y + dirty.h) * sy) - 1
+damage-floor-y1	MacOSGeometry.c	y1 = ceil(backing_h - dirty.y * sy) + 1	y1 = floor(backing_h - dirty.y * sy) + 1
+damage-no-y-flip	MacOSGeometry.c	y0 = floor(backing_h - (dirty.y + dirty.h) * sy) - 1, y1 = ceil(backing_h - dirty.y * sy) + 1	y0 = floor(dirty.y * sy) - 1, y1 = ceil((dirty.y + dirty.h) * sy) + 1
+damage-no-window	MacOSGeometry.c	|| !(w > 0) || !(h > 0)	|| 0
+extent-max-w	MacOSGeometry.c	if (pw > MAB_MAX_DIM || ph > MAB_MAX_DIM)	if (pw > MAB_MAX_DIM + 1 || ph > MAB_MAX_DIM)
+extent-max-h	MacOSGeometry.c	if (pw > MAB_MAX_DIM || ph > MAB_MAX_DIM)	if (pw > MAB_MAX_DIM || ph > MAB_MAX_DIM + 1)
+extent-max-both	MacOSGeometry.c	if (pw > MAB_MAX_DIM || ph > MAB_MAX_DIM)	if (pw > MAB_MAX_DIM && ph > MAB_MAX_DIM)
+extent-epsilon-w	MacOSGeometry.c	double pw = ceil(w * scale_pct / 100.0 - EPSILON)	double pw = ceil(w * scale_pct / 100.0)
+extent-epsilon-h	MacOSGeometry.c	ph = ceil(h * scale_pct / 100.0 - EPSILON)	ph = ceil(h * scale_pct / 100.0)
+extent-epsilon-sign	MacOSGeometry.c	pw = ceil(w * scale_pct / 100.0 - EPSILON)	pw = ceil(w * scale_pct / 100.0 + EPSILON)
+present-redo	MacOSGeometry.c	if (generation_then != generation_now)	if (generation_then > generation_now)
+present-redo-never	MacOSGeometry.c	return MAB_PRESENT_REDO;\n    return presented	return MAB_PRESENT_KEEP;\n    return presented
+present-done	MacOSGeometry.c	return presented ? MAB_PRESENT_DONE : MAB_PRESENT_KEEP;	return MAB_PRESENT_DONE;
+present-keep	MacOSGeometry.c	return presented ? MAB_PRESENT_DONE : MAB_PRESENT_KEEP;	return MAB_PRESENT_KEEP;
+scale-announce	MacOSGeometry.c	if (live_pct != announced_pct)	if (live_pct < announced_pct)
+scale-stale-context	MacOSGeometry.c	return context_pct != 0 && context_pct != live_pct ? MAB_SCALE_REBUILD : MAB_SCALE_KEEP;	return MAB_SCALE_KEEP;
+scale-no-context	MacOSGeometry.c	return context_pct != 0 && context_pct != live_pct	return context_pct != live_pct
+scale-rebuild-same	MacOSGeometry.c	return context_pct != 0 && context_pct != live_pct	return context_pct != 0
+extent-epsilon-big	MacOSGeometry.c	#define EPSILON 1e-9	#define EPSILON 0.1
+extent-epsilon-1e4	MacOSGeometry.c	#define EPSILON 1e-9	#define EPSILON 1e-4
+damage-no-height	MacOSGeometry.c	|| !(w > 0) || !(h > 0)	|| !(w > 0)
+damage-no-width	MacOSGeometry.c	|| !(w > 0) || !(h > 0)	|| !(h > 0)
+show-flush-always	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return 1;
+show-flush-never	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return 0;
+show-flush-no-backing	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return mab_damage_pending(damage);
+show-flush-no-damage	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return has_backing;
+show-flush-full-only	MacOSGeometry.c	return has_backing && mab_damage_pending(damage);	return has_backing && damage->full;
+order-show-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
+order-above-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];
+order-below-no-flush	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [_cgsWindow orderWindow: kCGSOrderBelow relativeTo: [self windowForNumber: otherNumber]];
+order-flush-before-order	MacOSWindow.m	    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];\n    [self flushAfterShowing];	    [self flushAfterShowing];\n    [_cgsWindow orderWindow: kCGSOrderAbove relativeTo: [self windowForNumber: otherNumber]];
+focus-gain-first	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported) {	    if (0) {
+focus-gain-only	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported) {	    if (_keyFocus != _focusReported) {
+focus-gain-returns	MacOSWindowEvents.m	    return _focusReported;\n}	    return YES;\n}
+focus-invisible	MacOSWindowEvents.m	(![_delegate isVisible] || [self blockedByModalSession]))	([self blockedByModalSession]))
+focus-modal-report	MacOSWindowEvents.m	(![_delegate isVisible] || [self blockedByModalSession]))	(![_delegate isVisible]))
+focus-same	MacOSWindowEvents.m	_delegate == nil || _keyFocus == _focusReported)	_delegate == nil)
+focus-invalidated	MacOSWindowEvents.m	if (_invalidated || _delegate == nil || _keyFocus	if (_delegate == nil || _keyFocus
+focus-pending-kept	MacOSWindowEvents.m	    _focusReportPending = NO;\n    [self reportFocus];	    [self reportFocus];
+focus-swap	MacOSWindowEvents.m	    if (_keyFocus) {\n        NSWindow *keyBefore	    if (!_keyFocus) {\n        NSWindow *keyBefore
+focus-last-state	MacOSWindowEvents.m	    _keyFocus = focused;	    _keyFocus = YES;
+focus-one-pass	MacOSWindowEvents.m	    if (_focusReportPending)\n        return;\n    _focusReportPending = YES;	    _focusReportPending = YES;
+focus-reported	MacOSWindowEvents.m	    _focusReported = _keyFocus;\n    // The report runs	    // The report runs
+focus-settled-report	MacOSWindowEvents.m	        [display hostActivated: delegate keyBefore: keyBefore];	        (void) keyBefore, (void) display;
+focus-keywin-invalid	MacOSWindowEvents.m	if (_invalidated || _delegate == nil || ![_delegate isVisible])\n        return nil;	if (_delegate == nil || ![_delegate isVisible])\n        return nil;
+focus-keywin-modal	MacOSWindowEvents.m	[self blockedByModalSession] ? [NSApp modalWindow] : _delegate;	_delegate;
+focus-keywin-sheet	MacOSWindowEvents.m	for (NSWindow *sheet = [target attachedSheet];	for (NSWindow *sheet = nil;
+focus-keywin-sheet-shown	MacOSWindowEvents.m	return [target isVisible] ? target : nil;	return target;
+focus-blocked-none	MacOSWindowEvents.m	return [NSApp modalWindow] != nil &&	return
+focus-blocked-modal	MacOSWindowEvents.m	![NSApp _isModalWindowOrItsSheet: _delegate] &&	1 &&
+focus-blocked-works	MacOSWindowEvents.m	&& ![_delegate worksWhenModal];	&& 1;
+focus-keys-target	MacOSDisplay.m	    if (target == nil)\n        return [super	    if (0)\n        return [super
+focus-keys-apply	MacOSDisplay.m	    [named applyPendingFocusGain];\n	<empty>
+focus-keys-program	MacOSDisplay.m	[(_programKeyWindow != nil ? _programKeyWindow : named) keyEventWindow]	[named keyEventWindow]
+focus-note-host	MacOSDisplay.m	key != _hostKeyWindow && [key keyEventWindow] != nil)	[key keyEventWindow] != nil)
+focus-note-hidden	MacOSDisplay.m	key != _hostKeyWindow && [key keyEventWindow] != nil)	key != _hostKeyWindow)
+focus-note-clear	MacOSDisplay.m	    else if (key != _programKeyWindow || [_programKeyWindow keyEventWindow] == nil)\n        _programKeyWindow = nil;	<empty>
+focus-note-clear-hidden	MacOSDisplay.m	key != _programKeyWindow || [_programKeyWindow keyEventWindow] == nil)	key != _programKeyWindow)
+focus-keys-location	MacOSDisplay.m	*location = [target mouseLocationOutsideOfEventStream];	*location = NSZeroPoint;
+focus-keys-number	MacOSDisplay.m	*windowNumber = [target windowNumber];	*windowNumber = [[NSApp keyWindow] windowNumber];
+focus-keys-match	MacOSDisplay.m	if ([window windowNumber] == number)	if ([window windowNumber] != number)
+focus-settled-arrival	MacOSWindowEvents.m	    if (focused)\n        [_display hostFocusSettled];\n	<empty>
+focus-apply-pending	MacOSWindowEvents.m	    if (_keyFocus && !_focusReported) {	    if (_focusReportPending && _keyFocus && !_focusReported) {
+focus-target-program	MacOSDisplay.m	[(_programKeyWindow != nil ? _programKeyWindow : named) keyEventWindow]	[(_programKeyWindow != nil ? nil : named) keyEventWindow]
+focus-settled-key	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWindowOf: [NSApp keyWindow]];	    _hostKeyWindow = nil;
+focus-activated-third	MacOSDisplay.m	    if (key == window || key == before) {	    if ((key == window || key == before) || 1) {
+focus-registered	MacOSDisplay.m	platform == nil || CFArrayGetFirstIndexOfValue(_windows, CFRangeMake(0, CFArrayGetCount(_windows)), platform) < 0	platform == nil
+focus-before-registered	MacOSDisplay.m	    _hostKeyWindow = [self registeredPlatformWindowOf: before];	    _hostKeyWindow = (MacOSWindow *) [before _platformWindow];
+popup-level	MacOSProps.c	menu_like && level > 0 &&	menu_like && level >= 0 &&
+popup-style	MacOSProps.c	return menu_like && level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return menu_like && level > 0;
+popup-shadow	MacOSProps.c	props->has_shadow && !popup	props->has_shadow
+menu-window-agent	MacOSProps.c	 && state->regular	
+menu-window-early	MacOSProps.c	 && state->running	
+menu-window-hidden	MacOSProps.c	 && !state->hidden	
+menu-window-twice	MacOSProps.c	 && !state->strip_shown	
+menu-window-empty	MacOSProps.c	state->items > 0	state->items >= 0
+menu-window-wide	MacOSProps.c	width > screen ? screen : width	width
+menu-items	MacOSMenuTable.c	table->count == MAB_MENU_ITEMS	table->count == MAB_MENU_ITEMS - 1
+menu-depth	MacOSMenuTable.c	depth > MAB_MENU_DEPTH	depth > MAB_MENU_DEPTH + 1
+menu-bar	MacOSMenuTable.c	table->bar >= MAB_MENU_BAR	table->bar > MAB_MENU_BAR
+menu-bar-count	MacOSMenuTable.c	table->bar += parent == 0;	table->bar++;
+menu-key-kind	MacOSMenuTable.c	kind == DH_MENU_ITEM && key_ok(key)	key_ok(key)
+menu-key-ok	MacOSMenuTable.c	return (key > 0x20 && key <= 0x7F)	return (key > 0x20 && key <= 0xFF)
+menu-key-command	MacOSMenuTable.c	 && (flags & (1u << 20)) != 0	<empty>
+menu-key-shift	MacOSMenuTable.c	(flags & (1u << 17)) != 0 ? DH_MOD_SHIFT : 0	0
+menu-title-limit	MacOSMenuTable.c	item->title_len + size > MAB_MENU_TITLE	item->title_len >= MAB_MENU_TITLE
+menu-text-limit	MacOSMenuTable.c	 || table->text_len + size > MAB_MENU_TEXT	 || table->text_len >= MAB_MENU_TEXT + 64
+menu-control	MacOSMenuTable.c	if (n == 0 || c < 0x20 || c == 0x7F)	if (n == 0 || c < 0x20)
+menu-c1	MacOSMenuTable.c	(n == 2 && c < 0xA0) || 	<empty>
+menu-surrogate	MacOSMenuTable.c	 || (c >= 0xD800 && c < 0xE000)	<empty>
+menu-overlong	MacOSMenuTable.c	c < 0x10000 || 	<empty>
+menu-past-unicode	MacOSMenuTable.c	 || c > 0x10FFFF	<empty>
+menu-continuation	MacOSMenuTable.c	(s[i] & 0xC0) != 0x80	s[i] == 0
+menu-parent	MacOSMenuTable.c	item->parent = parent;	<empty>
+menu-equal-items	MacOSMenuTable.c	memcmp(a->items, b->items, a->count * sizeof a->items[0]) == 0 && 	<empty>
+menu-equal-text	MacOSMenuTable.c	 && memcmp(a->text, b->text, a->text_len) == 0	<empty>
+menu-equal-count	MacOSMenuTable.c	a->count == b->count && 	<empty>
+menu-clear	MacOSMenuTable.c	table->count = table->bar = table->text_len = 0;	table->count = table->text_len = 0;
+props-level-titled	MacOSProps.c	return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;	return 0;
+props-level-titled-any	MacOSProps.c	return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;	return level != 0;
+props-level-zero	MacOSProps.c	return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;	return (style_mask & MAB_STYLE_TITLED) != 0;
+min-correct-width	MacOSGeometry.c	*want_w = host_w < min_w ? min_w : host_w;	*want_w = min_w;
+min-correct-height	MacOSGeometry.c	*want_h = host_h < min_h ? min_h : host_h;	*want_h = host_h;
+min-correct-loop	MacOSGeometry.c	    if (host_w == last_w && host_h == last_h)\n        return 0;\n	<empty>
+min-correct-ok	MacOSGeometry.c	if (host_w >= min_w && host_h >= min_h)	if (host_w >= min_w || host_h >= min_h)
+min-correct-nan	MacOSGeometry.c	!isfinite(host_w) || 	<empty>
+min-correct-last	MacOSGeometry.c	host_w == last_w && host_h == last_h	host_w == last_w || host_h == last_h
+
+popup-menu-like	MacOSProps.c	return menu_like && level > 0	return level > 0
+popup-anylevel	MacOSProps.c	return menu_like && level > 0	return menu_like
+popup-borderless	MacOSProps.c	return menu_like && level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;	return menu_like && level > 0;
+ignored-borderless	MacOSProps.c	 || (style_mask & MAB_STYLE_FRAME_BITS) == 0;	;
+ignored-popup	MacOSProps.c	if (level == 0 || mab_is_popup(level, style_mask, menu_like))	if (level == 0)
+ignored-zero	MacOSProps.c	if (level == 0 || mab_is_popup(level, style_mask, menu_like))	if (mab_is_popup(level, style_mask, menu_like))
+menubar-own-wake	MacOSProps.c	if (state->own_wake || state->building	if (state->building
+menubar-building	MacOSProps.c	state->own_wake || state->building ||	state->own_wake ||
+menubar-choices	MacOSProps.c	state->choices != 0 ||	<empty>
+menubar-menu	MacOSProps.c	!state->has_menu ||	<empty>
+menubar-running	MacOSProps.c	 || !state->running)	)
+menubar-wait-le	MacOSProps.c	if (wait <= 0 || wait > state->gap)	if (wait < 0 || wait > state->gap)
+menubar-wait-clock	MacOSProps.c	if (wait <= 0 || wait > state->gap)	if (wait <= 0)
+menubar-wait-value	MacOSProps.c	*wait_out = wait;	*wait_out = state->gap;
+menubar-wait-sign	MacOSProps.c	state->last + state->gap - state->now	state->now + state->gap - state->last
+choice-count	MacOSProps.c	if (number == 0 || number > count)	if (number == 0 || number > count + 1)
+choice-index	MacOSProps.c	return (long) number - 1;	return (long) number;
+quit-asked	MacOSProps.c	quit->asked = 1;\n    return !terminating;	return !terminating;
+quit-terminating	MacOSProps.c	quit->asked = 1;\n    return !terminating;	quit->asked = 1;\n    return 1;
+quit-ended-terminating	MacOSProps.c	if (!quit->asked || terminating)	if (!quit->asked)
+quit-ended-asked	MacOSProps.c	if (!quit->asked || terminating)	if (terminating)
+quit-ended-clear	MacOSProps.c	    quit->asked = 0;\n    return 1;	    return 1;
+window-hide-timer	MacOSProps.c	return visible || timer_armed ?	return visible ?
+window-hide-visible	MacOSProps.c	return visible || timer_armed ?	return timer_armed ?
+window-refit	MacOSProps.c	return width_changed ? MAB_MENU_WINDOW_REFIT : MAB_MENU_WINDOW_NONE;	return MAB_MENU_WINDOW_NONE;
+window-refit-always	MacOSProps.c	return width_changed ? MAB_MENU_WINDOW_REFIT : MAB_MENU_WINDOW_NONE;	return MAB_MENU_WINDOW_REFIT;
+window-arm-timer	MacOSProps.c	return timer_armed ? MAB_MENU_WINDOW_NONE : MAB_MENU_WINDOW_ARM;	return MAB_MENU_WINDOW_ARM;
+window-orders-in	MacOSProps.c	return !visible;	return 1;
+
+opaque-ignored-popup	MacOSProps.c	return !opaque && !popup;	return !opaque;
+opaque-ignored-never	MacOSProps.c	return !opaque && !popup;	return 0;
+opaque-ignored-opaque	MacOSProps.c	return !opaque && !popup;	return !popup;
+ignored-level	MacOSProps.c	    if (props->level != 0 && !popup)\n        ignored |= MAB_IGNORED_LEVEL;	    if (props->level < 0 && !popup)\n        ignored |= MAB_IGNORED_LEVEL;
+ignored-style	MacOSProps.c	    if (!mab_style_ok(props->style_mask))\n        ignored |= MAB_IGNORED_STYLE;	    if (0)\n        ignored |= MAB_IGNORED_STYLE;
+ignored-alpha	MacOSProps.c	    if (props->alpha != 1.0)\n        ignored |= MAB_IGNORED_ALPHA;	    if (props->alpha < 1.0)\n        ignored |= MAB_IGNORED_ALPHA;
+ignored-shadow-popup	MacOSProps.c	    if (props->has_shadow && !popup && (props->style_mask & MAB_STYLE_TITLED) == 0)\n        ignored |= MAB_IGNORED_SHADOW;	    if (props->has_shadow && (props->style_mask & MAB_STYLE_TITLED) == 0)\n        ignored |= MAB_IGNORED_SHADOW;
+ignored-shadow-titled	MacOSProps.c	    if (props->has_shadow && !popup && (props->style_mask & MAB_STYLE_TITLED) == 0)\n        ignored |= MAB_IGNORED_SHADOW;	    if (props->has_shadow && !popup)\n        ignored |= MAB_IGNORED_SHADOW;
+ignored-mouse	MacOSProps.c	    if (props->ignores_mouse)\n        ignored |= MAB_IGNORED_MOUSE;	<empty>
+effective-style	MacOSProps.c	return mab_style_ok(style_mask) ? style_mask : style_mask & ~(uint64_t) MAB_STYLE_FRAME_BITS;	return style_mask;
+effective-style-all	MacOSProps.c	style_mask & ~(uint64_t) MAB_STYLE_FRAME_BITS;	0;
+menu-like-class	MacOSProps.c	return class_match || ((style_mask	return ((style_mask
+menu-like-private	MacOSProps.c	(style_mask & MAB_STYLE_PRIVATE) != 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0	(style_mask & MAB_STYLE_PRIVATE) != 0
+menu-like-any	MacOSProps.c	return class_match || ((style_mask & MAB_STYLE_PRIVATE) != 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0);	return class_match || style_mask != 0;
+level-set-popup	MacOSProps.c	return popup ? value <= 0 : value != 0;	return popup ? value < 0 : value != 0;
+level-set-normal	MacOSProps.c	return popup ? value <= 0 : value != 0;	return popup ? value <= 0 : value > 0;
+opaque-set	MacOSProps.c	return !opaque && !translucent;	return !opaque;
+opaque-set-translucent	MacOSProps.c	return !opaque && !translucent;	return !translucent;

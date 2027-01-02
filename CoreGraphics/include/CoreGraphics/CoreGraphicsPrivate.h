@@ -181,6 +181,9 @@ typedef struct {
 	// What is behind the window shows through the alpha of its pixels. Not every window system can do
 	// this (see -[CGSConnection supportsTranslucentToplevels]); then the window is opaque.
 	bool translucent;
+	// The frame the window asks for, as bits of NSWindowStyleMask (0: none). Only a backend whose window system draws
+	// the frame from it reads this (macOS.backend).
+	unsigned int frameStyle;
 } CGSToplevelAttributes;
 
 extern CGError CGSSetWindowOpacity(CGSConnectionID cid, CGSWindowID wid, bool isOpaque);
@@ -936,6 +939,9 @@ extern size_t _CGKeyLayoutCharacters(CGKeyCode key, CGEventFlags flags, UniChar*
 // CGEventKeyboardSetUnicodeString() is returned as it is for both; otherwise the characters follow the
 // event's key code and flags. Returns the number of UTF-16 units written to out (at most max).
 extern size_t _CGEventGetKeyCharacters(CGEventRef event, bool ignoringModifiers, UniChar* out, size_t max);
+// Makes the keyboard event have no characters at all (NSEvent gives empty strings): what a dead key needs. Unlike
+// CGEventKeyboardSetUnicodeString() with a length of 0, which gives the characters of the key code back.
+extern void _CGEventKeyboardSetNoCharacters(CGEventRef event);
 
 #ifdef __OBJC__
 @class CGSConnection;

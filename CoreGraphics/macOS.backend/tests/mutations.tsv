@@ -1,0 +1,218 @@
+# name	file	search	replace (one line each)
+geom-px-floor	CGSMacOSGeom.c	double px = ceil(	double px = floor(
+geom-frame-y	CGSMacOSGeom.c	d->y = (int32_t) lround(main_max_y - frame.y - frame.h);	d->y = (int32_t) lround(main_max_y - frame.y);
+geom-global-no-scale	CGSMacOSGeom.c	double local_x = px * 100.0 / scale_pct,	double local_x = px * 1.0,
+geom-global-origin-y	CGSMacOSGeom.c	*gy = (main_max_y - frame.y - frame.h) + local_y;	*gy = (main_max_y - frame.y) + local_y;
+geom-max-top-scale	CGSMacOSGeom.c	CGS_SCALE_PCT_MAX / 100.0	2.0
+geom-max-below-px	CGSMacOSGeom.c	return max < px ? px : max;	return max;
+geom-damage-finite	CGSMacOSGeom.c	if (!isfinite(damage.x) ||	if (!isfinite(damage.y) ||
+geom-damage-no-clip	CGSMacOSGeom.c	    if (x1 > bw)\n        x1 = bw;	    if (x1 > bw + 100)\n        x1 = bw;
+geom-utf8-boundary	CGSMacOSGeom.c	& 0xC0) == 0x80	& 0xC0) == 0x40
+geom-scale120-round	CGSMacOSGeom.c	* 100 + 60) / 120	* 100) / 120
+geom-backing-scale-floor	CGSMacOSGeom.c	(scale_pct + 99) / 100	scale_pct / 100
+geom-scale-valid-max	CGSMacOSGeom.c	scale_pct <= CGS_SCALE_PCT_MAX	scale_pct < CGS_SCALE_PCT_MAX
+event-move-routed	CGSMacOSEvent.c	out->route_to_window = host_type != DH_EV_MOUSE_MOVE;	out->route_to_window = 1;
+event-right-button	CGSMacOSEvent.c	CGS_CGEVENT_MOUSE_MOVED, CGS_CGEVENT_RIGHT_MOUSE_DOWN, CGS_CGEVENT_RIGHT_MOUSE_UP,	CGS_CGEVENT_MOUSE_MOVED, CGS_CGEVENT_LEFT_MOUSE_DOWN, CGS_CGEVENT_RIGHT_MOUSE_UP,
+event-left-down-type	CGSMacOSEvent.c	CGS_CGEVENT_LEFT_MOUSE_DOWN, CGS_CGEVENT_LEFT_MOUSE_UP,\n	CGS_CGEVENT_LEFT_MOUSE_UP, CGS_CGEVENT_LEFT_MOUSE_DOWN,\n
+event-held-set	CGSMacOSEvent.c	win->held |= 1u << ev->code;	win->held |= 1u;
+event-held-clear	CGSMacOSEvent.c	win->held &= ~(1u << ev->code);	win->held = 0;
+event-release-clear	CGSMacOSEvent.c	    win->held = 0;\n    return n;	    return n;
+event-release-all	CGSMacOSEvent.c	for (uint32_t button = 0; button < 32 && n < max; button++) {	for (uint32_t button = 0; button < 1 && n < max; button++) {
+event-release-position	CGSMacOSEvent.c	button, win->last_x, win->last_y, win->last_flags, 0, &out[n]	button, 0, 0, win->last_flags, 0, &out[n]
+event-scale-stored	CGSMacOSEvent.c	        win->scale_pct = scale;\n	        win->scale_pct = win->scale_pct;\n
+event-size-only	CGSMacOSEvent.c	if (!cgs_scale_pct_valid(scale) || scale == win->scale_pct)	if (!cgs_scale_pct_valid(scale))
+event-clamp	CGSMacOSEvent.c	out->clamped = ev->x > (int32_t) win->max_w || ev->y > (int32_t) win->max_h;	out->clamped = 0;
+event-click-state	CGSMacOSEvent.c	out->click_state = 1;	out->click_state = 0;
+event-flag-command	CGSMacOSEvent.c	flags |= CGS_FLAG_COMMAND;	flags |= CGS_FLAG_CONTROL;
+event-time	CGSMacOSEvent.c	dh_u64(ev->time_lo, ev->time_hi), out);	ev->time_lo, out);
+event-focus-sense	CGSMacOSEvent.c	out->focused = ev->code != 0;	out->focused = ev->code == 0;
+event-close	CGSMacOSEvent.c	out->kind = CGS_ACTION_CLOSE;	out->kind = CGS_ACTION_NONE;
+event-log-once	CGSMacOSEvent.c	int first = !(*mask & bit);	int first = 1;
+event-screens	CGSMacOSEvent.c	out->kind = ev->type == DH_EV_SCREEN_CHANGED ? CGS_ACTION_SCREENS : CGS_ACTION_NONE;	out->kind = CGS_ACTION_NONE;
+present-row-multiple	CGSMacOSPresent.c	now->row_bytes % 4 != 0 ||	0 ||
+present-row-width	CGSMacOSPresent.c	now->row_bytes < 4u * now->w	now->row_bytes < 4u
+present-size-max	CGSMacOSPresent.c	now->w > max_w || now->h > max_h	now->w > max_w
+present-too-big	CGSMacOSPresent.c	> UINT32_MAX)	> (uint64_t) UINT32_MAX * 2)
+present-no-owner	CGSMacOSPresent.c	if (now->owner == NULL)	if (0)
+present-first-full	CGSMacOSPresent.c	int replaced = !last->presented ||	int replaced = 0 ||
+present-replaced-scale	CGSMacOSPresent.c	 || last->scale_pct != now->scale_pct;	;
+present-replaced-owner	CGSMacOSPresent.c	last->owner != now->owner ||	<empty>
+present-replaced-stride	CGSMacOSPresent.c	 || last->row_bytes != now->row_bytes	<empty>
+present-empty-call	CGSMacOSPresent.c	plan->call = 0;	plan->call = 1;
+present-one-rect	CGSMacOSPresent.c	plan->n_rects = 1;\n    plan->rect = damage;	plan->n_rects = 0;
+present-list-17	CGSMacOSPresent.c	count > DH_MAX_RECTS	count > DH_MAX_RECTS + 1
+present-list-null	CGSMacOSPresent.c	 || rects == NULL	<empty>
+present-classify-gone	CGSMacOSPresent.c	case DH_E_PROVIDER_GONE:\n	case DH_E_PROVIDER_GONE + 100:\n
+present-classify-timeout	CGSMacOSPresent.c	case DH_E_TIMEOUT:\n        return CGS_STATUS_TIMEOUT;	case DH_E_TIMEOUT:\n        return CGS_STATUS_OTHER;
+present-retry-delays	CGSMacOSPresent.c	{50, 100, 200, 400, 800}	{50, 100, 200, 400, 400}
+present-retry-armed	CGSMacOSPresent.c	    if (retry->armed)\n        return CGS_RETRY_NONE;	    if (0)\n        return CGS_RETRY_NONE;
+present-retry-exhausted	CGSMacOSPresent.c	        retry->done = 0;\n        return CGS_RETRY_EXHAUSTED;	        return CGS_RETRY_EXHAUSTED;
+present-retry-success-reset	CGSMacOSPresent.c	    retry->armed = 0;\n    retry->done = 0;\n    return was_armed;	    retry->armed = 0;\n    return was_armed;
+present-retry-fired	CGSMacOSPresent.c	    retry->armed = 0;\n}\n\nint cgs_retry_succeeded	}\n\nint cgs_retry_succeeded
+host-global-lock	CGSMacOSHost.c	#include <dlfcn.h>	#include <dlfcn.h>\n#include <pthread.h>\nstatic pthread_mutex_t g_mu = PTHREAD_MUTEX_INITIALIZER;
+host-global-lock	CGSMacOSHost.c	out->status = cgs_host_note(host, host->api.present(host->conn, win->handle, &pd, now->bytes, bytes, rects, plan.n_rects));	pthread_mutex_lock(&g_mu);\n    out->status = cgs_host_note(host, host->api.present(host->conn, win->handle, &pd, now->bytes, bytes, rects, plan.n_rects));\n    pthread_mutex_unlock(&g_mu);
+host-global-lock	CGSMacOSHost.c	    return cgs_host_note(host, host->api.window_set(host->conn, win->handle, what, d, utf8, bytes));	    pthread_mutex_lock(&g_mu);\n    int32_t st = cgs_host_note(host, host->api.window_set(host->conn, win->handle, what, d, utf8, bytes));\n    pthread_mutex_unlock(&g_mu);\n    return st;
+host-destroy-waits	CGSMacOSHost.c	if (atomic_load(&win->dead) && pthread_mutex_trylock(&win->lock) == 0) {	if (atomic_load(&win->dead) && pthread_mutex_lock(&win->lock) == 0) {
+host-destroy-lock-held	CGSMacOSHost.c	    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));	    pthread_mutex_lock(&win->lock);\n    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));\n    pthread_mutex_unlock(&win->lock);
+host-destroy-drops-owner	CGSMacOSHost.c	        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));\n    settle(win);	        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));
+host-present-settle	CGSMacOSHost.c	        out->retry_ms = CGS_RETRY_NONE;\n    }\n    settle(win);	        out->retry_ms = CGS_RETRY_NONE;\n    }
+host-discard-unlocked	CGSMacOSHost.c	void cgs_hwin_discard(cgs_hwin *win) {\n    pthread_mutex_lock(&win->lock);\n    drop_backing(win);\n    pthread_mutex_unlock(&win->lock);	void cgs_hwin_discard(cgs_hwin *win) {\n    drop_backing(win);
+host-presented-after-fail	CGSMacOSHost.c	win->backing.presented = out->cls == CGS_STATUS_OK;	win->backing.presented = 1;
+host-stride-bytes	CGSMacOSHost.c	now->row_bytes / 4, now->scale_pct, 0}	now->row_bytes, now->scale_pct, 0}
+host-fixed-scale	CGSMacOSHost.c	now->row_bytes / 4, now->scale_pct, 0}	now->row_bytes / 4, 100, 0}
+host-null-rects	CGSMacOSHost.c	const dh_rect *rects = plan.n_rects == 0 ? NULL : request->use_list ? request->rects : &plan.rect;	const dh_rect *rects = NULL;
+host-max-from-w	CGSMacOSHost.c	win->max_w = desc->max_w;	win->max_w = desc->w;
+host-max-from-h	CGSMacOSHost.c	win->max_h = desc->max_h;	win->max_h = desc->h;
+host-retry-cancel-noop	CGSMacOSHost.c	void cgs_hwin_retry_cancel(cgs_hwin *win) {\n    pthread_mutex_lock(&win->state);\n    cgs_retry_cancel(&win->retry);	void cgs_hwin_retry_cancel(cgs_hwin *win) {\n    pthread_mutex_lock(&win->state);
+host-retry-cancel-locks-window	CGSMacOSHost.c	void cgs_hwin_retry_cancel(cgs_hwin *win) {\n    pthread_mutex_lock(&win->state);\n    cgs_retry_cancel(&win->retry);\n    pthread_mutex_unlock(&win->state);	void cgs_hwin_retry_cancel(cgs_hwin *win) {\n    pthread_mutex_lock(&win->lock);\n    cgs_retry_cancel(&win->retry);\n    pthread_mutex_unlock(&win->lock);
+host-retry-fired-locks-window	CGSMacOSHost.c	void cgs_hwin_retry_fired(cgs_hwin *win) {\n    pthread_mutex_lock(&win->state);\n    cgs_retry_fired(&win->retry);\n    pthread_mutex_unlock(&win->state);	void cgs_hwin_retry_fired(cgs_hwin *win) {\n    pthread_mutex_lock(&win->lock);\n    cgs_retry_fired(&win->retry);\n    pthread_mutex_unlock(&win->lock);
+host-gone-silent	CGSMacOSHost.c	if (out->cls == CGS_STATUS_HANDLE)\n            out->gone_silently = 1;	if (0)\n            out->gone_silently = 1;
+host-limit-again	CGSMacOSHost.c	if (out->status == DH_E_LIMIT && plan.n_rects > 0)	if (0)
+host-loss-provider-gone	CGSMacOSHost.c	status == DH_E_DISCONNECTED || status == DH_E_PROVIDER_GONE;	status == DH_E_DISCONNECTED;
+host-loss-destroy-unnoted	CGSMacOSHost.c	cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));	host->api.window_destroy(host->conn, win->handle);
+host-loss-screen-unnoted	CGSMacOSHost.c	cgs_host_note(host, host->api.screen_info(host->conn, index, out))	(host->api.screen_info(host->conn, index, out))
+host-connect-flags	CGSMacOSHost.c	host->api.connect(DH_API_VERSION, 0,	host->api.connect(DH_API_VERSION, DH_OFFSCREEN,
+host-retain	CGSMacOSHost.c	        host->retain(request->backing.owner);\n	        (void) host->retain;\n
+host-release-old	CGSMacOSHost.c	    if (old_owner != NULL)\n        host->release(old_owner);	    (void) old_owner;
+host-set-lost	CGSMacOSHost.c	    if (cgs_host_lost(host))\n        return DH_E_DISCONNECTED;\n    return cgs_host_note(host, host->api.window_set	    return cgs_host_note(host, host->api.window_set
+host-present-lost	CGSMacOSHost.c	    } else if (cgs_host_lost(host)) {\n        out->cls = CGS_STATUS_LOST;	    } else if (0) {\n        out->cls = CGS_STATUS_LOST;
+host-load-present	CGSMacOSHost.c	        {"dh_present", offsetof(cgs_host_api, present)},\n	        {"dh_screen_info", offsetof(cgs_host_api, screen_info)},\n
+host-missing-name	CGSMacOSHost.c	        *missing = symbols[i].name;	        *missing = path;
+host-drain-stops	CGSMacOSHost.c	if (status != DH_OK || fn(&event, context))	if (status != DH_OK || 1)
+host-timeout-retry	CGSMacOSHost.c	out->retry_ms = retry_failed(win);	out->retry_ms = retry_failed(win) * 0 + CGS_RETRY_NONE;
+host-success-cancel	CGSMacOSHost.c	        out->cancel_timer = retry_succeeded(win);\n    } else {	        out->cancel_timer = 0;\n    } else {
+geom-fit-hidden	CGSMacOSGeom.c	if (hidden && new_w != 0	if (0 && new_w != 0
+geom-fit-newmax	CGSMacOSGeom.c	fit.max_w = new_w;	fit.max_w = fit.w;
+geom-fit-clamp	CGSMacOSGeom.c	fit.w = fit.w < max_w ? fit.w : max_w;	fit.w = fit.w;
+geom-fit-height	CGSMacOSGeom.c	if (fit.w <= max_w && fit.h <= max_h)	if (fit.w <= max_w)
+geom-fit-limit	CGSMacOSGeom.c	if (hidden && new_w != 0 && new_h != 0)	if (hidden)
+order-below-offset	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel : out;
+order-above-offset	CGSMacOSOrder.c	at = mode == CGS_ORDER_ABOVE && rel < out ? rel : 0;	at = mode == CGS_ORDER_ABOVE && rel < out ? rel + 1 : 0;
+order-no-relative-below	CGSMacOSOrder.c	at = rel < out ? rel + 1 : out;	at = rel < out ? rel + 1 : 0;
+order-out-keeps	CGSMacOSOrder.c	    if (mode == CGS_ORDER_OUT)\n        return out;	    if (mode == CGS_ORDER_OUT)\n        return count;
+
+host-dead-keeps-retry	CGSMacOSHost.c	        out->retry_ms = CGS_RETRY_NONE;\n    }\n    settle(win);	    }\n    settle(win);
+event-drag-position	CGSMacOSEvent.c	case DH_EV_MOUSE_DRAG: {\n        double x, y;\n        cgs_host_to_global(ev->x, ev->y,	case DH_EV_MOUSE_DRAG: {\n        double x, y;\n        cgs_host_to_global(ev->y, ev->x,
+geom-frame-x-truncates	CGSMacOSGeom.c	d->x = (int32_t) lround(frame.x);	d->x = (int32_t) frame.x;
+geom-frame-y-truncates	CGSMacOSGeom.c	d->y = (int32_t) lround(main_max_y - frame.y - frame.h);	d->y = (int32_t) (main_max_y - frame.y - frame.h);
+host-destroy-after-loss	CGSMacOSHost.c	    if (!cgs_host_lost(host))\n        cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));	    cgs_host_note(host, host->api.window_destroy(host->conn, win->handle));
+host-failure-keeps-retry	CGSMacOSHost.c	        out->cancel_timer = retry_drop(win);	        out->cancel_timer = retry_drop(win) * 0;
+input-never-text	CGSMacOSEvent.c	114, 115, 116, 117, 119, 121, 123,	114, 115, 116, 117, 119, 121, 36,
+input-never-text-modifier	CGSMacOSEvent.c	static const uint8_t codes[] = {54, 55, 56,	static const uint8_t codes[] = {54, 55,
+input-no-chars-never	CGSMacOSEvent.c	out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);	out->no_chars = 0;
+input-no-chars-always	CGSMacOSEvent.c	out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);	out->no_chars = out->chars_len == 0;
+input-no-chars-with-text	CGSMacOSEvent.c	out->no_chars = out->chars_len == 0 && !cgs_key_never_text(ev->code);	out->no_chars = !cgs_key_never_text(ev->code);
+input-x-chars	CGSMacOSEvent.c	out->chars_len = fill_chars((uint32_t) ev->x, out->chars);	out->chars_len = fill_chars((uint32_t) ev->y, out->chars);
+input-y-unmod	CGSMacOSEvent.c	out->unmod_len = fill_chars((uint32_t) ev->y, out->unmod);	out->unmod_len = fill_chars((uint32_t) ev->x, out->unmod);
+input-scalar-surrogate	CGSMacOSEvent.c	&& !(c >= 0xD800 && c <= 0xDFFF);	&& 1;
+input-scalar-max	CGSMacOSEvent.c	c != 0 && c <= 0x10FFFF	c != 0
+input-scalar-zero	CGSMacOSEvent.c	return c != 0 && c <= 0x10FFFF	return c <= 0x10FFFF
+input-utf16-high	CGSMacOSEvent.c	out[0] = (uint16_t) (0xD800 + (c >> 10));	out[0] = (uint16_t) (0xDC00 + (c >> 10));
+input-utf16-low	CGSMacOSEvent.c	out[1] = (uint16_t) (0xDC00 + (c & 0x3FF));	out[1] = (uint16_t) (0xDC00 + (c & 0x7FF));
+input-repeat-flag	CGSMacOSEvent.c	down && (ev->flags & DH_EVF_REPEAT) != 0,	0,
+input-repeat-on-up	CGSMacOSEvent.c	down && (ev->flags & DH_EVF_REPEAT) != 0,	(ev->flags & DH_EVF_REPEAT) != 0,
+input-modifier-type	CGSMacOSEvent.c	return code >= 54 && code <= 63;	return code >= 55 && code <= 63;
+input-modifier-type-hi	CGSMacOSEvent.c	return code >= 54 && code <= 63;	return code >= 54 && code <= 62;
+input-up-chars	CGSMacOSEvent.c	        if (down) {\n            // x: the character	        if (1) {\n            // x: the character
+input-code-max	CGSMacOSEvent.c	if (ev->code > CGS_KEY_CODE_MAX) {	if (ev->code > CGS_KEY_CODE_MAX + 1000) {
+input-held-clear	CGSMacOSEvent.c	win->keys_held[code >> 5] &= ~(1u << (code & 31));	win->keys_held[code >> 5] |= 0;
+input-held-set	CGSMacOSEvent.c	win->keys_held[code >> 5] |= 1u << (code & 31);	win->keys_held[code >> 5] |= 0;
+input-release-clear	CGSMacOSEvent.c	    memset(win->keys_held, 0, sizeof win->keys_held);\n	\n
+input-release-flags	CGSMacOSEvent.c	fill_key(code, 0, 0, 0, 0, &out[n]);	fill_key(code, 0, DH_MOD_SHIFT, 0, 0, &out[n]);
+input-release-order	CGSMacOSEvent.c	for (uint32_t code = 0; code <= CGS_KEY_CODE_MAX && n < max; code++) {	for (uint32_t code = CGS_KEY_CODE_MAX; code > 0 && n < max; code--) {
+input-text-invalid	CGSMacOSEvent.c	        if (out->chars_len == 0)\n            break;\n        // With Command	        // With Command
+input-text-code	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods &	fill_key(0, 1, ev->mods &
+input-text-mods	CGSMacOSEvent.c	fill_key(CGS_KEY_CODE_TEXT, 1, ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL),	fill_key(CGS_KEY_CODE_TEXT, 1, 0,
+input-text-only	CGSMacOSEvent.c	        out->text_only = 1;\n	\n
+input-text-repeat	CGSMacOSEvent.c	ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), (ev->flags & DH_EVF_REPEAT) != 0,	ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), 0,
+input-text-held	CGSMacOSEvent.c	        out->chars_len = fill_chars(ev->code, out->chars);\n        if (out->chars_len == 0)	        key_held(win, CGS_KEY_CODE_TEXT & 127, 1);\n        out->chars_len = fill_chars(ev->code, out->chars);\n        if (out->chars_len == 0)
+input-scroll-sign	CGSMacOSEvent.c	out->scroll_dy = dy;	out->scroll_dy = -dy;
+input-scroll-axes	CGSMacOSEvent.c	out->scroll_dx = dx;	out->scroll_dx = dy;
+input-scroll-zero	CGSMacOSEvent.c	if (dx == 0 && dy == 0)\n            break; // the host never sends it	if (0)\n            break;
+input-scroll-pos	CGSMacOSEvent.c	cgs_host_to_global(ev->x, ev->y, win->scale_pct, win->frame, win->main_max_y, &x, &y);\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;	x = y = 0;\n        win->last_x = x;\n        win->last_y = y;\n        win->last_flags = cgs_flags_from_mods(ev->mods);\n        out->kind = CGS_ACTION_SCROLL;
+input-up-recall	CGSMacOSEvent.c	            recall_chars(win, ev->code, out);\n	\n
+input-up-no-chars	CGSMacOSEvent.c	    a->no_chars = m->no_chars;\n	<empty>
+input-up-unmod	CGSMacOSEvent.c	    a->unmod_len = m->unmod_len;\n	<empty>
+input-remember-unmod	CGSMacOSEvent.c	    memcpy(m->unmod, a->unmod, sizeof m->unmod);\n	<empty>
+input-remember-code	CGSMacOSEvent.c	cgs_keymem *m = &win->keymem[code];\n    memcpy(m->chars, a->chars	cgs_keymem *m = &win->keymem[code ^ 1];\n    memcpy(m->chars, a->chars
+input-release-recall	CGSMacOSEvent.c	        recall_chars(win, code, &out[n]);\n	<empty>
+nochars-getter	CGEvent.m	if (e->_unicodeDerived && e->_unicodeLength == 0)	if (0)
+nochars-flag	CGEvent.m	e->_unicodeDerived = YES;\n}\n\nCGEventRef CGEventCreateMouseEvent	}\n\nCGEventRef CGEventCreateMouseEvent
+nochars-public-zero	CGEventObjC.m	_unicodeDerived = NO;\n}	_unicodeDerived = stringLength == 0;\n}
+input-text-cmdctrl	CGSMacOSEvent.c	ev->mods & ~(DH_MOD_CMD | DH_MOD_CTRL), (ev->flags	ev->mods, (ev->flags
+input-clear-text	CGSMacOSEvent.c	90, 71, 114,	90, 114,
+input-nul	CGSMacOSEvent.c	(ev->y == ' ' || ev->y == '@')	(ev->y == '@')
+input-nul-ctrl	CGSMacOSEvent.c	out->chars_len == 0 && (ev->mods & DH_MOD_CTRL) &&	out->chars_len == 0 &&
+input-ctrl-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x1F || ev->y == 0x7F)
+input-del-unmod	CGSMacOSEvent.c	(ev->y < 0x20 || ev->y == 0x7F)	(ev->y < 0x20)
+input-up-unheld	CGSMacOSEvent.c	if (!down && !is_held(win, ev->code))	if (0)
+post-scroll-sign	CGSConnectionMacOS.m	2, action->scroll_dy,	2, -action->scroll_dy,
+post-scroll-dy-both	CGSConnectionMacOS.m	action->scroll_dx, 0);	action->scroll_dy, 0);
+post-scroll-dx-swap	CGSConnectionMacOS.m	2, action->scroll_dy,\n                                                      action->scroll_dx, 0)	2, action->scroll_dx,\n                                                      action->scroll_dy, 0)
+post-scroll-window	CGSConnectionMacOS.m	    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The pointer is where	    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The pointer is where
+post-scroll-time	CGSConnectionMacOS.m	    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The pointer is where	    // The pointer is where
+post-scroll-loc	CGSConnectionMacOS.m	CGEventSetLocation(event, global);	CGEventSetLocation(event, CGPointMake(global.y, global.x));
+post-scroll-flags	CGSConnectionMacOS.m	    CGEventSetFlags(event, (CGEventFlags) action->flags);\n    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    if (action->time_ns	    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    if (action->time_ns
+post-scroll-accum	CGSConnectionMacOS.m	    if (_hasMouseLocation)\n        [self accumulateMouseDeltaX: global.x	    if (0)\n        [self accumulateMouseDeltaX: global.x
+post-scroll-accum-sign	CGSConnectionMacOS.m	[self accumulateMouseDeltaX: global.x - _mouseLocation.x y: global.y - _mouseLocation.y];	[self accumulateMouseDeltaX: _mouseLocation.x - global.x y: global.y - _mouseLocation.y];
+post-scroll-mouseloc	CGSConnectionMacOS.m	    _mouseLocation = global;\n    _hasMouseLocation = YES;\n    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code	    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code
+post-scroll-modflags	CGSConnectionMacOS.m	    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code	    _CGSEventStreamPost(event);\n    CFRelease(event);\n}\n\n// The key code
+post-key-never	CGSConnectionMacOS.m	    _CGSEventStreamPost(event);\n    if (action->sync_keys)	    if (action->sync_keys)
+post-key-down-type	CGSConnectionMacOS.m	action->down != 0);	1);
+post-key-numpad-mod	CGSConnectionMacOS.m	    if (action->cg_type != CGS_CGEVENT_FLAGS_CHANGED)\n        flags |=	    flags |=
+post-key-flags-mask	CGSConnectionMacOS.m	(kCGEventFlagMaskNumericPad | kCGEventFlagMaskSecondaryFn);	(kCGEventFlagMaskNumericPad);
+post-key-nochars	CGSConnectionMacOS.m	else if (action->no_chars)	else if (0)
+post-key-chars	CGSConnectionMacOS.m	        if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString	        if (0)\n            CGEventKeyboardSetUnicodeString
+post-key-chars-prio	CGSConnectionMacOS.m	        if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);\n        else if (action->no_chars)\n            _CGEventKeyboardSetNoCharacters(event);	        if (action->no_chars)\n            _CGEventKeyboardSetNoCharacters(event);\n        else if (action->chars_len > 0)\n            CGEventKeyboardSetUnicodeString(event, action->chars_len, action->chars);
+post-key-repeat	CGSConnectionMacOS.m	kCGKeyboardEventAutorepeat, action->repeat);	kCGKeyboardEventAutorepeat, 0);
+post-key-unmod-drop	CGSConnectionMacOS.m	if (action->unmod_len > 0) {	if (0) {
+post-key-unmod-pack	CGSConnectionMacOS.m	(int64_t) action->unmod[i] << (16 * i);	(int64_t) action->unmod[i];
+post-key-unmod-len	CGSConnectionMacOS.m	kCGSKeyboardEventUnmodifiedLength, action->unmod_len);	kCGSKeyboardEventUnmodifiedLength, 1);
+post-key-unmod-code	CGSConnectionMacOS.m	kCGSKeyboardEventUnmodifiedKeyCode, action->key_code);	kCGSKeyboardEventUnmodifiedKeyCode, 0);
+post-key-time	CGSConnectionMacOS.m	    if (action->time_ns != 0)\n        CGEventSetTimestamp(event, action->time_ns);\n    // The window the key	    // The window the key
+post-key-window	CGSConnectionMacOS.m	    CGEventSetIntegerValueField(event, kCGSTouchWindowNumber, [window windowId]);\n    _modifierFlagsValue	    _modifierFlagsValue
+post-key-modflags	CGSConnectionMacOS.m	    _modifierFlagsValue = action->flags;\n    _CGSEventStreamPost(event);\n    if (action->sync_keys)	    _CGSEventStreamPost(event);\n    if (action->sync_keys)
+post-key-sync	CGSConnectionMacOS.m	if (action->sync_keys) {	if (0) {
+post-key-sync-bit	CGSConnectionMacOS.m	(uint8_t) (1u << (code & 7));	(uint8_t) (1u << (code & 3));
+post-key-sync-byte	CGSConnectionMacOS.m	bitmap[code >> 3] |=	bitmap[code >> 4] |=
+post-key-sync-held	CGSConnectionMacOS.m	((action->held[code >> 5] >> (code & 31)) & 1)	((action->held[code >> 5] >> (code & 15)) & 1)
+post-text-twice	CGSConnectionMacOS.m	if (action->text_only) {	if (1) {
+post-text-none	CGSConnectionMacOS.m	if (action->text_only) {	if (0) {
+post-text-type	CGSConnectionMacOS.m	CGEventSetType(event, kCGEventKeyUp);	(void) event;
+post-text-repeat	CGSConnectionMacOS.m	        CGEventSetIntegerValueField(event, kCGKeyboardEventAutorepeat, 0);\n        _CGSEventStreamPost(event);	        _CGSEventStreamPost(event);
+window-keys-never	CGSWindowMacOS.m	    cgs_event_decode(&_ev, event, &action);\n    [self postAction: &action];	    cgs_event_decode(&_ev, event, &action);\n    (void) action;
+window-gone-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    CGSToplevelEvent close	    [self releaseHeldButtons];\n    CGSToplevelEvent close
+window-gone-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    CGSToplevelEvent close	    [self releaseHeldKeys];\n    CGSToplevelEvent close
+window-gone-order	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    CGSToplevelEvent close	    [self releaseHeldButtons];\n    [self releaseHeldKeys];\n    CGSToplevelEvent close
+window-gone-once	CGSWindowMacOS.m	    if (_lostClosePosted)\n        return;	    (void) _lostClosePosted;
+window-invalidate-keys	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldButtons];\n        _invalidated = YES;
+window-invalidate-buttons	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldKeys];\n        _invalidated = YES;
+window-invalidate-late	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;\n        [self invalidateHost];	        _invalidated = YES;\n        [self invalidateHost];\n        [self releaseHeldKeys];\n        [self releaseHeldButtons];
+window-recreate-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (_title	    [self releaseHeldButtons];\n    if (_title
+window-recreate-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (_title	    [self releaseHeldKeys];\n    if (_title
+window-recreate-max	CGSWindowMacOS.m	    cgs_hwin_destroy(old);\n    if (_retired == nil)\n        _retired = [NSMutableArray new];\n    [_retired addObject: [NSValue valueWithPointer: old]];\n    _ev.max_w = maxW;	    cgs_hwin_destroy(old);\n    if (_retired == nil)\n        _retired = [NSMutableArray new];\n    [_retired addObject: [NSValue valueWithPointer: old]];\n    (void) maxW;
+window-route-key	CGSWindowMacOS.m	    case CGS_ACTION_KEY:\n        [[self macConnection] postKeyAction: &action forWindow: self];	    case CGS_ACTION_KEY:\n        [[self macConnection] postScrollAction: &action forWindow: self];
+window-route-scroll	CGSWindowMacOS.m	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postScrollAction: &action forWindow: self];	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postKeyAction: &action forWindow: self];
+window-route-focus	CGSWindowMacOS.m	action.focused ? kCGSToplevelEventFocusGained : kCGSToplevelEventFocusLost	action.focused ? kCGSToplevelEventFocusLost : kCGSToplevelEventFocusGained
+window-scale-store	CGSWindowMacOS.m	        _scalePct = action.scale_pct;	        (void) action.scale_pct;
+window-release-keys-max	CGSWindowMacOS.m	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX + 1)	cgs_event_release_keys(&_ev, ups, CGS_KEY_CODE_MAX - 1)
+window-release-buttons	CGSWindowMacOS.m	cgs_event_release_held(&_ev, ups, 32)	cgs_event_release_held(&_ev, ups, 0)
+input-ctrl-unmod-x	CGSMacOSEvent.c	if (ev->x == 0 && ev->y != 0 &&	if (ev->y != 0 &&
+input-caps-release	CGSMacOSEvent.c	if (code == CGS_KEY_CAPS_LOCK)	if (0)
+merge-window	CGEventStream.m	kCGSEventNativeWindow, kCGSTouchWindowNumber,	kCGSEventNativeWindow,
+post-key-sync-before	CGSConnectionMacOS.m	    _CGSEventStreamPost(event);\n    if (action->sync_keys) {	if (action->sync_keys) {
+post-key-sync-before	CGSConnectionMacOS.m	        _CGSEventStreamSyncKeys(bitmap);\n    }	        _CGSEventStreamSyncKeys(bitmap);\n    }\n    _CGSEventStreamPost(event);
+event-size-max-w	CGSMacOSEvent.c	(uint32_t) ev->x < win->max_w ? (uint32_t) ev->x : win->max_w	(uint32_t) ev->x
+event-size-max-h	CGSMacOSEvent.c	(uint32_t) ev->y < win->max_h ? (uint32_t) ev->y : win->max_h	(uint32_t) ev->y
+event-size-zero	CGSMacOSEvent.c	 || ev->x < 1 || ev->y < 1	
+window-size-top	CGSWindowMacOS.m	_frame.origin.y = top - _frame.size.height;	_frame.origin.y = top;
+event-move-y	CGSMacOSEvent.c	out->move_y = ev->y;	out->move_y = ev->x;
+window-move-height	CGSWindowMacOS.m	_ev.main_max_y - action.move_y - _frame.size.height;	_ev.main_max_y - action.move_y;
+event-menu-number	CGSMacOSEvent.c	out->menu_number = ev->code;	out->menu_number = ev->code + 1;
+event-menu-serial	CGSMacOSEvent.c	out->menu_serial = (uint32_t) ev->x;	out->menu_serial = (uint32_t) ev->y;
+event-quit	CGSMacOSEvent.c	? CGS_ACTION_QUIT	? CGS_ACTION_NONE
+order-show-shown	CGSMacOSOrder.c	    if (!already_shown)\n        return 1;	    return 1;
+order-show-relative	CGSMacOSOrder.c	mode == CGS_ORDER_IN || (mode == CGS_ORDER_ABOVE && relative == 0)	mode == CGS_ORDER_IN || mode == CGS_ORDER_ABOVE
+order-show-front	CGSMacOSOrder.c	mode == CGS_ORDER_IN || (	(
+order-show-out	CGSMacOSOrder.c	    if (mode == CGS_ORDER_OUT)\n        return 0;\n    if (!already_shown)	    if (!already_shown)
+order-show-back	CGSMacOSOrder.c	(mode == CGS_ORDER_ABOVE && relative == 0)	(mode != CGS_ORDER_OUT && relative == 0)
