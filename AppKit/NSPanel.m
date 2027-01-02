@@ -230,6 +230,14 @@ static id newAlertPanel(NSString *title, NSString *format,
             [[[NSString alloc] initWithFormat: format
                                     arguments: arguments] autorelease];
 
+    // Unlike the run and begin functions, these show no button at all when the default title is nil (black-box
+    // observation on macOS 10.14.4). Test: tests/appkit-alert-empty-button-title.m
+    if (defaultButton == nil) {
+        defaultButton = @"";
+        alternateButton = nil;
+        otherButton = nil;
+    }
+
     return [[NSAlertPanel alloc] initWithTitle: title
                                        message: message
                                  defaultButton: defaultButton

@@ -1,4 +1,5 @@
-// A button of an alert or alert panel whose title is empty is not shown and takes no room. It stays in -[NSAlert
+// A button of an alert or alert panel whose title is empty is not shown and takes no room; NSGetAlertPanel() and its
+// relatives show no button at all for a nil default title. It stays in -[NSAlert
 // buttons]. A function that runs or begins a panel shows "OK" for a nil or empty default title all the same. Return
 // and Escape do not reach a button that is not shown. Checked on macOS 10.14.4.
 
@@ -92,6 +93,11 @@ int main(void) {
     EXPECT([shownInPanel(NSGetAlertPanel(@"t", @"m", @"OK", @"", @"")) isEqualToString: @"OK"]);
     EXPECT([shownInPanel(NSGetCriticalAlertPanel(@"t", @"m", @"OK", @"", @"Other")) isEqualToString: @"OK,Other"]);
     EXPECT([shownInPanel(NSGetAlertPanel(@"t", @"m", @"", nil, nil)) isEqualToString: @""]);
+    EXPECT([shownInPanel(NSGetAlertPanel(@"t", @"m", nil, nil, nil)) isEqualToString: @""]);
+    EXPECT([shownInPanel(NSGetInformationalAlertPanel(@"t", @"m", nil, nil, @"Other")) isEqualToString: @""]);
+    EXPECT([shownInPanel(NSGetAlertPanel(@"t", @"m", nil, @"Alt", nil)) isEqualToString: @""]);
+    EXPECT([shownInPanel(NSGetInformationalAlertPanel(@"t", @"m", @"OK", nil, @"Other")) isEqualToString: @"OK,Other"]);
+    EXPECT([shownInPanel(NSGetCriticalAlertPanel(@"t", @"m", nil, nil, nil)) isEqualToString: @""]);
 
     looker = [[Looker alloc] init];
     lookWhileRunning();
