@@ -251,6 +251,7 @@ static NSArray *NSApplicationDocumentsInArguments(NSArray *arguments) {
 - (NSModalResponse) _runModalSession: (NSModalSession) session untilDate: (NSDate *) untilDate;
 - (void) _orderFrontStandardAboutPanelWithOptions: (nullable NSDictionary *) options;
 - (void) _resignIfNoWindowIsActive;
+- (void) _resignActiveResigningWindows: (BOOL) resignWindows;
 @end
 
 // Makes the application the handler of a standard Apple event unless the program has a handler for it already
@@ -3042,8 +3043,14 @@ static BOOL activationInProgress;
     [self activateIgnoringOtherApps: NO];
 }
 
+static BOOL deactivationInProgress = NO;
+
 - (void) deactivate {
-    NSUnimplementedMethod();
+    if (![self isActive] || deactivationInProgress)
+        return;
+    resignPending = NO;
+    resignForced = NO;
+    [self _resignActiveResigningWindows: YES];
 }
 
 // Cooperative activation: an application tells the system that another one
@@ -3390,7 +3397,15 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) hideOtherApplications: sender {
-    NSUnimplementedMethod();
+    pid_t me = getpid();
+    for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        if ([app processIdentifier] == me)
+            continue;
+        if ([app activationPolicy] != NSApplicationActivationPolicyRegular)
+            continue;
+        if (![app isHidden])
+            [app hide];
+    }
 }
 
 - (void) unhide: sender {
@@ -3412,7 +3427,15 @@ static BOOL isModalWindowOrItsSheet(NSWindow *window, NSWindow *modalWindow) {
 }
 
 - (void) unhideAllApplications: sender {
-    NSUnimplementedMethod();
+    if (NS_EXTRA(NSApplication, self)->_isHidden)
+        [self unhideWithoutActivation];
+    pid_t me = getpid();
+    for (NSRunningApplication *app in [[NSWorkspace sharedWorkspace] runningApplications]) {
+        if ([app processIdentifier] == me)
+            continue;
+        if ([app isHidden])
+            [app unhide];
+    }
 }
 
 - (void) unhideWithoutActivation {
@@ -3975,46 +3998,83 @@ static NSTimeInterval lastActivationTime;
                 return;
     }
 
-    // The system's front process is no longer this application when the notifications go out, as on
-    // macOS: the front process observers (HIToolbox's application events) run before them.
-    _CGSResignFrontProcess(getpid());
-    [[NSNotificationCenter defaultCenter]
-            postNotificationName: NSApplicationWillResignActiveNotification
-                          object: self];
-    NS_EXTRA(NSApplication, self)->_isActive = NO;
-    [self _updateSecureEventInput];
-    [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
+    [self _resignActiveResigningWindows: NO];
+}
 
-    // Exposed menus are running tight event tracking loops and would remain
-    // visible when the app deactivates (making the UI less than community
-    // minded) - unfortunately because they're in these tracking loops
-    // they're waiting on events and even though they could receive the
-    // notification sent here they can't deal with it until an event is
-    // received to let them proceed. This special event type was added to
-    // help them get unstuck and remove the menu on deactivation
-    NSEvent *appKitEvent = [NSEvent otherEventWithType: NSAppKitDefined
-                                              location: NSZeroPoint
-                                         modifierFlags: 0
-                                             timestamp: NSEventCurrentTime()
-                                           windowNumber: 0
-                                                 context: nil
-                                                 subtype: NSApplicationDeactivated
-                                                   data1: 0
-                                                   data2: 0];
-    [self postEvent: appKitEvent atStart: YES];
+- (void) _resignActiveResigningWindows: (BOOL) resignWindows {
+    if (deactivationInProgress)
+        return;
+    deactivationInProgress = YES;
+    @try {
+        // The system's front process is no longer this application when the notifications go out, as on
+        // macOS: the front process observers (HIToolbox's application events) run before them.
+        _CGSResignFrontProcess(getpid());
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSApplicationWillResignActiveNotification
+                              object: self];
+        NS_EXTRA(NSApplication, self)->_isActive = NO;
+        if (resignWindows) {
+            NSArray *snapshot = [_windows copy];
+            for (NSWindow *window in snapshot)
+                [window _clearActiveForDeactivation];
+            [snapshot release];
+        }
+        [self _updateSecureEventInput];
+        [_windows makeObjectsPerformSelector: @selector(_updateLevelForActivation)];
 
-    // The focus left a nonactivating panel while the application was still active, so the panel stayed key then (see
-    // -[NSWindow platformWindowDeactivated:checkForAppDeactivation:]). The keyboard is with another application now.
-    NSWindow *key = [self _windowWithKeyStatus];
-    if ([key _isNonactivatingPanel]) {
-        [self _setKeyWindow: nil];
-        [key resignKeyWindow];
-        [key _updatePlatformPresentation];
+        // Exposed menus are running tight event tracking loops and would remain
+        // visible when the app deactivates (making the UI less than community
+        // minded) - unfortunately because they're in these tracking loops
+        // they're waiting on events and even though they could receive the
+        // notification sent here they can't deal with it until an event is
+        // received to let them proceed. This special event type was added to
+        // help them get unstuck and remove the menu on deactivation
+        NSEvent *appKitEvent = [NSEvent otherEventWithType: NSAppKitDefined
+                                                  location: NSZeroPoint
+                                             modifierFlags: 0
+                                                 timestamp: NSEventCurrentTime()
+                                               windowNumber: 0
+                                                     context: nil
+                                                     subtype: NSApplicationDeactivated
+                                                       data1: 0
+                                                       data2: 0];
+        [self postEvent: appKitEvent atStart: YES];
+
+        if (resignWindows) {
+            NSWindow *key = [[self _windowWithKeyStatus] retain];
+            if (key != nil) {
+                [self _setKeyWindow: nil];
+                [key resignKeyWindow];
+                [key _updatePlatformPresentation];
+                [key release];
+            }
+            NSWindow *main = [[self _windowWithMainStatus] retain];
+            if (main != nil) {
+                [self _setMainWindow: nil];
+                [main resignMainWindow];
+                [main _updatePlatformPresentation];
+                [main release];
+            }
+            [self _checkForAppActivation];
+        } else {
+            // The focus left a nonactivating panel while the application was still active, so the panel stayed key then (see
+            // -[NSWindow platformWindowDeactivated:checkForAppDeactivation:]). The keyboard is with another application now.
+            NSWindow *key = [[self _windowWithKeyStatus] retain];
+            if ([key _isNonactivatingPanel]) {
+                [self _setKeyWindow: nil];
+                [key resignKeyWindow];
+                [key _updatePlatformPresentation];
+            }
+            [key release];
+        }
+
+        [[NSNotificationCenter defaultCenter]
+                postNotificationName: NSApplicationDidResignActiveNotification
+                              object: self];
     }
-
-    [[NSNotificationCenter defaultCenter]
-            postNotificationName: NSApplicationDidResignActiveNotification
-                          object: self];
+    @finally {
+        deactivationInProgress = NO;
+    }
 }
 
 // private method called when the application is reopened
