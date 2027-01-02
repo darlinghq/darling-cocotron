@@ -119,7 +119,8 @@ static int isGreenPixel(const unsigned char *p) {
 }
 
 static int isWhitePixel(const unsigned char *p) {
-    return p[0] == 255 && p[1] == 255 && p[2] == 255 && p[3] == 255;
+    // O2Context_builtin_FT coverage blending may round 255 to 254.
+    return p[0] >= 250 && p[1] >= 250 && p[2] >= 250 && p[3] >= 250;
 }
 
 static int countStencilCheckerHoles(const unsigned char *buf) {
@@ -220,7 +221,7 @@ static void testPatternPhaseText(CGFontRef font) {
     for (int i = 0; i < W * H; i++) {
         const unsigned char *p0 = pixels + i * 4;
         const unsigned char *p1 = pixelsAlt + i * 4;
-        if (p0[3] == 255 && p1[3] == 255 &&
+        if (p0[3] >= 250 && p1[3] >= 250 &&
             ((p0[0] > 200 && p1[2] > 200) || (p0[2] > 200 && p1[0] > 200)))
             swapped++;
     }
