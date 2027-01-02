@@ -325,9 +325,47 @@ static char ratingImageKey, ratingPlaceholderImageKey;
     return _minValue + (_maxValue - _minValue) * index / (_numberOfTickMarks - 1);
 }
 
+- (NSRect) _rectOfTickMarkAtIndex: (NSInteger) index
+                          inFrame: (NSRect) frame
+                          flipped: (BOOL) flipped
+                            major: (BOOL *) isMajor
+{
+    if (index < 0 || index >= _numberOfTickMarks)
+        return NSZeroRect;
+    if (_style != NSContinuousCapacityLevelIndicatorStyle &&
+        _style != NSDiscreteCapacityLevelIndicatorStyle)
+        return NSZeroRect;
+    if (NSIsEmptyRect(frame))
+        return NSZeroRect;
+
+    BOOL major = NO;
+    CGFloat x = _numberOfTickMarks > 1 ? floor(index * (NSWidth(frame) - 1) / (_numberOfTickMarks - 1))
+                                       : floor(NSWidth(frame) / 2);
+
+    if (_numberOfMajorTickMarks > 1 && _numberOfTickMarks > 1)
+        major = (index * (_numberOfMajorTickMarks - 1)) % (_numberOfTickMarks - 1) == 0;
+    else if (_numberOfMajorTickMarks == 1)
+        major = index == _numberOfTickMarks / 2;
+
+    if (isMajor != NULL)
+        *isMajor = major;
+
+    BOOL ticksAbove = _tickMarkPosition == NSTickMarkAbove;
+    CGFloat length = major ? 6 : 3;
+    CGFloat y = ticksAbove ? (major ? 0 : 1) : 16 + 2 + (major ? 0 : 1);
+    return NSMakeRect(NSMinX(frame) + x,
+                      flipped ? NSMinY(frame) + y : NSMaxY(frame) - y - length,
+                      1, length);
+}
+
 - (NSRect) rectOfTickMarkAtIndex: (NSInteger) index {
-    NSUnimplementedMethod();
-    return NSZeroRect;
+    NSView *controlView = [self controlView];
+    if (controlView == nil)
+        return NSZeroRect;
+    return [self _rectOfTickMarkAtIndex: index
+                                inFrame: [controlView bounds]
+                                flipped: [controlView isFlipped]
+                                  major: NULL];
 }
 
 // QUIRK: the filled part is green, yellow from the warning value on and red from the critical value on, in the
@@ -497,16 +535,12 @@ static char ratingImageKey, ratingPlaceholderImageKey;
 
     for (int i = 0; i < _numberOfTickMarks; i++) {
         BOOL major = NO;
-        CGFloat x = _numberOfTickMarks > 1 ? floor(i * (NSWidth(frame) - 1) / (_numberOfTickMarks - 1)) : floor(NSWidth(frame) / 2);
-
-        if (_numberOfMajorTickMarks > 1 && _numberOfTickMarks > 1)
-            major = (i * (_numberOfMajorTickMarks - 1)) % (_numberOfTickMarks - 1) == 0;
-        else if (_numberOfMajorTickMarks == 1)
-            major = i == _numberOfTickMarks / 2;
-        CGFloat length = major ? 6 : 3;
-        CGFloat y = ticksAbove ? (major ? 0 : 1) : 16 + 2 + (major ? 0 : 1);
-
-        [style drawLevelIndicatorTickInRect: FROM_TOP(x, y, 1, length) major: major];
+        NSRect tickRect = [self _rectOfTickMarkAtIndex: i
+                                               inFrame: frame
+                                               flipped: flipped
+                                                 major: &major];
+        if (!NSIsEmptyRect(tickRect))
+            [style drawLevelIndicatorTickInRect: tickRect major: major];
     }
 #undef FROM_TOP
 }
