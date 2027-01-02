@@ -349,14 +349,24 @@ NS_EXTRA_SYNTHESIZE_COPY(NSTextFieldCell, allowedInputSourceLocales, _allowedInp
     return [self _valueRectForBounds: rect];
 }
 
-// The colours a text field takes from the system and can therefore change with the background it is on,
-// unlike a colour the application picked.
-static BOOL isSystemTextColor(NSColor *color) {
-    if (color == nil)
-        return YES;
-    return [color isEqual: [NSColor controlTextColor]] || [color isEqual: [NSColor textColor]] ||
-           [color isEqual: [NSColor labelColor]] || [color isEqual: [NSColor secondaryLabelColor]] ||
-           [color isEqual: [NSColor alternateSelectedControlTextColor]];
+// The system text colours that lighten on an emphasized (selected row) background,
+// and the light colour each maps to. Measured on macOS 26.1 (P5): primary colours turn
+// full white, secondary/tertiary/quaternary/disabled turn translucent white, and
+// textColor / placeholderTextColor / custom colours stay unchanged.
+static NSColor *emphasizedColorForSystemTextColor(NSColor *color) {
+    NSColor *selected = [NSColor alternateSelectedControlTextColor];
+    if (color == nil || [color isEqual: [NSColor controlTextColor]] ||
+        [color isEqual: [NSColor labelColor]])
+        return selected;
+    if ([color isEqual: [NSColor secondaryLabelColor]])
+        return [selected colorWithAlphaComponent: 0.90];
+    if ([color isEqual: [NSColor disabledControlTextColor]])
+        return [selected colorWithAlphaComponent: 0.65];
+    if ([color isEqual: [NSColor tertiaryLabelColor]])
+        return [selected colorWithAlphaComponent: 0.60];
+    if ([color isEqual: [NSColor quaternaryLabelColor]])
+        return [selected colorWithAlphaComponent: 0.38];
+    return nil;
 }
 
 // A cell that draws a fully transparent background (such as [NSColor clearColor]) leaves
@@ -380,8 +390,11 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
                             ![self isBezeled] && !drawsOpaqueBackground(self);
     NSColor *textColor = _textColor;
 
-    if (onDarkBackground && isSystemTextColor(textColor))
-        textColor = [NSColor alternateSelectedControlTextColor];
+    if (onDarkBackground) {
+        NSColor *emphasized = emphasizedColorForSystemTextColor(textColor);
+        if (emphasized != nil)
+            textColor = emphasized;
+    }
 
     if ([NS_EXTRA(NSCell, self)->_objectValue isKindOfClass: [NSAttributedString class]]) {
         if (textColor == nil && !onDarkBackground)
@@ -403,10 +416,12 @@ static BOOL drawsOpaqueBackground(NSTextFieldCell *cell) {
                 if (color == nil) {
                     if (textColor != nil)
                         [result addAttribute: NSForegroundColorAttributeName value: textColor range: range];
-                } else if (onDarkBackground && isSystemTextColor(color)) {
-                    [result addAttribute: NSForegroundColorAttributeName
-                                   value: [NSColor alternateSelectedControlTextColor]
-                                   range: range];
+                } else if (onDarkBackground) {
+                    NSColor *emphasized = emphasizedColorForSystemTextColor(color);
+                    if (emphasized != nil)
+                        [result addAttribute: NSForegroundColorAttributeName
+                                       value: emphasized
+                                       range: range];
                 }
                 location = NSMaxRange(range);
             }
