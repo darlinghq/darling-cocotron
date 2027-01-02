@@ -223,6 +223,7 @@ void CGSCursorRelease(CGSCursorRef cursor)
 
 CGError CGSCursorSetCurrent(CGSCursorRef cursor)
 {
+	CGS_SCOPED_POOL;
 	CGSConnectionID connectionID = CGSMainConnectionID();
 	if (connectionID == 0)
 		return kCGErrorCannotComplete;

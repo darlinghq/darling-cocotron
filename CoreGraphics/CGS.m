@@ -660,6 +660,7 @@ static void syncFrontObservers(void);
 
 CGError _CGSGetFrontProcess(pid_t* pid)
 {
+	CGS_SCOPED_POOL;
 	if (pid == NULL)
 		return kCGErrorIllegalArgument;
 
@@ -1218,6 +1219,7 @@ static NSMutableSet* g_menuBarWindowOwners;
 
 void _CGSMenuBarWindowSetShown(const void* owner, BOOL shown)
 {
+	CGS_SCOPED_POOL;
 	@synchronized([CGSConnection class])
 	{
 		if (!g_menuBarWindowOwners)
@@ -1234,6 +1236,7 @@ void _CGSMenuBarWindowSetShown(const void* owner, BOOL shown)
 
 BOOL _CGSMenuBarWindowShownByOthers(const void* owner)
 {
+	CGS_SCOPED_POOL;
 	@synchronized([CGSConnection class])
 	{
 		NSUInteger count = [g_menuBarWindowOwners count];
@@ -1292,6 +1295,7 @@ static NSMutableSet* g_menuStripOwners;
 
 void _CGSMenuStripSetCarried(const void* owner, BOOL carried)
 {
+	CGS_SCOPED_POOL;
 	@synchronized([CGSConnection class])
 	{
 		if (!g_menuStripOwners)
@@ -1308,6 +1312,7 @@ void _CGSMenuStripSetCarried(const void* owner, BOOL carried)
 
 BOOL _CGSMenuStripCarriedByOthers(const void* owner)
 {
+	CGS_SCOPED_POOL;
 	@synchronized([CGSConnection class])
 	{
 		NSUInteger count = [g_menuStripOwners count];
@@ -1338,6 +1343,7 @@ static void mainStripListsCreate(void)
 
 void _CGSMenuStripWindowMadeMain(const void* owner)
 {
+	CGS_SCOPED_POOL;
 	BOOL changed = NO;
 
 	@synchronized([CGSConnection class])
@@ -1359,6 +1365,7 @@ void _CGSMenuStripWindowMadeMain(const void* owner)
 
 void _CGSMenuStripSetHasMainWindow(const void* owner, BOOL has)
 {
+	CGS_SCOPED_POOL;
 	BOOL changed = NO;
 
 	@synchronized([CGSConnection class])
@@ -1386,6 +1393,7 @@ void _CGSMenuStripSetHasMainWindow(const void* owner, BOOL has)
 
 BOOL _CGSMenuStripGoesToOwner(const void* owner)
 {
+	CGS_SCOPED_POOL;
 	@synchronized([CGSConnection class])
 	{
 		NSValue* key = [NSValue valueWithPointer: owner];
@@ -1596,6 +1604,7 @@ static bool windowSurfaceForIDs(CGSWindowID winId, CGSSurfaceID surfaceId, Windo
 
 void* _CGSNativeWindowForSurfaceID(CGSConnectionID connId, CGSWindowID winId, CGSSurfaceID surfaceId)
 {
+	CGS_SCOPED_POOL;
 	CGSConnection* conn = _CGSConnectionForID(connId);
 	CGS_SCOPED_WINDOW window = [conn copyWindowForId: winId];
 	void* native = [[window surfaceForId: surfaceId] nativeWindow];
@@ -1614,6 +1623,7 @@ CGError _CGSCreateDisplayOverlayWindow(CGSConnectionID connId, CGRect bounds,
 CGError _CGSCreateDisplayOverlayWindowWithStyle(CGSConnectionID connId, CGRect bounds,
                                                 uint32_t styleFlags, CGSWindowID* winId, void** drawable)
 {
+	CGS_SCOPED_POOL;
 	if (winId == NULL || drawable == NULL)
 		return kCGErrorIllegalArgument;
 
@@ -1820,6 +1830,7 @@ OSStatus CGSOrderWindow(CGSConnectionID cid, CGSWindowID wid, CGSWindowOrderingM
 
 CGError _CGSWindowRecordOrigin(CGSConnectionID cid, CGSWindowID wid, const CGPoint *origin)
 {
+	CGS_SCOPED_POOL;
 	CGS_SCOPED_WINDOW window = nil;
 	CGError err = getWindow(cid, wid, &window);
 
@@ -1960,6 +1971,7 @@ CGError getSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGSWi
 
 CGError CGSAddSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID *sid)
 {
+	CGS_SCOPED_POOL;
 	CGS_SCOPED_WINDOW window = nil;
 
 	CGError err = getWindow(cid, wid, &window);
@@ -1976,6 +1988,7 @@ CGError CGSAddSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID *sid)
 
 CGError CGSRemoveSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid)
 {
+	CGS_SCOPED_POOL;
 	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
@@ -1993,6 +2006,7 @@ CGError CGSRemoveSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid)
 // to.
 CGError CGSOrderSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, int place, int relativeTo)
 {
+	CGS_SCOPED_POOL;
 	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
@@ -2007,6 +2021,7 @@ CGError CGSOrderSurface(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, 
 
 CGError CGSSetSurfaceBounds(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGRect rect)
 {
+	CGS_SCOPED_POOL;
 	CGS_SCOPED_WINDOW window = nil;
 	CGSSurface* surface;
 
@@ -2064,6 +2079,7 @@ CGError CGSGetWindowBounds(CGSConnectionID cid, CGSWindowID wid, CGRect *outBoun
 // (tier 2). Test: coregraphics-cgs-bounds.c (test_quirk_surface_bounds_null).
 CGError CGSGetSurfaceBounds(CGSConnectionID cid, CGSWindowID wid, CGSSurfaceID sid, CGRect *outBounds)
 {
+	CGS_SCOPED_POOL;
 	if (outBounds == NULL)
 		return kCGErrorIllegalArgument;
 

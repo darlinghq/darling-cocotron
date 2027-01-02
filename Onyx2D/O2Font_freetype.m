@@ -1,4 +1,5 @@
 #import <Onyx2D/O2Font_freetype.h>
+#import <Onyx2D/O2ScopedPool.h>
 #ifdef FREETYPE_PRESENT
 #import <Onyx2D/O2Encoding.h>
 
@@ -188,6 +189,7 @@ O2FontRegistrationResult O2FontUnregisterGraphicsFont(O2FontRef font) {
 }
 
 O2FontRef O2FontCreateWithFontName_platform(NSString *name) {
+    O2_SCOPED_POOL;
     O2FontRef registered = copyRegisteredGraphicsFont(name);
     if (registered != NULL)
         return registered;
@@ -1084,6 +1086,7 @@ out:
 NSArray *O2FontCopyInstalledFaces(NSString *family, NSString *postScriptName,
                                   NSString *style, NSString *fullName)
 {
+    O2_SCOPED_POOL;
     // Copies: the caller may change its strings later.
     NSString *names[] = { family, postScriptName, style, fullName };
     id parts[4];
@@ -1115,6 +1118,7 @@ NSArray *O2FontCopyInstalledFacesSupportingLanguages(NSArray *languages, NSStrin
                                                      NSString *postScriptName, NSString *style,
                                                      NSString *fullName)
 {
+    O2_SCOPED_POOL;
     return copyInstalledFaces(family, postScriptName, style, fullName, languages);
 }
 
@@ -2287,6 +2291,7 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 // FreeType does not let two threads use a face at once (its glyph slot, stream and caches are shared), so
 // every call on it is serialized on the font object (see O2Context_builtin_FT and KTFont_FT).
 - (NSArray *) copyVariationAxes {
+    O2_SCOPED_POOL;
     @synchronized(self) {
         if (!FT_HAS_MULTIPLE_MASTERS(_face))
             return nil;
@@ -2320,6 +2325,7 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 }
 
 - (NSDictionary *) copyVariationSettings {
+    O2_SCOPED_POOL;
     NSArray *axes = [self copyVariationAxes];
     if (axes == nil)
         return nil;
@@ -2343,6 +2349,7 @@ static NSString *variationAxisName(FT_Face face, FT_UInt nameID) {
 }
 
 - (O2Font_freetype *) copyWithVariation: (NSDictionary *) variation {
+    O2_SCOPED_POOL;
     NSArray *axes = [self copyVariationAxes];
     if (axes == nil)
         return nil;

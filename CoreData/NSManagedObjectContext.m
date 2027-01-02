@@ -891,6 +891,7 @@ struct _NSManagedObjectContextState {
     NSMutableArray *snapshotObjects;   // to be sent -awakeFromSnapshotEvents:
     NSMutableSet *preparedForDeletion; // during -deleteObject:
     BOOL bypassesSaveHooks, validatingSave; // a batch request's context; inside a save's validation
+    NSMapTable *undoRecordedKeys;      // the attributes of each object whose change is recorded for undo already
 };
 
 extern id objc_storeWeak(id *location, id value);
@@ -1058,6 +1059,7 @@ static BOOL batchInsertIsTaken(NSManagedObject *object, NSManagedObjectContext *
                                          NSObjectMapValueCallBacks, 0);
     _requestedProcessPendingChanges = NO;
     _shouldDeleteInaccessibleFaults = YES;
+    [self _observeUndoGroups];
     return self;
 }
 
@@ -1150,6 +1152,8 @@ static void runBlockOfContext(NSManagedObjectContext *context, void (^block)(voi
     [_pendingRefreshed release];
     [_state->snapshotObjects release];
     [_state->deletedByMerge release];
+    if (_state->undoRecordedKeys != nil)
+        NSFreeMapTable(_state->undoRecordedKeys);
     [_undoManager removeAllActionsWithTarget: _undoTarget];
     [_undoManager release];
     [_undoTarget release];
@@ -1650,8 +1654,59 @@ static void takeRelated(void *argument) {
         return;
     value = [value retain];
     [_undoManager removeAllActionsWithTarget: _undoTarget];
+    [self _forgetUndoRecords];
+    if (_undoManager != nil)
+        [[NSNotificationCenter defaultCenter] removeObserver: self name: NSUndoManagerCheckpointNotification
+                                                      object: _undoManager];
     [_undoManager release];
     _undoManager = value;
+    [self _observeUndoGroups];
+}
+
+// A record covers the changes of its value only inside one undo group.
+- (void) _observeUndoGroups {
+    if (_undoManager != nil)
+        [[NSNotificationCenter defaultCenter] addObserver: self selector: @selector(_undoCheckpoint:)
+                                                     name: NSUndoManagerCheckpointNotification object: _undoManager];
+}
+
+- (void) _undoCheckpoint: (NSNotification *) notification {
+    [self _forgetUndoRecords];
+}
+
+- (void) _forgetUndoRecords {
+    if (_state->undoRecordedKeys != nil)
+        NSResetMapTable(_state->undoRecordedKeys);
+}
+
+// macOS records changes with the undo manager as it processes the pending changes, so a value that is changed many times
+// before that takes one record. The records here are made at once: only the first change of a value is recorded until
+// then, and undoing it takes back the later ones too.
+// Test: tests/coredata-change-memory.m
+- (BOOL) _hasUndoRecordFor: (NSString *) key of: (NSManagedObject *) object {
+    if (_state->undoRecordedKeys == nil || [_undoManager isUndoing] || [_undoManager isRedoing])
+        return NO;
+    if (![_undoManager canUndo]) {
+        // the actions were removed
+        [self _forgetUndoRecords];
+        return NO;
+    }
+    return [(NSMutableSet *) NSMapGet(_state->undoRecordedKeys, object) containsObject: key];
+}
+
+- (void) _noteUndoRecordFor: (NSString *) key of: (NSManagedObject *) object {
+    // a manager that groups nothing gets a step of its own for each change
+    if (![_undoManager isUndoRegistrationEnabled] || [_undoManager isUndoing] || [_undoManager isRedoing]
+            || ([_undoManager groupingLevel] == 0 && ![_undoManager groupsByEvent]))
+        return;
+    if (_state->undoRecordedKeys == nil)
+        _state->undoRecordedKeys = NSCreateMapTable(NSObjectMapKeyCallBacks, NSObjectMapValueCallBacks, 0);
+    NSMutableSet *keys = NSMapGet(_state->undoRecordedKeys, object);
+    if (keys == nil) {
+        keys = [NSMutableSet set];
+        NSMapInsert(_state->undoRecordedKeys, object, keys);
+    }
+    [keys addObject: key];
 }
 
 - (void) setRetainsRegisteredObjects: (BOOL) value {
@@ -1792,6 +1847,7 @@ static void takeRelated(void *argument) {
     [_state->deletedByMerge removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActions];
+    [self _forgetUndoRecords];
 
     [[NSNotificationCenter defaultCenter]
             postNotificationName: NSManagedObjectContextObjectsDidChangeNotification
@@ -1815,6 +1871,7 @@ static void takeRelated(void *argument) {
     [_pendingInserted removeAllObjects]; [_pendingUpdated removeAllObjects]; [_pendingDeleted removeAllObjects];
     _hasChanges = NO;
     [_undoManager removeAllActionsWithTarget: _undoTarget];
+    [self _forgetUndoRecords];
     for (NSManagedObject *object in changed) {
         [object awakeFromSnapshotEvents: NSSnapshotEventRollback];
         // no change notification is posted here, and macOS 26.7.3 sends objectWillChange
@@ -3214,6 +3271,7 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
 
 - (void) _processPendingChanges {
     _requestedProcessPendingChanges = NO;
+    [self _forgetUndoRecords];
     [self _sendSnapshotEvents];
     BOOL pending = [_pendingInserted count] || [_pendingUpdated count] || [_pendingDeleted count] || [_pendingRefreshed count];
     // Called by an observer of the changes: with more to report the event it observes ends here, else it goes on.
@@ -3308,11 +3366,14 @@ static void checkSQLSortDescriptors(NSArray *descriptors, NSEntityDescription *e
         if (!deleted && ![_pendingInserted containsObject:object])
             [_pendingUpdated addObject:object];
         if (_undoManager != nil && !relationship) {
-            if (old != nil)
+            if (old != nil && ![self _hasUndoRecordFor: keyPath of: object]) {
                 [self _registerUndoWithSelector: @selector(undoChange:)
                                      object: [NSDictionary dictionaryWithObjectsAndKeys:
                                                                    object, @"object", keyPath, @"key",
                                                                    old, @"value", nil]];
+                // after the registration, which may open a group
+                [self _noteUndoRecordFor: keyPath of: object];
+            }
         } else if (_undoManager != nil && relationship
                 && [(NSRelationshipDescription *) property isOrdered]) {
             NSSet *before = [object _takeOrderBefore: keyPath];

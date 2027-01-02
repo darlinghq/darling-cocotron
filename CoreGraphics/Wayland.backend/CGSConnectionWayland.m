@@ -881,6 +881,7 @@ static const CGEventFlags kHotKeyModifierMask =
 // would. The part of the pass that tells the framework above, which a program in the middle of an event must not run into,
 // is left to the run loop; the next turn of it does that, since nothing is left on the connection to wake it.
 - (void) refreshHardwareState {
+    CGS_SCOPED_POOL; // for the handlers, as in -processPendingEvents
     if (_wlDisplay == NULL || _dispatching || _refreshingInput || !pthread_main_np())
         return;
 
@@ -922,6 +923,23 @@ static const CGEventFlags kHotKeyModifierMask =
     return pthread_main_np() ? NULL : WL.wl_display_create_queue(_wlDisplay);
 }
 
+- (struct wl_event_queue *) holdEventReading {
+    struct wl_event_queue *queue = [self newQueueOfThread];
+    // A reader of a queue that stays empty: the others do not get to read before it gives up its turn.
+    if (queue != NULL && WL.wl_display_prepare_read_queue(_wlDisplay, queue) != 0) {
+        WL.wl_event_queue_destroy(queue);
+        return NULL;
+    }
+    return queue;
+}
+
+- (void) letEventsBeRead: (struct wl_event_queue *) held {
+    if (held == NULL)
+        return;
+    WL.wl_display_cancel_read(_wlDisplay);
+    WL.wl_event_queue_destroy(held);
+}
+
 - (int) roundtripOnQueue: (struct wl_event_queue *) queue {
     if (queue == NULL)
         return pthread_main_np() ? WL.wl_display_roundtrip(_wlDisplay) : -1;
@@ -958,6 +976,7 @@ static const CGEventFlags kHotKeyModifierMask =
 }
 
 - (void) runQueuedPass {
+    CGS_SCOPED_POOL; // as in -processPendingEvents
     BOOL events = __atomic_exchange_n(&_refreshFinishQueued, NO, __ATOMIC_ACQ_REL);
 
     __atomic_store_n(&_afterDispatchRunQueued, NO, __ATOMIC_RELEASE);
@@ -2628,6 +2647,9 @@ static BOOL ProcessHoldsDisplaySleepAssertion(void) {
 }
 
 - (BOOL) globalLocation: (CGPoint *) location ofSurface: (struct wl_proxy *) surface point: (CGPoint) point {
+    // The answer is a point, and a program that asks where the mouse is all the time need not have a pool: without this one it
+    // would keep the window, with its picture, after disposing of it.
+    CGS_SCOPED_POOL;
     uint32_t windowID = [self windowIDForSurface: surface];
     CGSWindowWayland *window = windowID != 0 ? (CGSWindowWayland *) [self windowForId: (CGSWindowID) windowID] : nil;
 

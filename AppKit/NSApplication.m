@@ -3081,11 +3081,15 @@ static BOOL activationInProgress;
 
     [NS_EXTRA(NSApplication, self)->_modalStack addObject: session];
 
+    // Copies of the list of windows end up in the pool. In that of the caller, which may stay for the whole session, they
+    // would keep each window that was released until the session ends (see -_checkForReleasedWindows).
+    NSAutoreleasePool *pool = [NSAutoreleasePool new];
     [window _hideMenuViewIfNeeded];
     if (![window isVisible]) {
         [window center];
     }
     [window makeKeyAndOrderFront: self];
+    [pool drain];
 
     return session;
 }

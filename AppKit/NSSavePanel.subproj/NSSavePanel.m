@@ -142,8 +142,11 @@ static NSSavePanel *_newPanel = nil;
         [_newPanel _addNameField];
         [_newPanel _installNavigation];
     }
-    // FIXME: release it?
-    return [_newPanel resetToDefaultValues];
+    // The caller gets a panel of its own, which goes away with the autorelease pool unless the caller retains it.
+    NSSavePanel *panel = [_newPanel autorelease];
+    _newPanel = nil;
+    [panel setReleasedWhenClosed: NO];
+    return [panel resetToDefaultValues];
 }
 
 // The panel nib only has a file browser; saving also needs a field for the new file's name.
@@ -601,6 +604,7 @@ static NSString *extensionForAllowedType(NSString *type) {
 #endif /* __BLOCKS__ */
         _modelessCompletionHandler = nil;
         _runsModeless = NO;
+        [self autorelease]; // retained while it was shown
         [self orderOut: nil];
 #if __BLOCKS__
         if (handler != nil) {
@@ -636,6 +640,7 @@ static NSString *extensionForAllowedType(NSString *type) {
 
     _modelessCompletionHandler = [handler copy];
     _runsModeless = YES;
+    [self retain]; // the caller need not keep a panel that is shown
     [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
     [self _centerOnScreen];
     [_nameField selectText: self];
@@ -701,6 +706,7 @@ static NSString *extensionForAllowedType(NSString *type) {
     _sheetCompletionHandler = [handler copy];
     _styleMaskBeforeSheet = [self styleMask];
     _runsAsSheet = YES;
+    [self retain]; // the caller need not keep a panel that is shown
     [[_NSSavePanelNavigation navigationForPanel: self] panelWillShow];
     [NSApp beginSheet: self
             modalForWindow: window
@@ -719,6 +725,7 @@ static NSString *extensionForAllowedType(NSString *type) {
 #endif /* __BLOCKS__ */
     _sheetCompletionHandler = nil;
     _runsAsSheet = NO;
+    [self autorelease]; // retained while it was shown
     [self orderOut: nil];
     [self setStyleMask: _styleMaskBeforeSheet];
 #if __BLOCKS__

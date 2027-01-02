@@ -5,6 +5,7 @@
 #import "CTFontSPI.h"
 #import <Foundation/Foundation.h>
 #import <Onyx2D/O2Font_freetype.h>
+#import <Onyx2D/O2ScopedPool.h>
 #import <objc/runtime.h>
 #include <dispatch/dispatch.h>
 #include <pthread.h>
@@ -206,6 +207,7 @@ CTFontDescriptorRef CTFontDescriptorCreateWithAttributes(CFDictionaryRef attribu
 }
 
 CTFontDescriptorRef CTFontDescriptorCreateWithNameAndSize(CFStringRef name, CGFloat size) {
+    O2_SCOPED_POOL;
     if (name == NULL)
         return NULL;
     NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
@@ -498,6 +500,7 @@ static NSArray *copyInstalledFacesForQuery(NSDictionary *query, NSString *family
 CFArrayRef CTFontDescriptorCreateMatchingFontDescriptors(CTFontDescriptorRef descriptor,
                                                         CFSetRef mandatoryAttributes)
 {
+    O2_SCOPED_POOL;
     if (descriptor == NULL)
         return NULL;
     NSDictionary *query = [descriptorObject(descriptor) attributes];

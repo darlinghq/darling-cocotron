@@ -79,8 +79,11 @@ static NSOpenPanel *_newPanel = nil;
         [NSBundle loadNibNamed: @"NSOpenPanel" owner: self];
         [_newPanel _installNavigation];
     }
-    // FIXME: release it?
-    return [_newPanel resetToDefaultValues];
+    // The caller gets a panel of its own, which goes away with the autorelease pool unless the caller retains it.
+    NSOpenPanel *panel = [_newPanel autorelease];
+    _newPanel = nil;
+    [panel setReleasedWhenClosed: NO];
+    return [panel resetToDefaultValues];
 }
 
 - init {
