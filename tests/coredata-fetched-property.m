@@ -6,9 +6,9 @@
 // https://developer.apple.com/documentation/coredata/nsfetchedpropertydescription
 // The value is an array, fetched at the first use and kept until the object is refreshed or turned into a fault;
 // $FETCH_SOURCE is the object and $FETCHED_PROPERTY the description.
-// Not settled by the documentation, and checked here as Darling does it: primitiveValueForKey: gives the same
-// value, an object without a context gives nil, and a failed fetch gives
-// nil and is tried again.
+// QUIRK test, for what the documentation does not say (observed on macOS 26.7.3): primitiveValueForKey: gives the same
+// value, a value that is set is kept until a refresh and marks the object as updated, an object that never had a context
+// gives an empty array, and a failed fetch raises NSObjectInaccessibleException and is tried again.
 // Prints PASS when everything holds; the exit code says whether something failed.
 
 #import <CoreData/CoreData.h>
@@ -131,19 +131,14 @@ static BOOL titles(id books, NSString *expected) {
             && [[[books valueForKey: @"title"] componentsJoinedByString: @","] isEqual: expected];
 }
 
-// Whether a written value is taken and read back, as on Mac OS X 10.14.4.
-static BOOL written(NSManagedObject *object, BOOL primitive) {
-    NSArray *value = [NSArray arrayWithObject: @"written"];
-
+// macOS fetches once the array is used, Darling already when it is asked for.
+static BOOL readingRaises(NSManagedObject *object) {
     @try {
-        if (primitive)
-            [object setPrimitiveValue: value forKey: @"books"];
-        else
-            [object setValue: value forKey: @"books"];
+        printf("%lu books\n", (unsigned long) [[object valueForKey: @"books"] count]);
     } @catch (NSException *exception) {
-        return NO;
+        return [[exception name] isEqual: NSObjectInaccessibleException];
     }
-    return [[object valueForKey: @"books"] isEqual: value];
+    return NO;
 }
 
 static void checkValues(void) {
@@ -179,6 +174,7 @@ static void checkValues(void) {
     expect([ada valueForKey: @"books"] == books && titles(books, @"engines,notes"), "the result is kept");
     expect(fetches == before, "kept results are not fetched again");
 
+    expect([[ada changedValues] objectForKey: @"books"] == nil, "no changed value");
 
     before = fetches;
     expect([context save: NULL], "save");
@@ -187,11 +183,6 @@ static void checkValues(void) {
 
     [context refreshObject: ada mergeChanges: YES];
     expect(titles([ada valueForKey: @"books"], @"engines,letters,notes"), "refreshing with merge fetches again");
-    expect(written(ada, NO), "setValue:forKey: is taken");
-    expect(written(ada, YES), "setPrimitiveValue:forKey: is taken");
-    expect([[ada changedValues] objectForKey: @"books"] == nil, "no changed value");
-    [context refreshObject: ada mergeChanges: YES];
-    expect(titles([ada valueForKey: @"books"], @"engines,letters,notes"), "a refresh drops the written value");
     addBook(@"poems", ada, context);
     [context refreshObject: ada mergeChanges: NO];
     expect(titles([ada valueForKey: @"books"], @"engines,letters,notes,poems"), "refreshing without merge");
@@ -200,7 +191,7 @@ static void checkValues(void) {
     NSManagedObject *fault = [[[other objectWithID: [ada objectID]] retain] autorelease]; // outlives the reset
     expect([fault isFault], "an object not read yet is a fault");
     failing = YES;
-    expect([fault valueForKey: @"books"] == nil, "a failed fetch gives nil");
+    expect(readingRaises(fault), "a failed fetch raises");
     failing = NO;
     expect(titles([fault valueForKey: @"books"], @"engines,letters,notes"), "and the next use fetches");
     expect(![fault isFault], "the fault was filled");
@@ -210,19 +201,26 @@ static void checkValues(void) {
 
     NSManagedObject *loose = [[[NSManagedObject alloc] initWithEntity: [grace entity]
                                        insertIntoManagedObjectContext: nil] autorelease];
-    expect([loose valueForKey: @"books"] == nil, "nothing without a context");
+    expect(titles([loose valueForKey: @"books"], @""), "an empty array without a context");
 
     [context deleteObject: grace];
     expect([context save: NULL], "deleting an object with fetched properties");
 }
 
-// Adds a fetched property of books to the authors of a model not yet in use.
+// Adds a fetched property of books to the authors of a model not yet in use. The property is in the model before it
+// gets its request: macOS refuses the request of another model's entity.
 static NSFetchedPropertyDescription *addFetched(NSManagedObjectModel *model, NSString *name, NSString *format) {
     NSEntityDescription *author = [[model entitiesByName] objectForKey: @"Author"];
-    NSFetchedPropertyDescription *property = fetched(name, [[model entitiesByName] objectForKey: @"Book"],
-            [NSPredicate predicateWithFormat: format]);
+    NSFetchRequest *request = [[[NSFetchRequest alloc] init] autorelease];
+    NSFetchedPropertyDescription *property = [[[NSFetchedPropertyDescription alloc] init] autorelease];
 
+    [property setName: name];
     [author setProperties: [[author properties] arrayByAddingObject: property]];
+    [request setEntity: [[model entitiesByName] objectForKey: @"Book"]];
+    [request setPredicate: [NSPredicate predicateWithFormat: format]];
+    [request setSortDescriptors: [NSArray arrayWithObject:
+            [[[NSSortDescriptor alloc] initWithKey: @"title" ascending: YES] autorelease]]];
+    [property setFetchRequest: request];
     return property;
 }
 
@@ -287,6 +285,47 @@ static void checkSubquery(void) {
     NSManagedObject *ada = savedAda(contextFor(coordinatorFor(model)));
 
     expect(titles([ada valueForKey: @"mentions"], @"engines,notes"), "a subquery");
+}
+
+@interface ChangeCounter : NSObject {
+@public
+    int changes;
+}
+@end
+
+@implementation ChangeCounter
+- (void) observeValueForKeyPath: (NSString *) path ofObject: (id) object change: (NSDictionary *) change
+                        context: (void *) context {
+    changes++;
+}
+@end
+
+static void checkSetting(void) {
+    NSManagedObjectContext *context = contextFor(coordinatorFor(makeModel(NO)));
+    NSManagedObject *ada = savedAda(context);
+    NSArray *none = [NSArray array];
+    ChangeCounter *counter = [[[ChangeCounter alloc] init] autorelease];
+
+    [ada addObserver: counter forKeyPath: @"books" options: 0 context: NULL];
+    expect(titles([ada valueForKey: @"books"], @"engines,notes"), "the books before one sets them");
+    [ada setPrimitiveValue: none forKey: @"books"];
+    expect(titles([ada valueForKey: @"books"], @""), "setPrimitiveValue:forKey: is kept");
+    expect(![ada hasChanges] && counter->changes == 0, "and told to nobody");
+    [ada setValue: nil forKey: @"books"];
+    expect([ada valueForKey: @"books"] == nil, "nil is kept");
+    [ada setValue: none forKey: @"books"];
+    expect(titles([ada valueForKey: @"books"], @""), "setValue:forKey: is kept");
+    expect([ada isUpdated] && [[context updatedObjects] containsObject: ada], "the object is updated");
+    expect([[ada changedValues] count] == 0, "without a changed value");
+    expect(counter->changes == 2, "observers hear of it");
+    expect([context save: NULL] && ![ada hasChanges], "save an object with a set fetched property");
+    expect(titles([ada valueForKey: @"books"], @""), "a save keeps what was set");
+    [context refreshObject: ada mergeChanges: YES];
+    expect(titles([ada valueForKey: @"books"], @"engines,notes"), "a refresh drops it");
+    [context refreshObject: ada mergeChanges: NO];
+    [ada setPrimitiveValue: none forKey: @"books"];
+    expect(titles([ada valueForKey: @"books"], @""), "set on a fault");
+    [ada removeObserver: counter forKeyPath: @"books"];
 }
 
 static void checkRollback(void) {
@@ -378,6 +417,7 @@ int main(void) {
         checkArchivedModel();
         checkPredicates();
         checkSubquery();
+        checkSetting();
         checkRollback();
         checkMerge();
         checkSQLite();
