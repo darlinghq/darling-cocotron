@@ -274,7 +274,7 @@ static Class _fontPanelFactory;
     NSMutableArray *names = [NSMutableArray arrayWithCapacity: [matches count]];
     NSMutableSet *seen = [NSMutableSet setWithCapacity: [matches count]];
     for (NSFontDescriptor *match in matches) {
-        NSString *name = [match postscriptName];
+        NSString *name = [match objectForKey: NSFontNameAttribute];
         if (name != nil && ![seen containsObject: name]) {
             [seen addObject: name];
             [names addObject: name];
