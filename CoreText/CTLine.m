@@ -1981,12 +1981,21 @@ double CTLineGetTypographicBounds(CTLineRef line, CGFloat *ascent,
 
 CGRect CTLineGetBoundsWithOptions(CTLineRef line, CTLineBoundsOptions options)
 {
+    if (line == NULL)
+        return CGRectNull;
+    if (options & kCTLineBoundsUseGlyphPathBounds)
+        return CTLineGetImageBounds(line, NULL);
+
     CGFloat ascent = 0;
     CGFloat descent = 0;
     CGFloat leading = 0;
     CGFloat width = CTLineGetTypographicBounds(line, &ascent, &descent,
                                                 &leading);
-    return CGRectMake(0, -descent, width, ascent + descent + leading);
+    CGFloat effectiveLeading = leading > 0 ? leading : 0;
+    CGFloat height = (options & kCTLineBoundsExcludeTypographicLeading)
+            ? (ascent + descent)
+            : (ascent + descent + effectiveLeading);
+    return CGRectMake(0, -descent, width, height);
 }
 
 double CTLineGetTrailingWhitespaceWidth(CTLineRef line)
@@ -2020,7 +2029,34 @@ double CTLineGetTrailingWhitespaceWidth(CTLineRef line)
 
 CGRect CTLineGetImageBounds(CTLineRef line, CGContextRef context)
 {
-    return CTLineGetBoundsWithOptions(line, 0);
+    if (line == NULL)
+        return CGRectNull;
+    CFArrayRef runs = CTLineGetGlyphRuns(line);
+    if (runs == NULL)
+        return CGRectNull;
+    CGAffineTransform textMatrix;
+    const CGAffineTransform *matrixPtr = NULL;
+    if (context != NULL) {
+        textMatrix = CGContextGetTextMatrix(context);
+        if (!KTCoreTextIsFiniteTransform(textMatrix))
+            return CGRectNull;
+        matrixPtr = &textMatrix;
+    }
+    CGRect total = CGRectNull;
+    CFIndex runCount = CFArrayGetCount(runs);
+    for (CFIndex index = 0; index < runCount; ++index) {
+        CTRunRef run = (CTRunRef)CFArrayGetValueAtIndex(runs, index);
+        bool valid = false;
+        CGRect runBounds = KTCoreTextRunImageBounds(run, matrixPtr, CFRangeMake(0, 0), &valid);
+        if (!valid)
+            return CGRectNull;
+        if (CGRectIsNull(runBounds))
+            continue;
+        CGRect merged = CGRectUnion(total, runBounds);
+        if (KTCoreTextIsFiniteRect(merged))
+            total = merged;
+    }
+    return CGRectIsNull(total) ? CGRectZero : total;
 }
 
 // The glyph that stands for the character at index: that of the composed sequence it is part of.
