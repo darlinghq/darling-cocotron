@@ -50,6 +50,10 @@
     return [[NSGraphicsContext currentContext] isFlipped];
 }
 
+- (id) currentGraphicsContext {
+    return [NSGraphicsContext currentContext];
+}
+
 - (BOOL) currentContextIsDrawingToScreen {
     return [[NSGraphicsContext currentContext] isDrawingToScreen];
 }

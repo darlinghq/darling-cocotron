@@ -75,6 +75,7 @@ typedef enum {
 
         // Set on the fonts -screenFontWithRenderingMode: returns; an ordinary
         // font reports NSFontAntialiasedRenderingMode.
+        BOOL _isVertical;
         BOOL _isScreenFont;
         NSFontRenderingMode _renderingMode;
         NSFont *_Nullable _screenFonts[NSFontAntialiasedIntegerAdvancementsRenderingMode + 1];
@@ -137,6 +138,18 @@ typedef enum {
 @property(nullable, nonatomic, readonly) NSString *familyName;
 @property(nullable, nonatomic, readonly) NSString *displayName;
 @property(nonatomic, readonly) NSFontDescriptor *fontDescriptor;
+@property(nonatomic, readonly, getter=isVertical) BOOL vertical;
+@property(nullable, nonatomic, readonly) NSFont *verticalFont;
+
++ (nullable NSFont *) fontWithDescriptor: (NSFontDescriptor *) descriptor
+                           textTransform: (nullable NSAffineTransform *) textTransform;
++ (NSFont *) systemFontOfSize: (CGFloat) fontSize weight: (NSFontWeight) weight
+                        width: (NSFontWidth) width API_AVAILABLE(macos(13.0));
+
+- (NSSize) advancementForCGGlyph: (CGGlyph) glyph;
+- (NSRect) boundingRectForCGGlyph: (CGGlyph) glyph;
+- (void) getAdvancements: (NSSize *) advancements forCGGlyphs: (const CGGlyph *) glyphs count: (NSUInteger) count;
+- (void) getBoundingRects: (NSRect *) rects forCGGlyphs: (const CGGlyph *) glyphs count: (NSUInteger) count;
 
 @property(nonatomic, readonly) NSFont *printerFont;
 @property(nonatomic, readonly) NSFont *screenFont;

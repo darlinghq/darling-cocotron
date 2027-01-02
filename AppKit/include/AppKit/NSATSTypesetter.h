@@ -25,4 +25,7 @@
     NS_LEGACY_IVAR_PAD(_NSATSTypesetterReserved, 88)
 }
 + (NSATSTypesetter *) sharedSystemTypesetter;
++ (NSATSTypesetter *) sharedTypesetter;
+- (NSRect) lineFragmentRectForProposedRect: (NSRect) proposedRect
+                            remainingRect: (nullable NSRect *) remainingRect;
 @end

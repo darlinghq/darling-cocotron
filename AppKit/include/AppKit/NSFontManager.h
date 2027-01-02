@@ -143,6 +143,9 @@ typedef NS_OPTIONS(NSUInteger, NSFontCollectionOptions) {
 - (NSFont *) convertFont: (NSFont *) font toFamily: (NSString *) family;
 - (NSFont *) convertWeight: (BOOL) heavierNotLighter ofFont: (NSFont *) font;
 
+- (NSFontTraitMask) convertFontTraits: (NSFontTraitMask) traits;
+- (void) removeFontDescriptor: (NSFontDescriptor *) descriptor fromCollection: (NSString *) name;
+
 - (NSDictionary<NSString *, id> *) convertAttributes: (NSDictionary<NSString *, id> *) attributes;
 
 - (void) addFontTrait: (nullable id) sender;

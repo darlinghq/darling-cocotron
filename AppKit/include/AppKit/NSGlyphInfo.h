@@ -21,17 +21,27 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/AppKitIvarLayout.h>
 #import <Foundation/NSObject.h>
 
-typedef NSInteger NSCharacterCollection;
+typedef NS_ENUM(NSUInteger, NSCharacterCollection) {
+    NSIdentityMappingCharacterCollection = 0,
+    NSAdobeCNS1CharacterCollection = 1,
+    NSAdobeGB1CharacterCollection = 2,
+    NSAdobeJapan1CharacterCollection = 3,
+    NSAdobeJapan2CharacterCollection = 4,
+    NSAdobeKorea1CharacterCollection = 5,
+};
 
 // Tells the implementation (UIFoundation) that the instance variables are in
 // the extra-state structure, to be reached with NS_EXTRA.
 #define _NS_HAS_EXTRA_IVARS_NSGlyphInfo 1
 
-@interface NSGlyphInfo : NSObject {
+@interface NSGlyphInfo : NSObject <NSCopying, NSSecureCoding> {
     NS_EXTRA_IVARS_BEGIN(NSGlyphInfo)
     NSUInteger _identifier;
     NSCharacterCollection _collection;
     NSString *_glyphName;
+    NSString *_baseString;
+    NSFont *_font;
+    CGGlyph _glyphID;
     NS_EXTRA_IVARS_END(NSGlyphInfo)
 }
 
@@ -46,6 +56,12 @@ typedef NSInteger NSCharacterCollection;
 + (NSGlyphInfo *) glyphInfoWithGlyphName: (NSString *) glyphName
                                  forFont: (NSFont *) font
                               baseString: (NSString *) baseString;
+
++ (nullable NSGlyphInfo *) glyphInfoWithCGGlyph: (CGGlyph) glyph
+                                          forFont: (NSFont *) font
+                                       baseString: (NSString *) baseString;
+- (NSString *) baseString;
+- (CGGlyph) glyphID;
 
 - (NSUInteger) characterIdentifier;
 - (NSCharacterCollection) characterCollection;
