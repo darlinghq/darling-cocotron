@@ -116,6 +116,9 @@ typedef NS_ENUM(NSInteger, NSImageRepLoadStatus) {
 
         CGImageRef _cgImage;
         NSColorSpace *_colorSpace;
+        CGImageSourceRef _imageSource;
+        NSUInteger _frameCount;
+        NSUInteger _currentFrame;
     NS_EXTRA_IVARS_END(NSBitmapImageRep)
 }
 

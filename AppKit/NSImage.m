@@ -1387,6 +1387,12 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     return nil;
 }
 
+static BOOL isAnimatedBitmapRep(NSImageRep *rep) {
+    if (![rep isKindOfClass: [NSBitmapImageRep class]])
+        return NO;
+    return [[(NSBitmapImageRep *) rep valueForProperty: NSImageFrameCount] unsignedIntegerValue] > 1;
+}
+
 - (NSImageRep *) bestRepresentationForDevice: (NSDictionary *) device {
     if (device == nil)
         device = [[NSGraphicsContext currentContext] deviceDescription];
@@ -1405,8 +1411,8 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
     if ([device objectForKey: NSDeviceIsScreen] != nil) {
         NSImageRep *uncached =
                 [self _bestUncachedRepresentationForDevice: device];
-        // A cache would keep the variant of the appearance it was made in.
-        if ([self _hasAppearanceVariants])
+        // A cache would keep the variant of the appearance it was made in, or freeze an animated frame.
+        if ([self _hasAppearanceVariants] || isAnimatedBitmapRep(uncached))
             return uncached;
         NSImageCacheMode caching = NS_EXTRA(NSImage, self)->_cacheMode;
 
@@ -2132,8 +2138,9 @@ static NSUInteger scaledRepCacheBytes(NSArray *cache) {
                                       destRect: (NSRect) destRect
 {
     // NSImageCacheNever is the caller asking for no rasterization to be kept
-    // on the image.
-    if (NS_EXTRA(NSImage, self)->_cacheMode == NSImageCacheNever)
+    // on the image. Animated bitmaps change frames and must not be frozen in a scaled cache.
+    if (NS_EXTRA(NSImage, self)->_cacheMode == NSImageCacheNever ||
+        isAnimatedBitmapRep(sourceRep))
         return nil;
 
     // A print or PDF destination wants the source representation at its own
