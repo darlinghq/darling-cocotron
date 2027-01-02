@@ -38,6 +38,7 @@
 #import <CoreGraphics/CGSScreen.h>
 #import <CoreGraphics/CGSServerSPI.h>
 #import <CoreGraphics/CGSNativeConnection.h>
+#import <CoreGraphics/CGSHostSession.h>
 #include "CarbonKeys.h"
 #import "CGSX11EventInjector.h"
 #import "../DarlingUnicodeKeyLayout.h"
@@ -3753,7 +3754,7 @@ static Time currentServerTime(Display* display)
 
 +(BOOL) isAvailable
 {
-	if (getenv("DISPLAY") != NULL)
+	if (_CGSHostSessionVariable("DISPLAY") != NULL)
 		return YES;
 	// TODO: we could be a little smarter here
 	return NO;
