@@ -38,6 +38,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) updateSpellingPanelWithMisspelledWord: (NSString *) word;
+- (void) setWordFieldStringValue: (NSString *) string;
 
 - (void) change: sender;
 - (void) findNext: sender;

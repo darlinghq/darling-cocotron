@@ -199,6 +199,12 @@ static NSButton *makeSpellingButton(NSRect frame, NSString *title, id target, SE
     [_suggestionTable reloadData];
 }
 
+- (void) setWordFieldStringValue: (NSString *) string {
+    if (_currentWord == nil)
+        [self view];
+    [_currentWord setStringValue: string != nil ? string : @""];
+}
+
 - (void) updateSpellingPanelWithMisspelledWord: (NSString *) word {
     [_misspelledWord autorelease];
     _misspelledWord = [word copy];
