@@ -11,6 +11,8 @@
 #include <dlfcn.h>
 #include <stdio.h>
 
+#pragma clang diagnostic ignored "-Wunguarded-availability"
+
 static int checks, failures;
 #define CHECK(condition, ...) do { \
     checks++; \
@@ -41,7 +43,6 @@ static BOOL draws(NSImageView *view)
     return NO;
 }
 
-static void checkImageView(void) API_AVAILABLE(macos(14.0));
 static void checkImageView(void)
 {
     if (dlopen("/System/Library/Frameworks/Symbols.framework/Symbols", RTLD_NOW) == NULL)
@@ -79,7 +80,7 @@ static void checkImageView(void)
     [view removeAllSymbolEffectsWithOptions:options animated:NO];
     CHECK(draws(view), "all effects removed");
 
-    if (@available(macOS 26.0, *))
+    if (NSClassFromString(@"NSSymbolDrawOffEffect") != Nil)
     {
         [view addSymbolEffect:[VALUE(@"NSSymbolDrawOffEffect") effect] options:options animated:NO];
         CHECK(!draws(view), "draw off");
@@ -140,7 +141,7 @@ int main(void)
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
     checkOtherMethods();
-    if (@available(macOS 14.0, *))
+    if ([NSImageView instancesRespondToSelector:@selector(addSymbolEffect:)])
         checkImageView();
     [pool drain];
     printf("%d checks, %d failures\n", checks, failures);
