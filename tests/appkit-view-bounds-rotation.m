@@ -120,8 +120,17 @@ static void testNonZeroOriginAndPostMutation(void) {
     CHECK(nearPt([V convertPoint: NSMakePoint(0, 0) toView: S], NSMakePoint(90, 80), 1e-3), "origin=(10,20) at 30 local (0,0)->(90,80)");
 
     // Post-rotation setBoundsOrigin:, setBoundsSize:, setFrameSize: preserve boundsRotation
+    [V setBoundsRotation: 90.0];
     [V setBounds: NSMakeRect(0, 0, 40, 20)];
-    CHECK(near([V boundsRotation], 0.0, 1e-6), "setBounds: resets boundsRotation");
+    CHECK(near([V boundsRotation], 90.0, 1e-6), "setBounds: keeps boundsRotation");
+    CHECK(nearRc([V bounds], NSMakeRect(0, -40, 20, 40), 1e-3), "setBounds: at 90 bounds");
+    CHECK(nearPt([V convertPoint: NSMakePoint(10, 0) toView: S], NSMakePoint([V frame].origin.x, [V frame].origin.y + 10), 1e-3),
+          "setBounds: at 90 local (10,0)");
+    [V setBounds: NSMakeRect(0, 0, 80, 40)];
+    CHECK(nearRc([V bounds], NSMakeRect(0, -80, 40, 80), 1e-3), "setBounds: at 90 with half the scale");
+    [V setBoundsRotation: 0];
+    [V setBounds: NSMakeRect(0, 0, 40, 20)];
+    CHECK(near([V boundsRotation], 0.0, 1e-6) && nearRc([V bounds], NSMakeRect(0, 0, 40, 20), 1e-6), "setBounds: without a rotation");
     [V setBoundsRotation: 90.0];
 
     [V setBoundsOrigin: NSMakePoint(10, 20)];

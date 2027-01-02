@@ -2803,6 +2803,23 @@ static void finishBoundsTransformChange(NSView *self) {
 }
 
 - (void) setBounds: (NSRect) bounds {
+    // The size and the origin are set along the rotated axes: the rotation stays, and -bounds is the rectangle around the
+    // result. Observed on macOS 26.7.3 and Mac OS X 10.14.4. Test: tests/appkit-view-bounds-rotation.m
+    if (NS_EXTRA(NSView, self)->_hasBoundsTransform && NS_EXTRA(NSView, self)->_boundsRotation != 0) {
+        CGFloat sx = (bounds.size.width != 0) ? _frame.size.width / bounds.size.width : 1;
+        CGFloat sy = (bounds.size.height != 0) ? _frame.size.height / bounds.size.height : 1;
+        CGAffineTransform next = CGAffineTransformConcat(
+                CGAffineTransformMakeScale(sx, sy),
+                rotationTransformForDegrees(NS_EXTRA(NSView, self)->_boundsRotation));
+        next.tx = -bounds.origin.x * sx;
+        next.ty = -bounds.origin.y * sy;
+        if (!CGAffineTransformEqualToTransform(next, NS_EXTRA(NSView, self)->_boundsToFrameTransform)) {
+            NS_EXTRA(NSView, self)->_boundsToFrameTransform = next;
+            finishBoundsTransformChange(self);
+        }
+        return;
+    }
+
     BOOL hadBoundsTransform = NS_EXTRA(NSView, self)->_hasBoundsTransform;
     if (hadBoundsTransform || !NSEqualRects(bounds, _bounds)) {
         NS_EXTRA(NSView, self)->_hasBoundsTransform = NO;
