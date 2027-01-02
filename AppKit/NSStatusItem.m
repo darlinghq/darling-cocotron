@@ -17,6 +17,8 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/NSColor.h>
+#import <AppKit/NSGraphics.h>
 #import <AppKit/NSGraphicsContext.h>
 #import <AppKit/NSImage.h>
 #import <AppKit/NSMenu.h>
@@ -230,7 +232,13 @@ NS_EXTRA_DEALLOC(NSStatusBarButton)
 - (void) drawStatusBarBackgroundInRect: (NSRect) rect
                          withHighlight: (BOOL) highlight
 {
-    NSUnimplementedMethod();
+    if (NSIsEmptyRect(rect) || [NSGraphicsContext currentContext] == nil)
+        return;
+
+    [NSGraphicsContext saveGraphicsState];
+    [(highlight ? [NSColor selectedMenuItemColor] : [NSColor mainMenuBarColor]) setFill];
+    NSRectFill(rect);
+    [NSGraphicsContext restoreGraphicsState];
 }
 
 - (NSStatusItemBehavior) behavior {
