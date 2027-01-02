@@ -346,7 +346,8 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
 
     // We must add it as a subview here such that a makeFirstResponder:
     // immediately after works properly by setting up the field editor
-    [[_window contentView] addSubview: _accessoryView];
+    if (_accessoryView != nil)
+        [[_window contentView] addSubview: _accessoryView];
 
     _needsLayout = YES;
 }
@@ -416,8 +417,19 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
                                           NSFontAttributeName, nil];
     NSSize supressionSize = NSZeroSize;
     CGFloat informativeSuppressionGap = 0.;
-    NSSize accessorySize =
-            (_accessoryView != nil) ? [_accessoryView frame].size : NSZeroSize;
+    NSSize accessorySize = NSZeroSize;
+    if (_accessoryView != nil) {
+        BOOL tamic = [_accessoryView translatesAutoresizingMaskIntoConstraints];
+        accessorySize = [_accessoryView frame].size;
+        if (accessorySize.width <= 0 || accessorySize.height <= 0 || !tamic) {
+            [_accessoryView updateConstraintsForSubtreeIfNeeded];
+            NSSize fitted = [_accessoryView fittingSize];
+            if ((accessorySize.width <= 0 || !tamic) && isfinite(fitted.width) && fitted.width > 0)
+                accessorySize.width = ceil(fitted.width);
+            if ((accessorySize.height <= 0 || !tamic) && isfinite(fitted.height) && fitted.height > 0)
+                accessorySize.height = ceil(fitted.height);
+        }
+    }
     CGFloat suppressionAccessoryGap = 0.;
     NSSize mainSize = NSZeroSize;
     NSSize panelSize = NSZeroSize;
@@ -516,26 +528,46 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
     panelSize.height = TOP_MARGIN + MAX(mainSize.height, iconSize.height) +
                        MAIN_BUTTON_GAP + allButtonsSize.height + BOTTOM_MARGIN;
 
+    // Resize the window before placing subviews (with autoresizesSubviews off so the
+    // initial 10x10 content view never shifts or stretches _accessoryView, and so
+    // constraint-based autoresizing masks see the final panel bounds).
+    NSView *contentView = [_window contentView];
+    NSRect contentRect = {{0, 0}, panelSize};
+    NSRect frame = [_window frameRectForContentRect: contentRect];
+
+    // This stops the platform window from trying to impose a different size on
+    // us Which for some reason it wants to do.
+    [_window setMinSize: frame.size];
+    [_window setMaxSize: frame.size];
+
+    BOOL savedAutoresizes = [contentView autoresizesSubviews];
+    [contentView setAutoresizesSubviews: NO];
+    @try {
+        [_window setFrame: frame display: NO];
+    } @finally {
+        [contentView setAutoresizesSubviews: savedAutoresizes];
+    }
+
     if (icon != nil) {
-        NSRect frame;
+        NSRect iconFrame;
         NSImageView *imageView;
 
-        frame.origin.x = LEFT_MARGIN;
-        frame.origin.y = panelSize.height - TOP_MARGIN - iconSize.height;
-        frame.size = iconSize;
-        imageView = [[[NSImageView alloc] initWithFrame: frame] autorelease];
+        iconFrame.origin.x = LEFT_MARGIN;
+        iconFrame.origin.y = panelSize.height - TOP_MARGIN - iconSize.height;
+        iconFrame.size = iconSize;
+        imageView = [[[NSImageView alloc] initWithFrame: iconFrame] autorelease];
         [imageView setImage: icon];
-        [[_window contentView] addSubview: imageView];
+        [contentView addSubview: imageView];
     }
 
     if (_messageText != nil) {
-        NSRect frame;
+        NSRect msgFrame;
         NSTextField *textField;
 
-        frame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
-        frame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height;
-        frame.size = messageSize;
-        textField = [[[NSTextField alloc] initWithFrame: frame] autorelease];
+        msgFrame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
+        msgFrame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height;
+        msgFrame.size = messageSize;
+        textField = [[[NSTextField alloc] initWithFrame: msgFrame] autorelease];
         [textField setAttributedStringValue:
                            [[[NSAttributedString alloc]
                                    initWithString: _messageText
@@ -545,18 +577,18 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
         [textField setSelectable: YES];
         [textField setBordered: NO];
         [textField setDrawsBackground: NO];
-        [[_window contentView] addSubview: textField];
+        [contentView addSubview: textField];
     }
 
     if (_informativeText != nil) {
-        NSRect frame;
+        NSRect infoFrame;
         NSTextField *textField;
 
-        frame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
-        frame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
-                         messageInformativeGap - informativeSize.height;
-        frame.size = informativeSize;
-        textField = [[[NSTextField alloc] initWithFrame: frame] autorelease];
+        infoFrame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
+        infoFrame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
+                             messageInformativeGap - informativeSize.height;
+        infoFrame.size = informativeSize;
+        textField = [[[NSTextField alloc] initWithFrame: infoFrame] autorelease];
         [textField
                 setAttributedStringValue: [[[NSAttributedString alloc]
                                         initWithString: _informativeText
@@ -566,32 +598,33 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
         [textField setSelectable: YES];
         [textField setBordered: NO];
         [textField setDrawsBackground: NO];
-        [[_window contentView] addSubview: textField];
+        [contentView addSubview: textField];
     }
 
     if (_showsSuppressionButton) {
-        NSRect frame;
+        NSRect supFrame;
 
-        frame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
-        frame.size = supressionSize;
-        frame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
-                         messageInformativeGap - informativeSize.height -
-                         informativeSuppressionGap - frame.size.height;
-        [_suppressionButton setFrame: frame];
-        [[_window contentView] addSubview: _suppressionButton];
+        supFrame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
+        supFrame.size = supressionSize;
+        supFrame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
+                            messageInformativeGap - informativeSize.height -
+                            informativeSuppressionGap - supFrame.size.height;
+        [_suppressionButton setFrame: supFrame];
+        [contentView addSubview: _suppressionButton];
     } else {
         [_suppressionButton removeFromSuperview];
     }
 
     if (_accessoryView != nil) {
-        NSRect frame = [_accessoryView frame];
+        NSRect accFrame;
 
-        frame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
-        frame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
-                         messageInformativeGap - informativeSize.height -
-                         informativeSuppressionGap - supressionSize.height -
-                         suppressionAccessoryGap - frame.size.height;
-        [_accessoryView setFrame: frame];
+        accFrame.origin.x = LEFT_MARGIN + iconSize.width + ICON_MAIN_GAP;
+        accFrame.size = accessorySize;
+        accFrame.origin.y = panelSize.height - TOP_MARGIN - messageSize.height -
+                            messageInformativeGap - informativeSize.height -
+                            informativeSuppressionGap - supressionSize.height -
+                            suppressionAccessoryGap - accFrame.size.height;
+        [_accessoryView setFrame: accFrame];
     }
 
     NSPoint origin = {panelSize.width - BUTTON_RIGHT_MARGIN, BOTTOM_MARGIN};
@@ -605,19 +638,9 @@ static void drawCriticalAlertIcon(NSRect rect, NSImage *application, NSImage *ca
         origin.x -= INTERBUTTON_GAP;
         if (i == 1)
             origin.x -= OTHER_GAP;
-        [[_window contentView] addSubview: button];
+        [contentView addSubview: button];
     }
 
-    NSRect contentRect = {{0, 0}, panelSize};
-
-    NSRect frame = [_window frameRectForContentRect: contentRect];
-
-    // This stops the platform window from trying to impose a different size on
-    // us Which for some reason it wants to do.
-    [_window setMinSize: frame.size];
-    [_window setMaxSize: frame.size];
-
-    [_window setFrame: frame display: NO];
     // Return answers a laid out alert, also one whose window the program runs itself (black-box observation on macOS
     // 10.14.4). Test: tests/appkit-alert-empty-button-title.m
     if ([_buttons count] > 0)
