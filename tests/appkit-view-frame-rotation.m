@@ -128,7 +128,10 @@ static void testFlipPairsAndLayers(void) {
                     CGAffineTransform t = [[V layer] affineTransform];
                     CHECK(!CGAffineTransformIsIdentity(t), "layer has rotation transform");
                     CHECK(near(t.a, c, 1e-3) && near(t.d, c, 1e-3), "layer cos matches 30 deg");
-                    CHECK(near(fabs(t.b), s, 1e-3) && near(t.c, -t.b, 1e-3), "layer sin matches 30 deg");
+                    if (sf == 0)
+                        CHECK(near(t.b, s, 1e-3) && near(t.c, -s, 1e-3), "unflipped superview layer sin is +s");
+                    else
+                        CHECK(near(fabs(t.b), s, 1e-3) && near(t.c, -t.b, 1e-3), "flipped superview layer sin matches 30 deg");
 
                     [V setFrameRotation: 0];
                     CHECK(CGAffineTransformIsIdentity([[V layer] affineTransform]),

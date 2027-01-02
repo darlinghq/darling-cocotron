@@ -2368,6 +2368,8 @@ NSRect _NSAlignRectToPixelGrid(NSRect rect, NSAlignmentOptions options) {
 
 // The frame of the native window that hosts a root layer, in window coordinates. A view's own frame is in
 // its superview's coordinates, which are the same only for the window's content view.
+// Limit: a rotated view owning a root native subwindow keeps its unrotated frame here (native subwindows
+// cannot rotate and offsetting their position is left out).
 static NSRect layerContextFrame(NSView *self) {
     NSRect frame = self->_frame;
 
