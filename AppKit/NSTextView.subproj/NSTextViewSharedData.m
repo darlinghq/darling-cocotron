@@ -18,9 +18,9 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import "NSTextViewSharedData.h"
-#import <AppKit/NSTextView.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSTextView.h>
 #import <Foundation/NSDictionary.h>
 #import <Foundation/NSException.h>
 #import <Foundation/NSKeyedArchiver.h>
@@ -53,6 +53,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             {[view isAutomaticLinkDetectionEnabled], 0x40000},
             {![view displaysLinkToolTips], 0x80000},
             {[view isRulerVisible], 0x100000},
+            {([view enabledTextCheckingTypes] & 0x1) == 0, 0x200000},
             {[view isAutomaticDataDetectionEnabled], 0xC00000},
             {[view isAutomaticDashSubstitutionEnabled], 0x1000000},
             {[view isIncrementalSearchingEnabled], 0x40000000},
@@ -81,15 +82,20 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) encodeWithCoder: (NSCoder *) coder {
+    if (![coder allowsKeyedCoding])
+        [NSException raise: NSInvalidArgumentException
+                    format: @"-[%@ %s] is not implemented for coder %@", [self class], sel_getName(_cmd), coder];
+
     [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
     [coder encodeObject: _defaultParagraphStyle forKey: @"NSDefaultParagraphStyle"];
-    [coder encodeInt: _flags forKey: @"NSFlags"];
+    [coder encodeInt: (int) _flags forKey: @"NSFlags"];
     [coder encodeObject: _insertionColor forKey: @"NSInsertionColor"];
     [coder encodeObject: _linkAttributes forKey: @"NSLinkAttributes"];
     [coder encodeObject: _markedAttributes forKey: @"NSMarkedAttributes"];
     [coder encodeObject: _selectedAttributes forKey: @"NSSelectedAttributes"];
-    [coder encodeInt: _moreFlags forKey: @"NSMoreFlags"];
-    [coder encodeInt: _writingToolsFlags forKey: @"NSWritingToolsFlags"];
+    if (_hasMoreFlags)
+        [coder encodeInt: (int) _moreFlags forKey: @"NSMoreFlags"];
+    [coder encodeInt: (int) _writingToolsFlags forKey: @"NSWritingToolsFlags"];
     [coder encodeBool: _automaticTextCompletionDisabled forKey: @"NSAutomaticTextCompletionDisabled"];
     [coder encodeInt: _finderStyle forKey: @"NSPreferredTextFinderStyle"];
     [coder encodeObject: _textHighlightAttributes forKey: @"NSTextHighlightAttributes"];

@@ -381,6 +381,10 @@ BOOL _NSFindPanelSearch(NSString *fullText, NSRange currentRange, BOOL backwards
     return YES;
 }
 
+@interface NSCoder (NSTextViewAttributes)
+- (id) _darlingAttributesForKey: (NSString *) key; // UIFoundation's UINibDecoder
+@end
+
 @interface NSApplication (NSTextViewSpeech)
 - (void) speakString: (NSString *) string;
 - (void) stopSpeaking: (id) sender;
@@ -391,7 +395,6 @@ extern NSString *const NSTextHighlightStyleAttributeName;
 extern NSString *const NSTextHighlightStyleDefault;
 extern NSString *const NSTextHighlightColorSchemeAttributeName;
 extern NSString *const NSTextHighlightColorSchemeDefault;
-
 @implementation NSTextView
 
 - (void) configureMenu {
@@ -436,15 +439,56 @@ extern NSString *const NSTextHighlightColorSchemeDefault;
     [self setMenu: menu];
 }
 
+// The inset a view read from an archive has, unless one of ours says otherwise.
+static const NSSize kArchivedViewInset = { 4, 4 };
+// Keys of our own. An archive with the typing attributes is one of ours: what its text lacks, it had not.
+static NSString *const kInsetKey = @"DarlingTextContainerInset";
+static NSString *const kTypingAttributesKey = @"DarlingTypingAttributes";
+static NSString *const kFontKey = @"DarlingFont";
+static NSString *const kTextColorKey = @"DarlingTextColor";
+
+// As for a text storage's attributes: a value that cannot be read does not fail the archive. UINibDecoder leaves out just
+// that one; otherwise all of them go.
+static NSDictionary *decodeAttributesForKey(NSCoder *coder, NSString *key) {
+    NSDictionary *attributes = nil;
+    @try {
+        attributes = [coder respondsToSelector: @selector(_darlingAttributesForKey:)]
+                             ? [coder _darlingAttributesForKey: key]
+                             : [(NSKeyedUnarchiver *) coder decodeObjectForKey: key];
+    } @catch (NSException *exception) {
+        attributes = nil;
+    }
+    if (![attributes isKindOfClass: [NSDictionary class]]) {
+        NSLog(@"NSTextView: %@ left out, a value did not decode", key);
+        return nil;
+    }
+    return attributes;
+}
+
+// The keys -initWithCoder: reads.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    [super encodeWithCoder: coder];
-    if (![coder allowsKeyedCoding])
+    // The text network is archived by UIFoundation. One that cannot do it keeps the view unarchived, as before.
+    if (![coder allowsKeyedCoding] || ![NSTextContainer instancesRespondToSelector: @selector(encodeWithCoder:)]) {
+        NSUnimplementedMethod();
         return;
-    NSTextViewSharedData *shared = [[[NSTextViewSharedData alloc] initWithTextView: self] autorelease];
-    [coder encodeObject: shared forKey: @"NSSharedData"];
+    }
+    [super encodeWithCoder: coder];
+
+    int flags = ([self isHorizontallyResizable] ? 0x01 : 0) |
+                ([self isVerticallyResizable] ? 0x02 : 0);
+    [coder encodeInt: flags forKey: @"NSTVFlags"];
+    [coder encodeObject: [[[NSTextViewSharedData alloc] initWithTextView: self] autorelease] forKey: @"NSSharedData"];
     [coder encodeObject: [self textContainer] forKey: @"NSTextContainer"];
     [coder encodeConditionalObject: [self delegate] forKey: @"NSDelegate"];
-    [coder encodeInt: ([self isHorizontallyResizable] ? 1 : 0) | ([self isVerticallyResizable] ? 2 : 0) forKey: @"NSTVFlags"];
+
+    NSSize inset = NS_EXTRA(NSTextView, self)->_textContainerInset;
+    if (!NSEqualSizes(inset, kArchivedViewInset))
+        [coder encodeSize: inset forKey: kInsetKey];
+    // An empty text has nowhere else to keep them.
+    NSDictionary *typing = NS_EXTRA(NSTextView, self)->_typingAttributes;
+    [coder encodeObject: typing != nil ? typing : [NSDictionary dictionary] forKey: kTypingAttributesKey];
+    [coder encodeObject: NS_EXTRA(NSTextView, self)->_font forKey: kFontKey];
+    [coder encodeObject: NS_EXTRA(NSTextView, self)->_textColor forKey: kTextColorKey];
 }
 
 - (void) _setTextStorage: (NSTextStorage *) storage {
@@ -504,6 +548,21 @@ extern NSString *const NSTextHighlightColorSchemeDefault;
         [self _setTextStorage: textStorage];
 }
 
+// Gives value to the ranges of the text that have none for the attribute. Answers what the start of the text then has,
+// value itself for an empty text.
+static id fillMissingAttribute(NSTextStorage *storage, NSString *name, id value) {
+    NSUInteger length = [storage length];
+    NSRange range = NSMakeRange(0, 0);
+    for (NSUInteger location = 0; location < length; location = NSMaxRange(range)) {
+        if ([storage attribute: name
+                           atIndex: location
+             longestEffectiveRange: &range
+                           inRange: NSMakeRange(0, length)] == nil)
+            [storage addAttribute: name value: value range: range];
+    }
+    return length > 0 ? [storage attribute: name atIndex: 0 effectiveRange: NULL] : value;
+}
+
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
@@ -516,7 +575,8 @@ extern NSString *const NSTextHighlightColorSchemeDefault;
         NS_EXTRA(NSTextView, self)->_textContainer =
                 [[keyed decodeObjectForKey: @"NSTextContainer"] retain];
         [NS_EXTRA(NSTextView, self)->_textContainer setTextView: self];
-        NS_EXTRA(NSTextView, self)->_textContainerInset = NSMakeSize(4, 4);
+        NS_EXTRA(NSTextView, self)->_textContainerInset =
+                [keyed containsValueForKey: kInsetKey] ? [keyed decodeSizeForKey: kInsetKey] : kArchivedViewInset;
 
         NSLayoutManager *lm = [NS_EXTRA(NSTextView, self)->_textContainer layoutManager];
         if (lm != nil) {
@@ -543,6 +603,14 @@ extern NSString *const NSTextHighlightColorSchemeDefault;
         NS_EXTRA(NSTextView, self)->_insertionPointColor = [[sharedData insertionColor] retain];
 
         NS_EXTRA(NSTextView, self)->_usesFontPanel = YES;
+        // Before the shared data, which has the archived ones.
+        NS_EXTRA(NSTextView, self)->_selectedTextAttributes = [[NSDictionary
+                dictionaryWithObjectsAndKeys:
+                        [NSColor selectedTextColor],
+                        NSForegroundColorAttributeName,
+                        [NSColor selectedTextBackgroundColor],
+                        NSBackgroundColorAttributeName, nil] retain];
+
         [self _setDefaultSettings];
         [self _applySharedData: sharedData];
 
@@ -558,45 +626,53 @@ extern NSString *const NSTextHighlightColorSchemeDefault;
                 addObject: [NSValue valueWithRange: NSMakeRange(0, 0)]];
 
         NS_EXTRA(NSTextView, self)->_rangeForUserCompletion = NSMakeRange(NSNotFound, 0);
-        NS_EXTRA(NSTextView, self)->_selectedTextAttributes = [[NSDictionary
-                dictionaryWithObjectsAndKeys:
-                        [NSColor selectedTextColor],
-                        NSForegroundColorAttributeName,
-                        [NSColor selectedTextBackgroundColor],
-                        NSBackgroundColorAttributeName, nil] retain];
-
-        NSTextStorage *storage = [self textStorage];
-        NSUInteger length = [storage length];
-        // Text that was archived with a font and a colour keeps them.
-        for (NSUInteger index = 0; index < length;) {
-            NSRange run;
-            NSDictionary *attributes = [storage attributesAtIndex: index effectiveRange: &run];
-            if ([attributes objectForKey: NSFontAttributeName] == nil)
-                [storage addAttribute: NSFontAttributeName value: NS_EXTRA(NSTextView, self)->_font range: run];
-            if ([attributes objectForKey: NSForegroundColorAttributeName] == nil)
-                [storage addAttribute: NSForegroundColorAttributeName value: NS_EXTRA(NSTextView, self)->_textColor range: run];
-            index = NSMaxRange(run);
-        }
-
-        NSMutableDictionary *typingAttributes = length > 0
-                ? [[storage attributesAtIndex: 0 effectiveRange: NULL] mutableCopy]
-                : [[NSMutableDictionary alloc] init];
-        if (![typingAttributes objectForKey: NSFontAttributeName]) {
-            [typingAttributes setObject: NS_EXTRA(NSTextView, self)->_font forKey: NSFontAttributeName];
-        }
-        if (![typingAttributes objectForKey: NSForegroundColorAttributeName]) {
-            [typingAttributes setObject: NS_EXTRA(NSTextView, self)->_textColor
-                                 forKey: NSForegroundColorAttributeName];
-        }
-        NS_EXTRA(NSTextView, self)->_typingAttributes = typingAttributes;
-
-        if ([typingAttributes objectForKey: NSParagraphStyleAttributeName]) {
-            NS_EXTRA(NSTextView, self)->_defaultParagraphStyle = [[typingAttributes
-                    objectForKey: NSParagraphStyleAttributeName] copy];
+        NSParagraphStyle *defaultStyle = [sharedData defaultParagraphStyle];
+        if ([keyed containsValueForKey: kTypingAttributesKey]) {
+            // One of ours: the text is as it was, and the view's own values are kept beside it.
+            [NS_EXTRA(NSTextView, self)->_font release];
+            NS_EXTRA(NSTextView, self)->_font = [[keyed decodeObjectForKey: kFontKey] retain];
+            [NS_EXTRA(NSTextView, self)->_textColor release];
+            NS_EXTRA(NSTextView, self)->_textColor = [[keyed decodeObjectForKey: kTextColorKey] retain];
+            NSDictionary *typing = decodeAttributesForKey(keyed, kTypingAttributesKey);
+            if (typing != nil) {
+                NS_EXTRA(NSTextView, self)->_typingAttributes = [typing mutableCopy];
+            } else {
+                NSMutableDictionary *ownValues = [[NSMutableDictionary alloc] init];
+                [ownValues setValue: NS_EXTRA(NSTextView, self)->_font forKey: NSFontAttributeName];
+                [ownValues setValue: NS_EXTRA(NSTextView, self)->_textColor forKey: NSForegroundColorAttributeName];
+                NS_EXTRA(NSTextView, self)->_typingAttributes = ownValues;
+            }
         } else {
-            NS_EXTRA(NSTextView, self)->_defaultParagraphStyle =
-                    [[NSParagraphStyle defaultParagraphStyle] copy];
+            // The text keeps the fonts and colors it was archived with; the view's are those at its start.
+            NSTextStorage *storage = NS_EXTRA(NSTextView, self)->_textStorage;
+            NSFont *font = fillMissingAttribute(storage, NSFontAttributeName,
+                                                NS_EXTRA(NSTextView, self)->_font);
+            [font retain];
+            [NS_EXTRA(NSTextView, self)->_font release];
+            NS_EXTRA(NSTextView, self)->_font = font;
+            NSColor *color = fillMissingAttribute(storage, NSForegroundColorAttributeName,
+                                                  NS_EXTRA(NSTextView, self)->_textColor);
+            [color retain];
+            [NS_EXTRA(NSTextView, self)->_textColor release];
+            NS_EXTRA(NSTextView, self)->_textColor = color;
+
+            NSMutableDictionary *typingAttributes = [storage length] > 0
+                    ? [[storage attributesAtIndex: 0 effectiveRange: NULL] mutableCopy]
+                    : [[NSMutableDictionary alloc] init];
+            if (![typingAttributes objectForKey: NSFontAttributeName]) {
+                [typingAttributes setObject: NS_EXTRA(NSTextView, self)->_font forKey: NSFontAttributeName];
+            }
+            if (![typingAttributes objectForKey: NSForegroundColorAttributeName]) {
+                [typingAttributes setObject: NS_EXTRA(NSTextView, self)->_textColor
+                                     forKey: NSForegroundColorAttributeName];
+            }
+            NS_EXTRA(NSTextView, self)->_typingAttributes = typingAttributes;
+            if (defaultStyle == nil)
+                defaultStyle = [typingAttributes objectForKey: NSParagraphStyleAttributeName];
+            if (defaultStyle == nil)
+                defaultStyle = [NSParagraphStyle defaultParagraphStyle];
         }
+        NS_EXTRA(NSTextView, self)->_defaultParagraphStyle = [defaultStyle copy];
     } else {
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %s] is not implemented for coder %@",
