@@ -313,6 +313,7 @@ static char symbolImageHiddenKey;
     _NSImageViewAnimationState *state = [self _animationStateCreateIfNeeded: rep != nil];
     if (state == nil)
         return;
+    [self _syncOcclusionObserver: state window: [self window]];
     if (state->trackedImage != [self image]) {
         [state stopTimer];
         [state clearFrameImage];
