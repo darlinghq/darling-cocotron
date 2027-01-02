@@ -199,6 +199,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     [_backgroundColor release];
+    [_documentCursor release];
     [_docView release];
     NS_EXTRA_FREE(NSClipView, self);
     [super dealloc];
@@ -265,10 +266,19 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setDocumentCursor: (NSCursor *) value {
+    if (_documentCursor == value)
+        return;
+
     value = [value retain];
     [_documentCursor release];
     _documentCursor = value;
-    NSUnimplementedMethod();
+    [[self window] invalidateCursorRectsForView: self];
+}
+
+- (void) resetCursorRects {
+    [super resetCursorRects];
+    if (_documentCursor != nil && !NSIsEmptyRect([self bounds]))
+        [self addCursorRect: [self bounds] cursor: _documentCursor];
 }
 
 - (void) setDocumentView: (NSView *) view {
