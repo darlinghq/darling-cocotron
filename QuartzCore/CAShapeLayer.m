@@ -139,8 +139,15 @@ static void replaceColor(CGColorRef *slot, CGColorRef value) {
 
 - initWithLayer: (id) layer {
     self = [super initWithLayer: layer];
-    if (self != nil)
-        [self _setShapeDefaults];
+    if (self == nil)
+        return nil;
+    [self _setShapeDefaults];
+    if ([self _isPresentationCopyOf: layer]) {
+        CAShapeLayer *other = layer;
+        [other _copyShapeValuesTo: self];
+        NS_EXTRA(CAShapeLayer, self)->_visibleHint = NS_EXTRA(CAShapeLayer, other)->_visibleHint;
+        NS_EXTRA(CAShapeLayer, self)->_hasVisibleHint = NS_EXTRA(CAShapeLayer, other)->_hasVisibleHint;
+    }
     return self;
 }
 

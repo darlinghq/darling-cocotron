@@ -55,12 +55,12 @@ static double lastScale;
 }
 @end
 
-// Its string is not in the presentation copy, so this must not go blank.
+// The copy that draws it has its string and the animated value.
 @interface Counter : CATextLayer
 @property (nonatomic) CGFloat progress;
 @end
 
-static int counterDraws, counterStrings;
+static int counterDraws, counterStrings, counterBetween;
 
 @implementation Counter
 @dynamic progress;
@@ -72,12 +72,13 @@ static int counterDraws, counterStrings;
 - (void) drawInContext: (CGContextRef) context {
     counterDraws++;
     counterStrings += [self.string isEqual: @"text"];
+    counterBetween += self != self.modelLayer && self.progress > 0 && self.progress < 1;
     [super drawInContext: context];
 }
 @end
 
 static void run(double seconds) {
-    draws = copyDraws = between = counterDraws = counterStrings = 0;
+    draws = copyDraws = between = counterDraws = counterStrings = counterBetween = 0;
     [CATransaction flush];
     [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: seconds]];
 }
@@ -224,9 +225,14 @@ int main(void) {
         counter.string = @"text";
         [root addSublayer: counter];
         [counter addAnimation: animation(@"progress", @0, @1, 100) forKey: @"p"];
-        run(0.5);
-        printf("text layer: %d draws, %d with the string\n", counterDraws, counterStrings);
+        run(0);
+        NSDate *deadline = [NSDate dateWithTimeIntervalSinceNow: 10];
+        while (counterBetween < 2 && [deadline timeIntervalSinceNow] > 0)
+            [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.05]];
+        printf("text layer: %d draws, %d with the string, %d by the copy on the way\n", counterDraws, counterStrings,
+               counterBetween);
         EXPECT(counterStrings >= 2);
+        EXPECT(counterBetween >= 2);
         [counter removeAllAnimations];
 
         // The values of the presentation copy

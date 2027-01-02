@@ -121,6 +121,18 @@ static inline BOOL CASurfaceChangedSince(IOSurfaceRef surface, uint32_t seed) {
 // YES for a layer whose content is its own state (a path), which a delegate's
 // -displayLayer: must not replace.
 - (BOOL) _drawsOwnContent;
+// What the layer draws in the extent, NULL if there is no bitmap for it. *scale gets its pixels for
+// each point. The caller releases it.
+- (CGImageRef) _newImageOf: (CALayer *) drawn extent: (CGRect) extent scale: (CGFloat *) scale;
+// Whether the class draws its contents from the value, so that they are made again while it is
+// animated: +needsDisplayForKey: and, for a layer that draws itself, its own properties.
++ (BOOL) _redrawsForAnimationOfKey: (NSString *) key;
+// Called on a presentation copy to take the values the animations of the model give to the
+// properties a subclass declares. The default does nothing.
+- (void) _takeAnimatedValuesOf: (CALayer *) model atTime: (CFTimeInterval) time;
+// Whether self is becoming the presentation copy of the layer that -initWithLayer: got. Only such
+// a copy takes the values of the subclass's properties.
+- (BOOL) _isPresentationCopyOf: (id) layer;
 // Whether cornerRadius rounds the contents also without masksToBounds.
 - (BOOL) _roundsOwnContent;
 // Lock-free check for whether any animations are currently attached to the layer.
@@ -166,9 +178,16 @@ BOOL CALayerWantsEveryFrame(CALayer *layer);
 // another layer, the presentation copy (CARenderer.m).
 void _CALayerApplyAnimations(CALayer *model, CALayer *presentation, CFTimeInterval time);
 
+// What the animations of the layer give for a property at the given time, from its value (CARenderer.m).
+// Objects are autoreleased. An array is one of numbers or of colours.
+__attribute__((visibility("hidden"))) CGFloat _CALayerAnimatedNumber(CALayer *layer, NSString *key, CGFloat value, CFTimeInterval time);
+__attribute__((visibility("hidden"))) CGPoint _CALayerAnimatedPoint(CALayer *layer, NSString *key, CGPoint value, CFTimeInterval time);
+__attribute__((visibility("hidden"))) CGColorRef _CALayerAnimatedColor(CALayer *layer, NSString *key, CGColorRef value, CFTimeInterval time);
+__attribute__((visibility("hidden"))) NSArray *_CALayerAnimatedArray(CALayer *layer, NSString *key, NSArray *value, CFTimeInterval time);
+
 // Whether an animation that shows at the given time changes a key for which the class of the
-// layer asks to redraw it (+needsDisplayForKey:). *ended, if given, tells whether all of those have
-// ended and only show their final values.
+// layer asks to redraw it (+_redrawsForAnimationOfKey:). *ended, if given, tells whether all of those
+// have ended and only show their final values.
 __attribute__((visibility("hidden"))) BOOL _CALayerRedrawsForAnimations(CALayer *layer, CFTimeInterval time, BOOL *ended);
 
 // Reads (set NO) or writes a member of a transform named as in the key paths

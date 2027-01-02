@@ -313,6 +313,9 @@ static void markChanged(CALayer *self) {
 - (void) _setVisibleRectHint: (CGRect) rect {
 }
 
+- (void) _takeAnimatedValuesOf: (CALayer *) model atTime: (CFTimeInterval) time {
+}
+
 - (CALayer *) superlayer {
     return NS_EXTRA(CALayer, self)->_superlayer;
 }
@@ -1213,6 +1216,7 @@ static char CALayerModelLayerKey;
     NSDictionary *values = _CALayerValues(self);
     if (values != nil)
         replaceValues(copy, values, nil);
+    objc_setAssociatedObject(copy, &CALayerModelLayerKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     copy = [[copy initWithLayer: self] autorelease];
     if (copy == nil)
         return nil;
@@ -1243,8 +1247,6 @@ static char CALayerModelLayerKey;
     [copy setContentsScale: [self contentsScale]];
     [copy setGeometryFlipped: [self isGeometryFlipped]];
     [copy setName: [self name]];
-    if ([self isKindOfClass: [CAShapeLayer class]])
-        [(CAShapeLayer *) self _copyShapeValuesTo: (CAShapeLayer *) copy];
     _CALayerApplyAnimations(self, copy,
                             [self convertTime: CACurrentMediaTime() fromLayer: nil]);
 
@@ -1252,8 +1254,11 @@ static char CALayerModelLayerKey;
     // the pointers are not retained.
     NS_EXTRA(CALayer, copy)->_delegate = NS_EXTRA(CALayer, self)->_delegate;
     NS_EXTRA(CALayer, copy)->_superlayer = NS_EXTRA(CALayer, self)->_superlayer;
-    objc_setAssociatedObject(copy, &CALayerModelLayerKey, self, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return copy;
+}
+
+- (BOOL) _isPresentationCopyOf: (id) layer {
+    return layer != nil && objc_getAssociatedObject(self, &CALayerModelLayerKey) == layer;
 }
 
 - (instancetype) modelLayer {
@@ -2261,12 +2266,11 @@ static size_t pixelsForLength(CGFloat length, CGFloat scale) {
 // contents extent (the bounds for most layers) and makes that the
 // layer's contents, which the renderer uploads as a texture. A delegate that
 // implements -displayLayer: sets the contents itself instead.
-// While an animation of a key with +needsDisplayForKey: runs, the presentation copy draws, so
-// that the drawing code reads the animated value from self (observed on macOS 26.7.3).
+// While an animation of a value it draws from runs, the presentation copy draws, so that the
+// drawing code reads the animated value from self (observed on macOS 26.7.3).
 - (void) display {
     BOOL animated = _CALayerRedrawsForAnimations(self, [self convertTime: CACurrentMediaTime() fromLayer: nil], NULL);
-    if (animated)
-        NS_EXTRA(CALayer, self)->_showsAnimation = YES;
+    NS_EXTRA(CALayer, self)->_showsAnimation = animated;
 
     if (![self _drawsOwnContent] &&
         [NS_EXTRA(CALayer, self)->_delegate respondsToSelector: @selector(displayLayer:)]) {
@@ -2274,35 +2278,47 @@ static size_t pixelsForLength(CGFloat length, CGFloat scale) {
         return;
     }
 
-    CAShapeLayer *shapeValues = nil;
-    if ([self isKindOfClass: [CAShapeLayer class]]) {
-        shapeValues = animated ? (CAShapeLayer *) [self presentationLayer] : nil;
-        [(CAShapeLayer *) self _setDrawnValues: shapeValues];
+    const uint64_t frame = CAFrameBegin();
+    @try {
+        NSAutoreleasePool *pool = [NSAutoreleasePool new];
+        CALayer *drawn = animated ? [self presentationLayer] ?: self : self;
+        // The extent of a shape layer has to hold the path of the copy that draws.
+        if ([self isKindOfClass: [CAShapeLayer class]])
+            [(CAShapeLayer *) self _setDrawnValues: drawn != self ? (CAShapeLayer *) drawn : nil];
+        CGFloat scale;
+        CGImageRef image = [self _newImageOf: drawn extent: [self _contentsExtent] scale: &scale];
+        [self setContents: (id) image];
+        if (image != NULL) {
+            if (scale < NS_EXTRA(CALayer, self)->_contentsScale)
+                NS_EXTRA(CALayer, self)->_reducedScale = scale;
+            CGImageRelease(image);
+        }
+        [pool drain];
+    } @finally {
+        CAFrameEnd(frame);
     }
+}
 
-    CGRect extent = [self _contentsExtent];
+- (CGImageRef) _newImageOf: (CALayer *) drawn extent: (CGRect) extent scale: (CGFloat *) usedScale {
     CGFloat scale = MAX(NS_EXTRA(CALayer, self)->_contentsScale, 0); // without a positive scale there are no pixels
     // OpenGL does not take larger textures everywhere: a very large layer gets fewer pixels for a point, but not less than one.
     CGFloat longest = MAX(extent.size.width, extent.size.height);
     if (scale > 1 && longest * scale > 16384)
         scale = MAX(16384 / longest, 1);
+    *usedScale = scale;
     size_t width = CGRectIsNull(extent) ? 0 : pixelsForLength(extent.size.width, scale);
     size_t height = CGRectIsNull(extent) ? 0 : pixelsForLength(extent.size.height, scale);
-    if (width == 0 || height == 0) {
-        [self setContents: nil];
-        return;
-    }
+    if (width == 0 || height == 0)
+        return NULL;
 
     CGColorSpaceRef colorSpace = CGColorSpaceCreateDeviceRGB();
     CGContextRef context = CGBitmapContextCreate(
             NULL, width, height, 8, 0, colorSpace,
             kCGImageAlphaPremultipliedFirst | kCGBitmapByteOrder32Host);
     CGColorSpaceRelease(colorSpace);
-    if (context == NULL) {
-        // Too large for a bitmap: like an empty layer, it is not drawn and keeps no earlier contents (macOS 26.7.3).
-        [self setContents: nil];
-        return;
-    }
+    // Too large for a bitmap: like an empty layer, it is not drawn and keeps no earlier contents (macOS 26.7.3).
+    if (context == NULL)
+        return NULL;
 
     CGContextClearRect(context, CGRectMake(0, 0, width, height));
     // Layer coordinates: the extent's origin (the bounds origin, unless the layer
@@ -2319,12 +2335,6 @@ static size_t pixelsForLength(CGFloat length, CGFloat scale) {
     const uint64_t frame = CAFrameBegin();
     @try {
         NSAutoreleasePool *pool = [NSAutoreleasePool new];
-        CALayer *drawn = self;
-        // The copy of a text layer lacks its string, so it draws itself.
-        if (shapeValues != nil)
-            drawn = shapeValues;
-        else if (animated && ![self _drawsOwnContent] && ![self isKindOfClass: [CATextLayer class]])
-            drawn = [self presentationLayer] ?: self;
         [drawn drawInContext: context];
         [pool drain];
     } @finally {
@@ -2332,12 +2342,8 @@ static size_t pixelsForLength(CGFloat length, CGFloat scale) {
     }
 
     CGImageRef image = CGBitmapContextCreateImage(context);
-    [self setContents: (id) image];
-    if (scale < NS_EXTRA(CALayer, self)->_contentsScale)
-        NS_EXTRA(CALayer, self)->_reducedScale = scale;
-    if (image != NULL)
-        CGImageRelease(image);
     CGContextRelease(context);
+    return image;
 }
 
 - (void) displayIfNeeded {
@@ -3620,6 +3626,10 @@ static void makeLayerDefaults(void) {
 // Whether a change of the property needs the layer redrawn; none of CALayer's own do.
 + (BOOL) needsDisplayForKey: (NSString *) key {
     return NO;
+}
+
++ (BOOL) _redrawsForAnimationOfKey: (NSString *) key {
+    return [self needsDisplayForKey: key];
 }
 
 + (id<CAAction>) defaultActionForKey: (NSString *) key {

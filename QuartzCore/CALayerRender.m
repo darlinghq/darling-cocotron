@@ -26,6 +26,7 @@
 #import "CALayerInternal.h"
 #import "CABackdropLayer.h"
 #import <QuartzCore/CALayer.h>
+#import <QuartzCore/CATextLayer.h>
 #import <math.h>
 
 // A path around rect with the masked corners rounded.
@@ -106,8 +107,28 @@ static CGRect contentsRectForGravity(NSString *gravity, CGRect bounds,
     return ctm.a * ctm.d - ctm.b * ctm.c < 0;
 }
 
+// QUIRK: a layer that draws its own content shows the values of its properties here, not those of
+// its animations. Not documented. Evidence: black-box observation on macOS 26 (tier 2).
+// Test: tests/quartzcore-layer-presentation-values.m
 - (void) _renderContentsInContext: (CGContextRef) context {
-    id contents = [self contents];
+    BOOL animated = NS_EXTRA(CALayer, self)->_showsAnimation &&
+                    ([self _drawsOwnContent] || ([self isKindOfClass: [CATextLayer class]] &&
+                                                 ![[self delegate] respondsToSelector: @selector(displayLayer:)]));
+    if (!animated) {
+        [self _renderContents: [self contents] inContext: context];
+        return;
+    }
+    CGFloat scale;
+    CGImageRef image = [self _newImageOf: self extent: [self _contentsExtent] scale: &scale];
+    // -_renderContents:inContext: sizes the image by these, not by the ones of the contents.
+    CGFloat reducedScale = NS_EXTRA(CALayer, self)->_reducedScale;
+    NS_EXTRA(CALayer, self)->_reducedScale = scale < NS_EXTRA(CALayer, self)->_contentsScale ? scale : 0;
+    [self _renderContents: (id) image inContext: context];
+    NS_EXTRA(CALayer, self)->_reducedScale = reducedScale;
+    CGImageRelease(image);
+}
+
+- (void) _renderContents: (id) contents inContext: (CGContextRef) context {
     if (contents == nil ||
         CFGetTypeID((CFTypeRef) contents) != CGImageGetTypeID())
         return;

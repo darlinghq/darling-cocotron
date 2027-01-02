@@ -249,9 +249,33 @@ static BOOL drawTruncatedLine(CGContextRef context, CTFontRef font,
 
 - initWithLayer: (id) layer {
     self = [super initWithLayer: layer];
-    if (self != nil)
-        [self _setTextDefaults];
+    if (self == nil)
+        return nil;
+    [self _setTextDefaults];
+    if ([self _isPresentationCopyOf: layer]) {
+        CATextLayer *other = layer;
+        [self setString: [other string]];
+        [self setFont: [other font]];
+        [self setFontSize: [other fontSize]];
+        [self setForegroundColor: [other foregroundColor]];
+        [self setWrapped: [other isWrapped]];
+        [self setAlignmentMode: [other alignmentMode]];
+        [self setTruncationMode: [other truncationMode]];
+        [self setAllowsFontSubpixelQuantization: [other allowsFontSubpixelQuantization]];
+    }
     return self;
+}
+
++ (BOOL) _redrawsForAnimationOfKey: (NSString *) key {
+    return [key isEqualToString: @"fontSize"] || [key isEqualToString: @"foregroundColor"] ||
+           [super _redrawsForAnimationOfKey: key];
+}
+
+- (void) _takeAnimatedValuesOf: (CALayer *) layer atTime: (CFTimeInterval) time {
+    CATextLayer *model = (CATextLayer *) layer;
+
+    [self setFontSize: _CALayerAnimatedNumber(model, @"fontSize", [model fontSize], time)];
+    [self setForegroundColor: _CALayerAnimatedColor(model, @"foregroundColor", [model foregroundColor], time)];
 }
 
 - (void) dealloc {
