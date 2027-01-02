@@ -69,8 +69,8 @@
     [_window setStyleMask: [_window styleMask] & ~NSWindowStyleMaskMiniaturizable];
     if (size.width > 0 && size.height > 0)
         [_window setContentSize: size];
-    // QUIRK: the window of a controller without a title is called "Untitled". Undocumented.
-    [_window setTitle: [controller title] ?: @"Untitled"];
+    // QUIRK: the window of a controller without a title gets a generic one. Undocumented. The word is our own.
+    [_window setTitle: [controller title] ?: @"Window"];
     // The presented controller is the delegate, whether or not it declares the protocol.
     [_window setDelegate: (id<NSWindowDelegate>) controller];
     [[NSNotificationCenter defaultCenter] addObserver: self
@@ -291,7 +291,7 @@
     // QUIRK: presenting a controller that is presented raises. Undocumented.
     if (presenter != nil)
         [NSException raise: NSInternalInconsistencyException
-                    format: @"%@ has already been presented by %@", controller, presenter];
+                    format: @"A view controller can be on screen only once: %@ is shown by %@", controller, presenter];
 
     if (NS_EXTRA(NSViewController, self)->_presentedViewControllers == nil)
         NS_EXTRA(NSViewController, self)->_presentedViewControllers = [NSMutableArray new];
