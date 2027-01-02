@@ -21,7 +21,14 @@ IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSApplication.h>
+#import <AppKit/NSAttributedString.h>
 #import <AppKit/NSBezierPath.h>
+#import <AppKit/NSFont.h>
+#import <AppKit/NSParagraphStyle.h>
+#import <AppKit/NSStringDrawing.h>
+#import <Foundation/NSDate.h>
+#import <Foundation/NSDateFormatter.h>
+#import <Foundation/NSUserDefaults.h>
 #import <AppKit/NSTableView.h>
 #import <AppKit/NSMatrix.h>
 #import <AppKit/NSScroller.h>
@@ -5444,6 +5451,43 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
     viewBeingPrinted = nil;
 }
 
+static BOOL shouldDrawPageHeaderAndFooter(NSPrintInfo *printInfo) {
+    id setting = [[printInfo dictionary] objectForKey: NSPrintHeaderAndFooter];
+    if (setting != nil)
+        return [setting boolValue];
+    return [[NSUserDefaults standardUserDefaults] boolForKey: NSPrintHeaderAndFooter];
+}
+
+static NSDictionary *pageMarginAttributes(NSTextAlignment alignment) {
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
+    NSFont *font = [NSFont systemFontOfSize: 9.0];
+    if (font != nil)
+        [attributes setObject: font forKey: NSFontAttributeName];
+    [attributes setObject: [NSColor blackColor] forKey: NSForegroundColorAttributeName];
+    NSMutableParagraphStyle *style = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    [style setAlignment: alignment];
+    [style setLineBreakMode: NSLineBreakByTruncatingTail];
+    [attributes setObject: style forKey: NSParagraphStyleAttributeName];
+    return attributes;
+}
+
+static void drawPageMarginString(CGContextRef port, NSAttributedString *text, NSRect marginRect) {
+    if ([text length] == 0 || marginRect.size.width <= 0 || marginRect.size.height <= 0)
+        return;
+    NSSize textSize = [text boundingRectWithSize: marginRect.size
+                                         options: NSStringDrawingUsesLineFragmentOrigin].size;
+    CGFloat height = MIN(textSize.height, marginRect.size.height);
+    if (height <= 0)
+        return;
+    NSRect drawRect = NSMakeRect(marginRect.origin.x,
+                                 marginRect.origin.y + (marginRect.size.height - height) / 2,
+                                 marginRect.size.width, height);
+    CGContextSaveGState(port);
+    CGContextClipToRect(port, NSRectToCGRect(marginRect));
+    [text drawInRect: drawRect];
+    CGContextRestoreGState(port);
+}
+
 - (void) beginPageInRect: (NSRect) rect atPlacement: (NSPoint) placement {
     CGContextRef graphicsPort = NSCurrentGraphicsPort();
     CGRect mediaBox = NSMakeRect(0, 0, rect.size.width, rect.size.height);
@@ -5467,6 +5511,26 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
         CGContextScaleCTM(graphicsPort, factor, factor);
         [self drawPageBorderWithSize: [printInfo paperSize]];
         CGContextRestoreGState(graphicsPort);
+
+        if (shouldDrawPageHeaderAndFooter(printInfo)) {
+            NSSize pageSize = [printInfo paperSize];
+            if ([printInfo orientation] == NSLandscapeOrientation)
+                pageSize = NSMakeSize(pageSize.height, pageSize.width);
+            CGFloat left = MAX(0, [printInfo leftMargin]);
+            CGFloat right = MAX(0, [printInfo rightMargin]);
+            CGFloat width = pageSize.width - left - right;
+            CGFloat topMargin = MIN([printInfo topMargin], pageSize.height);
+            CGFloat bottomMargin = MIN([printInfo bottomMargin], pageSize.height);
+
+            if (width > 0) {
+                if (topMargin > 0)
+                    drawPageMarginString(graphicsPort, [self pageHeader],
+                                         NSMakeRect(left, pageSize.height - topMargin, width, topMargin));
+                if (bottomMargin > 0)
+                    drawPageMarginString(graphicsPort, [self pageFooter],
+                                         NSMakeRect(left, 0, width, bottomMargin));
+            }
+        }
     }
 
     [NSCurrentFocusStack() addObject: self];
@@ -5516,13 +5580,43 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
 }
 
 - (NSAttributedString *) pageHeader {
-    NSUnimplementedMethod();
-    return nil;
+    NSString *title = [[NSPrintOperation currentOperation] jobTitle];
+    if ([title length] == 0)
+        title = [self printJobTitle];
+    NSDate *now = [NSDate date];
+    NSString *dateString = [NSDateFormatter localizedStringFromDate: now
+                                                          dateStyle: NSDateFormatterShortStyle
+                                                          timeStyle: NSDateFormatterShortStyle];
+    if ([dateString length] == 0)
+        dateString = [now description];
+
+    NSString *text = @"";
+    if ([title length] > 0 && [dateString length] > 0)
+        text = [NSString stringWithFormat: @"%@ - %@", title, dateString];
+    else if ([title length] > 0)
+        text = title;
+    else if ([dateString length] > 0)
+        text = dateString;
+
+    return [[[NSAttributedString alloc] initWithString: text
+                                            attributes: pageMarginAttributes(NSTextAlignmentLeft)] autorelease];
 }
 
 - (NSAttributedString *) pageFooter {
-    NSUnimplementedMethod();
-    return nil;
+    NSPrintOperation *operation = [NSPrintOperation currentOperation];
+    NSInteger page = [operation currentPage];
+    NSRange range = [operation pageRange];
+    NSString *text = @"";
+
+    if (page > 0) {
+        if (range.location == 1 && range.length > 0 && range.length < NSIntegerMax)
+            text = [NSString stringWithFormat: @"Page %ld of %lu", (long) page, (unsigned long) range.length];
+        else
+            text = [NSString stringWithFormat: @"Page %ld", (long) page];
+    }
+
+    return [[[NSAttributedString alloc] initWithString: text
+                                            attributes: pageMarginAttributes(NSTextAlignmentCenter)] autorelease];
 }
 
 // The window's document's display name, else the window's title.
