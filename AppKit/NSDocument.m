@@ -754,6 +754,11 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
 - (void) dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver: self];
 
+    // A controller that outlives a document it still has must not keep pointing at it.
+    for (NSWindowController *controller in NS_EXTRA(NSDocument, self)->_windowControllers)
+        if ([controller document] == self)
+            [controller setDocument: nil];
+
     [NS_EXTRA(NSDocument, self)->_windowControllers release];
     [NS_EXTRA(NSDocument, self)->_fileURL release];
     [NS_EXTRA(NSDocument, self)->_fileType release];
@@ -1009,16 +1014,34 @@ enum { ChangedByAnotherProcessErrorCode = 67000 };
     return NS_EXTRA(NSDocument, self)->_windowControllers;
 }
 
+// A window controller belongs to one document: adding it here takes it away from
+// the document it had.
 - (void) addWindowController: (NSWindowController *) controller {
     NS_EXTRA(NSDocument, self)->_closedDocument = NO;
-    [NS_EXTRA(NSDocument, self)->_windowControllers addObject: controller];
-    if ([controller document] == nil)
+    [controller retain];
+
+    if ([controller document] != self)
+        [[controller document] removeWindowController: controller];
+
+    NSMutableArray *controllers = NS_EXTRA(NSDocument, self)->_windowControllers;
+    if ([controllers indexOfObjectIdenticalTo: controller] == NSNotFound)
+        [controllers addObject: controller];
+    if ([controller document] != self)
         [controller setDocument: self];
+    [controller release];
 }
 
 - (void) removeWindowController: (NSWindowController *) controller {
+    NSMutableArray *controllers = NS_EXTRA(NSDocument, self)->_windowControllers;
+
+    // Another document's controller is left alone.
+    if ([controllers indexOfObjectIdenticalTo: controller] == NSNotFound)
+        return;
+
+    [controller retain];
+    [controllers removeObjectIdenticalTo: controller];
     [controller setDocument: nil];
-    [NS_EXTRA(NSDocument, self)->_windowControllers removeObjectIdenticalTo: controller];
+    [controller release];
 }
 
 // NSDocument.h: the name the document is given for presentation; nil goes back
@@ -2150,6 +2173,11 @@ static BOOL writesACopy(NSSaveOperationType operation) {
 }
 
 - (void) close {
+    // A window that closes below asks its document to close again.
+    if (NS_EXTRA(NSDocument, self)->_closing)
+        return;
+    NS_EXTRA(NSDocument, self)->_closing = YES;
+
     // Before the windows close: nothing is scheduled from here on.
     NS_EXTRA(NSDocument, self)->_closedDocument = YES;
     if (NS_EXTRA(NSDocument, self)->_autosaveScheduled) {
@@ -2157,14 +2185,12 @@ static BOOL writesACopy(NSSaveOperationType operation) {
         [NSObject cancelPreviousPerformRequestsWithTarget: self selector: @selector(_autosaveAfterDelay) object: nil];
     }
 
-    // Make sure the controllers don't call -close on self again.
-
-    NSArray *controllers = NS_EXTRA(NSDocument, self)->_windowControllers;
-    NS_EXTRA(NSDocument, self)->_windowControllers = [NSMutableArray new];
+    NSArray *controllers = [NS_EXTRA(NSDocument, self)->_windowControllers copy];
 
     for (NSWindowController *controller in controllers) {
         [controller setShouldCloseDocument: NO];
         [controller close];
+        [self removeWindowController: controller];
     }
 
     [controllers release];
@@ -2177,6 +2203,7 @@ static BOOL writesACopy(NSSaveOperationType operation) {
     }
 
     [[NSDocumentController sharedDocumentController] removeDocument: self];
+    NS_EXTRA(NSDocument, self)->_closing = NO;
 }
 
 // Tells the delegate of -canCloseDocumentWithDelegate:shouldCloseSelector:contextInfo: what was decided.
