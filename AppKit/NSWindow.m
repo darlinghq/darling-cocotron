@@ -5272,7 +5272,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 - (void) discardEventsMatchingMask: (NSUInteger) mask
                        beforeEvent: (NSEvent *) event
 {
-    NSUnimplementedMethod();
+    [NSApp discardEventsMatchingMask: mask beforeEvent: event];
 }
 
 // Each mouse button remembers the view that received its mouse-down; drags and
