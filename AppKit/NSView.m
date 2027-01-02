@@ -1808,6 +1808,11 @@ static CGImageRef copyLayerImage(CALayer *layer) {
     return NULL;
 }
 
+// The view whose -drawRect: drawViewTreeInContext() is running, and the rect it passed, for the view's questions about
+// what is being drawn
+static NSView *viewDrawnIntoContext = nil;
+static NSRect rectDrawnIntoContext;
+
 // Draws the view and its visible subviews, in their own coordinates, into the
 // current CGContext. The context's origin is the view's bounds origin.
 static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) {
@@ -1818,6 +1823,11 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
     CGContextSaveGState(port);
     CGContextClipToRect(port, rect);
     NSAppearance *previousAppearance = NSAppearanceBeginCurrentDrawing([view effectiveAppearance]);
+    NSView *outerView = viewDrawnIntoContext;
+    NSRect outerRect = rectDrawnIntoContext;
+    viewDrawnIntoContext = view;
+    rectDrawnIntoContext = rect;
+    [[context focusStack] addObject: view];
     @try {
         CGImageRef layerImg = (view->_layer != nil && ![view->_layer isHidden] && viewUsesDefaultNoOpDrawRect(view))
                 ? copyLayerImage(view->_layer) : NULL;
@@ -1828,6 +1838,9 @@ static void drawViewTreeInContext(NSView *view, CGContextRef port, NSRect rect) 
             [view drawRect: rect];
         }
     } @finally {
+        [[context focusStack] removeLastObject];
+        viewDrawnIntoContext = outerView;
+        rectDrawnIntoContext = outerRect;
         NSAppearanceEndCurrentDrawing(previousAppearance);
     }
     CGContextRestoreGState(port);
@@ -4658,7 +4671,8 @@ static BOOL isBeingPrinted(NSView *view) {
 - (BOOL) needsToDrawRect: (NSRect) rect {
     BOOL needsToDrawRect = NO;
 
-    if (isBeingPrinted(self) || NSIntersectsRect(rect, NS_EXTRA(NSView, self)->_visibleRect)) {
+    if (isBeingPrinted(self) || self == viewDrawnIntoContext ||
+        NSIntersectsRect(rect, NS_EXTRA(NSView, self)->_visibleRect)) {
         const NSRect *rects;
         NSInteger count;
         [self getRectsBeingDrawn: &rects count: &count];
@@ -4687,6 +4701,11 @@ static NSView *drawnRectsRoot(NSView *view) {
 {
     if (isBeingPrinted(self)) {
         *rects = &printedRect;
+        *count = 1;
+        return;
+    }
+    if (self == viewDrawnIntoContext) {
+        *rects = &rectDrawnIntoContext;
         *count = 1;
         return;
     }
@@ -5351,10 +5370,31 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
     }
 }
 
+// The view's coordinates are the context's, mirrored within the bounds when the two differ in flippedness; the rect is
+// cut to the bounds (black-box observation on macOS 10.14.4). Unlike macOS the context's transform is restored.
+// Test: tests/appkit-view-display-in-context.m
 - (void) displayRectIgnoringOpacity: (NSRect) rect
                           inContext: (NSGraphicsContext *) context
 {
-    NSUnimplementedMethod();
+    if (context != nil && context == [_window graphicsContext]) {
+        [self displayRectIgnoringOpacity: rect];
+        return;
+    }
+
+    NSRect bounds = [self bounds];
+    CGContextRef port = [context graphicsPort];
+
+    rect = NSIntersectionRect(rect, bounds);
+    if (port == NULL || NSIsEmptyRect(rect))
+        return;
+
+    CGContextSaveGState(port);
+    if ([self isFlipped] != [context isFlipped]) {
+        CGContextTranslateCTM(port, 0, NSMinY(bounds) + NSMaxY(bounds));
+        CGContextScaleCTM(port, 1, -1);
+    }
+    drawViewTreeInContext(self, port, rect);
+    CGContextRestoreGState(port);
 }
 
 - (void) drawRect: (NSRect) rect {
