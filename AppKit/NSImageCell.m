@@ -34,6 +34,10 @@ static BOOL _isDarkDrawingAppearance(void) {
     return [name isEqualToString: NSAppearanceNameDarkAqua];
 }
 
+@interface NSImageView (SymbolImageDrawing)
+- (BOOL) _isSymbolImageHidden;
+@end
+
 @implementation NSImageCell
 
 - (void) encodeWithCoder: (NSCoder *) coder {
@@ -245,6 +249,10 @@ static NSSize scaledImageSizeInFrameSize(NSSize imageSize, NSSize frameSize,
 - (void) drawInteriorWithFrame: (NSRect) controlFrame
                         inView: (NSView *) control
 {
+    // a symbol effect has taken the symbol away
+    if ([control isKindOfClass: [NSImageView class]] && [(NSImageView *) control _isSymbolImageHidden])
+        return;
+
     if ([self image] != nil) {
 
         CGContextRef ctx = [[NSGraphicsContext currentContext] graphicsPort];

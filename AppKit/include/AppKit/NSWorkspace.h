@@ -237,6 +237,15 @@ typedef NS_ENUM(NSInteger, NSWorkspaceAuthorizationType) {
 #endif
 @end
 
+// The permission of the user to change a file that the program may not change itself.
+API_AVAILABLE(macos(10.14))
+@interface NSWorkspaceAuthorization : NSObject
+@end
+
+@interface NSFileManager (NSWorkspaceAuthorization)
++ (instancetype) fileManagerWithAuthorization: (NSWorkspaceAuthorization *) authorization API_AVAILABLE(macos(10.14));
+@end
+
 @interface NSWorkspace (CocotronAdditions)
 
 // Cocoa should provide a simple method for this - but it doesn't. You have to
