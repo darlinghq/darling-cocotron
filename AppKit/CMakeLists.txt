@@ -315,6 +315,7 @@ set(AppKit_sources
 	NSColorSampler.m
 	NSColorSpace.m
 	NSViewLayoutHost.m
+	NSViewLayoutRegion.m
 	NSView.m
 	NSView+SwiftUIHosting.m
 	NSConstraintBasedLayoutHostingView.m

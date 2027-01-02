@@ -81,6 +81,13 @@ static char cornerRadiusKey;
     [self setNeedsDisplay: YES];
 }
 
+// Only an emphasized selection calls for contents that stand out from it (observed on macOS 10.14.4, 26.7.3 and 27.3 for
+// every material, state and appearance; test: tests/appkit-layout-controls-api.m).
+- (NSBackgroundStyle) interiorBackgroundStyle {
+    return [self material] == NSVisualEffectMaterialSelection && [self isEmphasized] ? NSBackgroundStyleEmphasized
+                                                                                     : NSBackgroundStyleNormal;
+}
+
 - (BOOL) isOpaque {
     return _maskImage == nil;
 }

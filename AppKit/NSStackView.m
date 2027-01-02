@@ -347,6 +347,17 @@ NSView *NSViewFullScreenPlaceholder(NSView *view);
     [self _settingsChanged];
 }
 
+- (BOOL) hasEqualSpacing {
+    return [self distribution] == NSStackViewDistributionEqualSpacing;
+}
+
+// QUIRK: turning equal spacing off goes back to gravity areas. Not documented. Evidence: black-box observation on macOS
+// 10.14.4, 26.7.3 and 27.3 (tier 2). Test: tests/appkit-layout-controls-api.m
+- (void) setHasEqualSpacing: (BOOL) equal {
+    if (equal != [self hasEqualSpacing])
+        [self setDistribution: equal ? NSStackViewDistributionEqualSpacing : NSStackViewDistributionGravityAreas];
+}
+
 - (NSStackViewDistribution) distribution {
     return _distribution;
 }

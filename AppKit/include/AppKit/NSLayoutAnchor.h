@@ -35,6 +35,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (instancetype) initWithItem: (id) item attribute: (NSInteger) attribute;
 
 @property(readonly, assign) id item;
+@property(readonly) BOOL hasAmbiguousLayout API_AVAILABLE(macos(10.12));
+- (NSArray *) constraintsAffectingLayout API_AVAILABLE(macos(10.12));
+
 @property(readonly) NSInteger attribute;
 @property(readonly, copy) NSString *name;
 

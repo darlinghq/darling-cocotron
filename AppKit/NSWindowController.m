@@ -138,6 +138,7 @@ static BOOL windowLoaded(NSWindowController *self) {
     [_nibName release];
     [NS_EXTRA(NSWindowController, self)->_nibPath release];
     [_windowFrameAutosaveName release];
+    [NS_EXTRA(NSWindowController, self)->_previewRepresentableActivityItems release];
     [NS_EXTRA(NSWindowController, self)->_storyboard release];
     [NS_EXTRA(NSWindowController, self)->_storyboardContentViewController release];
     [_topLevelObjects makeObjectsPerformSelector: @selector(release)];
@@ -274,6 +275,24 @@ static BOOL windowLoaded(NSWindowController *self) {
 
 - (void) windowDidLoad {
     // do nothing
+}
+
+// Presented is a window controller whose content view controller another one presents; any other window stays as it is.
+- (void) dismissController: (id) sender {
+    [[_window contentViewController] dismissController: sender];
+}
+
+- (NSArray *) previewRepresentableActivityItems {
+    NSArray *items = NS_EXTRA(NSWindowController, self)->_previewRepresentableActivityItems;
+    if (items == nil && [[self document] respondsToSelector: _cmd])
+        items = [[self document] previewRepresentableActivityItems];
+    return items;
+}
+
+- (void) setPreviewRepresentableActivityItems: (NSArray *) items {
+    NSArray *copy = [items copy];
+    [NS_EXTRA(NSWindowController, self)->_previewRepresentableActivityItems release];
+    NS_EXTRA(NSWindowController, self)->_previewRepresentableActivityItems = copy;
 }
 
 - (void) showWindow: sender {

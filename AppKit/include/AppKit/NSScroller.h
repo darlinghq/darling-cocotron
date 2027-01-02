@@ -91,6 +91,8 @@ typedef NS_ENUM(NSInteger, NSScrollerKnobStyle) {
 }
 
 + (CGFloat) scrollerWidth;
++ (BOOL) isCompatibleWithOverlayScrollers API_AVAILABLE(macos(10.7));
++ (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize;
 + (CGFloat) scrollerWidthForControlSize: (NSControlSize) controlSize
                           scrollerStyle: (NSScrollerStyle) scrollerStyle;
 

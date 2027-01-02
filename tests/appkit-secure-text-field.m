@@ -341,7 +341,7 @@ static void checkNibSiblings(NSString *fieldClass, NSString *cellClass, Class ex
 // A view holding a labelled pair, archived as a keyed archive. The cell of the secure field is archived under the
 // class name `cell` when that is not nil (the archive of a field with a secure cell is renamed). `rootIsField`:
 // the archive starts at the secure field, which decodes its superview, the view, with the plain field in it, while
-// it has no cell yet.
+// it has no cell yet. The view has to be archived too: a field does not take its superview along.
 static NSView *viewFromKeyedArchive(Class fieldClass, Class cellClass, NSString *cell, BOOL labelFirst,
                                     BOOL rootIsField) {
     NSView *view = [[NSView alloc] initWithFrame: NSMakeRect(0, 0, 200, 60)];
@@ -351,12 +351,12 @@ static NSView *viewFromKeyedArchive(Class fieldClass, Class cellClass, NSString 
     NSTextField *plain = plainField(@"Model:");
     if (labelFirst) { [view addSubview: plain]; [view addSubview: secure]; }
     else { [view addSubview: secure]; [view addSubview: plain]; }
-    id root = rootIsField ? (id) secure : (id) view;
+    id root = rootIsField ? (id) @[secure, view] : (id) view;
     NSData *data = cell ? renameCellClass(root, NSStringFromClass(cellClass), cell)
                         : [NSKeyedArchiver archivedDataWithRootObject: root];
     NSKeyedUnarchiver *u = [[NSKeyedUnarchiver alloc] initForReadingWithData: data];
     id decoded = [u decodeObjectForKey: NSKeyedArchiveRootObjectKey];
-    return rootIsField ? [(NSView *) decoded superview] : decoded;
+    return rootIsField ? [(NSView *) decoded[0] superview] : decoded;
 }
 
 static void checkKeyedSiblings(Class fieldClass, Class cellClass, NSString *cell, Class expectedCell, BOOL labelFirst,

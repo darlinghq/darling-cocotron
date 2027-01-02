@@ -82,6 +82,7 @@ static const CGFloat NSStackViewSpacingUseDefault = FLT_MAX;
 @property(nullable, assign) id<NSStackViewDelegate> delegate;
 @property NSUserInterfaceLayoutOrientation orientation;
 @property NSLayoutAttribute alignment;
+@property BOOL hasEqualSpacing;
 @property NSStackViewDistribution distribution;
 @property CGFloat spacing;
 @property NSEdgeInsets edgeInsets;

@@ -4,6 +4,10 @@
 #define NS_TYPED_EXTENSIBLE_ENUM
 #define NS_SWIFT_NAME(name)
 #import <Foundation/Foundation.h>
+#ifndef API_AVAILABLE
+#define API_AVAILABLE(...)
+#endif
+
 @protocol NSAnimatablePropertyContainer
 @end
 #ifdef __cplusplus

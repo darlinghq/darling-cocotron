@@ -37,6 +37,8 @@
 // public -intrinsicContentSize; a text field that wraps at the width layout
 // gives it answers the height of its wrapped text there.
 - (NSSize) _intrinsicContentSizeForLayout;
+- (NSSize) _activeContentSize: (NSSize) size;
+- (void) _updateLayoutMarginsGuide;
 // The layout generation at which the view's intrinsic size was last invalidated, 0 if never.
 - (uint64_t) _intrinsicInvalidatedAt;
 // The content hugging priority of a view whose priority was not set: NSLayoutPriorityDefaultLow,

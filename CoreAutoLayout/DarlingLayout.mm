@@ -5,6 +5,7 @@
 #import <Foundation/Foundation.h>
 #import <objc/runtime.h>
 #include "third_party/kiwi/kiwi.h"
+#include "DarlingLayoutDiagnostics.h"
 #include "DarlingLayoutCatch.h"
 #include <map>
 #include <set>
@@ -291,6 +292,108 @@ public:
         if (setFrames)
             applyResults();
         pass.done = true;
+    }
+
+    static std::vector<kiwi::Expression> placementCoordinates(const Node &node) {
+        const Node *parent = node.parent;
+        kiwi::Expression x{kiwi::Term(node.x)}, y{kiwi::Term(node.y)};
+        if (parent) {
+            x = node.x - parent->x;
+            y = parent->flipped ? node.y - parent->y : parent->y + parent->height - node.y - node.height;
+        }
+        return {x, kiwi::Term(node.width), y, kiwi::Term(node.height)};
+    }
+
+    static std::vector<double> displayedCoordinates(const Node &node) {
+        NSRect frame = placedFrame((LayoutView)node.item);
+        const Node &parent = *node.parent;
+        NSPoint offset = parent.ignoresOrigin ? NSZeroPoint : [(LayoutView)parent.item bounds].origin;
+        return {frame.origin.x - offset.x, frame.size.width, frame.origin.y - offset.y, frame.size.height};
+    }
+
+    bool diagnose(LayoutView view, id item, NSLayoutAnchor *anchor, NSInteger axis,
+                  NSMutableArray *affecting, bool exercise) {
+        using namespace DarlingLayoutDiagnostics;
+        Pass pass(*this, view);
+        if (listed.empty())
+            return false;
+        auto found = nodes.find(item);
+        if (found == nodes.end())
+            return false;
+        Node &node = found->second;
+        std::vector<kiwi::Expression> coordinates;
+        if (anchor) {
+            Built query = {};
+            if ([anchor _distanceStart]) {
+                if (!nodes.count([[anchor _distanceStart] item]) || !nodes.count([[anchor _distanceEnd] item]))
+                    return false;
+                coordinates.push_back(distance(anchor, query));
+            } else {
+                if ([anchor attribute] == NSLayoutAttributeNotAnAttribute)
+                    return false;
+                coordinates.push_back(attribute(item, [anchor attribute], query));
+            }
+        } else {
+            coordinates = placementCoordinates(node);
+            if (axis == 0)
+                coordinates.resize(2);
+            else if (axis == 1)
+                coordinates.erase(coordinates.begin(), coordinates.begin() + 2);
+        }
+
+        // Build a fresh model, removing the frame stays that only choose a
+        // result for an otherwise undetermined origin or size.
+        generate();
+        buildConstraints();
+        sizeRoot();
+        std::vector<Source> sources;
+        std::map<double, std::vector<Preference>, std::greater<double>> priorities;
+        auto collect = [&](const kiwi::Constraint &constraint, NSLayoutConstraint *object, double weight) {
+            if (constraint.strength() < kiwi::strength::required)
+                priorities[constraint.strength()].push_back(Preference{constraint, weight});
+            else if (!DarlingLayoutUnlessUnsatisfiable([&] { solver.addConstraint(constraint); }))
+                return;
+            if (affecting)
+                sources.push_back(Source{constraint, object});
+        };
+        for (const auto &constraint : rootSize)
+            collect(constraint, nil, 1.0);
+        for (const auto *items : {&traversal, &guides})
+            for (const Node *each : *items)
+                for (const Generated &one : each->generated)
+                    collect(one.constraint, nil, 1.0);
+        for (const Built &each : built)
+            if (each.active)
+                collect(each.constraint, each.source, each.weight);
+        for (const auto &priority : priorities)
+            preserveOptimum(solver, priority.second);
+
+        if (affecting) {
+            for (const void *constraint : determiningSources(solver, sources, coordinates))
+                [affecting addObject:(id)constraint];
+            return false;
+        }
+
+        if (!exercise)
+            return moveAlongFace(solver, coordinates);
+        if (node.parent == nullptr)
+            return false;
+        const auto displayed = displayedCoordinates(node);
+        if (!moveAlongFace(solver, coordinates, &displayed))
+            return false;
+        // Keep the rest of the hierarchy near its existing frames, on the
+        // same optimum face and with the chosen coordinate fixed.
+        for (const Node *each : traversal) {
+            if (each->parent == nullptr || each->translates)
+                continue;
+            const auto expressions = placementCoordinates(*each);
+            const auto frames = displayedCoordinates(*each);
+            for (size_t i = 0; i < expressions.size(); ++i)
+                solver.addConstraint((expressions[i] == frames[i]) | 1.0);
+        }
+        solver.updateVariables();
+        applyResults();
+        return true;
     }
 
     // The size the last layout solve gave the view. False if that solve did not size it.
@@ -1866,6 +1969,49 @@ static Engine *engineFor(LayoutView view, Engine::Mode mode, bool *temporary) {
         engine = new Engine(mode);
     *temporary = engine->busy;
     return engine->busy ? new Engine(mode) : engine;
+}
+
+// A separately laid-out container owns its descendants' solve, while its own
+// frame is solved by the view tree above it.
+static LayoutView diagnosticRoot(id item) {
+    BOOL guide = [item respondsToSelector:@selector(owningView)];
+    LayoutView view = guide ? [(LayoutGuide)item owningView] : (LayoutView)item;
+    if (![view respondsToSelector:@selector(window)] || ![view window])
+        return nil;
+    LayoutView root = view;
+    for (LayoutView next = guide ? view : [view superview]; next && [next window] == [view window];
+            next = [next superview]) {
+        root = next;
+        if ([root respondsToSelector:@selector(_layoutIsAlone)] && [root _layoutIsAlone])
+            break;
+    }
+    return root;
+}
+
+static BOOL diagnose(id item, NSLayoutAnchor *anchor, NSInteger axis, NSMutableArray *affecting, bool exercise) {
+    LayoutView root = diagnosticRoot(item);
+    if (!root)
+        return NO;
+    Engine snapshot(Engine::LayoutMode);
+    bool result = false;
+    DarlingLayoutUnlessException([&] {
+        result = snapshot.diagnose(root, item, anchor, axis, affecting, exercise);
+    }, nullptr);
+    return result;
+}
+
+BOOL DarlingLayoutHasAmbiguity(id item, NSLayoutAnchor *anchor) {
+    return diagnose(item, anchor, -1, nil, false);
+}
+
+void DarlingLayoutExerciseAmbiguity(id view) {
+    diagnose(view, nil, -1, nil, true);
+}
+
+NSArray *DarlingLayoutAffectingConstraints(id item, NSLayoutAnchor *anchor, NSInteger axis) {
+    NSMutableArray *result = [NSMutableArray array];
+    diagnose(item, anchor, axis, result, false);
+    return [NSArray arrayWithArray:result];
 }
 
 void DarlingLayoutInputsChangedInTree(id contentView) {

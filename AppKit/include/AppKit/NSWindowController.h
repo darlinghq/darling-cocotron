@@ -45,6 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
         NSStoryboard *_storyboard;
         BOOL _loadingWindowLifecycle;
         BOOL _loadingWindowNib;
+        NSArray *_previewRepresentableActivityItems;
         NSViewController *_storyboardContentViewController;
     NS_EXTRA_IVARS_END(NSWindowController)
 }
@@ -66,6 +67,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (void) windowWillLoad;
 - (void) windowDidLoad;
 
+- (IBAction) dismissController: (nullable id) sender API_AVAILABLE(macos(10.10));
+@property(nullable, copy) NSArray *previewRepresentableActivityItems API_AVAILABLE(macos(15.0));
 - (void) showWindow: (nullable id) sender;
 
 @property(nullable, assign) id document;

@@ -198,7 +198,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (void) setClientView: (NSView *) view {
-    [_clientView rulerView: self willSetClientView: view];
+    if ([_clientView respondsToSelector: @selector(rulerView:willSetClientView:)])
+        [_clientView rulerView: self willSetClientView: view];
     [_markers removeAllObjects];
     _clientView = view;
 

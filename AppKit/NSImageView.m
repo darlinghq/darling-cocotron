@@ -28,6 +28,43 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSImageView
 
+// Images are drawn statically. There are no running symbol effects to remove.
+- (void) addSymbolEffect: (NSSymbolEffect *) effect {
+}
+
+- (void) addSymbolEffect: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options {
+}
+
+- (void) addSymbolEffect: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options animated: (BOOL) animated {
+}
+
+- (void) removeAllSymbolEffects {
+}
+
+- (void) removeAllSymbolEffectsWithOptions: (NSSymbolEffectOptions *) options {
+}
+
+- (void) removeAllSymbolEffectsWithOptions: (NSSymbolEffectOptions *) options animated: (BOOL) animated {
+}
+
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect {
+}
+
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options {
+}
+
+- (void) removeSymbolEffectOfType: (NSSymbolEffect *) effect options: (NSSymbolEffectOptions *) options animated: (BOOL) animated {
+}
+
+- (void) setSymbolImage: (NSImage *) image withContentTransition: (NSSymbolContentTransition *) transition {
+    [self setImage: image];
+}
+
+- (void) setSymbolImage: (NSImage *) image withContentTransition: (NSSymbolContentTransition *) transition
+                 options: (NSSymbolEffectOptions *) options {
+    [self setImage: image];
+}
+
 // An image view hugs like a plain view (observed on macOS 10.14.4 and 26.7.3).
 - (NSLayoutPriority) _defaultContentHuggingPriorityForOrientation: (NSLayoutConstraintOrientation) orientation {
     return NSLayoutPriorityDefaultLow;

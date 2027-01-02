@@ -125,6 +125,11 @@ public:
 		m_impl.suggestValue( variable, value );
 	}
 
+	double valueFor( const Variable& variable ) const
+	{
+		return m_impl.valueFor( variable );
+	}
+
 	/* Update the values of the external solver variables.
 
 	*/
