@@ -849,10 +849,21 @@ static O2Image *createCoverageOfMask(O2Image *mask, size_t width, size_t height)
 }
 
 // CGImageCreateWithMask: a copy of the image that is drawn through the mask (createCoverageOfMask). NULL for a mask that is NULL,
-// and for an image that is a mask itself or already has one, which the documentation of CGImageCreateWithMask excludes.
+// for an image that is a mask itself or already has one, or for a non-mask image that is not a monochrome image without an alpha
+// component or already has a mask, which the documentation of CGImageCreateWithMask excludes.
 - copyWithMask: (O2Image *) image {
     if (image == nil || _isMask || _mask != nil)
         return nil;
+    if (!image->_isMask) {
+        O2ImageAlphaInfo maskAlpha = O2ImageGetAlphaInfo(image);
+        if (image->_mask != nil ||
+            image->_colorSpace == nil ||
+            O2ColorSpaceGetModel(image->_colorSpace) != kO2ColorSpaceModelMonochrome ||
+            (maskAlpha != kO2ImageAlphaNone &&
+             maskAlpha != kO2ImageAlphaNoneSkipFirst &&
+             maskAlpha != kO2ImageAlphaNoneSkipLast))
+            return nil;
+    }
     O2Image *coverage = createCoverageOfMask(image, _width, _height);
     if (coverage == nil)
         return nil;

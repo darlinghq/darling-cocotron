@@ -891,6 +891,15 @@ ONYX2D_STATIC O2Paint *createPatternPaint(O2Context_builtin *self, O2ColorRef co
     return result;
 }
 
+O2Paint *O2ContextCreatePatternPaint(O2Context_builtin *self, O2ColorRef color,
+                                     O2Rect painted)
+{
+    if (color == NULL || !isPatternColor(color))
+        return nil;
+
+    return createPatternPaint(self, color, painted);
+}
+
 ONYX2D_STATIC O2Paint *paintFromColor(O2Context_builtin *self, O2ColorRef color,
                                       O2AffineTransform surfaceToPaintMatrix, O2Rect painted)
 {

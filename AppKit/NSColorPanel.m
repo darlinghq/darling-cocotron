@@ -37,6 +37,8 @@ NSString *const NSColorPanelColorDidChangeNotification =
 
 static NSColorPanel *_colorPanel = nil;
 static NSUInteger _pickerMask = 0;
+static NSColorPanelMode _initialPickerMode = NSWheelModeColorPanel;
+static BOOL _hasInitialPickerMode = NO;
 
 // The smallest content in which every control of the color pickers is whole: the grayscale swatches need the
 // width and the CMYK sliders the height.
@@ -81,7 +83,10 @@ static const CGFloat pickerAreaBottomWithOpacity = 47, pickerAreaBottom = 8;
 }
 
 + (void) setPickerMode: (NSColorPanelMode) mode {
-    NSUnimplementedMethod();
+    if (_colorPanel == nil) {
+        _initialPickerMode = mode;
+        _hasInitialPickerMode = YES;
+    }
 }
 
 + (BOOL) dragColor: (NSColor *) color
@@ -145,6 +150,10 @@ static const CGFloat pickerAreaBottomWithOpacity = 47, pickerAreaBottom = 8;
         // [splitView adjustSubviews];
         currentColorPickerView = [newView retain];
     }
+
+    NSColorPanelMode pickerMode = [chosenColorPicker currentMode];
+    if (pickerMode != NSColorPanelModeNone)
+        _mode = (int) pickerMode;
 }
 
 - (void) awakeFromNib {
@@ -199,6 +208,9 @@ static const CGFloat pickerAreaBottomWithOpacity = 47, pickerAreaBottom = 8;
 
     [colorPickersMatrix selectCellAtRow: 0 column: 0];
     [self swapInNewView: colorPickersMatrix];
+    _mode = NSWheelModeColorPanel;
+    if (_hasInitialPickerMode)
+        [self setMode: _initialPickerMode];
 
     [opacityTitle setHidden: YES];
     [opacitySlider setHidden: YES];
@@ -280,7 +292,17 @@ static const char sizeLimitsKey;
 }
 
 - (void) setMode: (NSColorPanelMode) mode {
-    _mode = mode;
+    NSUInteger i, count = [_colorPickers count];
+    for (i = 0; i < count; i++) {
+        NSColorPicker *picker = [_colorPickers objectAtIndex: i];
+        if ([picker supportsMode: mode]) {
+            [colorPickersMatrix selectCellAtRow: 0 column: i];
+            [self swapInNewView: colorPickersMatrix];
+            [picker setMode: mode];
+            _mode = (int) mode;
+            break;
+        }
+    }
 }
 
 - (void) setShowsAlpha: (BOOL) flag {

@@ -119,6 +119,70 @@ int main(void) {
         expectGreen("stretched mask", green, (const int[4]) { 0, 0, 255, 255 }, 0);
     }
 
+    // NULL inputs and an already-masked image are rejected
+    if (CGImageCreateWithMask(NULL, mask) != NULL) {
+        failures++;
+        printf("FAIL NULL image was masked\n");
+    }
+    if (CGImageCreateWithMask(red, NULL) != NULL) {
+        failures++;
+        printf("FAIL image was masked with NULL\n");
+    }
+    if (masked != NULL && CGImageCreateWithMask(masked, mask) != NULL) {
+        failures++;
+        printf("FAIL already-masked image was masked again\n");
+    }
+    CGImageRef maskedGray = CGImageCreateWithMask(grayMask, mask);
+    if (maskedGray != NULL) {
+        if (CGImageCreateWithMask(red, maskedGray) != NULL) {
+            failures++;
+            printf("FAIL already-masked grayscale image was accepted as a mask\n");
+        }
+        CGImageRelease(maskedGray);
+    }
+
+    // an RGB non-mask image (with or without alpha) cannot be used as a mask
+    if (CGImageCreateWithMask(red, red) != NULL) {
+        failures++;
+        printf("FAIL RGBA image was accepted as a mask\n");
+    }
+    const unsigned char rgbBytes[12] = { 255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0 };
+    CGDataProviderRef rgbProvider = providerOf(rgbBytes, 12);
+    CGColorSpaceRef rgbSpace = CGColorSpaceCreateDeviceRGB();
+    CGImageRef rgbOpaque = CGImageCreate(4, 1, 8, 24, 12, rgbSpace, (CGBitmapInfo) kCGImageAlphaNone, rgbProvider, NULL, false,
+                                         kCGRenderingIntentDefault);
+    CGColorSpaceRelease(rgbSpace);
+    CGDataProviderRelease(rgbProvider);
+    if (rgbOpaque == NULL) {
+        failures++;
+        printf("FAIL could not create opaque RGB image\n");
+    } else {
+        if (CGImageCreateWithMask(red, rgbOpaque) != NULL) {
+            failures++;
+            printf("FAIL opaque RGB image was accepted as a mask\n");
+        }
+        CGImageRelease(rgbOpaque);
+    }
+
+    // a grayscale image with an alpha channel cannot be used as a mask
+    const unsigned char grayAlphaBytes[8] = { 255, 255, 128, 255, 64, 128, 0, 0 };
+    CGDataProviderRef grayAlphaProvider = providerOf(grayAlphaBytes, 8);
+    CGColorSpaceRef grayAlphaSpace = CGColorSpaceCreateDeviceGray();
+    CGImageRef grayAlphaMask = CGImageCreate(4, 1, 8, 16, 8, grayAlphaSpace, (CGBitmapInfo) kCGImageAlphaPremultipliedLast,
+                                             grayAlphaProvider, NULL, false, kCGRenderingIntentDefault);
+    CGColorSpaceRelease(grayAlphaSpace);
+    CGDataProviderRelease(grayAlphaProvider);
+    if (grayAlphaMask == NULL) {
+        failures++;
+        printf("FAIL could not create grayscale+alpha image\n");
+    } else {
+        if (CGImageCreateWithMask(red, grayAlphaMask) != NULL) {
+            failures++;
+            printf("FAIL grayscale+alpha image was accepted as a mask\n");
+        }
+        CGImageRelease(grayAlphaMask);
+    }
+
     if (failures)
         return 1;
     printf("PASS cg-image-create-with-mask\n");
