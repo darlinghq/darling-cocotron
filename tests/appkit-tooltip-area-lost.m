@@ -47,6 +47,11 @@ static id trackingAreaOf(NSWindow *tip) {
 }
 @end
 
+// Long enough for the shortened tool tip delay set in main() to pass.
+static void spin(void) {
+    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
+}
+
 static const NSPoint inside = {50, 50}, outside = {250, 180};
 
 static ProbeWindow *makeWindow(NSView **viewOut) {
@@ -62,6 +67,8 @@ static ProbeWindow *makeWindow(NSView **viewOut) {
     [win setContentView: content];
     [content addSubview: view];
     [view setToolTip: @"first"];
+    // only a window on the screen shows tool tips
+    [win orderFront: nil];
     *viewOut = view;
     return win;
 }
@@ -102,9 +109,9 @@ static void testLostAreaBeforeDelayedShow(void) {
     NSWindow *tip = sharedTip();
 
     enter(win);
-    // the view removes its tool tips before the delay is over, and the delayed orderFront: runs
+    // the view removes its tool tips before the delay is over
     [view removeAllToolTips];
-    [tip orderFront: nil];
+    spin();
     CHECK(![tip isVisible]);
     CHECK(trackingAreaOf(tip) == nil);
 
@@ -112,8 +119,8 @@ static void testLostAreaBeforeDelayedShow(void) {
     [win release];
 }
 
-// The area is replaced while the pointer stays inside: the delayed show of the lost area is dropped and the window
-// re-evaluates the pointer, so the replacement area gets its own delay.
+// The area is replaced while the pointer is inside: the delayed show of the lost area is dropped, and the replacement
+// area gets its own delay with the next move of the pointer.
 static void testReplacedAreaUnderPointerIsRearmed(void) {
     NSView *view;
     ProbeWindow *win = makeWindow(&view);
@@ -122,10 +129,14 @@ static void testReplacedAreaUnderPointerIsRearmed(void) {
     enter(win);
     id first = trackingAreaOf(tip);
     [view setToolTip: @"second"];
-    [tip orderFront: nil];
+    CHECK(![tip isVisible]);
+    // the pointer moves on inside the replacement area
+    [win platformWindowSetCursorEvent: nil];
     CHECK(![tip isVisible]);
     CHECK(trackingAreaOf(tip) != nil);
     CHECK(trackingAreaOf(tip) != first);
+    spin();
+    CHECK([tip isVisible]);
 
     [win close];
     [win release];
@@ -153,11 +164,6 @@ static void testKeptAreaShowsAndExits(void) {
 
     [win close];
     [win release];
-}
-
-// Long enough for the shortened tool tip delay set in main() to pass.
-static void spin(void) {
-    [[NSRunLoop currentRunLoop] runUntilDate: [NSDate dateWithTimeIntervalSinceNow: 0.3]];
 }
 
 // A window that leaves the screen takes its tool tip with it, shown or still waiting to show: the window gets no
