@@ -34,6 +34,7 @@
 #include <dbus/dbus.h>
 
 @class CGSConnectionWayland;
+@class NSDictionary;
 @class NSMutableSet;
 @class NSNumber;
 @class NSString;
@@ -47,13 +48,28 @@
     NSString *_portalOwner;
     NSString *_sessionPath;
     NSString *_requestPath;
-    // What _requestPath answers: 1 CreateSession, 2 BindShortcuts.
+    // What _requestPath answers: 1 CreateSession, 2 ListShortcuts, 3 BindShortcuts, 4 BindShortcuts to
+    // have old IDs forgotten.
     int _requestKind;
     // A hot key set changed while a request was in flight; rebuild the session after it answers.
     BOOL _restartRequested;
     unsigned long long _counter;
-    // The uids the desktop has bound, and the uids whose press has not yet had a release.
-    NSMutableSet *_boundUIDs;
+    // The shortcut IDs of the session, each with the hot keys it stands for (NSArrays of what
+    // -enabledHotKeysForPortal returns).
+    NSDictionary *_hotKeysByShortcutID;
+    // The shortcuts that the desktop has for the app id, by ID, with their descriptions. Programs may
+    // share an app id.
+    NSDictionary *_listedShortcuts;
+    // Shortcuts with IDs of the old form were looked for and forgotten.
+    BOOL _forgotOldIDs;
+    // How often the portal went away since the date.
+    int _losses;
+    CFAbsoluteTime _firstLoss;
+    // The IDs that have a key, those that were bound for the first time and may have one, those that the
+    // program's own keyboard reported without one, and the uids whose press has not yet had a release.
+    NSMutableSet *_boundIDs;
+    NSMutableSet *_newIDs;
+    NSMutableSet *_localIDs;
     NSMutableSet *_pressedUIDs;
 }
 
@@ -61,8 +77,9 @@
 - (void) invalidate;
 // The registered hot keys changed: offer the current set in a new session.
 - (void) hotKeysDidChange;
-// Whether the desktop bound this uid; the local keyboard must not report it a second time.
-- (BOOL) isUIDBound: (int) uid;
+// Whether the desktop reports this uid, for a press that the program's own keyboard is about to report. If
+// not, that press is noted, so that the portal does not report it a second time.
+- (BOOL) takesLocalPressOfUID: (int) uid;
 
 @end
 
