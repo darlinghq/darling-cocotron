@@ -1484,8 +1484,7 @@ static inline void buildTransformsIfNeeded(NSView *self) {
 }
 
 - (NSRect) adjustScroll: (NSRect) toRect {
-    NSUnimplementedMethod();
-    return NSZeroRect;
+    return toRect;
 }
 
 - (NSArray *) subviews {
@@ -3618,7 +3617,7 @@ static void layersInheritContentsScale(CALayer *layer, CGFloat scale, NSWindow *
 }
 
 - (void) scrollClipView: (NSClipView *) clipView toPoint: (NSPoint) newOrigin {
-    NSUnimplementedMethod();
+    [clipView scrollToPoint: newOrigin];
 }
 
 - (BOOL) mouse: (NSPoint) point inRect: (NSRect) rect {
@@ -3626,7 +3625,7 @@ static void layersInheritContentsScale(CALayer *layer, CGFloat scale, NSWindow *
 }
 
 - (void) reflectScrolledClipView: (NSClipView *) view {
-    NSUnimplementedMethod();
+    // Subclasses such as NSScrollView override this to update scrollers.
 }
 
 - (void) allocateGState {
