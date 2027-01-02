@@ -5,6 +5,7 @@
 //  Copyright (c) 2013 plasq. All rights reserved.
 //
 
+#import "NSWindow-Private.h"
 #import "NSPoofAnimation.h"
 
 static const NSTimeInterval kAnimationDuration = .3;
@@ -110,7 +111,7 @@ static const NSTimeInterval kAnimationDuration = .3;
     // animation is done
     NSWindow *window =
             [[NSWindow alloc] initWithContentRect: r
-                                        styleMask: NSBorderlessWindowMask
+                                        styleMask: NSBorderlessWindowMask | NSAppKitPrivateWindow
                                           backing: NSBackingStoreBuffered
                                             defer: NO];
     [window setHasShadow: NO];

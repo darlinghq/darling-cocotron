@@ -44,9 +44,11 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         NSPredicate *fetchPredicate =
                 [coder decodeObjectForKey: @"NSFetchPredicate"];
 
-        _fetchRequest = [[NSFetchRequest alloc] init];
-        [_fetchRequest setEntity: _entity];
-        [_fetchRequest setPredicate: fetchPredicate];
+        if (_entityName != nil || fetchPredicate != nil) {
+            _fetchRequest = [[NSFetchRequest alloc] init];
+            [_fetchRequest setEntity: _entity];
+            [_fetchRequest setPredicate: fetchPredicate];
+        }
 
         _observers = [[NSMutableArray alloc] init];
         return self;
@@ -58,9 +60,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [coder decodeObject];
 
         _entityName = [name isKindOfClass: [NSString class]] ? [name copy] : nil;
-        _fetchRequest = [[NSFetchRequest alloc] init];
-        if ([predicate isKindOfClass: [NSPredicate class]])
-            [_fetchRequest setPredicate: predicate];
+        BOOL hasPredicate = [predicate isKindOfClass: [NSPredicate class]];
+        if (_entityName != nil || hasPredicate) {
+            _fetchRequest = [[NSFetchRequest alloc] init];
+            if (hasPredicate)
+                [_fetchRequest setPredicate: predicate];
+        }
         _observers = [[NSMutableArray alloc] init];
         return self;
     }
@@ -107,9 +112,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 - (void) setManagedObjectContext: (NSManagedObjectContext *) context {
     _context = context;
+    if (_context == nil || _entityName == nil) {
+        _entity = nil;
+        [_fetchRequest setEntity: nil];
+        return;
+    }
     _entity = [NSEntityDescription entityForName: _entityName
                           inManagedObjectContext: _context];
-
+    if (_entity != nil && _fetchRequest == nil)
+        _fetchRequest = [[NSFetchRequest alloc] init];
     [_fetchRequest setEntity: _entity];
 }
 
