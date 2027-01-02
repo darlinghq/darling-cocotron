@@ -25,6 +25,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSMainMenuView.h>
 #import <AppKit/NSMenu+Private.h>
 #import <AppKit/NSMenuWindow.h>
+#import "../private-include/AppKit/NSMenuBarController.h"
 #import <AppKit/NSSubmenuView.h>
 #import <AppKit/NSWindow.h>
 #import "NSWindow-Private.h"
@@ -152,11 +153,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 }
 
 - (BOOL) isApplicationMenuItem: (NSMenuItem *) item {
-    return _applicationName != nil && item == [[self visibleItems] firstObject];
+    return item == [[self visibleItems] firstObject] &&
+           (_applicationName != nil || [[[item submenu] _name] isEqualToString: @"_NSAppleMenu"]);
 }
 
 - (NSString *) displayTitleForItem: (NSMenuItem *) item {
-    return [self isApplicationMenuItem: item] ? _applicationName : [item _mainMenuTitle];
+    if (![self isApplicationMenuItem: item])
+        return [item _mainMenuTitle];
+    return _applicationName != nil ? _applicationName : [NSMenuBarController applicationName];
 }
 
 - (NSDictionary *) boldTitleAttributesSelected: (BOOL) selected {
@@ -209,6 +213,15 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     return result;
 }
 
+// The width at which every title fits.
+- (CGFloat) widthOfTitles {
+    NSRect border = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
+
+    for (NSMenuItem *item in [self visibleItems])
+        border = [self borderRectFromTitleRect: [self titleRectForItem: item previousBorderRect: border]];
+    return ceil(NSMaxX(border));
+}
+
 - (void) sizeToFit {
 #if 1
     [self setFrameSize: NSMakeSize([self frame].size.width,
@@ -239,61 +252,49 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #endif
 }
 
-static void drawSunkenBorder(NSRect rect) {
-    NSRect rects[5];
-    NSColor *colors[5];
-
-    rects[0] = rect;
-    rects[0].size.width = 1;
-    colors[0] = [NSColor darkGrayColor];
-    rects[1] = rect;
-    rects[1].size.height = 1;
-    colors[1] = [NSColor darkGrayColor];
-    rects[2] = rect;
-    rects[2].origin.x = NSMaxX(rect) - 1;
-    rects[2].size.width = 1;
-    colors[2] = [NSColor whiteColor];
-    rects[3] = rect;
-    rects[3].origin.y = NSMaxY(rect) - 1;
-    rects[3].size.height = 1;
-    colors[3] = [NSColor whiteColor];
-    rects[4] = NSInsetRect(rect, 1, 1);
-    colors[4] = [NSColor controlColor];
-
-    NSRectFillListWithColors(rects, colors, 5);
-}
-
-- (NSImage *) overflowImage {
-    return [[self window] isKeyWindow]
-                   ? [NSImage imageNamed: @"NSMenuViewDoubleRightArrow"]
-                   : [NSImage imageNamed: @"NSMenuViewDoubleRightArrowGray"];
-}
+// What opens the menu of the titles that have no room in the strip. Drawn as text, as wide as it is easy to hit.
+#define OVERFLOW_TITLE @"\u00BB"
+#define OVERFLOW_WIDTH 24
 
 - (NSRect) overflowRect {
     NSRect bounds = [self bounds];
-    NSImage *image = [self overflowImage];
-    NSSize size = [image size];
-    NSRect rect = NSInsetRect(NSMakeRect(0, 0, size.width, bounds.size.height),
-                              -3, 0);
 
-    rect.origin.x = NSMaxX(bounds) - rect.size.width;
+    return NSMakeRect(MAX(NSMinX(bounds), NSMaxX(bounds) - OVERFLOW_WIDTH), 0, OVERFLOW_WIDTH, NSHeight(bounds));
+}
 
-    return rect;
+// The first title that has no room, NSNotFound if all have. A title is shown whole or not at all: when one does not
+// fit, the others have to leave room for the overflow button as well.
+- (NSUInteger) overflowIndex {
+    NSArray *items = [self visibleItems];
+    NSUInteger i, count = [items count];
+
+    if ([self widthOfTitles] <= NSWidth([self bounds]))
+        return NSNotFound;
+
+    CGFloat end = NSMinX([self overflowRect]);
+    NSRect border = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
+
+    for (i = 0; i < count; i++) {
+        border = [self borderRectFromTitleRect: [self titleRectForItem: [items objectAtIndex: i]
+                                                    previousBorderRect: border]];
+        if (NSMaxX(border) > end)
+            break;
+    }
+    return i;
 }
 
 - (void) drawRect: (NSRect) rect {
     NSRect bounds = [self bounds];
     NSArray *items = [self visibleItems];
-    NSUInteger i, count = [items count];
+    NSUInteger i, count = [items count], overflowIndex = [self overflowIndex];
     NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
-    BOOL overflow = NO;
     NSPoint mouseLoc = [[NSApp currentEvent] locationInWindow];
 
     mouseLoc = [self convertPoint: mouseLoc fromView: nil];
 
     [[self graphicsStyle] drawMenuBarBackgroundInRect: bounds];
 
-    for (i = 0; i < count; i++) {
+    for (i = 0; i < MIN(count, overflowIndex); i++) {
         NSMenuItem *item = [items objectAtIndex: i];
         NSString *title = [self displayTitleForItem: item];
         NSRect titleRect = [self titleRectForItem: item
@@ -321,63 +322,19 @@ static void drawSunkenBorder(NSRect rect) {
                                                 color: [self titleColorSelected: (i == _selectedItemIndex)]];
 
         previousBorderRect = borderRect;
-
-        if (NSMaxX(borderRect) > NSMaxX(bounds)) {
-            overflow = YES;
-            break;
-        }
     }
 
-    if (overflow) {
-        NSImage *image = [self overflowImage];
-        NSSize size = [image size];
-        NSRect rect = [self overflowRect];
-        NSPoint origin;
-        NSRect fill = rect;
+    if (overflowIndex != NSNotFound) {
+        BOOL selected = _selectedItemIndex == count;
+        NSRect button = [self overflowRect];
+        NSSize size = [[self graphicsStyle] menuItemTextSize: OVERFLOW_TITLE];
 
-        BOOL dark = [self isDark];
-
-        // The dark controlColor is translucent and would let the title below show through.
-        [(dark ? [NSColor mainMenuBarColor] : [NSColor controlColor]) setFill];
-        fill.origin.x -= 4;
-        fill.size.width += 4;
-        NSRectFill(fill);
-
-        if (_selectedItemIndex == count) {
-            if (dark)
-                [[self graphicsStyle] drawMenuBarItemBorderInRect: rect hover: NO selected: YES];
-            else
-                drawSunkenBorder(rect);
-        }
-
-        origin = rect.origin;
-        origin.x += 3;
-        origin.y += floor((rect.size.height - size.height) / 2);
-        if (dark) // the arrow is black, or grey in a window that is not the key window
-            image = [image _imageByApplyingTintColor: [NSColor colorWithCalibratedWhite: 1 alpha: [[self window] isKeyWindow] ? 1 : 0.5]];
-        [image compositeToPoint: origin operation: NSCompositeSourceOver];
+        [[self graphicsStyle] drawMenuBarItemBorderInRect: button hover: selected selected: selected];
+        [[self graphicsStyle] drawMenuBarItemText: OVERFLOW_TITLE
+                                           inRect: NSMakeRect(NSMidX(button) - size.width / 2,
+                                                              NSMidY(button) - size.height / 2, size.width, size.height)
+                                            color: [self titleColorSelected: selected]];
     }
-}
-
-- (NSUInteger) overflowIndex {
-    NSRect bounds = [self bounds];
-    NSArray *items = [self visibleItems];
-    NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
-
-    for (i = 0; i < count; i++) {
-        NSMenuItem *item = [items objectAtIndex: i];
-        NSRect titleRect = [self titleRectForItem: item
-                               previousBorderRect: previousBorderRect];
-        NSRect borderRect = [self borderRectFromTitleRect: titleRect];
-
-        if (NSMaxX(borderRect) > NSMaxX(bounds))
-            return i;
-
-        previousBorderRect = borderRect;
-    }
-
-    return NSNotFound;
 }
 
 // A press on the strip where no menu title is drags a window that is movable by
@@ -401,69 +358,32 @@ static void drawSunkenBorder(NSRect rect) {
 }
 
 - (NSUInteger) itemIndexAtPoint: (NSPoint) point {
-    NSUInteger result = NSNotFound;
-    NSRect bounds = [self bounds];
-    NSArray *items = [self visibleItems];
-    NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
-    BOOL overflow = NO;
+    NSRect ignored;
 
-    for (i = 0; i < count; i++) {
-        NSMenuItem *item = [items objectAtIndex: i];
-        NSRect titleRect = [self titleRectForItem: item
-                               previousBorderRect: previousBorderRect];
-        NSRect borderRect = [self borderRectFromTitleRect: titleRect];
-
-        if (NSMaxX(borderRect) > NSMaxX(bounds))
-            overflow = YES;
-
-        if (NSMouseInRect(point, borderRect, [self isFlipped]))
-            result = i;
-
-        previousBorderRect = borderRect;
-    }
-
-    if (overflow) {
-        if (NSMouseInRect(point, [self overflowRect], [self isFlipped]))
-            return count;
-    }
-
-    return result;
+    return [self itemIndexAtPoint: point rect: &ignored];
 }
 
+// The number of items stands for the overflow button.
 - (NSUInteger) itemIndexAtPoint: (NSPoint) point rect: (NSRect*) rect {
-    NSUInteger result = NSNotFound;
-    NSRect bounds = [self bounds];
     NSArray *items = [self visibleItems];
-    NSUInteger i, count = [items count];
-    NSRect previousBorderRect = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
-    BOOL overflow = NO;
+    NSUInteger i, count = [items count], overflowIndex = [self overflowIndex];
+    NSRect border = NSMakeRect(BAR_LEADING_INSET, 0, 0, 0);
 
-    for (i = 0; i < count; i++) {
-        NSMenuItem *item = [items objectAtIndex: i];
-        NSRect titleRect = [self titleRectForItem: item
-                               previousBorderRect: previousBorderRect];
-        NSRect borderRect = [self borderRectFromTitleRect: titleRect];
-
-        if (NSMaxX(borderRect) > NSMaxX(bounds))
-            overflow = YES;
-
-        if (NSMouseInRect(point, borderRect, [self isFlipped])) {
-            *rect = borderRect;
-            result = i;
-        }
-
-        previousBorderRect = borderRect;
+    if (overflowIndex != NSNotFound && NSMouseInRect(point, [self overflowRect], [self isFlipped])) {
+        *rect = [self overflowRect];
+        return count;
     }
 
-    if (overflow) {
-        if (NSMouseInRect(point, [self overflowRect], [self isFlipped])) {
-            *rect = [self overflowRect];
-            return count;
+    for (i = 0; i < MIN(count, overflowIndex); i++) {
+        border = [self borderRectFromTitleRect: [self titleRectForItem: [items objectAtIndex: i]
+                                                    previousBorderRect: border]];
+        if (NSMouseInRect(point, border, [self isFlipped])) {
+            *rect = border;
+            return i;
         }
     }
 
-    return result;
+    return NSNotFound;
 }
 
 - (void) positionBranchForSelectedItem: (NSWindow *) branch

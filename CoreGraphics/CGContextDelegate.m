@@ -122,9 +122,13 @@ void CGContextDelegateSetCallbacks(CGContextDelegateRef delegate,
                     count, CGContextDelegateCallbackCount);
         return;
     }
-    const uint64_t *words = (const uint64_t *) table;
+    typedef struct {
+        CGContextDelegateCallbackName name;
+        CGContextDelegateCallback callback;
+    } CGContextDelegateCallbackEntry;
+    const CGContextDelegateCallbackEntry *entries = (const CGContextDelegateCallbackEntry *) table;
     for (size_t i = 0; i < count; i++) {
-        if ((uint32_t) words[2 * i] >= CGContextDelegateCallbackCount || words[2 * i + 1] == 0) {
+        if ((uint32_t) entries[i].name >= CGContextDelegateCallbackCount || entries[i].callback == NULL) {
             static int reported;
             if (!__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED))
                 fprintf(stderr, "CGContextDelegateSetCallbacks: entry %zu is not a {kind, callback} pair; table ignored\n", i);
@@ -132,8 +136,7 @@ void CGContextDelegateSetCallbacks(CGContextDelegateRef delegate,
         }
     }
     for (size_t i = 0; i < count; i++)
-        CGContextDelegateSetCallback(delegate, (CGContextDelegateCallbackName) (uint32_t) words[2 * i],
-                (CGContextDelegateCallback) (uintptr_t) words[2 * i + 1]);
+        CGContextDelegateSetCallback(delegate, entries[i].name, entries[i].callback);
 }
 
 static CGContextDelegateCallback callbackFor(CGContextDelegateRef delegate,

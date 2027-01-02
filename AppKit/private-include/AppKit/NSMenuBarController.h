@@ -86,6 +86,8 @@
 + (BOOL) menuBarCoversScreen;
 // The user chose another interface style: the bar is drawn in it.
 + (void) systemAppearanceDidChange;
+// What the application is called in its menu bar.
++ (NSString *) applicationName;
 
 - (instancetype) initWithDelegate: (id<NSMenuBarControllerDelegate>) delegate;
 
