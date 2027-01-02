@@ -1655,7 +1655,9 @@ static void X11WindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *ev
     }
     if (_window == 0 || _delegate == nil)
         return;
-    BOOL whereDrawn = [_delegate _takesMouseWhereDrawn] && !(_styleMask & NSWindowStyleMaskTitled);
+    // X gives the parts that are cut out of a window no press, whatever the window asks for: the lookups say so too.
+    BOOL whereDrawn = ([_delegate _takesMouseWhereDrawn] || (![_delegate ignoresMouseEvents] && [self isCutToContents])) &&
+                      !(_styleMask & NSWindowStyleMaskTitled);
     if (whereDrawn == _mouseWhereDrawn)
         return;
     _mouseWhereDrawn = whereDrawn;

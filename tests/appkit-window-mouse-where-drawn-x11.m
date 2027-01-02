@@ -15,6 +15,12 @@
 #include <stdlib.h>
 #include <unistd.h>
 
+// Of Darling: whether the window is cut to what it shows for want of a compositing manager
+@interface NSObject (DarlingX11Window)
+- (id) _platformWindow;
+- (BOOL) isCutToContents;
+@end
+
 enum { plain, drawnLayer, clearLayer, hiddenLayer };
 
 static int failures;
@@ -102,13 +108,13 @@ static void check(const char *name, NSUInteger style, int content, BOOL opaque, 
         [window setOpaque: NO];
         waitFor(0, 0.6);
         expect(250, 140, below);
-        // Without a compositing manager only the shape of the window makes what it draws by itself see-through, and the
-        // parts that are cut out cannot get a press. What layers draw is in a child window, which is not cut.
-        if (content != plain) {
-            [window setIgnoresMouseEvents: NO];
-            waitFor(0, 0.4);
-            expect(250, 140, window);
-        }
+        // Without a compositing manager only the shape of the window makes it see-through, and X gives no press to the parts
+        // that are cut out. With one it takes them all.
+        [window setIgnoresMouseEvents: NO];
+        waitFor(0, 0.4);
+        expect(250, 140, [(id) [window _platformWindow] isCutToContents] ? below : window);
+        if (content == drawnLayer)
+            expect(60, [window frame].size.height - 40, window);
     }
     [window close];
     [window release];
