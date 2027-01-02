@@ -297,6 +297,7 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create);
 - (BOOL) _isDetachedLayoutItem: (id) item;
 - (void) _setDefaultLayoutPriorities;
 - (void) _removeFromSuperviewSendingMoveHooks: (BOOL) moveHooks;
+- (void) _endFieldEditingOfSubtree;
 - (CGFloat) _printScaleOfOperation: (NSPrintOperation *) operation;
 - (void) _dragImage: (NSImage *) image atWindowLocation: (NSPoint) location offset: (NSSize) offset event: (NSEvent *) event pasteboard: (NSPasteboard *) pasteboard source: (id) source slideBack: (BOOL) slideBack;
 - (NSRect) _textOverhangRect;
@@ -2801,7 +2802,14 @@ static BOOL hasNativeSubwindow(NSView *view) {
     } else {
         if (oldSuperview != nil) {
             [oldSuperview setNeedsDisplayInRect: [view frame]];
+            // A move within one window keeps the first responder.
+            NSWindow *oldWindow = [[view window] retain];
+            if (oldWindow != _window)
+                [view _endFieldEditingOfSubtree];
             [view _removeFromSuperviewSendingMoveHooks: NO];
+            if (oldWindow != _window)
+                [oldWindow _forgetFirstResponderInView: view];
+            [oldWindow release];
         }
 
         // QUIRK: the new superview (and with it the responder chain) is in
@@ -3287,11 +3295,15 @@ static char inputContextKey;
     return NS_EXTRA(NSView, self)->_draggedTypes;
 }
 
-- (void) _deepResignFirstResponder {
-    if ([_window firstResponder] == self)
-        [_window makeFirstResponder: nil];
+// A view that leaves its window stops being first responder without being asked
+// to resign (-_forgetFirstResponderInView:, after the window callbacks). A field
+// editor in it still ends its editing first, while it is in the window.
+- (void) _endFieldEditingOfSubtree {
+    NSResponder *first = [_window firstResponder];
 
-    [[self subviews] makeObjectsPerformSelector: _cmd];
+    if ([first isKindOfClass: [NSText class]] && [(NSText *) first isFieldEditor] &&
+        [(NSView *) first isDescendantOf: self])
+        [_window makeFirstResponder: nil];
 }
 
 - (void) removeFromSuperview {
@@ -3336,7 +3348,8 @@ static char inputContextKey;
         }
     }
 
-    [self _deepResignFirstResponder];
+    if (moveHooks)
+        [self _endFieldEditingOfSubtree];
     BOOL wasHidden = [self isHiddenOrHasHiddenAncestor];
     if (!NSIsEmptyRect(NS_EXTRA(NSView, self)->_textOverhang))
         [_superview setNeedsDisplayInRect: NS_EXTRA(NSView, self)->_textOverhang];
@@ -3361,6 +3374,8 @@ static char inputContextKey;
         postViewMovedInWindow(self);
     }
     [window _invalidateTrackingAreas];
+    if (moveHooks)
+        [window _forgetFirstResponderInView: self];
     [window release];
     [removeFrom release];
 }
