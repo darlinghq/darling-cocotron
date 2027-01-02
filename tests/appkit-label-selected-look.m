@@ -30,6 +30,13 @@ static NSTextField *makeField(NSView *content, CGFloat y, NSLineBreakMode mode) 
     return field;
 }
 
+// Ends the editing of the field before, as a click in another one does.
+static void edit(NSTextField *field) {
+    [[field window] makeFirstResponder: nil];
+    [field selectText: nil];
+    expect([field currentEditor] != nil, "the field has an editor");
+}
+
 static NSLineBreakMode editorMode(NSTextField *field) {
     NSTextView *editor = (NSTextView *) [field currentEditor];
     NSParagraphStyle *style = [[editor textStorage] attribute: NSParagraphStyleAttributeName atIndex: 0 effectiveRange: NULL];
@@ -48,9 +55,8 @@ int main(void) {
     NSTextField *words = makeField([window contentView], 20, NSLineBreakByWordWrapping);
     [window makeKeyAndOrderFront: nil];
 
-    [characters selectText: nil];
+    edit(characters);
     NSTextView *editor = (NSTextView *) [characters currentEditor];
-    expect(editor != nil, "a selectable label has a field editor");
     expect(![editor drawsBackground], "the editor draws no background");
     for (NSView *view = [editor superview]; view != nil && view != characters; view = [view superview])
         if ([view isKindOfClass: [NSClipView class]])
@@ -59,14 +65,14 @@ int main(void) {
 
     expect(NSIsEmptyRect([characters focusRingMaskBounds]), "a label has no focus ring");
 
-    [words selectText: nil];
+    edit(words);
     expect(editorMode(words) == NSLineBreakByWordWrapping, "the next one breaks them between words");
 
     // also where there is no text yet
-    [characters selectText: nil];
+    edit(characters);
     [words setEditable: YES];
     [words setStringValue: @""];
-    [words selectText: nil];
+    edit(words);
     expect(NSEqualRects([words focusRingMaskBounds], [words bounds]), "a field being edited has a focus ring");
     [(NSTextView *) [words currentEditor] insertText: @"typed" replacementRange: NSMakeRange(0, 0)];
     expect(editorMode(words) == NSLineBreakByWordWrapping, "text typed into an empty field breaks between words");
