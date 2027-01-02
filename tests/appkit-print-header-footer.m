@@ -17,6 +17,8 @@ static int failures;
     int pageCount;
     int headerCalls;
     int footerCalls;
+    BOOL ownBorder;
+    NSSize borderSize;
     NSMutableArray *headers;
     NSMutableArray *footers;
 }
@@ -49,8 +51,11 @@ static int failures;
     return NSMakeRect(0, 0, 100, 100);
 }
 
-// Intentionally does not call super: headers and footers must still be drawn.
+// The header and footer are AppKit's page border: without the call of super there are none.
 - (void) drawPageBorderWithSize: (NSSize) size {
+    borderSize = size;
+    if (!ownBorder)
+        [super drawPageBorderWithSize: size];
 }
 
 - (NSAttributedString *) pageHeader {
@@ -197,17 +202,32 @@ int main(void) {
         CHECK(runPrint(view, info, @"Quarterly Report", path), "printInfo-enabled operation ran");
         CHECK(view->headerCalls == 2 && view->footerCalls == 2, "pageHeader/pageFooter called once per page");
         CHECK([view->headers count] == 2 &&
-              [[view->headers objectAtIndex: 0] rangeOfString: @"Quarterly Report"].location != NSNotFound,
-              "default pageHeader includes job title");
+              [[view->headers objectAtIndex: 0] hasPrefix: @"Quarterly Report\t"],
+              "default pageHeader is the job title, a tab and the date");
         CHECK([view->footers count] == 2 &&
-              [[view->footers objectAtIndex: 0] rangeOfString: @"1"].location != NSNotFound &&
-              [[view->footers objectAtIndex: 1] rangeOfString: @"2"].location != NSNotFound,
+              [[view->footers objectAtIndex: 0] hasSuffix: @"\tPage 1 of 2"] &&
+              [[view->footers objectAtIndex: 1] hasSuffix: @"\tPage 2 of 2"],
               "default pageFooter includes page number");
         for (int p = 1; p <= 2; p++) {
             PageScan s = scanPDF(path, p, 36, 36);
             CHECK(s.pages == 2 && s.topInk > 0 && s.bottomInk > 0 && s.middleInk == 0,
                   "enabled page has ink in top and bottom margins only");
         }
+
+        // The same with a scaling factor, which is not theirs, and nothing for a view with a border of its own
+        PageScan full = scanPDF(path, 1, 36, 36);
+        [info setScalingFactor: 0.5];
+        CHECK(runPrint(view, info, @"Quarterly Report", path), "scaled operation ran");
+        PageScan half = scanPDF(path, 1, 36, 36);
+        CHECK(abs(half.topInk - full.topInk) * 4 < full.topInk && abs(half.bottomInk - full.bottomInk) * 4 < full.bottomInk &&
+              half.middleInk == 0, "the scaling factor does not change the header and footer");
+        [info setScalingFactor: 1];
+        view->ownBorder = YES;
+        CHECK(runPrint(view, info, @"Quarterly Report", path), "operation with an own border ran");
+        PageScan own = scanPDF(path, 1, 36, 36);
+        CHECK(view->headerCalls == 0 && view->footerCalls == 0 && own.topInk == 0 && own.bottomInk == 0,
+              "a border without super has no header and footer");
+        view->ownBorder = NO;
 
         // 3. Enabled via NSUserDefaults when absent from NSPrintInfo, overridden to NO by NSPrintInfo.
         [defaults setBool: YES forKey: NSPrintHeaderAndFooter];
@@ -239,6 +259,7 @@ int main(void) {
         CHECK(runPrint(view, info, @"Landscape Report", path), "landscape operation ran");
         PageScan land = scanPDF(path, 1, 36, 36);
         CHECK(land.pages == 2 && land.width > land.height, "landscape PDF has landscape media box");
+        CHECK(NSEqualSizes(view->borderSize, NSMakeSize(400, 300)), "the border has the size of the turned paper");
         CHECK(land.topInk > 0 && land.bottomInk > 0 && land.middleInk == 0,
               "landscape page has ink in top and bottom margins only");
 

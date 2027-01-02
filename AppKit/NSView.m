@@ -26,6 +26,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSFont.h>
 #import <AppKit/NSParagraphStyle.h>
 #import <AppKit/NSStringDrawing.h>
+#import <AppKit/NSTextTab.h>
 #import <Foundation/NSDate.h>
 #import <Foundation/NSDateFormatter.h>
 #import <Foundation/NSUserDefaults.h>
@@ -5451,41 +5452,19 @@ static void beginDisplayPass(NSView *self, NSRect rect) {
     viewBeingPrinted = nil;
 }
 
+// The paper as it is printed: the size of the print info stays that of the upright paper.
+static NSSize pageSizeOfPrintInfo(NSPrintInfo *printInfo) {
+    NSSize size = [printInfo paperSize];
+
+    return [printInfo orientation] == NSLandscapeOrientation ? NSMakeSize(size.height, size.width) : size;
+}
+
+// The attribute of the print info decides, else the user default of the same name.
 static BOOL shouldDrawPageHeaderAndFooter(NSPrintInfo *printInfo) {
     id setting = [[printInfo dictionary] objectForKey: NSPrintHeaderAndFooter];
     if (setting != nil)
         return [setting boolValue];
     return [[NSUserDefaults standardUserDefaults] boolForKey: NSPrintHeaderAndFooter];
-}
-
-static NSDictionary *pageMarginAttributes(NSTextAlignment alignment) {
-    NSMutableDictionary *attributes = [NSMutableDictionary dictionary];
-    NSFont *font = [NSFont systemFontOfSize: 9.0];
-    if (font != nil)
-        [attributes setObject: font forKey: NSFontAttributeName];
-    [attributes setObject: [NSColor blackColor] forKey: NSForegroundColorAttributeName];
-    NSMutableParagraphStyle *style = [[[NSMutableParagraphStyle alloc] init] autorelease];
-    [style setAlignment: alignment];
-    [style setLineBreakMode: NSLineBreakByTruncatingTail];
-    [attributes setObject: style forKey: NSParagraphStyleAttributeName];
-    return attributes;
-}
-
-static void drawPageMarginString(CGContextRef port, NSAttributedString *text, NSRect marginRect) {
-    if ([text length] == 0 || marginRect.size.width <= 0 || marginRect.size.height <= 0)
-        return;
-    NSSize textSize = [text boundingRectWithSize: marginRect.size
-                                         options: NSStringDrawingUsesLineFragmentOrigin].size;
-    CGFloat height = MIN(textSize.height, marginRect.size.height);
-    if (height <= 0)
-        return;
-    NSRect drawRect = NSMakeRect(marginRect.origin.x,
-                                 marginRect.origin.y + (marginRect.size.height - height) / 2,
-                                 marginRect.size.width, height);
-    CGContextSaveGState(port);
-    CGContextClipToRect(port, NSRectToCGRect(marginRect));
-    [text drawInRect: drawRect];
-    CGContextRestoreGState(port);
 }
 
 - (void) beginPageInRect: (NSRect) rect atPlacement: (NSPoint) placement {
@@ -5509,28 +5488,8 @@ static void drawPageMarginString(CGContextRef port, NSAttributedString *text, NS
 
         CGContextSaveGState(graphicsPort);
         CGContextScaleCTM(graphicsPort, factor, factor);
-        [self drawPageBorderWithSize: [printInfo paperSize]];
+        [self drawPageBorderWithSize: pageSizeOfPrintInfo(printInfo)];
         CGContextRestoreGState(graphicsPort);
-
-        if (shouldDrawPageHeaderAndFooter(printInfo)) {
-            NSSize pageSize = [printInfo paperSize];
-            if ([printInfo orientation] == NSLandscapeOrientation)
-                pageSize = NSMakeSize(pageSize.height, pageSize.width);
-            CGFloat left = MAX(0, [printInfo leftMargin]);
-            CGFloat right = MAX(0, [printInfo rightMargin]);
-            CGFloat width = pageSize.width - left - right;
-            CGFloat topMargin = MIN([printInfo topMargin], pageSize.height);
-            CGFloat bottomMargin = MIN([printInfo bottomMargin], pageSize.height);
-
-            if (width > 0) {
-                if (topMargin > 0)
-                    drawPageMarginString(graphicsPort, [self pageHeader],
-                                         NSMakeRect(left, pageSize.height - topMargin, width, topMargin));
-                if (bottomMargin > 0)
-                    drawPageMarginString(graphicsPort, [self pageFooter],
-                                         NSMakeRect(left, 0, width, bottomMargin));
-            }
-        }
     }
 
     [NSCurrentFocusStack() addObject: self];
@@ -5579,44 +5538,52 @@ static void drawPageMarginString(CGContextRef port, NSAttributedString *text, NS
     [NSCurrentFocusStack() removeLastObject];
 }
 
-- (NSAttributedString *) pageHeader {
-    NSString *title = [[NSPrintOperation currentOperation] jobTitle];
-    if ([title length] == 0)
-        title = [self printJobTitle];
-    NSDate *now = [NSDate date];
-    NSString *dateString = [NSDateFormatter localizedStringFromDate: now
-                                                          dateStyle: NSDateFormatterShortStyle
-                                                          timeStyle: NSDateFormatterShortStyle];
-    if ([dateString length] == 0)
-        dateString = [now description];
+// How far the header and footer stay from the edges of the paper: 9 points, less where a margin is smaller.
+static CGFloat pageMarkInset(NSPrintInfo *printInfo) {
+    CGFloat margin = MIN(MIN([printInfo leftMargin], [printInfo rightMargin]),
+                         MIN([printInfo topMargin], [printInfo bottomMargin]));
 
-    NSString *text = @"";
-    if ([title length] > 0 && [dateString length] > 0)
-        text = [NSString stringWithFormat: @"%@ - %@", title, dateString];
-    else if ([title length] > 0)
-        text = title;
-    else if ([dateString length] > 0)
-        text = dateString;
-
-    return [[[NSAttributedString alloc] initWithString: text
-                                            attributes: pageMarginAttributes(NSTextAlignmentLeft)] autorelease];
+    return MAX(0, MIN(margin, 9));
 }
 
+// Text in Helvetica 9 with a tab stop at the right end of the line
+static NSAttributedString *pageMark(NSString *text) {
+    NSPrintInfo *printInfo = [[NSPrintOperation currentOperation] printInfo] ?: [NSPrintInfo sharedPrintInfo];
+    CGFloat right = pageSizeOfPrintInfo(printInfo).width - 2 * pageMarkInset(printInfo);
+    NSMutableParagraphStyle *style = [[[NSMutableParagraphStyle alloc] init] autorelease];
+    NSTextTab *tab = [[[NSTextTab alloc] initWithType: NSRightTabStopType location: right] autorelease];
+    NSMutableDictionary *attributes = [NSMutableDictionary dictionaryWithObject: style forKey: NSParagraphStyleAttributeName];
+    NSFont *font = [NSFont fontWithName: @"Helvetica" size: 9] ?: [NSFont userFontOfSize: 9];
+
+    [style setTabStops: [NSArray arrayWithObject: tab]];
+    if (font != nil)
+        [attributes setObject: font forKey: NSFontAttributeName];
+    return [[[NSAttributedString alloc] initWithString: text attributes: attributes] autorelease];
+}
+
+// The title of the job on the left and the date on the right, as on macOS 10.14.4 and 26.7.3
+- (NSAttributedString *) pageHeader {
+    NSString *title = [[NSPrintOperation currentOperation] jobTitle];
+    NSString *date = [NSDateFormatter localizedStringFromDate: [NSDate date]
+                                                    dateStyle: NSDateFormatterShortStyle
+                                                    timeStyle: NSDateFormatterShortStyle];
+
+    if ([title length] == 0)
+        title = [self printJobTitle];
+    if ([title length] == 0)
+        title = @"Untitled";
+    return pageMark([NSString stringWithFormat: @"%@\t%@", title, date]);
+}
+
+// The page and the number of pages on the right
 - (NSAttributedString *) pageFooter {
     NSPrintOperation *operation = [NSPrintOperation currentOperation];
-    NSInteger page = [operation currentPage];
     NSRange range = [operation pageRange];
-    NSString *text = @"";
+    NSInteger page = [operation currentPage];
 
-    if (page > 0) {
-        if (range.location == 1 && range.length > 0 && range.length < NSIntegerMax)
-            text = [NSString stringWithFormat: @"Page %ld of %lu", (long) page, (unsigned long) range.length];
-        else
-            text = [NSString stringWithFormat: @"Page %ld", (long) page];
-    }
-
-    return [[[NSAttributedString alloc] initWithString: text
-                                            attributes: pageMarginAttributes(NSTextAlignmentCenter)] autorelease];
+    if (range.length > 0 && range.length < NSIntegerMax)
+        return pageMark([NSString stringWithFormat: @"\tPage %ld of %ld", (long) page, (long) (NSMaxRange(range) - 1)]);
+    return pageMark([NSString stringWithFormat: @"\tPage %ld", (long) page]);
 }
 
 // The window's document's display name, else the window's title.
@@ -5633,8 +5600,35 @@ static void drawPageMarginString(CGContextRef port, NSAttributedString *text, NS
     NSUnimplementedMethod();
 }
 
-// For views that mark the page outside the printed rectangle, such as with a header. Nothing here.
+// For views that mark the page outside the printed rectangle. Here it is the header and footer, if the job has them: a
+// view that overrides this without calling super has none (macOS 10.14.4 and 26.7.3). They are drawn in the margins, at
+// their own size whatever the scaling factor of the job.
+// macOS has them the other way round for a view that is not flipped; the documentation puts the header at the top.
 - (void) drawPageBorderWithSize: (NSSize) size {
+    NSPrintInfo *printInfo = [[NSPrintOperation currentOperation] printInfo];
+    CGContextRef port = NSCurrentGraphicsPort();
+    CGFloat factor = [printInfo scalingFactor] > 0 ? [printInfo scalingFactor] : 1;
+    CGFloat inset = pageMarkInset(printInfo);
+    NSAttributedString *marks[2];
+    CGFloat margins[2] = { [printInfo topMargin], [printInfo bottomMargin] };
+
+    if (printInfo == nil || port == NULL || !shouldDrawPageHeaderAndFooter(printInfo))
+        return;
+    marks[0] = [self pageHeader];
+    marks[1] = [self pageFooter];
+    for (int i = 0; i < 2; i++) {
+        NSRect margin = NSMakeRect(0, i == 0 ? size.height - margins[i] : 0, size.width, margins[i]);
+        CGFloat height = ceil([marks[i] size].height);
+        CGFloat y = i == 0 ? size.height - inset - height : inset;
+
+        if ([marks[i] length] == 0 || margins[i] <= 0)
+            continue;
+        CGContextSaveGState(port);
+        CGContextScaleCTM(port, 1 / factor, 1 / factor);
+        CGContextClipToRect(port, NSRectToCGRect(margin));
+        [marks[i] drawInRect: NSMakeRect(inset, y, size.width - 2 * inset, height)];
+        CGContextRestoreGState(port);
+    }
 }
 
 - (CGFloat) widthAdjustLimit {
