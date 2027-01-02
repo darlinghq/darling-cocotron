@@ -278,8 +278,9 @@ static CGColorSpaceRef ExtendedSpaceForEDR(CGColorSpaceRef space, BOOL wantsEDR)
     _drawablePixelSize = pixels;
     // Not while a swap is under way: the size that -getCrop:tracker: has for the swap's buffer is taken before it.
     BOOL held = [self beginSurfaceChange];
-    WL.wl_egl_window_resize(_eglWindow, (int)_drawablePixelSize.width,
-                            (int)_drawablePixelSize.height, 0, 0);
+    // Applied after the next swap while another thread draws.
+    _CGLResizeWindowSurface(_eglWindow, (int)_drawablePixelSize.width, (int)_drawablePixelSize.height,
+                            (void (*)(void *, int, int, int, int)) WL.wl_egl_window_resize);
     if (held)
         [self endSurfaceChange];
     if (_needsScaleRedraw && _visible && !_scaleRedrawRequested) {
