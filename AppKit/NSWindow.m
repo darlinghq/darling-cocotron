@@ -1583,6 +1583,7 @@ static NSArray *onScreenWindowDescriptions(void) {
     // reports no content view meanwhile, as on macOS.
     NSView *contentView = _contentView;
     _contentView = nil;
+    NS_EXTRA(NSWindow, self)->_isTearingDown = YES;
     // The toolbar does not retain its window; one that outlives this window (another owner
     // holds it, or toolbars with one identifier follow each other's appearance) must not
     // keep reaching the freed window.
@@ -3914,6 +3915,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     return YES;
 }
 
+- (void) _announceFocus {
+    if (NS_EXTRA(NSWindow, self)->_focusAnnouncementsHeld == 0)
+        _NSAccessibilityFirstResponderChanged(self);
+}
+
 - (BOOL) makeFirstResponder: (NSResponder *) responder {
     NSResponder *previous = [self _currentFirstResponder];
     NSResponder *target = responder != nil ? responder : self;
@@ -3921,19 +3927,22 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     if (previous == target) {
         return YES;
     }
-    if ([target isKindOfClass: [NSControl class]] &&
-        previous == [(NSControl *) target currentEditor]) {
-        return YES;
-    }
+    // A control that is being edited ends that and begins again (macOS 10.14.4 and 26.7.3; test: appkit-field-editor-owner.m)
 
     // a field editor forgets its control once it resigns, so find the control first
     NSView *previousView = [NSView _focusRingViewForResponder: previous];
 
     NSResponder *outerAfterResigning = NS_EXTRA(NSWindow, self)->_responderAfterResigning;
     NS_EXTRA(NSWindow, self)->_responderAfterResigning = responder;
+    // A field editor leaves the focus to the window before its control hears of the end: accessibility clients only hear of the
+    // responder that has it at last.
+    NS_EXTRA(NSWindow, self)->_focusAnnouncementsHeld++;
     BOOL resigned = [previous resignFirstResponder];
+    NS_EXTRA(NSWindow, self)->_focusAnnouncementsHeld--;
     NS_EXTRA(NSWindow, self)->_responderAfterResigning = outerAfterResigning;
     if (!resigned) {
+        if ([self _currentFirstResponder] != previous)
+            [self _announceFocus];
         return NO;
     }
 
@@ -3958,7 +3967,7 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
     if (notify) {
         [self didChangeValueForKey: @"firstResponder"];
-        _NSAccessibilityFirstResponderChanged(self);
+        [self _announceFocus];
     }
 
     [self textInputFirstResponderChanged];
@@ -4327,37 +4336,88 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     return NS_EXTRA(NSWindow, self)->_currentFieldEditor;
 }
 
-- (void) endEditingFor: (id) object {
-    if (NS_EXTRA(NSWindow, self)->_currentFieldEditor) {
-        NSTextView *editor = [NS_EXTRA(NSWindow, self)->_currentFieldEditor retain];
-        BOOL wasFirstResponder = ((NSResponder *) editor == [self _currentFirstResponder]);
-        BOOL notify = wasFirstResponder && (NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth == 0);
-        if (notify) {
-            [self willChangeValueForKey: @"firstResponder"];
-        }
-        if (wasFirstResponder) {
-            NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
-            [self _setCurrentFirstResponder: object];
-            [editor resignFirstResponder];
-        }
-        [editor setDelegate: nil];
-        // The control may no longer find the clip view that a cell put around the editor. One in a scroll view is not the cell's.
-        NSView *clipView = [[[editor superview] retain] autorelease];
-        [editor removeFromSuperview];
-        if ([clipView isKindOfClass: [NSClipView class]] && ![[clipView superview] isKindOfClass: [NSScrollView class]])
-            [clipView removeFromSuperview];
-        [editor setString: @""];
-        if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor) {
-            NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
-        }
-        [editor release];
-        if (wasFirstResponder) {
-            NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
-        }
-        if (notify) {
-            [self didChangeValueForKey: @"firstResponder"];
-        }
+// The field editor that a control has: the first responder if it is one, since a cell or a delegate can bring an editor of its own,
+// else the last one handed out.
+- (NSTextView *) _fieldEditorInUse {
+    NSResponder *first = [self _currentFirstResponder];
+
+    if ([first isKindOfClass: [NSTextView class]] && [(NSTextView *) first isFieldEditor]) {
+        id owner = [(NSTextView *) first delegate];
+        if ([owner isKindOfClass: [NSControl class]] && [(NSControl *) owner currentEditor] == (NSText *) first)
+            return (NSTextView *) first;
     }
+    return NS_EXTRA(NSWindow, self)->_currentFieldEditor;
+}
+
+// Has the editor resign, whatever its delegate answers. The window is the first responder after it.
+- (void) _resignFieldEditor: (NSTextView *) editor {
+    if ((NSResponder *) editor != [self _currentFirstResponder])
+        return;
+
+    NSView *ringView = [[[NSView _focusRingViewForResponder: editor] retain] autorelease];
+    BOOL notify = NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth == 0;
+    if (notify)
+        [self willChangeValueForKey: @"firstResponder"];
+    NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth++;
+    // Who hears of the end still finds the editor as the first responder (macOS 10.14.4 and 26.7.3)
+    [editor resignFirstResponder];
+    if ((NSResponder *) editor == [self _currentFirstResponder])
+        [self _setCurrentFirstResponder: self];
+    NS_EXTRA(NSWindow, self)->_firstResponderChangeDepth--;
+    if (notify)
+        [self didChangeValueForKey: @"firstResponder"];
+    // Nobody may get hold of a window that is being deallocated
+    if (notify && !NS_EXTRA(NSWindow, self)->_isTearingDown) {
+        [self _announceFocus];
+        [self textInputFirstResponderChanged];
+    }
+    [ringView _focusRingStateChanged];
+}
+
+- (BOOL) _isTearingDown {
+    return NS_EXTRA(NSWindow, self)->_isTearingDown;
+}
+
+// Takes the editor out of the control it was in.
+- (void) _retireFieldEditor: (NSTextView *) editor {
+    [[editor retain] autorelease];
+    [editor setDelegate: nil];
+    [self _resignFieldEditor: editor];
+    // The control may no longer find the clip view that a cell put around the editor. One in a scroll view is not the cell's.
+    NSView *clipView = [[[editor superview] retain] autorelease];
+    [editor removeFromSuperview];
+    if ([clipView isKindOfClass: [NSClipView class]] && ![[clipView superview] isKindOfClass: [NSScrollView class]])
+        [clipView removeFromSuperview];
+    [editor setString: @""];
+    if (NS_EXTRA(NSWindow, self)->_currentFieldEditor == editor)
+        NS_EXTRA(NSWindow, self)->_currentFieldEditor = nil;
+}
+
+// Documented: the field editor gives up the focus even if it refuses to. Its control hears of the end unless the delegate refused
+// it, and has no editor afterwards. It does not matter which object is passed.
+// QUIRK: another control can be given the focus meanwhile; it loses the editor without hearing of it. Evidence: black-box
+// observation on macOS 10.14.4 and 26.7.3 (tier 2). Test: tests/appkit-field-editor-owner.m
+- (void) endEditingFor: (id) object {
+    NSTextView *editor = [[[self _fieldEditorInUse] retain] autorelease];
+
+    if (editor == nil)
+        return;
+    [self _resignFieldEditor: editor];
+    id owner = [[[editor delegate] retain] autorelease];
+    if ([owner isKindOfClass: [NSControl class]] && [(NSControl *) owner currentEditor] == editor)
+        [(NSControl *) owner abortEditing];
+    else if ((NSResponder *) editor != [self _currentFirstResponder])
+        [self _retireFieldEditor: editor];
+}
+
+// Ends editing unless the control's delegate refuses.
+- (BOOL) _finishEditing {
+    NSTextView *editor = [self _fieldEditorInUse];
+
+    if (editor != nil && (NSResponder *) editor == [self _currentFirstResponder] && ![self makeFirstResponder: self])
+        return NO;
+    [self endEditingFor: nil];
+    return YES;
 }
 
 - (void) disableScreenUpdatesUntilFlush {
@@ -6663,6 +6723,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (BOOL) _isActive {
     return NS_EXTRA(NSWindow, self)->_isActive;
+}
+
+- (void) _clearActiveForDeactivation {
+    NS_EXTRA(NSWindow, self)->_isActive = NO;
 }
 
 - (BOOL) _isPopoverWindow {

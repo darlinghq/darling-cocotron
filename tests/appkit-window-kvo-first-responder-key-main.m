@@ -201,7 +201,7 @@ static void test_field_editor_and_end_editing(void) {
         CHECK(r->editorSuperviewWasNil && r->editorDelegateWasNil, "case 4b: editor not torn down before KVO");
     }
 
-    // Case 4c: Leaving field editor for another view notifies editor->field->viewB.
+    // Case 4c: Leaving field editor for another view notifies editor->win->viewB (observed on macOS 10.14.4 and 26.7.3).
     KVOView *viewB = [[KVOView alloc] initWithFrame: NSMakeRect(10, 50, 80, 22)];
     [[win contentView] addSubview: viewB];
     CHECK([win makeFirstResponder: field], "case 4c: re-enter field");
@@ -209,11 +209,11 @@ static void test_field_editor_and_end_editing(void) {
     [trap reset];
     CHECK([win makeFirstResponder: viewB], "case 4c: makeFirstResponder viewB");
     CHECK([win firstResponder] == viewB, "case 4c: firstResponder should be viewB");
-    CHECK([trap->records count] == 2, "case 4c: expected 2 KVOs (editor->field->viewB), got %lu", (unsigned long) [trap->records count]);
+    CHECK([trap->records count] == 2, "case 4c: expected 2 KVOs (editor->win->viewB), got %lu", (unsigned long) [trap->records count]);
     if ([trap->records count] == 2) {
         KVORecord *r0 = [trap->records objectAtIndex: 0], *r1 = [trap->records objectAtIndex: 1];
-        CHECK(r0->oldValue == editor && r0->newValue == field && r0->currentValueInCallback == field, "case 4c: r0 mismatch");
-        CHECK(r1->oldValue == field && r1->newValue == viewB && r1->currentValueInCallback == viewB, "case 4c: r1 mismatch");
+        CHECK(r0->oldValue == editor && r0->newValue == win && r0->currentValueInCallback == win, "case 4c: r0 mismatch");
+        CHECK(r1->oldValue == win && r1->newValue == viewB && r1->currentValueInCallback == viewB, "case 4c: r1 mismatch");
     }
     [viewB release];
 

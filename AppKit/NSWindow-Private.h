@@ -70,6 +70,7 @@ void propagateAppearanceChangeToView(NSView *view);
 - (NSSize) _maxFrameSize;
 - (CGContextRef) cgContext;
 - (BOOL) _isActive;
+- (void) _clearActiveForDeactivation;
 // The window becomes the key window of the application, whatever has the window system's focus
 - (void) _takeKeyStatus;
 // Whether this is a panel that becomes the key window without making its application the active one

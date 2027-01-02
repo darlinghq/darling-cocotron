@@ -148,7 +148,8 @@ static unsigned cachedFontSmoothingLevel(O2Context_builtin_FT *self) {
 
 static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
                                  FT_Bitmap *bitmap, NSInteger x, NSInteger y,
-                                 O2argb8u solidColor, O2BlendSpan_argb8u blendFn)
+                                 O2argb8u solidColor, O2Paint *patternPaint,
+                                 O2BlendSpan_argb8u blendFn)
 {
     if (bitmap == NULL || bitmap->buffer == NULL || surface == NULL)
         return;
@@ -179,7 +180,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     O2argb8u stackSrc[STACK_SPAN_WIDTH];
     O2argb8u *heapDst = NULL;
     O2argb8u *heapSrc = NULL;
-    BOOL needSrc = (blendFn != O2BlendSpanCopy_8888);
+    BOOL needSrc = (patternPaint != nil) || (blendFn != O2BlendSpanCopy_8888);
     // A clip that is no single rectangle (a path, or several rectangles) is in the mask; the viewport above only bounds
     // it. Test: tests/coregraphics-text-clip-mask.m
     O2Surface *mask = self->_clipMask;
@@ -245,7 +246,32 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         O2argb8u *direct = surface->_read_argb8u(surface, spanX, curY, dstBuffer, spanLen);
         O2argb8u *dst = (direct != NULL) ? direct : dstBuffer;
 
-        if (blendFn == O2BlendSpanCopy_8888) {
+        if (patternPaint != nil) {
+            int rem = spanLen;
+            int px = (int) spanX;
+            O2argb8u *dstCur = dst;
+            const unsigned char *covCur = cov;
+            while (rem > 0) {
+                int chunk = O2PaintReadSpan_argb8u_PRE(patternPaint, px, (int) curY, srcBuffer, rem);
+                if (chunk < 0) {
+                    if (chunk == INT_MIN || chunk <= -rem)
+                        break;
+                    chunk = -chunk;
+                } else {
+                    if (chunk == 0)
+                        break;
+                    if (chunk > rem)
+                        chunk = rem;
+                    if (blendFn != O2BlendSpanCopy_8888)
+                        blendFn(srcBuffer, dstCur, chunk);
+                    applyCoverageToSpan_lRGBA8888_PRE(dstCur, covCur, srcBuffer, chunk);
+                }
+                rem -= chunk;
+                px += chunk;
+                dstCur += chunk;
+                covCur += chunk;
+            }
+        } else if (blendFn == O2BlendSpanCopy_8888) {
             for (int i = 0; i < spanLen; i++) {
                 unsigned c = cov[i];
                 dst[i] = O2argb8uAdd(
@@ -340,6 +366,17 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
                advances: (const O2Size *) advances
                   count: (NSUInteger) count
 {
+    O2GState *gState = O2ContextCurrentGState(self);
+    BOOL invisible = gState->_textDrawingMode == kO2TextInvisible;
+    // Build pattern paint before taking surface or font locks so pattern
+    // callbacks cannot deadlock; use the clipped viewport since glyph bitmaps
+    // are not rasterized until under the font lock.
+    O2Paint *patternPaint = nil;
+    if (!invisible && gState->_fillColor != NULL) {
+        O2Rect painted = O2RectMake(_vpx, _vpy, _vpwidth, _vpheight);
+        patternPaint = O2ContextCreatePatternPaint(self, gState->_fillColor, painted);
+    }
+
     enum { STACK_ADVANCES = 64 };
     O2Size stackAdvances[STACK_ADVANCES];
     O2Size *heapAdvances = NULL;
@@ -348,11 +385,15 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
         if (count <= STACK_ADVANCES) {
             defaultAdvances = stackAdvances;
         } else {
-            if (count > SIZE_MAX / sizeof(*heapAdvances))
+            if (count > SIZE_MAX / sizeof(*heapAdvances)) {
+                O2PaintRelease(patternPaint);
                 return;
+            }
             heapAdvances = malloc(count * sizeof(*heapAdvances));
-            if (heapAdvances == NULL)
+            if (heapAdvances == NULL) {
+                O2PaintRelease(patternPaint);
                 return;
+            }
             defaultAdvances = heapAdvances;
         }
     }
@@ -362,8 +403,8 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     // The glyphs go to the open transparency layer when there is one.
     O2Surface *target = [_layerStack count] > 0 ? O2LayerGetSurface([_layerStack lastObject]) : _surface;
 
-    O2GState *gState = O2ContextCurrentGState(self);
-    BOOL invisible = gState->_textDrawingMode == kO2TextInvisible;
+    gState = O2ContextCurrentGState(self);
+    invisible = gState->_textDrawingMode == kO2TextInvisible;
     BOOL antialias = gState->_shouldAntialias && _allowsAntialiasing;
     // Resolve cached defaults and paint before taking the shared font lock.
     unsigned smoothing = (!invisible && antialias && gState->_shouldSmoothFonts && _allowsFontSmoothing)
@@ -372,8 +413,12 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
     O2argb8u solidColor = { 0, 0, 0, 0 };
     O2BlendSpan_argb8u blendFn = O2BlendSpanNormal_8888;
     if (!invisible) {
-        solidColor = solidColorFromFill(gState->_fillColor, gState->_alpha, &isOpaque);
-        blendFn = blendFunctionForMode(gState->_blendMode, isOpaque);
+        if (patternPaint != nil) {
+            blendFn = blendFunctionForMode(gState->_blendMode, O2PaintIsOpaque(patternPaint));
+        } else {
+            solidColor = solidColorFromFill(gState->_fillColor, gState->_alpha, &isOpaque);
+            blendFn = blendFunctionForMode(gState->_blendMode, isOpaque);
+        }
     }
 
     O2AffineTransform Trm = O2ContextGetTextRenderingMatrix(self);
@@ -402,12 +447,14 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
             NSLog(@"face is NULL");
             O2SurfaceUnlock(_surface);
             free(heapAdvances);
+            O2PaintRelease(patternPaint);
             return;
         }
 
         if (!(fontSize.height > 0 && isfinite(fontSize.height))) {
             O2SurfaceUnlock(_surface);
             free(heapAdvances);
+            O2PaintRelease(patternPaint);
             return;
         }
 
@@ -482,7 +529,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
                 renderFreeTypeBitmap(self, target, &cached->bitmap,
                                      originX + cached->left,
                                      originY - cached->top,
-                                     solidColor, blendFn);
+                                     solidColor, patternPaint, blendFn);
                 if (ownedGlyph)
                     [cached release];
             }
@@ -498,6 +545,7 @@ static void renderFreeTypeBitmap(O2Context_builtin_FT *self, O2Surface *surface,
 
     } /* font lock */
     O2SurfaceUnlock(_surface);
+    O2PaintRelease(patternPaint);
 }
 
 @end

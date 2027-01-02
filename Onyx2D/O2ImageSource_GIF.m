@@ -22,10 +22,44 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <Onyx2D/O2Image.h>
 #import <Onyx2D/O2ImageSource_GIF.h>
 #include <elfcalls.h>
+#include <string.h>
 
 static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
     NSInputStream *stream = (NSInputStream *) ft->UserData;
     return [stream read: buf maxLength: count];
+}
+
+static BOOL gifLoopCountInBlocks(const ExtensionBlock *blocks, int count, int *loopCountOut) {
+    if (blocks == NULL || count < 2)
+        return NO;
+
+    for (int i = 0; i + 1 < count; i++) {
+        const ExtensionBlock *app = blocks + i;
+        const ExtensionBlock *sub = blocks + i + 1;
+        if (app->Function != APPLICATION_EXT_FUNC_CODE || app->ByteCount != 11 || app->Bytes == NULL)
+            continue;
+        if (memcmp(app->Bytes, "NETSCAPE2.0", 11) != 0 && memcmp(app->Bytes, "ANIMEXTS1.0", 11) != 0)
+            continue;
+        if (sub->Function != CONTINUE_EXT_FUNC_CODE || sub->ByteCount < 3 || sub->Bytes == NULL)
+            continue;
+        if (sub->Bytes[0] != 1)
+            continue;
+        *loopCountOut = (int) sub->Bytes[1] | ((int) sub->Bytes[2] << 8);
+        return YES;
+    }
+    return NO;
+}
+
+static BOOL gifLoopCount(const GifFileType *gif, int *loopCountOut) {
+    if (gif == NULL)
+        return NO;
+
+    for (int i = 0; i < gif->ImageCount; i++) {
+        if (gifLoopCountInBlocks(gif->SavedImages[i].ExtensionBlocks,
+                                 gif->SavedImages[i].ExtensionBlockCount, loopCountOut))
+            return YES;
+    }
+    return gifLoopCountInBlocks(gif->ExtensionBlocks, gif->ExtensionBlockCount, loopCountOut);
 }
 
 @implementation O2ImageSource_GIF
@@ -93,6 +127,18 @@ static int readCallback(GifFileType *ft, GifByteType *buf, int count) {
 
 - (NSUInteger) count {
     return _gif->ImageCount;
+}
+
+- (CFDictionaryRef) copyProperties: (CFDictionaryRef) options {
+    NSMutableDictionary *properties = [[NSMutableDictionary alloc] init];
+    int loopCount = 0;
+
+    if (gifLoopCount(_gif, &loopCount)) {
+        [properties setObject: [NSDictionary dictionaryWithObject: [NSNumber numberWithInt: loopCount]
+                                                           forKey: @"LoopCount"]
+                       forKey: @"{GIF}"];
+    }
+    return (CFDictionaryRef) properties;
 }
 
 - (CFDictionaryRef) copyPropertiesAtIndex: (NSUInteger) index

@@ -1150,6 +1150,11 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
         return;
     [_cgsWindow orderWindow: kCGSOrderOut relativeTo: nil];
     _mapped = NO;
+    // Another thread can have ordered the window in while it was being unmapped here, and seen it still mapped.
+    if (!_menuWindow && !_dock && [_delegate isVisible]) {
+        [self ensureMapped];
+        return;
+    }
     // A key request still waiting for the focus is void once the window is ordered out; otherwise a later
     // non-key orderFront would take focus. (The window system's window forgets what it was waiting for, and the
     // fullscreen state, which the window manager drops for a withdrawn window.)
