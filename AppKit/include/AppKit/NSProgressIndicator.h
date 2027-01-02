@@ -20,7 +20,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSCell.h>
 #import <AppKit/NSView.h>
 
-@class NSTimer, NSFont;
+@class NSTimer, NSFont, NSProgress;
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -67,6 +67,7 @@ typedef NS_ENUM(NSUInteger, NSProgressIndicatorThickness) {
 @property double minValue;
 @property double maxValue;
 @property double doubleValue;
+@property(nullable, strong) NSProgress *observedProgress API_AVAILABLE(macos(10.11));
 
 @property(nonatomic) NSTimeInterval animationDelay;
 @property (getter=isIndeterminate) BOOL indeterminate;

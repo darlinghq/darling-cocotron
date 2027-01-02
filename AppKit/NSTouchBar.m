@@ -17,10 +17,14 @@
  along with Darling.  If not, see <http://www.gnu.org/licenses/>.
 */
 
+#import <objc/runtime.h>
+#import <AppKit/NSApplication.h>
 #import <AppKit/NSTouchBar.h>
 #import <AppKit/NSView.h>
+
 #import <AppKit/NSPrivateConstants.h>
 #import "NSStubForwarding-Private.h"
+#import "NSWeakOwner.h"
 
 // i'm assuming this inherits from NSView (TODO: check this assumption)
 @interface NSTouchBarView : NSView
@@ -45,7 +49,43 @@
 
 @implementation NSTouchBar
 
-@synthesize delegate = _delegate;
+// Documented as a convenience for the application's property
++ (BOOL) isAutomaticCustomizeTouchBarMenuItemEnabled {
+    return [[NSApplication sharedApplication] isAutomaticCustomizeTouchBarMenuItemEnabled];
+}
+
++ (void) setAutomaticCustomizeTouchBarMenuItemEnabled: (BOOL) enabled {
+    [[NSApplication sharedApplication] setAutomaticCustomizeTouchBarMenuItemEnabled: enabled];
+}
+
+// There is no Touch Bar device on which to display the bar.
+- (BOOL) isVisible {
+    return NO;
+}
+
+NS_EXTRA_SYNTHESIZE_COPY(NSTouchBar, principalItemIdentifier, _principalItemIdentifier,
+                        NSTouchBarItemIdentifier, principalItemIdentifier, setPrincipalItemIdentifier:)
+NS_EXTRA_SYNTHESIZE_COPY(NSTouchBar, escapeKeyReplacementItemIdentifier, _escapeKeyReplacementItemIdentifier,
+                        NSTouchBarItemIdentifier, escapeKeyReplacementItemIdentifier, setEscapeKeyReplacementItemIdentifier:)
+
+- (NSSet *) templateItems {
+    NSSet *items = NS_EXTRA(NSTouchBar, self)->_templateItems;
+    return items != nil ? items : [NSSet set];
+}
+
+- (void) setTemplateItems: (NSSet *) items {
+    NSSet *copy = [items copy];
+    [NS_EXTRA(NSTouchBar, self)->_templateItems release];
+    NS_EXTRA(NSTouchBar, self)->_templateItems = copy;
+}
+
+- (id<NSTouchBarDelegate>) delegate {
+    return objc_loadWeak((id *) &_delegate);
+}
+
+- (void) setDelegate: (id<NSTouchBarDelegate>) delegate {
+    storeWeakOwner((id *) &_delegate, delegate);
+}
 @synthesize defaultItemIdentifiers = _defaultItemIdentifiers;
 @synthesize customizationIdentifier = _customizationIdentifier;
 @synthesize customizationAllowedItemIdentifiers = _customizationAllowedItemIdentifiers;
@@ -70,9 +110,7 @@
 
 - (instancetype) initWithCoder: (NSCoder *) coder {
     if ((self = [self init]) != nil) {
-        // GUESS: a key the archive lacks leaves the value of a new bar.
-        // Known difference: only these four keys are read and written. Items in the
-        // archive, such as template items, are left out.
+        // Missing keys leave the new bar's defaults.
         if ([coder containsValueForKey: @"NSTouchBarCustomizationIdentifier"])
             [self setCustomizationIdentifier: [coder decodeObjectForKey: @"NSTouchBarCustomizationIdentifier"]];
         if ([coder containsValueForKey: @"NSTouchBarCustomizationAllowedItemIdentifiers"])
@@ -83,6 +121,12 @@
                     [coder decodeObjectForKey: @"NSTouchBarCustomizationRequiredItemIdentifiers"]];
         if ([coder containsValueForKey: @"NSTouchBarDefaultItemIdentifiers"])
             [self setDefaultItemIdentifiers: [coder decodeObjectForKey: @"NSTouchBarDefaultItemIdentifiers"]];
+        if ([coder containsValueForKey: @"NSTouchBarTemplateItems"])
+            [self setTemplateItems: [coder decodeObjectForKey: @"NSTouchBarTemplateItems"]];
+        if ([coder containsValueForKey: @"NSTouchBarPrincipalItemIdentifier"])
+            [self setPrincipalItemIdentifier: [coder decodeObjectForKey: @"NSTouchBarPrincipalItemIdentifier"]];
+        if ([coder containsValueForKey: @"NSTouchBarDelegate"])
+            [self setDelegate: [coder decodeObjectForKey: @"NSTouchBarDelegate"]];
     }
     return self;
 }
@@ -94,6 +138,12 @@
     [coder encodeObject: _customizationRequiredItemIdentifiers
                  forKey: @"NSTouchBarCustomizationRequiredItemIdentifiers"];
     [coder encodeObject: _defaultItemIdentifiers forKey: @"NSTouchBarDefaultItemIdentifiers"];
+    if (NS_EXTRA_ALLOCATED(NSTouchBar, self)) {
+        [coder encodeObject: NS_EXTRA(NSTouchBar, self)->_templateItems forKey: @"NSTouchBarTemplateItems"];
+        [coder encodeObject: [self principalItemIdentifier] forKey: @"NSTouchBarPrincipalItemIdentifier"];
+    }
+    // Documented: the delegate is archived only conditionally and the replacement of the Escape key not at all.
+    [coder encodeConditionalObject: [self delegate] forKey: @"NSTouchBarDelegate"];
 }
 
 + (void) presentSystemModalTouchBar: (NSTouchBar *) touchBar
@@ -147,11 +197,18 @@
 NS_STUB_FORWARDING
 
 - (void) dealloc {
+    storeWeakOwner((id *) &_delegate, nil);
     [_customizationIdentifier release];
     [_customizationAllowedItemIdentifiers release];
     [_customizationRequiredItemIdentifiers release];
     [_defaultItemIdentifiers release];
     [_items release];
+    if (NS_EXTRA_ALLOCATED(NSTouchBar, self)) {
+        [NS_EXTRA(NSTouchBar, self)->_templateItems release];
+        [NS_EXTRA(NSTouchBar, self)->_principalItemIdentifier release];
+        [NS_EXTRA(NSTouchBar, self)->_escapeKeyReplacementItemIdentifier release];
+    }
+    NS_EXTRA_FREE(NSTouchBar, self);
     [super dealloc];
 }
 
@@ -161,16 +218,30 @@ NS_STUB_FORWARDING
 }
 
 - (NSTouchBarItem *) itemForIdentifier: (NSTouchBarItemIdentifier) identifier {
+    if (identifier == nil)
+        return nil;
+    for (NSTouchBarItem *item in [self templateItems]) {
+        if ([[item identifier] isEqualToString: identifier])
+            return item;
+    }
+
     NSTouchBarItem *item = [_items objectForKey: identifier];
+    id<NSTouchBarDelegate> delegate = [self delegate];
     if (item == nil &&
-        [_delegate respondsToSelector: @selector(touchBar:makeItemForIdentifier:)])
+        [delegate respondsToSelector: @selector(touchBar:makeItemForIdentifier:)])
     {
-        item = [_delegate touchBar: self makeItemForIdentifier: identifier];
-        if (item != nil) {
-            if (_items == nil)
-                _items = [[NSMutableDictionary alloc] init];
-            [_items setObject: item forKey: identifier];
-        }
+        item = [delegate touchBar: self makeItemForIdentifier: identifier];
+    }
+    // The bar makes the items with a standard meaning on its own.
+    if (item == nil && ([identifier isEqualToString: NSTouchBarItemIdentifierFixedSpaceSmall] ||
+                        [identifier isEqualToString: NSTouchBarItemIdentifierFixedSpaceLarge] ||
+                        [identifier isEqualToString: NSTouchBarItemIdentifierFlexibleSpace] ||
+                        [identifier isEqualToString: NSTouchBarItemIdentifierOtherItemsProxy]))
+        item = [[[NSTouchBarItem alloc] initWithIdentifier: identifier] autorelease];
+    if (item != nil && [_items objectForKey: identifier] == nil) {
+        if (_items == nil)
+            _items = [[NSMutableDictionary alloc] init];
+        [_items setObject: item forKey: identifier];
     }
     return item;
 }

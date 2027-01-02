@@ -484,6 +484,63 @@ static NSEvent *eventWithContext(NSEvent *event, NSGraphicsContext *context) {
     return NO;
 }
 
++ (NSTimeInterval) keyRepeatDelay {
+    NSTimeInterval delay;
+    _CGSGetKeyRepeatSettings(&delay, NULL);
+    return delay;
+}
+
++ (NSTimeInterval) keyRepeatInterval {
+    NSTimeInterval interval;
+    _CGSGetKeyRepeatSettings(NULL, &interval);
+    return interval;
+}
+
+// The events that follow a press of the button; no device here tells of others.
+- (NSEventMask) associatedEventsMask {
+    switch ([self type]) {
+    case NSEventTypeLeftMouseDown:
+        return NSEventMaskLeftMouseDown | NSEventMaskLeftMouseUp | NSEventMaskLeftMouseDragged;
+    case NSEventTypeRightMouseDown:
+        return NSEventMaskRightMouseDown | NSEventMaskRightMouseUp | NSEventMaskRightMouseDragged;
+    case NSEventTypeOtherMouseDown:
+        return NSEventMaskOtherMouseDown | NSEventMaskOtherMouseUp | NSEventMaskOtherMouseDragged;
+    default:
+        return 0;
+    }
+}
+
+- (void) _raiseUnlessType: (NSEventType) type for: (SEL) selector {
+    if ([self type] != type)
+        [NSException raise: NSInternalInconsistencyException format: @"-[NSEvent %@] is not valid for the event %@",
+                                                                    NSStringFromSelector(selector), self];
+}
+
+// Documented for pressure events only. No window system here sends those.
+- (NSPressureBehavior) pressureBehavior {
+    [self _raiseUnlessType: NSEventTypePressure for: _cmd];
+    return NSPressureBehaviorPrimaryDefault;
+}
+
+- (id) vendorDefined {
+    // No vendor-defined tablet payload is delivered with the event.
+    return nil;
+}
+
+#if __BLOCKS__
+- (void) trackSwipeEventWithOptions: (NSEventSwipeTrackingOptions) options
+         dampenAmountThresholdMin: (CGFloat) minimum
+                              max: (CGFloat) maximum
+                     usingHandler: (void (^)(CGFloat, NSEventPhase, BOOL, BOOL *)) handler {
+    [self _raiseUnlessType: NSEventTypeScrollWheel for: _cmd];
+    // There is no scroll-to-swipe tracker. Complete the request as cancelled.
+    if (handler != nil) {
+        BOOL stop = NO;
+        handler(0, NSEventPhaseCancelled, YES, &stop);
+    }
+}
+#endif
+
 - (CGFloat) deltaZ {
     return 0;
 }

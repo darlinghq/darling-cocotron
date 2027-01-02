@@ -21,6 +21,10 @@
 #import <AppKit/AppKitIvarLayout.h>
 #import <AppKit/NSView.h>
 #import "NSGestureRecognizer-Private.h"
+#import "NSGestureState.h"
+#import <AppKit/NSMagnificationGestureRecognizer.h>
+#import <AppKit/NSRotationGestureRecognizer.h>
+#include <math.h>
 #import "NSStubForwarding-Private.h"
 #import "NSWeakOwner.h"
 
@@ -59,16 +63,6 @@
     return 0;
 }
 
-@end
-
-@interface NSMagnificationGestureRecognizer : NSGestureRecognizer {
-    NS_LEGACY_IVAR_PAD(_NSMagnificationGestureRecognizerReserved, 32)
-}
-@end
-
-@interface NSRotationGestureRecognizer : NSGestureRecognizer {
-    NS_LEGACY_IVAR_PAD(_NSRotationGestureRecognizerReserved, 32)
-}
 @end
 
 @implementation NSGestureRecognizer
@@ -402,13 +396,54 @@ static const struct {
 
 @end
 
+static GestureInput gestureInputForPhase(NSEventPhase phase) {
+    if (phase & NSEventPhaseCancelled)
+        return GestureInterrupted;
+    if (phase & NSEventPhaseEnded)
+        return GestureStopping;
+    if (phase & NSEventPhaseBegan)
+        return GestureStarting;
+    if (phase & NSEventPhaseChanged)
+        return GestureMoving;
+    return GestureWaiting;
+}
+
 @implementation NSRotationGestureRecognizer
 
 + (unsigned int) _defaultDelayedEvents {
     return _NSGestureRecognizerDelaysRotationEvents;
 }
 
-NS_STUB_FORWARDING
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSRotationGestureRecognizer, rotation, _rotation, CGFloat, rotation, setRotation:)
+
+- (CGFloat) rotationInDegrees {
+    return [self rotation] * (180.0 / M_PI);
+}
+
+- (void) setRotationInDegrees: (CGFloat) degrees {
+    [self setRotation: degrees * (M_PI / 180.0)];
+}
+
+- (void) rotateWithEvent: (NSEvent *) event {
+    GestureState current = (GestureState) [self state];
+    NSEventPhase phase = [event phase];
+    GestureState next = GestureContinuousTransition(current, gestureInputForPhase(phase));
+    if (GestureStateIsActive(next))
+        NS_EXTRA(NSRotationGestureRecognizer, self)->_rotation += [event rotation] * (M_PI / 180.0);
+    // The action is sent for every event of the gesture, also when the state stays at changed.
+    if (next != current || next == GestureChanged)
+        [self setState: (NSGestureRecognizerState) next];
+}
+
+- (void) reset {
+    NS_EXTRA(NSRotationGestureRecognizer, self)->_rotation = 0;
+    [super reset];
+}
+
+- (void) dealloc {
+    NS_EXTRA_FREE(NSRotationGestureRecognizer, self);
+    [super dealloc];
+}
 
 @end
 
@@ -418,6 +453,27 @@ NS_STUB_FORWARDING
     return _NSGestureRecognizerDelaysMagnificationEvents;
 }
 
-NS_STUB_FORWARDING
+NS_EXTRA_SYNTHESIZE_ASSIGN(NSMagnificationGestureRecognizer, magnification, _magnification, CGFloat, magnification, setMagnification:)
+
+- (void) magnifyWithEvent: (NSEvent *) event {
+    GestureState current = (GestureState) [self state];
+    NSEventPhase phase = [event phase];
+    GestureState next = GestureContinuousTransition(current, gestureInputForPhase(phase));
+    if (GestureStateIsActive(next))
+        NS_EXTRA(NSMagnificationGestureRecognizer, self)->_magnification += [event magnification];
+    // The action is sent for every event of the gesture, also when the state stays at changed.
+    if (next != current || next == GestureChanged)
+        [self setState: (NSGestureRecognizerState) next];
+}
+
+- (void) reset {
+    NS_EXTRA(NSMagnificationGestureRecognizer, self)->_magnification = 0;
+    [super reset];
+}
+
+- (void) dealloc {
+    NS_EXTRA_FREE(NSMagnificationGestureRecognizer, self);
+    [super dealloc];
+}
 
 @end

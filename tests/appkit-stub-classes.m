@@ -140,23 +140,23 @@ static void checkImplemented(NSString *className)
 
 static NSString *const inheritingClasses[] = {
     @"_NSRuleEditorViewSliceHolder", @"NSAccessibilityCustomChooser", @"NSAccessibilityCustomChooserItemResult",
-    @"NSAccessibilityRemoteUIElement", @"NSAlignmentFeedbackFilter", @"NSButtonGroupTouchBarItem",
-    @"NSCandidateListTouchBarItem", @"NSCarbonMenuImpl", @"NSCatalogColor", @"NSClickGestureRecognizer",
-    @"NSColorPickerTouchBarItem", @"NSColorScaleSliderCell", @"NSCustomTouchBarItem", @"NSGroupTouchBarItem",
-    @"NSIBHelpConnector", @"NSMagnificationGestureRecognizer", @"NSMovieView", @"NSOpenGLLayer",
-    @"NSPopoverTouchBarItem", @"NSPredicateEditor", @"NSPressGestureRecognizer", @"NSPulseGestureRecognizer",
-    @"NSRotationGestureRecognizer", @"NSRuleEditorViewSliceRow", @"NSSharingServicePickerTouchBarItem",
-    @"NSSliderAccessory", @"NSSliderAccessoryBehavior", @"NSSliderTouchBarItem", @"NSSpaceTouchBarItem",
-    @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder",
+    @"NSAccessibilityRemoteUIElement", @"NSButtonGroupTouchBarItem", @"NSCandidateListTouchBarItem",
+    @"NSCarbonMenuImpl", @"NSCatalogColor", @"NSClickGestureRecognizer", @"NSColorPickerTouchBarItem",
+    @"NSColorScaleSliderCell", @"NSCustomTouchBarItem", @"NSGroupTouchBarItem", @"NSIBHelpConnector",
+    @"NSMovieView", @"NSPopoverTouchBarItem", @"NSPredicateEditor", @"NSPulseGestureRecognizer",
+    @"NSRuleEditorViewSliceRow", @"NSSharingServicePickerTouchBarItem", @"NSSliderTouchBarItem",
+    @"NSSpaceTouchBarItem", @"NSSplitViewController", @"NSSplitViewItem", @"NSStoryboardControllerPlaceholder",
     @"NSTokenAttachment", @"NSTouchBar", @"NSTouchBarItem", @"NSTouchBarItemContainerView", @"NSTouchBarView",
     @"NSTouchDevice",
 };
 
 // These were stubs as well and are implemented now: a message they do not know is an error again.
 static NSString *const implementedClasses[] = {
-    @"NSCollectionViewGridLayout", @"NSScrubber", @"NSScrubberArrangedView", @"NSScrubberFlowLayout",
-    @"NSScrubberItemView", @"NSScrubberLayout", @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle",
-    @"NSScrubberTextItemView", @"NSSpeechSynthesizer",
+    @"NSAlignmentFeedbackFilter", @"NSCollectionViewGridLayout", @"NSMagnificationGestureRecognizer",
+    @"NSOpenGLLayer", @"NSPressGestureRecognizer", @"NSRotationGestureRecognizer", @"NSScrubber",
+    @"NSScrubberArrangedView", @"NSScrubberFlowLayout", @"NSScrubberItemView", @"NSScrubberLayout",
+    @"NSScrubberProportionalLayout", @"NSScrubberSelectionStyle", @"NSScrubberTextItemView", @"NSSliderAccessory",
+    @"NSSliderAccessoryBehavior", @"NSSpeechSynthesizer",
 };
 
 int main(void)

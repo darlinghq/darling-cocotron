@@ -85,6 +85,14 @@ static NSString *const NSAppearanceThreadKey = @"NSAppearanceCurrentDrawingAppea
     }
 }
 
+- (instancetype) initWithAppearanceNamed: (NSAppearanceName) name bundle: (NSBundle *) bundle {
+    // There is no reader for the compiled appearance files of a bundle, so an appearance that is not one of the system's
+    // has its name only and draws like the default one.
+    if ((self = [super init]) != nil)
+        _name = [name copy];
+    return self;
+}
+
 - (void) dealloc {
     [_name release];
     if (NS_EXTRA_ALLOCATED(NSAppearance, self))

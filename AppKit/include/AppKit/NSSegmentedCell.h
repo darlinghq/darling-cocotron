@@ -50,6 +50,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 - (NSImageScaling) imageScalingForSegment: (NSInteger) segment;
 
 - (NSInteger) selectedSegment;
+- (NSBackgroundStyle) interiorBackgroundStyleForSegment: (NSInteger) segment;
 - (BOOL) isSelectedForSegment: (NSInteger) segment;
 
 - (void) setSegmentCount: (NSInteger) count;

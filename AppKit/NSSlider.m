@@ -19,21 +19,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 #import <AppKit/NSSlider.h>
 #import <AppKit/AppKitIvarLayout.h>
-#import "NSStubForwarding-Private.h"
+#import <AppKit/NSApplication.h>
+#import <AppKit/NSImage.h>
+#import <AppKit/NSSliderAccessory.h>
+#import "NSWeakOwner.h"
 
 @interface NSSliderCell (NSSliderOrientation)
 - (void) _setOrientationFromFrame: (NSRect) frame;
 @end
 
-@interface NSSliderAccessory : NSObject {
-    NS_LEGACY_IVAR_PAD(_NSSliderAccessoryReserved, 28)
-}
-@end
-
-@interface NSSliderAccessoryBehavior : NSObject
+@interface NSSliderAccessory (NSSliderAccessoryInternal)
+- (void) _performActionWithSlider: (NSSlider *) slider maximum: (BOOL) maximum;
+- (NSSlider *) _actionSlider;
+- (BOOL) _actionIsMaximum;
 @end
 
 @interface NSSliderCell (NSSliderVertical)
+- (double) _neutralValue;
+- (void) _setNeutralValue: (double) value;
 - (void) _setVerticalForSize: (NSSize) size;
 @end
 
@@ -55,6 +58,74 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 + (Class) cellClass {
     return [NSSliderCell class];
+}
+
++ (instancetype) sliderWithTarget: (id) target action: (SEL) action {
+    return [self sliderWithValue: 0 minValue: 0 maxValue: 1 target: target action: action];
+}
+
+- (double) neutralValue {
+    return [[self selectedCell] _neutralValue];
+}
+
+- (void) setNeutralValue: (double) value {
+    [[self selectedCell] _setNeutralValue: value];
+    [self setNeedsDisplay: YES];
+}
+
+- (NSSliderType) sliderType {
+    return [[self selectedCell] sliderType];
+}
+
+- (void) setSliderType: (NSSliderType) type {
+    [[self selectedCell] setSliderType: type];
+    [self invalidateIntrinsicContentSize];
+    [self setNeedsDisplay: YES];
+}
+
+// Documented as returning nil and as having no effect
+- (NSString *) title {
+    return nil;
+}
+
+- (void) setTitle: (NSString *) title {
+}
+
+- (NSCell *) titleCell {
+    return nil;
+}
+
+- (void) setTitleCell: (NSCell *) cell {
+}
+
+- (NSColor *) titleColor {
+    return nil;
+}
+
+- (void) setTitleColor: (NSColor *) color {
+}
+
+- (NSFont *) titleFont {
+    return nil;
+}
+
+- (void) setTitleFont: (NSFont *) font {
+}
+
+- (NSImage *) image {
+    return nil;
+}
+
+- (void) setImage: (NSImage *) image {
+}
+
+- (NSColor *) trackFillColor {
+    return [[self selectedCell] trackFillColor];
+}
+
+- (void) setTrackFillColor: (NSColor *) color {
+    [[self selectedCell] setTrackFillColor: color];
+    [self setNeedsDisplay: YES];
 }
 
 // Documented as a continuous horizontal slider with the given range, value, target and action.
@@ -111,7 +182,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     // [no tick marks, horizontal below, horizontal above, vertical right, vertical left][control size]
     static const CGFloat thickness[5][3] = {{15, 13, 12}, {21, 18, 15}, {22, 17, 15}, {22, 18, 15}, {21, 17, 15}};
     int t = [cell numberOfTickMarks] <= 0 ? 0 : ([cell tickMarkPosition] == NSTickMarkBelow ? 1 : 2);
-    BOOL vertical = NSHeight([self bounds]) > NSWidth([self bounds]);
+    NSInteger orientation = [cell isVertical];
+    BOOL vertical = orientation >= 0 ? orientation != 0 : NSHeight([self bounds]) > NSWidth([self bounds]);
     CGFloat t2 = thickness[vertical && t ? t + 2 : t][z];
 
     return vertical ? NSMakeSize(t2, NSViewNoIntrinsicMetric) : NSMakeSize(NSViewNoIntrinsicMetric, t2);
@@ -256,12 +328,223 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSSliderAccessory
 
-NS_STUB_FORWARDING
++ (instancetype) accessoryWithImage: (NSImage *) image {
+    NSSliderAccessory *accessory = [[[self alloc] init] autorelease];
+    NS_EXTRA(NSSliderAccessory, accessory)->_image = [image retain];
+    return accessory;
+}
+
+- (NSImage *) _image {
+    return NS_EXTRA(NSSliderAccessory, self)->_image;
+}
+
+- (BOOL) isEnabled {
+    return !NS_EXTRA(NSSliderAccessory, self)->_disabled;
+}
+
+- (void) setEnabled: (BOOL) enabled {
+    NS_EXTRA(NSSliderAccessory, self)->_disabled = !enabled;
+}
+
+- (NSSliderAccessoryBehavior *) behavior {
+    NSSliderAccessoryBehavior *behavior = NS_EXTRA(NSSliderAccessory, self)->_behavior;
+    return behavior != nil ? behavior : [NSSliderAccessoryBehavior automaticBehavior];
+}
+
+- (void) setBehavior: (NSSliderAccessoryBehavior *) behavior {
+    behavior = [behavior copy];
+    [NS_EXTRA(NSSliderAccessory, self)->_behavior autorelease];
+    NS_EXTRA(NSSliderAccessory, self)->_behavior = behavior;
+}
+
+- (NSSlider *) _actionSlider {
+    return NS_EXTRA(NSSliderAccessory, self)->_actionSlider;
+}
+
+- (BOOL) _actionIsMaximum {
+    return NS_EXTRA(NSSliderAccessory, self)->_actionIsMaximum;
+}
+
+// The slider and the end that -handleAction: works on are known only during the call.
+- (void) _performActionWithSlider: (NSSlider *) slider maximum: (BOOL) maximum {
+    if (![self isEnabled])
+        return;
+    [[self retain] autorelease];
+    [[slider retain] autorelease];
+
+    NSSlider *previous = NS_EXTRA(NSSliderAccessory, self)->_actionSlider;
+    BOOL wasMaximum = NS_EXTRA(NSSliderAccessory, self)->_actionIsMaximum;
+    NS_EXTRA(NSSliderAccessory, self)->_actionSlider = slider;
+    NS_EXTRA(NSSliderAccessory, self)->_actionIsMaximum = maximum;
+    @try {
+        [[self behavior] handleAction: self];
+    } @finally {
+        NS_EXTRA(NSSliderAccessory, self)->_actionSlider = previous;
+        NS_EXTRA(NSSliderAccessory, self)->_actionIsMaximum = wasMaximum;
+    }
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super init]) != nil && [coder allowsKeyedCoding]) {
+        NS_EXTRA(NSSliderAccessory, self)->_image = [[coder decodeObjectForKey: @"NSImageContent"] retain];
+        NS_EXTRA(NSSliderAccessory, self)->_behavior = [[coder decodeObjectForKey: @"NSSliderAccessoryBehavior"] retain];
+        if ([coder containsValueForKey: @"NSEnabled"])
+            [self setEnabled: [coder decodeBoolForKey: @"NSEnabled"]];
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeObject: [self _image] forKey: @"NSImageContent"];
+        [coder encodeObject: NS_EXTRA(NSSliderAccessory, self)->_behavior forKey: @"NSSliderAccessoryBehavior"];
+        [coder encodeBool: [self isEnabled] forKey: @"NSEnabled"];
+    }
+}
+
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSSliderAccessory, self)) {
+        [NS_EXTRA(NSSliderAccessory, self)->_image release];
+        [NS_EXTRA(NSSliderAccessory, self)->_behavior release];
+    }
+    NS_EXTRA_FREE(NSSliderAccessory, self);
+    [super dealloc];
+}
 
 @end
 
 @implementation NSSliderAccessoryBehavior
 
-NS_STUB_FORWARDING
+enum {
+    SliderAccessoryAutomatic,
+    SliderAccessoryStep,
+    SliderAccessoryReset,
+    SliderAccessoryTarget,
+    SliderAccessoryHandler
+};
+
++ (NSSliderAccessoryBehavior *) _behaviorOfKind: (NSInteger) kind {
+    NSSliderAccessoryBehavior *behavior = [[[self alloc] init] autorelease];
+    NS_EXTRA(NSSliderAccessoryBehavior, behavior)->_kind = kind;
+    return behavior;
+}
+
++ (NSSliderAccessoryBehavior *) automaticBehavior {
+    return [self _behaviorOfKind: SliderAccessoryAutomatic];
+}
+
++ (NSSliderAccessoryBehavior *) valueResetBehavior {
+    return [self _behaviorOfKind: SliderAccessoryReset];
+}
+
++ (NSSliderAccessoryBehavior *) valueStepBehavior {
+    return [self _behaviorOfKind: SliderAccessoryStep];
+}
+
++ (NSSliderAccessoryBehavior *) behaviorWithTarget: (id) target action: (SEL) action {
+    NSSliderAccessoryBehavior *behavior = [self _behaviorOfKind: SliderAccessoryTarget];
+    storeWeakOwner(&NS_EXTRA(NSSliderAccessoryBehavior, behavior)->_target, target);
+    NS_EXTRA(NSSliderAccessoryBehavior, behavior)->_action = action;
+    return behavior;
+}
+
+#if __BLOCKS__
++ (NSSliderAccessoryBehavior *) behaviorWithHandler: (void (^)(NSSliderAccessory *sender)) handler {
+    NSSliderAccessoryBehavior *behavior = [self _behaviorOfKind: SliderAccessoryHandler];
+    NS_EXTRA(NSSliderAccessoryBehavior, behavior)->_handler = [handler copy];
+    return behavior;
+}
+#endif
+
+// Nothing changes after creation
+- (id) copyWithZone: (NSZone *) zone {
+    return [self retain];
+}
+
+- (instancetype) initWithCoder: (NSCoder *) coder {
+    if ((self = [super init]) != nil && [coder allowsKeyedCoding]) {
+        NSString *action = [coder decodeObjectForKey: @"NSAction"];
+
+        NS_EXTRA(NSSliderAccessoryBehavior, self)->_kind = [coder decodeIntegerForKey: @"NSBehavior"];
+        storeWeakOwner(&NS_EXTRA(NSSliderAccessoryBehavior, self)->_target, [coder decodeObjectForKey: @"NSTarget"]);
+        if (action != nil)
+            NS_EXTRA(NSSliderAccessoryBehavior, self)->_action = NSSelectorFromString(action);
+    }
+    return self;
+}
+
+- (void) encodeWithCoder: (NSCoder *) coder {
+    NSInteger kind = NS_EXTRA(NSSliderAccessoryBehavior, self)->_kind;
+
+    if (kind == SliderAccessoryHandler)
+        [NSException raise: NSInternalInconsistencyException
+                    format: @"A slider accessory behavior with a handler cannot be archived"];
+    if ([coder allowsKeyedCoding]) {
+        [coder encodeInteger: kind forKey: @"NSBehavior"];
+        if (kind == SliderAccessoryTarget) {
+            SEL action = NS_EXTRA(NSSliderAccessoryBehavior, self)->_action;
+
+            [coder encodeConditionalObject: objc_loadWeak(&NS_EXTRA(NSSliderAccessoryBehavior, self)->_target)
+                                    forKey: @"NSTarget"];
+            if (action != NULL)
+                [coder encodeObject: NSStringFromSelector(action) forKey: @"NSAction"];
+        }
+    }
+}
+
+- (void) handleAction: (NSSliderAccessory *) sender {
+    switch (NS_EXTRA(NSSliderAccessoryBehavior, self)->_kind) {
+        case SliderAccessoryTarget: {
+            SEL action = NS_EXTRA(NSSliderAccessoryBehavior, self)->_action;
+            if (action != NULL)
+                [NSApp sendAction: action to: objc_loadWeak(&NS_EXTRA(NSSliderAccessoryBehavior, self)->_target) from: sender];
+            return;
+        }
+#if __BLOCKS__
+        case SliderAccessoryHandler: {
+            void (^handler)(NSSliderAccessory *) = NS_EXTRA(NSSliderAccessoryBehavior, self)->_handler;
+            if (handler != nil)
+                handler(sender);
+            return;
+        }
+#endif
+        default:
+            break;
+    }
+
+    NSSlider *slider = [sender _actionSlider];
+    if (slider == nil)
+        return;
+
+    // The value associated with an accessory is the one at its end of the slider. The automatic behavior steps, as
+    // documented for touch bar items.
+    double end = [sender _actionIsMaximum] ? [slider maxValue] : [slider minValue];
+    double value = [slider doubleValue];
+
+    if (NS_EXTRA(NSSliderAccessoryBehavior, self)->_kind == SliderAccessoryReset) {
+        value = end;
+    } else {
+        double step = [slider altIncrementValue];
+
+        // GUESS (not in the public documentation, not observed): without an increment of its own, the slider moves
+        // by a tenth of its range, so that the accessory does something.
+        if (step <= 0)
+            step = ([slider maxValue] - [slider minValue]) / 10;
+        value = end > value ? MIN(end, value + step) : MAX(end, value - step);
+    }
+    [slider setDoubleValue: value];
+    [slider sendAction: [slider action] to: [slider target]];
+}
+
+- (void) dealloc {
+    if (NS_EXTRA_ALLOCATED(NSSliderAccessoryBehavior, self)) {
+        storeWeakOwner(&NS_EXTRA(NSSliderAccessoryBehavior, self)->_target, nil);
+#if __BLOCKS__
+        [NS_EXTRA(NSSliderAccessoryBehavior, self)->_handler release];
+#endif
+    }
+    NS_EXTRA_FREE(NSSliderAccessoryBehavior, self);
+    [super dealloc];
+}
 
 @end

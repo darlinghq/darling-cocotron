@@ -416,6 +416,7 @@ set(AppKit_sources
 	NSPredicateEditorRowTemplate.m
 	NSFilePromiseProvider.m
 	NSFileWrapperExtensions.m
+	NSAppleScriptExtensions.m
 	NSStubForwarding.m
 	NSPrivateStubClasses.m
 
@@ -487,6 +488,7 @@ set(AppKit_sources
 	NSKeyValueBinding.m
 	NSCandidateListTouchBarItem.m
 	NSTouchBarItem.m
+	NSPickerTouchBarItem.m
 	NSTextContent.m
 	NSTintConfiguration.m
 	NSInspectorBarItemIdentifiers.m

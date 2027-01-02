@@ -462,6 +462,15 @@ static NSString *monitorNameFromEDID(NSData *edid) {
                                        NSStringFromRect(NS_EXTRA(NSScreen, self)->_visibleFrame)];
 }
 
+- (CGDirectDisplayID) CGDirectDisplayID {
+    return [self cgDirectDisplayID];
+}
+
+- (CFTimeInterval) lastDisplayUpdateTimestamp {
+    // The display backends do not supply a physical refresh timestamp.
+    return 0;
+}
+
 - (NSDictionary<NSDeviceDescriptionKey, id> *) deviceDescription {
     // AppKit clients use this documented string key to obtain the same display
     // ID used by CoreGraphics and assigned by the window-system backend.

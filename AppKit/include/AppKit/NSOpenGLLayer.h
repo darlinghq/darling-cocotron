@@ -20,7 +20,23 @@
 #import <AppKit/AppKitExport.h>
 #import <QuartzCore/CAOpenGLLayer.h>
 
+@class NSOpenGLContext, NSOpenGLPixelFormat, NSView;
+
 @interface NSOpenGLLayer : CAOpenGLLayer {
-    NS_LEGACY_IVAR_PAD(_legacyPadNSOpenGLLayer, 28)
+    NS_LEGACY_IVAR_PAD(_legacyPadNSOpenGLLayer, 24)
+    NS_EXTRA_IVARS_BEGIN(NSOpenGLLayer)
+        NSOpenGLContext *_openGLContext;
+        NSOpenGLPixelFormat *_openGLPixelFormat;
+        NSView *_view;
+    NS_EXTRA_IVARS_END(NSOpenGLLayer)
 }
+@property(nullable, retain) NSOpenGLContext *openGLContext;
+@property(nullable, retain) NSOpenGLPixelFormat *openGLPixelFormat;
+@property(nullable, assign) NSView *view;
+- (nullable NSOpenGLPixelFormat *) openGLPixelFormatForDisplayMask: (uint32_t) mask;
+- (nullable NSOpenGLContext *) openGLContextForPixelFormat: (NSOpenGLPixelFormat *) format;
+- (BOOL) canDrawInOpenGLContext: (NSOpenGLContext *) context pixelFormat: (NSOpenGLPixelFormat *) format
+                  forLayerTime: (CFTimeInterval) time displayTime: (const CVTimeStamp *) timestamp;
+- (void) drawInOpenGLContext: (NSOpenGLContext *) context pixelFormat: (NSOpenGLPixelFormat *) format
+               forLayerTime: (CFTimeInterval) time displayTime: (const CVTimeStamp *) timestamp;
 @end

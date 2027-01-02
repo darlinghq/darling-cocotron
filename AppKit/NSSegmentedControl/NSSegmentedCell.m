@@ -28,18 +28,25 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSRaise.h>
 #import <AppKit/NSSegmentedCell.h>
+#import <AppKit/NSUserInterfaceCompressionOptions.h>
 #import <AppKit/NSAccessibility.h>
 #import <AppKit/NSAccessibilityElement.h>
 
 @interface NSSegmentedCell (Private)
 - (NSInteger) _segmentForPoint: (NSPoint) point inFrame: (NSRect) frame;
 - (void) _recomputeSegmentWidths;
+- (NSButtonCell *) _cellForSegment: (NSInteger) segment;
 - (void) _updateAccessibilityLabelForSegment: (NSInteger) segment;
 // Used before its definition: GCC, which builds the PowerPC slice, has to know the return type.
 - (NSRect) rectForSegment: (NSInteger) segment inFrame: (NSRect) frame;
 @end
 
 @implementation NSSegmentedCell
+
+// The accelerator is a momentary segment that also tells how hard it is pressed.
+static BOOL isMomentary(NSSegmentSwitchTracking mode) {
+    return mode == NSSegmentSwitchTrackingMomentary || mode == NSSegmentSwitchTrackingMomentaryAccelerator;
+}
 
 static void initSegmentedCellState(NSSegmentedCell *self) {
     self->_segments = [[NSMutableArray arrayWithCapacity: 5] retain];
@@ -208,6 +215,35 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     return _selectedSegment;
 }
 
+static char segmentCompressionKey;
+
+- (NSUserInterfaceCompressionOptions *) _compressionOptions {
+    return objc_getAssociatedObject(self, &segmentCompressionKey);
+}
+
+- (void) _setCompressionOptions: (NSUserInterfaceCompressionOptions *) options {
+    objc_setAssociatedObject(self, &segmentCompressionKey, options, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [self _recomputeSegmentWidths];
+}
+
+- (NSString *) _displayLabelForSegment: (NSSegmentItem *) segment {
+    NSUserInterfaceCompressionOptions *options = [self _compressionOptions];
+    return options != nil && [options containsOptions: [NSUserInterfaceCompressionOptions hideTextOption]]
+            ? @"" : [segment label];
+}
+
+- (NSImage *) _displayImageForSegment: (NSSegmentItem *) segment {
+    NSUserInterfaceCompressionOptions *options = [self _compressionOptions];
+    return options != nil && [options containsOptions: [NSUserInterfaceCompressionOptions hideImagesOption]]
+            ? nil : [segment image];
+}
+
+- (NSBackgroundStyle) interiorBackgroundStyleForSegment: (NSInteger) segment {
+    if (segment < 0 || segment >= [self segmentCount])
+        return NSBackgroundStyleNormal;
+    return [[self _cellForSegment: segment] interiorBackgroundStyle];
+}
+
 - (BOOL) isSelectedForSegment: (NSInteger) segment {
     return [[_segments objectAtIndex: segment] isSelected];
 }
@@ -217,7 +253,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 // under the pointer that the press began on draws highlighted: inferred, not probed on macOS. isSelected toggles
 // during tracking, so the momentary rule must not depend on it. Test: appkit-segment-momentary-highlight
 - (BOOL) _drawsSegmentSelected: (NSInteger) segment {
-    if (_trackingMode == NSSegmentSwitchTrackingMomentary)
+    if (isMomentary(_trackingMode))
         return segment == [self _trackingSegment] && segment == _firstTrackingSegmentIndex;
     return [self isSelectedForSegment: segment];
 }
@@ -307,7 +343,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     NSString *role = NSAccessibilityRadioButtonRole;
     if (_trackingMode == NSSegmentSwitchTrackingSelectAny)
         role = NSAccessibilityCheckBoxRole;
-    else if (_trackingMode == NSSegmentSwitchTrackingMomentary)
+    else if (isMomentary(_trackingMode))
         role = NSAccessibilityButtonRole;
 
     for (NSInteger i = 0; i < count; i++) {
@@ -449,7 +485,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
 - (NSButtonCell *) _cellForSegment: (NSInteger) idx {
     NSSegmentItem *segment = [_segments objectAtIndex: idx];
     NSButtonCell *cell = [[NSButtonCell new] autorelease];
-    NSString *label = [segment label];
+    NSString *label = [self _displayLabelForSegment: segment];
     [cell setTitle: label];
     [cell setControlSize: [self controlSize]];
     [cell setFont: [self _aquaFont]];
@@ -463,7 +499,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     // The control is enabled/disabled as a whole
     [cell setEnabled: [self isEnabled]];
 
-    NSImage *image = [segment image];
+    NSImage *image = [self _displayImageForSegment: segment];
     // QUIRK: a selected segment of a textured control that selects any number of segments and shows a template
     // image keeps the bezel of the other segments and shows its image in the accent colour instead. Evidence:
     // black-box renders of a textured rounded control with a template image on macOS 10.14.4 (tier 2): the
@@ -511,7 +547,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
             NSCell *cell = [self _cellForSegment: i];
             w = [cell cellSize].width;
             if ((_style == NSSegmentStyleAutomatic || _style == NSSegmentStyleRounded || [self _isTextured]) &&
-                [segment image] == nil) {
+                [self _displayImageForSegment: segment] == nil) {
                 // QUIRK: the automatic width of a text segment of a rounded control is the width of the
                 // label plus 30.5, 27 or 22.5 points (regular, small, mini). Not documented. Evidence:
                 // black-box renders on macOS 10.14.4 (tier 2): total widths of 162, 139 and 116 points for
@@ -526,7 +562,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
                 NSDictionary *attributes = [NSDictionary dictionaryWithObject: [self _aquaFont] forKey: NSFontAttributeName];
                 int index = [self controlSize] == NSSmallControlSize ? 1 : ([self controlSize] == NSMiniControlSize ? 2 : 0);
 
-                w = ceil([[segment label] sizeWithAttributes: attributes].width + padding[index]);
+                w = ceil([[self _displayLabelForSegment: segment] sizeWithAttributes: attributes].width + padding[index]);
                 if ([self _isTextured] && (i == 0 || i == count - 1))
                     w += texturedEnds[index];
             }
@@ -556,10 +592,10 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
     for (NSInteger i = 0; i < count; i++) {
         NSSegmentItem *seg = [_segments objectAtIndex: i];
         CGFloat minW = 6.0;
-        if ([[seg label] length] > 0)
-            minW += ceil([[seg label] sizeWithAttributes: attrs].width);
-        if ([seg image] != nil)
-            minW += [[seg image] size].width;
+        if ([[self _displayLabelForSegment: seg] length] > 0)
+            minW += ceil([[self _displayLabelForSegment: seg] sizeWithAttributes: attrs].width);
+        if ([self _displayImageForSegment: seg] != nil)
+            minW += [[self _displayImageForSegment: seg] size].width;
         slack[i] = MAX(0.0, widths[i] - minW);
         totalSlack += slack[i];
     }
@@ -669,7 +705,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
         NSRect segmentFrame = NSMakeRect(x, NSMinY(strip), widths[i], NSHeight(strip));
 
         NSButtonCell *cell = [self _cellForSegment: i];
-        NSString *label = [[_segments objectAtIndex: i] label];
+        NSString *label = [self _displayLabelForSegment: [_segments objectAtIndex: i]];
 
         if ([label length] > 0) {
             NSMutableAttributedString *title = [[[NSMutableAttributedString alloc] initWithString: label] autorelease];
@@ -687,7 +723,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
                           range: NSMakeRange(0, [label length])];
             [cell setAttributedTitle: title];
         }
-        NSImage *image = [[_segments objectAtIndex: i] image];
+        NSImage *image = [self _displayImageForSegment: [_segments objectAtIndex: i]];
         if ([image isTemplate])
             [cell setImage: [image _imageTintedWithColor: [style segmentColorWhenSelected: i == selected
                                                                                    active: active
@@ -784,7 +820,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
                                                     enabled: enabled];
 
         NSButtonCell *cell = [self _cellForSegment: i];
-        NSString *label = [segment label];
+        NSString *label = [self _displayLabelForSegment: segment];
 
         if ([label length] > 0) {
             NSMutableAttributedString *title = [[[NSMutableAttributedString alloc] initWithString: label] autorelease];
@@ -797,7 +833,7 @@ static void initSegmentedCellState(NSSegmentedCell *self) {
             [title addAttribute: NSForegroundColorAttributeName value: color range: NSMakeRange(0, [label length])];
             [cell setAttributedTitle: title];
         }
-        NSImage *image = [segment image];
+        NSImage *image = [self _displayImageForSegment: segment];
         if ([image isTemplate])
             [cell setImage: [image _imageTintedWithColor: color]];
         [cell setHighlighted: NO];
@@ -1034,6 +1070,7 @@ static void setTrackingSegment(NSSegmentedCell *self, NSInteger segment) {
 
     // adapt other segments to fit tracking model
     switch (_trackingMode) {
+    case NSSegmentSwitchTrackingMomentaryAccelerator:
     case NSSegmentSwitchTrackingMomentary: {
         // deactivate all segments
         for (NSSegmentItem *item in _segments) {

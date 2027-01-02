@@ -131,4 +131,24 @@ API_AVAILABLE(macos(15.2))
 
 @end
 
+API_AVAILABLE(macos(15.2))
+@interface NSWritingToolsCoordinatorAnimationParameters : NSObject {
+    NS_LEGACY_IVAR_PAD(_NSWritingToolsCoordinatorAnimationParametersReserved, 4)
+    NS_EXTRA_IVARS_BEGIN(NSWritingToolsCoordinatorAnimationParameters)
+#if __BLOCKS__
+        id _progressHandler;
+        id _completionHandler;
+#endif
+        BOOL _unused;
+    NS_EXTRA_IVARS_END(NSWritingToolsCoordinatorAnimationParameters)
+}
+
+@property(readonly) CGFloat duration;
+@property(readonly) CGFloat delay;
+#if __BLOCKS__
+@property(nullable, copy) void (^progressHandler)(float progress);
+@property(nullable, copy) void (^completionHandler)(void);
+#endif
+@end
+
 NS_ASSUME_NONNULL_END

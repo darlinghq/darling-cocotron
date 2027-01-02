@@ -60,7 +60,7 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
 @end
 
 #define _NS_SIDE_NSAnimation 0, 1,
-@interface NSAnimation : NSObject <NSCopying> {
+@interface NSAnimation : NSObject <NSCopying, NSCoding> {
     NSTimeInterval _duration;
     NSAnimationCurve _curve;
     float _frameRate;
@@ -90,6 +90,7 @@ APPKIT_EXPORT NSString *NSAnimationTriggerOrderOut;
 - initWithDuration: (NSTimeInterval) duration
         animationCurve: (NSAnimationCurve) curve;
 
+- (instancetype) initWithCoder: (NSCoder *) coder;
 - (NSTimeInterval) duration;
 - (NSAnimationCurve) animationCurve;
 - (float) frameRate;

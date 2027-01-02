@@ -20,4 +20,10 @@
 #import <QuartzCore/CATransformLayer.h>
 
 @implementation CATransformLayer
+
+// It has no content of its own; its sublayers are hit.
+- (BOOL) _isHitItself {
+    return NO;
+}
+
 @end

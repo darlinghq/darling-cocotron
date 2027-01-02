@@ -34,7 +34,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 NS_ASSUME_NONNULL_BEGIN
 
-@class NSWindowTabGroup;
+@class NSWindowTabGroup, NSWindowTab;
 @class CADisplayLink, NSView, NSEvent, NSColor, NSColorSpace, NSCursor, NSImage, NSScreen,
         NSText, NSTextView, CGWindow, NSPasteboard, NSSheetContext,
         NSTitlebarAccessoryViewController,
@@ -634,6 +634,9 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
 // The window's tab group (macOS 10.13): nil unless the window allows tabbing
 // and has a tabbing identifier of its own or prefers tabs.
 @property(nullable, nonatomic, readonly) NSWindowTabGroup *tabGroup;
+@property(nonatomic, readonly, strong) NSWindowTab *tab API_AVAILABLE(macos(10.13));
+- (void) addTabbedWindow: (NSWindow *) window ordered: (NSWindowOrderingMode) ordered API_AVAILABLE(macos(10.12));
+- (void) mergeAllWindows: (nullable id) sender API_AVAILABLE(macos(10.12));
 
 @property(nullable, nonatomic, weak) __kindof NSWindowController *windowController;
 - (null_unspecified NSArray *) drawers;

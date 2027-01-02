@@ -244,6 +244,15 @@ API_AVAILABLE(macos(10.15))
 @property(readonly) NSInteger section;
 @end
 
+@interface NSSet (NSCollectionViewAdditions)
++ (NSSet<NSIndexPath *> *) setWithCollectionViewIndexPath: (NSIndexPath *) indexPath;
++ (NSSet<NSIndexPath *> *) setWithCollectionViewIndexPaths: (NSArray<NSIndexPath *> *) indexPaths;
+#if __BLOCKS__
+- (void) enumerateIndexPathsWithOptions: (NSEnumerationOptions) options
+                             usingBlock: (void (^)(NSIndexPath *indexPath, BOOL *stop)) block;
+#endif
+@end
+
 @protocol NSCollectionViewDelegate <NSObject>
 @optional
 - (NSSet<NSIndexPath *> *) collectionView: (NSCollectionView *) collectionView

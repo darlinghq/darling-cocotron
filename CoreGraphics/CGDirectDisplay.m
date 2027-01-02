@@ -2,6 +2,7 @@
  This file is part of Darling.
 
  Copyright (C) 2020 Lubos Dolezel
+ Copyright (C) 2027 Marco Rolappe
 
  Darling is free software: you can redistribute it and/or modify
  it under the terms of the GNU General Public License as published by
@@ -3167,8 +3168,12 @@ double CGDisplayRotation(CGDirectDisplayID display) {
     return 0.0;
 }
 
+// QUIRK: an ID that names no display has the sRGB colour space. Black-box observation of macOS 15.8.3 (arm64 and
+// x86_64, tier 2). No colour description of a display is used here, so every display has that space; unlike a
+// device space it has ICC data, from which ColorSync makes the profile of the display.
+// Test: tests/coregraphics-display-color-space.c
 CGColorSpaceRef CGDisplayCopyColorSpace(CGDirectDisplayID display) {
-    return CGColorSpaceCreateDeviceRGB();
+    return CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
 }
 
 // The screen under `rect` as the window system gives it, NULL where it does not: a ScreenCast portal is then asked.
