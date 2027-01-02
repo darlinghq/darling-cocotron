@@ -193,6 +193,17 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                                   objectAtIndex: row]]];
 }
 
+- (NSColorPanelMode) currentMode {
+    return NSColorListModeColorPanel;
+}
+
+- (BOOL) supportsMode: (NSColorPanelMode) mode {
+    return mode == NSColorListModeColorPanel;
+}
+
+- (void) setMode: (NSColorPanelMode) mode {
+}
+
 - (void) setColor: (NSColor *) color {
 }
 
