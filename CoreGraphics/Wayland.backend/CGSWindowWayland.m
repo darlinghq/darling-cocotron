@@ -2081,10 +2081,17 @@ static const CGFloat kTitleStripHeight = 22;
         [self layerPlaceCommitted];
 }
 
+// Guards the places that wait for their sync, of every window.
+static pthread_mutex_t sLayerPlaceLock = PTHREAD_MUTEX_INITIALIZER;
+
 // The compositor measures the pointer in the surface from where the surface is for it then. It answers in order: the events
 // before the answer to this sync were measured from the place before.
 - (void) layerPlaceCommitted {
     union wl_argument args[1] = {{.o = NULL}};
+    // Also made by a thread that draws, while the main thread dispatches the answers: this one is not read before the
+    // proxy has its dispatcher and is in the list.
+    struct wl_event_queue *held = [_waylandConnection holdEventReading];
+    pthread_mutex_lock(&sLayerPlaceLock);
     struct wl_proxy *sync = [_waylandConnection createObject: (struct wl_proxy *) _waylandConnection->_wlDisplay
                                                       opcode: WP_DISPLAY_SYNC
                                                    interface: &wl_callback_interface
@@ -2094,20 +2101,26 @@ static const CGFloat kTitleStripHeight = 22;
     _uiLayerCommittedOrigin = _uiLayerOrigin;
     _uiLayerPlaces = realloc(_uiLayerPlaces, (_uiLayerPlaceCount + 1) * sizeof(*_uiLayerPlaces));
     _uiLayerPlaces[_uiLayerPlaceCount++] = (struct CGSLayerPlace) {sync, _uiLayerOrigin};
+    pthread_mutex_unlock(&sLayerPlaceLock);
+    [_waylandConnection letEventsBeRead: held];
 }
 
 - (void) layerPlaceTaken: (struct wl_proxy *) sync {
     WL.wl_proxy_destroy(sync);
+    pthread_mutex_lock(&sLayerPlaceLock);
     _uiLayerTakenOrigin = _uiLayerPlaces[0].origin;
     memmove(_uiLayerPlaces, _uiLayerPlaces + 1, --_uiLayerPlaceCount * sizeof(*_uiLayerPlaces));
+    pthread_mutex_unlock(&sLayerPlaceLock);
 }
 
 - (void) forgetLayerPlaces {
+    pthread_mutex_lock(&sLayerPlaceLock);
     for (unsigned i = 0; i < _uiLayerPlaceCount; i++)
         WL.wl_proxy_destroy(_uiLayerPlaces[i].sync);
     free(_uiLayerPlaces);
     _uiLayerPlaces = NULL;
     _uiLayerPlaceCount = 0;
+    pthread_mutex_unlock(&sLayerPlaceLock);
 }
 
 - (BOOL) getPlacedLayerOrigin: (CGPoint *) origin {

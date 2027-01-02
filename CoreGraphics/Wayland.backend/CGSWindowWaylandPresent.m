@@ -626,11 +626,9 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
 - (void) syncBeforeSizeCommit {
     union wl_argument args[1] = {{.o = NULL}};
     // The main thread dispatches the answer, and libwayland drops the event of a proxy that has no dispatcher yet. Off the
-    // main thread, stay registered as a reader, on a queue that stays empty, until the proxy has one: the answer is not
-    // read before then.
+    // main thread, the answer is not read before the proxy has one.
     struct wl_display *display = _waylandConnection->_wlDisplay;
-    struct wl_event_queue *queue = [_waylandConnection newQueueOfThread];
-    BOOL reading = queue != NULL && WL.wl_display_prepare_read_queue(display, queue) == 0;
+    struct wl_event_queue *held = [_waylandConnection holdEventReading];
     pthread_mutex_lock(&sSizeSyncLock);
     [self forgetSizeSync];
     _uiSizeSync = [_waylandConnection createObject: (struct wl_proxy *) display
@@ -640,10 +638,7 @@ static pthread_mutex_t sDrawnLock = PTHREAD_MUTEX_INITIALIZER;
                                               kind: CGSWaylandObjectSizeSync
                                             object: self];
     pthread_mutex_unlock(&sSizeSyncLock);
-    if (reading)
-        WL.wl_display_cancel_read(display);
-    if (queue != NULL)
-        WL.wl_event_queue_destroy(queue);
+    [_waylandConnection letEventsBeRead: held];
 }
 
 - (void) forgetSizeSync {

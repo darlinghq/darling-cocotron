@@ -430,6 +430,11 @@ typedef enum {
                               kind: (CGSWaylandObjectKind) kind
                             object: (id) object;
 
+// Off the main thread: no event is read until -letEventsBeRead: gets what is returned, so that a proxy made meanwhile has
+// its dispatcher when its first event is dispatched. NULL on the main thread, which dispatches them.
+- (struct wl_event_queue *) holdEventReading;
+- (void) letEventsBeRead: (struct wl_event_queue *) held;
+
 // The default event queue of the connection is the main thread's: only that thread dispatches it. libwayland ends the
 // process when two threads dispatch the same queue (an assertion of wl_display_dispatch_queue), the state the handlers
 // change belongs to the main thread, and a ping must be answered by nobody else. Another thread that needs the answer to a
