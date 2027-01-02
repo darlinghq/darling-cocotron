@@ -39,6 +39,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #undef __linux__
 #endif
 #import <objc/runtime.h>
+#include <math.h>
 #include <strings.h>
 #include <unicode/uchar.h>
 #import "KTFontDescriptor.h"
@@ -2288,18 +2289,269 @@ void CTFontGetUnsummedAdvancesForGlyphsAndStyle(CTFontRef font, CTFontOrientatio
     CTFontGetAdvancesForGlyphs(font, orientation, glyphs, advances, count);
 }
 
+static uint32_t readUInt32(const UInt8 *bytes)
+{
+    return ((uint32_t) bytes[0] << 24) | ((uint32_t) bytes[1] << 16) |
+           ((uint32_t) bytes[2] << 8) | (uint32_t) bytes[3];
+}
+
+static int16_t readInt16(const UInt8 *bytes)
+{
+    uint16_t value = readUInt16(bytes);
+    return value < 0x8000 ? (int16_t) value : (int16_t) ((int32_t) value - 0x10000);
+}
+
+// Parses an AAT 'opbd' table (version 1.0, format 0 distance deltas or format 1
+// outline control point indices) with strict bounds checking on every offset.
+static bool opbdLookupRecord(const UInt8 *bytes, size_t length, CGGlyph glyph,
+                             uint16_t *outFormat, int16_t outValues[4])
+{
+    const size_t lookupBase = 6;
+    if (bytes == NULL || length < lookupBase + 2)
+        return false;
+    if (readUInt32(bytes) != 0x00010000)
+        return false;
+
+    uint16_t opbdFormat = readUInt16(bytes + 4);
+    if (opbdFormat != 0 && opbdFormat != 1)
+        return false;
+
+    uint16_t lookupFormat = readUInt16(bytes + lookupBase);
+    uint16_t recordOffset = 0;
+    bool found = false;
+
+    switch (lookupFormat) {
+    case 0: {
+        if (length < lookupBase + 4)
+            return false;
+        size_t count = (length - (lookupBase + 2)) / 2;
+        if ((size_t) glyph >= count)
+            return false;
+        recordOffset = readUInt16(bytes + lookupBase + 2 + (size_t) glyph * 2);
+        found = true;
+        break;
+    }
+    case 2:
+    case 4: {
+        if (length < lookupBase + 12)
+            return false;
+        uint16_t unitSize = readUInt16(bytes + lookupBase + 2);
+        uint16_t nUnits = readUInt16(bytes + lookupBase + 4);
+        if (unitSize < 6)
+            return false;
+        size_t headerSize = lookupBase + 12;
+        size_t maxUnits = (length - headerSize) / unitSize;
+        size_t limit = nUnits < maxUnits ? nUnits : maxUnits;
+        for (size_t i = 0; i < limit; i++) {
+            size_t off = headerSize + i * unitSize;
+            uint16_t lastGlyph = readUInt16(bytes + off);
+            uint16_t firstGlyph = readUInt16(bytes + off + 2);
+            if (lastGlyph == 0xFFFF)
+                break;
+            if (firstGlyph <= glyph && glyph <= lastGlyph) {
+                if (lookupFormat == 2) {
+                    recordOffset = readUInt16(bytes + off + 4);
+                    found = true;
+                } else {
+                    uint16_t valuesOffset = readUInt16(bytes + off + 4);
+                    size_t delta = (size_t) (glyph - firstGlyph);
+                    size_t tableLen = length - lookupBase;
+                    if (valuesOffset <= tableLen && tableLen - valuesOffset >= 2 &&
+                        delta < (tableLen - valuesOffset) / 2) {
+                        recordOffset = readUInt16(bytes + lookupBase + valuesOffset + delta * 2);
+                        found = true;
+                    }
+                }
+                break;
+            }
+        }
+        break;
+    }
+    case 6: {
+        if (length < lookupBase + 12)
+            return false;
+        uint16_t unitSize = readUInt16(bytes + lookupBase + 2);
+        uint16_t nUnits = readUInt16(bytes + lookupBase + 4);
+        if (unitSize < 4)
+            return false;
+        size_t headerSize = lookupBase + 12;
+        size_t maxUnits = (length - headerSize) / unitSize;
+        size_t limit = nUnits < maxUnits ? nUnits : maxUnits;
+        for (size_t i = 0; i < limit; i++) {
+            size_t off = headerSize + i * unitSize;
+            uint16_t entryGlyph = readUInt16(bytes + off);
+            if (entryGlyph == 0xFFFF)
+                break;
+            if (entryGlyph == glyph) {
+                recordOffset = readUInt16(bytes + off + 2);
+                found = true;
+                break;
+            }
+        }
+        break;
+    }
+    case 8: {
+        if (length < lookupBase + 6)
+            return false;
+        uint16_t firstGlyph = readUInt16(bytes + lookupBase + 2);
+        uint16_t glyphCount = readUInt16(bytes + lookupBase + 4);
+        if (glyph < firstGlyph)
+            return false;
+        size_t delta = (size_t) (glyph - firstGlyph);
+        if (delta >= glyphCount || delta >= (length - (lookupBase + 6)) / 2)
+            return false;
+        recordOffset = readUInt16(bytes + lookupBase + 6 + delta * 2);
+        found = true;
+        break;
+    }
+    default:
+        return false;
+    }
+
+    if (!found || recordOffset < 8 || recordOffset > length - 8)
+        return false;
+
+    for (size_t k = 0; k < 4; k++)
+        outValues[k] = readInt16(bytes + recordOffset + k * 2);
+    *outFormat = opbdFormat;
+    return true;
+}
+
 CGRect CTFontGetOpticalBoundsForGlyphs(CTFontRef font, const CGGlyph *glyphs,
                                        CGRect *boundingRects, CFIndex count,
                                        CFOptionFlags options)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
-    return CGRectMake(0, 0, 0, 0);
+    (void) options;
+    if (font == NULL || glyphs == NULL || count <= 0)
+        return CGRectNull;
+
+    CGFontRef graphicsFont = CTFontCopyGraphicsFont(font, NULL);
+    if (graphicsFont == NULL)
+        return CGRectNull;
+
+    int units = CGFontGetUnitsPerEm(graphicsFont);
+    CGFloat scale = units > 0 ? CTFontGetSize(font) / units : 0;
+    CFDataRef opbdData = CTFontCopyTable(font, kCTFontTableOpbd, kCTFontTableOptionNoOptions);
+    const UInt8 *opbdBytes = opbdData != NULL ? CFDataGetBytePtr(opbdData) : NULL;
+    CFIndex opbdLen = opbdData != NULL ? CFDataGetLength(opbdData) : 0;
+    O2Font_freetype *freeType =
+            [(id) graphicsFont isKindOfClass: [O2Font_freetype class]]
+                    ? (O2Font_freetype *) graphicsFont
+                    : nil;
+
+    CGRect total = CGRectNull;
+    for (CFIndex i = 0; i < count; i++) {
+        O2Rect bounds = [(O2Font *) graphicsFont boundingRectForGlyph: glyphs[i]];
+        CGFloat minX = bounds.origin.x;
+        CGFloat minY = bounds.origin.y;
+        CGFloat maxX = bounds.origin.x + bounds.size.width;
+        CGFloat maxY = bounds.origin.y + bounds.size.height;
+
+        uint16_t opbdFormat = 0;
+        int16_t values[4] = { 0, 0, 0, 0 };
+        if (opbdBytes != NULL && opbdLen > 0 &&
+            opbdLookupRecord(opbdBytes, (size_t) opbdLen, glyphs[i], &opbdFormat, values)) {
+            if (opbdFormat == 0) {
+                // AAT opbd format 0 stores (left, top, right, bottom) FUnit shift deltas.
+                minX -= values[0];
+                maxY -= values[1];
+                maxX -= values[2];
+                minY -= values[3];
+            } else if (freeType != nil) {
+                @synchronized(freeType) {
+                    FT_Face face = [freeType face];
+                    if (face != NULL &&
+                        FT_Load_Glyph(face, (FT_UInt) glyphs[i],
+                                      FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                                              FT_LOAD_IGNORE_TRANSFORM) == 0 &&
+                        face->glyph != NULL &&
+                        face->glyph->format == FT_GLYPH_FORMAT_OUTLINE) {
+                        FT_Outline *outline = &face->glyph->outline;
+                        if (values[0] >= 0 && (unsigned int) values[0] < (unsigned int) outline->n_points)
+                            minX = outline->points[values[0]].x;
+                        if (values[1] >= 0 && (unsigned int) values[1] < (unsigned int) outline->n_points)
+                            maxY = outline->points[values[1]].y;
+                        if (values[2] >= 0 && (unsigned int) values[2] < (unsigned int) outline->n_points)
+                            maxX = outline->points[values[2]].x;
+                        if (values[3] >= 0 && (unsigned int) values[3] < (unsigned int) outline->n_points)
+                            minY = outline->points[values[3]].y;
+                    }
+                }
+            }
+            if (maxX < minX)
+                maxX = minX;
+            if (maxY < minY)
+                maxY = minY;
+        }
+
+        CGRect rect = CGRectMake(minX * scale, minY * scale,
+                                 (maxX - minX) * scale, (maxY - minY) * scale);
+        if (boundingRects != NULL)
+            boundingRects[i] = rect;
+        if (!CGRectIsNull(rect) && isfinite(rect.origin.x) && isfinite(rect.origin.y) &&
+            isfinite(rect.size.width) && isfinite(rect.size.height))
+            total = CGRectUnion(total, rect);
+    }
+
+    if (opbdData != NULL)
+        CFRelease(opbdData);
+    CGFontRelease(graphicsFont);
+    return total;
 }
 
 void CTFontGetVerticalTranslationsForGlyphs(CTFontRef font, const CGGlyph *glyphs,
                                             CGSize *translations, CFIndex count)
 {
-    printf("STUB %s\n", __PRETTY_FUNCTION__);
+    if (font == NULL || glyphs == NULL || translations == NULL || count <= 0)
+        return;
+
+    O2Font_freetype *freeType = copyFreeTypeFont(font);
+    if (freeType == nil) {
+        for (CFIndex i = 0; i < count; i++)
+            translations[i] = CGSizeZero;
+        return;
+    }
+
+    int units = CGFontGetUnitsPerEm((CGFontRef) freeType);
+    CGFloat scale = units > 0 ? CTFontGetSize(font) / units : 0;
+    if (scale == 0 || !isfinite(scale)) {
+        for (CFIndex i = 0; i < count; i++)
+            translations[i] = CGSizeZero;
+        [freeType release];
+        return;
+    }
+
+    @synchronized(freeType) {
+        FT_Face face = [freeType face];
+        if (face == NULL || face->glyph == NULL) {
+            for (CFIndex i = 0; i < count; i++)
+                translations[i] = CGSizeZero;
+        } else {
+            BOOL hasVertical = FT_HAS_VERTICAL(face) != 0;
+            for (CFIndex i = 0; i < count; i++) {
+                if (FT_Load_Glyph(face, (FT_UInt) glyphs[i],
+                                  FT_LOAD_NO_SCALE | FT_LOAD_NO_HINTING |
+                                          FT_LOAD_IGNORE_TRANSFORM) != 0) {
+                    translations[i] = CGSizeZero;
+                    continue;
+                }
+                FT_Glyph_Metrics metrics = face->glyph->metrics;
+                CGFloat dx = 0;
+                CGFloat dy = 0;
+                if (hasVertical) {
+                    // FreeType vertBearingY increases downward from the vertical origin,
+                    // while horiBearingY increases upward from the horizontal baseline.
+                    dx = (CGFloat) (metrics.vertBearingX - metrics.horiBearingX) * scale;
+                    dy = -(CGFloat) (metrics.horiBearingY + metrics.vertBearingY) * scale;
+                } else {
+                    dx = -((CGFloat) metrics.horiAdvance * 0.5) * scale;
+                    dy = -((CGFloat) face->ascender) * scale;
+                }
+                translations[i] = CGSizeMake(dx, dy);
+            }
+        }
+    }
+    [freeType release];
 }
 
 CFArrayRef CTFontCopyVariationAxes(CTFontRef font)
