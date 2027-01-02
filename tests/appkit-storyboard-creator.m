@@ -1,17 +1,17 @@
+// NSStoryboard's creator blocks, on the storyboard written by appkit-storyboard-creator.py.
+// usage: appkit-storyboard-creator DIRECTORY_WITH_Creator.storyboardc
 #import <AppKit/AppKit.h>
-#include <stdlib.h>
+#include <stdio.h>
 
-static void expect(BOOL condition, NSString *message)
-{
-    if (!condition)
-    {
-        NSLog(@"FAIL: %@", message);
-        exit(1);
+static int checks, failures;
+static void expect(BOOL ok, const char *what) {
+    checks++;
+    if (!ok) {
+        printf("FAIL %s\n", what);
+        failures++;
     }
 }
-
-static NSString *raisedName(void (^block)(void))
-{
+static NSString *raisedName(void (^block)(void)) {
     @try {
         block();
     } @catch (NSException *exception) {
@@ -20,54 +20,174 @@ static NSString *raisedName(void (^block)(void))
     return nil;
 }
 
-// A storyboard with one scene whose nib file is missing: instantiating it raises NSInternalInconsistencyException
-// after the identifier is found, which tells the plain path from the rejection of a creator.
-// GUESS (not in the public documentation, not observed): a nil creator is the plain method; a creator block raises
-// NSInvalidArgumentException and is never called. The GUESS EXPECT messages are those.
-int main(void)
-{
-    NSAutoreleasePool *pool = [NSAutoreleasePool new];
-    NSString *directory = [NSTemporaryDirectory() stringByAppendingPathComponent:
-                                                     [NSString stringWithFormat:@"storyboard-creator-%d", getpid()]];
-    NSString *storyboardc = [directory stringByAppendingPathComponent:@"Fixture.storyboardc"];
-    [[NSFileManager defaultManager] createDirectoryAtPath:storyboardc withIntermediateDirectories:YES attributes:nil error:NULL];
-    NSDictionary *info = @{
-        @"NSStoryboardDesignatedEntryPointIdentifier" : @"Scene",
-        @"NSViewControllerIdentifiersToNibNames" : @{@"Scene" : @"MissingNib"},
-    };
-    expect([info writeToFile:[storyboardc stringByAppendingPathComponent:@"Info.plist"] atomically:YES], @"fixture written");
+@interface FixtureChild : NSObject { @public id parent; }
+@end
+@implementation FixtureChild
+- (id) initWithCoder: (NSCoder *) coder {
+    parent = [coder decodeObjectForKey: @"Parent"];
+    return self;
+}
+@end
 
-    NSStoryboard *storyboard = [NSStoryboard storyboardWithName:@"Fixture" bundle:[NSBundle bundleWithPath:directory]];
-    expect(storyboard != nil, @"the fixture storyboard loads");
+static int inits;
 
-    expect([raisedName(^{ [storyboard instantiateControllerWithIdentifier:@"Scene"]; })
-               isEqual:NSInternalInconsistencyException],
-           @"the plain method finds the scene and fails on its missing nib");
-    expect([raisedName(^{ [storyboard instantiateControllerWithIdentifier:@"Scene" creator:nil]; })
-               isEqual:NSInternalInconsistencyException],
-           @"GUESS: a nil creator is the plain method");
-    expect([raisedName(^{ [storyboard instantiateControllerWithIdentifier:@"Other" creator:nil]; })
-               isEqual:NSInvalidArgumentException],
-           @"GUESS: a nil creator with an unknown identifier raises like the plain method");
-    expect([raisedName(^{ [storyboard instantiateInitialControllerWithCreator:nil]; })
-               isEqual:NSInternalInconsistencyException],
-           @"GUESS: the initial controller with a nil creator is the plain method");
+@interface FixtureViewController : NSViewController {
+@public
+    FixtureChild *child;
+    int dependency;
+}
+- (id) initWithCoder: (NSCoder *) coder dependency: (int) value;
+@end
+@implementation FixtureViewController
+- (id) initWithCoder: (NSCoder *) coder {
+    self = [super initWithCoder: coder];
+    child = [[coder decodeObjectForKey: @"Child"] retain];
+    inits++;
+    return self;
+}
+- (id) initWithCoder: (NSCoder *) coder dependency: (int) value {
+    self = [self initWithCoder: coder];
+    dependency = value;
+    return self;
+}
+@end
 
-    __block int called = 0;
-    NSStoryboardControllerCreator creator = ^id(NSCoder *coder) {
-        called++;
-        return nil;
-    };
-    expect([raisedName(^{ [storyboard instantiateControllerWithIdentifier:@"Scene" creator:creator]; })
-               isEqual:NSInvalidArgumentException],
-           @"GUESS: a creator block raises NSInvalidArgumentException");
-    expect([raisedName(^{ [storyboard instantiateInitialControllerWithCreator:creator]; })
-               isEqual:NSInvalidArgumentException],
-           @"GUESS: a creator block on the initial controller raises NSInvalidArgumentException");
-    expect(called == 0, @"GUESS: the creator block is never called");
+@interface FixtureSplitViewController : NSSplitViewController @end
+@implementation FixtureSplitViewController @end
+@interface FixtureTabViewController : NSTabViewController @end
+@implementation FixtureTabViewController @end
 
-    [[NSFileManager defaultManager] removeItemAtPath:directory error:NULL];
-    [pool drain];
-    printf("PASS: NSStoryboard creator variants\n");
-    return 0;
+@interface FixtureWindowController : NSWindowController @end
+@implementation FixtureWindowController @end
+@interface FixtureHolder : NSObject { @public id controller, target, other; }
+@end
+@implementation FixtureHolder
+- (id) initWithCoder: (NSCoder *) coder {
+    return self;
+}
+- (void) setController: (id) value { controller = value; }
+- (void) setOther: (id) value { other = value; }
+- (void) setTarget: (id) value { target = value; }
+- (void) setAction: (SEL) action {}
+@end
+
+static void expectWired(FixtureViewController *controller, const char *what) {
+    FixtureHolder *holder = [controller representedObject];
+
+    expect([controller isMemberOfClass: [FixtureViewController class]] && [[controller title] isEqual: @"Scene"], what);
+    // Without it a connection failed, and the checks below would read through nil.
+    if (holder == nil) {
+        expect(NO, "the controller's representedObject");
+        return;
+    }
+    expect(controller->child != nil && controller->child->parent == controller, "reference from inside the controller");
+    expect(holder->controller == controller, "outlet to the controller");
+    expect(holder->target == controller, "action target");
+    expect(holder->other != nil && holder->other != controller &&
+                   ((FixtureViewController *) holder->other)->dependency == 0,
+           "the other controller of the scene does not get the block");
+}
+
+int main(int argc, char **argv) {
+    @autoreleasepool {
+        if (argc < 2) return 2;
+        NSBundle *bundle = [NSBundle bundleWithPath: [NSString stringWithUTF8String: argv[1]]];
+        NSStoryboard *storyboard = [NSStoryboard storyboardWithName: @"Creator" bundle: bundle];
+        __block int calls = 0;
+        __block id made = nil;
+        NSStoryboardControllerCreator creator = ^id(NSCoder *coder) {
+            calls++;
+            made = [[[FixtureViewController alloc] initWithCoder: coder dependency: 7] autorelease];
+            return made;
+        };
+
+        FixtureViewController *controller = nil;
+        // The controller's connections before and after sceneController, and a name decoded before them all.
+        for (NSString *scene in @[ @"Scene", @"Last", @"Named", @"Separate", @"Xml" ]) {
+            calls = inits = 0;
+            controller = [storyboard instantiateControllerWithIdentifier: scene creator: creator];
+            expect(calls == 1 && inits == 2, "called once; one -initWithCoder: for each of the two controllers");
+            expect(controller == made && controller->dependency == 7, "the block's controller is returned");
+            expect([controller storyboard] == storyboard, "it records its storyboard");
+            expectWired(controller, [scene UTF8String]);
+
+            calls = inits = 0;
+            controller = [storyboard instantiateControllerWithIdentifier: scene creator: ^id(NSCoder *coder) {
+                calls++;
+                return nil;
+            }];
+            expect(calls == 1 && inits == 2 && controller->dependency == 0, "nil gives the default initializer");
+            expectWired(controller, "default controller after nil");
+        }
+        if ([NSClassFromString(@"UINibDecoder")
+                    instancesRespondToSelector: NSSelectorFromString(@"_isDecodingDestinationOfRootConnectorLabeled:")]) {
+            for (NSString *scene in @[ @"Archive", @"ArchiveLast" ]) {
+                calls = 0;
+                controller = [storyboard instantiateControllerWithIdentifier: scene creator: creator];
+                expect(calls == 1 && controller == made && [controller storyboard] == storyboard, [scene UTF8String]);
+            }
+        } else
+            puts("SKIP NIBArchive scenes: this UINibDecoder cannot say which object it is decoding");
+
+        for (NSString *kind in @[ @"Split", @"Tab" ]) {
+            Class class = NSClassFromString([NSString stringWithFormat: @"Fixture%@ViewController", kind]);
+            calls = 0;
+            id plain = [storyboard instantiateControllerWithIdentifier: kind creator: ^id(NSCoder *coder) {
+                calls++;
+                return made = [[[class alloc] initWithCoder: coder] autorelease];
+            }];
+            expect(calls == 1 && plain == made && [plain isMemberOfClass: class], [kind UTF8String]);
+        }
+
+        calls = 0;
+        controller = [storyboard instantiateInitialControllerWithCreator: creator];
+        expect(calls == 1 && controller == made, "the initial controller");
+        expect([raisedName(^{
+                   [storyboard instantiateControllerWithIdentifier: @"Last" creator: ^id(NSCoder *coder) {
+                       creator(coder);
+                       return nil;
+                   }];
+               }) isEqual: NSInternalInconsistencyException],
+               "nil after initializing raises instead of initializing a second controller");
+
+        calls = 0;
+        __block FixtureViewController *nested = nil;
+        __block BOOL nestedHasDefault = NO;
+        controller = [storyboard instantiateControllerWithIdentifier: @"Scene" creator: ^id(NSCoder *coder) {
+            calls++;
+            // The nested scene is only autoreleased, and the decoder that runs this block drains its own pool: check
+            // the scene here, not after the outer one has loaded.
+            nested = [storyboard instantiateControllerWithIdentifier: @"Scene"];
+            nestedHasDefault = nested != nil && nested->dependency == 0;
+            expectWired(nested, "nested scene");
+            return creator(coder);
+        }];
+        expect(calls == 2 && nested != controller && nestedHasDefault, "a nested scene does not get the block");
+        expectWired(controller, "outer scene");
+
+        expect([raisedName(^{
+                   [storyboard instantiateControllerWithIdentifier: @"Scene" creator: ^id(NSCoder *coder) {
+                       [NSException raise: @"FixtureException" format: @"from the block"];
+                       return nil;
+                   }];
+               }) isEqual: @"FixtureException"],
+               "the block's exception reaches the caller");
+
+        calls = 0;
+        id window = [storyboard instantiateControllerWithIdentifier: @"Window" creator: ^id(NSCoder *coder) {
+            calls++;
+            return made = [[[FixtureWindowController alloc] initWithCoder: coder] autorelease];
+        }];
+        expect(calls == 1 && window == made && [window isMemberOfClass: [FixtureWindowController class]],
+               "window controller without a custom class");
+
+        calls = inits = 0;
+        expect([raisedName(^{ [storyboard instantiateControllerWithIdentifier: @"Unmarked" creator: creator]; })
+                       isEqual: NSInternalInconsistencyException] && calls == 0 && inits == 0,
+               "a scene without the sceneController outlet raises before loading");
+        expect([storyboard instantiateControllerWithIdentifier: @"Unmarked" creator: nil] != nil, "nil block");
+
+        printf("storyboard creator checks=%d failures=%d\n", checks, failures);
+    }
+    return failures ? 1 : 0;
 }

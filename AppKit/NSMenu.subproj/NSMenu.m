@@ -21,6 +21,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSEvent.h>
 #import <AppKit/NSMenu.h>
 #import <AppKit/NSMenu+Private.h>
+#import <AppKit/DarlingMenuPresenter.h>
 #import <AppKit/NSMenuItem.h>
 #import <AppKit/NSMenuView.h>
 #import <AppKit/NSMenuWindow.h>
@@ -69,8 +70,23 @@ extern id _NSMenuTrackingBegin(NSMenu *menu);
 extern void _NSMenuTrackingEnd(id session);
 extern BOOL _NSMenuTrackingCancelRequested(id session);
 
+static id<DarlingMenuPresenter> menuPresenter;
+
+void DarlingSetMenuPresenter(id<DarlingMenuPresenter> presenter) {
+    menuPresenter = presenter;
+}
+
+id<DarlingMenuPresenter> DarlingGetMenuPresenter(void) {
+    return menuPresenter;
+}
+
+BOOL DarlingMenuPresentationCancelled(id session) {
+    return _NSMenuTrackingCancelRequested(session);
+}
+
 #import <AppKit/NSFont.h>
 #import <AppKit/NSPrivateConstants.h>
+#import "NSWeakOwner.h"
 
 @interface NSApplication (ModalActionSearch)
 - (id) _searchForAction: (SEL) action window: (NSWindow *) window sender: (id) sender;
@@ -385,6 +401,21 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
         return nil;
     }
 
+    id<DarlingMenuPresenter> presenter = DarlingGetMenuPresenter();
+    if (presenter != nil) {
+        NSMenuItem *choice = [presenter trackMenu: self positioningItem: item atScreenPoint: screenPoint
+                cellSize: NSMakeSize([self minimumWidth], cellHeight) inView: view
+                event: event skipFirstItem: NO trackingSession: session];
+        _NSMenuTrackingEnd(session);
+        if ([[self delegate] respondsToSelector: @selector(menuDidClose:)])
+            [[self delegate] menuDidClose: self];
+        if (contextMenu)
+            [view didCloseMenu: self withEvent: event];
+        setPresentingView(self, nil);
+        [center postNotificationName: NSMenuDidEndTrackingNotification object: self];
+        return choice;
+    }
+
     NSMenuWindow *menuWindow = [[NSMenuWindow alloc] initWithMenu: self];
     NSMenuView *menuView = [menuWindow menuView];
     NSSize size = [menuWindow frame].size;
@@ -440,13 +471,16 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
                                       clickCount: 1
                                         pressure: 0];
 
-    NSMenuItem *chosen = [menuView _trackForEvent: event != nil ? event : start
-                                          session: session
-                                      contextView: contextMenu ? view : nil
-                                            event: event];
-
-    [menuWindow close];
-    setPresentingView(self, nil);
+    NSMenuItem *chosen = nil;
+    @try {
+        chosen = [menuView _trackForEvent: event != nil ? event : start
+                                  session: session
+                              contextView: contextMenu ? view : nil
+                                    event: event];
+    } @finally {
+        [menuWindow close];
+        setPresentingView(self, nil);
+    }
     return chosen;
 }
 
@@ -624,6 +658,7 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
     [NS_EXTRA(NSMenu, self)->_font release];
     [NS_EXTRA(NSMenu, self)->_menuRepresentation setMenu: nil];
     [NS_EXTRA(NSMenu, self)->_menuRepresentation release];
+    objc_storeWeak((id *) &NS_EXTRA(NSMenu, self)->_delegate, nil);
     NS_EXTRA_FREE(NSMenu, self);
     setPresentingView(self, nil);
     [super dealloc];
@@ -632,6 +667,9 @@ static void setPresentingView(NSMenu *menu, NSView *view) {
 - copyWithZone: (NSZone *) zone {
     NSMenu *copy = NSCopyObject(self, 0, zone);
     NS_EXTRA_COPY(NSMenu, copy, self);
+    // The copy above took only the bits of the weak slot, which registers nothing with the runtime
+    NS_EXTRA(NSMenu, copy)->_delegate = nil;
+    storeWeakOwner((id *) &NS_EXTRA(NSMenu, copy)->_delegate, [self delegate]);
     NS_EXTRA(NSMenu, copy)->_identifier =
         [NS_EXTRA(NSMenu, self)->_identifier copyWithZone: zone];
     // Observed on macOS 26.7.3: a copy keeps the appearance, as it keeps the identifier.
@@ -955,9 +993,33 @@ BOOL itemIsEnabled(NSMenuItem *item) {
         [[item submenu] update];
 }
 
-// The delegate's -menuNeedsUpdate:, which may add, remove or change items.
+// The delegate's other way to fill a menu: it names the number of items, then fills each one.
+static void askDelegateForItems(NSMenu *menu, id delegate) {
+    // A callback may release the delegate, which the menu does not retain.
+    [[delegate retain] autorelease];
+
+    NSInteger count = [delegate numberOfItemsInMenu: menu];
+
+    // Apple documents a negative count as "leave the items"; taking zero as "no items" is a guess.
+    if (count < 0)
+        return;
+    while ([menu numberOfItems] > count)
+        [menu removeItemAtIndex: [menu numberOfItems] - 1];
+    while ([menu numberOfItems] < count)
+        [menu addItemWithTitle: @"" action: NULL keyEquivalent: @""];
+
+    if (![delegate respondsToSelector: @selector(menu:updateItem:atIndex:shouldCancel:)])
+        return;
+    for (NSInteger i = 0; i < count && i < [menu numberOfItems]; i++) {
+        if (![delegate menu: menu updateItem: [menu itemAtIndex: i] atIndex: i shouldCancel: NO])
+            break;
+    }
+}
+
+// The delegate's -menuNeedsUpdate:, which may add, remove or change items; without that method, the item count and
+// the items one by one. Which one macOS prefers when a delegate has both is a guess.
 static void askDelegateToUpdate(NSMenu *menu) {
-    id delegate = NS_EXTRA(NSMenu, menu)->_delegate;
+    id delegate = objc_loadWeak((id *) &NS_EXTRA(NSMenu, menu)->_delegate);
 
     if ([delegate respondsToSelector: @selector(menuNeedsUpdate:)]) {
         // The properties to update are known only during this callback (see -propertiesToUpdate).
@@ -969,6 +1031,8 @@ static void askDelegateToUpdate(NSMenu *menu) {
         } @finally {
             NS_EXTRA(NSMenu, menu)->_propertiesToUpdate = previous;
         }
+    } else if ([delegate respondsToSelector: @selector(numberOfItemsInMenu:)]) {
+        askDelegateForItems(menu, delegate);
     }
 }
 
@@ -1036,7 +1100,7 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 // equivalent for the event of its own (-menuHasKeyEquivalent:forEvent:target:action:). The first to answer
 // YES has its action sent to its target, from the menu it belongs to, and ends the search.
 - (BOOL) _delegateHandlesKeyEquivalent: (NSEvent *) event {
-    id delegate = NS_EXTRA(NSMenu, self)->_delegate;
+    id delegate = objc_loadWeak((id *) &NS_EXTRA(NSMenu, self)->_delegate);
 
     if ([delegate respondsToSelector: @selector(menuHasKeyEquivalent:forEvent:target:action:)]) {
         id target = nil;
@@ -1121,11 +1185,12 @@ static BOOL validateItem(NSMenu *menu, NSMenuItem *item) {
 }
 
 - (void) setDelegate: (id<NSMenuDelegate>) object {
-    NS_EXTRA(NSMenu, self)->_delegate = object;
+    storeWeakOwner((id *) &NS_EXTRA(NSMenu, self)->_delegate, object);
 }
 
+// A zeroing weak reference, as the public documentation declares the delegate
 - (id<NSMenuDelegate>) delegate {
-    return NS_EXTRA(NSMenu, self)->_delegate;
+    return objc_loadWeak((id *) &NS_EXTRA(NSMenu, self)->_delegate);
 }
 
 - (NSString *) _name {

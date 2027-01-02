@@ -73,6 +73,7 @@ APPKIT_EXPORT NSString *const NSOutlineViewShowHideButtonKey;
         NSInteger _outlineColumnLevels;     // the levels below the first that the outline column's width has room for
         NSInteger _deepestLevel;            // of the loaded rows
         NSInteger _leastOutlineColumnLevels; // _outlineColumnLevels at the last reload
+        CGFloat _outlineColumnIndentation;  // the width added to the outline column for those levels
         BOOL _itemsExpandedOrCollapsed;     // the next noteNumberOfRowsChanged resizes the outline column
         BOOL _autosaveExpandedItems;
         CGFloat _editingCellPadding;

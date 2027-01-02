@@ -22,6 +22,7 @@
 #import <AppKit/NSView.h>
 #import "NSGestureRecognizer-Private.h"
 #import "NSStubForwarding-Private.h"
+#import "NSWeakOwner.h"
 
 // Private. Darling has no force touch input, so the recognizer never fires.
 @interface NSImmediateActionGestureRecognizer : NSGestureRecognizer {
@@ -96,7 +97,7 @@ static const struct {
 
 - (instancetype) initWithTarget: (id) target action: (SEL) action {
     if ((self = [super init])) {
-        _target = target;
+        storeWeakOwner(&_target, target);
         _action = action;
         _enabled = YES;
         _delayedEvents = [[self class] _defaultDelayedEvents];
@@ -133,8 +134,9 @@ static const struct {
         [NSException raise: NSInvalidArgumentException
                     format: @"-[%@ %s]: only keyed archiving is supported", [self class], sel_getName(_cmd)];
     // The name and the pressure configuration aren't archived.
-    if (_target != nil)
-        [coder encodeConditionalObject: _target forKey: @"NSGestureRecognizer.target"];
+    id const target = objc_loadWeak(&_target);
+    if (target != nil)
+        [coder encodeConditionalObject: target forKey: @"NSGestureRecognizer.target"];
     if (_action != NULL)
         [coder encodeObject: NSStringFromSelector(_action) forKey: @"NSGestureRecognizer.action"];
     if (!_enabled)
@@ -147,18 +149,21 @@ static const struct {
 }
 
 - (void) dealloc {
+    objc_storeWeak(&_target, nil);
+    objc_storeWeak(&_delegate, nil);
     [_lastEvent release];
     [_pressureConfiguration release];
     [_name release];
     [super dealloc];
 }
 
+// The target and delegate are zeroing weak references, as the public documentation declares them
 - (id) target {
-    return _target;
+    return objc_loadWeak(&_target);
 }
 
 - (void) setTarget: (id) target {
-    _target = target;
+    storeWeakOwner(&_target, target);
 }
 
 - (SEL) action {
@@ -170,11 +175,11 @@ static const struct {
 }
 
 - (id<NSGestureRecognizerDelegate>) delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (void) setDelegate: (id<NSGestureRecognizerDelegate>) delegate {
-    _delegate = delegate;
+    storeWeakOwner(&_delegate, delegate);
 }
 
 - (NSView *) view {
@@ -202,6 +207,7 @@ static const struct {
 }
 
 - (void) setState: (NSGestureRecognizerState) state {
+    LOAD_DELEGATE;
     BOOL starting = _state == NSGestureRecognizerStatePossible &&
                     (state == NSGestureRecognizerStateBegan || state == NSGestureRecognizerStateEnded);
     if (starting && [_delegate respondsToSelector: @selector(gestureRecognizerShouldBegin:)] &&
@@ -209,7 +215,7 @@ static const struct {
         state = NSGestureRecognizerStateFailed;
     _state = state;
     if (state != NSGestureRecognizerStatePossible && state != NSGestureRecognizerStateFailed && _action != NULL)
-        [_target performSelector: _action withObject: self];
+        [objc_loadWeak(&_target) performSelector: _action withObject: self];
 }
 
 - (void) reset {
@@ -339,6 +345,7 @@ static const struct {
 
 // Called by NSWindow: returns NO when the recognizer does not take the event.
 - (BOOL) _receiveEvent: (NSEvent *) event {
+    LOAD_DELEGATE;
     // A press starts afresh after a recognizer finished between two events (by a timer).
     if (NSEventMaskFromType([event type]) &
         (NSEventMaskLeftMouseDown | NSEventMaskRightMouseDown | NSEventMaskOtherMouseDown))

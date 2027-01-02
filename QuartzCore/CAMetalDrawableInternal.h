@@ -85,6 +85,7 @@ class CAMetalDrawableTexture: public Indium::PrivateTexture {
 	void destroyGLObjects();
 	void createReadbackBuffer();
 	void build();
+	void buildOrUpload();
 
 public:
 	CAMetalDrawableTexture(CGSize size, Indium::PixelFormat pixelFormat, bool linearLight, bool framebufferOnly, bool exportsSemaphore, std::shared_ptr<Indium::PrivateDevice> privateDevice);

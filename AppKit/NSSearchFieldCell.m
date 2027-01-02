@@ -35,6 +35,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 @interface NSTextFieldCell (AquaRoundedBezel)
 - (CGFloat) _aquaRoundedBezelHeight;
 - (NSRect) _aquaRoundedBezelRectForFrame: (NSRect) frame inView: (NSView *) control;
+- (NSRect) _textFrameForFrame: (NSRect) frame;
 @end
 
 @interface NSSearchFieldCell ()
@@ -82,6 +83,13 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
         _sendsSearchStringImmediately = ((unsigned) flags & 0x08000000u) != 0;
         if (maximumRecents >= 0)
             _maximumRecents = maximumRecents;
+    } else {
+        _sendsWholeSearchString = [coder decodeBoolForKey: @"DarlingSendsWholeSearchString"];
+        _sendsSearchStringImmediately = [coder decodeBoolForKey: @"DarlingSendsSearchStringImmediately"];
+        if ([coder containsValueForKey: @"DarlingMaximumRecents"])
+            _maximumRecents = [coder decodeIntForKey: @"DarlingMaximumRecents"];
+        [self setRecentsAutosaveName: [coder decodeObjectForKey: @"DarlingRecentsAutosaveName"]];
+        [self setSearchMenuTemplate: [coder decodeObjectForKey: @"DarlingSearchMenuTemplate"]];
     }
     return self;
 }
@@ -106,6 +114,17 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
     [_cancelButtonCell release];
     [_searchMenuTemplate release];
     [super dealloc];
+}
+
+// Keyed only: NSCell raises for any other coder. Recent searches and the button cells are not kept,
+// as in a copy and in -initWithCoder:.
+- (void) encodeWithCoder: (NSCoder *) coder {
+    [super encodeWithCoder: coder];
+    [coder encodeBool: _sendsWholeSearchString forKey: @"DarlingSendsWholeSearchString"];
+    [coder encodeBool: _sendsSearchStringImmediately forKey: @"DarlingSendsSearchStringImmediately"];
+    [coder encodeInt: _maximumRecents forKey: @"DarlingMaximumRecents"];
+    [coder encodeObject: _autosaveName forKey: @"DarlingRecentsAutosaveName"];
+    [coder encodeObject: _searchMenuTemplate forKey: @"DarlingSearchMenuTemplate"];
 }
 
 - (id) copyWithZone: (NSZone *) zone {
@@ -237,7 +256,8 @@ static NSButtonCell *defaultButtonCell(NSString *imageName) {
 
 // The cell's own layout of its parts
 - (NSRect) _searchTextRectForBounds: (NSRect) rect {
-    NSRect result = [super titleRectForBounds: rect];
+    NSRect interior = [self isBezeled] ? [self _textFrameForFrame: rect] : rect;
+    NSRect result = [super titleRectForBounds: interior];
 
     // between the magnifying glass and the cancel button
     result.origin.x = NSMinX(rect) + 20;

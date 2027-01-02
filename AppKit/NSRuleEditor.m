@@ -8,7 +8,14 @@
 #import <AppKit/NSPopUpButton.h>
 #import <AppKit/NSTextField.h>
 #import <AppKit/NSStringDrawing.h>
+#import <AppKit/NSMenuItem.h>
 #import <Foundation/NSArray.h>
+#import <Foundation/NSComparisonPredicate.h>
+#import <Foundation/NSCompoundPredicate.h>
+#import <Foundation/NSDictionary.h>
+#import <Foundation/NSException.h>
+#import <Foundation/NSExpression.h>
+#import <Foundation/NSValue.h>
 #import <Foundation/NSIndexSet.h>
 #import <Foundation/NSNotification.h>
 #include <math.h>
@@ -27,6 +34,9 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
     NSRuleEditorRowType type;
     _NSRuleEditorModelRow *parent;  // not retained: the parent keeps the order, and owns the rows through the editor
     NSPredicateEditorRowTemplate *rowTemplate;
+    // of a row the delegate describes: the chosen criteria, from the root, and their display values
+    NSMutableArray *criteria;
+    NSMutableArray *displayValues;
     NSMutableArray *displayViews;
     NSButton *removeButton;
     NSButton *addButton;
@@ -48,6 +58,8 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
     [removeButton release];
     [addButton release];
     [rowTemplate release];
+    [criteria release];
+    [displayValues release];
     [super dealloc];
 }
 @end
@@ -57,6 +69,9 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
 - (NSPredicateEditorRowTemplate *) _templateOfRow: (NSInteger) rowIndex;
 - (BOOL) _canRemoveRowAtIndex: (NSInteger) rowIndex;
 - (void) _postRowsDidChange;
+- (BOOL) _delegateDescribesRows;
+- (void) _chooseCriteriaOfRow: (_NSRuleEditorModelRow *) row from: (NSUInteger) level;
+- (NSArray *) _criterionViewsOfRow: (_NSRuleEditorModelRow *) row atIndex: (NSInteger) rowIndex;
 - (BOOL) _row: (_NSRuleEditorModelRow *) row isUnder: (_NSRuleEditorModelRow *) ancestor;
 @end
 
@@ -174,7 +189,126 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
 
 - (NSArray *) _buildDisplayViewsForRowAtIndex: (NSInteger) rowIndex {
     NSPredicateEditorRowTemplate *tmpl = [self _templateOfRow: rowIndex];
-    return tmpl != nil ? [tmpl templateViews] : nil;
+    if (tmpl != nil)
+        return [tmpl templateViews];
+    return [self _criterionViewsOfRow: [[self _rows] objectAtIndex: rowIndex] atIndex: rowIndex];
+}
+
+- (BOOL) _delegateDescribesRows {
+    id delegate = [self delegate];
+    return [delegate respondsToSelector: @selector(ruleEditor:numberOfChildrenForCriterion:withRowType:)] &&
+           [delegate respondsToSelector: @selector(ruleEditor:child:forCriterion:withRowType:)] &&
+           [delegate respondsToSelector: @selector(ruleEditor:displayValueForCriterion:inRow:)];
+}
+
+// Fills in the criteria of a row from the given level down. At each level the row takes the child that the fewest of its
+// sibling rows have chosen after the same criteria, the first of those: new rows show something not asked for yet
+// (macOS 10.14 and 26).
+- (void) _chooseCriteriaOfRow: (_NSRuleEditorModelRow *) row from: (NSUInteger) level {
+    id delegate = [self delegate];
+    NSInteger rowIndex = [self _indexOfRow: row];
+
+    if (row->criteria == nil) {
+        row->criteria = [NSMutableArray new];
+        row->displayValues = [NSMutableArray new];
+    }
+    while ([row->criteria count] > level) {
+        [row->criteria removeLastObject];
+        [row->displayValues removeLastObject];
+    }
+    // the depth limit only stops a delegate whose criteria never end
+    while ([row->criteria count] < 64) {
+        NSUInteger depth = [row->criteria count];
+        id parent = [row->criteria lastObject];
+        NSInteger count = [delegate ruleEditor: self numberOfChildrenForCriterion: parent withRowType: row->type];
+        id best = nil;
+        NSUInteger bestUses = NSNotFound;
+
+        for (NSInteger i = 0; i < count; i++) {
+            id child = [delegate ruleEditor: self child: i forCriterion: parent withRowType: row->type];
+            NSUInteger uses = 0;
+            for (_NSRuleEditorModelRow *other in [self _rows]) {
+                if (other == row || other->parent != row->parent || [other->criteria count] <= depth)
+                    continue;
+                if ([[other->criteria subarrayWithRange: NSMakeRange(0, depth)] isEqualToArray: row->criteria] &&
+                    [[other->criteria objectAtIndex: depth] isEqual: child])
+                    uses++;
+            }
+            if (uses < bestUses) {
+                best = child;
+                bestUses = uses;
+            }
+        }
+        if (best == nil)
+            break;
+        id value = [delegate ruleEditor: self displayValueForCriterion: best inRow: rowIndex];
+        [row->criteria addObject: best];
+        [row->displayValues addObject: value != nil ? value : @""];
+    }
+}
+
+// A view given by the delegate is shown as it is; a title or menu item becomes a pop-up button of the sibling criteria.
+- (NSArray *) _criterionViewsOfRow: (_NSRuleEditorModelRow *) row atIndex: (NSInteger) rowIndex {
+    id delegate = [self delegate];
+    NSMutableArray *views = [NSMutableArray array];
+
+    for (NSUInteger level = 0; level < [row->criteria count]; level++) {
+        id value = [row->displayValues objectAtIndex: level];
+        if ([value isKindOfClass: [NSView class]]) {
+            [views addObject: value];
+            continue;
+        }
+        id parent = level > 0 ? [row->criteria objectAtIndex: level - 1] : nil;
+        NSInteger count = [delegate ruleEditor: self numberOfChildrenForCriterion: parent withRowType: row->type];
+        NSPopUpButton *popUp = [[[NSPopUpButton alloc] initWithFrame: NSMakeRect(0, 0, 0, 0) pullsDown: NO] autorelease];
+        for (NSInteger i = 0; i < count; i++) {
+            id child = [delegate ruleEditor: self child: i forCriterion: parent withRowType: row->type];
+            BOOL chosen = [child isEqual: [row->criteria objectAtIndex: level]];
+            id title = chosen ? value : [delegate ruleEditor: self displayValueForCriterion: child inRow: rowIndex];
+            NSMenuItem *item;
+            if ([title isKindOfClass: [NSMenuItem class]])
+                item = [[title copy] autorelease];
+            else
+                item = [[[NSMenuItem alloc] initWithTitle: [title isKindOfClass: [NSString class]] ? title : [title description]
+                                                   action: NULL
+                                            keyEquivalent: @""] autorelease];
+            [item setRepresentedObject: child];
+            [[popUp menu] addItem: item];
+            if (chosen)
+                [popUp selectItem: item];
+        }
+        [popUp setTag: (NSInteger) level];
+        [popUp setTarget: self];
+        [popUp setAction: @selector(_ruleEditorCriterionChosen:)];
+        [views addObject: popUp];
+    }
+    return views;
+}
+
+- (void) _discardViewsOfRow: (_NSRuleEditorModelRow *) row {
+    for (NSView *v in row->displayViews)
+        [v removeFromSuperview];
+    [row->displayViews autorelease];
+    row->displayViews = nil;
+}
+
+- (void) _ruleEditorCriterionChosen: (NSPopUpButton *) sender {
+    for (_NSRuleEditorModelRow *row in [self _rows]) {
+        if ([row->displayViews indexOfObjectIdenticalTo: sender] == NSNotFound)
+            continue;
+        NSUInteger level = (NSUInteger) [sender tag];
+        id chosen = [[sender selectedItem] representedObject];
+        if (![chosen isEqual: [row->criteria objectAtIndex: level]]) {
+            NSInteger rowIndex = [self _indexOfRow: row];
+            [row->criteria replaceObjectAtIndex: level withObject: chosen];
+            id value = [[self delegate] ruleEditor: self displayValueForCriterion: chosen inRow: rowIndex];
+            [row->displayValues replaceObjectAtIndex: level withObject: value != nil ? value : @""];
+            [self _chooseCriteriaOfRow: row from: level + 1];
+            [self _discardViewsOfRow: row];
+        }
+        [self _rowAtIndex: [self _indexOfRow: row] controlDidChange: sender];
+        return;
+    }
 }
 
 - (void) _layoutRowViewsAdjustingHeight: (BOOL) adjustHeight {
@@ -406,6 +540,8 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
     if (index < 0 || index > (NSInteger) [rows count])
         index = [rows count];
     [rows insertObject: row atIndex: index];
+    if (rowTemplate == nil && [self _delegateDescribesRows])
+        [self _chooseCriteriaOfRow: row from: 0];
     return [row autorelease];
 }
 
@@ -583,14 +719,128 @@ NSRuleEditorPredicatePartKey const NSRuleEditorPredicateCompoundType = @"NSRuleE
 }
 
 - (void) reloadCriteria {
+    if (![self _delegateDescribesRows])
+        return;
+    NSInteger count = [self numberOfRows];
+    for (NSInteger i = 0; i < count; i++) {
+        _NSRuleEditorModelRow *row = [[self _rows] objectAtIndex: i];
+        for (NSUInteger level = 0; level < [row->criteria count]; level++) {
+            id value = [[self delegate] ruleEditor: self displayValueForCriterion: [row->criteria objectAtIndex: level] inRow: i];
+            [row->displayValues replaceObjectAtIndex: level withObject: value != nil ? value : @""];
+        }
+        [self _discardViewsOfRow: row];
+    }
+    [self _layoutRowViewsAdjustingHeight: NO];
+}
+
+- (NSArray *) criteriaForRow: (NSInteger) rowIndex {
+    NSArray *criteria = ((_NSRuleEditorModelRow *) [[self _rows] objectAtIndex: rowIndex])->criteria;
+    return criteria != nil ? [[criteria copy] autorelease] : [NSArray array];
+}
+
+- (NSArray *) displayValuesForRow: (NSInteger) rowIndex {
+    NSArray *values = ((_NSRuleEditorModelRow *) [[self _rows] objectAtIndex: rowIndex])->displayValues;
+    return values != nil ? [[values copy] autorelease] : [NSArray array];
+}
+
+- (void) setCriteria: (NSArray *) criteria andDisplayValues: (NSArray *) values forRowAtIndex: (NSInteger) rowIndex {
+    if ([criteria count] != [values count])
+        [NSException raise: NSInvalidArgumentException format: @"%lu criteria with %lu display values", (unsigned long) [criteria count], (unsigned long) [values count]];
+    _NSRuleEditorModelRow *row = [[self _rows] objectAtIndex: rowIndex];
+    NSMutableArray *newCriteria = [criteria mutableCopy];
+    NSMutableArray *newValues = [values mutableCopy];
+    [self _discardViewsOfRow: row];
+    [row->criteria release];
+    [row->displayValues release];
+    row->criteria = newCriteria;
+    row->displayValues = newValues;
+    [self _postRowsDidChange];
 }
 
 - (void) reloadPredicate {
     [self _postRowsDidChange];
 }
 
+// A row's predicate comes from the parts the delegate gives for its criteria; it is nil when they are incomplete, and so
+// is that of a compound row with such a row below it. (This and -predicate: macOS 10.14 and 26.)
+- (NSPredicate *) predicateForRow: (NSInteger) rowIndex {
+    _NSRuleEditorModelRow *row = [[self _rows] objectAtIndex: rowIndex];
+    id delegate = [self delegate];
+
+    if (![delegate respondsToSelector: @selector(ruleEditor:predicatePartsForCriterion:withDisplayValue:inRow:)])
+        return nil;
+    NSMutableDictionary *parts = [NSMutableDictionary dictionary];
+    for (NSUInteger level = 0; level < [row->criteria count]; level++) {
+        NSDictionary *part = [delegate ruleEditor: self
+                       predicatePartsForCriterion: [row->criteria objectAtIndex: level]
+                                 withDisplayValue: [row->displayValues objectAtIndex: level]
+                                            inRow: rowIndex];
+        if (part != nil)
+            [parts addEntriesFromDictionary: part];
+    }
+
+    NSNumber *compoundType = [parts objectForKey: NSRuleEditorPredicateCompoundType];
+    if (compoundType != nil) {
+        NSMutableArray *subpredicates = [NSMutableArray array];
+        NSIndexSet *subrows = [self subrowIndexesForRow: rowIndex];
+        for (NSUInteger i = [subrows firstIndex]; i != NSNotFound; i = [subrows indexGreaterThanIndex: i]) {
+            NSPredicate *sub = [self predicateForRow: (NSInteger) i];
+            if (sub == nil)
+                return nil;
+            [subpredicates addObject: sub];
+        }
+        switch ([compoundType unsignedIntegerValue]) {
+        case NSAndPredicateType:
+            return [NSCompoundPredicate andPredicateWithSubpredicates: subpredicates];
+        case NSOrPredicateType:
+            return [NSCompoundPredicate orPredicateWithSubpredicates: subpredicates];
+        default:
+            // "none of": the negation of "any of"
+            if ([subpredicates count] == 0)
+                return [NSPredicate predicateWithValue: YES];
+            return [NSCompoundPredicate notPredicateWithSubpredicate: [subpredicates count] == 1
+                ? [subpredicates objectAtIndex: 0]
+                : [NSCompoundPredicate orPredicateWithSubpredicates: subpredicates]];
+        }
+    }
+
+    NSExpression *left = [parts objectForKey: NSRuleEditorPredicateLeftExpression];
+    NSExpression *right = [parts objectForKey: NSRuleEditorPredicateRightExpression];
+    NSNumber *operatorType = [parts objectForKey: NSRuleEditorPredicateOperatorType];
+    NSString *customSelector = [parts objectForKey: NSRuleEditorPredicateCustomSelector];
+    if (left == nil || right == nil || operatorType == nil)
+        return nil;
+    if (customSelector != nil)
+        return [NSComparisonPredicate predicateWithLeftExpression: left
+                                                  rightExpression: right
+                                                   customSelector: NSSelectorFromString(customSelector)];
+    return [NSComparisonPredicate
+        predicateWithLeftExpression: left
+                    rightExpression: right
+                           modifier: (NSComparisonPredicateModifier)[[parts objectForKey: NSRuleEditorPredicateComparisonModifier] unsignedIntegerValue]
+                               type: (NSPredicateOperatorType)[operatorType unsignedIntegerValue]
+                            options: [[parts objectForKey: NSRuleEditorPredicateOptions] unsignedIntegerValue]];
+}
+
+// The predicate of the only top-level row, or any of the top-level rows' predicates. A compound row with nothing below it
+// asks for nothing, so an editor that holds only that has no predicate.
 - (NSPredicate *) predicate {
-    return nil;
+    NSIndexSet *top = [self subrowIndexesForRow: -1];
+    NSMutableArray *predicates = [NSMutableArray array];
+
+    if ([top count] == 0)
+        return nil;
+    if ([top count] == 1 && [self rowTypeForRow: (NSInteger) [top firstIndex]] == NSRuleEditorRowTypeCompound &&
+        [[self subrowIndexesForRow: (NSInteger) [top firstIndex]] count] == 0)
+        return nil;
+    for (NSUInteger i = [top firstIndex]; i != NSNotFound; i = [top indexGreaterThanIndex: i]) {
+        NSPredicate *predicate = [self predicateForRow: (NSInteger) i];
+        if (predicate == nil)
+            return nil;
+        [predicates addObject: predicate];
+    }
+    return [predicates count] == 1 ? [predicates objectAtIndex: 0]
+                                   : [NSCompoundPredicate orPredicateWithSubpredicates: predicates];
 }
 
 // What a subclass that builds rows from something other than the user's clicks (a predicate editor) needs of the model.

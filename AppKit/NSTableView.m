@@ -32,6 +32,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #include <stdlib.h>
 #import <AppKit/NSPrivateConstants.h>
 #import <AppKit/NSTypeSelect.h>
+#import "NSWeakOwner.h"
+#import <objc/runtime.h>
 #import "NSTableViewStyleData.h"
 
 NSString *const NSTableViewSelectionIsChangingNotification =
@@ -109,7 +111,9 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row;
 - (NSTableRowView *) _rowViewForRow: (NSInteger) row make: (BOOL) make;
+- (NSTableRowView *) _viewsOfRow: (NSInteger) row make: (BOOL) make;
 - (void) _viewWillDrawViewsOfRow: (NSInteger) row;
+- (void) _layoutViewsOfVisibleRows;
 - (void) _removeRowViewsOutsideRows: (NSRange) rows;
 - (BOOL) _typeSelectEvent: (NSEvent *) event;
 - (void) _resetTypeSelect;
@@ -134,12 +138,95 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
 - (void) _finishEditingWithTextMovement: (NSInteger) textMovement;
 - (void) _setSelectedRowIndexes: (NSIndexSet *) value announce: (BOOL) announce;
 - (BOOL) _isGroupRow: (NSInteger) row;
-- (void) _resizeColumnsUniformlyBy: (CGFloat) delta;
+- (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width;
+- (void) _readPersistentTableColumns;
+- (void) _restoreColumnsWithSettingsFor: (NSArray *) restored;
+- (CGFloat) _indentationInWidthOfColumn: (NSTableColumn *) column;
+- (void) _writePersistentTableColumns;
+- (NSArray *) _savedSortDescriptors;
+- (void) _handSavedSortDescriptorsTo: (id) controller;
+- (void) _readPersistentSortDescriptors;
+- (void) _writePersistentSortDescriptors;
+- (void) _announceRestoredSortDescriptors;
+- (void) _resizeColumns: (NSArray *) columns uniformlyBy: (CGFloat) delta;
 - (NSInteger) _dropIndicatorRow;
 - (BOOL) _dropIndicatorIsOn;
 - (BOOL) _dataSourceWritesRows;
 - (BOOL) _dataSourceHasPasteboardWriters;
 - (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row;
+@end
+
+// The saved columns are this implementation's own format; Apple does not document
+// its format. A defaults array holds one dictionary per column, in table order.
+// Only string identifiers can be saved.
+static NSString *savedColumnsKey(NSString *name) {
+    return [@"NSTableView Columns " stringByAppendingString: name];
+}
+
+static NSString *savedSortKey(NSString *name) {
+    return [@"NSTableView Sort Descriptors " stringByAppendingString: name];
+}
+
+// The only selectors taken from or put into the defaults, which must not name an arbitrary method
+static NSString *comparisonSelector(id selectorName) {
+    for (NSString *known in [NSArray arrayWithObjects: @"compare:", @"caseInsensitiveCompare:", @"localizedCompare:",
+                                     @"localizedStandardCompare:", @"localizedCaseInsensitiveCompare:", nil])
+        if ([known isEqual: selectorName])
+            return known;
+    return nil;
+}
+
+// The saved entries that name a column; the defaults may hold anything.
+static NSArray *savedColumns(NSString *name) {
+    NSMutableArray *entries = [NSMutableArray array];
+
+    for (id entry in [[NSUserDefaults standardUserDefaults] arrayForKey: savedColumnsKey(name)])
+        if ([entry isKindOfClass: [NSDictionary class]] &&
+            [[entry objectForKey: @"identifier"] isKindOfClass: [NSString class]])
+            [entries addObject: entry];
+    return entries;
+}
+
+// Removes and returns the first column with the identifier, so that columns sharing one are matched in order.
+static NSTableColumn *takeColumn(NSMutableArray *columns, NSString *identifier) {
+    NSUInteger i, count = [columns count];
+
+    for (i = 0; i < count; i++) {
+        NSTableColumn *column = [columns objectAtIndex: i];
+
+        if ([[column identifier] isEqual: identifier]) {
+            [[column retain] autorelease];
+            [columns removeObjectAtIndex: i];
+            return column;
+        }
+    }
+    return nil;
+}
+// What happened to a row view since it was last drawn, kept on it
+enum {
+    rowAsDrawn,
+    rowMadeAhead,     // its missing cell views were asked for ahead of drawing
+    rowSentWillDraw,  // and the display cycle has sent it -viewWillDraw
+    rowCellsReloaded, // its cell views are to be asked for again
+};
+static char rowStateKey;
+
+static int rowState(NSTableRowView *rowView) {
+    return [objc_getAssociatedObject(rowView, &rowStateKey) intValue];
+}
+
+static void setRowState(NSTableRowView *rowView, int state) {
+    objc_setAssociatedObject(rowView, &rowStateKey, state == rowAsDrawn ? nil : [NSNumber numberWithInt: state],
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+
+// The display cycle sends a row view made ahead of drawing -viewWillDraw: -drawRow:clipRect: does not send it again
+@implementation NSTableRowView (NSTableViewMadeAhead)
+- (void) viewWillDraw {
+    if (rowState(self) == rowMadeAhead)
+        setRowState(self, rowSentWillDraw);
+    [super viewWillDraw];
+}
 @end
 
 @implementation NSTableView
@@ -194,6 +281,7 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
                    toObject: destination
                 withKeyPath: @"arrangedObjects"
                     options: nil];
+        [self _handSavedSortDescriptorsTo: destination];
         [self bind: @"sortDescriptors"
                    toObject: destination
                 withKeyPath: @"sortDescriptors"
@@ -205,8 +293,72 @@ const CGFloat NSTableViewDefaultRowHeight = 17.0f;
     }
 }
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    // The row views, which hold the cell views, are made again by the copy; decoded ones would be stray views
+    NSMutableArray *subviews = _subviews;
+    NSMutableArray *archived = [subviews mutableCopy];
+    for (NSView *view in [NS_EXTRA(NSTableView, self)->_rowViews allValues])
+        [archived removeObjectIdenticalTo: view];
+    _subviews = archived;
+    @try {
+        [super encodeWithCoder: coder];
+    } @finally {
+        _subviews = subviews;
+        [archived release];
+    }
+
+    unsigned flags = NS_EXTRA(NSTableView, self)->_allowsColumnReordering ? 0x80000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsColumnResizing ? 0x40000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsEmptySelection ? 0x10000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsMultipleSelection ? 0x08000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_allowsColumnSelection ? 0x04000000 : 0;
+    flags |= NS_EXTRA(NSTableView, self)->_alternatingRowBackground ? 0x00800000 : 0;
+    [coder encodeInt: flags forKey: @"NSTvFlags"];
+    [coder encodeInt: NS_EXTRA(NSTableView, self)->_columnAutoresizingStyle forKey: @"NSColumnAutoresizingStyle"];
+    [coder encodeObject: _headerView forKey: @"NSHeaderView"];
+    [coder encodeObject: _cornerView forKey: @"NSCornerView"];
+    [coder encodeObject: _tableColumns forKey: @"NSTableColumns"];
+    [coder encodeObject: _backgroundColor forKey: @"NSBackgroundColor"];
+    [coder encodeObject: _gridColor forKey: @"NSGridColor"];
+    [coder encodeFloat: _standardRowHeight forKey: @"NSRowHeight"];
+    [coder encodeFloat: _intercellSpacing.width forKey: @"NSIntercellSpacingWidth"];
+    [coder encodeFloat: _intercellSpacing.height forKey: @"NSIntercellSpacingHeight"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_selectionHighlightStyle
+                  forKey: @"NSTableViewSelectionHighlightStyle"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_rowSizeStyle forKey: @"NSTableViewRowSizeStyle"];
+    [coder encodeInt: NS_EXTRA(NSTableView, self)->_gridStyleMask forKey: @"NSGridStyleMask"];
+    [coder encodeBool: NS_EXTRA(NSTableView, self)->_allowsTypeSelect forKey: @"NSAllowsTypeSelect"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_draggingSourceMaskLocal forKey: @"NSDraggingSourceMaskForLocal"];
+    [coder encodeInteger: NS_EXTRA(NSTableView, self)->_draggingSourceMaskNonLocal
+                  forKey: @"NSDraggingSourceMaskForNonLocal"];
+    if ([NS_EXTRA(NSTableView, self)->_registeredNibs count] != 0)
+        [coder encodeObject: NS_EXTRA(NSTableView, self)->_registeredNibs forKey: @"NSTableViewArchivedReusableViewsKey"];
+    // The table keeps its own target and action, not the control's
+    [coder encodeConditionalObject: [self target] forKey: @"NSControlTarget"];
+    if (NS_EXTRA(NSTableView, self)->_action != NULL)
+        [coder encodeObject: NSStringFromSelector(NS_EXTRA(NSTableView, self)->_action) forKey: @"NSControlAction"];
+
+    // Our keys, written for what is not the default: how an Apple archive holds these is not known
+    if (NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom &&
+        NS_EXTRA(NSTableView, self)->_styledRowHeight != _standardRowHeight)
+        [coder encodeFloat: NS_EXTRA(NSTableView, self)->_styledRowHeight forKey: @"DarlingStyledRowHeight"];
+    if (_doubleAction != NULL)
+        [coder encodeObject: NSStringFromSelector(_doubleAction) forKey: @"DarlingDoubleAction"];
+    // A comparator block cannot be archived; the orders after one are dropped with it
+    NSUInteger ordered = 0;
+    for (NSSortDescriptor *descriptor in NS_EXTRA(NSTableView, self)->_sortDescriptors) {
+        if ([descriptor selector] == NULL)
+            break;
+        ordered++;
+    }
+    if (ordered != 0)
+        [coder encodeObject: [NS_EXTRA(NSTableView, self)->_sortDescriptors subarrayWithRange: NSMakeRange(0, ordered)]
+                     forKey: @"DarlingSortDescriptors"];
 }
 
 // QUIRK: clickedRow and clickedColumn answer the click only while the click is being handled (the action and
@@ -237,6 +389,15 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         unsigned flags = [keyed decodeIntForKey: @"NSTvFlags"];
 
         NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib = YES;
+        // A nib says whether it is on; without the key it is, the documented default
+        NS_EXTRA(NSTableView, self)->_allowsTypeSelect = ![keyed containsValueForKey: @"NSAllowsTypeSelect"] ||
+                [keyed decodeBoolForKey: @"NSAllowsTypeSelect"];
+        _doubleAction = NSSelectorFromString([keyed decodeObjectForKey: @"DarlingDoubleAction"]);
+        NS_EXTRA(NSTableView, self)->_sortDescriptors = [[keyed decodeObjectForKey: @"DarlingSortDescriptors"] copy];
+
+        // -target and -action answer from the table's ivars, not from the control's
+        storeWeakOwner(&NS_EXTRA(NSTableView, self)->_target, [keyed decodeObjectForKey: @"NSControlTarget"]);
+        NS_EXTRA(NSTableView, self)->_action = NSSelectorFromString([keyed decodeObjectForKey: @"NSControlAction"]);
 
         _headerView = [[keyed decodeObjectForKey: @"NSHeaderView"] retain];
         [_headerView setTableView: self];
@@ -279,6 +440,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
             // the style or the table style is set at run time.
             NS_EXTRA(NSTableView, self)->_styledRowHeight = _standardRowHeight;
         }
+        if ([keyed containsValueForKey: @"DarlingStyledRowHeight"])
+            NS_EXTRA(NSTableView, self)->_styledRowHeight = [keyed decodeFloatForKey: @"DarlingStyledRowHeight"];
         NS_EXTRA(NSTableView, self)->_selectedRowIndexes = [[NSIndexSet alloc] init];
         NS_EXTRA(NSTableView, self)->_lastSelectedRow = -1;
         NS_EXTRA(NSTableView, self)->_shiftAnchor = NS_EXTRA(NSTableView, self)->_keyAnchor = -1;
@@ -358,8 +521,8 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
         [coder decodeValuesOfObjCTypes: "@@@ff@@f::i", &headerView, &cornerView, &cols, &spacingW, &spacingH, &bgColor,
                                         &gridColor, &rowH, &action, &doubleAction, &flags];
         id aDelegate = [coder decodeObject];
-        _dataSource = [coder decodeObject];
-        NS_EXTRA(NSTableView, self)->_target = [coder decodeObject];
+        storeWeakOwner(&_dataSource, [coder decodeObject]);
+        storeWeakOwner(&NS_EXTRA(NSTableView, self)->_target, [coder decodeObject]);
         [self setDelegate: aDelegate];
 
         _headerView = headerView;
@@ -444,12 +607,19 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (void) dealloc {
+    objc_storeWeak(&_delegate, nil);
+    objc_storeWeak(&_dataSource, nil);
+    objc_storeWeak(&NS_EXTRA(NSTableView, self)->_target, nil);
     [[NSNotificationCenter defaultCenter] removeObserver: self];
     free(NS_EXTRA(NSTableView, self)->_rowHeights);
     NS_EXTRA(NSTableView, self)->_rowHeights = NULL;
     NS_EXTRA(NSTableView, self)->_rowHeightsCount = 0;
     [_headerView release];
     [_cornerView release];
+    // A column the application still holds must not message the freed table
+    for (NSTableColumn *column in _tableColumns)
+        if ([column tableView] == self)
+            [column setTableView: nil];
     [_tableColumns release];
     [_backgroundColor release];
     [_gridColor release];
@@ -471,8 +641,9 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
     [super dealloc];
 }
 
+// The target, data source and delegate are zeroing weak references, as the public documentation declares them
 - target {
-    return NS_EXTRA(NSTableView, self)->_target;
+    return objc_loadWeak(&NS_EXTRA(NSTableView, self)->_target);
 }
 
 - (SEL) action {
@@ -484,11 +655,11 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - dataSource {
-    return _dataSource;
+    return objc_loadWeak(&_dataSource);
 }
 
 - delegate {
-    return _delegate;
+    return objc_loadWeak(&_delegate);
 }
 
 - (NSTableHeaderView *) headerView {
@@ -638,6 +809,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 // after the nib is loaded, by which time the nib's bindings are made.
 // Observed on macOS 26.7.3 and Mac OS X 10.14.4 (tests/appkit-table-data-source-check.m).
 - (void) _checkDataSource {
+    LOAD_DATA_SOURCE;
     NS_EXTRA(NSTableView, self)->_dataSourceCheckPending = NO;
     if (_dataSource == nil || [self _binderForBinding: @"content"] != nil ||
         [_dataSource respondsToSelector: @selector(numberOfRowsInTableView:)])
@@ -653,6 +825,7 @@ static void sendClickAction(NSTableView *table, NSInteger clickCount) {
 }
 
 - (NSInteger) numberOfRows {
+    LOAD_DATA_SOURCE;
     if (NS_EXTRA(NSTableView, self)->_dataSourceCheckPending && !NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib)
         [self _checkDataSource];
 
@@ -739,6 +912,7 @@ static CGFloat styledRowHeightForStyle(NSTableViewRowSizeStyle rowSizeStyle,
 }
 
 - (void) _updateLayoutForStyledRowHeightChange {
+    LOAD_DELEGATE;
     if (NS_EXTRA(NSTableView, self)->_rowSizeStyle != NSTableViewRowSizeStyleCustom)
         NS_EXTRA(NSTableView, self)->_styledRowHeight =
                 styledRowHeightForStyle([self effectiveRowSizeStyle], [self style]);
@@ -945,6 +1119,28 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     return -1;
 }
 
+// A page does not end inside a row. Cells that are not views are no subviews, so NSView cannot see them.
+- (void) adjustPageHeightNew: (CGFloat *) adjust
+                         top: (CGFloat) top
+                      bottom: (CGFloat) bottom
+                       limit: (CGFloat) limit
+{
+    const CGFloat tolerance = 0.01;
+    CGFloat edge = *adjust;
+    // an edge within the tolerance above a row belongs to that row
+    NSInteger row = [self rowAtPoint: NSMakePoint(0, edge + tolerance)];
+
+    // the end of the view is not a page break: a row it cuts gets no page of its own
+    if (row >= 0 && edge < NSMaxY([self bounds]) - tolerance) {
+        CGFloat start = NSMinY([self rectOfRow: row]);
+
+        if (start < edge - tolerance && start >= limit - tolerance && start > top + tolerance)
+            *adjust = MAX(start, limit);
+    }
+
+    [super adjustPageHeightNew: adjust top: top bottom: bottom limit: limit];
+}
+
 - (NSInteger) columnAtPoint: (NSPoint) point {
     NSInteger column = -1;
     NSRange range;
@@ -1012,7 +1208,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setTarget: target {
-    NS_EXTRA(NSTableView, self)->_target = target;
+    storeWeakOwner(&NS_EXTRA(NSTableView, self)->_target, target);
 }
 
 - (void) setAction: (SEL) action {
@@ -1024,7 +1220,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setDataSource: dataSource {
-    _dataSource = dataSource;
+    storeWeakOwner(&_dataSource, dataSource);
+    [self _announceRestoredSortDescriptors];
     if (NS_EXTRA(NSTableView, self)->_awaitingAwakeFromNib)
         NS_EXTRA(NSTableView, self)->_dataSourceCheckPending = YES;
     else
@@ -1053,7 +1250,8 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
                                                             name: notes[i].name
                                                           object: self];
 
-    _delegate = delegate;
+    storeWeakOwner(&_delegate, delegate);
+    LOAD_DELEGATE;
 
     for (i = 0; notes[i].name != nil; ++i)
         if ([_delegate respondsToSelector: notes[i].selector])
@@ -1116,11 +1314,18 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self setNeedsDisplay: YES];
 }
 
-// The name is kept and returned. Saving and restoring the columns under it is not done.
 - (void) setAutosaveName: (NSString *) name {
+    // Documented: nil removes the saved state
+    if (name == nil && [NS_EXTRA(NSTableView, self)->_autosaveName length] > 0) {
+        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+
+        [defaults removeObjectForKey: savedColumnsKey(NS_EXTRA(NSTableView, self)->_autosaveName)];
+        [defaults removeObjectForKey: savedSortKey(NS_EXTRA(NSTableView, self)->_autosaveName)];
+    }
     name = [name copy];
     [NS_EXTRA(NSTableView, self)->_autosaveName release];
     NS_EXTRA(NSTableView, self)->_autosaveName = name;
+    [self _readPersistentTableColumns];
 }
 
 // deprecated in OS X >= 10.3
@@ -1165,7 +1370,11 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setAutosaveTableColumns: (BOOL) flag {
+    BOOL old = NS_EXTRA(NSTableView, self)->_autosaveTableColumns;
+
     NS_EXTRA(NSTableView, self)->_autosaveTableColumns = flag;
+    if (!old && flag)
+        [self _readPersistentTableColumns];
 }
 
 // row background and grid attributes for OS X >= 10.3
@@ -1218,6 +1427,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (void) addTableColumn: (NSTableColumn *) column {
     [_tableColumns addObject: column];
     [column setTableView: self];
+    [self _restoreColumnsWithSettingsFor: [NSArray arrayWithObject: column]];
     [self reloadData];
     [_headerView setNeedsDisplay: YES];
 }
@@ -1252,6 +1462,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
     [self _recycleAllCellViews];
     [self setNeedsDisplay: YES];
     [_headerView setNeedsDisplay: YES];
+    [self _writePersistentTableColumns];
     if (notify)
         [self _noteColumnDidMoveFrom: columnIndex to: newIndex];
 }
@@ -1277,6 +1488,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 - (id) dataSourceObjectValueForTableColumn: (NSTableColumn *) tableColumn
                                        row: (NSInteger) row
 {
+    LOAD_DATA_SOURCE;
     if ([self _delegateMakesCellViews])
         return nil;
 
@@ -1415,6 +1627,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 }
 
 - (void) setSortDescriptors: (NSArray *) value {
+    LOAD_DATA_SOURCE;
     if (NS_EXTRA(NSTableView, self)->_sortDescriptors != value) {
         NSArray *old = [NS_EXTRA(NSTableView, self)->_sortDescriptors autorelease];
         NS_EXTRA(NSTableView, self)->_sortDescriptors = [value copy];
@@ -1996,6 +2209,9 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
         [self _recycleView: [views objectForKey: key]];
         [views removeObjectForKey: key];
     }
+    for (NSNumber *key in NS_EXTRA(NSTableView, self)->_rowViews)
+        if ([rowIndexes containsIndex: [key integerValue]])
+            setRowState([NS_EXTRA(NSTableView, self)->_rowViews objectForKey: key], rowCellsReloaded);
     [self setNeedsDisplay: YES];
 }
 
@@ -2045,7 +2261,7 @@ static CGFloat rowHeightAtIndex(NSTableView *self, NSInteger index) {
 
         // What the others leave goes to the last column, which stops at its minimum width.
         lastWidth += [lastColumn width];
-        [lastColumn setWidth: MAX(lastWidth, [lastColumn minWidth])];
+        [self _resizeColumn: lastColumn toWidth: MAX(lastWidth, [lastColumn minWidth])];
 
         [self setNeedsDisplay: YES];
     }
@@ -2430,9 +2646,24 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // Moves the width the columns miss (or exceed) relative to the clip view onto
 // the columns the autoresizing style names. Columns stop at their minimum and
 // maximum widths, and what a column cannot absorb passes to the next one.
+// The uniform and the sequential styles only resize columns with
+// NSTableColumnAutoresizingMask: the mask "allows the table column to resize
+// automatically in response to resizing the table view", and the sequential
+// styles run over the "auto-resizable" columns (AppKit documentation).
 - (void) _autoresizeColumnsToFitClipView {
     NSTableViewColumnAutoresizingStyle style = NS_EXTRA(NSTableView, self)->_columnAutoresizingStyle;
     NSArray *shown = [self _shownTableColumns];
+
+    if (style == NSTableViewUniformColumnAutoresizingStyle || style == NSTableViewSequentialColumnAutoresizingStyle ||
+        style == NSTableViewReverseSequentialColumnAutoresizingStyle) {
+        NSMutableArray *resizable = [NSMutableArray arrayWithCapacity: [shown count]];
+
+        for (NSTableColumn *column in shown)
+            if (([column resizingMask] & NSTableColumnAutoresizingMask) != 0)
+                [resizable addObject: column];
+        shown = resizable;
+    }
+
     NSInteger count = [shown count];
 
     if (count == 0 || ![[self superview] isKindOfClass: [NSClipView class]])
@@ -2454,7 +2685,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     NSInteger i;
 
     if (style == NSTableViewUniformColumnAutoresizingStyle) {
-        [self _resizeColumnsUniformlyBy: delta];
+        [self _resizeColumns: shown uniformlyBy: delta];
     } else {
         // Sequential runs from the last column towards the first, the reverse
         // style from the first towards the last, and the first-column style
@@ -2466,14 +2697,14 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
             NSTableColumn *column = [shown objectAtIndex: fromLast ? count - 1 - i : i];
             CGFloat before = [column width];
 
-            [column setWidth: before + delta];
+            [self _resizeColumn: column toWidth: before + delta];
             delta -= [column width] - before;
         }
     }
     [self setNeedsDisplay: YES];
 }
 
-// Spreads delta over the shown columns in whole points. A round gives each column in turn the share delta / count
+// Spreads delta over the columns given in whole points. A round gives each column in turn the share delta / count
 // rounded to the nearest point (a column takes no more than what is left of delta), the last columns getting
 // less, and a column that reaches its minimum or maximum width takes no more in the next rounds; the part it
 // could not take is spread the same way over the columns that did take their share, until delta is used up, so
@@ -2487,9 +2718,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // five columns of 50 to 90 (maximum width 100) 103 wider: 75 84 94 100 100, with maximum width 1000:
 // 71 81 91 101 109; 53 narrower: 39 49 59 69 81.
 // Test: tests/appkit-table-column-autoresizing.m
-- (void) _resizeColumnsUniformlyBy: (CGFloat) delta {
-    NSMutableArray *columns = [[[self _shownTableColumns] mutableCopy] autorelease];
-
+- (void) _resizeColumns: (NSArray *) columns uniformlyBy: (CGFloat) delta {
     while ([columns count] > 0 && fabs(delta) >= 1) {
         CGFloat sign = delta > 0 ? 1 : -1;
         CGFloat share = round(delta / [columns count]);
@@ -2504,7 +2733,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
             CGFloat before = [column width];
             CGFloat wanted = before + (fabs(share) < fabs(delta) ? share : delta);
 
-            [column setWidth: wanted];
+            [self _resizeColumn: column toWidth: wanted];
             delta -= [column width] - before;
             if ([column width] == wanted)
                 [remaining addObject: column];
@@ -2607,6 +2836,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) delegateShouldSelectTableColumn: (NSTableColumn *) tableColumn {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:
                                                shouldSelectTableColumn:)])
         return [_delegate tableView: self shouldSelectTableColumn: tableColumn];
@@ -2615,6 +2845,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) delegateShouldSelectRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:shouldSelectRow:)])
         return [_delegate tableView: self shouldSelectRow: row];
 
@@ -2625,6 +2856,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
                    forTableColumn: (NSTableColumn *) tableColumn
                               row: (NSInteger) row
 {
+    LOAD_DATA_SOURCE;
     if ([_dataSource respondsToSelector: @selector
                      (tableView:setObjectValue:forTableColumn:row:)])
         [_dataSource tableView: self
@@ -2736,6 +2968,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 - (BOOL) delegateShouldEditTableColumn: (NSTableColumn *) tableColumn
                                    row: (NSInteger) row
 {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:
                                                shouldEditTableColumn:row:)])
         return [_delegate tableView: self
@@ -2754,6 +2987,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (void) drawRect: (NSRect) clipRect {
+    LOAD_DELEGATE;
     NSRange visibleRows;
     NSInteger drawThisRow, numberOfRows = [self numberOfRows];
 
@@ -2832,6 +3066,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // row. Programmatic changes (selectRowIndexes:byExtendingSelection:) are not
 // subject to the delegate.
 - (NSIndexSet *) _delegateFilteredSelection: (NSIndexSet *) proposed {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:selectionIndexesForProposedSelection:)]) {
         NSIndexSet *result = [_delegate tableView: self selectionIndexesForProposedSelection: proposed];
 
@@ -2955,6 +3190,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) delegateSelectionShouldChange {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector
                    (selectionShouldChangeInTableView:)])
         return [_delegate selectionShouldChangeInTableView: self];
@@ -2996,6 +3232,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) dataSourceCanSetObjectValue {
+    LOAD_DATA_SOURCE;
     return [_dataSource respondsToSelector: @selector
                         (tableView:setObjectValue:forTableColumn:row:)];
 }
@@ -3042,6 +3279,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     // Button cells track the mouse by default; the delegate can change that for any cell
     BOOL tracksCell = [clickedCell isKindOfClass: [NSButtonCell class]];
 
+    LOAD_DELEGATE;
     if (clickedColumnObject != nil &&
         [_delegate respondsToSelector: @selector(tableView:shouldTrackCell:forTableColumn:row:)])
         tracksCell = [_delegate tableView: self
@@ -3139,6 +3377,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
                 NSPasteboard *pasteboard =
                         [NSPasteboard pasteboardWithName: NSDragPboard];
+                LOAD_DATA_SOURCE;
                 if ([self _dataSourceHasPasteboardWriters]) {
                     // The rows' writers are the dragging session's items; a row without one stays out
                     NSMutableArray *items = [NSMutableArray array];
@@ -3295,6 +3534,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // Double-clicking the divider after a column: the delegate may name the width.
 - (void) _sizeColumnToFit: (NSInteger) columnIndex {
+    LOAD_DELEGATE;
     NSTableColumn *column = [_tableColumns objectAtIndex: columnIndex];
     CGFloat oldWidth = [column width], width;
 
@@ -3319,7 +3559,8 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 // first columns).
 - (void) sizeToFit {
     if ([[self superview] isKindOfClass: [NSClipView class]])
-        [self _resizeColumnsUniformlyBy: [[self superview] bounds].size.width - [self _displayWidthOfColumns]];
+        [self _resizeColumns: [self _shownTableColumns]
+                 uniformlyBy: [[self superview] bounds].size.width - [self _displayWidthOfColumns]];
     [self tile];
 }
 
@@ -3340,15 +3581,18 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // The data source can give the rows to drag: as pasteboard writers, which come first, or onto a pasteboard
 - (BOOL) _dataSourceHasPasteboardWriters {
+    LOAD_DATA_SOURCE;
     return [_dataSource respondsToSelector: @selector(tableView:pasteboardWriterForRow:)];
 }
 
 - (BOOL) _dataSourceWritesRows {
+    LOAD_DATA_SOURCE;
     return [self _dataSourceHasPasteboardWriters] ||
            [_dataSource respondsToSelector: @selector(tableView:writeRowsWithIndexes:toPasteboard:)];
 }
 
 - (id<NSPasteboardWriting>) _pasteboardWriterForRow: (NSInteger) row {
+    LOAD_DATA_SOURCE;
     return [_dataSource tableView: self pasteboardWriterForRow: row];
 }
 
@@ -3359,6 +3603,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (void) draggingSession: (NSDraggingSession *) session willBeginAtPoint: (NSPoint) screenPoint {
+    LOAD_DATA_SOURCE;
     NSIndexSet *rows = NS_EXTRA(NSTableView, self)->_draggedRows ?: [NSIndexSet indexSet];
     if ([_dataSource respondsToSelector: @selector(tableView:draggingSession:willBeginAtPoint:forRowIndexes:)])
         [_dataSource tableView: self draggingSession: session willBeginAtPoint: screenPoint forRowIndexes: rows];
@@ -3368,6 +3613,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
             endedAtPoint: (NSPoint) screenPoint
                operation: (NSDragOperation) operation
 {
+    LOAD_DATA_SOURCE;
     if ([_dataSource respondsToSelector: @selector(tableView:draggingSession:endedAtPoint:operation:)])
         [_dataSource tableView: self draggingSession: session endedAtPoint: screenPoint operation: operation];
     [NS_EXTRA(NSTableView, self)->_draggedRows release];
@@ -3426,10 +3672,12 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // The data source's side of a drop. NSOutlineView overrides these to ask its data source about items.
 - (BOOL) _dataSourceValidatesDrops {
+    LOAD_DATA_SOURCE;
     return [_dataSource respondsToSelector: @selector(tableView:validateDrop:proposedRow:proposedDropOperation:)];
 }
 
 - (NSDragOperation) _dataSourceValidateDrop: (id<NSDraggingInfo>) info {
+    LOAD_DATA_SOURCE;
     return [_dataSource tableView: self
                      validateDrop: info
                       proposedRow: NS_EXTRA(NSTableView, self)->_draggingRow
@@ -3437,6 +3685,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) _dataSourceAcceptDrop: (id<NSDraggingInfo>) info {
+    LOAD_DATA_SOURCE;
     if (![_dataSource respondsToSelector: @selector(tableView:acceptDrop:row:dropOperation:)])
         return NO;
     return [_dataSource tableView: self
@@ -3447,6 +3696,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // A drop forced on a table whose data source validates no drops
 - (BOOL) _dataSourceAcceptUnvalidatedDrop: (id<NSDraggingInfo>) info {
+    LOAD_DATA_SOURCE;
     // QUIRK: a drop that reaches a table whose data source implements no validateDrop (the drag itself
     // was refused, so this is only a drop forced on the table) still goes to acceptDrop, with the
     // target row -2 and NSTableViewDropOn; a data source without acceptDrop is not asked.
@@ -3611,6 +3861,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (NSString *) _typeSelectStringForColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:typeSelectStringForTableColumn:row:)])
         return [_delegate tableView: self typeSelectStringForTableColumn: column row: row];
 
@@ -3622,11 +3873,13 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (BOOL) _shouldTypeSelectForEvent: (NSEvent *) event withCurrentSearchString: (NSString *) search {
+    LOAD_DELEGATE;
     return ![_delegate respondsToSelector: @selector(tableView:shouldTypeSelectForEvent:withCurrentSearchString:)] ||
         [_delegate tableView: self shouldTypeSelectForEvent: event withCurrentSearchString: search];
 }
 
 - (NSInteger) _typeSelectMatchFromRow: (NSInteger) startRow toRow: (NSInteger) endRow forString: (NSString *) search {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:nextTypeSelectMatchFromRow:toRow:forString:)])
         return [_delegate tableView: self nextTypeSelectMatchFromRow: startRow toRow: endRow forString: search];
 
@@ -3690,7 +3943,10 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     }
     // A search that finds nothing keeps the text that last matched
     NS_EXTRA(NSTableView, self)->_typeSelectTime = now;
-    return YES;
+    // QUIRK: a key that finds no row is not used up: it goes on up the responder chain, also in the middle of a search.
+    // Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2); Mac OS X 10.14.4 not observed.
+    // Test: tests/appkit-table-type-select-passes-keys.m
+    return match >= 0 && match < numberOfRows;
 }
 
 - (void) keyDown: (NSEvent *) event {
@@ -3736,6 +3992,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 }
 
 - (NSString *) view: (NSView *) view stringForToolTip: (NSToolTipTag) tag point: (NSPoint) point userData: (void *) data {
+    LOAD_DELEGATE;
     NSInteger row = [self rowAtPoint: point], column = [self columnAtPoint: point];
 
     if (view != self || row < 0 || column < 0 ||
@@ -3770,8 +4027,182 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
     [self _moveUp: NO extend: YES];
 }
 
-- (void)_writePersistentTableColumns {
-    NSUnimplementedMethod();
+- (void) _resizeColumn: (NSTableColumn *) column toWidth: (CGFloat) width {
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions++;
+    [column setWidth: width];
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions--;
+}
+
+- (void) _writePersistentTableColumns {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0 ||
+        NS_EXTRA(NSTableView, self)->_columnSavingSuspensions > 0)
+        return;
+
+    NSMutableArray *entries = [NSMutableArray array];
+    NSMutableArray *unsaved = [NSMutableArray arrayWithArray: _tableColumns];
+
+    for (NSTableColumn *column in _tableColumns)
+        if ([[column identifier] isKindOfClass: [NSString class]])
+            [entries addObject: [NSDictionary
+                    dictionaryWithObjectsAndKeys: [column identifier], @"identifier",
+                                                  [NSNumber numberWithDouble:
+                                                          MAX([column width] - [self _indentationInWidthOfColumn: column],
+                                                              [column minWidth])], @"width",
+                                                  [NSNumber numberWithBool: [column isHidden]], @"hidden", nil]];
+
+    // A column that is not in the table now (not added yet, or removed) keeps its entry and place
+    NSArray *old = savedColumns(name);
+    NSUInteger i, count = [old count];
+
+    for (i = 0; i < count; i++) {
+        NSDictionary *entry = [old objectAtIndex: i];
+
+        if (takeColumn(unsaved, [entry objectForKey: @"identifier"]) == nil)
+            [entries insertObject: entry atIndex: MIN(i, [entries count])];
+    }
+
+    if ([entries count] > 0)
+        [[NSUserDefaults standardUserDefaults] setObject: entries forKey: savedColumnsKey(name)];
+}
+
+// An outline view widens its outline column for the expanded levels, which is not saved
+- (CGFloat) _indentationInWidthOfColumn: (NSTableColumn *) column {
+    return 0;
+}
+
+- (void) _readPersistentTableColumns {
+    [self _restoreColumnsWithSettingsFor: _tableColumns];
+    [self _readPersistentSortDescriptors];
+}
+
+// Called for a click on a column header only: a program's own setSortDescriptors: saves nothing, so that the
+// order it sets at start, or the empty one of a controller being bound, does not replace the user's
+- (void) _writePersistentSortDescriptors {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0)
+        return;
+
+    NSMutableArray *entries = [NSMutableArray array];
+
+    // A comparator block has no selector. The orders after one that cannot be saved are dropped with it.
+    for (NSSortDescriptor *descriptor in NS_EXTRA(NSTableView, self)->_sortDescriptors) {
+        SEL selector = [descriptor selector];
+        NSString *known = selector != NULL ? comparisonSelector(NSStringFromSelector(selector)) : nil;
+
+        if (known == nil || [descriptor key] == nil)
+            break;
+        [entries addObject: [NSDictionary
+                dictionaryWithObjectsAndKeys: [descriptor key], @"key",
+                                              [NSNumber numberWithBool: [descriptor ascending]], @"ascending",
+                                              known, @"selector", nil]];
+    }
+    if ([entries count] > 0)
+        [[NSUserDefaults standardUserDefaults] setObject: entries forKey: savedSortKey(name)];
+    else
+        [[NSUserDefaults standardUserDefaults] removeObjectForKey: savedSortKey(name)];
+}
+
+- (NSArray *) _savedSortDescriptors {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0)
+        return nil;
+
+    NSMutableArray *descriptors = [NSMutableArray array];
+
+    for (id entry in [[NSUserDefaults standardUserDefaults] arrayForKey: savedSortKey(name)]) {
+        if (![entry isKindOfClass: [NSDictionary class]])
+            break;
+
+        id key = [entry objectForKey: @"key"];
+        id ascending = [entry objectForKey: @"ascending"];
+        NSString *selector = comparisonSelector([entry objectForKey: @"selector"]);
+
+        if (![key isKindOfClass: [NSString class]] || ![ascending isKindOfClass: [NSNumber class]] || selector == nil)
+            break;
+        [descriptors addObject: [NSSortDescriptor sortDescriptorWithKey: key
+                                                              ascending: [ascending boolValue]
+                                                               selector: NSSelectorFromString(selector)]];
+    }
+    return descriptors;
+}
+
+- (void) _readPersistentSortDescriptors {
+    NSArray *descriptors = [self _savedSortDescriptors];
+
+    if ([descriptors count] == 0)
+        return;
+    NS_EXTRA(NSTableView, self)->_restoredSortUnannounced = [self dataSource] == nil;
+    [self setSortDescriptors: descriptors];
+    [_headerView setNeedsDisplay: YES];
+}
+
+// The first bind copies the controller's order to the table, so a controller without one gets the saved order first
+- (void) _handSavedSortDescriptorsTo: (id) controller {
+    NSArray *descriptors = [self _savedSortDescriptors];
+
+    if ([descriptors count] > 0 && [[controller sortDescriptors] count] == 0)
+        [controller setSortDescriptors: descriptors];
+}
+
+// An application sorts its rows when it hears of the sort order, so a data source set after the restore hears of it too
+- (void) _announceRestoredSortDescriptors {
+    id dataSource = [self dataSource];
+
+    if (!NS_EXTRA(NSTableView, self)->_restoredSortUnannounced || dataSource == nil)
+        return;
+    NS_EXTRA(NSTableView, self)->_restoredSortUnannounced = NO;
+    if ([dataSource respondsToSelector: @selector(tableView:sortDescriptorsDidChange:)])
+        [dataSource tableView: self sortDescriptorsDidChange: [NSArray array]];
+    if ([self isKindOfClass: [NSOutlineView class]] &&
+        [dataSource respondsToSelector: @selector(outlineView:sortDescriptorsDidChange:)])
+        [dataSource outlineView: (NSOutlineView *) self sortDescriptorsDidChange: [NSArray array]];
+}
+
+// Puts the columns in the saved order, and gives the saved width and hidden state to the ones in restored
+- (void) _restoreColumnsWithSettingsFor: (NSArray *) restored {
+    NSString *name = NS_EXTRA(NSTableView, self)->_autosaveName;
+
+    if (!NS_EXTRA(NSTableView, self)->_autosaveTableColumns || [name length] == 0)
+        return;
+
+    NSMutableArray *unmatched = [NSMutableArray arrayWithArray: _tableColumns];
+    NSMutableArray *matched = [NSMutableArray array];
+
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions++;
+    for (NSDictionary *entry in savedColumns(name)) {
+        NSTableColumn *column = takeColumn(unmatched, [entry objectForKey: @"identifier"]);
+        id width = [entry objectForKey: @"width"];
+        id hidden = [entry objectForKey: @"hidden"];
+
+        if (column == nil)
+            continue;
+        [matched addObject: column];
+        if ([restored indexOfObjectIdenticalTo: column] == NSNotFound)
+            continue;
+        // The bounds also reject NaN; -setWidth: applies the column's own limits
+        if ([width isKindOfClass: [NSNumber class]] && [width doubleValue] > 0 && [width doubleValue] <= 100000)
+            [column setWidth: [width doubleValue] + [self _indentationInWidthOfColumn: column]];
+        if ([hidden isKindOfClass: [NSNumber class]])
+            [column setHidden: [hidden boolValue]];
+    }
+
+    // The saved columns take their saved order in the places they occupy; the others stay where they are
+    NSMutableArray *order = [NSMutableArray arrayWithArray: _tableColumns];
+    NSUInteger i, next = 0, count = [order count];
+
+    for (i = 0; i < count; i++)
+        if ([unmatched indexOfObjectIdenticalTo: [order objectAtIndex: i]] == NSNotFound)
+            [order replaceObjectAtIndex: i withObject: [matched objectAtIndex: next++]];
+    for (i = 0; i < count; i++)
+        [self _moveColumn: [_tableColumns indexOfObjectIdenticalTo: [order objectAtIndex: i]] toColumn: i notify: NO];
+    NS_EXTRA(NSTableView, self)->_columnSavingSuspensions--;
+
+    if ([matched count] > 0)
+        [self tile];
 }
 
 - (void) registerNib: (NSNib *) nib forIdentifier: (NSString *) identifier {
@@ -3887,6 +4318,7 @@ static void fillBackgroundRect(NSColor *color, NSRect rect) {
 
 // Group rows come from the delegate (tableView:isGroupRow:) and span all columns.
 - (BOOL) _isGroupRow: (NSInteger) row {
+    LOAD_DELEGATE;
     return [_delegate respondsToSelector: @selector(tableView:isGroupRow:)] &&
            [_delegate tableView: self isGroupRow: row];
 }
@@ -3964,26 +4396,31 @@ static NSNumber *CellViewKey(NSInteger row, NSInteger column, BOOL group) {
 }
 
 - (NSTableRowView *) _delegateRowViewForRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:rowViewForRow:)])
         return [_delegate tableView: self rowViewForRow: row];
     return nil;
 }
 
 - (BOOL) _delegateSuppliesRowHeights {
+    LOAD_DELEGATE;
     return ![self usesAutomaticRowHeights] && _delegate != nil &&
            [_delegate respondsToSelector: @selector(tableView:heightOfRow:)];
 }
 
 - (CGFloat) _delegateHeightOfRow: (NSInteger) row {
+    LOAD_DELEGATE;
     return [_delegate tableView: self heightOfRow: row];
 }
 
 - (void) _delegateDidAddRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:didAddRowView:forRow:)])
         [_delegate tableView: self didAddRowView: rowView forRow: row];
 }
 
 - (void) _delegateDidRemoveRowView: (NSTableRowView *) rowView forRow: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:didRemoveRowView:forRow:)])
         [_delegate tableView: self didRemoveRowView: rowView forRow: row];
 }
@@ -4042,24 +4479,92 @@ static void markSubtreeNeedsDisplay(NSView *view) {
         markSubtreeNeedsDisplay(subview);
 }
 
-// The row views and cell views of a view-based table are made while it draws, after the display cycle sent -viewWillDraw
-// down the hierarchy. NSView documents that in response to a display method the view recurses down the view hierarchy
-// sending -viewWillDraw to the views involved, and that a subclass can use it to move or resize views ("or take other
-// actions that can best be deferred until they are required for drawing"). A cell view that places its label there,
-// from the frame it was made with, has to be sent it before its first drawing: the table makes the views a row is
-// missing (a row view that stayed when its cell views were reloaded has none), and sends the row view, when it needs
-// display (a cell view the table makes needs display, and so does its row view), -viewWillDraw before the row is drawn;
-// it passes it on to the cell views.
-// Test: tests/appkit-outline-view-label-subview.m
-- (void) _viewWillDrawViewsOfRow: (NSInteger) row {
+// The row view of a row, with its cell views in place; make asks for the ones the row is missing
+- (NSTableRowView *) _viewsOfRow: (NSInteger) row make: (BOOL) make {
     NSTableRowView *rowView = [self _rowViewForRow: row make: YES];
     BOOL group = [self _isGroupRow: row];
 
     for (NSInteger column = 0; column < (group ? 1 : (NSInteger) [_tableColumns count]); column++)
         if (group || ![[_tableColumns objectAtIndex: column] isHidden])
-            [self _cellViewAtColumn: column row: row make: YES];
-    if ([rowView needsDisplay])
+            [self _cellViewAtColumn: column row: row make: make];
+    return rowView;
+}
+
+// NSView documents that in response to a display method the view recurses down the view hierarchy sending -viewWillDraw
+// to the views involved, and that a subclass can use it to move or resize views ("or take other actions that can best be
+// deferred until they are required for drawing"). A cell view that places its label there, from the frame it was made
+// with, has to be sent it before its first drawing. -drawRow:clipRect: makes the views a row is still missing (-display
+// and -cacheDisplayInRect:toBitmapImageRep: send no -viewWillDraw) and sends the row view -viewWillDraw when it needs
+// display; it passes it on to the cell views.
+// Test: tests/appkit-outline-view-label-subview.m
+- (void) _viewWillDrawViewsOfRow: (NSInteger) row {
+    NSTableRowView *made = [NS_EXTRA(NSTableView, self)->_rowViews objectForKey: [NSNumber numberWithInteger: row]];
+    int state = made != nil ? rowState(made) : rowAsDrawn;
+    // not asked again for a cell view the delegate just answered nil for
+    NSTableRowView *rowView = [self _viewsOfRow: row make: state == rowAsDrawn || state == rowCellsReloaded];
+
+    setRowState(rowView, rowAsDrawn);
+    if (state != rowSentWillDraw && [rowView needsDisplay])
         [rowView viewWillDraw];
+}
+
+static BOOL subtreeNeedsLayout(NSView *view) {
+    if ([view needsLayout])
+        return YES;
+    for (NSView *subview in [view subviews])
+        if (subtreeNeedsLayout(subview))
+            return YES;
+    return NO;
+}
+
+// Whether a row has a view to make, resize or lay out. It is asked at every redraw, so it does not take the row's
+// rectangle, which costs a walk over the rows above.
+- (BOOL) _rowNeedsLayout: (NSInteger) row {
+    // not through -_rowViewForRow:make:, which walks the rows and resizes the view
+    NSTableRowView *rowView = [NS_EXTRA(NSTableView, self)->_rowViews objectForKey: [NSNumber numberWithInteger: row]];
+
+    // A cell view the delegate answers nil for is not missing: only a reload makes a row ask again
+    return rowView == nil || rowState(rowView) == rowCellsReloaded ||
+           NSHeight([rowView frame]) != rowHeightAtIndex(self, row) + _intercellSpacing.height ||
+           NSWidth([rowView frame]) != [self _widthOfRows] || subtreeNeedsLayout(rowView);
+}
+
+// The window's layout pass is over when the table draws, so the rows it shows are made and laid out before that, from
+// -viewWillDraw (the clip view's too, as a scroll marks only that one): -drawRect: then sees what a cell view's -layout
+// changed (row heights, a reload). That can leave rows to do, so this repeats, a bounded number of times for a -layout
+// that changes the table every time.
+// Test: tests/appkit-table-cell-layout-before-drawing.m
+- (void) _layoutViewsOfVisibleRows {
+    static const int kMaxPasses = 4;
+
+    if (![self _delegateMakesCellViews])
+        return;
+    for (int pass = 0; pass < kMaxPasses; pass++) {
+        NSRange rows = [self rowsInRect: NSIntegralRect([self visibleRect])];
+        BOOL worked = NO;
+
+        for (NSUInteger row = rows.location; row < NSMaxRange(rows) && (NSInteger) row < [self numberOfRows]; row++) {
+            if (![self _rowNeedsLayout: row])
+                continue;
+            NSTableRowView *old = [NS_EXTRA(NSTableView, self)->_rowViews
+                    objectForKey: [NSNumber numberWithUnsignedInteger: row]];
+            // a new row view asks for its cell views as it is made
+            BOOL ask = old != nil && (rowState(old) == rowAsDrawn || rowState(old) == rowCellsReloaded);
+            // retained: an application's -layout may reload the table, which lets go of the row view
+            NSTableRowView *rowView = [[[self _viewsOfRow: row make: ask] retain] autorelease];
+
+            setRowState(rowView, rowMadeAhead);
+            [rowView layoutSubtreeIfNeeded];
+            worked = YES;
+        }
+        if (!worked)
+            break;
+    }
+}
+
+- (void) viewWillDraw {
+    [self _layoutViewsOfVisibleRows];
+    [super viewWillDraw];
 }
 
 // The view shown at a cell. It is asked of the delegate once, when the cell
@@ -4122,10 +4627,12 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // Whether the table is view-based: its delegate makes the cell views. An
 // outline view asks its delegate with the outline view methods instead.
 - (BOOL) _delegateMakesCellViews {
+    LOAD_DELEGATE;
     return [_delegate respondsToSelector: @selector(tableView:viewForTableColumn:row:)];
 }
 
 - (NSView *) _delegateCellViewForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     return [_delegate tableView: self viewForTableColumn: column row: row];
 }
 
@@ -4133,6 +4640,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // (tableView:dataCellForTableColumn:row:), else the column's data cell. Documented in NSTableViewDelegate.
 // Test: tests/appkit-table-delegate-data-cell.m
 - (NSCell *) _delegateDataCellForTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     if (![_delegate respondsToSelector: @selector(tableView:dataCellForTableColumn:row:)])
         return nil;
     return [_delegate tableView: self dataCellForTableColumn: column row: row];
@@ -4197,6 +4705,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 }
 
 - (void) _willDisplayCell: (NSCell *) cell forTableColumn: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DELEGATE;
     if ([_delegate respondsToSelector: @selector(tableView:willDisplayCell:forTableColumn:row:)])
         [_delegate tableView: self willDisplayCell: cell forTableColumn: column row: row];
 }
@@ -4218,6 +4727,7 @@ static void markSubtreeNeedsDisplay(NSView *view) {
 // column of a group row are black-box observations on macOS 10.14.4 and
 // 26.7.3. Test: tests/appkit-table-cell-view-object-value.m
 - (void) _setObjectValueOfCellView: (NSView *) view column: (NSTableColumn *) column row: (NSInteger) row {
+    LOAD_DATA_SOURCE;
     if (![view respondsToSelector: @selector(setObjectValue:)] ||
         ![_dataSource respondsToSelector: @selector(tableView:objectValueForTableColumn:row:)])
         return;
@@ -4307,10 +4817,6 @@ static void markSubtreeNeedsDisplay(NSView *view) {
         }
     }
     return nil;
-}
-
-- (void)_readPersistentTableColumns {
-    NSUnimplementedMethod();
 }
 
 @end

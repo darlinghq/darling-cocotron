@@ -36,6 +36,9 @@ ONYX2D_STATIC_INLINE void quadratic(O2Float a, O2Float hb, O2Float c,
     // Solve a*x*x + 2*hb*x + c = 0 numerically, trying not to lose precision
     // for cases when a is close to 0.
     O2Float qD = hb * hb - a * c;
+    // rounding must not lose a double root, as at a common center
+    if (a <= 0 && qD < 0 && qD > -1e-5f * hb * hb)
+        qD = 0;
     O2Float d = (O2Float) sqrt(qD);
     *x1 = c / (-hb + d);
     *x2 = c / (-hb - d);
@@ -45,7 +48,7 @@ void O2PaintRadialGradient(O2Paint_radialGradient *self, O2Float *g,
                            O2Float *rho, O2Float x, O2Float y)
 {
     RI_ASSERT(self);
-    if (self->_endRadius <= 0.0f) {
+    if (self->_endRadius <= 0.0f && self->_startRadius <= 0.0f) {
         *g = 1.0f;
         *rho = 0.0f;
         return;
@@ -73,7 +76,14 @@ void O2PaintRadialGradient(O2Paint_radialGradient *self, O2Float *g,
     O2Float df = Vector2Dot(d, f);
     O2Float ff = Vector2Dot(f, f);
 
-    O2Float a = ff - r * r - R * R + 2 * r * R;
+    // the start point itself, where the equation below is 0 / 0
+    if (dd == 0 && R == 0) {
+        *g = 0.0f;
+        *rho = 0.0f;
+        return;
+    }
+
+    O2Float a = ff - (r - R) * (r - R);
     O2Float hb = df + R * R - R * r;
     O2Float c = dd - R * R;
 
@@ -82,13 +92,14 @@ void O2PaintRadialGradient(O2Paint_radialGradient *self, O2Float *g,
     O2Float g_inside, g_outside;
     quadratic(a, hb, c, &g_inside, &g_outside);
 
-    BOOL outsideVisible = (self->_extendStart || 0.0 <= g_outside - *rho) &&
-                          (self->_extendEnd || g_outside + *rho <= 1.0) &&
+    BOOL outsideVisible = (self->_extendStart || 0.0 <= g_outside) &&
+                          (self->_extendEnd || g_outside <= 1.0) &&
                           (a >= 0.0 || R > r);
     *g = outsideVisible ? g_outside : g_inside;
 
     O2Float resultingRadius = (R * (1 - *g)) + (*g * r);
-    if (resultingRadius < 0.0) {
+    // not exactly 0 at the common center of the two circles
+    if (resultingRadius < -1e-5f * (R + r)) {
         *g = NAN;
     }
 }

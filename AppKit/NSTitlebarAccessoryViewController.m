@@ -1,5 +1,6 @@
 #import <AppKit/NSTitlebarAccessoryViewController.h>
 #import <AppKit/NSScrollEdgeEffectStyle.h>
+#import <AppKit/NSStoryboard-Private.h>
 #import <AppKit/NSView.h>
 
 // Private AppKit titlebar container views queried by class name (e.g.
@@ -18,6 +19,13 @@ __attribute__((visibility("default")))
 @implementation NSTitlebarView
 @end
 
+__attribute__((visibility("default")))
+@interface NSTitlebarAccessoryClipView : NSView
+@end
+
+@implementation NSTitlebarAccessoryClipView
+@end
+
 @implementation NSTitlebarAccessoryViewController
 
 @synthesize preferredScrollEdgeEffectStyle = _preferredScrollEdgeEffectStyle;
@@ -25,6 +33,12 @@ __attribute__((visibility("default")))
 @synthesize hidden = _hidden;
 @synthesize fullScreenMinHeight = _fullScreenMinHeight;
 @synthesize layoutAttribute = _layoutAttribute;
+
+- (void) setHidden: (BOOL) hidden {
+    _hidden = hidden;
+    if ([self isViewLoaded] && [[[self view] superview] isKindOfClass: [NSTitlebarAccessoryClipView class]])
+        [[[self view] superview] setHidden: hidden];
+}
 
 - (void) dealloc {
     [_preferredScrollEdgeEffectStyle release];
@@ -43,6 +57,11 @@ __attribute__((visibility("default")))
 
 // The archived properties aren't decoded: the defaults apply.
 - (instancetype) initWithCoder: (NSCoder *) coder {
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, [NSTitlebarAccessoryViewController class], coder);
+    if (made != nil)
+        return made;
+#endif
     if ((self = [super initWithCoder: coder])) {
         _automaticallyAdjustsSize = YES;
         _hidden = NO;

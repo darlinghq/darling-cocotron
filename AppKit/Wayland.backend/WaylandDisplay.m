@@ -549,10 +549,9 @@ static pthread_mutex_t afterDispatchLock = PTHREAD_MUTEX_INITIALIZER;
 }
 
 // Runs the blocks that were queued before this pass. Blocks queued by those
-// blocks wait for the next run loop iteration, so that work which keeps
-// queueing more work (a view whose frame alternates, say) cannot keep the main
-// thread here and starve the run loop, as events and timers are only serviced
-// between iterations.
+// blocks wait for a later pass, which the run loop makes, so that work which
+// keeps queueing more work (a view whose frame alternates, say) cannot keep the
+// main thread here and starve the run loop of events and timers.
 - (void) runAfterDispatchBlocks {
     pthread_mutex_lock(&afterDispatchLock);
     NSArray *blocks = [_afterDispatch count] > 0 ? [_afterDispatch copy] : nil;

@@ -44,8 +44,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
 @implementation NSFormCell
 
+// Keyed only; the keys -initWithCoder: reads, and a Darling one for the placeholder.
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    [coder encodeFloat: _titleWidth forKey: @"NSTitleWidth"];
+    [coder encodeObject: _titleCell forKey: @"NSTitleCell"];
+    [coder encodeObject: _placeholder forKey: @"DarlingPlaceholder"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -56,6 +64,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
         _titleWidth = [keyed decodeFloatForKey: @"NSTitleWidth"];
         _titleCell = [[keyed decodeObjectForKey: @"NSTitleCell"] retain];
+        _placeholder = [[keyed decodeObjectForKey: @"DarlingPlaceholder"] copy];
     } else {
         // The title width and the title cell; versions 17 to 40 read the cell separately.
         // The width is archived as a float, which is narrower than a CGFloat.

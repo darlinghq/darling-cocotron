@@ -130,6 +130,7 @@ typedef enum {
     // The window a floating window is a child of (not retained, see -updateLevelParent).
     CGSWindowWayland *_levelParent;
     BOOL _shown; // ordered in and not ordered out since
+    BOOL _uiModal;           // see -setToplevelModal:
     BOOL _modalRaisePending; // -keepModalWindowsInFront has its work queued
     unsigned long _rawShownOrder; // a window of the Window Manager: when it was last ordered in, counting up
     CGSWindowWayland *_rawBelow; // while it is ordered in behind that window, not retained

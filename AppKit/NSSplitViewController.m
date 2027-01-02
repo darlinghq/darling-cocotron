@@ -19,6 +19,7 @@
 
 #import <AppKit/NSClipView.h>
 #import <AppKit/NSLayoutConstraint.h>
+#import <AppKit/NSStoryboard-Private.h>
 #import <AppKit/NSSplitView.h>
 #import <AppKit/NSSplitViewController.h>
 #import <AppKit/NSSplitViewItem.h>
@@ -64,6 +65,11 @@ static const char keepsLastDividerKey;
 
 // Key names follow GNUstep's NSSplitViewController (libs-gui, LGPL-2.1+).
 - (instancetype) initWithCoder: (NSCoder *) coder {
+#if __BLOCKS__
+    id made = _NSStoryboardControllerFromCreator(self, [NSSplitViewController class], coder);
+    if (made != nil)
+        return made;
+#endif
     if ((self = [super initWithCoder: coder]) == nil)
         return nil;
 

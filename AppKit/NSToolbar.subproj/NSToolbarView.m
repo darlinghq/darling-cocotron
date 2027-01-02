@@ -37,6 +37,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSToolbarView.h>
 #import <AppKit/NSTrackingSeparatorToolbarItem.h>
 #import <AppKit/NSWindow.h>
+#import "../NSImage+TemplateDrawing.h"
 #import "NSToolbarItemView.h"
 #import "../NSWindowFullSizeContent.h"
 
@@ -55,6 +56,66 @@ static CGFloat toolbarGapWidth(const BOOL *visible, const BOOL *isFlexible, NSUI
         prevNonFlexible = !isFlexible[i];
     }
     return gaps;
+}
+
+// Each separator with a divider (NAN for every other item) ends its section, the items after the previous such
+// separator, there: flexible spaces among them take the room up to it, else the separator does, as far as the limit
+// on the width consumed allows. NO when a section already ends past its divider.
+static BOOL toolbarAlign(NSRect *frames, const BOOL *visible, const BOOL *isFlexible, const CGFloat *dividers,
+                         NSUInteger count, CGFloat before, CGFloat limit, CGFloat *consumed) {
+    NSUInteger start = 0, flexible = 0;
+    BOOL previous = NO, reached = YES;
+
+    for (NSUInteger i = 0; i < count; i++) {
+        if (!visible[i])
+            continue;
+        CGFloat width = frames[i].size.width;
+
+        if (previous && !isFlexible[i])
+            before += kToolbarItemSpacing;
+        previous = !isFlexible[i];
+        if (!isnan(dividers[i])) {
+            CGFloat gap = floor(MIN(dividers[i] - before, limit - *consumed));
+
+            reached = reached && before <= dividers[i];
+            if (gap > 0) {
+                *consumed += gap;
+                before += gap;
+                if (flexible == 0)
+                    frames[i].size.width += gap;
+                for (NSUInteger j = start; j < i && flexible > 0; j++) {
+                    if (visible[j] && isFlexible[j]) {
+                        CGFloat share = floor(gap / flexible);
+
+                        frames[j].size.width += share;
+                        gap -= share;
+                        flexible--;
+                    }
+                }
+            }
+            start = i + 1;
+            flexible = 0;
+        } else {
+            flexible += isFlexible[i];
+        }
+        before += width;
+    }
+    return reached;
+}
+
+// The width the visible items take with their sections ending at the dividers, CGFLOAT_MAX when one cannot.
+static CGFloat toolbarWidth(const NSRect *frames, const BOOL *visible, const BOOL *isFlexible, const CGFloat *dividers,
+                            NSUInteger count, CGFloat leftMargin, CGFloat rightMargin) {
+    NSRect trial[count];
+    CGFloat width = leftMargin + rightMargin + toolbarGapWidth(visible, isFlexible, count);
+
+    for (NSUInteger i = 0; i < count; i++) {
+        trial[i] = frames[i];
+        if (visible[i])
+            width += frames[i].size.width;
+    }
+    return toolbarAlign(trial, visible, isFlexible, dividers, count, leftMargin, CGFLOAT_MAX, &width) ? width
+                                                                                                    : CGFLOAT_MAX;
 }
 
 // The split view of the first sidebar in the controllers below this one. GUESS: that is the sidebar divider that the
@@ -151,13 +212,10 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
 }
 
 - (void) _layoutForTrackingSeparators {
-    // Not the toolbar's items: asking for those can load them, which is not for the middle of a resize.
-    for (NSToolbarItem *item in _visibleItems) {
-        if ([item isKindOfClass: [NSTrackingSeparatorToolbarItem class]]) {
-            [self layoutViews];
-            return;
-        }
-    }
+    // Not the toolbar's items: asking for those can load them, which is not for the middle of a resize. A separator
+    // that found no room counts too: the divider may have moved back.
+    if (_hasTrackingSeparator)
+        [self layoutViews];
 }
 
 // Where in this view the divider of the separator is; NO when it is not beside this toolbar.
@@ -215,16 +273,13 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
 }
 
 - (NSImage *) overflowImage {
-    return [NSImage imageNamed: @"NSToolbarOverflowArrow"];
+    return [NSImage imageWithSystemSymbolName: @"chevron.right.2" accessibilityDescription: nil];
 }
 
+// The room of the overflow button, whatever is drawn in it: 24 x 16 with 4 points on each side. The size and margin
+// on macOS are not measured.
 - (NSSize) overflowImageSizeWithMargins {
-    NSSize size = [[self overflowImage] size];
-
-    size.width += 8;
-    size.height += 8;
-
-    return size;
+    return NSMakeSize(32, 24);
 }
 
 - (NSRect) overflowRect {
@@ -435,33 +490,79 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
         order[at] = i;
     }
 
+    // Where the dividers of the separators are, and which of them a separator can reach: those claim the room up to
+    // there. Such a separator is always shown and no item may push it past. Everything is shown if it all fits like
+    // that; if not, the claims leave room for the overflow button and items are taken by priority.
+    CGFloat dividers[count], claimed[count];
+    _hasTrackingSeparator = NO;
+    for (NSUInteger i = 0; i < count; i++) {
+        NSToolbarItem *item = [items objectAtIndex: i];
+        BOOL separates = ![item isHidden] && [item isKindOfClass: [NSTrackingSeparatorToolbarItem class]];
+
+        _hasTrackingSeparator = _hasTrackingSeparator || separates;
+        if (!separates ||
+            ![self _getDividerPosition: &dividers[i] ofSeparator: (NSTrackingSeparatorToolbarItem *) item])
+            dividers[i] = NAN;
+    }
+    BOOL claims = NO, fitsAll = NO;
+    for (NSUInteger pass = 0; pass < 2 && !fitsAll; pass++) {
+        CGFloat limit = desiredWidth - (pass == 0 ? 0 : overflowSize.width);
+
+        claims = NO;
+        for (NSUInteger i = 0; i < count; i++) {
+            visible[i] = NO;
+            claimed[i] = NAN;
+        }
+        for (NSUInteger i = 0; i < count; i++) {
+            if (isnan(dividers[i]))
+                continue;
+            visible[i] = YES;
+            claimed[i] = dividers[i];
+            if (toolbarWidth(frames, visible, isFlexible, claimed, count, leftMargin, rightMargin) < limit) {
+                claims = YES;
+            } else {
+                visible[i] = NO;
+                claimed[i] = NAN;
+            }
+        }
+        if (pass == 0 && claims) {
+            for (NSUInteger i = 0; i < count; i++)
+                visible[i] = ![(NSToolbarItem *) [items objectAtIndex: i] isHidden];
+            fitsAll = toolbarWidth(frames, visible, isFlexible, claimed, count, leftMargin, rightMargin) <= desiredWidth;
+        }
+    }
+
     // Consume available space based on priority.
-    CGFloat gapWidth = 0;
     for (NSUInteger k = 0; k < count; k++) {
         NSUInteger i = order[k];
         NSToolbarItem *item = [items objectAtIndex: i];
         if ([item isHidden])
             continue;
-        CGFloat availableWidth = desiredWidth - consumedWidth;
+        if (!fitsAll && isnan(claimed[i])) {
+            CGFloat availableWidth = desiredWidth;
 
-        // If there are still items which can go in the overflow menu we
-        // need to accomodate the menu.
-        if (totalVisibleNonSpace + 1 < totalNonSpace)
-            availableWidth -= overflowSize.width;
+            // If there are still items which can go in the overflow menu we
+            // need to accomodate the menu. With room claimed, a space may not
+            // take the menu's while an item is still to come.
+            if (totalVisibleNonSpace + (claims ? notSpace[i] : 1) < totalNonSpace)
+                availableWidth -= overflowSize.width;
 
-        visible[i] = YES;
-        CGFloat newGaps = toolbarGapWidth(visible, isFlexible, count);
-        CGFloat needed = frames[i].size.width + (newGaps - gapWidth);
-        if (needed < availableWidth) {
-            [_visibleItems addObject: item];
-            totalVisible++;
-            gapWidth = newGaps;
-            consumedWidth += needed;
-            if (notSpace[i])
-                totalVisibleNonSpace++;
-        } else {
-            visible[i] = NO;
+            visible[i] = YES;
+            if (toolbarWidth(frames, visible, isFlexible, claimed, count, leftMargin, rightMargin) >= availableWidth) {
+                visible[i] = NO;
+                continue;
+            }
         }
+        [_visibleItems addObject: item];
+        totalVisible++;
+        if (notSpace[i])
+            totalVisibleNonSpace++;
+    }
+
+    consumedWidth += toolbarGapWidth(visible, isFlexible, count);
+    for (NSUInteger i = 0; i < count; i++) {
+        if (visible[i])
+            consumedWidth += frames[i].size.width;
     }
 
     if (totalVisibleNonSpace < totalNonSpace) {
@@ -471,49 +572,14 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
         _overflow = NO;
     }
 
-    // The items before the first tracking separator keep their sizes and end at its divider: flexible spaces among
-    // them take the room up to it, else the separator does. The rest of the width goes to the items after it.
+    // The sections end at their dividers, as far as the width allows. The items keep their sizes; the rest of the
+    // width goes to those after the last separator with a divider.
     NSUInteger separator = NSNotFound;
-    CGFloat divider = 0;
-    for (NSUInteger i = 0; i < count && separator == NSNotFound; i++) {
-        NSToolbarItem *item = [items objectAtIndex: i];
-
-        if (visible[i] && [item isKindOfClass: [NSTrackingSeparatorToolbarItem class]] &&
-            [self _getDividerPosition: &divider ofSeparator: (NSTrackingSeparatorToolbarItem *) item])
+    for (NSUInteger i = 0; i < count; i++) {
+        if (visible[i] && !isnan(dividers[i]))
             separator = i;
     }
-    if (separator != NSNotFound) {
-        CGFloat before = leftMargin;
-        NSUInteger flexible = 0;
-        BOOL previous = NO;
-
-        for (NSUInteger i = 0; i <= separator; i++) {
-            if (!visible[i])
-                continue;
-            if (previous && !isFlexible[i])
-                before += kToolbarItemSpacing;
-            previous = !isFlexible[i];
-            if (i < separator) {
-                before += frames[i].size.width;
-                flexible += isFlexible[i];
-            }
-        }
-        CGFloat gap = floor(MIN(divider - before, desiredWidth - consumedWidth));
-        if (gap > 0) {
-            consumedWidth += gap;
-            if (flexible == 0)
-                frames[separator].size.width += gap;
-            for (NSUInteger i = 0; i < separator && flexible > 0; i++) {
-                if (visible[i] && isFlexible[i]) {
-                    CGFloat share = floor(gap / flexible);
-
-                    frames[i].size.width += share;
-                    gap -= share;
-                    flexible--;
-                }
-            }
-        }
-    }
+    toolbarAlign(frames, visible, isFlexible, dividers, count, leftMargin, desiredWidth, &consumedWidth);
 
     // Distribute leftover.
     NSInteger growing = 0;
@@ -693,10 +759,8 @@ static BOOL isEmptyItem(NSToolbarItem *item) {
         rect.origin.y += (rect.size.height - imageSize.height) / 2;
         rect.size = imageSize;
 
-        [[self overflowImage] drawInRect: rect
-                                fromRect: NSZeroRect
-                               operation: NSCompositeSourceOver
-                                fraction: 1.0];
+        // in the colour of an enabled item's label, so that it follows the appearance
+        [[self overflowImage] _drawTemplateInRect: rect color: [NSColor controlTextColor] fraction: 1.0];
     }
 }
 

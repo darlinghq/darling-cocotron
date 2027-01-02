@@ -29,6 +29,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     CGFloat _minYMargin;
     NSMutableArray *_visibleItems;
     BOOL _overflow;
+    BOOL _hasTrackingSeparator; // one the app has not hidden, shown or not
 }
 
 - (NSToolbar *) toolbar;

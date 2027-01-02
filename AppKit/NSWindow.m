@@ -18,6 +18,7 @@ COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 
+#import <AppKit/DarlingWindowPresenter.h>
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSOpenGLView.h>
 #import <AppKit/NSBezierPath.h>
@@ -64,6 +65,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSWindow.h>
 #import <AppKit/NSWindowTabGroup+Private.h>
 #import "DarlingLayout.h"
+#import "NSViewLayoutInternal.h"
 #import "NSAccessibilityServer.h"
 #import "NSControl-Private.h"
 #import "NSWindowOutline.h"
@@ -91,6 +93,16 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 extern void *_HIWindowCreateForeign(CGSWindowID wid, const Rect *content);
 extern void _HIWindowSetForeignContent(void *window, const Rect *content);
 extern void _HIWindowDisposeForeign(void *window);
+
+static id<DarlingWindowPresenter> windowPresenter;
+
+void DarlingSetWindowPresenter(id<DarlingWindowPresenter> presenter) {
+    windowPresenter = presenter;
+}
+
+id<DarlingWindowPresenter> DarlingGetWindowPresenter(void) {
+    return windowPresenter;
+}
 
 const NSNotificationName NSWindowDidBecomeKeyNotification =
         @"NSWindowDidBecomeKeyNotification";
@@ -2127,6 +2139,13 @@ static void observeThreads(void) {
         [_backgroundView _updateLayerContextFrames];
         [self resetCursorRects];
         [self _contentLayoutRectMayHaveChanged];
+        // The views have the frames that their constraints give them in the new size before the change is reported, also
+        // in a window that is not on screen. The pass that made the change, if any, goes on by itself.
+        // Test: tests/appkit-window-set-frame-lays-out.m
+        // Not while the window fits itself: what -layout invalidated would then count as fitted.
+        if (!NS_EXTRA(NSWindow, self)->_inDisplayCycle && !NS_EXTRA(NSWindow, self)->_inContentSizeFit &&
+            ![NSView _isLayingOut])
+            [_backgroundView layoutSubtreeIfNeeded];
         [self postNotificationName: NSWindowDidResizeNotification];
     }
 
@@ -3699,6 +3718,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) makeKeyWindow {
+    if ([windowPresenter presentsWindow: self]) {
+        [windowPresenter makeWindowKey: self];
+        return;
+    }
     BOOL nonactivating = [self _isNonactivatingPanel];
 
     // An application that is not active does not take the input focus by making a window key, except for a
@@ -3755,10 +3778,16 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) makeMainWindow {
+    if ([windowPresenter presentsWindow: self])
+        return;
     [self becomeMainWindow];
 }
 
 - (void) becomeKeyWindow {
+    if ([windowPresenter presentsWindow: self]) {
+        [windowPresenter makeWindowKey: self];
+        return;
+    }
     // The platform should always be told to become key when we want to become
     // key.
     [self makeKeyWindow];
@@ -3798,6 +3827,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) becomeMainWindow {
+    if ([windowPresenter presentsWindow: self])
+        return;
     if ([self isMainWindow]) {
         // made main again, which may take the strip back from a window of another framework of the process
         [self _menuStripWindowMadeMain];
@@ -4329,7 +4360,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     } else {
         frame.origin.y = NSMaxY(_frame) - NSHeight(frame);
     }
+    BOOL wasInFit = NS_EXTRA(NSWindow, self)->_inContentSizeFit;
+    NS_EXTRA(NSWindow, self)->_inContentSizeFit = YES;
     [self setFrame: frame display: YES];
+    NS_EXTRA(NSWindow, self)->_inContentSizeFit = wasInFit;
     // The window now has the size the constraints ask for, so the frame changes that follow
     // from it do not call for another fit; they are still new input for the layout pass.
     DarlingLayoutSetLastGeneration(_contentView, DarlingLayoutKindWindowFit, DarlingLayoutGeneration());
@@ -4342,6 +4376,11 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 // Tests: tests/appkit-collection-view-scroll-position-none.m, tests/appkit-window-layout-if-needed.m,
 //        tests/appkit-window-order-deferred-display.m
 - (void) _layoutAndDisplayIfNeeded {
+    if ([windowPresenter presentsWindow: self]) {
+        [windowPresenter displayWindowIfNeeded: self];
+        return;
+    }
+
     // Runs for a window that asked for a cycle (NSApplication calls this for every window at each wakeup); an app's own
     // setViewsNeedDisplay:NO means no cycle, layout included. The flag is cleared before the cycle so a request made during
     // it queues the next one (it was a no-op and then wiped). One chained cycle per outside request, as on macOS 26.1
@@ -4400,6 +4439,12 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) display {
+    if ([windowPresenter presentsWindow: self]) {
+        [_contentView setNeedsDisplay: YES];
+        [windowPresenter displayWindowIfNeeded: self];
+        return;
+    }
+
     // FIXME: See Issue #405, display when the window is not visible causes
     // layout problems (maybe the underlying Win32 window doesn't exist and
     // we're not getting resize feedback messages?), so there is a problem. The
@@ -4767,9 +4812,28 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     [self setFrame: frame display: YES];
 }
 
+// Ordering a presented window changes its AppKit state without asking the
+// display backend to map it. Focus arrives separately from the presenter.
+- (void) _orderForWindowPresenter: (NSWindowOrderingMode)mode sheetParent: (NSWindow *)parent {
+    BOOL visible = mode != NSWindowOut;
+    [self _willOrderOnScreen: visible];
+    NSArray *appearance = [self _willChangeViewAppearanceForVisible: visible];
+    NS_EXTRA(NSWindow, self)->_isVisible = visible;
+    if (visible)
+        NS_EXTRA(NSWindow, self)->_isClosed = NO;
+    [windowPresenter orderWindow: self mode: mode sheetParent: parent];
+    if (visible)
+        [self _displayInNextRunLoopPassIfNeeded];
+    [NSViewController _didPerformAppearanceTransitions: appearance];
+}
+
 - (void) orderWindow: (NSWindowOrderingMode) place
           relativeTo: (NSInteger) relativeTo
 {
+    if ([windowPresenter presentsWindow: self]) {
+        [self _orderForWindowPresenter: place sheetParent: [self sheetParent]];
+        return;
+    }
     BOOL wasVisible = NS_EXTRA(NSWindow, self)->_isVisible;
     NSArray *appearance = nil;
 
@@ -4884,6 +4948,8 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (NSPoint) mouseLocationOutsideOfEventStream {
+    if ([windowPresenter presentsWindow: self])
+        return [self convertScreenToBase: [windowPresenter mouseLocation]];
     return [_platformWindow mouseLocationOutsideOfEventStream];
 }
 
@@ -4906,15 +4972,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
     // This should get migrated down into event queue.
     [[self _platformWindow] captureEvents];
 
-    NSEvent *event;
-    do {
-        event = [NSApp nextEventMatchingMask: mask
-                                   untilDate: untilDate
-                                      inMode: mode
-                                     dequeue: dequeue];
-    } while (!(mask & NSEventMaskFromType([event type])));
-
-    return event;
+    return [NSApp nextEventMatchingMask: mask
+                              untilDate: untilDate
+                                 inMode: mode
+                                dequeue: dequeue];
 }
 
 - (void) discardEventsMatchingMask: (NSUInteger) mask
@@ -5619,6 +5680,10 @@ static NSRect constrainRectToScreen(NSRect rect, NSScreen *screen) {
 }
 
 - (void) setIsVisible: (BOOL) visible {
+    if ([windowPresenter presentsWindow: self]) {
+        [self _orderForWindowPresenter: visible ? NSWindowAbove : NSWindowOut sheetParent: [self sheetParent]];
+        return;
+    }
     if (NS_EXTRA(NSWindow, self)->_isVisible == visible) {
         return;
     }
@@ -6090,7 +6155,8 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 - (void) insertNewline: (id) sender {
     // A hidden default button is not reached by Return (black-box observation on macOS 10.14.4).
     // Test: tests/appkit-alert-empty-button-title.m
-    if (_defaultButtonCell != nil && ![[_defaultButtonCell controlView] isHiddenOrHasHiddenAncestor])
+    if (_defaultButtonCell != nil && !NS_EXTRA(NSWindow, self)->_defaultButtonCellKeyEquivalentDisabled &&
+        ![[_defaultButtonCell controlView] isHiddenOrHasHiddenAncestor])
         [(NSControl *) [_defaultButtonCell controlView] performClick: nil];
 }
 
@@ -6501,6 +6567,11 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
     [NS_EXTRA(NSWindow, self)->_sheetContext autorelease];
     NS_EXTRA(NSWindow, self)->_sheetContext = [sheetContext retain];
 
+    if ([windowPresenter presentsWindow: sheet]) {
+        [sheet _orderForWindowPresenter: NSWindowAbove sheetParent: self];
+        return;
+    }
+
     [(NSThemeFrame *) [sheet _backgroundView]
             setWindowBorderType: NSWindowSheetBorderType];
 
@@ -6532,6 +6603,13 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 
 - (void) _detachSheetContextAnimateAndOrderOut {
     NSWindow *sheet = [[[NS_EXTRA(NSWindow, self)->_sheetContext sheet] retain] autorelease];
+    if ([windowPresenter presentsWindow: sheet]) {
+        [sheet _orderForWindowPresenter: NSWindowOut sheetParent: self];
+        [NS_EXTRA(NSWindow, self)->_sheetContext release];
+        NS_EXTRA(NSWindow, self)->_sheetContext = nil;
+        [self postNotificationName: NSWindowDidEndSheetNotification];
+        return;
+    }
     NSRect sheetFrame = [sheet frame];
     sheetFrame.origin.y = NSMaxY(sheetFrame);
     sheetFrame.size.height = 0;
@@ -7181,6 +7259,10 @@ static const NSTimeInterval FullScreenConfirmationTimeout = 3.0;
 }
 
 - (void) dirtyRect: (NSRect) rect {
+    if ([windowPresenter presentsWindow: self]) {
+        [windowPresenter window: self wasDrawnInRect: rect];
+        return;
+    }
     [[self _platformWindow] dirtyRect: rect];
 }
 
@@ -7560,6 +7642,12 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
             : [NSArray array];
 }
 
+- (void) _layoutTitlebarAccessories {
+    if ([_backgroundView isKindOfClass: [NSThemeFrame class]])
+        [(NSThemeFrame *) _backgroundView
+                _layoutTitlebarAccessories: NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers];
+}
+
 - (void) addTitlebarAccessoryViewController:
         (NSTitlebarAccessoryViewController *) controller
 {
@@ -7568,6 +7656,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     if (NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers == nil)
         NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers = [[NSMutableArray alloc] init];
     [NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers addObject: controller];
+    [self _layoutTitlebarAccessories];
 }
 
 @end
@@ -7591,6 +7680,7 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
     if (accessories == nil)
         accessories = NS_EXTRA(NSWindow, self)->_titlebarAccessoryViewControllers = [[NSMutableArray alloc] init];
     [accessories insertObject: controller atIndex: index];
+    [self _layoutTitlebarAccessories];
 }
 
 - (void) removeTitlebarAccessoryViewControllerAtIndex: (NSInteger) index {
@@ -7602,7 +7692,12 @@ static inline NSRect scaleWindowRect(NSRect rect, CGFloat scale) {
                     format: @"-[NSWindow removeTitlebarAccessoryViewControllerAtIndex:]: index %ld is out of range",
                             (long) index];
     }
+    // The view stays in its clip view, which leaves the title bar.
+    NSTitlebarAccessoryViewController *controller = [accessories objectAtIndex: index];
+    if ([controller isViewLoaded])
+        [[[controller view] superview] removeFromSuperview];
     [accessories removeObjectAtIndex: index];
+    [self _layoutTitlebarAccessories];
 }
 
 @end

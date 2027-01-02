@@ -67,7 +67,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     NS_EXTRA(NSGraphicsContext, self)->_deviceDescription = [[window deviceDescription] copy];
     NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
     NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
     if (![NSThread isMainThread])
         NS_EXTRA(NSGraphicsContext, self)->_flushedWindow = [window windowNumber];
     return self;
@@ -83,7 +82,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
                                          forKey: NSDeviceIsScreen] copy];
     NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
     NS_EXTRA(NSGraphicsContext, self)->_renderingIntent = NSColorRenderingIntentDefault;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
     return self;
 }
 
@@ -118,7 +116,6 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
             [[NSDictionary dictionaryWithObject: [NSNumber numberWithBool: YES]
                                          forKey: NSDeviceIsScreen] copy];
     NS_EXTRA(NSGraphicsContext, self)->_shouldAntialias = YES;
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = NSCompositeSourceOver;
     return self;
 }
 
@@ -288,7 +285,6 @@ NSMutableArray *NSCurrentFocusStack() {
     if (value > NSCompositingOperationLuminosity)
         return;
     CGContextSetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort, _NSBlendModeForCompositingOperation(value));
-    NS_EXTRA(NSGraphicsContext, self)->_compOperation = value;
 }
 
 - (void) setPatternPhase: (NSPoint) phase {
@@ -308,8 +304,17 @@ NSMutableArray *NSCurrentFocusStack() {
     return NS_EXTRA(NSGraphicsContext, self)->_renderingIntent;
 }
 
+// QUIRK: this is the blend mode of the CGContext, and the operations that are not Porter-Duff ones (highlight and
+// multiply to luminosity) read as source-over. Not documented. Evidence: black-box observation on macOS 26.7.3 (tier 2).
+// Test: appkit-context-compositing-operation.m
 - (NSCompositingOperation) compositingOperation {
-    return NS_EXTRA(NSGraphicsContext, self)->_compOperation;
+    CGBlendMode mode = CGContextGetBlendMode(NS_EXTRA(NSGraphicsContext, self)->_graphicsPort);
+
+    for (NSCompositingOperation op = NSCompositingOperationClear; op <= NSCompositingOperationPlusLighter; op++) {
+        if (_NSBlendModeForCompositingOperation(op) == mode)
+            return op;
+    }
+    return NSCompositingOperationSourceOver;
 }
 
 - (NSPoint) patternPhase {

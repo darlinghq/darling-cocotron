@@ -40,8 +40,25 @@ static char progressIndicatorFontKey;
 }
 
 
+// The keys -initWithCoder: reads; there is no unkeyed form
 - (void) encodeWithCoder: (NSCoder *) coder {
-    NSUnimplementedMethod();
+    if (![coder allowsKeyedCoding]) {
+        NSUnimplementedMethod();
+        return;
+    }
+    [super encodeWithCoder: coder];
+    unsigned flags = _style == NSProgressIndicatorSpinningStyle ? 0x1000 : 0;
+    flags |= _size == NSSmallControlSize ? 0x100 : 0;
+    flags |= _displayWhenStopped ? 0 : 0x2000;
+    flags |= _isIndeterminate ? 0x02 : 0;
+    [coder encodeInt: flags forKey: @"NSpiFlags"];
+    [coder encodeDouble: _minValue forKey: @"NSMinValue"];
+    [coder encodeDouble: _maxValue forKey: @"NSMaxValue"];
+    // Our keys, written for what is not the default: how an Apple archive holds these is not known
+    if (_value != _minValue)
+        [coder encodeDouble: _value forKey: @"DarlingValue"];
+    if (_size == NSMiniControlSize)
+        [coder encodeBool: YES forKey: @"DarlingMiniSize"];
 }
 
 - initWithCoder: (NSCoder *) coder {
@@ -64,6 +81,10 @@ static char progressIndicatorFontKey;
         _isBezeled = YES;
         _isIndeterminate = (flags & 0x02) ? YES : NO;
         _usesThreadedAnimation = NO;
+        if ([keyed containsValueForKey: @"DarlingValue"])
+            _value = [keyed decodeDoubleForKey: @"DarlingValue"];
+        if ([keyed decodeBoolForKey: @"DarlingMiniSize"])
+            _size = NSMiniControlSize;
     } else {
         NSInteger version = [coder versionForClassName: @"NSProgressIndicator"];
         char bezeled = 0, indeterminate = 0, sizeByte = 0;

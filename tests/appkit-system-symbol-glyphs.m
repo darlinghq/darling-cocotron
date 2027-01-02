@@ -10,6 +10,7 @@
 // middle of the top edge clear; for "magnifyingglass" the bottom right corner region has ink and the top right
 // corner is clear.
 // Build: clang -framework AppKit appkit-system-symbol-glyphs.m (no ARC)
+// CFLAGS: -framework AppKit
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <string.h>
@@ -253,6 +254,8 @@ static void checkRedrawnNames(void) {
         int ink[4][2];
         int clear[3][2];
     } shapes[] = {
+        // Two chevrons that point right.
+        { "chevron.right.2", { {14, 16}, {26, 16}, {10, 12}, {22, 20} }, { {19, 16}, {7, 16}, {16, 5} } },
         // Two arrows that make a ring.
         { "arrow.2.circlepath", { {24, 8}, {6, 23}, {16, 5}, {16, 26} }, { {16, 16}, {28, 14}, {3, 17} } },
         // The letter i in a ring, and cut out of a filled circle.
@@ -279,6 +282,32 @@ static void checkRedrawnNames(void) {
         { "hifispeaker.2", { {2, 16}, {29, 16}, {8, 10}, {23, 18} }, { {16, 16}, {8, 21}, {8, 15} } },
         // A bell with a wave on each side.
         { "bell.and.waves.left.and.right", { {16, 7}, {16, 18}, {3, 15}, {28, 15} }, { {16, 13}, {16, 2}, {16, 28} } },
+        // A bin: handle, lid, a rib and the bottom.
+        { "trash", { {16, 2}, {3, 6}, {12, 18}, {16, 28} }, { {16, 5}, {16, 18}, {3, 18} } },
+        // A sheet with the pencil's tip inside it.
+        { "square.and.pencil", { {3, 15}, {25, 24}, {12, 19}, {14, 28} }, { {9, 10}, {16, 24}, {29, 22} } },
+        // A clip with its short loop in the lower part of the long one.
+        { "paperclip", { {8, 15}, {23, 15}, {14, 2}, {16, 24} }, { {16, 15}, {13, 7}, {28, 15} } },
+        // Two eyes over a smile that hangs down in the middle.
+        { "face.smiling", { {16, 2}, {2, 15}, {11, 13}, {16, 22} }, { {16, 17}, {16, 13}, {2, 2} } },
+        // Two eyes over an open mouth, flat on top.
+        { "emoji.face.grinning", { {11, 13}, {2, 15}, {16, 17}, {16, 24} }, { {16, 20}, {16, 13}, {2, 2} } },
+        // A capital A: apex, crossbar and feet.
+        { "textformat", { {16, 6}, {16, 18}, {6, 24}, {26, 24} }, { {16, 12}, {16, 24}, {6, 6} } },
+        // A calculator: its sides, the display and a key, with gaps below the display and between keys.
+        { "calculator", { {5, 16}, {26, 16}, {16, 8}, {16, 25} }, { {16, 12}, {13, 25}, {2, 16} } },
+        // Its outer columns and all three rows of keys.
+        { "calculator", { {10, 16}, {21, 16}, {10, 20}, {16, 25} }, { {13, 20}, {18, 16}, {2, 2} } },
+        // Three rings that overlap.
+        { "camera.filters", { {16, 3}, {3, 20}, {28, 20}, {16, 26} }, { {16, 8}, {8, 20}, {2, 4} } },
+        // An arrow towards the top left in a ring, and cut out of a filled circle.
+        { "arrow.up.backward.circle", { {12, 17}, {19, 19}, {17, 12}, {2, 16} }, { {22, 11}, {11, 22}, {23, 16} } },
+        { "arrow.up.backward.circle.fill", { {22, 11}, {11, 22}, {23, 16}, {16, 3} }, { {13, 12}, {16, 16}, {19, 19} } },
+        // Two pause bars cut out of a filled circle.
+        { "pause.circle.fill", { {16, 16}, {16, 3}, {4, 16}, {27, 16} }, { {13, 16}, {19, 16}, {2, 2} } },
+        // A curve between two points, asked for by its filled name.
+        { "point.fill.topleft.down.curvedto.point.fill.bottomright.up", { {7, 6}, {25, 25}, {16, 16}, {8, 13} },
+          { {25, 6}, {6, 25}, {16, 6} } },
     };
     for (size_t i = 0; i < sizeof(shapes) / sizeof(shapes[0]); i++) {
         NSBitmapImageRep *rep = render([NSString stringWithUTF8String: shapes[i].name]);
@@ -298,6 +327,7 @@ static void checkRedrawnNames(void) {
     }
     CHECK(!sameBitmap(render(@"arrow.up.left.circle"), render(@"arrow.up.left")));
     CHECK(!sameBitmap(render(@"bell.and.waves.left.and.right"), render(@"bell")));
+    CHECK(!sameBitmap(render(@"arrow.up.backward.circle"), render(@"arrow.up.backward.circle.fill")));
 }
 
 static void checkSymbolNames(void) {
@@ -363,11 +393,73 @@ static void checkSymbolNames(void) {
     }
 }
 
+// The share of the symbol's image at a point size that it inks, or -1 when there is no picture, it is empty, or it
+// touches the edge.
+static double inkShare(NSString *name, CGFloat pointSize) {
+    NSImage *image = [[NSImage imageWithSystemSymbolName: name accessibilityDescription: nil]
+            imageWithSymbolConfiguration: [NSImageSymbolConfiguration configurationWithPointSize: pointSize
+                                                                                        weight: NSFontWeightRegular]];
+    if (image == nil)
+        return -1;
+    int n = (int) [image size].width;
+    NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc] initWithBitmapDataPlanes: NULL pixelsWide: n pixelsHigh: n
+            bitsPerSample: 8 samplesPerPixel: 4 hasAlpha: YES isPlanar: NO colorSpaceName: NSDeviceRGBColorSpace
+            bytesPerRow: 4 * n bitsPerPixel: 32] autorelease];
+    [NSGraphicsContext saveGraphicsState];
+    [NSGraphicsContext setCurrentContext: [NSGraphicsContext graphicsContextWithBitmapImageRep: rep]];
+    [[NSColor blackColor] set];
+    [image drawInRect: NSMakeRect(0, 0, n, n) fromRect: NSZeroRect operation: NSCompositingOperationSourceOver fraction: 1];
+    [NSGraphicsContext restoreGraphicsState];
+    double sum = 0;
+    for (int y = 0; y < n; y++)
+        for (int x = 0; x < n; x++) {
+            int alpha = [rep bitmapData][y * [rep bytesPerRow] + x * 4 + 3];
+            if ((x == 0 || y == 0 || x == n - 1 || y == n - 1) && alpha > 64)
+                return -1;
+            sum += alpha / 255.0;
+        }
+    return sum > 0 ? sum / (n * n) : -1;
+}
+
+// Toolbar symbols are as light as the folder and the archive box beside them: between 0.45 and 1.15 times their
+// mean ink share. pencil.line and text.quote still come from the icon theme and show that the limit rejects it.
+// A host rendering of these drawings and theme files gave 0.52 to 1.05 for ours and 1.23 to 1.40 for the theme's at
+// 13 and 32 points. Around 24 points the neighbours' two-pixel lines weigh so much that the theme's pass too.
+static void checkLineWeight(void) {
+    static const char *const light[] = {
+        "trash", "square.and.pencil", "paperclip", "face.smiling", "textformat", "textformat.alt", "textformat.size",
+        "emoji.face.grinning", "rectangle.and.paperclip", "textformat.characters",
+    };
+    static const char *const themed[] = { "pencil.line", "text.quote" };
+    static const int sizes[] = { 13, 32 }; // one-pixel and two-pixel lines
+    for (size_t s = 0; s < sizeof(sizes) / sizeof(sizes[0]); s++) {
+        int n = sizes[s];
+        double folder = inkShare(@"folder", n), box = inkShare(@"archivebox", n);
+        CHECK(folder > 0 && box > 0);
+        double mean = (folder + box) / 2;
+        for (size_t i = 0; i < sizeof(light) / sizeof(light[0]); i++) {
+            double ratio = inkShare([NSString stringWithUTF8String: light[i]], n) / mean;
+            if (ratio < 0.45 || ratio > 1.15) {
+                fprintf(stderr, "FAIL %s at %d points: ink %.2f times that of its neighbours\n", light[i], n, ratio);
+                failures++;
+            }
+        }
+        for (size_t i = 0; i < sizeof(themed) / sizeof(themed[0]); i++) {
+            NSImage *image = [NSImage imageWithSystemSymbolName: [NSString stringWithUTF8String: themed[i]]
+                                       accessibilityDescription: nil];
+            double ratio = inkShare([NSString stringWithUTF8String: themed[i]], n) / mean;
+            // -1 for a picture that reaches the edge is a rejection as well.
+            CHECK(image != nil && (ratio > 1.15 || ratio < 0));
+        }
+    }
+}
+
 int main(void) {
     NSAutoreleasePool *pool = [[NSAutoreleasePool alloc] init];
     [NSApplication sharedApplication];
 
     checkSymbolNames();
+    checkLineWeight();
 
     NSBitmapImageRep *plus = render(@"plus");
     CHECK(plus != nil);

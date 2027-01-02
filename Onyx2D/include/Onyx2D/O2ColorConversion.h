@@ -37,6 +37,7 @@ typedef enum {
     O2ColorTransferSRGB,
     O2ColorTransferGamma,
     O2ColorTransferITU709,
+    O2ColorTransferITU2020,
 } O2ColorTransfer;
 
 typedef struct {
@@ -51,6 +52,22 @@ typedef struct {
 // Fills the profile of a space known by its kCGColorSpace... name; false for a
 // name without a profile.
 bool O2ColorProfileForName(const char *name, O2ColorProfile *profile);
+
+// Selects published BT signal curves in place of the named color matching curves.
+void O2ColorProfileUseStandardTransfer(const char *name, O2ColorProfile *profile);
+
+// A signed piecewise power curve. Values below the breakpoint use a linear segment.
+typedef struct {
+    double breakpoint, slope, scale, bias, power, multiplier, offset;
+} O2ColorCurve;
+
+O2ColorCurve O2ColorProfileCurve(const O2ColorProfile *profile, bool encode);
+
+// These matrices include the gray neutral axis and the PCS luminance row.
+void O2ColorProfileMatrix(const O2ColorProfile *profile, bool encode, double matrix[9]);
+
+void O2ColorProfileToXYZ(const O2ColorProfile *profile, const double *in, double xyz[3]);
+void O2ColorProfileFromXYZ(const O2ColorProfile *profile, const double xyz[3], double *out);
 
 // Converts one color. Gray profiles take and give one component, others three;
 // alpha is the caller's business.

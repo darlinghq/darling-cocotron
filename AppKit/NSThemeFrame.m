@@ -16,6 +16,7 @@ FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
 COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
 IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
 CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
+#import <AppKit/NSTitlebarAccessoryViewController.h>
 #import <AppKit/NSButton.h>
 #import <AppKit/NSColor.h>
 #import <AppKit/NSGraphics.h>
@@ -65,6 +66,8 @@ static void fillThemeBackground(NSWindow *window, NSRect rect) {
 @interface NSTitlebarContainerView : NSView
 @end
 @interface NSTitlebarView : NSView
+@end
+@interface NSTitlebarAccessoryClipView : NSView
 @end
 
 
@@ -248,6 +251,54 @@ static NSRect standardButtonFrame(NSWindowButton kind, NSRect bounds, CGFloat to
         [self addSubview: _titlebarContainer positioned: NSWindowBelow relativeTo: nil];
     }
     return [[_titlebarContainer subviews] objectAtIndex: 0];
+}
+
+// A title bar accessory's view is a subview of a clip view in the title bar view, from the moment it is added, so that
+// an application can constrain it to the title bar's own views. Side accessories are as high as the title bar: those
+// on the right end follow one another leftwards, those on the left rightwards from the buttons (black-box observation
+// on macOS 26.7.3). The title bar view is not shown while the window manager draws the title bar.
+// Test: tests/appkit-titlebar-accessory-view.m
+- (void) _layoutTitlebarAccessories: (NSArray *) controllers {
+    if (([[self window] styleMask] & NSWindowStyleMaskTitled) == 0)
+        return;
+    NSView *titlebar = [self _hiddenTitlebarView];
+    NSRect bounds = [titlebar bounds];
+    CGFloat left = NSMaxX(standardButtonFrame(NSWindowZoomButton, bounds, 0)) + 9;
+    CGFloat right = NSMaxX(bounds);
+
+    for (NSTitlebarAccessoryViewController *controller in controllers) {
+        NSView *view = [controller view];
+        if (view == nil)
+            continue;
+        NSView *clip = [view superview];
+        if (![clip isKindOfClass: [NSTitlebarAccessoryClipView class]]) {
+            clip = [[[NSTitlebarAccessoryClipView alloc] initWithFrame: NSZeroRect] autorelease];
+            [clip addSubview: view];
+        }
+        NSRect frame = NSMakeRect(0, 0, NSWidth([view frame]), NSHeight(bounds));
+        NSUInteger mask = NSViewMinYMargin;
+        NSLayoutAttribute side = [controller layoutAttribute];
+        if (side == NSLayoutAttributeRight || side == NSLayoutAttributeTrailing) {
+            right -= NSWidth(frame);
+            frame.origin.x = right;
+            mask |= NSViewMinXMargin;
+        } else if (side == NSLayoutAttributeLeft || side == NSLayoutAttributeLeading) {
+            frame.origin.x = left;
+            left += NSWidth(frame);
+            mask |= NSViewMaxXMargin;
+        } else {
+            // Below the title bar, across the window.
+            frame.size = NSMakeSize(NSWidth(bounds), NSHeight([view frame]));
+            frame.origin.y = -NSHeight(frame);
+            mask |= NSViewWidthSizable;
+        }
+        [clip setFrame: frame];
+        [clip setAutoresizingMask: mask];
+        [clip setHidden: [controller isHidden]];
+        [view setFrame: NSMakeRect(0, 0, NSWidth(frame), NSHeight(frame))];
+        if ([clip superview] != titlebar)
+            [titlebar addSubview: clip];
+    }
 }
 
 - (void) _updateStandardWindowButtons {
