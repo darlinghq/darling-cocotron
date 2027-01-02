@@ -69,4 +69,12 @@
 - (BOOL) blockedByModalSession;
 // The NSWindow, for the display.
 - (NSWindow *) keyEventWindow;
+- (CGSWindow *) cgsWindow;
+- (CGSize) frameSize;
+- (BOOL) compositeBGRABytes: (const void *) bytes
+                      width: (uint32_t) width
+                     height: (uint32_t) height
+                bytesPerRow: (uint32_t) bytesPerRow
+                  cocoaRect: (CGRect) cocoaRect
+                     opaque: (BOOL) opaque;
 @end

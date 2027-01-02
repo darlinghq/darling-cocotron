@@ -1344,6 +1344,7 @@ if (EXISTS "${CMAKE_SOURCE_DIR}/src/desktop-integration/darlinghost/include/darl
 			macOS.backend/MacOSMenuBar.m
 			macOS.backend/MacOSMenuTable.c
 			macOS.backend/MacOSMenuWindow.m
+			macOS.backend/MacOSSubWindow.m
 			macOS.backend/MacOSWindow.m
 			macOS.backend/MacOSWindowDrawing.m
 			macOS.backend/MacOSWindowEvents.m

@@ -23,6 +23,7 @@
 #import <Onyx2D/O2Context_builtin_FT.h>
 #import <Onyx2D/O2Surface.h>
 #include <math.h>
+#include <string.h>
 
 // The context draws in points: its transform scales them to the pixels of the backing (the backing is the window's size
 // rounded up to whole pixels, so the scale is that of each axis), with the y axis flipped, as the backing has its top row
@@ -184,6 +185,79 @@
         [(id) _delegate flushWindow];
     else
         [self flushBuffer];
+}
+
+- (BOOL) compositeBGRABytes: (const void *) bytes
+                      width: (uint32_t) width
+                     height: (uint32_t) height
+                bytesPerRow: (uint32_t) bytesPerRow
+                  cocoaRect: (CGRect) cocoaRect
+                     opaque: (BOOL) opaque {
+    if (bytes == NULL || width == 0u || height == 0u || bytesPerRow < width * 4u)
+        return NO;
+    O2Context *context = nil;
+    @synchronized(self) {
+        if (_invalidated)
+            return NO;
+        context = [_context retain];
+    }
+    if (context == nil) {
+        context = [[self cgContext] retain];
+        if (context == nil)
+            return NO;
+    }
+    @synchronized(self) {
+        if (_invalidated || context != _context) {
+            [context release];
+            return NO;
+        }
+        O2Surface *surface = [context surface];
+        uint8_t *dstBase = (uint8_t *) O2SurfaceGetPixelBytes(surface);
+        size_t dstW = O2SurfaceGetWidth(surface);
+        size_t dstH = O2SurfaceGetHeight(surface);
+        size_t dstStride = O2SurfaceGetBytesPerRow(surface);
+        if (dstBase == NULL || dstW == 0 || dstH == 0 || dstStride < dstW * 4) {
+            [context release];
+            return NO;
+        }
+        double scaleX = _contextPoints.width > 0.0 ? (double) dstW / _contextPoints.width : 1.0;
+        double scaleY = _contextPoints.height > 0.0 ? (double) dstH / _contextPoints.height : 1.0;
+        long dstX = lround(cocoaRect.origin.x * scaleX);
+        long dstY = lround((_contextPoints.height - CGRectGetMaxY(cocoaRect)) * scaleY);
+        long x0 = dstX < 0 ? 0 : dstX;
+        long y0 = dstY < 0 ? 0 : dstY;
+        long x1 = dstX + (long) width > (long) dstW ? (long) dstW : dstX + (long) width;
+        long y1 = dstY + (long) height > (long) dstH ? (long) dstH : dstY + (long) height;
+        if (x1 <= x0 || y1 <= y0) {
+            [context release];
+            return NO;
+        }
+        const uint8_t *srcBase = (const uint8_t *) bytes;
+        for (long y = y0; y < y1; y++) {
+            const uint8_t *sr = srcBase + (size_t) (y - dstY) * bytesPerRow + (size_t) (x0 - dstX) * 4u;
+            uint8_t *dr = dstBase + (size_t) y * dstStride + (size_t) x0 * 4u;
+            long count = x1 - x0;
+            if (opaque) {
+                memcpy(dr, sr, (size_t) count * 4u);
+                for (long x = 0; x < count; x++)
+                    dr[x * 4 + 3] = 0xFFu;
+            } else {
+                for (long x = 0; x < count; x++) {
+                    unsigned a = sr[x * 4 + 3];
+                    unsigned inv = 255u - a;
+                    for (int c = 0; c < 4; c++) {
+                        unsigned v = (unsigned) sr[x * 4 + c] + (((unsigned) dr[x * 4 + c] * inv + 127u) / 255u);
+                        dr[x * 4 + c] = (uint8_t) (v > 255u ? 255u : v);
+                    }
+                }
+            }
+        }
+        mab_damage_add(&_damage, (mab_rect){cocoaRect.origin.x, cocoaRect.origin.y, cocoaRect.size.width, cocoaRect.size.height},
+                       _contextPoints.width, _contextPoints.height, (uint32_t) dstW, (uint32_t) dstH);
+    }
+    [context release];
+    [self flushBuffer];
+    return YES;
 }
 
 @end

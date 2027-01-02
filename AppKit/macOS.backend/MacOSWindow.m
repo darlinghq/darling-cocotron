@@ -20,6 +20,7 @@
 
 #import "MacOSDisplay.h"
 #import "MacOSProps.h"
+#import "MacOSSubWindow.h"
 #import "../NSWindow-Private.h"
 #import <AppKit/NSApplication.h>
 #import <AppKit/NSWindow.h>
@@ -392,8 +393,14 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     [NSException raise: NSInvalidArgumentException format: @"macOS.backend: events cannot be sent to a window at G3"];
 }
 
+- (CGSize) frameSize {
+    @synchronized(self) {
+        return _frame.size;
+    }
+}
+
 - (CGSubWindow *) createSubWindowWithFrame: (CGRect) frame {
-    return nil;
+    return [[[MacOSSubWindow alloc] initWithParentWindow: self frame: frame] autorelease];
 }
 
 @end
