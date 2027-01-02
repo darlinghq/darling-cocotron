@@ -29,7 +29,8 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [super dealloc];
 }
 
-// GUESS: the key a compiled model has the request under is not documented.
+// The key under which the keyed archives of models hold the request, as read from one made on macOS 26.7.3.
+// Test: tests/coredata-fetched-property.m
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
     _fetchRequest = [[coder decodeObjectForKey: @"NSFetchRequest"] retain];

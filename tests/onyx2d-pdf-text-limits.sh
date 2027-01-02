@@ -11,6 +11,7 @@ trap 'rm -rf "$out"' EXIT
 
 scanner=$onyx/O2PDFScanner.m
 {
+    sed -n '/^static O2PDFObject \*integerObject(/,/^}$/p' "$scanner"
     sed -n '/^static BOOL O2PDFTakeBytes(/,/^}$/p' "$scanner"
     sed -n '/^#define O2PDF_KEYWORD_LIMIT /p' "$scanner"
     sed -n '/^static BOOL O2PDFScanToken(/,/^}$/p' "$scanner"
