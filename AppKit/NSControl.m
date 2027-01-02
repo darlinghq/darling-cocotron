@@ -269,8 +269,6 @@ static NSMutableDictionary *cellClassDictionary = nil;
             [oldWindow endEditingFor: self];
         if (NS_EXTRA(NSControl, self)->_currentEditor != nil)
             [self abortEditing];
-        if ([oldWindow firstResponder] == self)
-            [oldWindow makeFirstResponder: nil];
     }
     [super viewWillMoveToWindow: newWindow];
 }

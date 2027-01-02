@@ -23,6 +23,13 @@ static int failures, resigned, ended;
 - (BOOL) resignFirstResponder { resigned++; return YES; }
 @end
 
+@interface ResponderControl : NSButton
+@end
+@implementation ResponderControl
+- (BOOL) acceptsFirstResponder { return YES; }
+- (BOOL) resignFirstResponder { resigned++; return [super resignFirstResponder]; }
+@end
+
 @interface Delegate : NSObject
 @end
 @implementation Delegate
@@ -54,6 +61,14 @@ int main(void) {
         Responder *child = responder(parent);
         [w makeFirstResponder: child];
         [parent removeFromSuperview];
+        CHECK(resigned == 0);
+        CHECK([w firstResponder] == w);
+
+        NSButton *button = [[ResponderControl alloc] initWithFrame: NSMakeRect(5, 5, 50, 20)];
+        [[w contentView] addSubview: button];
+        [w makeFirstResponder: button];
+        CHECK([w firstResponder] == button);
+        [button removeFromSuperview];
         CHECK(resigned == 0);
         CHECK([w firstResponder] == w);
 
