@@ -326,14 +326,17 @@ public:
         std::vector<kiwi::Expression> coordinates;
         if (anchor) {
             Built query = {};
+            // An anchor alone names no holder. What places the item is held by the view it is in, whose direction
+            // then says which edges are leading and trailing.
+            bool rtl = node.parent ? node.parent->rightToLeft : node.rightToLeft;
             if ([anchor _distanceStart]) {
                 if (!nodes.count([[anchor _distanceStart] item]) || !nodes.count([[anchor _distanceEnd] item]))
                     return false;
-                coordinates.push_back(distance(anchor, query));
+                coordinates.push_back(distance(anchor, rtl, query));
             } else {
                 if ([anchor attribute] == NSLayoutAttributeNotAnAttribute)
                     return false;
-                coordinates.push_back(attribute(item, [anchor attribute], query));
+                coordinates.push_back(attribute(item, [anchor attribute], rtl, query));
             }
         } else {
             coordinates = placementCoordinates(node);
