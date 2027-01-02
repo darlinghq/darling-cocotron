@@ -921,22 +921,30 @@ static void drawAddRemoveTemplate(NSSize size, BOOL add) {
 }
 
 - initWithContentsOfURL: (NSURL *) url {
-    NSData *data = [NSData dataWithContentsOfURL: url];
+    NSArray *reps = [NSImageRep imageRepsWithContentsOfURL: url];
 
-    if (data == nil) {
+    if ([reps count] == 0) {
         [self release];
         return nil;
     }
 
-    return [self initWithData: data];
+    _name = nil;
+    _size = NSMakeSize(0, 0);
+    NS_EXTRA(NSImage, self)->_representations = [NSMutableArray new];
+    [NS_EXTRA(NSImage, self)->_representations addObjectsFromArray: reps];
+
+    return self;
 }
 
 - initWithCGImage: (CGImageRef) cgImage size: (NSSize) size; {
     if (self = [self initWithSize: size]) {
         NSBitmapImageRep *rep = [[[NSBitmapImageRep alloc]
                 initWithCGImage: cgImage] autorelease];
-        if (rep != nil)
+        if (rep != nil) {
+            if (size.width > 0.0 && size.height > 0.0)
+                [rep setSize: size];
             [NS_EXTRA(NSImage, self)->_representations addObject: rep];
+        }
     }
     return self;
 }

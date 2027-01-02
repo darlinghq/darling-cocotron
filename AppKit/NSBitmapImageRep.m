@@ -119,14 +119,46 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
                             nil];
 }
 
+static CGFloat _NSBitmapScaleFactorForPath(NSString *path) {
+    if (path == nil)
+        return 1.0;
+    NSString *stem = [[path lastPathComponent] stringByDeletingPathExtension];
+    if ([stem hasSuffix: @"@2x"])
+        return 2.0;
+    if ([stem hasSuffix: @"@3x"])
+        return 3.0;
+    return 1.0;
+}
+
+static void _NSBitmapApplyScaleFactor(NSImageRep *rep, CGFloat scale) {
+    if (rep == nil || scale <= 1.0)
+        return;
+    NSInteger pw = [rep pixelsWide];
+    NSInteger ph = [rep pixelsHigh];
+    if (pw > 0 && ph > 0) {
+        NSSize sz = [rep size];
+        if (fabs(sz.width - (CGFloat) pw) < 0.5 &&
+            fabs(sz.height - (CGFloat) ph) < 0.5) {
+            [rep setSize: NSMakeSize((CGFloat) pw / scale, (CGFloat) ph / scale)];
+        }
+    }
+}
+
 + (NSArray *) imageRepsWithContentsOfFile: (NSString *) path {
     NSData *data = [NSData dataWithContentsOfFile: path];
 
     if (data == nil)
         return nil;
 
-    if ([self canInitWithData: data])
-        return [self imageRepsWithData: data];
+    if ([self canInitWithData: data]) {
+        NSArray *reps = [self imageRepsWithData: data];
+        CGFloat scale = _NSBitmapScaleFactorForPath(path);
+        if (scale > 1.0) {
+            for (NSImageRep *rep in reps)
+                _NSBitmapApplyScaleFactor(rep, scale);
+        }
+        return reps;
+    }
 
     return nil;
 }
@@ -482,7 +514,10 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
         return nil;
     }
 
-    return [self initWithData: data];
+    self = [self initWithData: data];
+    if (self != nil)
+        _NSBitmapApplyScaleFactor(self, _NSBitmapScaleFactorForPath(path));
+    return self;
 }
 
 - (instancetype) initWithCoder:(NSCoder *) coder {

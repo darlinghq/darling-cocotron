@@ -776,6 +776,14 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
     color = [color retain];
     [NS_EXTRA(NSBrowser, self)->_backgroundColor release];
     NS_EXTRA(NSBrowser, self)->_backgroundColor = color;
+    BOOL draws = (color != nil && [color alphaComponent] > 0.0);
+    for (NSScrollView *scrollView in NS_EXTRA(NSBrowser, self)->_scrollViews) {
+        [scrollView setDrawsBackground: draws];
+        if (color != nil)
+            [scrollView setBackgroundColor: color];
+        [scrollView setNeedsDisplay: YES];
+    }
+    [self setNeedsDisplay: YES];
 }
 
 - (void) setDoubleAction: (SEL) action {
@@ -1814,6 +1822,10 @@ NSString *const NSBrowserColumnConfigurationDidChangeNotification = @"NSBrowserC
         [view setHasHorizontalScroller: NO];
         [view setAutohidesScrollers: NS_EXTRA(NSBrowser, self)->_autohidesScroller];
         [view setAutoresizesSubviews: YES];
+        NSColor *bg = [self backgroundColor];
+        [view setDrawsBackground: (bg != nil && [bg alphaComponent] > 0.0)];
+        if (bg != nil)
+            [view setBackgroundColor: bg];
 
         [NS_EXTRA(NSBrowser, self)->_scrollViews addObject: view];
         [self addSubview: view];

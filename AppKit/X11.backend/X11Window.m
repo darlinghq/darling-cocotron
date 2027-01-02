@@ -795,6 +795,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
                                                               frame: [self frame]]
                           force: NO];
         [self settleVisual];
+        [self updateInvisibility];
         if (_dock)
             [self publishDockHints];
         [_cgsWindow orderWindow: kCGSOrderIn relativeTo: nil];
@@ -861,6 +862,8 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     // An alpha value set before the window had its X window (or its delegate) is applied now.
     if (_window != 0 && _delegate != nil && [_delegate alphaValue] != _appliedAlpha)
         [self setAlphaValue: [_delegate alphaValue]];
+    else
+        [self updateInvisibility];
 
     // TODO: background color
 }
@@ -889,7 +892,8 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
 - (void) updateInvisibility {
     if (_window == 0)
         return;
-    BOOL invisible = _alphaIsZero && ![_cgsWindow toplevelWindowSystemComposites];
+    BOOL translucentOverlay = [self isTranslucent] && [_delegate ignoresMouseEvents];
+    BOOL invisible = (_alphaIsZero || translucentOverlay) && ![_cgsWindow toplevelWindowSystemComposites];
 
     if (invisible == _invisibleWithoutCompositor)
         return;
@@ -1085,6 +1089,7 @@ static const int X11ChromelessCornerRadius = (int) kCGSToplevelHiddenTitlebarCor
     _isOpaque = value;
     [self updateOpaqueRegion];
     [self updateMouseWhereDrawn];
+    [self updateInvisibility];
 }
 
 - (void) sheetOrderFrontFromFrame: (NSRect) frame
