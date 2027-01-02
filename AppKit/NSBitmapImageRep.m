@@ -1483,8 +1483,11 @@ static NSNumber *loopCountFromSource(CGImageSourceRef imageSource) {
 }
 
 - (CGImageRef) CGImage {
-    if (NS_EXTRA(NSBitmapImageRep, self)->_cgImage != NULL)
+    // Another frame of an animated image replaces the image, which the caller may still use then.
+    if (NS_EXTRA(NSBitmapImageRep, self)->_imageSource != NULL)
         return (CGImageRef)[(id) CGImageRetain(NS_EXTRA(NSBitmapImageRep, self)->_cgImage) autorelease];
+    if (NS_EXTRA(NSBitmapImageRep, self)->_cgImage != NULL)
+        return NS_EXTRA(NSBitmapImageRep, self)->_cgImage;
 
     return (CGImageRef)[(id)[self createCGImageIfNeeded] autorelease];
 }
