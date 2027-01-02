@@ -10,11 +10,19 @@
 //
 //   appkit-auxiliary-window-menu           checks which window carries the strip and where the menu commands go
 //   appkit-auxiliary-window-menu click N   shows a document window "Document" and an auxiliary window "Helper" for
-//                                          N seconds, for real clicks, and prints the state and every command
+//                                          N seconds, for real clicks and keys, and prints the state, what the two
+//                                          text fields hold and every command (driven by
+//                                          appkit-auxiliary-window-menu.sh)
+//   appkit-auxiliary-window-menu other N   shows a window "Other" for N seconds, as another program
 #import <AppKit/AppKit.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+// cocotron's strip view
+@interface NSView (DarlingMenuStrip)
+- (NSUInteger) itemIndexAtPoint: (NSPoint) point;
+@end
 
 static int failures;
 
@@ -77,6 +85,36 @@ static void expect(NSWindow *carrier, NSWindow *a, NSWindow *b, const char *what
     check(carries(a) == (a == carrier) && carries(b) == (b == carrier), what);
 }
 
+static NSTextField *addField(NSWindow *window) {
+    NSTextField *field = [[NSTextField alloc] initWithFrame: NSMakeRect(20, 20, 200, 24)];
+    [[window contentView] addSubview: field];
+    [window setInitialFirstResponder: field];
+    return field;
+}
+
+// What the field holds, the text being edited included.
+static const char *contents(NSTextField *field) {
+    NSText *editor = [field currentEditor];
+    return [(editor != nil ? [editor string] : [field stringValue]) UTF8String];
+}
+
+// Where the middle of the second menu title is in the window's strip, from the top left of what the window shows.
+static void sayTitle(NSWindow *window) {
+    NSView *strip = nil;
+    for (NSView *view in [[[window contentView] superview] subviews])
+        if ([view respondsToSelector: @selector(itemIndexAtPoint:)])
+            strip = view;
+    CGFloat first = -1, last = -1;
+    for (CGFloat x = 0; x < [strip bounds].size.width; x++)
+        if ([(id) strip itemIndexAtPoint: NSMakePoint(x, NSMidY([strip bounds]))] == 1) {
+            if (first < 0)
+                first = x;
+            last = x;
+        }
+    printf("TITLE %d %d\n", (int) ((first + last) / 2), (int) ([strip bounds].size.height / 2));
+    fflush(stdout);
+}
+
 static const char *title(NSWindow *window) {
     return window != nil ? [[window title] UTF8String] : "none";
 }
@@ -98,25 +136,42 @@ int main(int argc, char **argv) {
         [NSApp finishLaunching];
         [NSApp activateIgnoringOtherApps: YES];
 
+        if (argc > 2 && strcmp(argv[1], "other") == 0) {
+            [NSApp setMainMenu: nil];
+            [makeWindow(@"Other", NSMakeRect(600, 80, 200, 120), [NSColor grayColor], "Other") makeKeyAndOrderFront: nil];
+            puts("OTHER");
+            fflush(stdout);
+            spin(atof(argv[2]));
+            return 0;
+        }
+
         NSWindow *document = makeWindow(@"Document", NSMakeRect(60, 200, 420, 260),
                                         [NSColor colorWithCalibratedRed: 0.6 green: 0.7 blue: 1 alpha: 1], "Document");
         NSWindow *helper = makeWindow(@"Helper", NSMakeRect(560, 240, 320, 200),
                                       [NSColor colorWithCalibratedRed: 0.6 green: 1 blue: 0.6 alpha: 1], "Helper");
         [helper setCollectionBehavior: NSWindowCollectionBehaviorFullScreenAuxiliary];
+        NSTextField *documentField = nil, *helperField = nil;
+        if (click) {
+            documentField = addField(document);
+            helperField = addField(helper);
+        }
 
         [document makeKeyAndOrderFront: nil];
         spin(1);
 
         if (click) {
             [helper makeKeyAndOrderFront: nil];
+            spin(1);
+            sayTitle(document);
             NSDate *end = [NSDate dateWithTimeIntervalSinceNow: atof(argv[2])];
             NSString *last = nil;
             while ([end timeIntervalSinceNow] > 0) {
                 spin(0.2);
-                NSString *state = [NSString stringWithFormat: @"STATE key=%s main=%s strip=%s", title([NSApp keyWindow]),
-                                   title([NSApp mainWindow]),
+                NSString *state = [NSString stringWithFormat: @"STATE key=%s main=%s strip=%s active=%d Document=%s Helper=%s",
+                                   title([NSApp keyWindow]), title([NSApp mainWindow]),
                                    carries(document) ? (carries(helper) ? "both" : "Document")
-                                                     : (carries(helper) ? "Helper" : "none")];
+                                                     : (carries(helper) ? "Helper" : "none"),
+                                   [NSApp isActive], contents(documentField), contents(helperField)];
                 if (![state isEqualToString: last]) {
                     puts([state UTF8String]);
                     fflush(stdout);
