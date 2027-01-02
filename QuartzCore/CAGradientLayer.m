@@ -19,7 +19,12 @@
 
 #import "CARetire.h"
 #import <QuartzCore/CAGradientLayer.h>
+#import <math.h>
 #import <objc/runtime.h>
+
+// Declared in CoreGraphics/CoreGraphicsPrivate.h, which also pulls in IOKit headers.
+extern void CGContextDrawConicGradient(CGContextRef context, CGGradientRef gradient,
+                                       CGPoint center, CGFloat angle);
 
 // Stored as associated objects rather than ivars to keep CAGradientLayer's
 // instance layout unchanged across ABIs (including i386 fragile ABI).
@@ -140,7 +145,7 @@ NSString *const kCAGradientLayerConic = @"conic";
     return YES;
 }
 
-// Only the axial type is drawn: the radial and conic types draw nothing.
+// Draws axial, radial and conic gradients into the layer's bounds.
 - (void) drawInContext: (CGContextRef) context {
     [super drawInContext: context];
 
@@ -148,13 +153,39 @@ NSString *const kCAGradientLayerConic = @"conic";
     NSArray *colors = NS_EXTRA(CAGradientLayer, self)->_colors;
     NSArray *layerLocations = NS_EXTRA(CAGradientLayer, self)->_locations;
     NSString *type = NS_EXTRA(CAGradientLayer, self)->_type;
+    CGPoint startPoint = NS_EXTRA(CAGradientLayer, self)->_startPoint;
+    CGPoint endPoint = NS_EXTRA(CAGradientLayer, self)->_endPoint;
 
     NSUInteger count = [colors count];
+    BOOL isAxial = [type isEqualToString: kCAGradientLayerAxial];
+    BOOL isRadial = !isAxial && [type isEqualToString: kCAGradientLayerRadial];
+    BOOL isConic = !isAxial && !isRadial && [type isEqualToString: kCAGradientLayerConic];
 
-    if (count == 0 || ![type isEqualToString: kCAGradientLayerAxial])
+    if (count == 0 || (!isAxial && !isRadial && !isConic))
         return;
 
     CGRect bounds = [self bounds];
+    CGPoint start = CGPointMake(bounds.origin.x + startPoint.x * bounds.size.width,
+                                bounds.origin.y + startPoint.y * bounds.size.height);
+    CGPoint end = CGPointMake(bounds.origin.x + endPoint.x * bounds.size.width,
+                              bounds.origin.y + endPoint.y * bounds.size.height);
+
+    CGFloat rx = 0;
+    CGFloat ry = 0;
+    CGFloat angle = 0;
+    if (isRadial) {
+        rx = fabs(end.x - start.x);
+        ry = fabs(end.y - start.y);
+        if (!isfinite(start.x) || !isfinite(start.y) || !isfinite(rx) || !isfinite(ry) || rx <= 0 || ry <= 0)
+            return;
+    } else if (isConic) {
+        CGFloat dx = end.x - start.x;
+        CGFloat dy = end.y - start.y;
+        if (!isfinite(start.x) || !isfinite(start.y) || !isfinite(dx) || !isfinite(dy) || (dx == 0 && dy == 0))
+            return;
+        angle = atan2(dy, dx);
+    }
+
     CGFloat locations[count];
     BOOL explicitLocations = [layerLocations count] == count;
 
@@ -172,16 +203,21 @@ NSString *const kCAGradientLayerConic = @"conic";
     if (gradient == NULL)
         return;
 
-    CGPoint start = CGPointMake(bounds.origin.x + NS_EXTRA(CAGradientLayer, self)->_startPoint.x * bounds.size.width,
-                                bounds.origin.y + NS_EXTRA(CAGradientLayer, self)->_startPoint.y * bounds.size.height);
-    CGPoint end = CGPointMake(bounds.origin.x + NS_EXTRA(CAGradientLayer, self)->_endPoint.x * bounds.size.width,
-                              bounds.origin.y + NS_EXTRA(CAGradientLayer, self)->_endPoint.y * bounds.size.height);
-
     // The area before the start point and after the end point takes the first and last color.
     CGContextSaveGState(context);
     CGContextClipToRect(context, bounds);
-    CGContextDrawLinearGradient(context, gradient, start, end,
-                                kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    if (isAxial) {
+        CGContextDrawLinearGradient(context, gradient, start, end,
+                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    } else if (isRadial) {
+        CGContextTranslateCTM(context, start.x, start.y);
+        CGContextScaleCTM(context, rx, ry);
+        CGContextDrawRadialGradient(context, gradient, CGPointZero, 0, CGPointZero, 1,
+                                    kCGGradientDrawsBeforeStartLocation | kCGGradientDrawsAfterEndLocation);
+    } else {
+        // O2Paint_conicGradient sweeps +X toward +Y in user space, matching layer bounds coordinates.
+        CGContextDrawConicGradient(context, gradient, start, angle);
+    }
     CGContextRestoreGState(context);
     CGGradientRelease(gradient);
 }
