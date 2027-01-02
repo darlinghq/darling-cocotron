@@ -24,6 +24,7 @@
 @interface NSView (NSWindowFullSizeContentPrivate)
 - (BOOL) _updateSafeAreaConstants;
 - (void) _updateSafeAreaConstantsBelow;
+- (void) _collectSubtreeViewsInto: (NSMutableArray *) views;
 @end
 
 @interface NSToolbar (NSWindowFullSizeContentPrivate)
@@ -95,9 +96,15 @@ static const struct ChromeHeights *chromeHeights(void) {
     }
 }
 
-// How much of the top of a full-size content view is under the title bar and the toolbar. A title bar that the window
-// manager draws is outside the frame and covers nothing.
-- (CGFloat) _contentCoverHeight {
+struct CoverOverride {
+    NSWindow *window;
+    CGFloat value;
+    struct CoverOverride *prev;
+};
+
+static __thread struct CoverOverride *gCoverOverride = NULL;
+
+- (CGFloat) _liveContentCoverHeight {
     if (![self _hasFullSizeContentView])
         return 0;
 
@@ -108,6 +115,16 @@ static const struct ChromeHeights *chromeHeights(void) {
     if (!([self styleMask] & NSWindowStyleMaskFullScreen) && [self _hasInvisibleTitlebarForStyleMask: [self styleMask]])
         return chromeHeights()->titlebar;
     return 0;
+}
+
+// How much of the top of a full-size content view is under the title bar and the toolbar. A title bar that the window
+// manager draws is outside the frame and covers nothing.
+- (CGFloat) _contentCoverHeight {
+    for (struct CoverOverride *ov = gCoverOverride; ov != NULL; ov = ov->prev) {
+        if (ov->window == self)
+            return ov->value;
+    }
+    return [self _liveContentCoverHeight];
 }
 
 // To be called after everything that can change contentLayoutRect. Tells the observers of that key once for each
@@ -124,16 +141,42 @@ static const struct ChromeHeights *chromeHeights(void) {
         [self didChangeValueForKey: @"contentLayoutRect"];
     }
 
-    CGFloat cover = [self _contentCoverHeight];
+    CGFloat cover = [self _liveContentCoverHeight];
 
-    if (cover != NS_EXTRA(NSWindow, self)->_reportedContentCover) {
+    CGFloat oldCover = NS_EXTRA(NSWindow, self)->_reportedContentCover;
+    if (cover != oldCover) {
         NSView *contentView = [self contentView];
+        NSMutableArray *affected = contentView != nil ? [[NSMutableArray alloc] init] : nil;
+        struct CoverOverride ov = { self, oldCover, gCoverOverride };
+        NSUInteger willCount = 0;
 
-        NS_EXTRA(NSWindow, self)->_reportedContentCover = cover;
-        [contentView _updateSafeAreaConstants];
-        [contentView _updateSafeAreaConstantsBelow];
-        [contentView setNeedsLayout: YES];
-        [self _updateContentLayoutGuide];
+        [self retain];
+        @try {
+            gCoverOverride = &ov;
+            @try {
+                if (affected != nil) {
+                    [contentView _collectSubtreeViewsInto: affected];
+                    for (NSView *view in affected) {
+                        willCount++;
+                        [view willChangeValueForKey: @"safeAreaInsets"];
+                    }
+                }
+            } @finally {
+                gCoverOverride = ov.prev;
+                NS_EXTRA(NSWindow, self)->_reportedContentCover = [self _liveContentCoverHeight];
+                [contentView _updateSafeAreaConstants];
+                [contentView _updateSafeAreaConstantsBelow];
+                [contentView setNeedsLayout: YES];
+                [self _updateContentLayoutGuide];
+                for (NSUInteger i = 0; i < willCount; i++)
+                    [[affected objectAtIndex: i] didChangeValueForKey: @"safeAreaInsets"];
+            }
+            [self _updateAutomaticScrollViewInsets];
+        } @finally {
+            [affected release];
+            [self release];
+        }
+        return;
     }
     [self _updateAutomaticScrollViewInsets];
 }
