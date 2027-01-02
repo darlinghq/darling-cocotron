@@ -112,6 +112,8 @@ static int limitsReached;
     return *value != 0;
 }
 #include "xref.inc"
+- (void) setStartxref: (O2PDFInteger) offset {
+}
 @end
 
 static int O2PDFParseIndirectObject(NSData *data, O2PDFInteger position, id *object, O2PDFInteger number,
