@@ -55,7 +55,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
 #import <AppKit/NSSystemInfoPanel.h>
 #import <AppKit/NSWindow-Private.h>
 #import <AppKit/NSWindowController.h>
+#import <AppKit/NSHelpManager.h>
 #import <AppKit/NSWorkspace.h>
+
+@interface NSHelpManager (NSPrivate)
+- (BOOL) _openHelpAnchor: (NSString *) anchor inBook: (NSString *) bookName;
+@end
 #import <CoreGraphics/CGSNativeConnection.h>
 #import <CoreGraphics/CGSServerSPI.h>
 #import <CoreGraphics/CoreGraphicsPrivate.h>
@@ -3784,7 +3789,7 @@ static NSUInteger terminateDepth, terminateAttempt;
 }
 
 - (void) activateContextHelpMode: sender {
-    NSUnimplementedMethod();
+    [NSHelpManager setContextHelpModeActive: YES];
 }
 
 - (void) showGuessPanel: sender {
@@ -3793,46 +3798,8 @@ static NSUInteger terminateDepth, terminateAttempt;
 }
 
 - (void) showHelp: sender {
-    NSString *helpBookFolder = [[[NSBundle mainBundle] infoDictionary]
-            objectForKey: @"CFBundleHelpBookFolder"];
-    if (helpBookFolder != nil) {
-        BOOL isDir;
-        NSString *folder =
-                [[NSBundle mainBundle] pathForResource: helpBookFolder
-                                                ofType: nil];
-        if (folder != nil &&
-            [[NSFileManager defaultManager] fileExistsAtPath: folder
-                                                 isDirectory: &isDir] &&
-            isDir) {
-            NSBundle *helpBundle = [NSBundle bundleWithPath: folder];
-            if (helpBundle) {
-                NSString *helpBookName = [[helpBundle infoDictionary]
-                        objectForKey: @"CFBundleHelpTOCFile"];
-                if (helpBookName != nil) {
-                    NSString *helpFilePath =
-                            [helpBundle pathForResource: helpBookName
-                                                 ofType: nil];
-                    if (helpFilePath) {
-                        if ([[NSWorkspace sharedWorkspace]
-                                           openFile: helpFilePath
-                                    withApplication: @"Help Viewer"] == YES) {
-                            return;
-                        }
-                    }
-                }
-                // Perhaps there's an index.html file that'll be usable?
-                NSString *helpFilePath = [helpBundle pathForResource: @"index"
-                                                              ofType: @"html"];
-                if (helpFilePath) {
-                    if ([[NSWorkspace sharedWorkspace]
-                                       openFile: helpFilePath
-                                withApplication: @"Help Viewer"] == YES) {
-                        return;
-                    }
-                }
-            }
-        }
-    }
+    if ([[NSHelpManager sharedHelpManager] _openHelpAnchor: nil inBook: nil])
+        return;
 
     NSString *processName = [[NSProcessInfo processInfo] processName];
     NSAlert *alert = [[NSAlert alloc] init];
