@@ -4,14 +4,19 @@
  * writes nothing, so Finalize must return false and -representationUsingType:properties: nil. A second Finalize
  * must return false too and touch no encoder. As on macOS 26.7.3 a type we do not know gives no destination, and one
  * without an image fails. The .sh extracts the real code. */
+#include <limits.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 typedef signed char BOOL;
+typedef unsigned long NSUInteger;
+typedef long NSInteger;
+typedef struct { double width, height; } NSSize;
 #define YES ((BOOL) 1)
 #define NO ((BOOL) 0)
 #define TRUE 1
@@ -54,12 +59,14 @@ __attribute__((objc_root_class))
 @interface NSDictionary
 + (id) dictionary;
 - (unsigned) count;
+- (id) objectForKey: (id) key;
 - (id) valueForKey: (id) key;
 - (void) setValue: (id) value forKey: (id) key;
 @end
 @implementation NSDictionary
 + (id) dictionary { return nil; }
 - (unsigned) count { return 0; }
+- (id) objectForKey: (id) key { return nil; }
 - (id) valueForKey: (id) key { return nil; }
 - (void) setValue: (id) value forKey: (id) key {}
 @end
@@ -70,9 +77,48 @@ __attribute__((objc_root_class))
 __attribute__((objc_root_class))
 @interface NSNumber
 + (id) numberWithInt: (int) value;
++ (id) numberWithDouble: (double) value;
 @end
 @implementation NSNumber
 + (id) numberWithInt: (int) value { return nil; }
++ (id) numberWithDouble: (double) value { return nil; }
+@end
+__attribute__((objc_root_class))
+@interface NSValue { @public Class isa; void *pointer; }
++ (id) valueWithPointer: (const void *) pointer;
+- (void *) pointerValue;
+@end
+@implementation NSValue
++ (id) valueWithPointer: (const void *) pointer {
+    NSValue *value = class_createInstance(self, 0);
+    value->pointer = (void *) pointer;
+    return value;
+}
+- (void *) pointerValue { return pointer; }
+@end
+__attribute__((objc_root_class))
+@interface NSArray { @public Class isa; id items[8]; NSUInteger count; }
++ (id) arrayWithObject: (id) object;
+- (NSUInteger) count;
+- (id) objectAtIndex: (NSUInteger) index;
+@end
+@implementation NSArray
++ (id) arrayWithObject: (id) object {
+    NSArray *array = class_createInstance(self, 0);
+    array->items[0] = object;
+    array->count = 1;
+    return array;
+}
+- (NSUInteger) count { return count; }
+- (id) objectAtIndex: (NSUInteger) index { return items[index]; }
+@end
+@interface NSMutableArray : NSArray
++ (id) arrayWithCapacity: (NSUInteger) capacity;
+- (void) addObject: (id) object;
+@end
+@implementation NSMutableArray
++ (id) arrayWithCapacity: (NSUInteger) capacity { return class_createInstance(self, 0); }
+- (void) addObject: (id) object { items[count++] = object; }
 @end
 
 __attribute__((objc_root_class))
@@ -215,15 +261,26 @@ typedef enum {
     NSTIFFFileType, NSBMPFileType, NSGIFFileType, NSJPEGFileType, NSPNGFileType, NSJPEG2000FileType,
 } NSBitmapImageFileType;
 static NSString *NSImageCompressionFactor, *kCGImageDestinationLossyCompressionQuality, *kO2ImageDestinationDPI;
+static NSString *kCGImagePropertyDPIWidth, *kCGImagePropertyDPIHeight;
 
 __attribute__((objc_root_class))
-@interface NSBitmapImageRep { @public Class isa; struct { double width; } _size; int _pixelsWide; }
+@interface NSBitmapImageRep { @public Class isa; NSSize _size; int _pixelsWide, _pixelsHigh; }
 + (Class) class;
+- (Class) class;
+- (BOOL) isKindOfClass: (Class) cls;
+- (NSSize) size;
+- (NSInteger) pixelsWide;
+- (NSInteger) pixelsHigh;
 - (CGImageRef) CGImage;
 - (NSData *) representationUsingType: (NSBitmapImageFileType) type properties: (NSDictionary *) properties;
 @end
 @implementation NSBitmapImageRep
 + (Class) class { return self; }
+- (Class) class { return isa; }
+- (BOOL) isKindOfClass: (Class) cls { return cls == [NSBitmapImageRep class]; }
+- (NSSize) size { return _size; }
+- (NSInteger) pixelsWide { return _pixelsWide; }
+- (NSInteger) pixelsHigh { return _pixelsHigh; }
 - (CGImageRef) CGImage { return &pixels; }
 #include "representation.inc"
 @end

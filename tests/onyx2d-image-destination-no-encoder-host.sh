@@ -17,7 +17,11 @@ trap 'rm -rf "$temp"' EXIT
 awk '/^@implementation O2ImageDestination/ {on=1; found=1; next} /^@end/ {on=0} on {print} END {exit !found}' \
     "$src/Onyx2D/O2ImageDestination.m" >"$temp/destination.inc" ||
     { echo "FAIL: no O2ImageDestination implementation; update $0" >&2; exit 1; }
-awk '/^- \(NSData \*\) representationUsingType:/ {on=1; found=1} on {print} on && /^}/ {on=0} END {exit !found}' \
+awk '/^static CFStringRef NSBitmapImageFileTypeUTI/ {on=1}
+     /^static NSMutableDictionary \*NSBitmapImageDestinationProperties/ {on=1}
+     /^\+ \(NSData \*\) representationOfImageRepsInArray:/ {on=1}
+     /^- \(NSData \*\) representationUsingType:/ {on=1; found=1}
+     on {print} on && /^}/ {on=0} END {exit !found}' \
     "$src/AppKit/NSBitmapImageRep.m" >"$temp/representation.inc" ||
     { echo "FAIL: no -representationUsingType: in NSBitmapImageRep.m; update $0" >&2; exit 1; }
 
