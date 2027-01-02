@@ -189,12 +189,14 @@ window-gone-once	CGSWindowMacOS.m	    if (_lostClosePosted)\n        return;	   
 window-invalidate-keys	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldButtons];\n        _invalidated = YES;
 window-invalidate-buttons	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;	        [self releaseHeldKeys];\n        _invalidated = YES;
 window-invalidate-late	CGSWindowMacOS.m	        [self releaseHeldKeys];\n        [self releaseHeldButtons];\n        _invalidated = YES;\n        [self invalidateHost];	        _invalidated = YES;\n        [self invalidateHost];\n        [self releaseHeldKeys];\n        [self releaseHeldButtons];
-window-recreate-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (showGone)	    [self releaseHeldButtons];\n    if (showGone)
-window-recreate-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (showGone)	    [self releaseHeldKeys];\n    if (showGone)
+window-recreate-keys	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (showGone) {	    [self releaseHeldButtons];\n    if (showGone) {
+window-recreate-buttons	CGSWindowMacOS.m	    [self releaseHeldKeys];\n    [self releaseHeldButtons];\n    if (showGone) {	    [self releaseHeldKeys];\n    if (showGone) {
 window-recreate-max	CGSWindowMacOS.m	    [_retired addObject: [NSValue valueWithPointer: old]];\n    _ev.max_w = maxW;\n    _ev.max_h = maxH;	    [_retired addObject: [NSValue valueWithPointer: old]];\n    (void) maxW;\n    _ev.max_h = maxH;
+window-recreate-title-loss	CGSWindowMacOS.m	        if (cgs_host_status_is_loss(titleStatus)) {	        if (0) {
 window-recreate-show	CGSWindowMacOS.m	    BOOL showGone = NO;\n    if (_hostShown) {	    BOOL showGone = NO;\n    if (0) {
 window-recreate-frame-fail	CGSWindowMacOS.m	        if (frameStatus != DH_OK) {	        if (0) {
-window-recreate-show-gone	CGSWindowMacOS.m	    if (showGone)\n        [self hostWindowGone];	    if (0 && showGone)\n        [self hostWindowGone];
+window-recreate-show-fail	CGSWindowMacOS.m	        if (showStatus != DH_OK && showStatus != DH_E_HANDLE) {	        if (0) {
+window-recreate-show-gone	CGSWindowMacOS.m	    if (showGone) {\n        [connection noteStatus: DH_E_HANDLE call: "dh_window_set(SHOW)"];\n        [self hostWindowGone];	    if (0 && showGone) {\n        [connection noteStatus: DH_E_HANDLE call: "dh_window_set(SHOW)"];\n        [self hostWindowGone];
 window-route-key	CGSWindowMacOS.m	    case CGS_ACTION_KEY:\n        [[self macConnection] postKeyAction: &action forWindow: self];	    case CGS_ACTION_KEY:\n        [[self macConnection] postScrollAction: &action forWindow: self];
 window-route-scroll	CGSWindowMacOS.m	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postScrollAction: &action forWindow: self];	    case CGS_ACTION_SCROLL:\n        [[self macConnection] postKeyAction: &action forWindow: self];
 window-route-focus	CGSWindowMacOS.m	action.focused ? kCGSToplevelEventFocusGained : kCGSToplevelEventFocusLost	action.focused ? kCGSToplevelEventFocusLost : kCGSToplevelEventFocusGained

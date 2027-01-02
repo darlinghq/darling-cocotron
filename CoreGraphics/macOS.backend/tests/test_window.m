@@ -53,9 +53,10 @@ static CGRect carbonRects[16];
 static unsigned ncarbon;
 static int resizedCount;
 static int destroyed, freed, hostMade;
-static int32_t nextFrameStatus, nextShowStatus;
+static int32_t nextTitleStatus, nextFrameStatus, nextShowStatus;
 static void note(char c) { trace[ntrace++] = c; trace[ntrace] = 0; }
 #define TITLE_MAX_BYTES 512
+static int cgs_host_status_is_loss(int32_t s) { return s == DH_E_DISCONNECTED || s == DH_E_PROVIDER_GONE; }
 static int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *d, const void *utf8, uint32_t bytes) {
     (void) win;
     (void) d;
@@ -63,7 +64,9 @@ static int32_t cgs_hwin_set(cgs_hwin *win, uint32_t what, const dh_window_desc *
     (void) bytes;
     if (what == DH_WSET_TITLE) {
         note('P');
-        return DH_OK;
+        int32_t st = nextTitleStatus;
+        nextTitleStatus = DH_OK;
+        return st;
     }
     if (what == DH_WSET_FRAME) {
         note('F');
@@ -105,7 +108,7 @@ static void _CGSPostWindowEvent(CGSWindowEventKind kind, CGSWindowID window, CGR
 - (void) removeDoorbell: (CGSMacOSDoorbell *) d { note('d'); }
 - (void) handleLoss { note('l'); }
 - (void) orderWindowID: (uint32_t) i mode: (int) m relativeTo: (uint32_t) r { note('o'); }
-- (void) noteStatus: (int32_t) status call: (const char *) call { (void) status; (void) call; }
+- (void) noteStatus: (int32_t) status call: (const char *) call { (void) status; (void) call; note('N'); }
 @end
 
 static void cgs_hwin_destroy(cgs_hwin *h) { destroyed++; note('D'); }
@@ -167,7 +170,7 @@ static CGSWindowMacOS *fresh(void) {
     memset(trace, 0, sizeof trace);
     ntrace = nkeys = nmouse = nscroll = ntoplevel = ncarbon = 0;
     resizedCount = destroyed = freed = hostMade = 0;
-    nextFrameStatus = nextShowStatus = DH_OK;
+    nextTitleStatus = nextFrameStatus = nextShowStatus = DH_OK;
     CGSWindowMacOS *w = [CGSWindowMacOS new];
     w->conn = [CGSConnectionMacOS new];
     w->_windowId = 5;
@@ -294,7 +297,7 @@ int main(void) {
     w = fresh();
     w->_hostShown = NO;
     CHECK([w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
-    CHECK(strchr(trace, 'F') != NULL && strchr(trace, 'S') == NULL && !w->_hostShown);
+    CHECK(strchr(trace, 'F') != NULL && strchr(trace, 'S') == NULL && !w->_hostShown && destroyed == 1 && freed == 0);
 
     // Failed FRAME on the new window aborts recreate and keeps the old window intact.
     w = fresh();
@@ -303,6 +306,34 @@ int main(void) {
     nextFrameStatus = DH_E_INVAL;
     CHECK(![w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
     CHECK(w->_hwin == orig && w->_hostShown && destroyed == 1 && freed == 1 && strchr(trace, 'S') == NULL);
+
+    // Loss during TITLE aborts recreate, frees the new window, and calls noteStatus: after destroy.
+    w = fresh();
+    w->_hostShown = YES;
+    w->_title = @"Mines";
+    orig = w->_hwin;
+    nextTitleStatus = DH_E_DISCONNECTED;
+    CHECK(![w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
+    CHECK(w->_hwin == orig && w->_hostShown && destroyed == 1 && freed == 1);
+    CHECK(strchr(trace, 'F') == NULL && strchr(trace, 'S') == NULL);
+    CHECK(strchr(trace, 'D') != NULL && strchr(trace, 'N') != NULL && strchr(trace, 'D') < strchr(trace, 'N'));
+
+    // Loss during SHOW aborts recreate, frees the new window, and calls noteStatus: after destroy.
+    w = fresh();
+    w->_hostShown = YES;
+    orig = w->_hwin;
+    nextShowStatus = DH_E_PROVIDER_GONE;
+    CHECK(![w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
+    CHECK(w->_hwin == orig && w->_hostShown && destroyed == 1 && freed == 1);
+    CHECK(strchr(trace, 'D') != NULL && strchr(trace, 'N') != NULL && strchr(trace, 'D') < strchr(trace, 'N'));
+
+    // Timeout during SHOW aborts recreate so the old visible window stays on screen.
+    w = fresh();
+    w->_hostShown = YES;
+    orig = w->_hwin;
+    nextShowStatus = DH_E_TIMEOUT;
+    CHECK(![w recreateWithWidth: 1200 height: 800 maxW: 2400 maxH: 1600 frame: &fd]);
+    CHECK(w->_hwin == orig && w->_hostShown && destroyed == 1 && freed == 1);
 
     // DH_E_HANDLE from SHOW on the new window marks it hidden and triggers hostWindowGone.
     w = fresh();

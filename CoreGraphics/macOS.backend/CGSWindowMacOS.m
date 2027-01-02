@@ -246,6 +246,13 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
         const char *utf8 = [_title UTF8String];
         uint32_t bytes = cgs_utf8_cut(utf8, (uint32_t) strlen(utf8), TITLE_MAX_BYTES);
         int32_t titleStatus = cgs_hwin_set(hwin, DH_WSET_TITLE, NULL, utf8, bytes);
+        if (cgs_host_status_is_loss(titleStatus)) {
+            [connection removeDoorbell: doorbell];
+            cgs_hwin_destroy(hwin);
+            cgs_hwin_free(hwin);
+            [connection noteStatus: titleStatus call: "dh_window_set(TITLE)"];
+            return NO;
+        }
         if (titleStatus != DH_OK)
             [connection noteStatus: titleStatus call: "dh_window_set(TITLE)"];
     }
@@ -262,9 +269,17 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
     BOOL showGone = NO;
     if (_hostShown) {
         int32_t showStatus = cgs_hwin_set(hwin, DH_WSET_SHOW, NULL, NULL, 0);
-        [connection noteStatus: showStatus call: "dh_window_set(SHOW)"];
-        _hostShown = showStatus == DH_OK;
-        showGone = showStatus == DH_E_HANDLE;
+        if (showStatus != DH_OK && showStatus != DH_E_HANDLE) {
+            [connection removeDoorbell: doorbell];
+            cgs_hwin_destroy(hwin);
+            cgs_hwin_free(hwin);
+            [connection noteStatus: showStatus call: "dh_window_set(SHOW)"];
+            return NO;
+        }
+        if (showStatus == DH_E_HANDLE) {
+            _hostShown = NO;
+            showGone = YES;
+        }
     }
     cgs_hwin *old = _hwin;
     CGSMacOSDoorbell *oldDoorbell = _doorbell;
@@ -282,8 +297,10 @@ static uint32_t hostStyleFromCGS(uint32_t flags) {
     // The events of the old queue are gone with it: a key or a button that was down will not come up.
     [self releaseHeldKeys];
     [self releaseHeldButtons];
-    if (showGone)
+    if (showGone) {
+        [connection noteStatus: DH_E_HANDLE call: "dh_window_set(SHOW)"];
         [self hostWindowGone];
+    }
     return YES;
 }
 
