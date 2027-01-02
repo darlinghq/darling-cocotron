@@ -29,8 +29,8 @@
 // The same port serves the event taps (CGEventTap.m). A process with taps registers it under a second name, and says by a
 // libnotify name that its taps have changed. The other processes then look the name up for every process ID and ask each
 // process they find for its taps. Nobody waits for the list, and one process that does not answer keeps no other from
-// being known. The process that has an event sends it to the tap's process and does not wait. The processes of a tap must
-// be of the same user, as the audit trailers say.
+// being known. The process that has an event sends it to the tap's process, which answers with a message to the port of
+// the asker. The processes of a tap must be of the same user, as the audit trailers say.
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <CoreGraphics/CoreGraphicsPrivate.h>
@@ -58,7 +58,10 @@
 #define kTapChangeName "org.darlinghq.CoreGraphics.event-taps.change"
 enum {
 	kPostedEventMessage = 0x43475045, // "CGPE"
-	kTapEventMessage, // an event for a tap of the receiver
+	kTapEventMessage, // an event for a tap of the receiver, with a right to send the answer
+	kTapAnswerMessage,
+	kTapPostMessage, // an event posted from the callback, for behind the tap
+	kTapTimeoutMessage, // with a right to send the list
 	kListTapsMessage, // with a right to send the list
 	kTapListMessage, // CGEventTapDescription, `length` bytes of them
 	kActivationTokenMessage, // the characters of a token of the compositor
@@ -76,8 +79,11 @@ typedef struct {
 	int64_t sourceUserData;
 	uint32_t unicodeDerived;
 	uint32_t tapId;
-	uint32_t flags; // kCGTapEvent… of an event for a tap
+	uint32_t flags; // kCGTapEvent… of an event for a tap, kCGTapAnswer… of an answer
+	uint32_t seq;
+	uint64_t pass;
 	int32_t sourcePid; // of an event for a tap: the process that posted it, 0 for the window system
+	uint32_t reserved;
 } EventMessage;
 
 static mach_port_t g_port;
@@ -85,7 +91,7 @@ static int g_changeToken = -1;
 
 static void scanTaps(void);
 
-static EventMessage* createMessage(mach_msg_id_t identifier, CGEventRef event, uint32_t tapId, uint32_t flags)
+static EventMessage* createMessage(mach_msg_id_t identifier, CGEventRef event, uint32_t tapId, uint32_t flags, CGTapTicket ticket)
 {
 	const CGEvent* e = (const CGEvent*) event;
 	CFDataRef data = event != NULL ? CGEventCreateData(NULL, event) : NULL;
@@ -100,6 +106,8 @@ static EventMessage* createMessage(mach_msg_id_t identifier, CGEventRef event, u
 		message->length = CFSwapInt32HostToLittle(length);
 		message->tapId = CFSwapInt32HostToLittle(tapId);
 		message->flags = CFSwapInt32HostToLittle(flags);
+		message->seq = CFSwapInt32HostToLittle(ticket.seq);
+		message->pass = CFSwapInt64HostToLittle(ticket.pass);
 	}
 	if (message != NULL && data != NULL)
 	{
@@ -128,11 +136,11 @@ static kern_return_t sendMessage(EventMessage* message, mach_port_t port, bool a
 }
 
 // Sends and frees the message, without waiting
-static void sendNow(EventMessage* message, mach_port_t port, bool answered)
+static bool sendNow(EventMessage* message, mach_port_t port, bool answered)
 {
-	if (message != NULL)
-		sendMessage(message, port, answered, 0);
+	bool sent = message != NULL && sendMessage(message, port, answered, 0) == KERN_SUCCESS;
 	free(message);
+	return sent;
 }
 
 static CGEvent* createEvent(const EventMessage* message)
@@ -199,6 +207,7 @@ static void swapDescription(CGEventTapDescription* d)
 	d->placement = CFSwapInt32LittleToHost(d->placement);
 	d->options = CFSwapInt32LittleToHost(d->options);
 	d->pid = (int32_t) CFSwapInt32LittleToHost((uint32_t) d->pid);
+	d->enabled = CFSwapInt32LittleToHost(d->enabled);
 	d->mask = CFSwapInt64LittleToHost(d->mask);
 	d->created = CFSwapInt64LittleToHost(d->created);
 }
@@ -258,7 +267,8 @@ static void deliver(EventMessage* message, const mach_msg_audit_trailer_t* trail
 
 	const uint32_t tapId = CFSwapInt32LittleToHost(message->tapId), flags = CFSwapInt32LittleToHost(message->flags);
 	const uint32_t length = CFSwapInt32LittleToHost(message->length);
-	CGEvent* event = length > 0 && (identifier == kPostedEventMessage || identifier == kTapEventMessage) ? createEvent(message) : nil;
+	const CGTapTicket ticket = { CFSwapInt64LittleToHost(message->pass), CFSwapInt32LittleToHost(message->seq) };
+	CGEvent* event = length > 0 && identifier != kTapListMessage && identifier != kActivationTokenMessage ? createEvent(message) : nil;
 
 	switch (identifier)
 	{
@@ -276,7 +286,21 @@ static void deliver(EventMessage* message, const mach_msg_audit_trailer_t* trail
 			event->_fields[kCGEventSourceUnixProcessID] = (int32_t) CFSwapInt32LittleToHost((uint32_t) message->sourcePid);
 			if (!(flags & kCGTapEventPosted))
 				event->_fields[kCGEventTargetUnixProcessID] = sender;
-			_CGEventTapRequested(tapId, (CGEventRef) event, flags);
+			_CGEventTapRequested(tapId, sender, (CGEventRef) event, ticket, flags, message->header.msgh_remote_port);
+			message->header.msgh_remote_port = MACH_PORT_NULL; // given away
+			break;
+		case kTapAnswerMessage:
+			_CGEventTapAnswered(ticket, sender, flags, (CGEventRef) event);
+			break;
+		case kTapPostMessage:
+			if (event == nil)
+				break;
+			event->_fields[kCGEventSourceUnixProcessID] = sender;
+			_CGEventTapPostedAfter(ticket, sender, (CGEventRef) event);
+			break;
+		case kTapTimeoutMessage:
+			_CGEventTapTimedOut(tapId, sender);
+			sendTapList(message->header.msgh_remote_port); // the sender has the tap as disabled, which may not be so
 			break;
 		case kListTapsMessage:
 			sendTapList(message->header.msgh_remote_port);
@@ -504,7 +528,7 @@ static void* scanThread(void* unused)
 			mach_port_request_notification(mach_task_self(), ports[i], MACH_NOTIFY_DEAD_NAME, 1, g_port,
 				MACH_MSG_TYPE_MAKE_SEND_ONCE, &previous);
 		}
-		sendNow(createMessage(kListTapsMessage, NULL, 0, 0), ports[i], true);
+		sendNow(createMessage(kListTapsMessage, NULL, 0, 0, (CGTapTicket) {}), ports[i], true);
 		pthread_mutex_unlock(&g_tappersLock);
 	}
 	if (count >= 0)
@@ -544,9 +568,24 @@ void _CGEventPortTapsChanged(void)
 	runInBackground(announceThread);
 }
 
-void _CGEventPortSendToTap(mach_port_t port, uint32_t tapId, CGEventRef event, uint32_t flags)
+bool _CGEventPortSendToTap(mach_port_t port, uint32_t tapId, CGEventRef event, CGTapTicket ticket, uint32_t flags)
 {
-	sendNow(createMessage(kTapEventMessage, event, tapId, flags), port, false);
+	return sendNow(createMessage(kTapEventMessage, event, tapId, flags, ticket), port, !(flags & kCGTapEventListenOnly));
+}
+
+void _CGEventPortTellTimeout(mach_port_t port, uint32_t tapId)
+{
+	sendNow(createMessage(kTapTimeoutMessage, NULL, tapId, 0, (CGTapTicket) {}), port, true);
+}
+
+void _CGEventPortAnswer(mach_port_t port, CGTapTicket ticket, int answer, CGEventRef event)
+{
+	sendNow(createMessage(kTapAnswerMessage, event, 0, answer, ticket), port, false);
+}
+
+void _CGEventPortPostAfterTap(mach_port_t port, CGTapTicket ticket, CGEventRef event)
+{
+	sendNow(createMessage(kTapPostMessage, event, 0, 0, ticket), port, false);
 }
 
 // The ports of the processes that events were posted to. A port can outlive its process, if that gave the receive right to
@@ -626,7 +665,7 @@ static bool sendToProcess(EventMessage* message, pid_t pid)
 
 void _CGEventSendToProcess(CGEventRef event, pid_t pid)
 {
-	sendToProcess(createMessage(kPostedEventMessage, event, 0, 0), pid);
+	sendToProcess(createMessage(kPostedEventMessage, event, 0, 0, (CGTapTicket) {}), pid);
 }
 
 bool _CGEventPortSendActivationToken(const char* token, pid_t pid)

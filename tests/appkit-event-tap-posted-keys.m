@@ -317,12 +317,19 @@ int main(int argc, char **argv) {
 
     Process front = start(), poster = start(), third = start();
     waitActive(front);
-    tell(poster, @"tap listen 0");
+    tell(poster, @"tap active 0");
     tell(poster, @"tap listen 16384");
-    tell(third, @"tap listen 0");
+    tell(third, @"tap active 0");
     tell(third, @"tap listen 16384");
     usleep(700000);
     run(front, poster, third);
+
+    // The third process has the keyboard itself
+    printf("the window of the third process has the keyboard\n");
+    waitActive(third);
+    drain(front, poster, third);
+    tell(third, @"received");
+    run(third, poster, third);
 
     quit(front);
     quit(poster);
