@@ -489,6 +489,7 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // Set by the private -setTitlebarHeight: / -setStandardWindowButtonGroupOffset: (SPI).
         CGFloat _titlebarHeight;
         NSPoint _standardWindowButtonGroupOffset;
+        NSDockTile *_dockTile;
     NS_EXTRA_IVARS_END(NSWindow)
 }
 
