@@ -1410,11 +1410,15 @@ static NSUInteger buttonMaskForNumber(int64_t number) {
 }
 
 // The cursor of the application was moved within the surface: that is where +[NSEvent mouseLocation] reports it.
+// A warp moves the pointer into and out of tracking areas, as on macOS, and the compositor sends no motion for one made
+// with a lock: the window evaluates its areas here, as it does for a motion. A warp can be made on any thread.
 - (void) nativeConnectionPointerWarpedToX: (double) x y: (double) y {
     WaylandWindow *window = _pointerWindow != nil ? _pointerWindow : [self pointerLockTarget];
 
     _pointerSurfacePoint = CGPointMake(x, y);
     [window setLastKnownCursorPosition: [window transformPoint: _pointerSurfacePoint]];
+    if (window != nil)
+        [self performSelectorOnMainThread: @selector(setCursorEventDeferred:) withObject: window waitUntilDone: NO];
 }
 
 - (WaylandWindow *) pointerLockTarget {
