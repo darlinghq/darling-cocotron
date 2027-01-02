@@ -6429,13 +6429,41 @@ static NSMutableArray *installedViewLayoutGuides(NSView *view, BOOL create) {
     return NS_EXTRA(NSView, self)->_additionalSafeAreaInsets;
 }
 
+static void collectViewsInSubtree(NSView *view, NSMutableArray *views) {
+    [views addObject: view];
+    NSArray *subviews = [view subviews];
+    if ([subviews count] == 0)
+        return;
+    NSArray *children = [subviews copy];
+    for (NSView *child in children)
+        collectViewsInSubtree(child, views);
+    [children release];
+}
+
+- (void) _collectSubtreeViewsInto: (NSMutableArray *) views {
+    collectViewsInSubtree(self, views);
+}
+
 - (void) setAdditionalSafeAreaInsets: (NSEdgeInsets) insets {
     NSEdgeInsets old = [self additionalSafeAreaInsets];
     if (old.top == insets.top && old.left == insets.left && old.bottom == insets.bottom && old.right == insets.right)
         return;
-    NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
-    // The next pass refreshes the constants of the guides here and below.
-    layoutInputsChanged(self);
+    NSMutableArray *affected = [[NSMutableArray alloc] init];
+    collectViewsInSubtree(self, affected);
+    NSUInteger willCount = 0;
+    @try {
+        for (NSView *view in affected) {
+            willCount++;
+            [view willChangeValueForKey: @"safeAreaInsets"];
+        }
+        NS_EXTRA(NSView, self)->_additionalSafeAreaInsets = insets;
+        // The next pass refreshes the constants of the guides here and below.
+        layoutInputsChanged(self);
+    } @finally {
+        for (NSUInteger i = 0; i < willCount; i++)
+            [[affected objectAtIndex: i] didChangeValueForKey: @"safeAreaInsets"];
+        [affected release];
+    }
 }
 
 // The part of this view that the superview's safe area leaves out, as insets from the visual edges of the view.
