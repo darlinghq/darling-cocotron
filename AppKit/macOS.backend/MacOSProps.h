@@ -56,6 +56,9 @@ typedef enum {
 int mab_style_ok(uint64_t style_mask);
 // Whether a window of this level and style is shown as a pop-up.
 int mab_is_popup(long level, uint64_t style_mask);
+// Whether the level of a window is left out: the host has no levels for the window with a title bar it draws, so an alert
+// or a panel above the others (NSModalPanelWindowLevel, NSFloatingWindowLevel) is shown as an ordinary titled window.
+int mab_level_is_ignored(long level, uint64_t style_mask);
 // The first property, in the order of the enum, that the host cannot honour; MAB_PROP_OK when there is none.
 mab_prop_problem mab_props_problem(const mab_props *props);
 

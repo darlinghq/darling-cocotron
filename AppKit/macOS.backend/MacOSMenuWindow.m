@@ -124,7 +124,9 @@ static void beforeWaiting(CFRunLoopObserverRef observer, CFRunLoopActivity activ
         _placed = YES;
         [_window setFrameTopLeftPoint: NSMakePoint(NSMinX(visible) + 20, NSMaxY(visible) - 20)];
     }
-    [_window orderFront: nil];
+    // A window that is shown is only resized: ordering it in again brings it to the front and gives it the keyboard.
+    if (![_window isVisible])
+        [_window orderFront: nil];
 }
 
 - (void) timerFired: (NSTimer *) timer {

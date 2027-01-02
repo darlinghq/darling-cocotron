@@ -163,3 +163,12 @@ menu-equal-items	MacOSMenuTable.c	memcmp(a->items, b->items, a->count * sizeof a
 menu-equal-text	MacOSMenuTable.c	 && memcmp(a->text, b->text, a->text_len) == 0	<empty>
 menu-equal-count	MacOSMenuTable.c	a->count == b->count && 	<empty>
 menu-clear	MacOSMenuTable.c	table->count = table->bar = table->text_len = 0;	table->count = table->text_len = 0;
+props-level-titled	MacOSProps.c	return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;	return 0;
+props-level-titled-any	MacOSProps.c	return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;	return level != 0;
+props-level-zero	MacOSProps.c	return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;	return (style_mask & MAB_STYLE_TITLED) != 0;
+min-correct-width	MacOSGeometry.c	*want_w = host_w < min_w ? min_w : host_w;	*want_w = min_w;
+min-correct-height	MacOSGeometry.c	*want_h = host_h < min_h ? min_h : host_h;	*want_h = host_h;
+min-correct-loop	MacOSGeometry.c	    if (host_w == last_w && host_h == last_h)\n        return 0;\n	<empty>
+min-correct-ok	MacOSGeometry.c	if (host_w >= min_w && host_h >= min_h)	if (host_w >= min_w || host_h >= min_h)
+min-correct-nan	MacOSGeometry.c	!isfinite(host_w) || 	<empty>
+min-correct-last	MacOSGeometry.c	host_w == last_w && host_h == last_h	host_w == last_w || host_h == last_h

@@ -104,4 +104,12 @@ typedef enum {
 } mab_scale_action;
 mab_scale_action mab_scale_update(uint32_t announced_pct, uint32_t live_pct, uint32_t context_pct);
 
+// What to ask the host for when it made the window smaller than the window's minimum size (the host is not told the minimum:
+// the protocol has no message for it). host_w x host_h is the size it reports, min_w x min_h the minimum, and last_w x last_h the
+// size a correction was last asked for (0 x 0 for none). Returns 1 and the size to ask for (each edge at least the minimum) when
+// the host's size is below the minimum in either edge and is not the size already corrected: a host that keeps a size it was
+// asked to leave is asked once, so a refusal is not a loop. A size that holds returns 0.
+int mab_min_size_correction(double host_w, double host_h, double min_w, double min_h, double last_w, double last_h,
+                            double *want_w, double *want_h);
+
 #endif

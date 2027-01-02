@@ -27,7 +27,17 @@ int main(void) {
     CHECK(mab_props_problem(&p) == MAB_PROP_ALPHA);
     p = ok;
     p.level = 3;
-    p.style_mask = 0x01; // a titled window above the others is not supported
+    p.style_mask = 0x01; // a titled window above the others is shown as an ordinary one: the host has no levels for it
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    p.level = 8; // NSModalPanelWindowLevel, the level of an alert
+    p.style_mask = 0x0F;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    p.level = -1;
+    CHECK(mab_props_problem(&p) == MAB_PROP_OK);
+    CHECK(mab_level_is_ignored(8, 0x01) && mab_level_is_ignored(3, 0x0F) && mab_level_is_ignored(-1, 0x01));
+    CHECK(!mab_level_is_ignored(0, 0x01) && !mab_level_is_ignored(8, 0) && !mab_level_is_ignored(8, 0x8000000));
+    p.level = 8;
+    p.style_mask = 0x02; // a level on a window that is neither titled nor a pop-up is still refused
     CHECK(mab_props_problem(&p) == MAB_PROP_LEVEL);
     CHECK(mab_is_popup(1, 0) && mab_is_popup(101, 0x8000000));
     CHECK(!mab_is_popup(0, 0) && !mab_is_popup(-1, 0) && !mab_is_popup(3, 0x01));

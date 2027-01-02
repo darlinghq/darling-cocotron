@@ -51,6 +51,7 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     mab_props props = {[delegate level], _styleMask, [delegate isOpaque], [delegate alphaValue], [delegate hasShadow],
                        [delegate ignoresMouseEvents]};
     [self noteFullScreenStyle: _styleMask];
+    [self noteIgnoredLevel: props.level style: _styleMask];
     mab_prop_problem problem = mab_props_problem(&props);
     if (problem != MAB_PROP_OK) {
         [self release];
@@ -167,12 +168,32 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     }
 }
 
+// The host has no levels for a window with a title bar it draws: an alert or a panel above the others (NSModalPanelWindowLevel,
+// NSFloatingWindowLevel) is shown as an ordinary titled window, at the normal level, and the level stays what AppKit has.
+- (void) noteIgnoredLevel: (long) level style: (NSUInteger) mask {
+    static BOOL logged;
+    if (mab_level_is_ignored(level, mask) && !logged) {
+        logged = YES;
+        NSLog(@"macOS.backend: the window level %ld is ignored: a window with a title bar is shown at the normal level", level);
+    }
+}
+
 - (NSUInteger) styleMask {
     return _styleMask;
 }
 
 - (void) setStyleMask: (NSUInteger) mask {
     [self noteFullScreenStyle: mask];
+    // A sheet is the window of an alert or a panel that AppKit turns into a document-modal one: the host has made it with its
+    // frame and keeps that frame, so the sheet is shown as an ordinary window, and the frame bits stay those the host has.
+    if (mask & NSWindowStyleMaskDocModalWindow) {
+        static BOOL logged;
+        if (!logged && ((mask ^ _styleMask) & MAB_STYLE_FRAME_BITS)) {
+            logged = YES;
+            NSLog(@"macOS.backend: a sheet is shown as an ordinary window with the frame it was made with");
+        }
+        mask = (mask & ~(NSUInteger) MAB_STYLE_FRAME_BITS) | (_styleMask & MAB_STYLE_FRAME_BITS);
+    }
     // The host gives a window its frame when it makes it.
     if ((mask ^ _styleMask) & MAB_STYLE_FRAME_BITS)
         [NSException raise: NSInvalidArgumentException format: @"macOS.backend: the frame of a window cannot be changed yet"];
@@ -186,6 +207,10 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
 
 // The host has two levels, the normal one and that of a pop-up, and a window keeps the one it was made with.
 - (void) setLevel: (int) value {
+    if (mab_level_is_ignored(value, _styleMask)) {
+        [self noteIgnoredLevel: value style: _styleMask];
+        return;
+    }
     if (_popup ? !mab_is_popup(value, _styleMask) : value != NSNormalWindowLevel)
         [NSException raise: NSInvalidArgumentException format: @"macOS.backend: window levels are not supported at G3"];
 }
@@ -311,20 +336,28 @@ static void MacOSWindowToplevelEvent(CGSWindow *window, const CGSToplevelEvent *
     return NO;
 }
 
+// The protocol has no request to miniaturize, and the host's window keeps its button: the call does nothing, and the window is
+// not miniaturized as far as AppKit knows (-isMiniaturized stays NO). The button is not dropped because the host draws the frame
+// from the style bits it is made with, and a program may ask for the bit with the rest of the frame.
 - (void) miniaturize {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: miniaturize is not supported at G3"];
+    static BOOL logged;
+    if (!logged) {
+        logged = YES;
+        NSLog(@"macOS.backend: miniaturize is not supported by the host; the window stays as it is");
+    }
 }
 
 - (void) deminiaturize {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: miniaturize is not supported at G3"];
 }
 
+// A sheet is shown as an ordinary window at the place AppKit gives it, and hidden again when it ends (no animation).
 - (void) sheetOrderFrontFromFrame: (NSRect) frame aboveWindow: (CGWindow *) aboveWindow {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: sheets are not supported at G3"];
+    [self setFrame: NSRectToCGRect(frame)];
+    [self showWindowWithoutActivation];
 }
 
 - (void) sheetOrderOutToFrame: (NSRect) frame {
-    [NSException raise: NSInvalidArgumentException format: @"macOS.backend: sheets are not supported at G3"];
+    [self hideWindow];
 }
 
 - (void) flashWindow {

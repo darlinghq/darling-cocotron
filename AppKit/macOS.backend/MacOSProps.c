@@ -28,9 +28,13 @@ int mab_is_popup(long level, uint64_t style_mask) {
     return level > 0 && (style_mask & MAB_STYLE_FRAME_BITS) == 0;
 }
 
+int mab_level_is_ignored(long level, uint64_t style_mask) {
+    return level != 0 && (style_mask & MAB_STYLE_TITLED) != 0;
+}
+
 mab_prop_problem mab_props_problem(const mab_props *props) {
     int popup = mab_is_popup(props->level, props->style_mask);
-    if (props->level != 0 && !popup)
+    if (props->level != 0 && !popup && !mab_level_is_ignored(props->level, props->style_mask))
         return MAB_PROP_LEVEL;
     if (!mab_style_ok(props->style_mask))
         return MAB_PROP_STYLE;

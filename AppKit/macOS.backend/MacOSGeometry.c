@@ -133,3 +133,16 @@ mab_scale_action mab_scale_update(uint32_t announced_pct, uint32_t live_pct, uin
         return MAB_SCALE_ANNOUNCE;
     return context_pct != 0 && context_pct != live_pct ? MAB_SCALE_REBUILD : MAB_SCALE_KEEP;
 }
+
+int mab_min_size_correction(double host_w, double host_h, double min_w, double min_h, double last_w, double last_h,
+                            double *want_w, double *want_h) {
+    if (!isfinite(host_w) || !isfinite(host_h) || !isfinite(min_w) || !isfinite(min_h))
+        return 0;
+    if (host_w >= min_w && host_h >= min_h)
+        return 0;
+    if (host_w == last_w && host_h == last_h)
+        return 0;
+    *want_w = host_w < min_w ? min_w : host_w;
+    *want_h = host_h < min_h ? min_h : host_h;
+    return 1;
+}

@@ -193,5 +193,18 @@ int main(void) {
     CHECK(mab_scale_update(100, 100, 0) == MAB_SCALE_KEEP);
     CHECK(mab_scale_update(100, 100, 200) == MAB_SCALE_REBUILD);
 
+    // The size the host is asked for when it made the window smaller than its minimum (min 200 x 100).
+    double ww = 0, wh = 0;
+    CHECK(mab_min_size_correction(50, 50, 200, 100, 0, 0, &ww, &wh) && ww == 200 && wh == 100);
+    CHECK(mab_min_size_correction(50, 300, 200, 100, 0, 0, &ww, &wh) && ww == 200 && wh == 300); // only the short edge
+    CHECK(mab_min_size_correction(300, 40, 200, 100, 0, 0, &ww, &wh) && ww == 300 && wh == 100);
+    CHECK(!mab_min_size_correction(200, 100, 200, 100, 0, 0, &ww, &wh)); // at the minimum: nothing
+    CHECK(!mab_min_size_correction(500, 400, 200, 100, 0, 0, &ww, &wh));
+    CHECK(!mab_min_size_correction(50, 50, 0, 0, 0, 0, &ww, &wh)); // no minimum
+    // The same too-small size again is not asked for again (a host that keeps it); another one is.
+    CHECK(!mab_min_size_correction(50, 50, 200, 100, 50, 50, &ww, &wh));
+    CHECK(mab_min_size_correction(60, 50, 200, 100, 50, 50, &ww, &wh) && ww == 200 && wh == 100);
+    CHECK(!mab_min_size_correction(NAN, 50, 200, 100, 0, 0, &ww, &wh) && !mab_min_size_correction(50, 50, INFINITY, 100, 0, 0, &ww, &wh));
+
     CHECK_DONE();
 }

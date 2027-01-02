@@ -213,6 +213,30 @@ static NSArray *DeferredModes(void) {
     if (_invalidated || _delegate == nil)
         return;
     [_delegate platformWindow: self frameChanged: NSRectFromCGRect(_frame) didSize: resized];
+    if (resized)
+        [self askHostForMinimumSize];
+}
+
+// The host is not told the window's minimum size (the protocol has none), so the user can drag it smaller, and AppKit keeps its
+// own larger frame (platformWindow:frameChanged:didSize: limits it). The host is asked for the size AppKit keeps, through the
+// ordinary frame call, with the top edge where it is. A size that the host keeps after being asked is not asked for again, and
+// nothing here repeats by itself: only the next size the host reports can ask again, so a drag is followed, never fought in a loop.
+- (void) askHostForMinimumSize {
+    if (_invalidated || _delegate == nil || (_styleMask & NSWindowStyleMaskFullScreen))
+        return;
+    NSSize min = [_delegate minSize];
+    double wantW, wantH;
+    CGRect frame = _frame;
+    if (!mab_min_size_correction(frame.size.width, frame.size.height, min.width, min.height, _minCorrectedFrom.width,
+                                 _minCorrectedFrom.height, &wantW, &wantH)) {
+        if (frame.size.width >= min.width && frame.size.height >= min.height)
+            _minCorrectedFrom = CGSizeZero;
+        return;
+    }
+    _minCorrectedFrom = frame.size;
+    frame.origin.y += frame.size.height - wantH;
+    frame.size = CGSizeMake(wantW, wantH);
+    [self setFrame: frame];
 }
 
 @end
