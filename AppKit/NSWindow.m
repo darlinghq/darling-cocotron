@@ -3737,7 +3737,7 @@ static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *))
 
 // Borderless windows are left where they are; titled ones are kept inside
 // the visible frame of the screen. A window taller than the visible frame
-// keeps its top edge (and with it the title bar) on the screen.
+// keeps its top edge (and with it the title bar) on the screen; a resizable one is shortened to that height.
 // QUIRK: for a window that is on screen only the top edge is constrained: a frame whose top is above the visible
 // frame of the screen is moved down to it, and a resizable window taller than the visible frame is fitted into it;
 // a frame left of, right of or below the visible frame is returned unchanged. A window that is ordered in has all
@@ -3752,6 +3752,10 @@ static void finishUnavailableWindowSharing(void (^completionHandler)(NSError *))
     if ([self isVisible]) {
         return constrainTopEdgeToScreen(rect, screen, (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskResizable) != 0);
     }
+    // Not taller than the screen shows, as documented: a window of the whole screen's height would be behind the menu bar.
+    // Test: tests/appkit-window-constrain-on-order-front.m
+    if (screen != nil && (NS_EXTRA(NSWindow, self)->_styleMask & NSWindowStyleMaskResizable))
+        rect.size.height = MIN(NSHeight(rect), NSHeight([screen visibleFrame]));
     return constrainRectToScreen(rect, screen);
 }
 
