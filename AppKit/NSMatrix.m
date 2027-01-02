@@ -1574,14 +1574,8 @@ struct NSMatrixKeptCells {
 }
 
 - (BOOL) textShouldEndEditing: (NSText *) text {
-    id delegate = [self delegate];
-
-    if ([delegate respondsToSelector: @selector(control:textShouldEndEditing:)] &&
-        ![delegate control: self textShouldEndEditing: text]) {
-        NSBeep();
-        return NO;
-    }
-    return YES;
+    return [self _delegateAcceptsValue: [[self _cellOfFieldEditor] hasValidObjectValue] ? [[self _cellOfFieldEditor] objectValue] : nil
+                        andEndOfEditing: text];
 }
 
 - (void) _selectTextCell: (NSCell *) cell {

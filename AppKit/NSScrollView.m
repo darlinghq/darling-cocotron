@@ -419,6 +419,13 @@ static Class _rulerViewClass = nil;
     [coder encodeDouble: NS_EXTRA(NSScrollView, self)->_maxMagnification forKey: @"NSMaxMagnification"];
 }
 
+static NSScrollerStyle effectiveScrollerStyleForScroller(NSScroller *scroller, NSScrollerStyle style) {
+    if (style == NSScrollerStyleOverlay && scroller != nil &&
+        ![[scroller class] isCompatibleWithOverlayScrollers])
+        return NSScrollerStyleLegacy;
+    return style;
+}
+
 - initWithCoder: (NSCoder *) coder {
     [super initWithCoder: coder];
 
@@ -431,12 +438,15 @@ static Class _rulerViewClass = nil;
         NS_EXTRA(NSScrollView, self)->_autohidesScrollers = (flags & 0x200) ? YES : NO;
         NS_EXTRA(NSScrollView, self)->_borderType = flags & 0x03;
         NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling = (flags & 0x10000) ? YES : NO;
+        NS_EXTRA(NSScrollView, self)->_scrollerStyle = [NSScroller preferredScrollerStyle];
         _clipView = [[keyed decodeObjectForKey: @"NSContentView"] retain];
         _verticalScroller = [[keyed decodeObjectForKey: @"NSVScroller"] retain];
         _horizontalScroller =
                 [[keyed decodeObjectForKey: @"NSHScroller"] retain];
         [_verticalScroller _setHorizontalInScrollView: NO];
         [_horizontalScroller _setHorizontalInScrollView: YES];
+        [_verticalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_verticalScroller, [self scrollerStyle])];
+        [_horizontalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_horizontalScroller, [self scrollerStyle])];
         [_verticalScroller setTarget: self];
         [_verticalScroller setAction: @selector(_verticalScroll:)];
         [_horizontalScroller setTarget: self];
@@ -579,8 +589,11 @@ static Class _rulerViewClass = nil;
         if (_cornerView == nil)
             [corner release];
 
+        NS_EXTRA(NSScrollView, self)->_scrollerStyle = [NSScroller preferredScrollerStyle];
         [_verticalScroller _setHorizontalInScrollView: NO];
         [_horizontalScroller _setHorizontalInScrollView: YES];
+        [_verticalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_verticalScroller, [self scrollerStyle])];
+        [_horizontalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_horizontalScroller, [self scrollerStyle])];
         [_verticalScroller setTarget: self];
         [_verticalScroller setAction: @selector(_verticalScroll:)];
         [_horizontalScroller setTarget: self];
@@ -1018,6 +1031,7 @@ static Class _rulerViewClass = nil;
     NS_EXTRA(NSScrollView, self)->_hasHorizontalScroller = NO;
     NS_EXTRA(NSScrollView, self)->_drawsBackground = YES;
     NS_EXTRA(NSScrollView, self)->_borderType = NSNoBorder;
+    NS_EXTRA(NSScrollView, self)->_scrollerStyle = [NSScroller preferredScrollerStyle];
     NS_EXTRA(NSScrollView, self)->_usesPredominantAxisScrolling = YES;
     NS_EXTRA(NSScrollView, self)->_backgroundColor = [[NSColor controlBackgroundColor] copy];
     NS_EXTRA(NSScrollView, self)->_magnification = 1.0;
@@ -1079,7 +1093,7 @@ static Class _rulerViewClass = nil;
 }
 
 - (BOOL) isOpaque {
-    return NS_EXTRA(NSScrollView, self)->_drawsBackground;
+    return [self drawsBackground];
 }
 
 - (BOOL) isFlipped {
@@ -1360,31 +1374,45 @@ static Class _rulerViewClass = nil;
 }
 
 - (void) setContentView: (NSClipView *) clipView {
-    [_clipView removeFromSuperview];
-    [_clipView autorelease];
+    BOOL oldDrawsBackground = [self drawsBackground];
+    NSColor *oldBackgroundColor = [[[self backgroundColor] retain] autorelease];
 
-    _clipView = [clipView retain];
-    [self addSubview: _clipView];
-    if (NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer != nil)
-        [self addSubview: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer
-              positioned: NSWindowAbove
-              relativeTo: _clipView];
-    if (NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer != nil)
-        [self addSubview: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer
-              positioned: NSWindowAbove
-              relativeTo: _clipView];
-    [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
-    [_clipView setAutoresizesSubviews: YES];
-    [_clipView setDrawsBackground: NS_EXTRA(NSScrollView, self)->_drawsBackground];
-    if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
-        [self _moveClipViewUnderScrollers];
+    if (_clipView != clipView) {
+        [_clipView removeFromSuperview];
+        [_clipView autorelease];
+
+        _clipView = [clipView retain];
+        if (_clipView != nil) {
+            [self addSubview: _clipView];
+            if (NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer != nil)
+                [self addSubview: NS_EXTRA(NSScrollView, self)->_horizontalFloatingContainer
+                      positioned: NSWindowAbove
+                      relativeTo: _clipView];
+            if (NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer != nil)
+                [self addSubview: NS_EXTRA(NSScrollView, self)->_verticalFloatingContainer
+                      positioned: NSWindowAbove
+                      relativeTo: _clipView];
+            [_clipView setAutoresizingMask: NSViewWidthSizable | NSViewHeightSizable];
+            [_clipView setAutoresizesSubviews: YES];
+            if (NS_EXTRA(NSScrollView, self)->_allowsContentUnderLegacyScrollers)
+                [self _moveClipViewUnderScrollers];
+        }
+    }
+
+    BOOL newDrawsBackground = [_clipView drawsBackground];
+    NSColor *newBackgroundColor = [_clipView backgroundColor];
+
     [self tile];
+
+    BOOL colorChanged = (oldBackgroundColor != newBackgroundColor) &&
+                        ![oldBackgroundColor isEqual: newBackgroundColor];
+    if (oldDrawsBackground != newDrawsBackground || colorChanged)
+        [self setNeedsDisplay: YES];
 }
 
 - (void) setDrawsBackground: (BOOL) value {
-    NS_EXTRA(NSScrollView, self)->_drawsBackground = value;
     [_clipView setDrawsBackground: value];
-    if (!NS_EXTRA(NSScrollView, self)->_drawsBackground)
+    if (!value)
         [_clipView setCopiesOnScroll: NO];
     [self setNeedsDisplay: YES];
 }
@@ -1407,6 +1435,8 @@ static Class _rulerViewClass = nil;
     [_verticalScroller release];
     _verticalScroller = scroller;
     [_verticalScroller _setHorizontalInScrollView: NO];
+    [_verticalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_verticalScroller, [self scrollerStyle])];
+    [_verticalScroller setKnobStyle: [self scrollerKnobStyle]];
     [_verticalScroller setTarget: self];
     [_verticalScroller setAction: @selector(_verticalScroll:)];
 
@@ -1490,8 +1520,8 @@ static Class _rulerViewClass = nil;
         NS_EXTRA(NSScrollView, self)->_overlayScrollersAreFlashing = NO;
     }
     NS_EXTRA(NSScrollView, self)->_scrollerStyle = newScrollerStyle;
-    [_verticalScroller setScrollerStyle: newScrollerStyle];
-    [_horizontalScroller setScrollerStyle: newScrollerStyle];
+    [_verticalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_verticalScroller, newScrollerStyle)];
+    [_horizontalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_horizontalScroller, newScrollerStyle)];
     [self tile];
 }
 
@@ -1501,6 +1531,8 @@ static Class _rulerViewClass = nil;
     [_horizontalScroller release];
     _horizontalScroller = scroller;
     [_horizontalScroller _setHorizontalInScrollView: YES];
+    [_horizontalScroller setScrollerStyle: effectiveScrollerStyleForScroller(_horizontalScroller, [self scrollerStyle])];
+    [_horizontalScroller setKnobStyle: [self scrollerKnobStyle]];
     [_horizontalScroller setTarget: self];
     [_horizontalScroller setAction: @selector(_horizontalScroll:)];
 
@@ -1942,9 +1974,12 @@ static CGFloat clampMagnification(NSScrollView *self, CGFloat value) {
 
 - (void) drawRect: (NSRect) rect {
 
-    if (NS_EXTRA(NSScrollView, self)->_drawsBackground) {
-        [[self backgroundColor] setFill];
-        NSRectFill(rect);
+    if ([self drawsBackground]) {
+        NSColor *bgColor = [self backgroundColor];
+        if (bgColor != nil) {
+            [bgColor setFill];
+            NSRectFill(rect);
+        }
     }
 
     // The square between a vertical and a horizontal legacy scroller is drawn like their tracks.

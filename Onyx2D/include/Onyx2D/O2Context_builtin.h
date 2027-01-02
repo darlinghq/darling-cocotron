@@ -153,6 +153,8 @@ void O2RasterizerFill(O2Context_builtin *self, int fillRule);
 
 void O2ContextSetupPaintAndBlendMode(O2Context_builtin *self, O2PaintRef paint,
                                      O2BlendMode blendMode);
+O2Paint *O2ContextCreatePatternPaint(O2Context_builtin *self, O2ColorRef color,
+                                     O2Rect painted);
 void O2RasterizeSetMask(O2Context_builtin *self, O2Surface *mask);
 void O2ContextSetPaint(O2Context_builtin *self, O2Paint *paint);
 

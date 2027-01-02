@@ -2773,7 +2773,10 @@ static pthread_mutex_t sLayerPlaceLock = PTHREAD_MUTEX_INITIALIZER;
     [self endMinimized];
     _uiActivated = _uiSuspended = NO;
     _uiFullscreenRequested = _uiFullscreen = _uiFullscreenSettling = NO;
+    BOOL focusHeld = _role == CGSWaylandRoleToplevel && [_waylandConnection holdKeyboardFocusOfWindow: self];
     [self destroyRole];
+    if (focusHeld)
+        [_waylandConnection letHeldKeyboardFocusGo];
     NSArray *windows = [_waylandConnection copyAllWindows];
     for (CGSWindow *window in windows)
         if ([window isKindOfClass: [CGSWindowWayland class]])

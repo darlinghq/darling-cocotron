@@ -457,6 +457,8 @@ typedef NS_ENUM(NSInteger, NSWindowUserTabbingPreference) {
         // Set by the private -_setFullScreenPresentationOptions:; zero by default.
         NSApplicationPresentationOptions _fullScreenPresentationOptions;
         NSUInteger _firstResponderChangeDepth;
+        NSUInteger _focusAnnouncementsHeld;
+        BOOL _isTearingDown;
         // Set by the private -_setIsPerformingRestoration:; NO by default.
         BOOL _isPerformingRestoration;
         // While -makeFirstResponder: asks the old responder to resign: the responder it switches to. While it asks
