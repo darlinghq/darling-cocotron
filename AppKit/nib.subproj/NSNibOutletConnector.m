@@ -50,7 +50,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     if (object_setInstanceVariable(_source, [ivarName UTF8String], _destination) != nil)
         return;
 
-    // On macOS (measured on 26.1, P6), an outlet the source does not have is
+    // On macOS (measured on 26.7.3 and 10.14.4), an outlet the source does not have is
     // logged and skipped without raising or calling -setValue:forUndefinedKey:.
     NSLog(@"Could not connect outlet %@ to target of class %@", _label,
           NSStringFromClass([_source class]));
