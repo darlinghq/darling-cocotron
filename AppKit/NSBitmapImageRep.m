@@ -176,12 +176,117 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
     return written ? result : nil;
 }
 
+static CFStringRef NSBitmapImageFileTypeUTI(NSBitmapImageFileType type) {
+    switch (type) {
+    case NSTIFFFileType:
+        return (CFStringRef) @"public.tiff";
+    case NSBMPFileType:
+        return (CFStringRef) @"com.microsoft.bmp";
+    case NSGIFFileType:
+        return (CFStringRef) @"com.compuserve.gif";
+    case NSJPEGFileType:
+        return (CFStringRef) @"public.jpeg";
+    case NSPNGFileType:
+        return (CFStringRef) @"public.png";
+    case NSJPEG2000FileType:
+        return (CFStringRef) @"public.jpeg-2000";
+    default:
+        return NULL;
+    }
+}
+
+static NSMutableDictionary *NSBitmapImageDestinationProperties(
+        NSBitmapImageRep *bitmap, NSDictionary *properties)
+{
+    NSSize size = [bitmap size];
+    NSInteger pixelsWide = [bitmap pixelsWide];
+    NSInteger pixelsHigh = [bitmap pixelsHigh];
+    int dpi = 72;
+    if (size.width > 0 && pixelsWide > 0) {
+        double rawDpi = ceil(72.0 * pixelsWide / size.width);
+        if (rawDpi > (double) INT_MAX)
+            dpi = INT_MAX;
+        else if (rawDpi >= 1.0)
+            dpi = (int) rawDpi;
+        else
+            dpi = 1;
+    }
+
+    NSMutableDictionary *cgProperties = [NSMutableDictionary dictionary];
+    [cgProperties setValue: [NSNumber numberWithInt: dpi]
+                    forKey: (id) kO2ImageDestinationDPI];
+    if (size.width > 0 && size.height > 0 && pixelsWide > 0 && pixelsHigh > 0) {
+        [cgProperties
+                setValue: [NSNumber numberWithDouble: 72.0 * pixelsWide / size.width]
+                  forKey: (id) kCGImagePropertyDPIWidth];
+        [cgProperties
+                setValue: [NSNumber numberWithDouble: 72.0 * pixelsHigh / size.height]
+                  forKey: (id) kCGImagePropertyDPIHeight];
+    }
+
+    if ([properties count]) {
+        id compressionFactor =
+                [properties objectForKey: NSImageCompressionFactor];
+        if (compressionFactor)
+            [cgProperties
+                    setValue: compressionFactor
+                      forKey: (id) kCGImageDestinationLossyCompressionQuality];
+    }
+
+    return cgProperties;
+}
+
 + (NSData *) representationOfImageRepsInArray: (NSArray *) array
                                     usingType: (NSBitmapImageFileType) type
                                    properties: (NSDictionary *) properties
 {
-    NSUnimplementedMethod();
-    return nil;
+    CFStringRef uti = NSBitmapImageFileTypeUTI(type);
+    NSUInteger inputCount = [array count];
+    if (uti == NULL || inputCount == 0)
+        return nil;
+
+    NSMutableArray *validBitmaps =
+            [NSMutableArray arrayWithCapacity: inputCount];
+    NSMutableArray *validImages =
+            [NSMutableArray arrayWithCapacity: inputCount];
+    for (NSUInteger i = 0; i < inputCount; i++) {
+        id rep = [array objectAtIndex: i];
+        if (![rep isKindOfClass: [NSBitmapImageRep class]])
+            continue;
+        CGImageRef cgImage = [rep CGImage];
+        if (cgImage == NULL)
+            continue;
+        [validBitmaps addObject: rep];
+        [validImages addObject: [NSValue valueWithPointer: cgImage]];
+        // Only TIFF supports multiple images per destination in Onyx2D.
+        if (type != NSTIFFFileType)
+            break;
+    }
+
+    NSUInteger validCount = [validBitmaps count];
+    if (validCount == 0)
+        return nil;
+
+    NSMutableData *result = [NSMutableData data];
+    CGImageDestinationRef dest = CGImageDestinationCreateWithData(
+            (CFMutableDataRef) result, uti, validCount, NULL);
+    if (dest == NULL)
+        return nil;
+
+    for (NSUInteger i = 0; i < validCount; i++) {
+        NSBitmapImageRep *bitmap = [validBitmaps objectAtIndex: i];
+        CGImageRef cgImage = [[validImages objectAtIndex: i] pointerValue];
+        NSDictionary *cgProperties =
+                NSBitmapImageDestinationProperties(bitmap, properties);
+        CGImageDestinationAddImage(dest, cgImage,
+                                   (CFDictionaryRef) cgProperties);
+    }
+
+    BOOL written = CGImageDestinationFinalize(dest);
+    CFRelease(dest);
+
+    // A failed write leaves no data or part of it in the buffer.
+    return written ? result : nil;
 }
 
 + (NSArray *) imageUnfilteredPasteboardTypes {
@@ -1095,70 +1200,10 @@ static void swapSamples(unsigned char *bytes, size_t length, size_t bytesPerRow,
 - (NSData *) representationUsingType: (NSBitmapImageFileType) type
                           properties: (NSDictionary *) properties
 {
-    CFStringRef uti;
-
-    switch (type) {
-
-    case NSTIFFFileType:
-        uti = (CFStringRef) @"public.tiff";
-        break;
-
-    case NSBMPFileType:
-        uti = (CFStringRef) @"com.microsoft.bmp";
-        break;
-
-    case NSGIFFileType:
-        uti = (CFStringRef) @"com.compuserve.gif";
-        break;
-
-    case NSJPEGFileType:
-        uti = (CFStringRef) @"public.jpeg";
-        break;
-
-    case NSPNGFileType:
-        uti = (CFStringRef) @"public.png";
-        break;
-
-    case NSJPEG2000FileType:
-        uti = (CFStringRef) @"public.jpeg-2000";
-        break;
-
-    default:
-        return nil;
-    }
-
-    int dpi = 72;
-    if (_size.width > 0) {
-        dpi = ceilf(72 * _pixelsWide / _size.width);
-    }
-    NSMutableData *result = [NSMutableData data];
-    // Convert the NS options to CG options - just NSImageCompressionFactor for
-    // now
-    NSDictionary *CGProperties = [NSMutableDictionary dictionary];
-
-    [CGProperties setValue: [NSNumber numberWithInt: dpi]
-                    forKey: (id) kO2ImageDestinationDPI];
-
-    if ([properties count]) {
-        id compressionFactor =
-                [properties valueForKey: NSImageCompressionFactor];
-        if (compressionFactor) {
-            [CGProperties
-                    setValue: compressionFactor
-                      forKey: (id) kCGImageDestinationLossyCompressionQuality];
-        }
-    }
-    CGImageDestinationRef dest = CGImageDestinationCreateWithData(
-            (CFMutableDataRef) result, uti, 1, (CFDictionaryRef) CGProperties);
-
-    CGImageDestinationAddImage(dest, [self CGImage],
-                               (CFDictionaryRef) CGProperties);
-
-    BOOL written = CGImageDestinationFinalize(dest);
-    CFRelease(dest);
-
-    // A failed write leaves no data or part of it in the buffer.
-    return written ? result : nil;
+    return [[self class]
+            representationOfImageRepsInArray: [NSArray arrayWithObject: self]
+                                   usingType: type
+                                  properties: properties];
 }
 
 - (NSData *) TIFFRepresentation {
