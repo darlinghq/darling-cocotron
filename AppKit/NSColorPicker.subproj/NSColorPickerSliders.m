@@ -138,12 +138,12 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     }
 }
 
-- (void) typeChanged: (id) sender {
+- (void) _applySelectedSliderMode {
     NSView *newView = nil;
 
     [self _syncSlidersToNewColor];
 
-    switch ([[sender selectedItem] tag]) {
+    switch ([[typeButton selectedItem] tag]) {
     case NSGrayModeColorPanel: {
         newView = greyscaleSubview;
         break;
@@ -178,6 +178,14 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
         [sliderSubview addSubview: newView];
         currentView = [newView retain];
     }
+}
+
+- (void) typeChanged: (id) sender {
+    [self _applySelectedSliderMode];
+
+    NSColorPanelMode mode = [self currentMode];
+    if (mode != NSColorPanelModeNone && [[self colorPanel] mode] != mode)
+        [[self colorPanel] setMode: mode];
 
     NSColor *color = [[self colorPanel] color];
 
@@ -311,6 +319,24 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE. */
     [self _updateHue: _hueSlider
             saturation: _saturationSlider
             brightness: _brightnessSlider];
+}
+
+- (NSColorPanelMode) currentMode {
+    NSMenuItem *item = [typeButton selectedItem];
+    if (item == nil)
+        return NSRGBModeColorPanel;
+    NSColorPanelMode tag = [item tag];
+    return [self supportsMode: tag] ? tag : NSRGBModeColorPanel;
+}
+
+- (BOOL) supportsMode: (NSColorPanelMode) mode {
+    return mode == NSGrayModeColorPanel || mode == NSRGBModeColorPanel ||
+           mode == NSCMYKModeColorPanel || mode == NSHSBModeColorPanel;
+}
+
+- (void) setMode: (NSColorPanelMode) mode {
+    if ([typeButton selectItemWithTag: mode])
+        [self _applySelectedSliderMode];
 }
 
 - (void) hsbTextChanged: sender {
